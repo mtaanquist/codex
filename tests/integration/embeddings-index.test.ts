@@ -274,12 +274,41 @@ describe('indexing a universe', () => {
 			deps: { provider: switching, sleep: async () => {} }
 		});
 		expect(result.complete).toBe(false);
-		expect(result.error).toMatch(/model changed/);
+		expect(result.error).toMatch(/model or server changed/);
 		expect(result.retryable).toBeUndefined();
-		// Stories are read in id order: the one embedded before the change keeps
-		// its passages, and the other gets none.
-		const stored = [...(await chunksOf(first)), ...(await chunksOf(second))];
-		expect(stored.map((c) => c.model)).toEqual(['fake-embed']);
+		// The change was saved while the first request ran, so its vectors are not
+		// stored either.
+		expect([...(await chunksOf(first)), ...(await chunksOf(second))]).toEqual([]);
+	});
+
+	it('stops, and keeps no vector from the old server, when the server changes mid-run', async () => {
+		const first = await makeScene(storyId, 'The sea.');
+		const second = await makeScene(await makeStory(userId, universeId, 'Embers'), 'The fire.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		let calls = 0;
+		const moving: EmbeddingsProvider = {
+			async embed(request) {
+				calls += 1;
+				if (calls === 1) {
+					await saveEmbeddingsConfig(db, userId, {
+						enabled: true,
+						endpoint: 'http://elsewhere.test/v1',
+						apiKey: '',
+						model: 'fake-embed'
+					});
+				}
+				return provider.embed(request, { endpoint: '', apiKey: '' }, undefined as never);
+			}
+		};
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			deps: { provider: moving, sleep: async () => {} }
+		});
+		expect(result.complete).toBe(false);
+		expect(result.error).toMatch(/server changed/);
+		expect(result.retryable).toBeUndefined();
+		expect([...(await chunksOf(first)), ...(await chunksOf(second))]).toEqual([]);
 	});
 
 	it('drops the index on a move to another server, even with the same model name', async () => {

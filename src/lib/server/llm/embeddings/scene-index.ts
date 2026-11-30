@@ -6,7 +6,7 @@ import { tokensForChars } from '../context/budgets.ts';
 import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
 import { chunkHash, chunkScene, WHITE_SPACE_CLASS } from './chunks.ts';
-import { embeddingsSettings, EmbeddingsKeyError, storyMuted } from './config.ts';
+import { embeddingsServer, embeddingsSettings, EmbeddingsKeyError, storyMuted } from './config.ts';
 import { EMBEDDING_PRESETS } from './presets.ts';
 import { isTransientFailure } from '../retry.ts';
 import {
@@ -197,11 +197,11 @@ export function indexStopReason(result: IndexResult): string {
 
 type Work = { scene: StaleScene; passages: Passage[]; missing: string[] };
 
-// The writer changed the model while a run was going: the vectors it now gets
-// belong to the new model, which a full index has to start over with.
+// The writer changed the model or server while a run was going: the vectors
+// it now gets belong to the new one, which a full index has to start over with.
 class ModelChangedError extends Error {
 	constructor() {
-		super('The embeddings model changed while indexing. Index again to use the new one.');
+		super('The embeddings model or server changed while indexing. Index again to use the new one.');
 		this.name = 'ModelChangedError';
 	}
 }
@@ -233,6 +233,19 @@ export async function indexScenes(
 	if (!config.ready) return { ...result, disabled: true };
 	const meter = await jobSpendMeter(db, { userId, jobId: opts.jobId });
 	result.removed += await dropTrashedChunks(db, userId, scope);
+	const server = embeddingsServer(config);
+	// Checked after each request, before its vectors are stored: a change
+	// saved while the request ran has already dropped the index.
+	const stillSame = async (embedded: EmbedResult) => {
+		const now = await embeddingsSettings(db, userId);
+		if (
+			embedded.model !== config.model ||
+			now.model !== config.model ||
+			embeddingsServer(now) !== server
+		) {
+			throw new ModelChangedError();
+		}
+	};
 
 	const plan = async (scene: StaleScene): Promise<Work> => {
 		const texts = chunkScene(scene.bodyMd);
@@ -274,7 +287,7 @@ export async function indexScenes(
 				{ meter, storyId: work.scene.storyId, signal: opts.signal },
 				opts.deps
 			);
-			if (again.model !== config.model) throw new ModelChangedError();
+			await stillSame(again);
 			passages = passages.map((p, i) => ({ ...p, vector: again.vectors[i] }));
 			dimensions = again.dimensions;
 			sent += passages.length;
@@ -299,7 +312,7 @@ export async function indexScenes(
 			if (err instanceof EmbeddingsDisabledError && (await storyMuted(db, storyId))) return;
 			throw err;
 		}
-		if (embedded.model !== config.model) throw new ModelChangedError();
+		await stillSame(embedded);
 		let offset = 0;
 		for (const work of group) {
 			await finish(work, embedded, offset);

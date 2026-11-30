@@ -65,8 +65,9 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 				// overwrite that entry instead of the old address.
 				if (leaving?.delta) await historyRestored;
 				const target = leaving && retarget(leaving.url, result.location);
-				await gotoOwn(result.location, { reset: false, replace: true, refreshAll: true });
-				keepTyped();
+				await reloadKeepingTyped(() =>
+					gotoOwn(result.location, { reset: false, replace: true, refreshAll: true })
+				);
 				// A Back or Forward press goes on through the history, unless the
 				// entry it was going to is under the old address too.
 				if (leaving && target)
@@ -80,8 +81,9 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 			return;
 		}
 		const moving = renamesInFlight > 0 || redirecting > 0;
-		await update({ reset: false, refreshAll: moving ? false : undefined });
-		keepTyped();
+		await reloadKeepingTyped(() =>
+			update({ reset: false, refreshAll: moving ? false : undefined })
+		);
 		if (result.type !== 'success') leavingTo = null;
 		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
@@ -93,9 +95,11 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 // field whatever was typed there since: a save landing while the writer types
 // in the next field, or any other reload, would wipe it. Each text field's
 // last typed value is kept from its input events, which a value set by code
-// does not fire, so a field that no longer holds it after a reload was
-// overwritten, and is put back with its caret. Text a save has already sent
-// is left to the reload, which may show it as the server stored it.
+// does not fire, so a field the reload changed away from it was overwritten,
+// and is put back with its caret. A field the page's own code changed before
+// the reload (a box it clears after use) is left as it is, and text a save has
+// already sent is left to the reload, which may show it as the server stored
+// it.
 type Typed = { value: string; start: number | null; end: number | null; edit: number };
 const typed = new Map<HTMLInputElement | HTMLTextAreaElement, Typed>();
 // Counts the writer's edits; a form's save remembers the count it sent.
@@ -109,6 +113,7 @@ if (browser) {
 			const field = event.target as Element | null;
 			if (!isTypedField(field)) return;
 			edits += 1;
+			if (!typed.has(field)) forgetGone();
 			typed.set(field, {
 				value: field.value,
 				start: field.selectionStart,
@@ -120,22 +125,31 @@ if (browser) {
 	);
 }
 
-// Puts back unsaved typed text a reload of the page data overwrote. Call it
-// after any reload on a page with autosaving forms.
-export function keepTyped(): void {
-	if (!browser) return;
+function forgetGone() {
+	for (const field of typed.keys()) if (!field.isConnected) typed.delete(field);
+}
+
+// Runs a reload of the page data (an enhance update, invalidateAll, a goto)
+// and puts back unsaved typed text it overwrote. Use it for any reload on a
+// page with autosaving forms.
+export async function reloadKeepingTyped<T>(reload: () => Promise<T>): Promise<T> {
+	if (!browser) return reload();
+	forgetGone();
+	const before = new Map([...typed.keys()].map((field) => [field, field.value]));
+	const result = await reload();
 	for (const [field, last] of typed) {
 		if (!field.isConnected) {
 			typed.delete(field);
 			continue;
 		}
-		if (field.value === last.value) continue;
+		if (field.value === last.value || field.value === before.get(field)) continue;
 		if (field.form && last.edit <= (submittedAt.get(field.form) ?? 0)) continue;
 		field.value = last.value;
 		if (document.activeElement === field && last.start !== null) {
 			field.setSelectionRange(last.start, last.end ?? last.start);
 		}
 	}
+	return result;
 }
 
 // An autosaving form's action, on the page the form is on. A save that a Back

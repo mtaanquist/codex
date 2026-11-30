@@ -19,9 +19,11 @@ chapter's shown label for the MCP prompts. The autosave bug (#1896) was a
 Svelte 5 hydration quirk: `remove_input_defaults` clears the input's cached
 value in a microtask after hydration, so the next `data` reload writes the
 server value over anything typed since load (5.59.2 is unchanged).
-`keepTyped()` in `autosave-form.ts` records each field's typed value and puts
-it back, caret included, after a save's `update()` when the typing came after
-that form's submit; reproduced in e2e with a delayed save and fast typing.
+`reloadKeepingTyped()` in `autosave-form.ts` records each field's typed value
+and, around a save's `update()` or any other reload, puts back a field the
+reload itself changed away from it, caret included, when the typing came after
+that form's submit; reproduced in e2e with a delayed save and fast typing. A
+field the page's code cleared before the reload is left alone.
 Passages are now cut by content (a passage of at least half the limit also ends
 after a paragraph whose hash picks it, one in four), so an edit near the start
 of a scene re-embeds a handful of passages instead of every later one; on 200

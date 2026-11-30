@@ -155,6 +155,14 @@ export async function embeddingsSettings(
 	return settingsOf(assistantEnabled, config);
 }
 
+// Which server makes the vectors: moving to another one (see
+// saveEmbeddingsConfig) drops the index, even under the same model name.
+export function embeddingsServer(settings: Pick<EmbeddingsSettings, 'provider' | 'endpoint'>) {
+	return embeddingPreset(settings.provider)
+		? settings.provider
+		: `${settings.provider} ${originOf(settings.endpoint)}`;
+}
+
 // Throws EmbeddingsKeyError when the stored key cannot be decrypted.
 export async function resolveEmbeddings(db: Database, userId: string): Promise<ResolvedEmbeddings> {
 	const { assistantEnabled, config } = await readRow(db, userId);

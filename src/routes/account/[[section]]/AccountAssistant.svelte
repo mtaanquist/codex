@@ -5,7 +5,12 @@
 	import { withQuery } from '#lib/href';
 	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
-	import { autosaveSubmit, autosubmitForm, keepTyped, ownAction } from '#lib/autosave-form';
+	import {
+		autosaveSubmit,
+		autosubmitForm,
+		ownAction,
+		reloadKeepingTyped
+	} from '#lib/autosave-form';
 	import {
 		usageRowCostUsd,
 		usageTotalPhrase,
@@ -372,7 +377,7 @@
 			(id) => !now.has(id) && data.embeddingIndexes.some((index) => index.universeId === id)
 		);
 		indexingBefore = now;
-		if (ended) void invalidateAll().then(keepTyped);
+		if (ended) void reloadKeepingTyped(invalidateAll);
 	});
 
 	function indexStatusText(index: IndexStatus): string {
@@ -441,8 +446,7 @@
 		}
 		// Also for a job that never started: the universe was turned on before
 		// it was queued.
-		await invalidateAll();
-		keepTyped();
+		await reloadKeepingTyped(invalidateAll);
 	}
 
 	async function removeIndex(index: IndexStatus) {
@@ -465,8 +469,7 @@
 			indexNote = { universeId: index.universeId, text: 'Check your connection and try again.' };
 		}
 		indexBusy = null;
-		await invalidateAll();
-		keepTyped();
+		await reloadKeepingTyped(invalidateAll);
 	}
 </script>
 
