@@ -41,19 +41,22 @@ test('the palette searches by meaning only where there is an index, and only on 
 		}
 		searches.push((request.postDataJSON() as { query: string }).query);
 		await held;
-		await route.fulfill({
-			json: {
-				results: [
-					{
-						sceneId: '00000000-0000-4000-8000-000000000002',
-						sceneTitle: 'The harbour',
-						storyTitle: 'Tides',
-						passage: 'She told the guard her brother had been with her all night.',
-						href: `${storyPath}?scene=00000000-0000-4000-8000-000000000002`
-					}
-				]
-			}
-		});
+		// A search the palette stopped has no one to answer.
+		await route
+			.fulfill({
+				json: {
+					results: [
+						{
+							sceneId: '00000000-0000-4000-8000-000000000002',
+							sceneTitle: 'The harbour',
+							storyTitle: 'Tides',
+							passage: 'She told the guard her brother had been with her all night.',
+							href: `${storyPath}?scene=00000000-0000-4000-8000-000000000002`
+						}
+					]
+				}
+			})
+			.catch(() => {});
 	});
 
 	await opener.click();
@@ -81,18 +84,20 @@ test('the palette searches by meaning only where there is an index, and only on 
 	await page.getByLabel('Search everything').fill('new scene');
 	await expect(page.getByRole('option', { name: 'Command New scene' })).toBeVisible();
 
-	// A meaning search that lands after the switch back to words does not move
-	// the highlight there (#1912).
+	// A meaning search still on its way when the writer switches back to words
+	// is stopped, and does not move the highlight there (#1912, #1933).
 	let release = () => {};
 	held = new Promise<void>((resolve) => (release = resolve));
 	await modes.getByRole('button', { name: 'Meaning' }).click();
 	await page.getByLabel('Search by meaning').fill('a slow one');
-	const landed = page.waitForResponse(
-		(r) => r.url().includes('/api/search/meaning') && r.request().method() === 'POST'
+	const stopped = page.waitForEvent(
+		'requestfailed',
+		(r) => r.url().includes('/api/search/meaning') && r.method() === 'POST'
 	);
 	await page.keyboard.press('Enter');
 	await expect.poll(() => searches.at(-1)).toBe('a slow one');
 	await modes.getByRole('button', { name: 'Words' }).click();
+	await stopped;
 	const words = page.waitForResponse((r) => r.url().includes('/api/search?q=new'));
 	await page.getByLabel('Search everything').fill('new');
 	await words;
@@ -106,7 +111,6 @@ test('the palette searches by meaning only where there is an index, and only on 
 		await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true', { timeout: 300 });
 	}).toPass();
 	release();
-	await landed;
 	await page.waitForTimeout(200);
 	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
 	held = Promise.resolve();

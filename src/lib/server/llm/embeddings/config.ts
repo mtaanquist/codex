@@ -3,7 +3,7 @@ import type { Database } from '../../auth.ts';
 import { embeddingIndexes, stories, users } from '../../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
-import { hostOf, originOf } from '../config.ts';
+import { originOf } from '../config.ts';
 import {
 	embeddingPreset,
 	normaliseEmbeddingProviderId,
@@ -34,6 +34,10 @@ export type StoredEmbeddingsConfig = {
 	// into use when the writer returns to that server. Absent on a key saved
 	// before this was recorded, which belongs to the server stored with it.
 	keyServer?: string;
+	// While a custom base URL is empty: the server set before it was emptied,
+	// if any. The price, a move and a stale index are judged against it, so
+	// emptying the box and entering a URL again reads as one change.
+	lastServer?: string;
 };
 
 // Which server makes the vectors: a provider, or a custom server by its
@@ -47,6 +51,13 @@ export function embeddingsServer(config: { provider: EmbeddingProviderId; endpoi
 
 // A custom server with no base URL yet.
 const NO_CUSTOM_SERVER = embeddingsServer({ provider: 'custom', endpoint: '' });
+
+// The server the settings name, or the last one they named while a custom
+// base URL is empty. Undefined when no server was ever set.
+function realServer(config: StoredEmbeddingsConfig): string | undefined {
+	const server = embeddingsServer(config);
+	return server === NO_CUSTOM_SERVER ? config.lastServer : server;
+}
 
 // The stored key, when it was saved for the server the settings name now.
 function usableKeyEnc(config: StoredEmbeddingsConfig): string | null {
@@ -73,13 +84,15 @@ export function normaliseEmbeddings(raw: unknown): StoredEmbeddingsConfig {
 		model: typeof value.model === 'string' ? value.model.trim() : '',
 		pricePerToken: normalisePrice(value.pricePerToken),
 		dimensions: normaliseDimensions(value.dimensions),
-		keyServer: typeof value.keyServer === 'string' && value.keyServer ? value.keyServer : undefined
+		keyServer: typeof value.keyServer === 'string' && value.keyServer ? value.keyServer : undefined,
+		lastServer:
+			typeof value.lastServer === 'string' && value.lastServer ? value.lastServer : undefined
 	};
 }
 
 // Whether embeddings may run: switched on, set up (a hosted provider needs a
 // key saved for it), and the Assistant's kill switch not engaged. Pure, so the truth table
-// is easy to pin down. EMBEDDINGS_ON in ./scene-index.ts is its SQL twin.
+// is easy to pin down.
 export function embeddingsReady(
 	assistantEnabled: boolean,
 	config: StoredEmbeddingsConfig
@@ -117,7 +130,10 @@ export async function storyMuted(db: Database, storyId: string): Promise<boolean
 
 // A key-free view for the account page. hasKey says whether a key is saved
 // for the server the settings name now.
-export type EmbeddingsView = Omit<StoredEmbeddingsConfig, 'apiKeyEnc' | 'keyServer'> & {
+export type EmbeddingsView = Omit<
+	StoredEmbeddingsConfig,
+	'apiKeyEnc' | 'keyServer' | 'lastServer'
+> & {
 	hasKey: boolean;
 	ready: boolean;
 	server: string;
@@ -288,13 +304,15 @@ export async function saveEmbeddingsConfig(
 	const model = modelCleared ? '' : typedModel;
 
 	// A typed price belongs to the server and the model it was looked up for.
-	const hadEndpoint = !preset && !!existing.endpoint;
-	const serverChanged =
-		providerChanged || (hadEndpoint && hostOf(endpoint) !== hostOf(existing.endpoint));
-	const modelChanged = !!existing.model && model !== existing.model;
+	// An emptied base URL is no server yet, not another one: what changed is
+	// judged against the last server set (see realServer).
 	const oldServer = embeddingsServer(existing);
 	const server = embeddingsServer({ provider, endpoint });
-	const moved = (server !== oldServer && !!endpoint) || modelChanged;
+	const previous = realServer(existing);
+	const serverChanged = server !== NO_CUSTOM_SERVER && !!previous && server !== previous;
+	const lastServer = server === NO_CUSTOM_SERVER ? previous : undefined;
+	const modelChanged = !!existing.model && model !== existing.model;
+	const moved = serverChanged || modelChanged;
 
 	// The key stays with the server it was saved for (see usableKeyEnc). One
 	// saved while a custom base URL was still empty is for the first one
@@ -334,7 +352,8 @@ export async function saveEmbeddingsConfig(
 		model,
 		...(pricePerToken === undefined ? {} : { pricePerToken }),
 		...(dimensions === undefined ? {} : { dimensions }),
-		...(keyServer === undefined ? {} : { keyServer })
+		...(keyServer === undefined ? {} : { keyServer }),
+		...(lastServer === undefined ? {} : { lastServer })
 	};
 	// The whole embeddings object is replaced; the Assistant's keys beside it
 	// are left alone by the merge.
@@ -346,6 +365,7 @@ export async function saveEmbeddingsConfig(
 		.where(eq(users.id, userId));
 	const stale =
 		moved &&
+		previous &&
 		(await db
 			.select({ universeId: embeddingIndexes.universeId })
 			.from(embeddingIndexes)
@@ -354,7 +374,7 @@ export async function saveEmbeddingsConfig(
 					eq(embeddingIndexes.userId, userId),
 					isNotNull(embeddingIndexes.completedAt),
 					eq(embeddingIndexes.model, existing.model),
-					eq(embeddingIndexes.server, oldServer)
+					eq(embeddingIndexes.server, previous)
 				)
 			)
 			.limit(1));

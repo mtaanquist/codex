@@ -755,6 +755,7 @@ embedding_indexes (
   user_id       uuid references users on delete cascade,
   universe_id   uuid references universes on delete cascade,
   model         text,          -- the model the last full index finished with
+  server        text,          -- the server it ran on (0137): a provider, or 'custom <origin>'
   completed_at  timestamptz,   -- null until a full index reaches the end
   created_at    timestamptz,
   primary key (user_id, universe_id)
@@ -766,6 +767,7 @@ scene_chunks (
   content           text,        -- the passage as embedded
   content_hash      text,        -- sha256 of content
   model             text,
+  server            text,        -- the server that made the vector (0137, not null from 0138)
   dimensions        int,
   embedding         vector,      -- no fixed size; models differ
   scene_updated_at  timestamptz, -- the scene's updated_at when it was read
@@ -774,7 +776,7 @@ scene_chunks (
 )
 ```
 
-A row in `embedding_indexes` is the writer turning the index on for a universe. A scene is current when its passages carry the current model and its present `updated_at`. While `completed_at` is set and `model` is the writer's current model, a save queues the story's upkeep and a five-minute sweep catches anything missed, taking each writer's longest-waiting story before anyone's second. Upkeep that would be large, reaches the spend cap, or fails in a way a retry would repeat (a refused key, a rejected request) clears `completed_at`, handing the universe back to the writer; a different model waits for the writer to index again. There is no vector index: every search runs inside one writer's universe or story, which is small enough to compare exactly, and pgvector's approximate indexes need one fixed vector size where writers' models differ. The rows go with the scene through the foreign key, so scene, story, universe and account deletion need no extra step.
+A row in `embedding_indexes` is the writer turning the index on for a universe. A scene is current when its passages carry the current model and server and its present `updated_at`. While `completed_at` is set and `model` and `server` are the writer's current model and server, a save queues the story's upkeep and a five-minute sweep catches anything missed, taking each writer's longest-waiting story before anyone's second. Upkeep that would be large, reaches the spend cap, or fails in a way a retry would repeat (a refused key, a rejected request) clears `completed_at`, handing the universe back to the writer; a different model or server waits for the writer to index again. There is no vector index: every search runs inside one writer's universe or story, which is small enough to compare exactly, and pgvector's approximate indexes need one fixed vector size where writers' models differ. The rows go with the scene through the foreign key, so scene, story, universe and account deletion need no extra step.
 
 ---
 

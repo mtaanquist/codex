@@ -24,7 +24,9 @@ const stub = vi.hoisted(() => ({
 	failWith: null as Error | null,
 	// Answers only by giving up when the request is stopped.
 	hang: false,
-	entered: () => {}
+	entered: () => {},
+	// The signal the last request to the endpoint was given.
+	signal: undefined as AbortSignal | undefined
 }));
 
 vi.mock('#lib/server/db', async () => {
@@ -38,6 +40,7 @@ vi.mock('#lib/server/db', async () => {
 vi.mock('../../src/lib/server/llm/embeddings/openai.ts', () => ({
 	openaiEmbeddings: {
 		async embed(request: { input: string[] }, _c: unknown, _h: unknown, signal?: AbortSignal) {
+			stub.signal = signal;
 			if (stub.failWith) throw stub.failWith;
 			if (stub.hang) {
 				stub.entered();
@@ -294,7 +297,13 @@ describe('searching by meaning', () => {
 		stub.failWith = new EmbeddingsDisabledError();
 		expect((await refused(search({ universeId, query: 'sea' }))).status).toBe(403);
 		stub.failWith = new Error('Endpoint returned 401: Unauthorized');
-		expect((await refused(search({ universeId, query: 'sea' }))).status).toBe(502);
+		const logged = vi.spyOn(console, 'log').mockImplementation(() => {});
+		try {
+			expect((await refused(search({ universeId, query: 'sea' }))).status).toBe(502);
+			expect(logged.mock.calls.flat().join('\n')).toContain('search.meaning_failed');
+		} finally {
+			logged.mockRestore();
+		}
 	});
 
 	it('stops waiting on the endpoint once the request is closed', async () => {
@@ -305,8 +314,17 @@ describe('searching by meaning', () => {
 		const entered = new Promise<void>((resolve) => (stub.entered = resolve));
 		const pending = refused(search({ universeId, query: 'sea' }, userId, close.signal));
 		await entered;
-		close.abort();
-		expect((await pending).status).toBe(502);
+		const logged = vi.spyOn(console, 'log').mockImplementation(() => {});
+		try {
+			close.abort();
+			expect((await pending).status).toBe(502);
+			// The request to the endpoint was stopped too, and nothing is logged
+			// as a failure.
+			expect(stub.signal?.aborted).toBe(true);
+			expect(logged.mock.calls.flat().join('\n')).not.toContain('search.meaning_failed');
+		} finally {
+			logged.mockRestore();
+		}
 	});
 
 	it('asks for the key again when the saved one can no longer be read (#1912)', async () => {

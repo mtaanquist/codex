@@ -40,6 +40,15 @@ export class PassageSearchRefused extends Error {
 	}
 }
 
+// Thrown when no read place came free for the final read, after the query was
+// embedded and paid for: the call ends as busy, but its budget is spent.
+export class PassageSearchBusy extends Error {
+	constructor() {
+		super(PASSAGES_BUSY);
+		this.name = 'PassageSearchBusy';
+	}
+}
+
 // Whether passage search can answer for the writer: in one universe, or in
 // any of theirs when none is given (an outside app picks the universe per
 // call).
@@ -87,9 +96,10 @@ export type PassageSearchContext = {
 	// for the usage row of a request already paid for, which the slot must
 	// not give up on (see EmbedOptions.slot).
 	readSlot?: <T>(work: () => Promise<T>, paid: boolean) => Promise<T>;
-	// Asked at the start of each of the search's own reads: whether the
-	// caller may still search (an outside app may be disconnected while it
-	// waits). False ends the search with PassageSearchRefused.
+	// Asked at the start of each of the search's reads, embed's own unpaid
+	// ones included: whether the caller may still search (an outside app may
+	// be disconnected while it waits). False ends the search with
+	// PassageSearchRefused.
 	stillAllowed?: () => Promise<boolean>;
 	deps?: EmbedDeps;
 };
@@ -126,6 +136,9 @@ export async function searchPassages(
 			if (ctx.stillAllowed && !(await ctx.stillAllowed())) throw new PassageSearchRefused();
 			return await work();
 		}, false);
+	// The usage row of a paid request is recorded whatever happened meanwhile.
+	const embedSlot = <T>(work: () => Promise<T>, paid: boolean) =>
+		paid ? slot(work, true) : read(work);
 	if (!(await read(() => passageSearchReady(ctx.db, ctx.userId, ctx.universeId)))) {
 		return NO_PASSAGE_INDEX;
 	}
@@ -133,7 +146,7 @@ export async function searchPassages(
 		ctx.signal,
 		ctx.embedTimeoutMs ? AbortSignal.timeout(ctx.embedTimeoutMs) : undefined
 	].filter((signal): signal is AbortSignal => signal !== undefined);
-	let vector: { model: string; vector: number[] };
+	let vector: { model: string; server: string; vector: number[] };
 	try {
 		// No storyId: the query is the caller's text, not a story's.
 		const result = await embed(
@@ -143,12 +156,13 @@ export async function searchPassages(
 			{
 				meter: ctx.meter,
 				signal: signals.length > 0 ? AbortSignal.any(signals) : undefined,
-				slot: ctx.readSlot
+				slot: embedSlot
 			},
 			ctx.deps
 		);
-		vector = { model: result.model, vector: result.vectors[0] ?? [] };
+		vector = { model: result.model, server: result.server, vector: result.vectors[0] ?? [] };
 	} catch (err) {
+		if (err instanceof PassageSearchRefused) throw err;
 		if (err instanceof EmbeddingsDisabledError) return PASSAGES_OFF;
 		if (err instanceof SpendCapError) return PASSAGES_CAPPED;
 		// No place for embed's own reads: nothing was sent.
@@ -164,8 +178,9 @@ export async function searchPassages(
 		// eslint-disable-next-line preserve-caught-error -- the cause is logged above, and a cause would reach toolFailure, which reads its code
 		throw new Error(PASSAGES_FAILED);
 	}
-	// The query is paid for by now, so a full read line ends the search with
-	// an answer rather than as a call turned away before it did anything.
+	// The query is paid for by now, so a full read line ends the search as busy
+	// but paid: the call is not refunded as one turned away before it did
+	// anything.
 	let rows: Awaited<ReturnType<typeof nearestChunks>> | null;
 	try {
 		rows = await read(async () =>
@@ -175,7 +190,7 @@ export async function searchPassages(
 				: null
 		);
 	} catch (err) {
-		if (err instanceof GateBusyError) return PASSAGES_BUSY;
+		if (err instanceof GateBusyError) throw new PassageSearchBusy();
 		throw err;
 	}
 	if (!rows) return PASSAGES_OFF;

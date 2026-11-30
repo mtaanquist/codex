@@ -709,20 +709,18 @@ export type NearestChunk = {
 // The passages closest in meaning to a query vector, within the writer's own
 // live, unmuted stories in a universe (or one story) they turned the index on
 // for. query is what embed() returned for the query text: only passages of
-// that model, server and size are compared (the current server when none is
-// given). The search is exact, which is fast at the size of one writer's
+// that model, server and size are compared. The search is exact, which is fast at the size of one writer's
 // universe.
 export async function nearestChunks(
 	db: Database,
 	userId: string,
 	scope: IndexScope,
-	query: { model: string; server?: string; vector: number[] },
+	query: { model: string; server: string; vector: number[] },
 	limit = 10,
 	// Only each scene's nearest passage, so one long scene cannot fill the list.
 	opts: { onePerScene?: boolean } = {}
 ): Promise<NearestChunk[]> {
 	if (query.vector.length === 0) return [];
-	const server = query.server ?? (await embeddingsSettings(db, userId)).server;
 	const take = Math.max(1, Math.min(100, Math.floor(limit)));
 	const vector = JSON.stringify(query.vector);
 	const distinct = opts.onePerScene ? sql`distinct on (c.scene_id)` : sql``;
@@ -748,7 +746,7 @@ export async function nearestChunks(
 			join stories st on st.id = s.story_id
 			where ${indexedStories(userId, scope)}
 				and s.deleted_at is null
-				and c.model = ${query.model} and c.server = ${server}
+				and c.model = ${query.model} and c.server = ${query.server}
 				and c.dimensions = ${query.vector.length}
 			order by ${order}
 		) nearest

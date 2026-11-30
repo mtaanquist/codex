@@ -152,8 +152,14 @@ export type AssistantEnrichData = {
 };
 
 // An index job: the full index of a universe the writer started (universeId),
-// or a story's upkeep after a save or the sweep (storyId).
-export type EmbeddingsIndexData = { userId: string; universeId?: string; storyId?: string };
+// or a story's upkeep after a save or the sweep (storyId). A full index
+// carries the model and server it was started on (expect).
+export type EmbeddingsIndexData = {
+	userId: string;
+	universeId?: string;
+	storyId?: string;
+	expect?: { model: string; server: string };
+};
 
 // One scene draft: the staged row (assistant_drafts) the job writes.
 export type AssistantDraftData = {
@@ -708,7 +714,7 @@ export function createHandlers(deps: WorkerDeps) {
 		// back to the writer too; one a busy server failed waits for the sweep.
 		async embeddingsIndex(jobs: JobWithMetadata<EmbeddingsIndexData>[]) {
 			for (const job of jobs) {
-				const { userId, universeId, storyId } = job.data;
+				const { userId, universeId, storyId, expect } = job.data;
 				let result: IndexResult;
 				if (storyId) {
 					const stamp = await storyIndexStamp(db, storyId);
@@ -738,7 +744,13 @@ export function createHandlers(deps: WorkerDeps) {
 					}
 				} else if (universeId && (await embeddingIndexFor(db, userId, universeId))) {
 					result = await withJobRunSignal(boss, job, (signal) =>
-						services.indexScenes(db, { userId, scope: { universeId }, jobId: job.id, signal })
+						services.indexScenes(db, {
+							userId,
+							scope: { universeId },
+							jobId: job.id,
+							signal,
+							expect
+						})
 					);
 					// A save that moved to another model or server after the last
 					// write: what the run indexed is not current for the new one.

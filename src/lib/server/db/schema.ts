@@ -2347,7 +2347,7 @@ export const sceneChunks = pgTable(
 		// embeddingsServer), and its size. Only vectors of the same model,
 		// server and size can be compared.
 		model: text('model').notNull(),
-		server: text('server'),
+		server: text('server').notNull(),
 		dimensions: integer('dimensions').notNull(),
 		embedding: vector('embedding').notNull(),
 		sceneUpdatedAt: timestamp('scene_updated_at', { withTimezone: true }).notNull(),

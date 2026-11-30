@@ -162,7 +162,9 @@ describe('the embeddings setting', () => {
 			model: 'nomic-embed-text',
 			pricePerToken: 0.0000001
 		});
-		expect(moved).toEqual({ ok: true, moved: true });
+		// Another port is another server, so the carried-over price goes too.
+		expect(moved).toEqual({ ok: true, priceCleared: true, moved: true });
+		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
 		expect((await embeddingsView(db, userId)).hasKey).toBe(false);
 		// The key is not sent to the other server.
 		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
@@ -206,6 +208,30 @@ describe('the embeddings setting', () => {
 		await setUp({ apiKey: '' });
 		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
 		expect(requests.at(-1)?.authorization).toBe('Bearer local-key');
+	});
+
+	it('judges a server entered after an emptied base URL against the last one set (#1927, #1930)', async () => {
+		await assistantOn();
+		await setUp();
+		// Emptying the box keeps the price and is not a move.
+		expect(await setUp({ endpoint: '', apiKey: '' })).toEqual({ ok: true });
+		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000001);
+		// Another server next: the carried-over price goes, and it is a move.
+		expect(await setUp({ endpoint: otherBase, apiKey: '' })).toEqual({
+			ok: true,
+			priceCleared: true,
+			moved: true
+		});
+		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
+		// Emptied again and back to the same server: nothing changed.
+		await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: 0.0000002 });
+		expect(await setUp({ endpoint: '', apiKey: '', pricePerToken: 0.0000002 })).toEqual({
+			ok: true
+		});
+		expect(await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: 0.0000002 })).toEqual({
+			ok: true
+		});
+		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000002);
 	});
 
 	it('gives a key saved before any base URL to the first one entered', async () => {
