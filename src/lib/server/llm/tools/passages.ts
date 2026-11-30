@@ -97,8 +97,9 @@ export type PassageSearchContext = {
 	// not give up on (see EmbedOptions.slot).
 	readSlot?: <T>(work: () => Promise<T>, paid: boolean) => Promise<T>;
 	// Asked at the start of each of the search's reads, embed's own unpaid
-	// ones included: whether the caller may still search (an outside app may be disconnected while it
-	// waits). False ends the search with PassageSearchRefused.
+	// ones included: whether the caller may still search (an outside app may
+	// be disconnected while it waits). False ends the search with
+	// PassageSearchRefused.
 	stillAllowed?: () => Promise<boolean>;
 	deps?: EmbedDeps;
 };
