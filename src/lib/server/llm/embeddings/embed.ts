@@ -87,8 +87,13 @@ async function embedBatch(
 	// whatever happens to the bookkeeping after it.
 	let reply: EmbeddingResponse;
 	for (let attempt = 0; ; attempt += 1) {
-		if (meter?.wouldPassCap(config.model, ceiling, config.price)) {
-			meter.hold(meter.exceedsCap(config.model, ceiling, config.price));
+		// Only the writer's embeddings price counts, as recordEmbeddings does: the
+		// Assistant's price for a model of the same name is not this one's. With
+		// none the request cannot be priced, so only a cap already reached holds
+		// it back.
+		const price = config.price;
+		if (meter && (price ? meter.wouldPassCap(config.model, ceiling, price) : meter.capReached)) {
+			meter.hold(price ? meter.exceedsCap(config.model, ceiling, price) : false);
 			throw new SpendCapError();
 		}
 		try {

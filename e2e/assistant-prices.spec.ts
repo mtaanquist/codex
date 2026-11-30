@@ -314,3 +314,79 @@ test('the search index list reloads when indexing found running after a reload e
 	await expect(row.locator('.list-sub')).toContainText('Catching up');
 	await expect(row.locator('.list-sub')).not.toContainText('Indexing stopped');
 });
+
+test('moving embeddings to another server asks first when it would delete the search index (#1906)', async ({
+	page
+}) => {
+	await withDb(async (pool) => {
+		const { rows } = await pool.query<{ id: string }>(
+			`update users set llm_config = $2 where email = $1 returning id`,
+			[
+				EMAIL,
+				JSON.stringify({
+					enabled: true,
+					provider: 'custom',
+					endpoint: ENDPOINT,
+					embeddings: {
+						enabled: true,
+						provider: 'custom',
+						endpoint: 'http://localhost:11434/v1',
+						model: 'nomic-embed-text'
+					}
+				})
+			]
+		);
+		const ownerId = rows[0].id;
+		const name = `Moved ${Date.now()}`;
+		const universe = await pool.query<{ id: string }>(
+			`insert into universes (owner_id, name, slug) values ($1, $2, $3) returning id`,
+			[ownerId, name, name.toLowerCase().replace(/\s+/g, '-')]
+		);
+		await pool.query(
+			`insert into stories (universe_id, owner_id, title, slug) values ($1, $2, 'Tides', $3)`,
+			[universe.rows[0].id, ownerId, `tides-${Date.now()}`]
+		);
+		await pool.query(
+			`insert into embedding_indexes (user_id, universe_id, model, completed_at) values ($1, $2, 'nomic-embed-text', now())`,
+			[ownerId, universe.rows[0].id]
+		);
+	});
+	let saves = 0;
+	page.on('request', (request) => {
+		if (/\?\/saveEmbeddings$/.test(request.url())) saves += 1;
+	});
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	const url = section.getByLabel('Embeddings base URL', { exact: true });
+	const prompt = page.getByRole('alertdialog');
+
+	// The same machine under another name: no key or price to lose, but the
+	// index would go.
+	await url.fill('http://127.0.0.1:11434/v1');
+	await url.blur();
+	await expect(prompt).toContainText('The search index of every universe is deleted.');
+	await prompt.getByRole('button', { name: 'Cancel' }).click();
+	await expect(url).toHaveValue('http://localhost:11434/v1');
+	expect(saves).toBe(0);
+
+	// A new path on the same server saves without asking.
+	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await url.fill('http://localhost:11434/api/v1');
+	await url.blur();
+	await saved;
+	// The save is applied (the page reloads its data) once it says so.
+	await expect(section.locator('.fs-ok')).toHaveText('Saved.');
+	await expect(prompt).toHaveCount(0);
+
+	// A provider switch says so too, and that the model name is cleared.
+	await section.getByLabel('Embeddings provider').selectOption('openai');
+	await expect(prompt).toContainText('the model name');
+	await expect(prompt).toContainText('The search index of every universe is deleted.');
+	const switched = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await confirmPrompt(page, 'Switch provider');
+	await switched;
+	await expect(section.locator('.fs-ok')).toContainText(
+		'The search index was deleted because the embeddings server changed.'
+	);
+	await expect(section.locator('.fs-ok')).toContainText('The model name was cleared');
+});

@@ -147,9 +147,9 @@ export const readGate = createCallGate({
 	waitMs: READ_WAIT_TIMEOUT_MS
 });
 
-// Passage searches. Each waits on the writer's embeddings endpoint before it
-// reads, so on the reading calls' places a slow endpoint would hold up the
-// writer's other reads.
+// Passage searches. Each waits on the writer's embeddings endpoint, so on the
+// reading calls' places a slow endpoint would hold up the writer's other
+// reads. A search takes a reading place only for its own reads.
 export const passageGate = createCallGate({
 	perWriter: MAX_PASSAGE_CALLS_PER_WRITER,
 	total: MAX_PASSAGE_CALLS_RUNNING,

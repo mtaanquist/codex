@@ -1,7 +1,7 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
 import { readAssistantPayload } from '#lib/server/llm/assistant-route';
-import { EmbeddingsDisabledError } from '#lib/server/llm/embeddings';
+import { EmbeddingsDisabledError, EmbeddingsKeyError } from '#lib/server/llm/embeddings';
 import { SpendCapError } from '#lib/server/llm/spend';
 import { errorFields, logEvent } from '#lib/server/log';
 import { rateLimit } from '#lib/server/rate-limit';
@@ -54,6 +54,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		if (err instanceof EmbeddingsDisabledError) {
 			error(403, 'Embeddings are off. Turn them on from your account Assistant page.');
 		}
+		// Trying again does not help: the writer enters the key again.
+		if (err instanceof EmbeddingsKeyError) error(409, err.message);
 		if (err instanceof SpendCapError) {
 			error(403, 'This search could take you past your spend cap, so it was not sent.');
 		}

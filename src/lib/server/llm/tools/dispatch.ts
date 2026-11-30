@@ -130,6 +130,10 @@ export type ToolContext = {
 		// Shorter limits for a staging call's transaction, in place of the
 		// constants. For tests.
 		timeouts?: { lockMs?: number; transactionMs?: number };
+		// search_passages: the longest its embeddings request may take, and the
+		// place its database reads wait for (see PassageSearchContext).
+		embedTimeoutMs?: number;
+		readSlot?: <T>(work: () => Promise<T>) => Promise<T>;
 	};
 };
 
@@ -327,7 +331,7 @@ function toolFailure(err: unknown): ToolOutcome {
 	return {
 		result:
 			err instanceof Error && !fromDatabase
-				? `Tool error: ${err.message}.`
+				? `Tool error: ${err.message.replace(/\.$/, '')}.`
 				: 'Tool error: the request could not be completed.',
 		staged: false,
 		failed: true,
@@ -717,6 +721,8 @@ async function passageSearch(ctx: ToolContext, query: string, limit: unknown): P
 					: { universeId: ctx.universeId },
 			meter: ctx.meter,
 			signal: ctx.signal,
+			embedTimeoutMs: ctx.external?.embedTimeoutMs,
+			readSlot: ctx.external?.readSlot,
 			deps: ctx.embedDeps
 		},
 		query,

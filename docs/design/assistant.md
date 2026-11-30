@@ -283,7 +283,13 @@ re-embed is a cost they should see first. A move to another server (a new
 provider or endpoint origin) also drops the writer's rows and clears the
 recorded model, since another server may give other vectors under the same
 model name, and a run that finds the model changed mid-way stops rather than
-store the new model's vectors under the old name. Upkeep that would send more than
+store the new model's vectors under the old name. Each write of a scene's rows,
+and the record of a finished index, reads the users row `FOR SHARE` and checks
+the model and server against the run's; the save updates that row before it
+drops the index, so the two cannot interleave. The account page asks before a
+save that would drop an index, and the save's reply says when it did. Starting
+a full index clears `completed_at`, so one that stops early reads as not
+finished. Upkeep that would send more than
 `EMBED_CONFIRM_TOKENS` (a long story pasted or imported) or that reaches the
 spend cap clears `completed_at` instead, handing the universe back to the
 writer with an estimate, so the sweep cannot spend a cap's worth every five
@@ -346,8 +352,10 @@ text may say more than the writer meant to send another provider; the
 EmbeddingsKeyError text, which is ours, passes. On the MCP endpoint it has a
 budget of its own (`PASSAGE_CALLS_PER_MINUTE`, 30 a grant and 60 a writer, as
 tight as search by meaning in the app) and its own call gate (`passageGate`,
-one at a time per writer), so a slow embeddings endpoint never holds the
-places of the writer's other reads.
+one at a time per writer, many in the process), so a slow embeddings endpoint
+never holds the places of the writer's other reads or another writer's
+searches. Its two database reads each take a place on the reading gate, and its
+embeddings request has a 30 second deadline (`PASSAGE_EMBED_TIMEOUT_MS`).
 
 ### Unnamed passages in Suggest details (#1786)
 

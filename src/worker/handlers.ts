@@ -82,6 +82,7 @@ import {
 	estimateEmbeddingIndex,
 	indexScenes,
 	indexStopReason,
+	MODEL_CHANGED_MESSAGE,
 	reopenEmbeddingIndex,
 	storiesBehindIndex,
 	storyIndexOwner,
@@ -725,8 +726,13 @@ export function createHandlers(deps: WorkerDeps) {
 					result = await withJobRunSignal(boss, job, (signal) =>
 						services.indexScenes(db, { userId, scope: { universeId }, jobId: job.id, signal })
 					);
-					if (result.complete) {
-						await completeEmbeddingIndex(db, userId, universeId, result.model);
+					// A save that moved to another model or server after the last
+					// write dropped what the run indexed: not a finished index.
+					if (
+						result.complete &&
+						!(await completeEmbeddingIndex(db, userId, universeId, result.model, result.server))
+					) {
+						result = { ...result, complete: false, error: MODEL_CHANGED_MESSAGE };
 					}
 				} else continue;
 				const { complete, ...counts } = result;

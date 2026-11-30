@@ -6,7 +6,13 @@ import { tokensForChars } from '../context/budgets.ts';
 import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
 import { chunkHash, chunkScene, WHITE_SPACE_CLASS } from './chunks.ts';
-import { embeddingsServer, embeddingsSettings, EmbeddingsKeyError, storyMuted } from './config.ts';
+import {
+	embeddingsServer,
+	embeddingsSettings,
+	EmbeddingsKeyError,
+	heldEmbeddingsSettings,
+	storyMuted
+} from './config.ts';
 import { EMBEDDING_PRESETS } from './presets.ts';
 import { isTransientFailure } from '../retry.ts';
 import {
@@ -113,18 +119,31 @@ async function dropTrashedChunks(db: Database, userId: string, scope: IndexScope
 
 type Passage = { content: string; hash: string; vector?: number[] };
 
+// The model and server a run embeds with (see embeddingsServer).
+type RunModel = { userId: string; model: string; server: string };
+
+// Whether the writer's settings, held until the transaction ends, are still
+// the ones the run started with.
+async function stillRunModel(tx: Database, run: RunModel): Promise<boolean> {
+	const now = await heldEmbeddingsSettings(tx, run.userId);
+	return now.model === run.model && embeddingsServer(now) === run.server;
+}
+
 // Replaces a scene's passages with ones read at updatedAt. A run that read the
 // scene earlier than the passages already stored leaves them alone, and a
 // scene trashed or deleted meanwhile, or one whose index was turned off,
-// gets none.
+// gets none. Throws ModelChangedError when the writer moved to another model
+// or server since the run started: a save that changes them drops the index,
+// so passages written after it would be the old server's under the new name.
 async function writeSceneChunks(
 	db: Database,
+	run: RunModel,
 	scene: StaleScene,
 	passages: Passage[],
-	model: string,
 	dimensions: number
 ): Promise<boolean> {
 	return await db.transaction(async (tx) => {
+		if (!(await stillRunModel(tx, run))) throw new ModelChangedError();
 		await tx.execute(
 			sql`select pg_advisory_xact_lock(hashtextextended(${`scene-chunks:${scene.id}`}, 0))`
 		);
@@ -152,7 +171,7 @@ async function writeSceneChunks(
 					chunkIndex,
 					content: p.content,
 					contentHash: p.hash,
-					model,
+					model: run.model,
 					dimensions,
 					embedding: p.vector!,
 					sceneUpdatedAt: sql`${scene.updatedAt}::timestamptz`
@@ -164,8 +183,9 @@ async function writeSceneChunks(
 }
 
 export type IndexResult = {
-	// The embeddings model the run used.
+	// The embeddings model the run used, and the server (see embeddingsServer).
 	model: string;
+	server: string;
 	// Scenes brought up to date, and passages embedded or kept from before.
 	scenes: number;
 	embedded: number;
@@ -199,9 +219,11 @@ type Work = { scene: StaleScene; passages: Passage[]; missing: string[] };
 
 // The writer changed the model or server while a run was going: the vectors
 // it now gets belong to the new one, which a full index has to start over with.
+export const MODEL_CHANGED_MESSAGE =
+	'The embeddings model or server changed while indexing. Index again to use the new one.';
 class ModelChangedError extends Error {
 	constructor() {
-		super('The embeddings model or server changed while indexing. Index again to use the new one.');
+		super(MODEL_CHANGED_MESSAGE);
 		this.name = 'ModelChangedError';
 	}
 }
@@ -222,8 +244,11 @@ export async function indexScenes(
 ): Promise<IndexResult> {
 	const { userId, scope } = opts;
 	const config = await embeddingsSettings(db, userId);
+	const server = embeddingsServer(config);
+	const run: RunModel = { userId, model: config.model, server };
 	const result: IndexResult = {
 		model: config.model,
+		server,
 		scenes: 0,
 		embedded: 0,
 		reused: 0,
@@ -233,7 +258,6 @@ export async function indexScenes(
 	if (!config.ready) return { ...result, disabled: true };
 	const meter = await jobSpendMeter(db, { userId, jobId: opts.jobId });
 	result.removed += await dropTrashedChunks(db, userId, scope);
-	const server = embeddingsServer(config);
 	// Checked after each request, before its vectors are stored: a change
 	// saved while the request ran has already dropped the index.
 	const stillSame = async (embedded: EmbedResult) => {
@@ -292,7 +316,7 @@ export async function indexScenes(
 			dimensions = again.dimensions;
 			sent += passages.length;
 		}
-		if (await writeSceneChunks(db, work.scene, passages, config.model, dimensions)) {
+		if (await writeSceneChunks(db, run, work.scene, passages, dimensions)) {
 			if (passages.length === 0) result.removed += 1;
 			else result.scenes += 1;
 			result.embedded += sent;
@@ -381,28 +405,45 @@ export async function embeddingIndexFor(
 	return row ?? null;
 }
 
-// Turns the index on for a universe. Its first full index is the caller's to
-// queue.
+// Turns the index on for a universe, ahead of a full index, which is the
+// caller's to queue. One already on reads as not finished until that full
+// index ends, so a run that stops early is shown as one to continue.
 export async function enableEmbeddingIndex(
 	db: Database,
 	userId: string,
 	universeId: string
 ): Promise<void> {
-	await db.insert(embeddingIndexes).values({ userId, universeId }).onConflictDoNothing();
+	await db
+		.insert(embeddingIndexes)
+		.values({ userId, universeId })
+		.onConflictDoUpdate({
+			target: [embeddingIndexes.userId, embeddingIndexes.universeId],
+			set: { completedAt: null }
+		});
 }
 
-// Records a full index that reached the end with this model, so the worker
-// keeps it current from now on.
+// Records a full index that reached the end with this model (and server,
+// when given), so the worker keeps it current from now on. False, recording
+// nothing, when the writer has moved to another model or server since: the
+// save that did so dropped what the run indexed.
 export async function completeEmbeddingIndex(
 	db: Database,
 	userId: string,
 	universeId: string,
-	model: string
-): Promise<void> {
-	await db
-		.update(embeddingIndexes)
-		.set({ model, completedAt: sql`now()` })
-		.where(and(eq(embeddingIndexes.userId, userId), eq(embeddingIndexes.universeId, universeId)));
+	model: string,
+	server?: string
+): Promise<boolean> {
+	return await db.transaction(async (tx) => {
+		const now = await heldEmbeddingsSettings(tx, userId);
+		if (now.model !== model || (server !== undefined && embeddingsServer(now) !== server)) {
+			return false;
+		}
+		await tx
+			.update(embeddingIndexes)
+			.set({ model, completedAt: sql`now()` })
+			.where(and(eq(embeddingIndexes.userId, userId), eq(embeddingIndexes.universeId, universeId)));
+		return true;
+	});
 }
 
 // Hands the story's universe back to the writer: upkeep stops until they

@@ -51,7 +51,8 @@ const { saveAccountLlmConfig, saveStoryLlmOverride } =
 	await import('../../src/lib/server/llm/config');
 const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
 const { SpendCapError } = await import('../../src/lib/server/llm/spend');
-const { EmbeddingsDisabledError } = await import('../../src/lib/server/llm/embeddings');
+const { EmbeddingsDisabledError, EmbeddingsKeyError } =
+	await import('../../src/lib/server/llm/embeddings');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
 	await import('../../src/lib/server/llm/embeddings/scene-index');
 const route = await import('../../src/routes/api/search/meaning/+server');
@@ -286,5 +287,30 @@ describe('searching by meaning', () => {
 		expect((await refused(search({ universeId, query: 'sea' }))).status).toBe(403);
 		stub.failWith = new Error('Endpoint returned 401: Unauthorized');
 		expect((await refused(search({ universeId, query: 'sea' }))).status).toBe(502);
+	});
+
+	it('asks for the key again when the saved one can no longer be read (#1912)', async () => {
+		await makeScene(storyId, 'Harbour', 'The sea.');
+		await indexUniverse(userId, universeId);
+		// A key saved under another APP_SECRET.
+		const secret = process.env.APP_SECRET;
+		process.env.APP_SECRET = 'another-secret';
+		try {
+			await saveEmbeddingsConfig(db, userId, {
+				enabled: true,
+				provider: 'custom',
+				endpoint: 'http://embeddings.test/v1',
+				apiKey: 'sk-old',
+				model: 'fake-embed'
+			});
+		} finally {
+			process.env.APP_SECRET = secret;
+		}
+		stub.inputs = [];
+		expect(await refused(search({ universeId, query: 'sea' }))).toEqual({
+			status: 409,
+			message: new EmbeddingsKeyError().message
+		});
+		expect(stub.inputs).toEqual([]);
 	});
 });

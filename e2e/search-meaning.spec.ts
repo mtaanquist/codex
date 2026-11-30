@@ -32,6 +32,7 @@ test('the palette searches by meaning only where there is an index, and only on 
 	await page.keyboard.press('Escape');
 
 	const searches: string[] = [];
+	let held: Promise<void> = Promise.resolve();
 	await page.route('**/api/search/meaning*', async (route) => {
 		const request = route.request();
 		if (request.method() === 'GET') {
@@ -39,6 +40,7 @@ test('the palette searches by meaning only where there is an index, and only on 
 			return;
 		}
 		searches.push((request.postDataJSON() as { query: string }).query);
+		await held;
 		await route.fulfill({
 			json: {
 				results: [
@@ -78,6 +80,36 @@ test('the palette searches by meaning only where there is an index, and only on 
 	await modes.getByRole('button', { name: 'Words' }).click();
 	await page.getByLabel('Search everything').fill('new scene');
 	await expect(page.getByRole('option', { name: 'Command New scene' })).toBeVisible();
+
+	// A meaning search that lands after the switch back to words does not move
+	// the highlight there (#1912).
+	let release = () => {};
+	held = new Promise<void>((resolve) => (release = resolve));
+	await modes.getByRole('button', { name: 'Meaning' }).click();
+	await page.getByLabel('Search by meaning').fill('a slow one');
+	const landed = page.waitForResponse(
+		(r) => r.url().includes('/api/search/meaning') && r.request().method() === 'POST'
+	);
+	await page.keyboard.press('Enter');
+	await expect.poll(() => searches.at(-1)).toBe('a slow one');
+	await modes.getByRole('button', { name: 'Words' }).click();
+	const words = page.waitForResponse((r) => r.url().includes('/api/search?q=new'));
+	await page.getByLabel('Search everything').fill('new');
+	await words;
+	const options = page.getByRole('option');
+	await expect(options.nth(1)).toBeVisible();
+	// Until the words results are drawn they reset the highlight, so move it
+	// until it stays.
+	await expect(async () => {
+		await page.keyboard.press('ArrowUp');
+		await page.keyboard.press('ArrowDown');
+		await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true', { timeout: 300 });
+	}).toPass();
+	release();
+	await landed;
+	await page.waitForTimeout(200);
+	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+	held = Promise.resolve();
 
 	// A result opens its scene.
 	await modes.getByRole('button', { name: 'Meaning' }).click();

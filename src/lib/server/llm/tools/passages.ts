@@ -68,8 +68,16 @@ export type PassageSearchContext = {
 	universeId: string;
 	meter?: SpendMeter;
 	signal?: AbortSignal;
+	// The longest the embeddings request may take, where the caller has no
+	// run of its own to stop it (an outside app's call).
+	embedTimeoutMs?: number;
+	// Runs a database read in a place the caller keeps for reads, so a slow
+	// endpoint holds no such place while the query is embedded.
+	readSlot?: <T>(work: () => Promise<T>) => Promise<T>;
 	deps?: EmbedDeps;
 };
+
+const anySlot = <T>(work: () => Promise<T>) => work();
 
 function clampLimit(value: unknown): number {
 	const n = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : NaN;
@@ -95,7 +103,14 @@ export async function searchPassages(
 	}
 	// Checked on every call: the tool list an app or a turn was given may be
 	// older than the index, and an app names its universe per call.
-	if (!(await passageSearchReady(ctx.db, ctx.userId, ctx.universeId))) return NO_PASSAGE_INDEX;
+	const readSlot = ctx.readSlot ?? anySlot;
+	if (!(await readSlot(() => passageSearchReady(ctx.db, ctx.userId, ctx.universeId)))) {
+		return NO_PASSAGE_INDEX;
+	}
+	const signals = [
+		ctx.signal,
+		ctx.embedTimeoutMs ? AbortSignal.timeout(ctx.embedTimeoutMs) : undefined
+	].filter((signal): signal is AbortSignal => signal !== undefined);
 	let vector: { model: string; vector: number[] };
 	try {
 		// No storyId: the query is the caller's text, not a story's.
@@ -103,7 +118,7 @@ export async function searchPassages(
 			ctx.db,
 			ctx.userId,
 			[text],
-			{ meter: ctx.meter, signal: ctx.signal },
+			{ meter: ctx.meter, signal: signals.length > 0 ? AbortSignal.any(signals) : undefined },
 			ctx.deps
 		);
 		vector = { model: result.model, vector: result.vectors[0] ?? [] };
@@ -113,12 +128,17 @@ export async function searchPassages(
 		// The key error's text is ours and tells the writer what to do. An
 		// endpoint's own reply is not passed on to the chat model, which may be
 		// another provider and could repeat it.
-		if (err instanceof EmbeddingsKeyError || ctx.signal?.aborted) throw err;
+		if (err instanceof EmbeddingsKeyError) throw err;
+		// The run was stopped: nothing to tell the model, and the endpoint's own
+		// error must not reach it either.
+		if (ctx.signal?.aborted) throw new DOMException('The search was stopped.', 'AbortError');
 		logEvent('warn', 'embeddings.search_failed', { userId: ctx.userId, ...errorFields(err) });
 		// eslint-disable-next-line preserve-caught-error -- the cause is logged above, and a cause would reach toolFailure, which reads its code
 		throw new Error(PASSAGES_FAILED);
 	}
-	const rows = await nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit));
+	const rows = await readSlot(() =>
+		nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit))
+	);
 	return JSON.stringify({
 		passages: rows.map((row) => ({
 			sceneId: row.sceneId,
