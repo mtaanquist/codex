@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	CAP_NOT_APPLIED_EMBEDDINGS_MESSAGE,
 	CAP_NOT_APPLIED_MESSAGE,
 	CAP_NOT_APPLIED_NO_USAGE_MESSAGE,
 	SpendMeter,
@@ -191,6 +192,25 @@ describe('SpendMeter', () => {
 		meter.record('other', { promptTokens: 100, completionTokens: 10 });
 		expect(meter.notApplied).toBe(true);
 		expect(meter.notAppliedMessage).toBe(CAP_NOT_APPLIED_MESSAGE);
+	});
+
+	it('names the embeddings price when that is the one missing', () => {
+		const meter = new SpendMeter({ pricing, capUsd: 1 });
+		meter.recordEmbeddings('embed', { promptTokens: 100, completionTokens: 0 });
+		expect(meter.notApplied).toBe(true);
+		expect(meter.notAppliedMessage).toBe(CAP_NOT_APPLIED_EMBEDDINGS_MESSAGE);
+		// A priced embeddings request is metered as any other.
+		const priced = new SpendMeter({ capUsd: 1 });
+		priced.recordEmbeddings(
+			'embed',
+			{ promptTokens: 100, completionTokens: 0 },
+			{
+				prompt: 0.001,
+				completion: 0
+			}
+		);
+		expect(priced.spentUsd).toBeCloseTo(0.1, 10);
+		expect(priced.notApplied).toBe(false);
 	});
 
 	it('flags a priced run the endpoint reported no token counts for', () => {

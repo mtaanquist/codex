@@ -340,6 +340,7 @@ describe('embed', () => {
 		const meter = new SpendMeter({ capUsd: 1 });
 		await embed(db, userId, ['a'], { meter }, { http });
 		expect(meter.notApplied).toBe(true);
+		expect(meter.notAppliedMessage).toMatch(/embeddings model has no price/);
 		const [row] = await db.select().from(assistantUsage);
 		expect(row.price).toBeNull();
 	});

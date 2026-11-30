@@ -399,6 +399,12 @@
 		selected = 0;
 		inputEl?.focus();
 		if (next === 'words') search();
+		else {
+			// A words search still on its way must not land and move the
+			// highlight in the meaning list.
+			clearTimeout(searchTimer);
+			searchSeq++;
+		}
 	}
 
 	async function searchByMeaning() {

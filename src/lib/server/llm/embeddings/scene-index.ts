@@ -609,11 +609,17 @@ export async function nearestChunks(
 	userId: string,
 	scope: IndexScope,
 	query: { model: string; vector: number[] },
-	limit = 10
+	limit = 10,
+	// Only each scene's nearest passage, so one long scene cannot fill the list.
+	opts: { onePerScene?: boolean } = {}
 ): Promise<NearestChunk[]> {
 	if (query.vector.length === 0) return [];
 	const take = Math.max(1, Math.min(100, Math.floor(limit)));
 	const vector = JSON.stringify(query.vector);
+	const distinct = opts.onePerScene ? sql`distinct on (c.scene_id)` : sql``;
+	const order = opts.onePerScene
+		? sql`c.scene_id, distance, c.chunk_index`
+		: sql`distance, c.scene_id, c.chunk_index`;
 	const { rows } = await db.execute<{
 		scene_id: string;
 		story_id: string;
@@ -624,16 +630,19 @@ export async function nearestChunks(
 		story_title: string;
 		distance: number;
 	}>(sql`
-		select c.scene_id, s.story_id, st.universe_id, c.chunk_index, c.content,
-			s.title as scene_title, st.title as story_title,
-			(c.embedding <=> ${vector}::vector) as distance
-		from scene_chunks c
-		join scenes s on s.id = c.scene_id
-		join stories st on st.id = s.story_id
-		where ${indexedStories(userId, scope)}
-			and s.deleted_at is null
-			and c.model = ${query.model} and c.dimensions = ${query.vector.length}
-		order by distance, c.scene_id, c.chunk_index
+		select * from (
+			select ${distinct} c.scene_id, s.story_id, st.universe_id, c.chunk_index, c.content,
+				s.title as scene_title, st.title as story_title,
+				(c.embedding <=> ${vector}::vector) as distance
+			from scene_chunks c
+			join scenes s on s.id = c.scene_id
+			join stories st on st.id = s.story_id
+			where ${indexedStories(userId, scope)}
+				and s.deleted_at is null
+				and c.model = ${query.model} and c.dimensions = ${query.vector.length}
+			order by ${order}
+		) nearest
+		order by distance, scene_id, chunk_index
 		limit ${take}
 	`);
 	return rows.map((r) => ({

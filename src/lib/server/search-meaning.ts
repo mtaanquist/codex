@@ -13,10 +13,8 @@ export type { MeaningResult } from '#lib/wire-types';
 
 // Longer than any description of a scene needs to be.
 export const MEANING_QUERY_MAX = 500;
-// Scenes listed, and passages read to find them: a scene can hold several of
-// the nearest passages, and only its best one is shown.
+// Scenes listed, each with its nearest passage.
 const SCENES = 10;
-const PASSAGES = 40;
 const PASSAGE_CHARS = 320;
 
 // The passage as a result line: white space folded, cut at a word near
@@ -41,20 +39,16 @@ export async function searchByMeaning(
 	const text = query.trim();
 	if (!text) return [];
 	const { model, vectors } = await embed(db, userId, [text], {}, deps);
-	const chunks = await nearestChunks(
+	const best = await nearestChunks(
 		db,
 		userId,
 		{ universeId },
 		{ model, vector: vectors[0] },
-		PASSAGES
+		SCENES,
+		{ onePerScene: true }
 	);
-	const best = new Map<string, (typeof chunks)[number]>();
-	for (const chunk of chunks) {
-		if (!best.has(chunk.sceneId)) best.set(chunk.sceneId, chunk);
-		if (best.size === SCENES) break;
-	}
-	if (best.size === 0) return [];
-	const storyIds = [...new Set([...best.values()].map((c) => c.storyId))];
+	if (best.length === 0) return [];
+	const storyIds = [...new Set(best.map((c) => c.storyId))];
 	const slugs = new Map(
 		(
 			await db
@@ -63,7 +57,7 @@ export async function searchByMeaning(
 				.where(and(inArray(stories.id, storyIds), eq(stories.ownerId, userId)))
 		).map((row) => [row.id, row.slug])
 	);
-	return [...best.values()].flatMap((chunk) => {
+	return best.flatMap((chunk) => {
 		const slug = slugs.get(chunk.storyId);
 		if (!slug) return [];
 		return [

@@ -77,6 +77,12 @@ function clampLimit(value: unknown): number {
 	return Math.max(1, Math.min(MAX_PASSAGES, n));
 }
 
+// Cosine distance (0 to 2) as the 0 to 1 similarity the tool promises: 1 is
+// the closest, and a passage pointing away from the query reads as 0.
+export function similarityOf(distance: number): number {
+	return Math.round(Math.max(0, Math.min(1, 1 - distance)) * 1000) / 1000;
+}
+
 export async function searchPassages(
 	ctx: PassageSearchContext,
 	query: string,
@@ -119,8 +125,7 @@ export async function searchPassages(
 			storyId: row.storyId,
 			storyTitle: row.storyTitle,
 			text: row.content.slice(0, MAX_PASSAGE_CHARS),
-			// Cosine similarity: 1 is the closest.
-			similarity: Math.round((1 - row.distance) * 1000) / 1000
+			similarity: similarityOf(row.distance)
 		}))
 	});
 }
