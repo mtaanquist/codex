@@ -418,6 +418,97 @@ test('moving embeddings to another server keeps the search index and says it nee
 	await expect(row.locator('.list-sub')).toContainText('another embeddings model or server');
 });
 
+test('the index question closes when the embeddings settings change, and a stale start asks again (#1942)', async ({
+	page
+}) => {
+	const universeName = await withDb(async (pool) => {
+		const { rows } = await pool.query<{ id: string }>(
+			`update users set llm_config = $2 where email = $1 returning id`,
+			[
+				EMAIL,
+				JSON.stringify({
+					enabled: true,
+					provider: 'custom',
+					endpoint: ENDPOINT,
+					embeddings: {
+						enabled: true,
+						provider: 'custom',
+						endpoint: 'http://localhost:11434/v1',
+						model: 'nomic-embed-text'
+					}
+				})
+			]
+		);
+		const name = `Asked ${Date.now()}`;
+		const universe = await pool.query<{ id: string }>(
+			`insert into universes (owner_id, name, slug) values ($1, $2, $3) returning id`,
+			[rows[0].id, name, name.toLowerCase().replace(/\s+/g, '-')]
+		);
+		await pool.query(
+			`insert into stories (universe_id, owner_id, title, slug) values ($1, $2, 'Tides', $3)`,
+			[universe.rows[0].id, rows[0].id, `tides-${Date.now()}`]
+		);
+		return name;
+	});
+	// A large estimate made with the settings as saved; a start is refused as
+	// made with settings that changed since.
+	let estimates = 0;
+	let starts = 0;
+	await page.route('**/api/assistant/embeddings-index', async (route) => {
+		const body = route.request().postDataJSON() as { estimate?: boolean };
+		if (body.estimate) {
+			estimates += 1;
+			const model = await page
+				.locator('#assistant-embeddings')
+				.getByLabel('Embeddings model', { exact: true })
+				.inputValue();
+			await route.fulfill({
+				json: {
+					model,
+					server: 'custom http://localhost:11434',
+					price: null,
+					scenes: 1,
+					estTokens: 500000,
+					confirm: true
+				}
+			});
+			return;
+		}
+		starts += 1;
+		await route.fulfill({
+			status: 412,
+			json: { message: 'Your embeddings settings changed. Check the new estimate.' }
+		});
+	});
+
+	await gotoReady(page, '/account/assistant');
+	const model = page
+		.locator('#assistant-embeddings')
+		.getByLabel('Embeddings model', { exact: true });
+	const row = page
+		.locator('#assistant-embeddings-index .list-row')
+		.filter({ has: page.locator('.list-title', { hasText: universeName }) });
+	const question = row.getByText('Indexing sends 1 scene, about 500,000 tokens');
+
+	await row.getByRole('button', { name: 'Index', exact: true }).click();
+	await expect(question).toBeVisible();
+	// Another model saved: the estimate no longer holds, so the question goes.
+	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await model.fill('mxbai-embed-large');
+	await model.blur();
+	await saved;
+	await expect(question).toHaveCount(0);
+
+	// A start the server refuses as stale shows why, and the new estimate.
+	await row.getByRole('button', { name: 'Index', exact: true }).click();
+	await expect(question).toBeVisible();
+	await row.getByRole('button', { name: 'Index', exact: true }).click();
+	await expect(row).toContainText('Your embeddings settings changed. Check the new estimate.');
+	await expect(question).toBeVisible();
+	expect(starts).toBe(1);
+	expect(estimates).toBe(3);
+});
+
 // #1919: the key box empties only for the save that carried the key, and only
 // while it still holds that key.
 for (const form of [

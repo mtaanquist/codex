@@ -386,8 +386,31 @@
 	// The search index of each universe. Indexing runs in the background and
 	// shows in Background jobs; the list reloads when it ends.
 	type IndexStatus = (typeof data.embeddingIndexes)[number];
-	type IndexEstimate = { scenes: number; estTokens: number; estCostUsd?: number; confirm: boolean };
-	let indexAsk = $state<{ universeId: string; name: string; estimate: IndexEstimate } | null>(null);
+	type IndexEstimate = {
+		model: string;
+		server: string;
+		price: number | null;
+		scenes: number;
+		estTokens: number;
+		estCostUsd?: number;
+		confirm: boolean;
+	};
+	let indexAsk = $state<{ index: IndexStatus; estimate: IndexEstimate } | null>(null);
+	// An estimate made with other settings than the saved ones is out of date:
+	// the question goes once the embeddings form saves another model, server or
+	// price.
+	$effect(() => {
+		const ask = indexAsk;
+		if (!ask) return;
+		const e = data.embeddings;
+		if (
+			ask.estimate.model !== e.model ||
+			ask.estimate.server !== e.server ||
+			ask.estimate.price !== (e.pricePerToken ?? null)
+		) {
+			indexAsk = null;
+		}
+	});
 	let indexBusy = $state<string | null>(null);
 	let indexNote = $state<{ universeId: string; text: string } | null>(null);
 	const indexing = (universeId: string) =>
@@ -438,10 +461,11 @@
 		});
 	}
 
-	// Count first, then index at once when it is small, or ask.
-	async function askIndex(index: IndexStatus) {
+	// Count first, then index at once when it is small, or ask. always asks
+	// whatever the size, after the settings changed under an earlier estimate.
+	async function askIndex(index: IndexStatus, always = false) {
 		indexAsk = null;
-		indexNote = null;
+		if (!always) indexNote = null;
 		indexBusy = index.universeId;
 		let estimate: IndexEstimate | null = null;
 		try {
@@ -458,20 +482,35 @@
 		}
 		indexBusy = null;
 		if (!estimate) return;
-		if (estimate.confirm) {
-			indexAsk = { universeId: index.universeId, name: index.name, estimate };
+		if (estimate.confirm || always) {
+			indexAsk = { index, estimate };
 			return;
 		}
-		await runIndex(index.universeId, index.name);
+		await runIndex(index, estimate);
 	}
 
-	async function runIndex(universeId: string, name: string) {
+	async function runIndex(index: IndexStatus, estimate: IndexEstimate) {
 		indexAsk = null;
-		indexBusy = universeId;
+		indexBusy = index.universeId;
+		let changed: string | null = null;
 		try {
-			await startEmbeddingsIndex({ universeId, name: `"${name}"` });
+			await startEmbeddingsIndex({
+				universeId: index.universeId,
+				name: `"${index.name}"`,
+				estimated: { model: estimate.model, server: estimate.server, price: estimate.price },
+				onJobId: (_jobId, failure) => {
+					if (failure?.reason === 'rejected' && failure.status === 412) changed = failure.message;
+				}
+			});
 		} finally {
 			indexBusy = null;
+		}
+		if (changed !== null) {
+			// Reload first, so the settings shown match the new estimate.
+			await reloadKeepingTyped(invalidateAll);
+			indexNote = { universeId: index.universeId, text: changed };
+			await askIndex(index, true);
+			return;
 		}
 		// Also for a job that never started: the universe was turned on before
 		// it was queued.
@@ -1292,7 +1331,7 @@
 									<div class="list-main">
 										<div class="list-title">{index.name}</div>
 										<div class="list-sub">{indexStatusText(index)}</div>
-										{#if indexAsk?.universeId === index.universeId}
+										{#if indexAsk?.index.universeId === index.universeId}
 											<p class="field-hint">
 												Indexing sends {estimatePhrase(indexAsk.estimate)} to your embeddings model.
 											</p>
@@ -1300,7 +1339,7 @@
 												<button
 													type="button"
 													class="btn btn-primary btn-sm"
-													onclick={() => runIndex(index.universeId, index.name)}
+													onclick={() => indexAsk && runIndex(indexAsk.index, indexAsk.estimate)}
 												>
 													Index
 												</button>
@@ -1317,7 +1356,7 @@
 											<FormStatus error={indexNote.text} />
 										{/if}
 									</div>
-									{#if indexAsk?.universeId !== index.universeId}
+									{#if indexAsk?.index.universeId !== index.universeId}
 										{#if !running && index.state !== 'current' && data.embeddings.ready}
 											<button
 												type="button"

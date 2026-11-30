@@ -164,6 +164,9 @@ export type EmbeddingsSettings = {
 	endpoint: string;
 	// See embeddingsServer.
 	server: string;
+	// The server an index is judged against: server, or the last one set while
+	// a custom base URL is empty, so emptying the box does not read as a move.
+	indexServer: string;
 	model: string;
 	// The price as the usage log and the spend meter take it; undefined when
 	// the writer has entered none.
@@ -193,6 +196,7 @@ function settingsOf(assistantEnabled: boolean, config: StoredEmbeddingsConfig): 
 		provider: config.provider,
 		endpoint: config.endpoint,
 		server: embeddingsServer(config),
+		indexServer: realServer(config) ?? embeddingsServer(config),
 		model: config.model,
 		price:
 			config.pricePerToken === undefined
@@ -309,7 +313,10 @@ export async function saveEmbeddingsConfig(
 	const oldServer = embeddingsServer(existing);
 	const server = embeddingsServer({ provider, endpoint });
 	const previous = realServer(existing);
-	const serverChanged = server !== NO_CUSTOM_SERVER && !!previous && server !== previous;
+	// A switch to another provider is another server even when no base URL was
+	// ever set: a price typed for a custom server is not the new provider's.
+	const serverChanged =
+		server !== NO_CUSTOM_SERVER && server !== previous && (!!previous || providerChanged);
 	const lastServer = server === NO_CUSTOM_SERVER ? previous : undefined;
 	const modelChanged = !!existing.model && model !== existing.model;
 	const moved = serverChanged || modelChanged;

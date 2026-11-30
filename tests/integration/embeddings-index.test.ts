@@ -389,6 +389,11 @@ describe('indexing a universe', () => {
 		expect(emptied).not.toHaveProperty('moved');
 		expect(emptied).not.toHaveProperty('indexStale');
 		expect(await chunksOf(scene)).toHaveLength(1);
+		// While the box is empty the index reads as made with the last server set.
+		expect((await embeddingIndexStatus(db, userId))[0]).toMatchObject({
+			state: 'current',
+			indexed: 1
+		});
 		const save = (endpoint: string) =>
 			saveEmbeddingsConfig(db, userId, {
 				enabled: true,
@@ -829,6 +834,8 @@ describe('keeping the index current', () => {
 		const estimate = await estimateEmbeddingIndex(db, userId, { universeId });
 		expect(estimate).toEqual({
 			model: 'fake-embed',
+			server: expect.any(String),
+			price: expect.any(Number),
 			scenes: 2,
 			estTokens: 1100,
 			estCostUsd: expect.closeTo(0.0011, 8),
