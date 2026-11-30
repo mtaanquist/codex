@@ -92,9 +92,11 @@ export const MAX_READ_CALLS_WAITING = 20;
 // Passage searches one writer may have running at once, in the whole process,
 // and waiting. Each waits on the writer's own embeddings endpoint, which may
 // be slow, so they have places of their own rather than the reading calls'.
-// While it waits a search holds no connection (its reads take a reading
-// place each), so the process-wide number is high: one writer's slow
-// endpoint must not keep another writer's searches waiting.
+// A search holds a connection only on a reading place: every query it makes
+// (its checks, the embeddings settings, the usage row and the passages)
+// takes one, so the process-wide number can be high without passing the
+// share of the pool above, and one writer's slow endpoint does not keep
+// another writer's searches waiting.
 export const MAX_PASSAGE_CALLS_PER_WRITER = 1;
 export const MAX_PASSAGE_CALLS_RUNNING = 50;
 export const MAX_PASSAGE_CALLS_WAITING = 4;

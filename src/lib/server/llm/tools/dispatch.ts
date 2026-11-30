@@ -48,7 +48,7 @@ import { sceneSummaryToSend } from '../../summary-currency.ts';
 import type { ProviderToolCall, SplitProposal } from '../providers/types.ts';
 import type { EmbedDeps } from '../embeddings/embed.ts';
 import type { SpendMeter } from '../spend.ts';
-import { searchPassages } from './passages.ts';
+import { PassageSearchRefused, searchPassages } from './passages.ts';
 import { findTool } from './registry.ts';
 
 // Executes one tool call within an owner-scoped universe context. Read tools
@@ -131,9 +131,11 @@ export type ToolContext = {
 		// constants. For tests.
 		timeouts?: { lockMs?: number; transactionMs?: number };
 		// search_passages: the longest its embeddings request may take, and the
-		// place its database reads wait for (see PassageSearchContext).
+		// place its database work waits for (see PassageSearchContext). Each of
+		// its own reads asks stillAllowed first, as the request and any wait for
+		// a place may have taken long.
 		embedTimeoutMs?: number;
-		readSlot?: <T>(work: () => Promise<T>) => Promise<T>;
+		readSlot?: <T>(work: () => Promise<T>, paid: boolean) => Promise<T>;
 	};
 };
 
@@ -320,6 +322,7 @@ class ToolAbort extends Error {
 
 function toolFailure(err: unknown): ToolOutcome {
 	if (err instanceof ToolAbort) return { result: err.answer, staged: false };
+	if (err instanceof PassageSearchRefused) return { result: '', staged: false, refused: true };
 	const cause = (err as { cause?: { code?: unknown } } | null)?.cause;
 	const code = typeof cause?.code === 'string' ? cause.code : undefined;
 	// Nothing went wrong; the call came at a busy moment and staged nothing.
@@ -712,6 +715,7 @@ async function findAppearances(ctx: ToolContext, entityId: string): Promise<stri
 // Confined to the focus story where the scene reads are (see ToolScope).
 async function passageSearch(ctx: ToolContext, query: string, limit: unknown): Promise<string> {
 	if (ctx.scope?.storyOnly && !ctx.storyId) return JSON.stringify({ passages: [] });
+	const stillAllowed = ctx.external?.stillAllowed;
 	return await searchPassages(
 		{
 			db: ctx.db,
@@ -725,6 +729,7 @@ async function passageSearch(ctx: ToolContext, query: string, limit: unknown): P
 			signal: ctx.signal,
 			embedTimeoutMs: ctx.external?.embedTimeoutMs,
 			readSlot: ctx.external?.readSlot,
+			stillAllowed: stillAllowed && (() => stillAllowed(ctx.db)),
 			deps: ctx.embedDeps
 		},
 		query,

@@ -77,6 +77,17 @@ describe('a call gate', () => {
 		await expect(gate.run('a', async () => 'again')).resolves.toBe('again');
 	});
 
+	it('never turns away a patient call, however full the line or long the wait', async () => {
+		const gate = gateWith({ waiting: 1, waitMs: 10 });
+		const first = gate.run('a', () => pause(40));
+		const second = gate.run('a', () => pause(1));
+		await expect(gate.run('a', async () => 'busy')).rejects.toBeInstanceOf(GateBusyError);
+		const patient = gate.run('a', async () => 'patient', { patient: true });
+		await expect(second).rejects.toBeInstanceOf(GateBusyError);
+		await first;
+		await expect(patient).resolves.toBe('patient');
+	});
+
 	it('lets the next call run after one that failed', async () => {
 		const gate = gateWith();
 		const failing = gate.run('a', async () => {
