@@ -33,7 +33,10 @@ test('a content limit is kept when another preference saves', async ({ page }) =
 		const limit = page.getByRole('combobox', { name });
 		await limit.selectOption('avoid');
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+		// The first save's "Saved." is still on show, so wait for this save itself.
+		const tenseSaved = page.waitForResponse(/\?\/saveAssistantPreferences$/);
 		await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+		await tenseSaved;
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('avoid');

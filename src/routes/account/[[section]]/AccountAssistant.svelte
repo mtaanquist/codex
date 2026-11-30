@@ -9,7 +9,8 @@
 		autosaveSubmit,
 		autosubmitForm,
 		ownAction,
-		reloadKeepingTyped
+		reloadKeepingTyped,
+		savingKey
 	} from '#lib/autosave-form';
 	import {
 		usageRowCostUsd,
@@ -26,7 +27,6 @@
 		spentPhrase
 	} from '#lib/format';
 	import { invalidateAll } from '$app/navigation';
-	import type { ActionResult, SubmitFunction } from '$app/forms';
 	import { trackedJobs } from '#lib/activity.svelte';
 	import { startEmbeddingsIndex } from '#lib/assistant-actions';
 	import { resolveRoleModel, type AssistantRole } from '#lib/assistant-tuning';
@@ -37,30 +37,6 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	// An autosave for a form with a key box. Once a key is stored the box
-	// empties, so it is never sent again with a later switch; the placeholder
-	// then says a key is saved. Only the save that carried the key empties it,
-	// and only while the box still holds that key: an earlier save that lands
-	// late must not empty a key typed after it was sent.
-	function savingKey(name: string, stored: (result: ActionResult) => boolean): SubmitFunction {
-		return async (input) => {
-			const sent = input.formData.get(name);
-			const after = await autosaveSubmit(input);
-			return async (opts) => {
-				if (typeof after === 'function') await after(opts);
-				const field = input.formElement.elements.namedItem(name);
-				if (
-					typeof sent === 'string' &&
-					sent !== '' &&
-					field instanceof HTMLInputElement &&
-					field.value === sent &&
-					stored(opts.result)
-				) {
-					field.value = '';
-				}
-			};
-		};
-	}
 	// The Assistant's test saves first, so a test that failed still stored
 	// the key; a refused save is the endpoint form's own failure.
 	const saveAssistantEndpoint = savingKey(

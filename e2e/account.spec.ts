@@ -1,8 +1,22 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { openRowMenu } from './context-menu';
-import { gotoReady } from './navigate';
+import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { acceptPrompts, confirmPrompt } from './confirm';
+
+// The kill switch is a plain form post, so the page loads again: the status
+// shows the new state before the new page hydrates, and a control used in
+// that window does nothing (#1938).
+async function setAssistant(page: Page, on: boolean) {
+	const status = page.locator('.ks-status');
+	await expect(status).toBeVisible();
+	const want = on ? 'Assistant on' : 'Assistant off';
+	if ((await status.textContent())?.trim() !== want) {
+		await page.locator('label.toggle-xl').click();
+		await expect(status).toHaveText(want);
+	}
+	await waitForHydration(page);
+}
 
 test('account settings: rename and see the current session', async ({ page }) => {
 	await gotoReady(page, '/');
@@ -127,15 +141,14 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 
 	// Normalize to off first: this test mutates account state, and a prior retry
 	// may have left the Assistant on.
-	await expect(status).toBeVisible();
-	if ((await status.textContent())?.trim() === 'Assistant on') await killToggle.click();
-	await expect(status).toHaveText('Assistant off');
+	await setAssistant(page, false);
 	await expect(gated).toHaveClass(/off/);
 
 	// Turning the kill switch off enables the Assistant; the toggle auto-submits
 	// and the page reloads with the config lit up.
 	await killToggle.click();
 	await expect(status).toHaveText('Assistant on');
+	await waitForHydration(page);
 	await expect(gated).not.toHaveClass(/off/);
 
 	// Identity saves on change: picking a style submits the form, carrying the
@@ -268,9 +281,7 @@ test('assistant role tuning: the modal holds its changes until it closes', async
 	await gotoReady(page, '/account/assistant');
 	const killToggle = page.locator('label.toggle-xl');
 	const status = page.locator('.ks-status');
-	await expect(status).toBeVisible();
-	if ((await status.textContent())?.trim() === 'Assistant off') await killToggle.click();
-	await expect(status).toHaveText('Assistant on');
+	await setAssistant(page, true);
 
 	// Temperature and extra settings are the OpenAI-compatible controls; the
 	// Claude provider shows effort in their place.
@@ -361,8 +372,7 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	// network: nothing is sent until a message is actually asked). The tab needs
 	// both an endpoint and the master on.
 	await gotoReady(page, '/account/assistant');
-	if ((await status.textContent())?.trim() === 'Assistant off') await killToggle.click();
-	await expect(status).toHaveText('Assistant on');
+	await setAssistant(page, true);
 	// The first test normally leaves the custom Ollama endpoint saved; set it
 	// only when absent, since an unchanged field fires no change event.
 	const urlField = page.getByLabel('Base URL', { exact: true });
