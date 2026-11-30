@@ -10,6 +10,36 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 7, autosave queue (2026-11-30,
+`fix/v4.1-review-7-autosave`, #1946 #1948 #1949 #1950 #1951, part of #1953).
+Each round 6 rule had grown its own edge cases, so this round removed rules
+where it could. Discover models saves nothing, so it now skips the queue: its
+button carries `data-no-autosave`, it is sent at once, and role picks no
+longer wait up to five minutes behind it. Presses still queued (Test
+connection) save the form, so one whose button is gone goes as a plain save.
+The `afterPress` flag on queued saves is gone. In its place each form keeps
+what its status line shows: a plain "Saved." from a save made before a
+press's answer or a save's notice was shown does not replace it, a press
+always shows its own answer (a second Test press no longer loses its answer),
+and a save's notice replaced by an answer to something made before the notice
+showed is added to that answer's message. A queued save is resent with the
+form's `noValidate` set, since it passed the checks when it was made, so a
+half-typed URL elsewhere no longer drops it silently; a resend that still does
+not start marks the form not saved. The time limit moved out of
+`autosaveSubmit` into `enhance` (`#lib/submit-time-limit`), which calls the
+form's outermost result handler, so wrappers such as `savingKey` and
+`AssistantPreferences` settle on a timeout and ignore a late answer. Each
+save also posts an `autosave-order` field (a form id per page load and a
+growing number); the server hook runs a form's saves one after another and
+refuses one older than a save already seen, so a save given up on that still
+arrives cannot store older text (#1946). This holds within one server
+process. An embeddings provider switch now empties the model and price boxes
+once its save has taken them, so a save made before the switch's reload does
+not send them back (#1951); the server still clears them and says so. A
+server-side alternative (a hidden field naming the provider the form was
+drawn for) was set aside: it would also clear a model typed for the new
+provider.
+
 v4.1.0 review round 7, embeddings (2026-11-30, `fix/v4.1-review-7-embeddings`,
 #1952 #1953). A full index the writer starts now carries the price of the
 estimate in its job (`expect.price`, from `estimatedWith`), beside the model
