@@ -104,6 +104,32 @@ test('moving the endpoint to another server clears typed prices and says so', as
 	expect(left ?? {}).toEqual({});
 });
 
+// A form sends one save at a time (#1928): Test connection pressed while the
+// field's own save is still on its way is sent once that save lands, as a test.
+test('Test connection pressed while a save is on its way still tests', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	let first = true;
+	await page.route(/\?\/saveAssistantEndpoint$/, async (route) => {
+		if (first) {
+			first = false;
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+		}
+		await route.continue();
+	});
+	const posts: string[] = [];
+	page.on('request', (request) => {
+		if (request.method() === 'POST') posts.push(new URL(request.url()).search);
+	});
+	const tested = page.waitForResponse(
+		(response) => response.url().includes('testAssistant') && response.request().method() === 'POST'
+	);
+	await page.getByLabel('Base URL', { exact: true }).fill('http://tested.local:11434/v1');
+	await page.getByRole('button', { name: 'Test connection' }).click();
+	await tested;
+	expect(posts).toEqual(['?/saveAssistantEndpoint', '?/testAssistant']);
+});
+
 test('switching provider asks first when only typed prices would be lost', async ({ page }) => {
 	await seed(PRICED);
 	await gotoReady(page, '/account/assistant');
@@ -460,7 +486,7 @@ for (const form of [
 		const held: (() => void)[] = [];
 		await page.route(form.action, async (route) => {
 			calls += 1;
-			// The second save (the key's) fails; the first lands after it.
+			// The second save (the key's) fails.
 			if (calls === 2) {
 				await route.abort();
 				return;
@@ -473,13 +499,14 @@ for (const form of [
 		await expect.poll(() => held.length).toBe(1);
 		await key.fill('sk-unsaved');
 		await key.blur();
-		await expect.poll(() => calls).toBe(2);
-		const landed = page.waitForResponse(form.action);
-		held.shift()!();
-		await landed;
+		// The key's save waits for the earlier one to land (#1928).
 		await page.waitForTimeout(300);
-		// The earlier save landing does not empty the box, so a retry sends
-		// the key again.
+		expect(calls).toBe(1);
+		held.shift()!();
+		await expect.poll(() => calls).toBe(2);
+		await expect(section.locator('.fs-error')).toBeVisible();
+		// Neither the earlier save landing nor the failed one empties the box,
+		// so a retry sends the key again.
 		await expect(key).toHaveValue('sk-unsaved');
 	});
 }

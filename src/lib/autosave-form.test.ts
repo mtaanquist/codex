@@ -84,11 +84,12 @@ describe('autosaveSubmit with a save in flight', () => {
 		const el = { ...fakeForm(), isConnected: true } as unknown as HTMLFormElement & {
 			requestSubmit: ReturnType<typeof vi.fn>;
 		};
-		el.requestSubmit = vi.fn(() => {
+		el.requestSubmit = vi.fn((submitter: unknown = null) => {
 			let cancelled = false;
 			const callback = (autosaveSubmit as unknown as (input: unknown) => Callback)({
 				formElement: el,
-				cancel: () => (cancelled = true)
+				cancel: () => (cancelled = true),
+				submitter
 			});
 			if (!cancelled) sent.push(callback);
 		});
@@ -159,6 +160,35 @@ describe('autosaveSubmit with a save in flight', () => {
 		await sent[1]({ result: { type: 'error' }, update: vi.fn() });
 		expect(failedSaves.has(el)).toBe(true);
 		failedSaves.clear();
+	});
+
+	// A Test button's action saves the form too, so the held save is the press.
+	it('sends a held button press with its button, even with a blur held after it', async () => {
+		class Button {}
+		vi.stubGlobal('HTMLButtonElement', Button);
+		vi.stubGlobal('HTMLInputElement', class {});
+		try {
+			const el = form();
+			const test = Object.assign(new Button(), {
+				form: el,
+				type: 'submit',
+				isConnected: true
+			}) as unknown as HTMLElement;
+			el.requestSubmit();
+			el.requestSubmit(test);
+			el.requestSubmit();
+			await sent[0]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+			expect(el.requestSubmit).toHaveBeenLastCalledWith(test);
+			await sent[1]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+			// Pressed once: the next held save is a plain one.
+			el.requestSubmit();
+			el.requestSubmit();
+			await sent[2]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+			expect(el.requestSubmit).toHaveBeenLastCalledWith(null);
+			await sent[3]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it('sends the held save after a save that errored on its own', async () => {

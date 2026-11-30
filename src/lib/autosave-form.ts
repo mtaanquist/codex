@@ -38,9 +38,10 @@ import { focusIsBeingRestored } from '#lib/enhance';
 // put that save's values back over newer ones before the held save reads
 // them. A rename's redirect is still followed first: the held save's reload
 // needs the new address.
-export const autosaveSubmit: SubmitFunction = ({ formElement, cancel }) => {
+export const autosaveSubmit: SubmitFunction = ({ formElement, cancel, submitter }) => {
 	if (sending.has(formElement)) {
 		cancel();
+		if (submitter) heldSubmitters.set(formElement, submitter);
 		if (!heldSaves.has(formElement)) {
 			heldSaves.add(formElement);
 			// Leaving the page waits for it like a save in flight.
@@ -121,6 +122,18 @@ export const autosaveSubmit: SubmitFunction = ({ formElement, cancel }) => {
 // Forms with a save in flight, and those with a save held behind it.
 const sending = new WeakSet<HTMLFormElement>();
 const heldSaves = new WeakSet<HTMLFormElement>();
+// The button a held submit was made with (Test, Discover models), whose
+// action also saves the form: the held save goes with it, so a plain autosave
+// held after it does not drop the press.
+const heldSubmitters = new WeakMap<HTMLFormElement, HTMLElement>();
+
+function isSubmitterOf(el: HTMLElement, form: HTMLFormElement): boolean {
+	return (
+		(el instanceof HTMLButtonElement || el instanceof HTMLInputElement) &&
+		el.form === form &&
+		el.type === 'submit'
+	);
+}
 
 // Whether a save of the form is held behind the one in flight. A submit
 // function that wraps autosaveSubmit reads it in its result handler before
@@ -134,7 +147,9 @@ function sendHeld(form: HTMLFormElement) {
 	if (!heldSaves.delete(form)) return;
 	// enhance calls autosaveSubmit inside requestSubmit, so the held save is
 	// counted again before its own count is dropped.
-	form.requestSubmit();
+	const submitter = heldSubmitters.get(form);
+	heldSubmitters.delete(form);
+	form.requestSubmit(submitter?.isConnected && isSubmitterOf(submitter, form) ? submitter : null);
 	savesInFlight -= 1;
 	// A form no longer on the page does not submit.
 	if (leavingTo && savesInFlight === 0 && savesStarting === 0 && unsavedForms().length === 0)
