@@ -147,8 +147,9 @@ afterAll(async () => {
 });
 
 // Asks for the chapter draft as the endpoint does, queued the way
-// queueAssistantChapterDraft queues it.
-async function askForChapter() {
+// queueAssistantChapterDraft queues it. beforeQueue runs once the request
+// is accepted and before the worker can pick the job up.
+async function askForChapter(beforeQueue?: () => Promise<void>) {
 	const result = await requestChapterDraft(
 		db,
 		{
@@ -160,15 +161,19 @@ async function askForChapter() {
 			scenes: sceneIds.map((sceneId) => ({ sceneId, brief: '' }))
 		},
 		{
-			queue: async ({ jobId, ...data }) =>
-				(await boss.send(ASSISTANT_DRAFT_QUEUE, data, {
-					id: jobId,
-					singletonKey: `draft-chapter:${data.chapterId}`,
-					expireInSeconds: ASSISTANT_JOB_EXPIRY_SECONDS,
-					heartbeatSeconds: JOB_HEARTBEAT_SECONDS,
-					retryLimit: 2,
-					group: { id: data.userId }
-				})) ?? 'coalesced'
+			queue: async ({ jobId, ...data }) => {
+				await beforeQueue?.();
+				return (
+					(await boss.send(ASSISTANT_DRAFT_QUEUE, data, {
+						id: jobId,
+						singletonKey: `draft-chapter:${data.chapterId}`,
+						expireInSeconds: ASSISTANT_JOB_EXPIRY_SECONDS,
+						heartbeatSeconds: JOB_HEARTBEAT_SECONDS,
+						retryLimit: 2,
+						group: { id: data.userId }
+					})) ?? 'coalesced'
+				);
+			}
 		}
 	);
 	if (!result.ok) throw new Error(result.reason);
@@ -242,6 +247,18 @@ describe('a chapter draft on the real queue', () => {
 		expect(await notices()).toEqual([
 			'The Assistant drafted 3 scenes in Chapter 2. Open each scene to keep or discard its draft.'
 		]);
+	});
+
+	// With every scene trashed, an untitled chapter has no number and would
+	// read as "drafted no scenes in Untitled chapter" (#1913).
+	it('names an untitled chapter whose scenes were all trashed as your chapter', async () => {
+		await db.update(chapters).set({ title: null }).where(eq(chapters.id, chapterId));
+		const started = await askForChapter(async () => {
+			await db.update(scenes).set({ deletedAt: new Date() }).where(inArray(scenes.id, sceneIds));
+		});
+		await settled(started.jobId);
+		const [notice] = await notices();
+		expect(notice).toMatch(/^The Assistant drafted no scenes in your chapter\./);
 	});
 
 	it('calls off the scene the writer discards while it is written, and finishes the rest', async () => {

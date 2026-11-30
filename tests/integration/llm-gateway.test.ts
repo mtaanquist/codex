@@ -1118,12 +1118,13 @@ describe('gateway tool loop', () => {
 	it('list_scenes gives each chapter the label the writer sees (#1900)', async () => {
 		await configure(true);
 		const { storyId, sceneId } = await seedStoryScene('Once.');
-		const [prologue, , first] = await db
+		const [prologue, empty, first, alsoEmpty] = await db
 			.insert(schema.chapters)
 			.values([
 				{ storyId, position: 1, title: null, role: 'prologue' },
 				{ storyId, position: 2, title: null },
-				{ storyId, position: 3, title: null }
+				{ storyId, position: 3, title: null },
+				{ storyId, position: 4, title: null }
 			])
 			.returning({ id: schema.chapters.id });
 		await db
@@ -1147,13 +1148,24 @@ describe('gateway tool loop', () => {
 		);
 		const toolMessage = script.seen[1].find((m) => m.role === 'tool');
 		const listed = JSON.parse(toolMessage!.content) as {
-			stories: { storyId: string; chapters: { title: string | null; label: string }[] }[];
+			stories: {
+				storyId: string;
+				chapters: { id: string; title: string | null; label: string }[];
+			}[];
 		};
 		const story = listed.stories.find((s) => s.storyId === storyId)!;
 		expect(story.chapters.map((c) => [c.title, c.label])).toEqual([
 			[null, 'Prologue'],
 			[null, 'Untitled chapter'],
-			[null, 'Chapter 1']
+			[null, 'Chapter 1'],
+			[null, 'Untitled chapter']
+		]);
+		// The two empty untitled chapters share a label, so each carries its id (#1902).
+		expect(story.chapters.map((c) => c.id)).toEqual([
+			prologue.id,
+			empty.id,
+			first.id,
+			alsoEmpty.id
 		]);
 	});
 

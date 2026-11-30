@@ -416,6 +416,33 @@ describe('searchContext', () => {
 		expect(chapter.title).toBe('Prologue from Book of Ash');
 	});
 
+	// A chapter whose only scene is trashed loses its number, and the chapters
+	// after it number on without a gap (#1913).
+	it('names an untitled chapter with no live scenes as untitled and renumbers the rest', async () => {
+		const [middle, last] = await db
+			.insert(chapters)
+			.values([
+				{ storyId, position: 2, title: null },
+				{ storyId, position: 3, title: null }
+			])
+			.returning({ id: chapters.id });
+		const [only] = await db
+			.insert(scenes)
+			.values({ storyId, chapterId: middle.id, globalPosition: 98, title: 'Only', bodyMd: '' })
+			.returning({ id: scenes.id });
+		await db
+			.insert(scenes)
+			.values({ storyId, chapterId: last.id, globalPosition: 99, title: 'Later', bodyMd: '' });
+		const labels = async () =>
+			(await searchContext(db, userId, 'chapter'))
+				.filter((item) => item.kind === 'chapter')
+				.map((item) => item.label)
+				.sort();
+		expect(await labels()).toEqual(['Chapter 2', 'Chapter 3']);
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, only.id));
+		expect(await labels()).toEqual(['Chapter 2', 'Untitled chapter']);
+	});
+
 	it('matches % and _ literally', async () => {
 		expect(await searchContext(db, userId, '%')).toEqual([]);
 		expect(await searchContext(db, userId, '_')).toEqual([]);

@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { desc, eq } from 'drizzle-orm';
 import type pg from 'pg';
 import {
+	chapters,
 	oauthGrants,
 	reviewSuggestions,
 	revisions,
@@ -193,6 +194,7 @@ async function rpc(token: string, method: string, params: unknown = {}) {
 type CardEdit = {
 	id: string;
 	status: string;
+	chapterTitle: string | null;
 	before: string;
 	text: string;
 	replacement: string;
@@ -354,6 +356,20 @@ describe('open_guided_pass', () => {
 			['A ', 'dark lantern', 'dim lantern', ' swung in the open wind.']
 		]);
 		expect(opened.pass!.edits.every((edit) => edit.placed && edit.stamp)).toBe(true);
+	});
+
+	// An untitled chapter is shown by the name the app gives it (#1913).
+	it('names the chapter of each edit as the app shows it, and none for an unfiled scene', async () => {
+		const noteId = await patternNote(alice.token, alice);
+		const chapterOf = async () =>
+			(await open(alice.token, alice, noteId)).pass!.edits.map((edit) => edit.chapterTitle);
+		expect(await chapterOf()).toEqual([null, null]);
+		const [chapter] = await db
+			.insert(chapters)
+			.values({ storyId: alice.storyId, position: 1, title: null })
+			.returning({ id: chapters.id });
+		await db.update(scenes).set({ chapterId: chapter.id }).where(eq(scenes.id, alice.sceneId));
+		expect(await chapterOf()).toEqual(['Chapter 1', 'Chapter 1']);
 	});
 
 	it('gives one not-found for a note that is not this apps own, in an open story', async () => {

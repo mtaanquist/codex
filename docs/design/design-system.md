@@ -498,7 +498,10 @@ primitive's own class too, but do not copy the pattern.
   renames its page), never a relative `?/name`. A page with autosaving forms
   that reloads its data itself runs the reload through
   `reloadKeepingTyped(invalidateAll)`, as the forms' own saves do, so
-  unsaved typing survives the reload. The older
+  unsaved typing survives the reload. That includes the `update()` of any
+  other enhanced form on the page (a button form): wrap it as
+  `reloadKeepingTyped(() => update(...), landed)`, passing the form as
+  `landed` when its save succeeded so its own fields show the reload. The older
   `.form-error`/`.form-saved` classes remain in some routes; do not spread
   them further.
 - Do not hand-roll a text field. The codebase has 15+ one-off inputs that
