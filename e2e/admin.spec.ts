@@ -13,8 +13,10 @@ test('the admin area is hidden from non-admins', async ({ page }) => {
 test.describe('signed in with a role', () => {
 	test.use({ storageState: { cookies: [], origins: [] } });
 
+	// A field filled before the page hydrates is reset by hydration, and the
+	// sign-in then fails (#1938).
 	async function signIn(page: import('@playwright/test').Page, email: string) {
-		await page.goto('/login');
+		await gotoReady(page, '/login');
 		await page.getByLabel('Email').fill(email);
 		await page.getByLabel('Password').fill('e2e-password');
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();

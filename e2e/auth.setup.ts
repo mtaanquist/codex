@@ -1,4 +1,5 @@
 import { expect, test as setup } from '@playwright/test';
+import { gotoReady } from './navigate';
 
 // Signs in once per account and saves the session for the specs. One login
 // per run keeps the suite clear of the per-email login rate limit, which the
@@ -10,7 +11,7 @@ for (const [email, path] of [
 	['admin-e2e@example.com', 'e2e/.auth/admin.json']
 ]) {
 	setup(`sign in as ${email}`, async ({ page }) => {
-		await page.goto('/login');
+		await gotoReady(page, '/login');
 		await page.getByLabel('Email').fill(email);
 		await page.getByLabel('Password').fill('e2e-password');
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();

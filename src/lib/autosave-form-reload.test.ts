@@ -6,7 +6,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // the browser globals it needs are stubbed before it loads.
 
 vi.mock('$app/env', () => ({ browser: true }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
+vi.mock('$app/navigation', () => ({
+	goto: vi.fn(async () => {}),
+	refreshAll: vi.fn(async () => {})
+}));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/') } }));
 vi.mock('#lib/enhance', () => ({ focusIsBeingRestored: () => false }));
 
@@ -79,6 +82,7 @@ function send(form: HTMLFormElement): Callback | null {
 	let cancelled = false;
 	const callback = (autosaveSubmit as unknown as (input: unknown) => Callback)({
 		formElement: form,
+		formData: new FormData(),
 		cancel: () => (cancelled = true)
 	});
 	return cancelled ? null : callback;
@@ -178,7 +182,8 @@ describe('reloadKeepingTyped', () => {
 	});
 
 	// #1928: a save asked for while another is in flight waits, and goes once
-	// that save lands, with what the form then holds.
+	// that save lands. The first save's result is applied without reloading
+	// the page data.
 	it('puts back text whose save is held behind one in flight when it lands', async () => {
 		const form = fakeForm();
 		const el = field(form, 'old');
@@ -190,9 +195,12 @@ describe('reloadKeepingTyped', () => {
 		const first = send(form)!;
 		type(el, 'first, second');
 		expect(send(form)).toBeNull();
-		const firstReload = vi.fn(reloadWriting(new Map([[el, 'first']])));
-		await first({ result: { type: 'success' }, update: firstReload });
-		expect(firstReload).not.toHaveBeenCalled();
+		const reload = reloadWriting(new Map([[el, 'first']]));
+		const firstUpdate = vi.fn(async (opts?: { refreshAll?: boolean }) => {
+			if (opts?.refreshAll !== false) await reload();
+		});
+		await first({ result: { type: 'success' }, update: firstUpdate });
+		expect(firstUpdate).toHaveBeenCalledWith({ reset: false, refreshAll: false });
 		expect(el.value).toBe('first, second');
 		expect(next).not.toBeNull();
 		await next!({ result: { type: 'error' }, update: noUpdate });
