@@ -23,7 +23,8 @@ import {
 	EmbeddingsDisabledError,
 	EMBED_BATCH_SIZE,
 	ModelChangedError,
-	MODEL_CHANGED_MESSAGE,
+	expectChanged,
+	type RunExpect,
 	type EmbedDeps,
 	type EmbedResult
 } from './embed.ts';
@@ -209,7 +210,8 @@ export type IndexResult = {
 	disabled?: true;
 	capped?: true;
 	aborted?: true;
-	// The writer moved to another model or server while it ran.
+	// The writer moved to another model or server while it ran, or changed the
+	// price of a run they started.
 	modelChanged?: true;
 	// The endpoint's error, when it failed, and whether the same request might
 	// work later (a busy or unreachable server) rather than fail the same way
@@ -244,15 +246,20 @@ export async function indexScenes(
 		signal?: AbortSignal;
 		deps?: EmbedDeps;
 		// The model and server the caller checked the index against (see
-		// storyIndexStamp). Settings saved since stop the run before it starts.
-		expect?: Stamp;
+		// storyIndexStamp), and for a run the writer started, the price of its
+		// estimate. Settings saved since stop the run.
+		expect?: RunExpect;
 	}
 ): Promise<IndexResult> {
 	const { userId, scope } = opts;
 	const config = await embeddingsSettings(db, userId);
 	const { server } = config;
 	const run: RunModel = { userId, model: config.model, server };
-	const expect = { model: config.model, server };
+	const expect: RunExpect = {
+		model: config.model,
+		server,
+		...(opts.expect?.price === undefined ? {} : { price: opts.expect.price })
+	};
 	const result: IndexResult = {
 		model: config.model,
 		server,
@@ -263,23 +270,18 @@ export async function indexScenes(
 		complete: false
 	};
 	if (!config.ready) return { ...result, disabled: true };
-	if (opts.expect && (opts.expect.model !== config.model || opts.expect.server !== server)) {
-		return { ...result, modelChanged: true, error: MODEL_CHANGED_MESSAGE };
-	}
+	const changed = opts.expect && expectChanged(opts.expect, config);
+	if (changed) return { ...result, modelChanged: true, error: changed };
 	const meter = await jobSpendMeter(db, { userId, jobId: opts.jobId });
 	result.removed += await dropTrashedChunks(db, userId, scope);
 	// embed() refuses to send once the settings moved (opts.expect); this
 	// stops the run when they moved while a request ran.
 	const stillSame = async (embedded: EmbedResult) => {
 		const now = await embeddingsSettings(db, userId);
-		if (
-			embedded.model !== config.model ||
-			embedded.server !== server ||
-			now.model !== config.model ||
-			now.server !== server
-		) {
-			throw new ModelChangedError();
-		}
+		// A reply carries no price: only its model and server are checked.
+		const changed =
+			expectChanged({ model: config.model, server }, embedded) ?? expectChanged(expect, now);
+		if (changed) throw new ModelChangedError(changed);
 	};
 
 	const plan = async (scene: StaleScene): Promise<Work> => {

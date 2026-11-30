@@ -40,9 +40,10 @@ export type WritingActivity = {
 };
 
 // Word count for prose, matching src/lib/word-count.ts: the number of maximal
-// runs of non-whitespace. Postgres POSIX \s is ASCII-only, so every character
-// JS \s treats as whitespace (NBSP and friends) is first normalised to a
-// space; otherwise this SQL total would drift from the stored, JS-computed
+// runs of non-whitespace. What Postgres \s matches depends on the database
+// locale and never covers all of JS \s (U+FEFF, and NBSP in some locales), so
+// every character JS \s treats as whitespace is first normalised to a space;
+// otherwise this SQL total would drift from the stored, JS-computed
 // scenes.word_count for prose using those characters.
 export const WORDS_SQL = (column: string) =>
 	`(select count(*)::int from regexp_matches(regexp_replace(${column}, '[${WHITE_SPACE_CLASS}]', ' ', 'g'), '\\S+', 'g'))`;

@@ -499,6 +499,44 @@ describe('indexing a universe', () => {
 		expect(stored.every((c) => c.server === 'custom http://embeddings.test')).toBe(true);
 	});
 
+	it('stops a started full index at its next request once the price changes (#1952)', async () => {
+		for (let i = 0; i < EMBED_BATCH_SIZE + 10; i += 1) await makeScene(storyId, `The sea ${i}.`, i);
+		await enableEmbeddingIndex(db, userId, universeId);
+		let requests = 0;
+		const counting: EmbeddingsProvider = {
+			async embed(request, connection) {
+				requests += 1;
+				if (requests === 1) {
+					await saveEmbeddingsConfig(db, userId, {
+						enabled: true,
+						endpoint: 'http://embeddings.test/v1',
+						apiKey: '',
+						model: 'fake-embed',
+						pricePerToken: 0.00001
+					});
+				}
+				return provider.embed(request, connection, undefined as never);
+			}
+		};
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			expect: { model: 'fake-embed', server: 'custom http://embeddings.test', price: 0.000001 },
+			deps: { provider: counting, sleep: async () => {} }
+		});
+		expect(requests).toBe(1);
+		expect(result).toMatchObject({ complete: false, modelChanged: true });
+		expect(result.error).toMatch(/price changed/);
+		// Upkeep, which expects no price, is not stopped by it.
+		const upkeep = await indexScenes(db, {
+			userId,
+			scope: { storyId },
+			expect: { model: 'fake-embed', server: 'custom http://embeddings.test' },
+			deps
+		});
+		expect(upkeep.complete).toBe(true);
+	});
+
 	it('says when a provider switch cleared the model name it carried over (#1903)', async () => {
 		const result = await saveEmbeddingsConfig(db, userId, {
 			enabled: true,
@@ -1136,6 +1174,45 @@ describe('the worker job', () => {
 		expect(completed).toEqual([
 			{ id: queued.id, data: { failed: true, reason: expect.stringMatching(/server changed/) } }
 		]);
+	});
+
+	it('sends nothing when only the price changed after the writer started a full index (#1952)', async () => {
+		await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		const { handlers, completed } = harness();
+		const queued = job({
+			userId,
+			universeId,
+			expect: { model: 'fake-embed', server: 'custom http://embeddings.test', price: 0.000001 }
+		});
+		// The price is cleared: the run would go unmetered.
+		await saveEmbeddingsConfig(db, userId, {
+			enabled: true,
+			endpoint: 'http://embeddings.test/v1',
+			apiKey: '',
+			model: 'fake-embed',
+			pricePerToken: null
+		});
+		await handlers.embeddingsIndex([queued]);
+		expect(inputs).toEqual([]);
+		expect(completed).toEqual([
+			{ id: queued.id, data: { failed: true, reason: expect.stringMatching(/price changed/) } }
+		]);
+	});
+
+	it('runs a full index queued before the price was recorded (#1952)', async () => {
+		await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		const { handlers, completed } = harness();
+		await handlers.embeddingsIndex([
+			job({
+				userId,
+				universeId,
+				expect: { model: 'fake-embed', server: 'custom http://embeddings.test' }
+			})
+		]);
+		expect(inputs).toEqual([['The sea.']]);
+		expect(completed).toEqual([]);
 	});
 
 	it('does not hand back upkeep stopped by a move to another server (#1923)', async () => {

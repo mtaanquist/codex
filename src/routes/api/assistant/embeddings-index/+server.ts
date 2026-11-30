@@ -55,14 +55,15 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		return Response.json(await estimateEmbeddingIndex(db, userId, { universeId }));
 	}
 	// Not 409: the page reads that as a run already going.
-	if (!sameEstimate(estimatedWith(settings), payload.estimated)) {
+	const expect = estimatedWith(settings);
+	if (!sameEstimate(expect, payload.estimated)) {
 		error(412, 'Your embeddings settings changed. Check the new estimate.');
 	}
 	await enableEmbeddingIndex(db, userId, universeId);
 	const jobId = await queueEmbeddingsIndex({
 		userId,
 		universeId,
-		expect: { model: settings.model, server: settings.server }
+		expect
 	});
 	if (jobId === 'coalesced') {
 		error(409, 'This universe is already being indexed. It carries on; this started nothing new.');

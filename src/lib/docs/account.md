@@ -402,7 +402,9 @@ universe you have stories in. Nothing is sent until you index a universe.
    the embeddings model, server or price meanwhile, the question closes:
    select Index again to see the new estimate.
 2. Indexing runs in the background. "Background jobs" in the top bar shows it,
-   with Stop to end it early.
+   with Stop to end it early. If you change the embeddings model, server or
+   price while it runs, it stops: select Continue to see the new estimate and
+   index the rest.
 3. When it finishes, the universe reads "Up to date". From then on, a scene
    you change is indexed again within a few minutes, and usually only the
    passages you changed are sent.
