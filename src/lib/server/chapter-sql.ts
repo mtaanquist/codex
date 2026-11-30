@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { CHAPTER_ROLES, CHAPTER_ROLE_LABELS, UNNUMBERED_CHAPTER_LABEL } from '../chapter-role.ts';
 import { chapters } from './db/schema.ts';
+import { WHITE_SPACE_CLASS } from './white-space.ts';
 
 // A chapter's place among the story's regular chapters with live scenes
 // (chapterNumbers in SQL), null for a role chapter or an empty one. Read it
@@ -19,11 +20,8 @@ const roleShown = sql.join(
 	sql` `
 );
 
-// The characters JavaScript's trim() strips, as a Postgres regex bracket
-// class: btrim and \s leave out the Unicode spaces (#1932).
-export const JS_TRIM_CLASS =
-	'[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]';
-const trimmedTitle = sql`regexp_replace(coalesce(${chapters.title}, ''), ${sql.raw(`'^${JS_TRIM_CLASS}+|${JS_TRIM_CLASS}+$'`)}, '', 'g')`;
+// Trimmed as chapterLabel's trim() trims (see WHITE_SPACE_CLASS).
+const trimmedTitle = sql`regexp_replace(coalesce(${chapters.title}, ''), ${sql.raw(`'^[${WHITE_SPACE_CLASS}]+|[${WHITE_SPACE_CLASS}]+$'`)}, '', 'g')`;
 
 // chapterLabel in SQL: the name a chapter shows, for selecting, searching and
 // sorting by it.

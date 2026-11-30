@@ -10,6 +10,26 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 6, embeddings (2026-11-30, `fix/v4.1-review-6-embeddings`,
+#1942 #1943 #1944). Starting an index is now tied to the estimate the writer
+saw: the estimate returns the model, server and price it was made with, the
+start sends them back, and the route answers 412 when the settings differ
+(not 409, which the page reads as a run already going). The page then reloads
+and shows the new estimate, and an open question closes on its own once the
+embeddings form saves another model, server or price. A provider switch now
+counts as a server change even when no custom base URL was ever set, so a
+price typed for an empty custom server does not carry over to OpenAI or
+Voyage. While a custom base URL is empty, index status is judged against the
+last server set (`indexServer` in the settings), so a finished index no
+longer reads as made with another server. The "indexing has stopped" save
+notice counts only full indexes and running jobs, not a story's upkeep that
+was only waiting. The outline's chapter headings trim titles as
+`chapterLabel` does. The white space class used to trim and test text in SQL
+lives once in `src/lib/server/white-space.ts` (it was defined three times),
+with a Postgres test beside the JavaScript sweep. The MCP endpoint's paid busy
+answer (no refund, logged `busy`) has its own test. The autosave items of
+#1944 are in `fix/v4.1-review-6-autosave`.
+
 v4.1.0 review round 6, autosave queue (2026-11-30,
 `fix/v4.1-review-6-autosave`, #1937 #1938 #1939 #1940 #1941). The round 5
 queue collapsed every held submit into one, sent with what the form held when
@@ -55,7 +75,8 @@ connection, Discover models) is sent with its button. Assistant preferences had 
 own copy of this queue; it now uses the shared one (`saveHeld` tells a
 wrapping submit function that its save is followed). The SQL chapter label
 (`chapterShown`) now trims with the class JavaScript's `trim()` uses
-(`JS_TRIM_CLASS`, checked against `trim()` for every BMP character) and
+(`JS_TRIM_CLASS`, checked in JavaScript against `trim()` for every BMP
+character; round 6 shares it as `WHITE_SPACE_CLASS` and checks Postgres too) and
 returns the trimmed title, so a title of only odd spaces reads as its place
 everywhere.
 

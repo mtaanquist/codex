@@ -5,7 +5,8 @@ import { errorFields, logEvent } from '../../log.ts';
 import { tokensForChars } from '../context/budgets.ts';
 import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
-import { chunkHash, chunkScene, WHITE_SPACE_CLASS } from './chunks.ts';
+import { chunkHash, chunkScene } from './chunks.ts';
+import { WHITE_SPACE_CLASS } from '../../white-space.ts';
 import {
 	embeddingsReady,
 	embeddingsServer,
@@ -13,7 +14,8 @@ import {
 	EmbeddingsKeyError,
 	heldEmbeddingsSettings,
 	normaliseEmbeddings,
-	storyMuted
+	storyMuted,
+	type EmbeddingsSettings
 } from './config.ts';
 import { isTransientFailure } from '../retry.ts';
 import {
@@ -596,8 +598,26 @@ export async function storiesBehindIndex(
 	return rows.map((r) => ({ userId: r.owner_id, storyId: r.story_id }));
 }
 
-export type IndexEstimate = {
+// The settings an estimate was made with. Starting an index sends them back,
+// so it runs only on the model, server and price the writer saw.
+export type EstimatedWith = {
 	model: string;
+	server: string;
+	// USD per token, or null when the writer entered no price.
+	price: number | null;
+};
+
+export function estimatedWith(config: EmbeddingsSettings): EstimatedWith {
+	return { model: config.model, server: config.server, price: config.price?.prompt ?? null };
+}
+
+export function sameEstimate(a: EstimatedWith, b: unknown): boolean {
+	if (!b || typeof b !== 'object') return false;
+	const other = b as Record<string, unknown>;
+	return a.model === other.model && a.server === other.server && a.price === other.price;
+}
+
+export type IndexEstimate = EstimatedWith & {
 	// Scenes the index would read, and roughly the tokens that sends.
 	scenes: number;
 	estTokens: number;
@@ -626,7 +646,7 @@ export async function estimateEmbeddingIndex(
 	const scenesToRead = Number(rows[0]?.scenes ?? 0);
 	const estTokens = tokensForChars(Number(rows[0]?.chars ?? 0));
 	return {
-		model: config.model,
+		...estimatedWith(config),
 		scenes: scenesToRead,
 		estTokens,
 		...(config.price ? { estCostUsd: estTokens * config.price.prompt } : {}),
@@ -667,7 +687,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 			ei.completed_at is not null as completed,
 			count(s.id)::int as scenes,
 			count(s.id) filter (
-				where not ${sceneStale(sql`${config.model}`, sql`${config.server}`)}
+				where not ${sceneStale(sql`${config.model}`, sql`${config.indexServer}`)}
 			)::int as indexed
 		from universes u
 		left join stories st on st.universe_id = u.id and st.owner_id = ${userId}
@@ -685,7 +705,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 			? 'off'
 			: !r.completed
 				? 'partial'
-				: r.model === config.model && r.server === config.server
+				: r.model === config.model && r.server === config.indexServer
 					? 'current'
 					: 'model-changed',
 		scenes: r.scenes,

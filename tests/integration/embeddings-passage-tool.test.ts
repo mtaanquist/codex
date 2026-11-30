@@ -51,7 +51,7 @@ const {
 	PASSAGES_OFF,
 	passageSearchReady
 } = await import('#lib/server/llm/tools/passages');
-const { GateBusyError } = await import('#lib/server/mcp/call-gate');
+const { GateBusyError, readGate } = await import('#lib/server/mcp/call-gate');
 const { SpendCapError, SpendMeter } = await import('#lib/server/llm/spend');
 const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oauth');
 const { callMcpTool, mcpTools } = await import('#lib/server/mcp/tools');
@@ -866,6 +866,46 @@ describe('search_passages on the MCP endpoint', () => {
 		expect(usage.filter((row) => row.role === 'embeddings' && row.storyId === null)).toHaveLength(
 			1
 		);
+	});
+
+	it('answers a paid search that found the reading line full as busy, keeping its budget spent (#1933)', async () => {
+		await indexMain(alice);
+		const identity = await identityOf(alice);
+		// The usage row of a paid query waits its turn; the passages read after
+		// it finds the writer's reading line full.
+		let paid = false;
+		const run = readGate.run.bind(readGate);
+		const gate = vi.spyOn(readGate, 'run').mockImplementation(async (writer, work, opts) => {
+			if (opts?.patient) paid = true;
+			else if (paid) throw new GateBusyError();
+			return await run(writer, work, opts);
+		});
+		const logged = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const search = () =>
+			callMcpTool(
+				db,
+				identity,
+				'search_passages',
+				{ universeId: alice.universeId, query: 'sea' },
+				ORIGIN,
+				{ embeddings: embedDeps }
+			);
+		try {
+			expect(await search()).toEqual({ text: PASSAGES_BUSY, isError: true });
+			const outcomes = logged.mock.calls
+				.map(([line]) => JSON.parse(String(line)) as { event: string; outcome?: string })
+				.filter((entry) => entry.event === 'mcp.tool')
+				.map((entry) => entry.outcome);
+			expect(outcomes).toEqual(['busy']);
+		} finally {
+			gate.mockRestore();
+			logged.mockRestore();
+		}
+		// Not refunded: the busy call counts against the budget.
+		for (let i = 1; i < PASSAGE_CALLS_PER_MINUTE; i += 1) {
+			expect((await search()).isError).toBe(false);
+		}
+		expect((await search()).text).toMatch(/^Too many calls/);
 	});
 
 	it('has a tighter budget than other reads, since each query is a paid request', async () => {

@@ -234,6 +234,30 @@ describe('the embeddings setting', () => {
 		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000002);
 	});
 
+	it('drops a price typed before any base URL on a switch to a preset provider (#1943)', async () => {
+		await assistantOn();
+		await setUp({ endpoint: '', apiKey: '', model: '', pricePerToken: 0 });
+		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0);
+		const switched = await setUp({
+			provider: 'openai',
+			endpoint: '',
+			apiKey: '',
+			model: '',
+			pricePerToken: 0
+		});
+		expect(switched).toMatchObject({ ok: true, priceCleared: true });
+		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
+		// A price typed with the switch is kept.
+		await setUp({
+			provider: 'voyage',
+			endpoint: '',
+			apiKey: '',
+			model: '',
+			pricePerToken: 0.0000002
+		});
+		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000002);
+	});
+
 	it('gives a key saved before any base URL to the first one entered', async () => {
 		await assistantOn();
 		await setUp({ endpoint: '', apiKey: 'early-key' });

@@ -141,15 +141,27 @@ beforeEach(async () => {
 	sceneId = scene.id;
 });
 
+// The settings the estimate is made with in beforeEach.
+const ESTIMATED = {
+	model: 'fake-embed',
+	server: 'custom http://embeddings.test',
+	price: 0.000001
+};
+
 describe('the search index route', () => {
 	it('estimates without turning anything on, then starts a full index', async () => {
 		const estimate = await call('POST', { universeId, estimate: true });
 		expect(estimate.status).toBe(200);
-		expect(await estimate.json()).toMatchObject({ scenes: 1, estTokens: 100, confirm: false });
+		expect(await estimate.json()).toMatchObject({
+			...ESTIMATED,
+			scenes: 1,
+			estTokens: 100,
+			confirm: false
+		});
 		expect(await db.select().from(embeddingIndexes)).toEqual([]);
 		expect(queued).toEqual([]);
 
-		const started = await call('POST', { universeId });
+		const started = await call('POST', { universeId, estimated: ESTIMATED });
 		expect(await started.json()).toEqual({ ok: true, jobId: 'job-1' });
 		// The job carries the model and server the writer started it on (#1929).
 		expect(queued).toEqual([
@@ -162,17 +174,72 @@ describe('the search index route', () => {
 		expect(await db.select().from(embeddingIndexes)).toHaveLength(1);
 	});
 
+	it('starts only on the settings the estimate was made with (#1942)', async () => {
+		// No estimate sent back: nothing starts.
+		expect((await call('POST', { universeId })).status).toBe(412);
+		// The settings moved to another server and price after the estimate.
+		await saveEmbeddingsConfig(db, userId, {
+			enabled: true,
+			provider: 'custom',
+			endpoint: 'http://other.test/v1',
+			apiKey: '',
+			model: 'fake-embed',
+			pricePerToken: 0.000002
+		});
+		expect((await call('POST', { universeId, estimated: ESTIMATED })).status).toBe(412);
+		// Only the price differs.
+		const fresh = (await (await call('POST', { universeId, estimate: true })).json()) as {
+			model: string;
+			server: string;
+			price: number | null;
+		};
+		expect(fresh).toMatchObject({ server: 'custom http://other.test', price: 0.000002 });
+		const stale = { model: fresh.model, server: fresh.server, price: 0.000001 };
+		expect((await call('POST', { universeId, estimated: stale })).status).toBe(412);
+		// No price at all reads as null, not as a missing field.
+		await saveEmbeddingsConfig(db, userId, {
+			enabled: true,
+			provider: 'custom',
+			endpoint: 'http://other.test/v1',
+			apiKey: '',
+			model: 'fake-embed',
+			pricePerToken: null
+		});
+		const unpriced = (await (await call('POST', { universeId, estimate: true })).json()) as {
+			price: unknown;
+		};
+		expect(unpriced.price).toBeNull();
+		expect(
+			(
+				await call('POST', {
+					universeId,
+					estimated: { model: fresh.model, server: fresh.server }
+				})
+			).status
+		).toBe(412);
+		expect(queued).toEqual([]);
+		expect(await db.select().from(embeddingIndexes)).toEqual([]);
+		const started = await call('POST', {
+			universeId,
+			estimated: { model: fresh.model, server: fresh.server, price: null }
+		});
+		expect(started.status).toBe(200);
+		expect(queued).toEqual([
+			{ userId, universeId, expect: { model: 'fake-embed', server: 'custom http://other.test' } }
+		]);
+	});
+
 	it('says so when a run is already going, or the queue is down', async () => {
 		queueReply = 'coalesced';
-		expect((await call('POST', { universeId })).status).toBe(409);
+		expect((await call('POST', { universeId, estimated: ESTIMATED })).status).toBe(409);
 		queueReply = null;
-		expect((await call('POST', { universeId })).status).toBe(503);
+		expect((await call('POST', { universeId, estimated: ESTIMATED })).status).toBe(503);
 	});
 
 	it('refuses to start while embeddings are off, and for a universe not the writer own', async () => {
 		await embeddingsOn(false);
 		expect((await call('POST', { universeId, estimate: true })).status).toBe(403);
-		expect((await call('POST', { universeId })).status).toBe(403);
+		expect((await call('POST', { universeId, estimated: ESTIMATED })).status).toBe(403);
 		expect(queued).toEqual([]);
 		await embeddingsOn();
 		expect((await call('POST', { universeId: crypto.randomUUID() })).status).toBe(404);
@@ -180,7 +247,7 @@ describe('the search index route', () => {
 	});
 
 	it('deletes the index, cancelling its jobs first, also with embeddings off', async () => {
-		await call('POST', { universeId });
+		await call('POST', { universeId, estimated: ESTIMATED });
 		await db.insert(sceneChunks).values({
 			sceneId,
 			chunkIndex: 0,
@@ -201,7 +268,7 @@ describe('the search index route', () => {
 	});
 
 	it('deletes the index of a universe whose stories are all in the trash', async () => {
-		await call('POST', { universeId });
+		await call('POST', { universeId, estimated: ESTIMATED });
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
 		expect((await call('DELETE', { universeId })).status).toBe(200);
 		expect(await db.select().from(embeddingIndexes)).toEqual([]);

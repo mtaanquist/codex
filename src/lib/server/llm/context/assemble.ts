@@ -865,6 +865,8 @@ export function chapterHeadings(chapters: ChapterSkeleton[]): string[] {
 	});
 }
 
+// Trimmed as chapterLabel trims, so a blank title reads as none.
 function title(value: string | null): string {
-	return value ? ` "${value}"` : '';
+	const trimmed = value?.trim();
+	return trimmed ? ` "${trimmed}"` : '';
 }

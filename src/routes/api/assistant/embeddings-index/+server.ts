@@ -8,7 +8,9 @@ import {
 	embeddingIndexFor,
 	enableEmbeddingIndex,
 	estimateEmbeddingIndex,
-	removeEmbeddingIndex
+	estimatedWith,
+	removeEmbeddingIndex,
+	sameEstimate
 } from '#lib/server/llm/embeddings/scene-index';
 import { cancelEmbeddingsJobs, queueEmbeddingsIndex } from '#lib/server/jobs';
 import { isUuid } from '#lib/slug';
@@ -16,7 +18,8 @@ import { isUuid } from '#lib/slug';
 // The search index of one universe, from the account page: the writer's own
 // stories there, embedded with their embeddings model. POST turns it on and
 // queues a full index (with estimate: true it only says what that would
-// send); DELETE turns it off and drops what was indexed.
+// send, and with which settings; starting one sends those back as estimated);
+// DELETE turns it off and drops what was indexed.
 
 // The universe id, when the writer has a live story in that live universe.
 async function universeOf(userId: string, raw: unknown): Promise<string> {
@@ -43,12 +46,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const { userId, payload } = await readAssistantPayload<{
 		universeId?: unknown;
 		estimate?: unknown;
+		estimated?: unknown;
 	}>(request, locals);
 	const universeId = await universeOf(userId, payload.universeId);
 	const settings = await embeddingsSettings(db, userId);
 	if (!settings.ready) error(403, 'Turn on embeddings on the Assistant page first.');
 	if (payload.estimate === true) {
 		return Response.json(await estimateEmbeddingIndex(db, userId, { universeId }));
+	}
+	// Not 409: the page reads that as a run already going.
+	if (!sameEstimate(estimatedWith(settings), payload.estimated)) {
+		error(412, 'Your embeddings settings changed. Check the new estimate.');
 	}
 	await enableEmbeddingIndex(db, userId, universeId);
 	const jobId = await queueEmbeddingsIndex({

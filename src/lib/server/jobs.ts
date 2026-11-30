@@ -504,11 +504,13 @@ export async function queueEmbeddingsIndex(input: {
 // for Delete index, so a run does not keep paying for passages that are then
 // thrown away. With no universe, every one of theirs, for a move to another
 // embeddings model or server: a run would only stop at its next request.
-// Returns how many it stopped.
+// Returns how many of those it stopped were full indexes or running: a
+// story's upkeep that was only waiting to start is not something the writer
+// started or saw.
 export async function cancelEmbeddingsJobs(userId: string, universeId?: string): Promise<number> {
 	try {
-		const { rows } = await db.execute<{ id: string }>(sql`
-			select id from pgboss.job
+		const { rows } = await db.execute<{ id: string; seen: boolean }>(sql`
+			select id, (state = 'active' or data ? 'universeId') as seen from pgboss.job
 			where name = ${EMBEDDINGS_INDEX_QUEUE}
 				and state in ('created', 'retry', 'active')
 				and data @> ${JSON.stringify({ userId })}::jsonb
@@ -529,7 +531,7 @@ export async function cancelEmbeddingsJobs(userId: string, universeId?: string):
 			EMBEDDINGS_INDEX_QUEUE,
 			rows.map((row) => row.id)
 		);
-		return rows.length;
+		return rows.filter((row) => row.seen).length;
 	} catch (error) {
 		logEvent('error', 'job.stop_failed', {
 			queue: EMBEDDINGS_INDEX_QUEUE,

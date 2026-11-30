@@ -398,7 +398,9 @@ universe you have stories in. Nothing is sent until you index a universe.
 
 1. Select Index next to a universe. For a large one you first see how many
    scenes it covers, roughly how many tokens that sends, and the cost when you
-   entered a price. Select Index to go ahead or Cancel to stop.
+   entered a price. Select Index to go ahead or Cancel to stop. If you change
+   the embeddings model, server or price meanwhile, the question closes:
+   select Index again to see the new estimate.
 2. Indexing runs in the background. "Background jobs" in the top bar shows it,
    with Stop to end it early.
 3. When it finishes, the universe reads "Up to date". From then on, a scene

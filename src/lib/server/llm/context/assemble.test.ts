@@ -71,6 +71,24 @@ describe('chapterHeadings', () => {
 			'Epilogue "Coda"'
 		]);
 	});
+
+	it('trims titles, and reads a blank one as none, as chapterLabel does', () => {
+		expect(
+			chapterHeadings([
+				chapter(' \u00a0', 'prologue', 1),
+				chapter('  The Ash\u3000', null, 1),
+				chapter('\t', null, 1),
+				chapter(' Later ', null, 0),
+				chapter('\u2003', null, 0)
+			])
+		).toEqual([
+			'Prologue',
+			'Chapter 1 "The Ash"',
+			'Chapter 2',
+			'Chapter "Later"',
+			'Untitled chapter'
+		]);
+	});
 });
 
 describe('selectWithinBudget', () => {

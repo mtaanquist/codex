@@ -261,15 +261,20 @@ export async function startDetailsJob(opts: {
 export const EMBEDDINGS_INDEX_PATH = `${resolve('/account/[[section]]', { section: 'assistant' })}#assistant-embeddings-index`;
 
 // Queues the full search index of the writer's stories in a universe and
-// tracks it in the activity center. Resolves when the job settles.
+// tracks it in the activity center. Resolves when the job settles. estimated
+// is the model, server and price of the estimate the writer saw: the server
+// refuses with 412 when the settings no longer match it.
 export async function startEmbeddingsIndex(opts: {
 	universeId: string;
 	name: string;
+	estimated: { model: string; server: string; price: number | null };
+	onJobId?: JobIdHandler;
 }): Promise<void> {
 	await launchJob({
 		url: '/api/assistant/embeddings-index',
-		payload: { universeId: opts.universeId },
+		payload: { universeId: opts.universeId, estimated: opts.estimated },
 		kind: 'embeddings',
+		onJobId: opts.onJobId,
 		failLabel: `Could not index ${opts.name}`,
 		startFallback: 'Could not start indexing.',
 		track: {

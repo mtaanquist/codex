@@ -470,7 +470,7 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 			? 'Your search index was made with the previous model or server. Index your universes again to search them by meaning.'
 			: '',
 		stopped > 0
-			? 'Indexing that was running has stopped. Select Index next to a universe to index it with the new model or server.'
+			? 'Indexing that was running has stopped. Index your universes again under Search index to use the new model or server.'
 			: ''
 	].filter(Boolean);
 	return { notice: notices.length > 0 ? notices.join(' ') : undefined };
