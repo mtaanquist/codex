@@ -10,6 +10,32 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 4, embeddings settings (2026-11-30,
+`fix/v4.1-review-4-settings`, #1917 #1918 #1919, part of #1923). A server
+change no longer deletes anything. Round 3 guarded the delete with a confirm,
+but the review found paths around it (Enter in the URL box submitting through
+Test embeddings, an emptied URL, trashed universes, leaving the page), and a
+lock-order deadlock with Delete index. Instead `scene_chunks.server` and
+`embedding_indexes.server` (migration 0137, nullable) record the server
+(`embeddingsServer`) beside the model, and every reader compares both, so a
+server move reads exactly like a model change: "Indexed with another
+embeddings model or server", not searched, Index again replaces the rows, and
+going back makes it current with nothing sent. Rows from before 0137 have no
+server and read as stale (the tables were new in this release). The key is
+bound to the server it was saved for (`keyServer` in the settings JSON) rather
+than cleared, so no URL change loses anything except a carried-over price,
+which the Assistant's own endpoint already drops with a notice; the URL
+confirm went, and the provider-switch confirm now names only the price and the
+model name. An empty base URL keeps key and index; a key typed before any URL
+goes to the first one entered. The sweep (`storiesBehindIndex`) reads the
+writers' settings first and joins them as a recordset, since SQL cannot tell a
+server from a URL the way `URL.origin` does. `embed` takes `expect` and
+refuses to send once the model or server moved, story upkeep passes the stamp
+it checked (`storyIndexStamp`), a save that moves either cancels the writer's
+index jobs, and upkeep stopped by a move no longer reopens the universe. The
+key boxes empty only for the save that carried the key, and only while they
+still hold it.
+
 v4.1.0 review round 3, embeddings (2026-11-30, `fix/v4.1-review-3-embeddings`,
 #1905 #1906 #1908 #1909 #1912 #1903). Passage search over MCP no longer holds
 a process-wide place while it waits on the writer's endpoint: the passage gate

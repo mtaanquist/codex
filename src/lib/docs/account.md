@@ -379,13 +379,16 @@ Models that work well, as a place to start:
 
 Providers rename and replace their models, so check their own lists for a
 newer one of the same kind. Each request shows in the Usage list below with
-the role "embeddings". Changing the provider, or moving a custom endpoint to
-another address, clears the saved key and deletes the search index of every
-universe, and a new provider also clears the model name. Codex asks before
-it does this. The same server under another address, such as `127.0.0.1` in
-place of `localhost`, counts as another server. Changing the model or the
-server clears the price you typed unless you enter a new one in the same
-change.
+the role "embeddings". A saved key is only ever sent to the provider or server
+you saved it for. If you change the provider, or move a custom endpoint to
+another address, the key is not used there: enter that server's key if it
+needs one. Go back and the saved key works again, unless you entered a new
+one meanwhile. The same server under another address, such as `127.0.0.1` in
+place of `localhost`, counts as another server. A new provider also clears
+the model name, and Codex asks first. Changing the model or the server clears
+the price you typed unless you enter a new one in the same change. Clearing
+the base URL box keeps your key and your search index until you enter a URL
+again.
 OpenAI and Voyage AI need a saved key before embeddings run.
 
 ### Search index
@@ -421,8 +424,11 @@ when your embeddings endpoint refuses a change, for example after your key was
 revoked: check your embeddings settings and select Test embeddings, then
 select Continue. If your server is only busy or unreachable for a while, the
 change is tried again a few minutes later. If you change your embeddings
-model or server, select Index again: passages made with the old one cannot be
-searched with the new one. If that stops early too, the universe reads "Not
+model or server, each universe reads "Indexed with another embeddings model or
+server" and is not searched until you select Index again, since passages made
+with the old one cannot be searched with the new one. Nothing is deleted when
+you change: go back to the old model and server and the index is up to date
+again. If indexing again stops early too, the universe reads "Not
 finished" and you select Continue. Delete index stops any indexing that is running
 and deletes what was indexed for that universe. A universe you indexed stays
 in the list after you turn embeddings off, so you can still delete its index. Indexing never changes your writing, and the

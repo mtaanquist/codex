@@ -499,20 +499,25 @@ export async function queueEmbeddingsIndex(input: {
 
 // Cancels the writer's unsettled index jobs for a universe and its stories,
 // for Delete index, so a run does not keep paying for passages that are then
-// thrown away.
-export async function cancelEmbeddingsJobs(userId: string, universeId: string): Promise<void> {
+// thrown away. With no universe, every one of theirs, for a move to another
+// embeddings model or server: a run would only stop at its next request.
+export async function cancelEmbeddingsJobs(userId: string, universeId?: string): Promise<void> {
 	try {
 		const { rows } = await db.execute<{ id: string }>(sql`
 			select id from pgboss.job
 			where name = ${EMBEDDINGS_INDEX_QUEUE}
 				and state in ('created', 'retry', 'active')
 				and data @> ${JSON.stringify({ userId })}::jsonb
-				and (
+				${
+					universeId === undefined
+						? sql``
+						: sql`and (
 					data ->> 'universeId' = ${universeId}
 					or data ->> 'storyId' in (
 						select id::text from stories where universe_id = ${universeId} and owner_id = ${userId}
 					)
-				)
+				)`
+				}
 		`);
 		if (rows.length === 0) return;
 		const boss = await getBoss();

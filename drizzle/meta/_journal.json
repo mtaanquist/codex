@@ -960,6 +960,13 @@
 			"when": 1796050432202,
 			"tag": "0136_scene-chunks-no-asset-marks",
 			"breakpoints": true
+		},
+		{
+			"idx": 137,
+			"version": "7",
+			"when": 1796061591029,
+			"tag": "0137_embedding-server",
+			"breakpoints": true
 		}
 	]
 }

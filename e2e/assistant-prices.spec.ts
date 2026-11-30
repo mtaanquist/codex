@@ -306,7 +306,7 @@ test('the search index list reloads when indexing found running after a reload e
 
 	await withDb((pool) =>
 		pool.query(
-			`update embedding_indexes set model = 'nomic-embed-text', completed_at = now() where universe_id = $1`,
+			`update embedding_indexes set model = 'nomic-embed-text', server = 'custom http://localhost:11434', completed_at = now() where universe_id = $1`,
 			[universeId]
 		)
 	);
@@ -315,10 +315,10 @@ test('the search index list reloads when indexing found running after a reload e
 	await expect(row.locator('.list-sub')).not.toContainText('Indexing stopped');
 });
 
-test('moving embeddings to another server asks first when it would delete the search index (#1906)', async ({
+test('moving embeddings to another server keeps the search index and says it needs indexing again (#1917)', async ({
 	page
 }) => {
-	await withDb(async (pool) => {
+	const universeName = await withDb(async (pool) => {
 		const { rows } = await pool.query<{ id: string }>(
 			`update users set llm_config = $2 where email = $1 returning id`,
 			[
@@ -347,46 +347,138 @@ test('moving embeddings to another server asks first when it would delete the se
 			[universe.rows[0].id, ownerId, `tides-${Date.now()}`]
 		);
 		await pool.query(
-			`insert into embedding_indexes (user_id, universe_id, model, completed_at) values ($1, $2, 'nomic-embed-text', now())`,
+			`insert into embedding_indexes (user_id, universe_id, model, server, completed_at)
+			values ($1, $2, 'nomic-embed-text', 'custom http://localhost:11434', now())`,
 			[ownerId, universe.rows[0].id]
 		);
-	});
-	let saves = 0;
-	page.on('request', (request) => {
-		if (/\?\/saveEmbeddings$/.test(request.url())) saves += 1;
+		return name;
 	});
 	await gotoReady(page, '/account/assistant');
 	const section = page.locator('#assistant-embeddings');
 	const url = section.getByLabel('Embeddings base URL', { exact: true });
 	const prompt = page.getByRole('alertdialog');
+	const row = page
+		.locator('#assistant-embeddings-index .list-row')
+		.filter({ has: page.locator('.list-title', { hasText: universeName }) });
 
-	// The same machine under another name: no key or price to lose, but the
-	// index would go.
+	// The same machine under another name is another server. Enter saves it
+	// and tests it, without asking, and the index reads as made with another
+	// server.
+	const saved = page.waitForResponse(/\?\/testEmbeddings$/);
 	await url.fill('http://127.0.0.1:11434/v1');
-	await url.blur();
-	await expect(prompt).toContainText('The search index of every universe is deleted.');
-	await prompt.getByRole('button', { name: 'Cancel' }).click();
-	await expect(url).toHaveValue('http://localhost:11434/v1');
-	expect(saves).toBe(0);
-
-	// A new path on the same server saves without asking.
-	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
-	await url.fill('http://localhost:11434/api/v1');
-	await url.blur();
+	await url.press('Enter');
 	await saved;
-	// The save is applied (the page reloads its data) once it says so.
-	await expect(section.locator('.fs-ok')).toHaveText('Saved.');
+	await expect(section.getByRole('alert')).toContainText(
+		'Your search index was made with the previous model or server.'
+	);
 	await expect(prompt).toHaveCount(0);
+	await expect(row.locator('.list-sub')).toContainText('another embeddings model or server');
 
-	// A provider switch says so too, and that the model name is cleared.
+	// Back on the old server it is current again.
+	const back = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await url.fill('http://localhost:11434/v1');
+	await url.blur();
+	await back;
+	await expect(row.locator('.list-sub')).not.toContainText('another embeddings model or server');
+
+	// A provider switch asks only about the model name it clears.
 	await section.getByLabel('Embeddings provider').selectOption('openai');
-	await expect(prompt).toContainText('the model name');
-	await expect(prompt).toContainText('The search index of every universe is deleted.');
+	await expect(prompt).toContainText('This clears the model name.');
 	const switched = page.waitForResponse(/\?\/saveEmbeddings$/);
 	await confirmPrompt(page, 'Switch provider');
 	await switched;
-	await expect(section.locator('.fs-ok')).toContainText(
-		'The search index was deleted because the embeddings server changed.'
-	);
 	await expect(section.locator('.fs-ok')).toContainText('The model name was cleared');
+	await expect(row.locator('.list-sub')).toContainText('another embeddings model or server');
 });
+
+// #1919: the key box empties only for the save that carried the key, and only
+// while it still holds that key.
+for (const form of [
+	{
+		name: 'Assistant',
+		action: /\?\/saveAssistantEndpoint$/,
+		key: 'API key',
+		other: 'Base URL',
+		section: '#assistant-endpoint'
+	},
+	{
+		name: 'embeddings',
+		action: /\?\/saveEmbeddings$/,
+		key: 'Embeddings API key',
+		other: 'Embeddings model',
+		section: '#assistant-embeddings'
+	}
+]) {
+	test(`the ${form.name} key box keeps a key typed while an earlier save was in flight (#1919)`, async ({
+		page
+	}) => {
+		await seed();
+		await gotoReady(page, '/account/assistant');
+		const section = page.locator(form.section);
+		const key = section.getByLabel(form.key, { exact: true });
+		const other = section.getByLabel(form.other, { exact: true });
+		// Each save waits for the test to let it go.
+		const held: (() => void)[] = [];
+		await page.route(form.action, async (route) => {
+			await new Promise<void>((resolve) => held.push(resolve));
+			await route.continue();
+		});
+		const response = () => page.waitForResponse(form.action);
+
+		// A: an edit elsewhere saves, the key is typed meanwhile, and the
+		// earlier save lands. The key stays in the box.
+		const first = response();
+		await other.fill(form.name === 'Assistant' ? 'http://ollama.local:11435/v1' : 'mxbai-embed');
+		await key.click();
+		await expect.poll(() => held.length).toBe(1);
+		await key.fill('sk-typed-later');
+		held.shift()!();
+		await first;
+		await page.waitForTimeout(300);
+		await expect(key).toHaveValue('sk-typed-later');
+
+		// B: the key's own save lands, and the box empties.
+		const second = response();
+		await key.blur();
+		await expect.poll(() => held.length).toBe(1);
+		held.shift()!();
+		await second;
+		await expect(key).toHaveValue('');
+		await expect(key).toHaveAttribute('placeholder', 'Saved. Leave blank to keep it.');
+	});
+
+	test(`a late ${form.name} save does not empty a key whose own save failed (#1919)`, async ({
+		page
+	}) => {
+		await seed();
+		await gotoReady(page, '/account/assistant');
+		const section = page.locator(form.section);
+		const key = section.getByLabel(form.key, { exact: true });
+		const other = section.getByLabel(form.other, { exact: true });
+		let calls = 0;
+		const held: (() => void)[] = [];
+		await page.route(form.action, async (route) => {
+			calls += 1;
+			// The second save (the key's) fails; the first lands after it.
+			if (calls === 2) {
+				await route.abort();
+				return;
+			}
+			await new Promise<void>((resolve) => held.push(resolve));
+			await route.continue();
+		});
+		await other.fill(form.name === 'Assistant' ? 'http://ollama.local:11436/v1' : 'mxbai-embed');
+		await key.click();
+		await expect.poll(() => held.length).toBe(1);
+		await key.fill('sk-unsaved');
+		await key.blur();
+		await expect.poll(() => calls).toBe(2);
+		const landed = page.waitForResponse(form.action);
+		held.shift()!();
+		await landed;
+		await page.waitForTimeout(300);
+		// The earlier save landing does not empty the box, so a retry sends
+		// the key again.
+		await expect(key).toHaveValue('sk-unsaved');
+	});
+}

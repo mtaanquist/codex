@@ -17,6 +17,7 @@ const { embed, testEmbeddings, EmbeddingsDisabledError, EMBED_BATCH_SIZE, embedd
 	await import('../../src/lib/server/llm/embeddings');
 const { saveEmbeddingsConfig, saveEmbeddingsDimensions } =
 	await import('../../src/lib/server/llm/embeddings/config');
+const { ModelChangedError } = await import('../../src/lib/server/llm/embeddings/embed');
 const { egressHttpRequest } = await import('../../src/lib/server/llm/egress');
 const { SpendCapError, SpendMeter } = await import('../../src/lib/server/llm/spend');
 
@@ -28,7 +29,10 @@ let db: Database;
 let userId: string;
 let server: Server;
 let base: string;
-let requests: { input: string[]; authorization?: string }[] = [];
+let other: Server;
+let otherBase: string;
+let otherPort: number;
+let requests: { input: string[]; authorization?: string; port?: number }[] = [];
 let failNext = 0;
 
 const http = egressHttpRequest({ policy: 'open', allowlist: [] });
@@ -39,12 +43,16 @@ beforeAll(async () => {
 	pool = new pg.Pool({ connectionString: TEST_DATABASE_URL });
 	db = drizzle(pool, { schema });
 	await migrate(db, { migrationsFolder: 'drizzle' });
-	server = createServer((req, res) => {
+	const handler: Parameters<typeof createServer>[1] = (req, res) => {
 		let raw = '';
 		req.on('data', (chunk) => (raw += chunk));
 		req.on('end', () => {
 			const { input } = JSON.parse(raw) as { input: string[] };
-			requests.push({ input, authorization: req.headers.authorization });
+			requests.push({
+				input,
+				authorization: req.headers.authorization,
+				port: req.socket.localPort
+			});
 			if (failNext > 0) {
 				failNext -= 1;
 				res.writeHead(500).end('busy');
@@ -58,9 +66,15 @@ beforeAll(async () => {
 				})
 			);
 		});
-	});
+	};
+	server = createServer(handler);
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+	// Another server, on another port of the same machine.
+	other = createServer(handler);
+	await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+	otherPort = (other.address() as AddressInfo).port;
+	otherBase = `http://127.0.0.1:${otherPort}/v1`;
 });
 
 beforeEach(async () => {
@@ -77,6 +91,8 @@ beforeEach(async () => {
 afterAll(async () => {
 	server.closeAllConnections();
 	server.close();
+	other.closeAllConnections();
+	other.close();
 	await pool.end();
 });
 
@@ -136,20 +152,33 @@ describe('the embeddings setting', () => {
 		expect((await accountLlmView(db, userId)).provider).toBe('anthropic');
 	});
 
-	it('drops the key on a switch to another server, and a carried-over price on a new model', async () => {
+	it('keeps the key for its own server on a switch, and drops a carried-over price on a new model', async () => {
+		await assistantOn();
 		await setUp();
 		const moved = await saveEmbeddingsConfig(db, userId, {
 			enabled: true,
-			endpoint: 'http://other.example/v1',
+			endpoint: otherBase,
 			apiKey: '',
 			model: 'nomic-embed-text',
 			pricePerToken: 0.0000001
 		});
-		expect(moved).toEqual({ ok: true, priceCleared: true });
-		expect(await embeddingsView(db, userId)).toMatchObject({
-			hasKey: false,
-			pricePerToken: undefined
+		expect(moved).toEqual({ ok: true, moved: true });
+		expect((await embeddingsView(db, userId)).hasKey).toBe(false);
+		// The key is not sent to the other server.
+		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
+		expect(requests.at(-1)).toMatchObject({ port: otherPort, authorization: undefined });
+		// Back on its own server it is used again.
+		await setUp({ apiKey: '' });
+		expect((await embeddingsView(db, userId)).hasKey).toBe(true);
+		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
+		expect(requests.at(-1)?.authorization).toBe('Bearer local-key');
+		// A price carried over to another host is dropped.
+		expect(await setUp({ endpoint: 'http://other.example/v1', apiKey: '' })).toEqual({
+			ok: true,
+			priceCleared: true,
+			moved: true
 		});
+		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
 		// A price typed in the same save as the new model is kept.
 		await setUp({ endpoint: 'http://other.example/v1', pricePerToken: 0.0000002 });
 		const retyped = await saveEmbeddingsConfig(db, userId, {
@@ -159,8 +188,51 @@ describe('the embeddings setting', () => {
 			model: 'mxbai-embed-large',
 			pricePerToken: 0.0000003
 		});
-		expect(retyped).toEqual({ ok: true });
+		expect(retyped).toEqual({ ok: true, moved: true });
 		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000003);
+	});
+
+	it('keeps the key through an empty base URL, and sends it only to its own server (#1917)', async () => {
+		await assistantOn();
+		await setUp();
+		expect(await setUp({ endpoint: '', apiKey: '' })).not.toHaveProperty('moved');
+		// Another server entered next does not get the key.
+		await setUp({ endpoint: otherBase, apiKey: '' });
+		expect((await embeddingsView(db, userId)).hasKey).toBe(false);
+		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
+		expect(requests.at(-1)).toMatchObject({ port: otherPort, authorization: undefined });
+		// Emptied again, then the key's own server: it is used.
+		await setUp({ endpoint: '', apiKey: '' });
+		await setUp({ apiKey: '' });
+		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
+		expect(requests.at(-1)?.authorization).toBe('Bearer local-key');
+	});
+
+	it('gives a key saved before any base URL to the first one entered', async () => {
+		await assistantOn();
+		await setUp({ endpoint: '', apiKey: 'early-key' });
+		await setUp({ apiKey: '' });
+		expect((await embeddingsView(db, userId)).hasKey).toBe(true);
+		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
+		expect(requests.at(-1)?.authorization).toBe('Bearer early-key');
+	});
+
+	it('refuses to send once the model or server is not the one a run expects (#1918)', async () => {
+		await assistantOn();
+		await setUp();
+		const { server: current } = await embeddingsView(db, userId);
+		const expecting = (expected: { model: string; server: string }) =>
+			embed(db, userId, ['a'], { expect: expected }, { http, sleep: noSleep });
+		await expect(
+			expecting({ model: 'nomic-embed-text', server: 'custom http://gone.example' })
+		).rejects.toThrow(ModelChangedError);
+		await expect(expecting({ model: 'old-model', server: current })).rejects.toThrow(
+			ModelChangedError
+		);
+		expect(requests).toEqual([]);
+		const sent = await expecting({ model: 'nomic-embed-text', server: current });
+		expect(sent.server).toBe(current);
+		expect(requests).toHaveLength(1);
 	});
 
 	it('keeps the key on a save to the same server, such as a new path', async () => {

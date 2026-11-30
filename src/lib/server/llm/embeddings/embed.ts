@@ -30,6 +30,18 @@ export class EmbeddingsDisabledError extends Error {
 	}
 }
 
+// The writer changed the model or server while a run was going: what it
+// would now send goes to the new one, which a full index has to start over
+// with.
+export const MODEL_CHANGED_MESSAGE =
+	'The embeddings model or server changed while indexing. Index again to use the new one.';
+export class ModelChangedError extends Error {
+	constructor() {
+		super(MODEL_CHANGED_MESSAGE);
+		this.name = 'ModelChangedError';
+	}
+}
+
 // Texts per request. Well inside every supported server's limit (OpenAI takes
 // 2,048 inputs, Voyage 1,000), and small enough that one failed request does
 // not waste much.
@@ -46,6 +58,9 @@ export type EmbedOptions = {
 	// the usage row.
 	storyId?: string;
 	signal?: AbortSignal;
+	// The model and server (see embeddingsServer) a run started with. Settings
+	// saved since are refused with ModelChangedError before anything is sent.
+	expect?: { model: string; server: string };
 };
 
 // Test seam: production passes none.
@@ -56,9 +71,11 @@ export type EmbedDeps = {
 };
 
 export type EmbedResult = {
-	// The model that produced the vectors, and how many numbers each holds.
-	// Vectors from a different model or size are not comparable with these.
+	// The model that produced the vectors, the server it ran on, and how many
+	// numbers each holds. Vectors from a different model, server or size are
+	// not comparable with these.
 	model: string;
+	server: string;
 	dimensions: number;
 	// One vector per input text, in order.
 	vectors: number[][];
@@ -131,9 +148,10 @@ async function embedBatch(
 }
 
 // Embed texts with the writer's embeddings model. Throws EmbeddingsDisabledError
-// when embeddings may not run (or opts.storyId is muted), SpendCapError when the next request could pass
-// the meter's cap (requests already made stay recorded), and the endpoint's or
-// the egress guard's own error otherwise. Empty texts are refused: every
+// when embeddings may not run (or opts.storyId is muted), ModelChangedError
+// when the settings are no longer opts.expect, SpendCapError when the next
+// request could pass the meter's cap (requests already made stay recorded),
+// and the endpoint's or the egress guard's own error otherwise. Empty texts are refused: every
 // server rejects them.
 export async function embed(
 	db: Database,
@@ -145,6 +163,9 @@ export async function embed(
 	if (!(await embeddingsSettings(db, userId)).ready) throw new EmbeddingsDisabledError();
 	if (opts.storyId && (await storyMuted(db, opts.storyId))) throw new EmbeddingsDisabledError();
 	const config = await resolveEmbeddings(db, userId);
+	if (opts.expect && (opts.expect.model !== config.model || opts.expect.server !== config.server)) {
+		throw new ModelChangedError();
+	}
 	if (texts.some((text) => !text.trim())) throw new Error('Cannot embed an empty text.');
 	const provider = deps.provider ?? openaiEmbeddings;
 	const http = deps.http ?? egressHttpRequest(await egressPolicy(db));
@@ -159,7 +180,7 @@ export async function embed(
 	if (vectors.some((vector) => vector.length !== dimensions)) {
 		throw new EndpointReplyError('The endpoint returned embeddings of different sizes.');
 	}
-	return { model: config.model, dimensions, vectors };
+	return { model: config.model, server: config.server, dimensions, vectors };
 }
 
 export type TestEmbeddingsResult = { ok: true; dimensions: number } | { ok: false; reason: string };

@@ -42,7 +42,7 @@ const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
 const { completeDetailed } = await import('#lib/server/llm/gateway');
 const { dispatchToolCall } = await import('#lib/server/llm/tools/dispatch');
 const { toolSpecs } = await import('#lib/server/llm/tools/registry');
-const { MAX_PASSAGES, NO_PASSAGE_INDEX, PASSAGES_CAPPED, PASSAGES_FAILED } =
+const { MAX_PASSAGES, NO_PASSAGE_INDEX, PASSAGES_CAPPED, PASSAGES_FAILED, passageSearchReady } =
 	await import('#lib/server/llm/tools/passages');
 const { SpendCapError, SpendMeter } = await import('#lib/server/llm/spend');
 const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oauth');
@@ -264,6 +264,23 @@ describe('search_passages in the Assistant', () => {
 		const run = scripted(null);
 		await askAssistant(alice, run.provider);
 		expect(run.offered[0]).not.toContain('search_passages');
+	});
+
+	it('is not offered once the index is on another server, and is again back on it (#1917)', async () => {
+		await indexMain(alice);
+		const serve = (endpoint: string) =>
+			saveEmbeddingsConfig(db, alice.userId, {
+				enabled: true,
+				provider: 'custom',
+				endpoint,
+				apiKey: '',
+				model: 'fake-embed',
+				pricePerToken: 0.000001
+			});
+		await serve('http://elsewhere.test/v1');
+		expect(await passageSearchReady(db, alice.userId, alice.universeId)).toBe(false);
+		await serve('http://embeddings.test/v1');
+		expect(await passageSearchReady(db, alice.userId, alice.universeId)).toBe(true);
 	});
 
 	it('is not offered while embeddings are off', async () => {

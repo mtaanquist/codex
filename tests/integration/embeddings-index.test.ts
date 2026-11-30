@@ -24,6 +24,7 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'embeddings-index-test-secret
 const { saveAccountLlmConfig, saveStoryLlmOverride } =
 	await import('../../src/lib/server/llm/config');
 const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
+const { EMBED_BATCH_SIZE } = await import('../../src/lib/server/llm/embeddings/embed');
 const { encryptSecret } = await import('../../src/lib/server/crypto');
 const {
 	indexScenes,
@@ -311,55 +312,147 @@ describe('indexing a universe', () => {
 		expect([...(await chunksOf(first)), ...(await chunksOf(second))]).toEqual([]);
 	});
 
-	it('drops the index on a move to another server, even with the same model name', async () => {
-		await makeScene(storyId, 'The sea.');
+	it('keeps the index on a move to another server, reading it as made with another one (#1917)', async () => {
+		const scene = await makeScene(storyId, 'The sea.');
 		await enableEmbeddingIndex(db, userId, universeId);
 		await run();
 		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
+		const save = (endpoint: string) =>
+			saveEmbeddingsConfig(db, userId, {
+				enabled: true,
+				endpoint,
+				apiKey: '',
+				model: 'fake-embed'
+			});
+		const sea = { model: 'fake-embed', vector: vectorOf('sea') };
 		// A new path on the same server keeps it.
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://embeddings.test/v1/',
-			apiKey: '',
-			model: 'fake-embed'
-		});
+		await save('http://embeddings.test/v1/');
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://other-embeddings.test/v1',
-			apiKey: '',
-			model: 'fake-embed'
-		});
-		expect(await allChunks()).toEqual([]);
+
+		// The same model name on another server: nothing is deleted, but
+		// nothing of the old server is used either.
+		await save('http://other-embeddings.test/v1');
+		expect(await chunksOf(scene)).toHaveLength(1);
 		expect((await embeddingIndexStatus(db, userId))[0]).toMatchObject({
 			state: 'model-changed',
 			indexed: 0
 		});
 		expect(await storyIndexOwner(db, storyId)).toBeNull();
+		expect(await storiesBehindIndex(db)).toEqual([]);
+		expect(await nearestChunks(db, userId, { universeId }, sea)).toEqual([]);
+		expect((await estimateEmbeddingIndex(db, userId, { universeId })).scenes).toBe(1);
+
+		// Going back makes it current again, with nothing sent.
+		inputs = [];
+		await save('http://embeddings.test/v1');
+		expect((await embeddingIndexStatus(db, userId))[0]).toMatchObject({
+			state: 'current',
+			indexed: 1
+		});
+		expect(await storyIndexOwner(db, storyId)).toBe(userId);
+		expect(await nearestChunks(db, userId, { universeId }, sea)).toHaveLength(1);
+
+		// Indexing again on the new server replaces the old passages.
+		await save('http://other-embeddings.test/v1');
+		await enableEmbeddingIndex(db, userId, universeId);
+		const again = await run();
+		expect(again).toMatchObject({ complete: true, embedded: 1, reused: 0 });
+		expect(inputs).toEqual([['The sea.']]);
+		expect(await completeEmbeddingIndex(db, userId, universeId, again.model, again.server)).toBe(
+			true
+		);
+		expect(await chunksOf(scene)).toMatchObject([
+			{ server: 'custom http://other-embeddings.test' }
+		]);
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
+		expect(await nearestChunks(db, userId, { universeId }, sea)).toHaveLength(1);
 	});
 
-	it('says when a save deleted the index, and only then (#1906)', async () => {
-		await makeScene(storyId, 'The sea.');
-		const elsewhere = {
-			enabled: true,
-			endpoint: 'http://elsewhere.test/v1',
-			apiKey: '',
-			model: 'fake-embed'
-		};
-		const cleared = async (endpoint: string) => {
-			const result = await saveEmbeddingsConfig(db, userId, { ...elsewhere, endpoint });
-			expect(result.ok).toBe(true);
-			return 'indexCleared' in result && result.indexCleared === true;
-		};
-		// Nothing indexed yet: a move deletes nothing.
-		expect(await cleared('http://elsewhere.test/v1')).toBe(false);
+	it('keeps the index when the base URL is emptied (#1917)', async () => {
+		const scene = await makeScene(storyId, 'The sea.');
 		await enableEmbeddingIndex(db, userId, universeId);
 		await run();
-		expect(await allChunks()).toHaveLength(1);
-		// The same server: nothing deleted.
-		expect(await cleared('http://elsewhere.test/v2')).toBe(false);
+		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
+		const emptied = await saveEmbeddingsConfig(db, userId, {
+			enabled: true,
+			endpoint: '',
+			apiKey: '',
+			model: 'fake-embed'
+		});
+		expect(emptied.ok).toBe(true);
+		expect(emptied).not.toHaveProperty('moved');
+		expect(emptied).not.toHaveProperty('indexStale');
+		expect(await chunksOf(scene)).toHaveLength(1);
+		await saveEmbeddingsConfig(db, userId, {
+			enabled: true,
+			endpoint: 'http://embeddings.test/v1',
+			apiKey: '',
+			model: 'fake-embed'
+		});
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
+	});
+
+	it('says when a save leaves a finished index on the old model or server, and only then', async () => {
+		await makeScene(storyId, 'The sea.');
+		const stale = async (fields: { endpoint?: string; model?: string }) => {
+			const result = await saveEmbeddingsConfig(db, userId, {
+				enabled: true,
+				endpoint: 'http://embeddings.test/v1',
+				apiKey: '',
+				model: 'fake-embed',
+				...fields
+			});
+			expect(result.ok).toBe(true);
+			return 'indexStale' in result && result.indexStale === true;
+		};
+		// Nothing indexed yet.
+		expect(await stale({ endpoint: 'http://elsewhere.test/v1' })).toBe(false);
+		await stale({});
+		await enableEmbeddingIndex(db, userId, universeId);
+		await run();
+		// Not finished yet.
+		expect(await stale({ model: 'other-embed' })).toBe(false);
+		await stale({});
+		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
+		// The same server under a new path.
+		expect(await stale({ endpoint: 'http://embeddings.test/v2' })).toBe(false);
 		// The same machine under another name is another server.
-		expect(await cleared('http://127.0.0.1:9/v1')).toBe(true);
+		expect(await stale({ endpoint: 'http://127.0.0.1:9/v1' })).toBe(true);
+		// Moving on again from a server the index was not made on.
+		expect(await stale({ endpoint: 'http://elsewhere.test/v1' })).toBe(false);
+		await stale({});
+		expect(await stale({ model: 'other-embed' })).toBe(true);
+	});
+
+	it('sends nothing to a server the writer moved to while a full index ran (#1918)', async () => {
+		// Two batches' worth of scenes in one story.
+		for (let i = 0; i < EMBED_BATCH_SIZE + 10; i += 1) await makeScene(storyId, `The sea ${i}.`, i);
+		await enableEmbeddingIndex(db, userId, universeId);
+		const endpoints: string[] = [];
+		const moving: EmbeddingsProvider = {
+			async embed(request, connection) {
+				endpoints.push(connection.endpoint);
+				if (endpoints.length === 1) {
+					await saveEmbeddingsConfig(db, userId, {
+						enabled: true,
+						endpoint: 'http://elsewhere.test/v1',
+						apiKey: '',
+						model: 'fake-embed'
+					});
+				}
+				return {
+					vectors: request.input.map(vectorOf),
+					usage: { promptTokens: request.input.length * 10, completionTokens: 0 }
+				};
+			}
+		};
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			deps: { provider: moving, sleep: async () => {} }
+		});
+		expect(result).toMatchObject({ complete: false, modelChanged: true });
+		expect(endpoints).toEqual(['http://embeddings.test/v1']);
 		expect(await allChunks()).toEqual([]);
 	});
 
@@ -380,7 +473,7 @@ describe('indexing a universe', () => {
 			apiKey: 'pa-new',
 			model: 'voyage-3.5'
 		});
-		expect(typed).toEqual({ ok: true });
+		expect(typed).toEqual({ ok: true, moved: true });
 	});
 
 	it('stores nothing from the old server when the move lands after the last check (#1908)', async () => {
@@ -964,6 +1057,41 @@ describe('the worker job', () => {
 			{ id: moved.id, data: { failed: true, reason: expect.stringMatching(/server changed/) } }
 		]);
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('partial');
+	});
+
+	it('does not hand back upkeep stopped by a move to another server (#1923)', async () => {
+		const id = await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		const { handlers } = harness();
+		await handlers.embeddingsIndex([job({ userId, universeId })]);
+		expect(await storyIndexOwner(db, storyId)).toBe(userId);
+		await db.update(scenes).set({ bodyMd: 'The fire.' }).where(eq(scenes.id, id));
+		const save = (endpoint: string) =>
+			saveEmbeddingsConfig(db, userId, {
+				enabled: true,
+				endpoint,
+				apiKey: '',
+				model: 'fake-embed'
+			});
+		const moving = createHandlers({
+			db,
+			boss: { async complete() {} } as unknown as WorkerDeps['boss'],
+			origin: 'https://codex.test',
+			services: {
+				indexScenes: async (d, opts) => {
+					await save('http://elsewhere.test/v1');
+					return await indexScenes(d, { ...opts, deps });
+				}
+			}
+		});
+		inputs = [];
+		await moving.embeddingsIndex([job({ userId, storyId })]);
+		expect(inputs).toEqual([]);
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('model-changed');
+		// Back on the old server, the index is kept current again.
+		await save('http://embeddings.test/v1');
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
+		expect(await storyIndexOwner(db, storyId)).toBe(userId);
 	});
 
 	it('keeps what a stopped index finished, without settling the job as failed', async () => {
