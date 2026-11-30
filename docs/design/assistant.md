@@ -264,7 +264,9 @@ first answers `estimate: true` with the scenes, tokens and, given a price, the
 cost; the page asks before indexing above `EMBED_CONFIRM_TOKENS`, 50,000).
 `indexScenes` in `#lib/server/llm/embeddings/scene-index.ts` cuts each scene
 into passages of up to 1,500 characters at paragraph and then sentence
-breaks (`chunks.ts`), keeps the vector of any passage whose sha256 and model
+breaks (`chunks.ts`; a passage of at least 750 characters also ends after
+any paragraph whose own hash picks it, about one in four, so an edit moves
+only the cuts near it rather than every later one), keeps the vector of any passage whose sha256 and model
 are unchanged, embeds the rest about 64 at a time across one story's scenes,
 and replaces the scene's rows in one transaction that refuses to overwrite
 rows read from a later save. It only reads scenes. Trashed scenes lose their

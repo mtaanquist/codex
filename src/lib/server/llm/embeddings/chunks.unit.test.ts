@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { chunkHash, chunkScene, hasText } from './chunks';
+import { chunkHash, chunkScene, hasText, MAX_CHUNK_CHARS } from './chunks';
 
 describe('chunkScene', () => {
 	it('has no passages for blank text', () => {
@@ -12,9 +12,10 @@ describe('chunkScene', () => {
 	});
 
 	it('starts a new passage when the next paragraph would not fit', () => {
-		const a = 'a'.repeat(30);
-		const b = 'b'.repeat(30);
-		const c = 'c'.repeat(30);
+		const a = 'a'.repeat(15);
+		const b = 'b'.repeat(15);
+		const c = 'c'.repeat(40);
+		// Under half the limit, a passage never ends early.
 		expect(chunkScene(`${a}\n\n${b}\n\n${c}`, 64)).toEqual([`${a}\n\n${b}`, c]);
 	});
 
@@ -37,6 +38,27 @@ describe('chunkScene', () => {
 			'x'.repeat(20),
 			'x'.repeat(10)
 		]);
+	});
+
+	it('changes only the passages near an edit, wherever it is (#1881)', () => {
+		// Dialogue-like paragraphs of uneven length. Packing by running length
+		// alone moved every later cut for an edit near the start (up to 18
+		// passages changed here).
+		let seed = 7;
+		const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+		const paragraphs = Array.from({ length: 200 }, (_, i) =>
+			`Line ${i} said something. `.repeat(2 + Math.floor(next() * 12)).trim()
+		);
+		const before = new Set(chunkScene(paragraphs.join('\n\n')));
+		expect(before.size).toBeGreaterThan(20);
+		for (let at = 0; at < 100; at += 1) {
+			const edited = [...paragraphs];
+			edited[at] = `${edited[at]} And more.`;
+			const after = chunkScene(edited.join('\n\n'));
+			expect(after.filter((p) => !before.has(p)).length).toBeLessThanOrEqual(5);
+			expect(after.every((p) => p.length <= MAX_CHUNK_CHARS)).toBe(true);
+			expect(after.join('\n\n')).toBe(edited.join('\n\n'));
+		}
 	});
 
 	it('leaves the passages before an edit as they were', () => {

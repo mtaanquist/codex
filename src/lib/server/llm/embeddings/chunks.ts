@@ -64,6 +64,39 @@ function splitParagraph(paragraph: string, max: number): string[] {
 	return pack(sentences, max, ' ');
 }
 
+// Whether a passage may end after this paragraph, decided by the paragraph's
+// own text: about one in BOUNDARY_ONE_IN paragraphs.
+const BOUNDARY_ONE_IN = 4;
+function boundaryAfter(paragraph: string): boolean {
+	return createHash('sha256').update(paragraph).digest()[0] % BOUNDARY_ONE_IN === 0;
+}
+
+// Packs paragraphs into passages of at most max characters. A passage of at
+// least half of max also ends after a paragraph boundaryAfter picks, so
+// the cuts follow the text rather than the running length: lengthening an
+// early paragraph moves the cuts near it, and the passages after the next
+// picked paragraph come out as before.
+function packParagraphs(paragraphs: string[], max: number): string[] {
+	const sep = '\n\n';
+	const min = Math.floor(max / 2);
+	const out: string[] = [];
+	let current = '';
+	for (const paragraph of paragraphs) {
+		if (!current) current = paragraph;
+		else if (current.length + sep.length + paragraph.length <= max) current += sep + paragraph;
+		else {
+			out.push(current);
+			current = paragraph;
+		}
+		if (current.length >= min && boundaryAfter(paragraph)) {
+			out.push(current);
+			current = '';
+		}
+	}
+	if (current) out.push(current);
+	return out;
+}
+
 // The passages of a scene, in order. Blank text has none.
 export function chunkScene(body: string, max = MAX_CHUNK_CHARS): string[] {
 	const paragraphs = body
@@ -72,7 +105,7 @@ export function chunkScene(body: string, max = MAX_CHUNK_CHARS): string[] {
 		.map((p) => p.trim())
 		.filter(Boolean)
 		.flatMap((p) => splitParagraph(p, max));
-	return pack(paragraphs, max, '\n\n');
+	return packParagraphs(paragraphs, max);
 }
 
 export function chunkHash(text: string): string {
