@@ -5,7 +5,9 @@ import { goto, refreshAll } from '$app/navigation';
 import { page } from '$app/state';
 import { tick } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
+import { SAVE_ORDER_FIELD } from '#lib/autosave-order';
 import { focusIsBeingRestored } from '#lib/enhance';
+import { limitTime } from '#lib/submit-time-limit';
 
 // Helpers for settings forms that save on change instead of with a button. A
 // select or checkbox saves at once; a text field saves when it loses focus
@@ -34,22 +36,30 @@ import { focusIsBeingRestored } from '#lib/enhance';
 // server keeps whichever it writes last, so two saves in flight at once could
 // keep the older text. A submit made while a save is in flight is queued, in
 // the order it was made, and the queue goes one save at a time as each
-// answers.
+// answers. Each save also posts its form's id and its number, so the server
+// keeps them in order even when one the browser gave up on still arrives
+// (#1946).
 //
 // A queued save posts the form as it was when the writer made the change (a
 // blur, a pick), not as it is when the save is finally sent: a field still
 // being typed in is not saved half-typed, and a half-typed title does not
-// rename the page (#1941). Plain saves queued one after another go as one,
-// with the newest. A button press (Test, Discover models) is never merged
-// into a plain save, since its action need not save the form (#1939), and it
-// goes after the save made before it.
+// rename the page (#1941). It is sent without the browser's field checks,
+// which it passed when it was made: a field being typed in now must not stop
+// it (#1950). Plain saves queued one after another go as one, with the newest.
 //
-// Every answer's result is applied, so a press shows its answer (#1940). Only
-// the reload of the page data is skipped while more of the form's saves are
-// queued: it would put this save's values back over the newer ones on show. A
-// plain save queued while a press was in flight reloads the data without
-// replacing the press's answer. A rename's redirect is still followed first:
-// the next save's reload needs the new address.
+// A button that posts to another action (formaction) is a press. A press
+// saves the form along with what it does (Test connection), so it is queued
+// like a save, but never merged into a plain save, and goes after the save
+// made before it. A press whose button is gone by the time it is sent goes as
+// a plain save. A press marked data-no-autosave saves nothing (Discover
+// models): it is sent at once, beside the form's saves, and nothing waits for
+// it (#1953).
+//
+// Every answer is applied, except as showAnswer says. Only the reload of the
+// page data is skipped while more of the form's saves are queued: it would
+// put this save's values back over the newer ones on show. A rename's
+// redirect is still followed first: the next save's reload needs the new
+// address.
 //
 // A save that has not answered within a time limit is given up on and
 // reported as not saved, so it does not hold the form's later saves (#1937).
@@ -67,20 +77,22 @@ export const autosaveSubmit: SubmitFunction = ({
 		for (const key of [...formData.keys()]) formData.delete(key);
 		for (const [key, value] of save.data) formData.append(key, value);
 	} else {
-		save = {
-			data: formData,
-			submitter: submitter && isPressOf(submitter, formElement) ? submitter : null,
-			at: edits,
-			afterPress: false
-		};
+		const press = submitter && isPressOf(submitter, formElement) ? submitter : null;
+		save = { data: formData, submitter: press, at: edits, seq: ++made };
+		if (press && 'noAutosave' in press.dataset) {
+			if (controller) limitTime(controller, PRESS_TIME_LIMIT_MS);
+			return answerPress(formElement, save);
+		}
 		if (sending.has(formElement)) {
 			cancel();
 			queue(formElement, save);
 			return;
 		}
 	}
+	formData.set(SAVE_ORDER_FIELD, `${formId(formElement)}.${save.seq}`);
 	sending.add(formElement);
 	const plain = save.submitter === null;
+	if (controller) limitTime(controller, plain ? SAVE_TIME_LIMIT_MS : PRESS_TIME_LIMIT_MS);
 	const startedAt = browser ? window.location.href : null;
 	if (plain) {
 		failedSaves.delete(formElement);
@@ -90,39 +102,32 @@ export const autosaveSubmit: SubmitFunction = ({
 	if (renaming) renamesInFlight += 1;
 	savesInFlight += 1;
 
-	let settled = false;
-	const settle = async (result: ActionResult, update: Update) => {
-		if (settled) return;
-		settled = true;
-		clearTimeout(timer);
+	return async ({ result, update }) => {
 		if (renaming) renamesInFlight -= 1;
 		savesInFlight -= 1;
 		const queued = queues.get(formElement) ?? [];
 		const more = queued.length > 0;
-		// A plain save queued behind this one posts every field again.
-		const covered = queued.some((next) => next.submitter === null);
-		if (!plain && (result.type === 'success' || result.type === 'failure')) {
-			for (const next of queued) next.afterPress = true;
+		// A press is not counted as a save of what the writer typed: its action
+		// can answer with a failure after the save landed (a failed test).
+		if (result.type === 'error') markFailed(formElement);
+		else if (plain) {
+			// It answers for every field, whatever errored before it.
+			failedSaves.delete(formElement);
+			unsaved.delete(formElement);
+			// A validation failure stored nothing, so what it sent is still unsaved.
+			if (result.type !== 'failure') markLanded(formElement, save.at);
 		}
 		// The server is done with this save, so the next may go, except after a
 		// rename until its redirect has been followed.
 		if (result.type !== 'redirect') sendNext(formElement);
 		if (result.type === 'error') {
-			if (covered) return;
+			// A plain save sent after it posts every field again, which clears the
+			// failure, and decides whether a held navigation goes on.
+			if (!failedSaves.has(formElement)) return;
 			const held = leavingTo !== null;
 			leavingTo = null;
-			failedSaves.add(formElement);
-			unsaved.add(formElement);
-			formElement.addEventListener('focusout', retryOnBlur, { once: true });
 			if (held) await showNotSaved(formElement, startedAt);
 			return;
-		}
-		// A press's action need not save the form, so it settles nothing the
-		// writer typed.
-		if (plain) {
-			unsaved.delete(formElement);
-			// A validation failure stored nothing, so what it sent is still unsaved.
-			if (result.type !== 'failure') markLanded(formElement, save.at);
 		}
 		if (result.type === 'redirect') {
 			const leaving = leavingTo;
@@ -151,14 +156,14 @@ export const autosaveSubmit: SubmitFunction = ({
 			}
 			return;
 		}
-		const keepPressAnswer = save.afterPress && result.type === 'success';
+		const apply = showAnswer(formElement, save, result);
 		if (more) {
 			// The queued save decides whether a held navigation goes on.
-			if (!keepPressAnswer) await update({ reset: false, refreshAll: false });
+			if (apply) await update({ reset: false, refreshAll: false });
 			return;
 		}
 		const moving = renamesInFlight > 0 || redirecting > 0;
-		if (keepPressAnswer) {
+		if (!apply) {
 			if (!moving) await reloadKeepingTyped(refreshAll);
 		} else {
 			await reloadKeepingTyped(() =>
@@ -168,22 +173,26 @@ export const autosaveSubmit: SubmitFunction = ({
 		if (result.type !== 'success') leavingTo = null;
 		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
-	// The browser can take minutes to give up on a stalled request. Kit does
-	// not call back for an aborted one, so it is settled here as an error.
-	const timer = setTimeout(
-		() => {
-			controller?.abort();
-			void settle(
-				{ type: 'error', error: { message: 'The save timed out.', status: 408 } },
-				async () => {}
-			);
-		},
-		plain ? SAVE_TIME_LIMIT_MS : PRESS_TIME_LIMIT_MS
-	);
-	return ({ result, update }) => settle(result, update);
 };
 
 type Update = (opts?: { reset?: boolean; refreshAll?: boolean }) => Promise<void>;
+
+// The answer to a press that saves nothing. It holds no save and no
+// navigation. While a save of the form is in flight or queued, that save's
+// own reload brings the page data; one now would put the stored values back
+// over the writer's changes on show.
+function answerPress(form: HTMLFormElement, press: Save) {
+	return async ({ result, update }: { result: ActionResult; update: Update }) => {
+		if (result.type === 'error') {
+			// Applying it would replace the page with kit's error page.
+			markFailed(form);
+			return;
+		}
+		if (!showAnswer(form, press, result)) return;
+		const held = sending.has(form) || renamesInFlight > 0 || redirecting > 0;
+		await reloadKeepingTyped(() => update({ reset: false, refreshAll: held ? false : undefined }));
+	};
+}
 
 // How long a save may take before it is given up on. A press can wait on a
 // slow model (Test connection, Discover models), so it gets longer.
@@ -191,21 +200,62 @@ export const SAVE_TIME_LIMIT_MS = 30_000;
 export const PRESS_TIME_LIMIT_MS = 300_000;
 
 // A save as the writer made it: the form's fields then, the button pressed
-// (null for a plain save), and the edit count then (see markLanded).
+// (null for a plain save), the edit count then (see markLanded), and its
+// number in the order saves and presses were made.
 type Save = {
 	data: FormData;
 	submitter: HTMLElement | null;
 	at: number;
-	// Queued while a press was in flight, so its success keeps the press's
-	// answer on show.
-	afterPress: boolean;
+	seq: number;
 };
+// Saves and presses made so far, on any form.
+let made = 0;
 // Forms with a save in flight, and the saves queued behind it.
 const sending = new WeakSet<HTMLFormElement>();
 const queues = new WeakMap<HTMLFormElement, Save[]>();
 // The queued save being sent, for autosaveSubmit to post in place of what the
 // form holds now.
 let resending: { form: HTMLFormElement; save: Save } | null = null;
+
+// A form's id for the server's save order, new on each page load.
+const formIds = new WeakMap<HTMLFormElement, string>();
+function formId(form: HTMLFormElement): string {
+	let id = formIds.get(form);
+	if (!id) formIds.set(form, (id = Math.random().toString(36).slice(2, 12)));
+	return id;
+}
+
+// What a form's status line shows, for the answers that come after it. Kit
+// shows only the newest answer, and the writer must not lose one before they
+// could read it.
+// - A press's answer (Test connection's reply) or a save's notice (a price
+//   cleared) is not replaced by a plain "Saved." from a save made before it
+//   was shown (#1940): that save only reloads the page data.
+// - A save's notice replaced by the answer to something made before the
+//   notice was shown is added to that answer's message (#1949).
+// A press's own failure ("Bad key") is never carried: a later press answers
+// it (#1948).
+type Shown = { at: number; keep: boolean; notice: string | null };
+const shown = new WeakMap<HTMLFormElement, Shown>();
+
+// Whether to apply the answer. Adds a carried notice to its message.
+function showAnswer(form: HTMLFormElement, save: Save, result: ActionResult): boolean {
+	const plain = save.submitter === null;
+	const data = result.type === 'success' || result.type === 'failure' ? result.data : undefined;
+	const message = typeof data?.message === 'string' && data.message ? data.message : null;
+	const last = shown.get(form);
+	const before = last !== undefined && save.seq <= last.at;
+	if (before && last.keep && plain && result.type === 'success' && !message) return false;
+	const carried = data && before ? last.notice : null;
+	if (carried) data!.message = message ? `${message} ${carried}` : carried;
+	const notice = plain && result.type === 'success' ? (data?.message as string | undefined) : null;
+	shown.set(form, {
+		at: made,
+		keep: !plain || !!notice,
+		notice: notice || carried
+	});
+	return true;
+}
 
 function queue(form: HTMLFormElement, save: Save) {
 	let queued = queues.get(form);
@@ -248,20 +298,41 @@ function sendNext(form: HTMLFormElement) {
 	const queued = queues.get(form);
 	const next = queued?.shift();
 	if (!queued || !next) return;
+	if (next.submitter && !(next.submitter.isConnected && isPressOf(next.submitter, form))) {
+		next.submitter = null;
+	}
 	// enhance calls autosaveSubmit inside requestSubmit, so the save is counted
 	// again before its queued count is dropped.
 	resending = { form, save: next };
-	const button = next.submitter;
-	form.requestSubmit(button?.isConnected && isPressOf(button, form) ? button : null);
-	resending = null;
+	const noValidate = form.noValidate;
+	form.noValidate = true;
+	try {
+		form.requestSubmit(next.submitter);
+	} finally {
+		form.noValidate = noValidate;
+		resending = null;
+	}
 	savesInFlight -= 1;
-	// A form no longer on the page does not submit, nor do the saves after it.
 	if (!sending.has(form)) {
 		savesInFlight -= queued.length;
 		queued.length = 0;
+		// A form no longer on the page has nothing left to save. One still on it
+		// says its change was not saved, and the next blur tries again.
+		if (form.isConnected) {
+			const held = leavingTo !== null;
+			leavingTo = null;
+			markFailed(form);
+			if (held) void showNotSaved(form, null);
+		}
 	}
 	if (leavingTo && savesInFlight === 0 && savesStarting === 0 && unsavedForms().length === 0)
 		continueLeaving();
+}
+
+function markFailed(form: HTMLFormElement) {
+	failedSaves.add(form);
+	unsaved.add(form);
+	form.addEventListener('focusout', retryOnBlur, { once: true });
 }
 
 // Text typed into a field and not yet saved survives a reload of the page

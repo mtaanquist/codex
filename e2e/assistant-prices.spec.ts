@@ -130,9 +130,10 @@ test('Test connection pressed while a save is on its way still tests', async ({ 
 	expect(posts).toEqual(['?/saveAssistantEndpoint', '?/testAssistant']);
 });
 
-// Discover models saves nothing, so prices typed before the press are saved
-// on their own (#1939), and its answer stays on show when a save made while
-// it was on its way lands after it (#1940).
+// Discover models saves nothing, so it goes at once, beside the form's saves
+// (#1953), prices typed before the press are saved on their own (#1939), and
+// its answer stays on show when a save made while it was on its way lands
+// after it (#1940).
 test('Discover models pressed while a save is on its way keeps the prices and its answer', async ({
 	page
 }) => {
@@ -160,28 +161,28 @@ test('Discover models pressed while a save is on its way keeps the prices and it
 	await context.fill('32000');
 	await context.blur();
 	await expect.poll(() => held.length).toBe(1);
-	// While that save is on its way: both prices, then Discover.
+	// While that save is on its way: both prices, then Discover, which goes at once.
 	await section.getByLabel('priced-model price per million tokens sent, in dollars').fill('2');
 	await section.getByLabel('priced-model price per million tokens received, in dollars').fill('10');
 	await section.getByRole('button', { name: 'Discover models' }).click();
-	held.shift()!();
 	await expect.poll(() => posts.length).toBe(2);
-	expect(posts[1].action).toBe('?/saveAssistantModels');
-	expect(posts[1].body).toContain('price-in-priced-model=2&');
-	expect(posts[1].body).toContain('price-out-priced-model=10');
+	expect(posts[1].action).toBe('?/discoverAssistantModels');
 	held.shift()!();
 	await expect.poll(() => posts.length).toBe(3);
-	expect(posts[2].action).toBe('?/discoverAssistantModels');
+	expect(posts[2].action).toBe('?/saveAssistantModels');
+	expect(posts[2].body).toContain('price-in-priced-model=2&');
+	expect(posts[2].body).toContain('price-out-priced-model=10');
 	// The context window changes again while Discover is on its way.
 	await context.fill('64000');
 	await context.blur();
-	held.shift()!();
-	await expect.poll(() => posts.length).toBe(4);
-	expect(posts[3].action).toBe('?/saveAssistantModels');
 	// Nothing listens at the endpoint, so Discover says why it found nothing.
+	held.shift()!();
 	const answer = section.locator('.fs-error');
 	await expect(answer).toBeVisible();
 	const reason = await answer.textContent();
+	held.shift()!();
+	await expect.poll(() => posts.length).toBe(4);
+	expect(posts[3].action).toBe('?/saveAssistantModels');
 	const saved = page.waitForResponse(/\?\/saveAssistantModels$/);
 	held.shift()!();
 	await saved;
@@ -483,6 +484,54 @@ test('moving embeddings to another server keeps the search index and says it nee
 	await switched;
 	await expect(section.locator('.fs-ok')).toContainText('The model name was cleared');
 	await expect(row.locator('.list-sub')).toContainText('another embeddings model or server');
+});
+
+// The provider switch's save clears the model and the price on the server; a
+// save made before its reload must not send them back (#1951).
+test('a save made while an embeddings provider switch is on its way keeps the model and price cleared', async ({
+	page
+}) => {
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = $2 where email = $1`, [
+			EMAIL,
+			JSON.stringify({
+				enabled: true,
+				provider: 'custom',
+				endpoint: ENDPOINT,
+				embeddings: {
+					enabled: false,
+					provider: 'custom',
+					endpoint: 'http://localhost:11434/v1',
+					model: 'nomic-embed-text',
+					pricePerToken: 0.00000002
+				}
+			})
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	const held: (() => void)[] = [];
+	await page.route(/\?\/saveEmbeddings$/, async (route) => {
+		await new Promise<void>((resolve) => held.push(resolve));
+		await route.continue();
+	});
+	await section.getByLabel('Embeddings provider').selectOption('openai');
+	await confirmPrompt(page, 'Switch provider');
+	await expect.poll(() => held.length).toBe(1);
+	await section.getByLabel('Use embeddings').check();
+	held.shift()!();
+	await expect.poll(() => held.length).toBe(1);
+	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
+	held.shift()!();
+	await saved;
+	const stored = await withDb((pool) =>
+		pool.query<{ embeddings: Record<string, unknown> }>(
+			`select llm_config->'embeddings' as embeddings from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].embeddings).toMatchObject({ provider: 'openai', model: '', enabled: true });
+	expect(stored.rows[0].embeddings.pricePerToken).toBeUndefined();
 });
 
 test('the index question closes when the embeddings settings change, and a stale start asks again (#1942)', async ({

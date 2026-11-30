@@ -113,6 +113,11 @@
 			discoveredModels = form.models as DiscoveredModel[];
 		}
 	});
+	// A save's notice that came before the discovery answer is added to it (see
+	// showAnswer in autosave-form).
+	function discoverNotice(answer: object): string | undefined {
+		return (answer as { message?: string }).message;
+	}
 	let modelFilter = $state('');
 	const modelOptions = $derived.by(() => {
 		const filter = modelFilter.trim().toLowerCase();
@@ -331,6 +336,13 @@
 		if (embeddingKeyField) embeddingKeyField.value = '';
 		if (ask) {
 			select.form?.requestSubmit();
+			// The save has taken the old model and price, which the server clears
+			// and says so. Until its reload, a save made in the meantime must not
+			// send them again with the new provider (#1951).
+			for (const name of ['embeddingsModel', 'embeddingsPrice']) {
+				const field = select.form?.elements.namedItem(name);
+				if (field instanceof HTMLInputElement) field.value = '';
+			}
 			return;
 		}
 		// The old preset's URL is still in the box when the autosave reads the
@@ -1091,7 +1103,7 @@
 				<div class="settings-actions">
 					{#if form?.scope === 'assistant-discover' && 'models' in form}
 						<FormStatus
-							success={`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.`}
+							success={`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.${discoverNotice(form) ? ` ${discoverNotice(form)}` : ''}`}
 						/>
 					{:else}
 						<FormStatus
@@ -1102,10 +1114,12 @@
 							success={form?.scope === 'assistant-models' && form.saved ? 'Saved.' : null}
 						/>
 					{/if}
+					<!-- Saves nothing, so it goes at once, beside the form's saves. -->
 					<button
 						type="submit"
 						class="btn btn-ghost"
 						formaction={ownAction('discoverAssistantModels')}
+						data-no-autosave
 					>
 						Discover models
 					</button>
