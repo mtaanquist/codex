@@ -312,10 +312,11 @@ cancels the universe's jobs, and the index row is held
 endpoint that keeps failing; the job then settles as failed and the list says
 how far it got. Upkeep jobs show nowhere and notify nobody.
 
-`nearestChunks(db, userId, { universeId } | { storyId }, { model, vector },
-limit)` is the query the search features build on: exact cosine distance
-over the writer's own live, unmuted stories in a universe they indexed,
-comparing only passages of the query's model and vector size. It returns the
+`nearestChunks(db, userId, { universeId } | { storyId }, { model, server,
+vector }, limit)` is the query the search features build on: exact cosine
+distance over the writer's own live, unmuted stories in a universe they
+indexed, comparing only passages of the query's model, server and vector
+size. It returns the
 passage text with its scene, story, titles and distance. The query vector
 comes from `embed(db, userId, [text])` with no `storyId`, since a query is
 not story text.
@@ -325,8 +326,8 @@ not story text.
 The command palette searches by meaning inside a universe the writer has
 indexed. Opened on a story or universe page, it asks `GET
 /api/search/meaning?story=` (or `?universe=`) whether that universe is ready:
-embeddings ready and a finished index on the current model (a partial index
-or one on another model does not count; `passageSearchReady`, shared with
+embeddings ready and a finished index on the current model and server (a
+partial index or one on another model or server does not count; `passageSearchReady`, shared with
 the passage search tool). Only then does it show a Words /
 Meaning `.seg` beside the search box, and it opens on Words every time. In
 Meaning mode typing sends nothing; Enter posts `{ universeId, query }` (at

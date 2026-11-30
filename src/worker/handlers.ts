@@ -158,7 +158,8 @@ export type EmbeddingsIndexData = {
 	userId: string;
 	universeId?: string;
 	storyId?: string;
-	expect?: { model: string; server: string };
+	// Absent price: a job queued before the price was recorded.
+	expect?: { model: string; server: string; price?: number | null };
 };
 
 // One scene draft: the staged row (assistant_drafts) the job writes.

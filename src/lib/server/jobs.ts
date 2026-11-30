@@ -476,12 +476,12 @@ export async function queueAssistantChapterDraft(input: {
 
 // Queues a full index of the writer's stories in a universe, the one the
 // writer starts. The singleton key holds one unfinished index per universe.
-// expect is the model and server the writer started it on: the job sends
-// nothing once the settings name others.
+// expect is the model, server and price the writer started it on (see
+// estimatedWith): the job sends nothing once the settings differ.
 export async function queueEmbeddingsIndex(input: {
 	userId: string;
 	universeId: string;
-	expect: { model: string; server: string };
+	expect: { model: string; server: string; price: number | null };
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();

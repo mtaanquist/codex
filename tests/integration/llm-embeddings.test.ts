@@ -258,6 +258,32 @@ describe('the embeddings setting', () => {
 		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000002);
 	});
 
+	it('gives a price typed while switching to an empty custom server to the first base URL entered (#1953)', async () => {
+		await assistantOn();
+		await setUp({
+			provider: 'openai',
+			endpoint: '',
+			apiKey: 'sk-openai',
+			model: 'text-embedding-3-small'
+		});
+		// The switch clears the carried model; the price is typed with it.
+		await setUp({ endpoint: '', apiKey: '', model: 'nomic-embed-text', pricePerToken: 0.0000004 });
+		const entered = await setUp({
+			endpoint: otherBase,
+			apiKey: '',
+			model: 'nomic-embed-text',
+			pricePerToken: 0.0000004
+		});
+		expect(entered).not.toHaveProperty('priceCleared');
+		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000004);
+		// It is that server's price now: another one entered later does not take it.
+		await setUp({ endpoint: '', apiKey: '', pricePerToken: 0.0000004 });
+		expect(await setUp({ endpoint: base, apiKey: '', pricePerToken: 0.0000004 })).toMatchObject({
+			priceCleared: true
+		});
+		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
+	});
+
 	it('gives a key saved before any base URL to the first one entered', async () => {
 		await assistantOn();
 		await setUp({ endpoint: '', apiKey: 'early-key' });

@@ -467,6 +467,7 @@
 
 	async function runIndex(index: IndexStatus, estimate: IndexEstimate) {
 		indexAsk = null;
+		indexNote = null;
 		indexBusy = index.universeId;
 		let changed: string | null = null;
 		try {

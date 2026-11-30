@@ -11,8 +11,13 @@ vi.mock('#lib/activity.svelte', () => ({
 	labelJob: vi.fn()
 }));
 
-const { startBackgroundReview, startSummariesJob, resumeRunningJobs, watchRunningJobs } =
-	await import('./assistant-actions');
+const {
+	startBackgroundReview,
+	startSummariesJob,
+	startEmbeddingsIndex,
+	resumeRunningJobs,
+	watchRunningJobs
+} = await import('./assistant-actions');
 const { flashActivity, trackJob, labelJob } = await import('#lib/activity.svelte');
 
 type Handled = { jobId: string | null; message?: string; reason?: string };
@@ -128,6 +133,23 @@ describe('a request that joined a job already running (#1046)', () => {
 		);
 		await startSummariesJob('s1');
 		expect(vi.mocked(flashActivity).mock.calls.map(([state]) => state)).toEqual(['failed']);
+		expect(trackJob).not.toHaveBeenCalled();
+	});
+
+	it('leaves a changed-estimate refusal of an index to the page, with no failure card (#1953)', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response(JSON.stringify({ message: 'Changed.' }), { status: 412 }))
+		);
+		const { calls, onJobId } = collect();
+		await startEmbeddingsIndex({
+			universeId: 'u1',
+			name: '"Saltmarsh"',
+			estimated: { model: 'm', server: 's', price: null },
+			onJobId
+		});
+		expect(calls).toEqual([{ jobId: null, message: 'Changed.', reason: 'rejected' }]);
+		expect(flashActivity).not.toHaveBeenCalled();
 		expect(trackJob).not.toHaveBeenCalled();
 	});
 });
