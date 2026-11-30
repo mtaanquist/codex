@@ -115,6 +115,7 @@ export async function searchPassages(
 		// another provider and could repeat it.
 		if (err instanceof EmbeddingsKeyError || ctx.signal?.aborted) throw err;
 		logEvent('warn', 'embeddings.search_failed', { userId: ctx.userId, ...errorFields(err) });
+		// eslint-disable-next-line preserve-caught-error -- the cause is logged above, and a cause would reach toolFailure, which reads its code
 		throw new Error(PASSAGES_FAILED);
 	}
 	const rows = await nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit));

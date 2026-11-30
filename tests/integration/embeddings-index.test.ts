@@ -586,7 +586,7 @@ describe('the index list', () => {
 		expect(await embeddingIndexStatus(db, userId)).toEqual([
 			{ universeId, name: 'Saltmarsh', state: 'partial', scenes: 0, indexed: 0 }
 		]);
-		await saveStoryLlmOverride(db, storyId, { enabled: true });
+		await saveStoryLlmOverride(db, storyId, { enabled: null });
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
 		expect((await embeddingIndexStatus(db, userId)).map((i) => i.universeId)).toEqual([universeId]);
 		// One with no index and no live story is not listed.
