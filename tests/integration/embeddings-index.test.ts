@@ -586,6 +586,28 @@ describe('a stored key that no longer decrypts', () => {
 	});
 });
 
+describe('an Assistant key that no longer decrypts', () => {
+	it('does not stop indexing, which never sends that key', async () => {
+		await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		const secret = process.env.APP_SECRET;
+		process.env.APP_SECRET = 'a-secret-since-rotated';
+		const sealed = encryptSecret('sk-ant');
+		process.env.APP_SECRET = secret;
+		await pool.query(
+			`update users set llm_config = jsonb_set(llm_config, '{apiKeyEnc}', to_jsonb($1::text)) where id = $2`,
+			[sealed, userId]
+		);
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			jobId: randomUUID(),
+			deps
+		});
+		expect(result).toMatchObject({ complete: true, scenes: 1 });
+	});
+});
+
 describe('the sweep', () => {
 	it('takes the oldest change first, and every writer before a second story of one', async () => {
 		const other = await makeUser('o@example.com');

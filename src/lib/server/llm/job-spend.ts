@@ -3,7 +3,7 @@ import type { Database } from '../auth.ts';
 import { assistantJobSpend } from '../db/schema.ts';
 import { errorFields, logEvent } from '../log.ts';
 import { REVIEW_RUN_RETENTION_DAYS } from '../review-runs.ts';
-import { resolveLlmConfig } from './config.ts';
+import { accountLlmConfig, effectivePricing } from './config.ts';
 import { SpendMeter } from './spend.ts';
 
 // The spend meter for one queued Assistant job. pg-boss retries a job under the
@@ -13,11 +13,14 @@ import { SpendMeter } from './spend.ts';
 // stores the count with no cap set as well (see SpendMeter).
 export async function jobSpendMeter(
 	db: Database,
-	opts: { userId: string; storyId?: string; jobId?: string; meterUncapped?: boolean }
+	opts: { userId: string; jobId?: string; meterUncapped?: boolean }
 ): Promise<SpendMeter> {
-	const { config } = await resolveLlmConfig(db, opts.userId, opts.storyId);
+	// The account's settings without decrypting its key: a meter needs only the
+	// cap and prices, and a key that no longer decrypts must fail only the
+	// request that sends it (an embeddings run never does).
+	const config = await accountLlmConfig(db, opts.userId);
 	const base = {
-		pricing: config.modelPricing,
+		pricing: effectivePricing(config),
 		capUsd: config.spendCapUsd,
 		provider: config.provider,
 		meterUncapped: opts.meterUncapped

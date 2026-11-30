@@ -307,7 +307,6 @@ export async function enrichEntityFromText(
 		opts.meter ??
 		(await jobSpendMeter(db, {
 			userId: opts.userId,
-			storyId: 'storyId' in opts.scope ? opts.scope.storyId : undefined,
 			jobId: opts.jobId
 		}));
 	// The whole book has every scene already.
