@@ -364,6 +364,44 @@ test('leaving after a failed save waits for the save, and stays if it fails', as
 	await expect(page.locator('#st-description')).toHaveValue('A courier races the ash north.');
 });
 
+// Another form's save reloads the page data, which writes the stored value
+// back into a field showing `value={data...}`. Text whose save failed is put
+// back, so the retry on leaving saves it and not the old value (#1907).
+test('text whose save failed survives another form saving, and is what the retry sends', async ({
+	page
+}) => {
+	const { slug } = await newStory(page);
+	await gotoReady(page, `/stories/${slug}/settings/goals`);
+	await page.route(/\?\/saveGoals$/, (route) => route.abort());
+	const target = page.locator('#goal-target');
+	await target.fill('50000');
+	await target.press('Tab');
+	await expect(page.getByRole('alert')).toHaveText(
+		'Your change was not saved. Check your connection and try again.'
+	);
+	// The Details form sits on the same page (its section is hidden); a change
+	// there saves it, and that is the first reload since the page loaded.
+	const details = page.waitForResponse(/\?\/update$/);
+	await page.locator('#st-brief').evaluate((input: HTMLInputElement) => {
+		input.value = 'A courier races the ash north.';
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+	});
+	expect((await details).ok()).toBe(true);
+	await page.waitForTimeout(300);
+	await expect(target).toHaveValue('50000');
+	await page.unroute(/\?\/saveGoals$/);
+	const retry = page.waitForRequest(/\?\/saveGoals$/);
+	await page
+		.getByRole('navigation', { name: 'Story settings' })
+		.getByRole('link', { name: 'Editor' })
+		.click();
+	const sent = new URLSearchParams((await retry).postDataBuffer()?.toString() ?? '');
+	expect(sent.get('targetWords')).toBe('50000');
+	await expect(page).toHaveURL(`/stories/${slug}/settings/editor`);
+	await gotoReady(page, `/stories/${slug}/settings/goals`);
+	await expect(page.locator('#goal-target')).toHaveValue('50000');
+});
+
 // A link clicked straight from an edited field (no Tab first) starts the save
 // on the way; the navigation waits for it, and stays if it fails (#1697).
 test('a link clicked straight from a field whose save fails stays on the page', async ({

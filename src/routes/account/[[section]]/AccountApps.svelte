@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
-	import { autosaveSubmit, ownAction } from '#lib/autosave-form';
+	import { autosaveSubmit, ownAction, reloadKeepingTyped } from '#lib/autosave-form';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { formatDate, formatDateTime } from '#lib/format';
 	import { clientDisplayName, PERMISSION_TEXT } from '#lib/mcp-access';
@@ -48,8 +48,9 @@
 	// into view and focused. A refusal keeps what was typed.
 	let tokenField = $state<HTMLInputElement | null>(null);
 	const createTokenSubmit: Parameters<typeof enhance>[1] = () => {
-		return async ({ result, update }) => {
-			await update({ reset: result.type === 'success' });
+		return async ({ result, update, formElement }) => {
+			const made = result.type === 'success';
+			await reloadKeepingTyped(() => update({ reset: made }), made ? formElement : undefined);
 			if (result.type !== 'success') return;
 			await tick();
 			tokenField?.scrollIntoView({ block: 'center' });
@@ -60,7 +61,7 @@
 	// A refusal is shown in the form that was sent, with what was typed kept.
 	const keepTyped: Parameters<typeof enhance>[1] = () => {
 		return async ({ update }) => {
-			await update({ reset: false });
+			await reloadKeepingTyped(() => update({ reset: false }));
 		};
 	};
 	// Accepting needs suggestions too, so its box waits for that one.

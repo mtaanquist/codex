@@ -31,7 +31,7 @@ import { focusIsBeingRestored } from '#lib/enhance';
 // too, and waits for it (see flushBeforeNavigate).
 export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 	const startedAt = browser ? window.location.href : null;
-	submittedAt.set(formElement, edits);
+	const sentAt = edits;
 	failedSaves.delete(formElement);
 	formElement.removeEventListener('focusout', retryOnBlur);
 	const save = (lastSave.get(formElement) ?? 0) + 1;
@@ -55,6 +55,8 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 			return;
 		}
 		if (lastSave.get(formElement) === save) unsaved.delete(formElement);
+		// A validation failure stored nothing, so what it sent is still unsaved.
+		if (result.type !== 'failure') markLanded(formElement, sentAt);
 		if (result.type === 'redirect') {
 			const leaving = leavingTo;
 			leavingTo = null;
@@ -98,13 +100,20 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 // does not fire, so a field the reload changed away from it was overwritten,
 // and is put back with its caret. A field the page's own code changed before
 // the reload (a box it clears after use) is left as it is, and text a save has
-// already sent is left to the reload, which may show it as the server stored
-// it.
+// landed is left to the reload, which may show it as the server stored it.
+// Text whose save is still in flight or failed is put back like unsent text
+// (#1907): a failed save does not reload, so the next reload from another
+// form would write the old value back, and the retry would then save that.
 type Typed = { value: string; start: number | null; end: number | null; edit: number };
 const typed = new Map<HTMLInputElement | HTMLTextAreaElement, Typed>();
-// Counts the writer's edits; a form's save remembers the count it sent.
+// Counts the writer's edits. A form remembers the count its newest landed
+// save was sent at; edits up to it are stored.
 let edits = 0;
-const submittedAt = new WeakMap<HTMLFormElement, number>();
+const landedAt = new WeakMap<HTMLFormElement, number>();
+
+function markLanded(form: HTMLFormElement, sentAt: number) {
+	if (sentAt > (landedAt.get(form) ?? 0)) landedAt.set(form, sentAt);
+}
 
 if (browser) {
 	document.addEventListener(
@@ -131,9 +140,15 @@ function forgetGone() {
 
 // Runs a reload of the page data (an enhance update, invalidateAll, a goto)
 // and puts back unsaved typed text it overwrote. Use it for any reload on a
-// page with autosaving forms.
-export async function reloadKeepingTyped<T>(reload: () => Promise<T>): Promise<T> {
+// page with autosaving forms. Pass the form a submit button just saved as
+// `landed`, so its fields show what the reload gives them (a reset form stays
+// empty).
+export async function reloadKeepingTyped<T>(
+	reload: () => Promise<T>,
+	landed?: HTMLFormElement
+): Promise<T> {
 	if (!browser) return reload();
+	if (landed) markLanded(landed, edits);
 	forgetGone();
 	const before = new Map([...typed.keys()].map((field) => [field, field.value]));
 	const result = await reload();
@@ -143,7 +158,7 @@ export async function reloadKeepingTyped<T>(reload: () => Promise<T>): Promise<T
 			continue;
 		}
 		if (field.value === last.value || field.value === before.get(field)) continue;
-		if (field.form && last.edit <= (submittedAt.get(field.form) ?? 0)) continue;
+		if (field.form && last.edit <= (landedAt.get(field.form) ?? 0)) continue;
 		field.value = last.value;
 		if (document.activeElement === field && last.start !== null) {
 			field.setSelectionRange(last.start, last.end ?? last.start);
