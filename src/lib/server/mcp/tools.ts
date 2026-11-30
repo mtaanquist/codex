@@ -370,7 +370,8 @@ export async function callMcpTool(
 		// The same answer as for a universe that was never the writer's.
 		if (outcome.refused) return refuse('no_universe', NO_UNIVERSE_RESULT);
 		if (outcome.busy) {
-			refund();
+			// A search that paid for its query keeps its place in the budgets.
+			if (!outcome.paid) refund();
 			return refuse('busy', passages ? PASSAGES_BUSY : outcome.result);
 		}
 		if (outcome.failed) return failed(outcome.errorCode);

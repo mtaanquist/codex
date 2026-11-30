@@ -21,13 +21,34 @@ reload, which would write its values over the newer ones before the held save
 reads the form; a rename's redirect is still followed first, as the held
 save's reload needs the new address. A submit made while a save's reload is
 landing goes at once, since the server already has that save. A held save
-counts as in flight for `flushBeforeNavigate`. Assistant preferences had its
+counts as in flight for `flushBeforeNavigate`, and a held button press (Test
+connection, Discover models) is sent with its button. Assistant preferences had its
 own copy of this queue; it now uses the shared one (`saveHeld` tells a
 wrapping submit function that its save is followed). The SQL chapter label
 (`chapterShown`) now trims with the class JavaScript's `trim()` uses
 (`JS_TRIM_CLASS`, checked against `trim()` for every BMP character) and
 returns the trimmed title, so a title of only odd spaces reads as its place
 everywhere.
+
+v4.1.0 review round 5, embeddings (2026-11-30, `fix/v4.1-review-5-embeddings`,
+#1927 #1929 #1930 #1931 #1933 #1934). An emptied custom base URL now stores
+`lastServer`, the server set before it, and the price, `moved` and
+`indexStale` are all judged against that rather than the empty value, so A to
+empty to B reads as one move (price dropped, jobs cancelled, index stale) and
+A to empty to A as no change. The price now follows the server's origin like
+the key and the index, so another port drops a carried-over price too. A full
+index job carries the model and server the writer started it on and passes
+them as `expect`, so a job that starts after a move sends nothing.
+`search_passages` gives `embed` a slot that runs `stillAllowed` on its unpaid
+reads, and a read place that does not come free after the query was paid for
+ends the MCP call as busy (an error, logged `busy`) without refunding the
+budgets. `nearestChunks` now requires the server, and every consumer passes the
+one `embed` returned. The palette aborts its meaning request on close, mode
+switch and a new search, and the route does not log an aborted request as a
+failure. Migration 0138 makes `scene_chunks.server` NOT NULL, first deleting
+rows from before 0137 (derived data no search could match, and no release
+stored any). A successful test connection shows a save notice with its success
+line, and a save that stopped running index jobs says so.
 
 v4.1.0 review round 4, embeddings settings (2026-11-30,
 `fix/v4.1-review-4-settings`, #1917 #1918 #1919, part of #1923). A server

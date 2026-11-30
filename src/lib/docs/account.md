@@ -386,9 +386,9 @@ needs one. Go back and the saved key works again, unless you entered a new
 one meanwhile. The same server under another address, such as `127.0.0.1` in
 place of `localhost`, counts as another server. A new provider also clears
 the model name, and Codex asks first. Changing the model or the server clears
-the price you typed unless you enter a new one in the same change. Clearing
-the base URL box keeps your key and your search index until you enter a URL
-again.
+the price you typed unless you enter a new one in the same change. If you
+clear the base URL box, embeddings stop until you enter one again. Your key
+and your search index are kept.
 OpenAI and Voyage AI need a saved key before embeddings run.
 
 ### Search index
@@ -426,9 +426,11 @@ select Continue. If your server is only busy or unreachable for a while, the
 change is tried again a few minutes later. If you change your embeddings
 model or server, each universe reads "Indexed with another embeddings model or
 server" and is not searched until you select Index again, since passages made
-with the old one cannot be searched with the new one. Nothing is deleted when
-you change: go back to the old model and server and the index is up to date
-again. If indexing again stops early too, the universe reads "Not
+with the old one cannot be searched with the new one. Changing the model or
+the server also stops any indexing that is running, and the save message says
+so. Nothing is deleted when you change: go back to the old model and server
+and the index is up to date again, as long as you did not start indexing that
+universe with the new one. If indexing again stops early too, the universe reads "Not
 finished" and you select Continue. Delete index stops any indexing that is running
 and deletes what was indexed for that universe. A universe you indexed stays
 in the list after you turn embeddings off, so you can still delete its index. Indexing never changes your writing, and the

@@ -457,6 +457,8 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 		pricePerToken: price === null ? null : price / TOKENS_PER_MILLION
 	});
 	if (!result.ok) return fail(400, { scope: 'embeddings', message: result.reason });
+	// A run under the old model or server would only stop at its next request.
+	const stopped = result.moved ? await cancelEmbeddingsJobs(userId) : 0;
 	const notices = [
 		result.modelCleared
 			? 'The model name was cleared because the provider changed. Enter the model the new provider serves.'
@@ -466,10 +468,11 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 			: '',
 		result.indexStale
 			? 'Your search index was made with the previous model or server. Index your universes again to search them by meaning.'
+			: '',
+		stopped > 0
+			? 'Indexing that was running has stopped. Select Index next to a universe to index it with the new model or server.'
 			: ''
 	].filter(Boolean);
-	// A run under the old model or server would only stop at its next request.
-	if (result.moved) await cancelEmbeddingsJobs(userId);
 	return { notice: notices.length > 0 ? notices.join(' ') : undefined };
 }
 

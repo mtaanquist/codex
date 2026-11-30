@@ -11,7 +11,8 @@ describe('normaliseEmbeddings', () => {
 			model: '',
 			pricePerToken: undefined,
 			dimensions: undefined,
-			keyServer: undefined
+			keyServer: undefined,
+			lastServer: undefined
 		});
 	});
 

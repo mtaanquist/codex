@@ -476,9 +476,12 @@ export async function queueAssistantChapterDraft(input: {
 
 // Queues a full index of the writer's stories in a universe, the one the
 // writer starts. The singleton key holds one unfinished index per universe.
+// expect is the model and server the writer started it on: the job sends
+// nothing once the settings name others.
 export async function queueEmbeddingsIndex(input: {
 	userId: string;
 	universeId: string;
+	expect: { model: string; server: string };
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();
@@ -501,7 +504,8 @@ export async function queueEmbeddingsIndex(input: {
 // for Delete index, so a run does not keep paying for passages that are then
 // thrown away. With no universe, every one of theirs, for a move to another
 // embeddings model or server: a run would only stop at its next request.
-export async function cancelEmbeddingsJobs(userId: string, universeId?: string): Promise<void> {
+// Returns how many it stopped.
+export async function cancelEmbeddingsJobs(userId: string, universeId?: string): Promise<number> {
 	try {
 		const { rows } = await db.execute<{ id: string }>(sql`
 			select id from pgboss.job
@@ -519,18 +523,20 @@ export async function cancelEmbeddingsJobs(userId: string, universeId?: string):
 				)`
 				}
 		`);
-		if (rows.length === 0) return;
+		if (rows.length === 0) return 0;
 		const boss = await getBoss();
 		await boss.cancel(
 			EMBEDDINGS_INDEX_QUEUE,
 			rows.map((row) => row.id)
 		);
+		return rows.length;
 	} catch (error) {
 		logEvent('error', 'job.stop_failed', {
 			queue: EMBEDDINGS_INDEX_QUEUE,
 			universeId,
 			...errorFields(error)
 		});
+		return 0;
 	}
 }
 

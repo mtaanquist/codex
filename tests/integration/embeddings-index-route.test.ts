@@ -27,13 +27,18 @@ vi.mock('#lib/server/db', async () => {
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'embeddings-index-route-secret';
 
-const queued: { userId: string; universeId: string }[] = [];
+type Queued = {
+	userId: string;
+	universeId: string;
+	expect: { model: string; server: string };
+};
+const queued: Queued[] = [];
 const cancelled: [string, string][] = [];
 const upkeep: string[] = [];
 let queueReply: string | 'coalesced' | null = 'job-1';
 vi.mock('#lib/server/jobs', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/jobs')>()),
-	queueEmbeddingsIndex: vi.fn(async (input: { userId: string; universeId: string }) => {
+	queueEmbeddingsIndex: vi.fn(async (input: Queued) => {
 		queued.push(input);
 		return queueReply;
 	}),
@@ -146,7 +151,14 @@ describe('the search index route', () => {
 
 		const started = await call('POST', { universeId });
 		expect(await started.json()).toEqual({ ok: true, jobId: 'job-1' });
-		expect(queued).toEqual([{ userId, universeId }]);
+		// The job carries the model and server the writer started it on (#1929).
+		expect(queued).toEqual([
+			{
+				userId,
+				universeId,
+				expect: { model: 'fake-embed', server: 'custom http://embeddings.test' }
+			}
+		]);
 		expect(await db.select().from(embeddingIndexes)).toHaveLength(1);
 	});
 
@@ -175,6 +187,7 @@ describe('the search index route', () => {
 			content: 'x',
 			contentHash: 'h',
 			model: 'fake-embed',
+			server: 'custom http://embeddings.test',
 			dimensions: 2,
 			embedding: [1, 0],
 			sceneUpdatedAt: new Date()

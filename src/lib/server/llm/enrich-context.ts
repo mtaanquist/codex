@@ -436,7 +436,7 @@ export async function relatedPassages(
 			db,
 			opts.userId,
 			opts.scope,
-			{ model: embedded.model, vector: embedded.vectors[0] ?? [] },
+			{ model: embedded.model, server: embedded.server, vector: embedded.vectors[0] ?? [] },
 			RELATED_CANDIDATES
 		);
 		return pickRelated(chunks, opts.exclude, opts.budgetTokens);
