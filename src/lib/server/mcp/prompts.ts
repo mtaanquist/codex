@@ -252,7 +252,7 @@ const PROMPTS: PromptDef[] = [
 			{
 				name: 'chapter',
 				description:
-					'Optional. The label of one chapter, as list_scenes shows it (its title, or a name such as "Chapter 3" or "Prologue" when it has none). Leave out to go through the story chapter by chapter.',
+					'Optional. The label of one chapter, as list_scenes shows it (its title, or a name such as "Chapter 3" or "Prologue" when it has none), or its id. Leave out to go through the story chapter by chapter.',
 				required: false
 			}
 		],
@@ -383,7 +383,7 @@ const PROMPTS: PromptDef[] = [
 			{
 				name: 'chapter',
 				description:
-					'The label of the chapter, as list_scenes shows it (its title, or a name such as "Chapter 3" or "Prologue" when it has none).',
+					'The label of the chapter, as list_scenes shows it (its title, or a name such as "Chapter 3" or "Prologue" when it has none), or its id.',
 				required: true
 			},
 			{ name: 'brief', description: 'What happens in the chapter.', required: true },

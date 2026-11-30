@@ -75,10 +75,11 @@ insert into assets (id, owner_id, universe_id, kind, filename, content_type, byt
 -- The account's storage use, as this release kept it on upload.
 update users set storage_used_bytes = 3845 where id = '00000000-0000-4000-8000-0000000000a1';
 
--- A published edition of The Long Tide, public, that shows the chart.
+-- A published edition of The Long Tide, public, that shows the chart. Its
+-- chapters predate chapter roles (no role key), and one of them is empty.
 update users set handle = 'upgrader' where id = '00000000-0000-4000-8000-0000000000a1';
 update stories set visibility = 'public' where id = '00000000-0000-4000-8000-0000000000c1';
 insert into publications (id, story_id, owner_id, handle, title, content, published_at) values
-	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000a1', 'upgrader', 'The Long Tide', '{"chapters":[],"unfiled":[{"title":"Chart","bodyMd":"The chart: ![chart](/assets/00000000-0000-4000-8000-0000000000ab)"}]}', now() - interval '40 days');
+	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000a1', 'upgrader', 'The Long Tide', '{"chapters":[{"title":null,"scenes":[]},{"title":null,"scenes":[{"title":"Landfall","bodyMd":"They came ashore."}]},{"title":"","scenes":[{"title":"Inland","bodyMd":"The road climbed."}]}],"unfiled":[{"title":"Chart","bodyMd":"The chart: ![chart](/assets/00000000-0000-4000-8000-0000000000ab)"}]}', now() - interval '40 days');
 insert into publication_assets (publication_id, asset_id) values
 	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000ab');
