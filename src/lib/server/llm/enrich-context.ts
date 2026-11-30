@@ -394,12 +394,12 @@ export function pickRelated(
 }
 
 // Whether the universe has a finished index on the writer's current
-// embeddings model. Without one a read sends what it always has.
+// embeddings model and server. Without one a read sends what it always has.
 async function relatedIndexReady(db: Database, userId: string, universeId: string) {
 	const config = await embeddingsSettings(db, userId);
 	if (!config.ready) return false;
 	const index = await embeddingIndexFor(db, userId, universeId);
-	return !!index?.completedAt && index.model === config.model;
+	return !!index?.completedAt && index.model === config.model && index.server === config.server;
 }
 
 // The passages in the scope closest in meaning to what is known about the

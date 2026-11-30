@@ -48,7 +48,8 @@ const {
 	PASSAGES_BUSY,
 	PASSAGES_CAPPED,
 	PASSAGES_FAILED,
-	PASSAGES_OFF
+	PASSAGES_OFF,
+	passageSearchReady
 } = await import('#lib/server/llm/tools/passages');
 const { GateBusyError } = await import('#lib/server/mcp/call-gate');
 const { SpendCapError, SpendMeter } = await import('#lib/server/llm/spend');
@@ -271,6 +272,23 @@ describe('search_passages in the Assistant', () => {
 		const run = scripted(null);
 		await askAssistant(alice, run.provider);
 		expect(run.offered[0]).not.toContain('search_passages');
+	});
+
+	it('is not offered once the index is on another server, and is again back on it (#1917)', async () => {
+		await indexMain(alice);
+		const serve = (endpoint: string) =>
+			saveEmbeddingsConfig(db, alice.userId, {
+				enabled: true,
+				provider: 'custom',
+				endpoint,
+				apiKey: '',
+				model: 'fake-embed',
+				pricePerToken: 0.000001
+			});
+		await serve('http://elsewhere.test/v1');
+		expect(await passageSearchReady(db, alice.userId, alice.universeId)).toBe(false);
+		await serve('http://embeddings.test/v1');
+		expect(await passageSearchReady(db, alice.userId, alice.universeId)).toBe(true);
 	});
 
 	it('is not offered while embeddings are off', async () => {

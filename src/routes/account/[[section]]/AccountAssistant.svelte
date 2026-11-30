@@ -26,6 +26,7 @@
 		spentPhrase
 	} from '#lib/format';
 	import { invalidateAll } from '$app/navigation';
+	import type { ActionResult, SubmitFunction } from '$app/forms';
 	import { trackedJobs } from '#lib/activity.svelte';
 	import { startEmbeddingsIndex } from '#lib/assistant-actions';
 	import { resolveRoleModel, type AssistantRole } from '#lib/assistant-tuning';
@@ -35,6 +36,41 @@
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// An autosave for a form with a key box. Once a key is stored the box
+	// empties, so it is never sent again with a later switch; the placeholder
+	// then says a key is saved. Only the save that carried the key empties it,
+	// and only while the box still holds that key: an earlier save that lands
+	// late must not empty a key typed after it was sent.
+	function savingKey(name: string, stored: (result: ActionResult) => boolean): SubmitFunction {
+		return async (input) => {
+			const sent = input.formData.get(name);
+			const after = await autosaveSubmit(input);
+			return async (opts) => {
+				if (typeof after === 'function') await after(opts);
+				const field = input.formElement.elements.namedItem(name);
+				if (
+					typeof sent === 'string' &&
+					sent !== '' &&
+					field instanceof HTMLInputElement &&
+					field.value === sent &&
+					stored(opts.result)
+				) {
+					field.value = '';
+				}
+			};
+		};
+	}
+	// The Assistant's test saves first, so a test that failed still stored
+	// the key; a refused save is the endpoint form's own failure.
+	const saveAssistantEndpoint = savingKey(
+		'apiKey',
+		(result) =>
+			result.type === 'success' ||
+			(result.type === 'failure' && result.data?.scope === 'assistant-test')
+	);
+	// The embeddings test answers a failed test as a success: the save landed.
+	const saveEmbeddings = savingKey('embeddingsApiKey', (result) => result.type === 'success');
 
 	// The Assistant's kill switch reads inverted: engaged (checked) means off.
 	const assistantOff = $derived(!data.assistant.enabled);
@@ -248,16 +284,8 @@
 		const endpointField = select.form?.elements.namedItem('endpoint');
 		if (endpointField instanceof HTMLInputElement) endpointField.value = '';
 	}
-	// Once a key is saved the box empties, so it is never resent with a later
-	// switch; the placeholder then says a key is saved.
+	// A refused save leaves the stored provider in place; show it again.
 	$effect(() => {
-		if (
-			(form?.scope === 'assistant-endpoint' && 'saved' in form && form.saved) ||
-			form?.scope === 'assistant-test'
-		) {
-			if (apiKeyField) apiKeyField.value = '';
-		}
-		// A refused save leaves the stored provider in place; show it again.
 		if (form?.scope === 'assistant-endpoint' && form.message) {
 			selectedProvider = data.assistant.provider;
 		}
@@ -299,48 +327,25 @@
 	let embeddingProvider = $state(data.embeddings.provider);
 	const embeddingPreset = $derived(data.embeddingProviders.find((p) => p.id === embeddingProvider));
 	let embeddingKeyField = $state<HTMLInputElement>();
-	// Moving to another server deletes what was indexed in every universe, since
-	// another server may give other vectors under the same model name.
-	const embeddingsIndexed = $derived(data.embeddingIndexes.some((index) => index.state !== 'off'));
-	// What a move to another server clears, as a sentence for the prompt, or
-	// null when there is nothing to lose.
-	function serverChangeLosses(opts: { price: boolean; model: boolean }): string | null {
-		const cleared = [
-			data.embeddings.hasKey ? 'your saved embeddings API key' : '',
-			opts.price && data.embeddings.pricePerToken !== undefined ? 'the price you typed' : '',
-			opts.model && data.embeddings.model ? 'the model name' : ''
-		].filter(Boolean);
-		if (cleared.length === 0 && !embeddingsIndexed) return null;
-		const parts = [];
-		if (cleared.length > 0) {
-			const list =
-				cleared.length === 1
-					? cleared[0]
-					: `${cleared.slice(0, -1).join(', ')} and ${cleared.at(-1)}`;
-			parts.push(`This clears ${list}.`);
-		}
-		if (embeddingsIndexed) {
-			parts.push(
-				'The search index of every universe is deleted. To search by meaning again, index each universe again, which sends your scenes to the new server.'
-			);
-		}
-		return parts.join(' ');
-	}
-	// A switch clears the saved key, a typed price and the model name on the
-	// server, and deletes the search index, so it asks first when there is
-	// something to lose, and empties the key box so a key typed for the old
-	// provider is not saved for the new one.
+	// A switch clears a typed price and the model name on the server, so it
+	// asks first when there is either to lose. The saved key stays with the
+	// provider it was saved for, and the search index with the server it was
+	// made on, so neither is lost. The key box is emptied so a key typed for
+	// the old provider is not saved for the new one.
 	async function switchEmbeddingProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		if (select.value === data.embeddings.provider) return;
-		const losses = serverChangeLosses({ price: true, model: true });
-		const ask = losses !== null;
+		const cleared = [
+			data.embeddings.pricePerToken !== undefined ? 'the price you typed' : '',
+			data.embeddings.model ? 'the model name' : ''
+		].filter(Boolean);
+		const ask = cleared.length > 0;
 		if (ask) event.stopPropagation();
 		const go =
 			!ask ||
 			(await askConfirm({
 				title: 'Switch embeddings provider?',
-				body: losses,
+				body: `This clears ${cleared.join(' and ')}.`,
 				confirmLabel: 'Switch provider'
 			}));
 		if (!go) {
@@ -358,52 +363,13 @@
 		const endpointField = select.form?.elements.namedItem('embeddingsEndpoint');
 		if (endpointField instanceof HTMLInputElement) endpointField.value = '';
 	}
-	// The scheme, host and port of a URL, which is what the server compares to
-	// tell another server; the path may change freely.
-	function urlParts(value: string): { origin: string; host: string } | null {
-		try {
-			const url = new URL(value.trim());
-			return { origin: url.origin, host: url.hostname };
-		} catch {
-			return null;
-		}
-	}
-	// A custom base URL on another server clears the key and deletes the search
-	// index on the server like a provider switch, so it asks first too. The
-	// same server under another name (127.0.0.1 for localhost) counts as
-	// another server.
-	async function changeEmbeddingEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
-		const field = event.currentTarget;
-		const saved = data.embeddings.provider === 'custom' ? data.embeddings.endpoint : '';
-		const before = urlParts(saved);
-		const after = urlParts(field.value);
-		if (!before || !after || before.origin === after.origin) return;
-		const losses = serverChangeLosses({ price: before.host !== after.host, model: false });
-		if (losses === null) return;
-		event.stopPropagation();
-		const go = await askConfirm({
-			title: 'Change the embeddings server?',
-			body: losses,
-			confirmLabel: 'Change server'
-		});
-		if (!go) {
-			field.value = saved;
-			return;
-		}
-		field.form?.requestSubmit();
-	}
-	// Acts once per form result: a later reload of the page data (an index job
-	// ending, say) must not empty a key the writer is typing.
+	// A refused save leaves the stored provider in place; show it again. Acts
+	// once per form result, not on every reload of the page data.
 	let handledEmbeddingsForm: unknown = null;
 	$effect(() => {
 		if (form === handledEmbeddingsForm) return;
 		handledEmbeddingsForm = form;
 		if (form?.scope === 'embeddings' || form?.scope === 'embeddings-test') {
-			// The key box empties once the key is saved. A refused save keeps what
-			// the writer typed, so they can fix the other field and save again.
-			const saved = form.scope === 'embeddings-test' || 'saved' in form;
-			if (saved && embeddingKeyField) embeddingKeyField.value = '';
-			// A refused save leaves the stored provider in place; show it again.
 			embeddingProvider = data.embeddings.provider;
 		}
 	});
@@ -727,7 +693,7 @@
 			<form
 				method="POST"
 				action={ownAction('saveAssistantEndpoint')}
-				use:enhance={autosaveSubmit}
+				use:enhance={saveAssistantEndpoint}
 				onchange={autosubmitForm}
 			>
 				<div class="field">
@@ -1144,7 +1110,7 @@
 			<form
 				method="POST"
 				action={ownAction('saveEmbeddings')}
-				use:enhance={autosaveSubmit}
+				use:enhance={saveEmbeddings}
 				onchange={autosubmitForm}
 			>
 				<div class="field">
@@ -1204,7 +1170,6 @@
 							class="input"
 							value={data.embeddings.provider === 'custom' ? data.embeddings.endpoint : ''}
 							placeholder="http://localhost:11434/v1"
-							onchange={changeEmbeddingEndpoint}
 						/>
 						<p class="field-hint">
 							Example: <code style="font-family: var(--font-mono); font-size: 12px;">

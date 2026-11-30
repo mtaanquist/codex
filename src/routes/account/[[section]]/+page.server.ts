@@ -27,7 +27,7 @@ import {
 import { DELETION_GRACE_DAYS, scheduleAccountDeletion } from '#lib/server/account-deletion';
 import { SESSION_COOKIE } from '#lib/server/auth';
 import { users } from '#lib/server/db/schema';
-import { queueEmail, queueUserExport } from '#lib/server/jobs';
+import { cancelEmbeddingsJobs, queueEmail, queueUserExport } from '#lib/server/jobs';
 import { listUserExports, markExportFailed, requestExport } from '#lib/server/user-exports';
 import { exportLimit, uploadLimit } from '#lib/server/rate-limit';
 import { saveLibraryView, savePreferences, userPreferences } from '#lib/server/preferences';
@@ -464,10 +464,12 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 		result.priceCleared
 			? 'The price you typed was cleared because the model or the server changed. Enter the new price, or the spend cap cannot be applied.'
 			: '',
-		result.indexCleared
-			? 'The search index was deleted because the embeddings server changed. Index your universes again to search them by meaning.'
+		result.indexStale
+			? 'Your search index was made with the previous model or server. Index your universes again to search them by meaning.'
 			: ''
 	].filter(Boolean);
+	// A run under the old model or server would only stop at its next request.
+	if (result.moved) await cancelEmbeddingsJobs(userId);
 	return { notice: notices.length > 0 ? notices.join(' ') : undefined };
 }
 

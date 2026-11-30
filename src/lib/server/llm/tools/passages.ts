@@ -62,6 +62,7 @@ export async function passageSearchReady(
 				universeId ? eq(embeddingIndexes.universeId, universeId) : undefined,
 				isNotNull(embeddingIndexes.completedAt),
 				eq(embeddingIndexes.model, config.model),
+				eq(embeddingIndexes.server, config.server),
 				eq(universes.ownerId, userId),
 				isNull(universes.deletedAt)
 			)

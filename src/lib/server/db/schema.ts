@@ -2298,10 +2298,11 @@ export const sceneSplitProposals = pgTable(
 
 // A universe the writer asked to index for search by meaning, with their own
 // embeddings model. The index covers the writer's own stories in it. The first
-// full index runs when the writer starts it; completedAt and model record the
-// last one that finished, and while model matches the writer's current
-// embeddings model the worker keeps the index current as scenes change. A
-// different model needs a full index again, which the writer starts.
+// full index runs when the writer starts it; completedAt, model and server
+// record the last one that finished, and while they match the writer's current
+// embeddings model and server the worker keeps the index current as scenes
+// change. A different model or server needs a full index again, which the
+// writer starts; going back to the old one makes it current again.
 export const embeddingIndexes = pgTable(
 	'embedding_indexes',
 	{
@@ -2312,6 +2313,9 @@ export const embeddingIndexes = pgTable(
 			.references(() => universes.id, { onDelete: 'cascade' })
 			.notNull(),
 		model: text('model'),
+		// The server the model ran on (see embeddingsServer), since another
+		// server may give other vectors under the same model name.
+		server: text('server'),
 		completedAt: timestamp('completed_at', { withTimezone: true }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
@@ -2339,9 +2343,11 @@ export const sceneChunks = pgTable(
 		content: text('content').notNull(),
 		// sha256 of content, hex.
 		contentHash: text('content_hash').notNull(),
-		// The model that made the vector and its size. Only vectors of the same
-		// model and size can be compared.
+		// The model that made the vector, the server it ran on (see
+		// embeddingsServer), and its size. Only vectors of the same model,
+		// server and size can be compared.
 		model: text('model').notNull(),
+		server: text('server'),
 		dimensions: integer('dimensions').notNull(),
 		embedding: vector('embedding').notNull(),
 		sceneUpdatedAt: timestamp('scene_updated_at', { withTimezone: true }).notNull(),

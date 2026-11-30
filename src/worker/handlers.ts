@@ -85,7 +85,7 @@ import {
 	MODEL_CHANGED_MESSAGE,
 	reopenEmbeddingIndex,
 	storiesBehindIndex,
-	storyIndexOwner,
+	storyIndexStamp,
 	type IndexResult
 } from '../lib/server/llm/embeddings/scene-index.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
@@ -711,7 +711,8 @@ export function createHandlers(deps: WorkerDeps) {
 				const { userId, universeId, storyId } = job.data;
 				let result: IndexResult;
 				if (storyId) {
-					if ((await storyIndexOwner(db, storyId)) !== userId) continue;
+					const stamp = await storyIndexStamp(db, storyId);
+					if (stamp?.userId !== userId) continue;
 					// Upkeep the writer would be asked about as a first index goes
 					// back to them instead, as does upkeep stopped at the cap, so
 					// the sweep cannot spend a cap's worth every five minutes.
@@ -721,9 +722,17 @@ export function createHandlers(deps: WorkerDeps) {
 						continue;
 					}
 					result = await withJobRunSignal(boss, job, (signal) =>
-						services.indexScenes(db, { userId, scope: { storyId }, jobId: job.id, signal })
+						services.indexScenes(db, {
+							userId,
+							scope: { storyId },
+							jobId: job.id,
+							signal,
+							expect: { model: stamp.model, server: stamp.server }
+						})
 					);
-					if (result.capped || (result.error && !result.retryable)) {
+					// A move to another model or server is not the story's to hand
+					// back: the universe already reads as indexed with another one.
+					if (result.capped || (result.error && !result.retryable && !result.modelChanged)) {
 						await reopenEmbeddingIndex(db, userId, storyId);
 						logEvent('info', 'embeddings.upkeep_handed_back', { userId, storyId });
 					}
@@ -732,12 +741,17 @@ export function createHandlers(deps: WorkerDeps) {
 						services.indexScenes(db, { userId, scope: { universeId }, jobId: job.id, signal })
 					);
 					// A save that moved to another model or server after the last
-					// write dropped what the run indexed: not a finished index.
+					// write: what the run indexed is not current for the new one.
 					if (
 						result.complete &&
 						!(await completeEmbeddingIndex(db, userId, universeId, result.model, result.server))
 					) {
-						result = { ...result, complete: false, error: MODEL_CHANGED_MESSAGE };
+						result = {
+							...result,
+							complete: false,
+							modelChanged: true,
+							error: MODEL_CHANGED_MESSAGE
+						};
 					}
 				} else continue;
 				const { complete, ...counts } = result;

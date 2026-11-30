@@ -7,21 +7,26 @@ import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
 import { chunkHash, chunkScene, WHITE_SPACE_CLASS } from './chunks.ts';
 import {
+	embeddingsReady,
 	embeddingsServer,
 	embeddingsSettings,
 	EmbeddingsKeyError,
 	heldEmbeddingsSettings,
+	normaliseEmbeddings,
 	storyMuted
 } from './config.ts';
-import { EMBEDDING_PRESETS } from './presets.ts';
 import { isTransientFailure } from '../retry.ts';
 import {
 	embed,
 	EmbeddingsDisabledError,
 	EMBED_BATCH_SIZE,
+	ModelChangedError,
+	MODEL_CHANGED_MESSAGE,
 	type EmbedDeps,
 	type EmbedResult
 } from './embed.ts';
+
+export { MODEL_CHANGED_MESSAGE } from './embed.ts';
 
 // The search index: each scene's passages embedded with the writer's own
 // embeddings model, kept in scene_chunks. A writer turns it on per universe
@@ -37,15 +42,19 @@ export const EMBED_CONFIRM_TOKENS = 50_000;
 // Scenes read per query while indexing.
 const SCENE_PAGE = 50;
 
-// A scene is current when it has passages of the given model read at its
-// present updated_at, or has no text and no passages. Text is told from
-// white space exactly as chunkScene does it.
+// The model and server (see embeddingsServer) vectors are made with.
+type Stamp = { model: string; server: string };
+
+// A scene is current when it has passages of the given model and server read
+// at its present updated_at, or has no text and no passages. Text is told
+// from white space exactly as chunkScene does it.
 const HAS_TEXT = sql.raw(`s.body_md ~ '[^${WHITE_SPACE_CLASS}]'`);
-function sceneStale(model: SQL): SQL {
+function sceneStale(model: SQL, server: SQL): SQL {
 	return sql`(
 		(${HAS_TEXT} and not exists (
 			select 1 from scene_chunks c
-			where c.scene_id = s.id and c.model = ${model} and c.scene_updated_at = s.updated_at
+			where c.scene_id = s.id and c.model = ${model} and c.server = ${server}
+				and c.scene_updated_at = s.updated_at
 		))
 		or (not ${HAS_TEXT} and exists (select 1 from scene_chunks c where c.scene_id = s.id))
 	)`;
@@ -79,7 +88,7 @@ async function staleScenes(
 	db: Database,
 	userId: string,
 	scope: IndexScope,
-	model: string,
+	stamp: Stamp,
 	after: StaleScene | null
 ): Promise<StaleScene[]> {
 	const { rows } = await db.execute<{
@@ -92,7 +101,7 @@ async function staleScenes(
 		from scenes s join stories st on st.id = s.story_id
 		where ${indexedStories(userId, scope)}
 			and s.deleted_at is null
-			and ${sceneStale(sql`${model}`)}
+			and ${sceneStale(sql`${stamp.model}`, sql`${stamp.server}`)}
 			${after ? sql`and (s.story_id, s.id) > (${after.storyId}::uuid, ${after.id}::uuid)` : sql``}
 		order by s.story_id, s.id
 		limit ${SCENE_PAGE}
@@ -119,22 +128,22 @@ async function dropTrashedChunks(db: Database, userId: string, scope: IndexScope
 
 type Passage = { content: string; hash: string; vector?: number[] };
 
-// The model and server a run embeds with (see embeddingsServer).
-type RunModel = { userId: string; model: string; server: string };
+// The model and server a run embeds with.
+type RunModel = Stamp & { userId: string };
 
 // Whether the writer's settings, held until the transaction ends, are still
 // the ones the run started with.
 async function stillRunModel(tx: Database, run: RunModel): Promise<boolean> {
 	const now = await heldEmbeddingsSettings(tx, run.userId);
-	return now.model === run.model && embeddingsServer(now) === run.server;
+	return now.model === run.model && now.server === run.server;
 }
 
 // Replaces a scene's passages with ones read at updatedAt. A run that read the
 // scene earlier than the passages already stored leaves them alone, and a
 // scene trashed or deleted meanwhile, or one whose index was turned off,
 // gets none. Throws ModelChangedError when the writer moved to another model
-// or server since the run started: a save that changes them drops the index,
-// so passages written after it would be the old server's under the new name.
+// or server since the run started, so the run stops rather than replace
+// passages that may still be current for the new settings.
 async function writeSceneChunks(
 	db: Database,
 	run: RunModel,
@@ -172,6 +181,7 @@ async function writeSceneChunks(
 					content: p.content,
 					contentHash: p.hash,
 					model: run.model,
+					server: run.server,
 					dimensions,
 					embedding: p.vector!,
 					sceneUpdatedAt: sql`${scene.updatedAt}::timestamptz`
@@ -197,6 +207,8 @@ export type IndexResult = {
 	disabled?: true;
 	capped?: true;
 	aborted?: true;
+	// The writer moved to another model or server while it ran.
+	modelChanged?: true;
 	// The endpoint's error, when it failed, and whether the same request might
 	// work later (a busy or unreachable server) rather than fail the same way
 	// again (a refused key, a rejected request).
@@ -217,17 +229,6 @@ export function indexStopReason(result: IndexResult): string {
 
 type Work = { scene: StaleScene; passages: Passage[]; missing: string[] };
 
-// The writer changed the model or server while a run was going: the vectors
-// it now gets belong to the new one, which a full index has to start over with.
-export const MODEL_CHANGED_MESSAGE =
-	'The embeddings model or server changed while indexing. Index again to use the new one.';
-class ModelChangedError extends Error {
-	constructor() {
-		super(MODEL_CHANGED_MESSAGE);
-		this.name = 'ModelChangedError';
-	}
-}
-
 // Brings the scope's scenes up to date: passages whose text is unchanged keep
 // their vector, the rest are embedded, a batch of about 64 at a time across
 // scenes. Vectors of another model are never kept. Stops at the spend
@@ -240,12 +241,16 @@ export async function indexScenes(
 		jobId?: string;
 		signal?: AbortSignal;
 		deps?: EmbedDeps;
+		// The model and server the caller checked the index against (see
+		// storyIndexStamp). Settings saved since stop the run before it starts.
+		expect?: Stamp;
 	}
 ): Promise<IndexResult> {
 	const { userId, scope } = opts;
 	const config = await embeddingsSettings(db, userId);
-	const server = embeddingsServer(config);
+	const { server } = config;
 	const run: RunModel = { userId, model: config.model, server };
+	const expect = { model: config.model, server };
 	const result: IndexResult = {
 		model: config.model,
 		server,
@@ -256,16 +261,20 @@ export async function indexScenes(
 		complete: false
 	};
 	if (!config.ready) return { ...result, disabled: true };
+	if (opts.expect && (opts.expect.model !== config.model || opts.expect.server !== server)) {
+		return { ...result, modelChanged: true, error: MODEL_CHANGED_MESSAGE };
+	}
 	const meter = await jobSpendMeter(db, { userId, jobId: opts.jobId });
 	result.removed += await dropTrashedChunks(db, userId, scope);
-	// Checked after each request, before its vectors are stored: a change
-	// saved while the request ran has already dropped the index.
+	// embed() refuses to send once the settings moved (opts.expect); this
+	// stops the run when they moved while a request ran.
 	const stillSame = async (embedded: EmbedResult) => {
 		const now = await embeddingsSettings(db, userId);
 		if (
 			embedded.model !== config.model ||
+			embedded.server !== server ||
 			now.model !== config.model ||
-			embeddingsServer(now) !== server
+			now.server !== server
 		) {
 			throw new ModelChangedError();
 		}
@@ -277,12 +286,15 @@ export async function indexScenes(
 			.select({
 				hash: sceneChunks.contentHash,
 				model: sceneChunks.model,
+				server: sceneChunks.server,
 				embedding: sceneChunks.embedding
 			})
 			.from(sceneChunks)
 			.where(eq(sceneChunks.sceneId, scene.id));
 		const kept = new Map(
-			stored.filter((c) => c.model === config.model).map((c) => [c.hash, c.embedding])
+			stored
+				.filter((c) => c.model === config.model && c.server === server)
+				.map((c) => [c.hash, c.embedding])
 		);
 		const passages = texts.map((content) => {
 			const hash = chunkHash(content);
@@ -308,7 +320,7 @@ export async function indexScenes(
 				db,
 				userId,
 				passages.map((p) => p.content),
-				{ meter, storyId: work.scene.storyId, signal: opts.signal },
+				{ meter, storyId: work.scene.storyId, signal: opts.signal, expect },
 				opts.deps
 			);
 			await stillSame(again);
@@ -330,7 +342,13 @@ export async function indexScenes(
 		const storyId = group[0].scene.storyId;
 		let embedded: EmbedResult;
 		try {
-			embedded = await embed(db, userId, texts, { meter, storyId, signal: opts.signal }, opts.deps);
+			embedded = await embed(
+				db,
+				userId,
+				texts,
+				{ meter, storyId, signal: opts.signal, expect },
+				opts.deps
+			);
 		} catch (err) {
 			// A story muted while the run goes is left out; the rest carry on.
 			if (err instanceof EmbeddingsDisabledError && (await storyMuted(db, storyId))) return;
@@ -347,7 +365,7 @@ export async function indexScenes(
 	try {
 		let after: StaleScene | null = null;
 		for (;;) {
-			const page = await staleScenes(db, userId, scope, config.model, after);
+			const page = await staleScenes(db, userId, scope, expect, after);
 			if (page.length === 0) break;
 			after = page[page.length - 1];
 			// A group is one story's scenes (embed checks one story's mute) and
@@ -381,6 +399,7 @@ export async function indexScenes(
 		} else if (opts.signal?.aborted) result.aborted = true;
 		else {
 			result.error = err instanceof Error ? err.message : 'The embeddings request failed.';
+			if (err instanceof ModelChangedError) result.modelChanged = true;
 			const final = err instanceof EmbeddingsKeyError || err instanceof ModelChangedError;
 			if (isTransientFailure(err) && !final) result.retryable = true;
 			logEvent('warn', 'embeddings.index_failed', { userId, ...errorFields(err) });
@@ -391,15 +410,19 @@ export async function indexScenes(
 	return result;
 }
 
-// The writer's index for a universe, if they turned it on: the model its last
-// full index finished with, if any.
+// The writer's index for a universe, if they turned it on: the model and
+// server its last full index finished with, if any.
 export async function embeddingIndexFor(
 	db: Database,
 	userId: string,
 	universeId: string
-): Promise<{ model: string | null; completedAt: Date | null } | null> {
+): Promise<{ model: string | null; server: string | null; completedAt: Date | null } | null> {
 	const [row] = await db
-		.select({ model: embeddingIndexes.model, completedAt: embeddingIndexes.completedAt })
+		.select({
+			model: embeddingIndexes.model,
+			server: embeddingIndexes.server,
+			completedAt: embeddingIndexes.completedAt
+		})
 		.from(embeddingIndexes)
 		.where(and(eq(embeddingIndexes.userId, userId), eq(embeddingIndexes.universeId, universeId)));
 	return row ?? null;
@@ -422,10 +445,10 @@ export async function enableEmbeddingIndex(
 		});
 }
 
-// Records a full index that reached the end with this model (and server,
-// when given), so the worker keeps it current from now on. False, recording
-// nothing, when the writer has moved to another model or server since: the
-// save that did so dropped what the run indexed.
+// Records a full index that reached the end with this model and server (the
+// current one when none is given), so the worker keeps it current from now
+// on. False, recording nothing, when the writer has moved to another model or
+// server since: what the run indexed is not current for the new one.
 export async function completeEmbeddingIndex(
 	db: Database,
 	userId: string,
@@ -435,12 +458,12 @@ export async function completeEmbeddingIndex(
 ): Promise<boolean> {
 	return await db.transaction(async (tx) => {
 		const now = await heldEmbeddingsSettings(tx, userId);
-		if (now.model !== model || (server !== undefined && embeddingsServer(now) !== server)) {
+		if (now.model !== model || (server !== undefined && now.server !== server)) {
 			return false;
 		}
 		await tx
 			.update(embeddingIndexes)
-			.set({ model, completedAt: sql`now()` })
+			.set({ model, server: now.server, completedAt: sql`now()` })
 			.where(and(eq(embeddingIndexes.userId, userId), eq(embeddingIndexes.universeId, universeId)));
 		return true;
 	});
@@ -488,29 +511,41 @@ export async function removeEmbeddingIndex(
 	});
 }
 
-// The SQL test for an account whose embeddings may run, as embeddingsReady
-// tells it: the Assistant on, and embeddings on with a model (and a key on a
-// hosted provider). `usr` is the users row.
-const PRESET_IDS = EMBEDDING_PRESETS.map((preset) => `'${preset.id}'`).join(', ');
-const EMBEDDINGS_ON = sql.raw(`(usr.llm_config ->> 'enabled') = 'true'
-	and (usr.llm_config -> 'embeddings' ->> 'enabled') = 'true'
-	and coalesce(usr.llm_config -> 'embeddings' ->> 'endpoint', '') <> ''
-	and coalesce(usr.llm_config -> 'embeddings' ->> 'model', '') <> ''
-	and (coalesce(usr.llm_config -> 'embeddings' ->> 'provider', '') not in (${PRESET_IDS})
-		or coalesce(usr.llm_config -> 'embeddings' ->> 'apiKeyEnc', '') <> '')`);
+// The model and server a writer's embeddings run with now, when they may run.
+function currentStamp(llmConfig: unknown): Stamp | null {
+	const raw = (llmConfig ?? {}) as { enabled?: unknown; embeddings?: unknown };
+	const config = normaliseEmbeddings(raw.embeddings);
+	if (!embeddingsReady(raw.enabled === true, config)) return null;
+	return { model: config.model, server: embeddingsServer(config) };
+}
 
 // Whose index keeps this story current, if anyone's: its owner, when the
-// story's universe has a finished index for the model they use now.
-export async function storyIndexOwner(db: Database, storyId: string): Promise<string | null> {
-	const { rows } = await db.execute<{ owner_id: string }>(sql`
-		select st.owner_id from stories st
+// story's universe has a finished index for the model and server they use
+// now, with that model and server.
+export async function storyIndexStamp(
+	db: Database,
+	storyId: string
+): Promise<(Stamp & { userId: string }) | null> {
+	const { rows } = await db.execute<{
+		owner_id: string;
+		model: string;
+		server: string | null;
+		llm_config: unknown;
+	}>(sql`
+		select st.owner_id, ei.model, ei.server, usr.llm_config from stories st
 		join embedding_indexes ei on ei.user_id = st.owner_id and ei.universe_id = st.universe_id
 		join users usr on usr.id = st.owner_id
 		where st.id = ${storyId} and ei.completed_at is not null
-			and ei.model = usr.llm_config -> 'embeddings' ->> 'model'
-			and ${EMBEDDINGS_ON}
 	`);
-	return rows[0]?.owner_id ?? null;
+	const row = rows[0];
+	const now = row && currentStamp(row.llm_config);
+	return now && now.model === row.model && now.server === row.server
+		? { userId: row.owner_id, ...now }
+		: null;
+}
+
+export async function storyIndexOwner(db: Database, storyId: string): Promise<string | null> {
+	return (await storyIndexStamp(db, storyId))?.userId ?? null;
 }
 
 // Stories whose finished index has fallen behind (a save whose job was
@@ -521,20 +556,34 @@ export async function storiesBehindIndex(
 	db: Database,
 	limit = 100
 ): Promise<{ userId: string; storyId: string }[]> {
+	// The settings are read here rather than in SQL, which cannot tell a
+	// server from its URL the way embeddingsServer does.
+	const { rows: writers } = await db.execute<{ id: string; llm_config: unknown }>(sql`
+		select usr.id, usr.llm_config from users usr
+		where exists (
+			select 1 from embedding_indexes ei
+			where ei.user_id = usr.id and ei.completed_at is not null
+		)
+	`);
+	const current = writers.flatMap((row) => {
+		const stamp = currentStamp(row.llm_config);
+		return stamp ? [{ user_id: row.id, ...stamp }] : [];
+	});
+	if (current.length === 0) return [];
 	const { rows } = await db.execute<{ owner_id: string; story_id: string }>(sql`
 		with behind as (
 			select st.owner_id, st.id as story_id, (
 				select min(s.updated_at) from scenes s where s.story_id = st.id and (
-					(s.deleted_at is null and ${sceneStale(sql.raw('ei.model'))})
+					(s.deleted_at is null and ${sceneStale(sql.raw('ei.model'), sql.raw('ei.server'))})
 					or (s.deleted_at is not null and exists (select 1 from scene_chunks c where c.scene_id = s.id))
 				)
 			) as since
 			from embedding_indexes ei
-			join users usr on usr.id = ei.user_id
+			join jsonb_to_recordset(${JSON.stringify(current)}::jsonb)
+				as cur(user_id uuid, model text, server text)
+				on cur.user_id = ei.user_id and cur.model = ei.model and cur.server = ei.server
 			join stories st on st.owner_id = ei.user_id and st.universe_id = ei.universe_id
 			where ei.completed_at is not null
-				and ei.model = usr.llm_config -> 'embeddings' ->> 'model'
-				and ${EMBEDDINGS_ON}
 				and st.deleted_at is null
 				and exists (select 1 from universes u where u.id = st.universe_id and u.deleted_at is null)
 				and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
@@ -572,7 +621,7 @@ export async function estimateEmbeddingIndex(
 		from scenes s join stories st on st.id = s.story_id
 		where ${ownStories(userId, scope)}
 			and s.deleted_at is null and ${HAS_TEXT}
-			and ${sceneStale(sql`${config.model}`)}
+			and ${sceneStale(sql`${config.model}`, sql`${config.server}`)}
 	`);
 	const scenesToRead = Number(rows[0]?.scenes ?? 0);
 	const estTokens = tokensForChars(Number(rows[0]?.chars ?? 0));
@@ -590,11 +639,11 @@ export type IndexStatus = {
 	name: string;
 	// 'off': not turned on. 'partial': turned on, its first full index not
 	// finished (stopped, or still running). 'current': kept current
-	// automatically. 'model-changed': indexed with another model, so it needs
-	// a full index again.
+	// automatically. 'model-changed': indexed with another model or server, so
+	// it needs a full index again.
 	state: 'off' | 'partial' | 'current' | 'model-changed';
 	// Scenes with text in the writer's stories there, and how many of them are
-	// indexed as they stand now with the current model.
+	// indexed as they stand now with the current model and server.
 	scenes: number;
 	indexed: number;
 };
@@ -608,21 +657,25 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 		name: string;
 		enabled: boolean;
 		model: string | null;
+		server: string | null;
 		completed: boolean;
 		scenes: number;
 		indexed: number;
 	}>(sql`
 		select u.id as universe_id, u.name,
-			ei.user_id is not null as enabled, ei.model, ei.completed_at is not null as completed,
+			ei.user_id is not null as enabled, ei.model, ei.server,
+			ei.completed_at is not null as completed,
 			count(s.id)::int as scenes,
-			count(s.id) filter (where not ${sceneStale(sql`${config.model}`)})::int as indexed
+			count(s.id) filter (
+				where not ${sceneStale(sql`${config.model}`, sql`${config.server}`)}
+			)::int as indexed
 		from universes u
 		left join stories st on st.universe_id = u.id and st.owner_id = ${userId}
 			and st.deleted_at is null and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
 		left join scenes s on s.story_id = st.id and s.deleted_at is null and ${HAS_TEXT}
 		left join embedding_indexes ei on ei.user_id = ${userId} and ei.universe_id = u.id
 		where u.deleted_at is null and (st.id is not null or ei.user_id is not null)
-		group by u.id, u.name, u.standalone, ei.user_id, ei.model, ei.completed_at
+		group by u.id, u.name, u.standalone, ei.user_id, ei.model, ei.server, ei.completed_at
 		order by u.standalone, lower(u.name)
 	`);
 	return rows.map((r) => ({
@@ -632,7 +685,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 			? 'off'
 			: !r.completed
 				? 'partial'
-				: r.model === config.model
+				: r.model === config.model && r.server === config.server
 					? 'current'
 					: 'model-changed',
 		scenes: r.scenes,
@@ -656,18 +709,20 @@ export type NearestChunk = {
 // The passages closest in meaning to a query vector, within the writer's own
 // live, unmuted stories in a universe (or one story) they turned the index on
 // for. query is what embed() returned for the query text: only passages of
-// that model and size are compared. The search is exact, which is fast at the
-// size of one writer's universe.
+// that model, server and size are compared (the current server when none is
+// given). The search is exact, which is fast at the size of one writer's
+// universe.
 export async function nearestChunks(
 	db: Database,
 	userId: string,
 	scope: IndexScope,
-	query: { model: string; vector: number[] },
+	query: { model: string; server?: string; vector: number[] },
 	limit = 10,
 	// Only each scene's nearest passage, so one long scene cannot fill the list.
 	opts: { onePerScene?: boolean } = {}
 ): Promise<NearestChunk[]> {
 	if (query.vector.length === 0) return [];
+	const server = query.server ?? (await embeddingsSettings(db, userId)).server;
 	const take = Math.max(1, Math.min(100, Math.floor(limit)));
 	const vector = JSON.stringify(query.vector);
 	const distinct = opts.onePerScene ? sql`distinct on (c.scene_id)` : sql``;
@@ -693,7 +748,8 @@ export async function nearestChunks(
 			join stories st on st.id = s.story_id
 			where ${indexedStories(userId, scope)}
 				and s.deleted_at is null
-				and c.model = ${query.model} and c.dimensions = ${query.vector.length}
+				and c.model = ${query.model} and c.server = ${server}
+				and c.dimensions = ${query.vector.length}
 			order by ${order}
 		) nearest
 		order by distance, scene_id, chunk_index

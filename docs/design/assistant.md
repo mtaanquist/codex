@@ -280,14 +280,22 @@ upkeep a minute later (`queueStoryEmbeddings`), and `reconcile-embeddings`
 every five minutes queues any story that has fallen behind. A model change
 stops the upkeep until the writer indexes the universe again, since a full
 re-embed is a cost they should see first. A move to another server (a new
-provider or endpoint origin) also drops the writer's rows and clears the
-recorded model, since another server may give other vectors under the same
-model name, and a run that finds the model changed mid-way stops rather than
-store the new model's vectors under the old name. Each write of a scene's rows,
-and the record of a finished index, reads the users row `FOR SHARE` and checks
-the model and server against the run's; the save updates that row before it
-drops the index, so the two cannot interleave. The account page asks before a
-save that would drop an index, and the save's reply says when it did. Starting
+provider or endpoint origin, see `embeddingsServer`) is the same as a model
+change, since another server may give other vectors under the same model name:
+`scene_chunks.server` and `embedding_indexes.server` record the server beside
+the model, every reader compares both, and nothing is deleted on a save, so
+going back to the old model and server makes the index current again and a
+full index on the new one replaces the rows. An empty custom base URL is "not
+set up", not a server change. The saved key is bound to the server it was
+saved for (`keyServer`) and is never sent to another; it comes back into use
+on a return. A run passes its model and server to `embed` (`expect`), which
+refuses to send once the settings moved, and a save that moves the model or
+server cancels the writer's running and queued index jobs. Each write of a
+scene's rows, and the record of a finished index, also reads the users row
+`FOR SHARE` and checks the model and server against the run's, so a run that
+finds them changed mid-way stops. The account page asks before a provider
+switch only for what it clears (a typed price, the model name), and the save's
+reply says when a finished index was made with the old model or server. Starting
 a full index clears `completed_at`, so one that stops early reads as not
 finished. Upkeep that would send more than
 `EMBED_CONFIRM_TOKENS` (a long story pasted or imported) or that reaches the
