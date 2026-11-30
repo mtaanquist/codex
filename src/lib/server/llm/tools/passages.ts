@@ -1,7 +1,8 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
 import { embeddingIndexes, universes } from '../../db/schema.ts';
-import { embeddingsView } from '../embeddings/config.ts';
+import { embeddingsView, EmbeddingsKeyError } from '../embeddings/config.ts';
+import { errorFields, logEvent } from '../../log.ts';
 import { embed, EmbeddingsDisabledError, type EmbedDeps } from '../embeddings/embed.ts';
 import { nearestChunks, type IndexScope } from '../embeddings/scene-index.ts';
 import { SpendCapError, type SpendMeter } from '../spend.ts';
@@ -24,6 +25,8 @@ export const NO_PASSAGE_INDEX =
 	'Passage search is not available in this universe: its search index is not built. Use search_text instead.';
 export const PASSAGES_OFF =
 	'Passage search is turned off or not set up on this account. Use search_text instead.';
+export const PASSAGES_FAILED =
+	'the embeddings endpoint did not answer the search. Try search_text instead';
 export const PASSAGES_CAPPED =
 	'Passage search was not run: it could take this run past your spend cap.';
 
@@ -74,6 +77,12 @@ function clampLimit(value: unknown): number {
 	return Math.max(1, Math.min(MAX_PASSAGES, n));
 }
 
+// Cosine distance (0 to 2) as the 0 to 1 similarity the tool promises: 1 is
+// the closest, and a passage pointing away from the query reads as 0.
+export function similarityOf(distance: number): number {
+	return Math.round(Math.max(0, Math.min(1, 1 - distance)) * 1000) / 1000;
+}
+
 export async function searchPassages(
 	ctx: PassageSearchContext,
 	query: string,
@@ -101,7 +110,13 @@ export async function searchPassages(
 	} catch (err) {
 		if (err instanceof EmbeddingsDisabledError) return PASSAGES_OFF;
 		if (err instanceof SpendCapError) return PASSAGES_CAPPED;
-		throw err;
+		// The key error's text is ours and tells the writer what to do. An
+		// endpoint's own reply is not passed on to the chat model, which may be
+		// another provider and could repeat it.
+		if (err instanceof EmbeddingsKeyError || ctx.signal?.aborted) throw err;
+		logEvent('warn', 'embeddings.search_failed', { userId: ctx.userId, ...errorFields(err) });
+		// eslint-disable-next-line preserve-caught-error -- the cause is logged above, and a cause would reach toolFailure, which reads its code
+		throw new Error(PASSAGES_FAILED);
 	}
 	const rows = await nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit));
 	return JSON.stringify({
@@ -111,8 +126,7 @@ export async function searchPassages(
 			storyId: row.storyId,
 			storyTitle: row.storyTitle,
 			text: row.content.slice(0, MAX_PASSAGE_CHARS),
-			// Cosine similarity: 1 is the closest.
-			similarity: Math.round((1 - row.distance) * 1000) / 1000
+			similarity: similarityOf(row.distance)
 		}))
 	});
 }

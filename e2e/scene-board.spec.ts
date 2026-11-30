@@ -22,7 +22,7 @@ test('scene board: a card moves along the status ladder and stays there', async 
 
 	// One scene with a title and a few words.
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 	await page.getByPlaceholder('Untitled scene').fill('The crossing');

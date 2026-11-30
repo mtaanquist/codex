@@ -24,7 +24,7 @@ test('Enter makes a paragraph; the view toggles show marks and persist', async (
 	await page.getByRole('button', { name: 'Create story' }).click();
 	await expect(page.locator('.story-title')).toHaveText('Breaks');
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 

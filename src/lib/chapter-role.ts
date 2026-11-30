@@ -1,6 +1,6 @@
 // Front and back matter: a chapter can be marked as a dedication, a
 // prologue, and so on. A chapter with no role is a regular chapter, and only
-// regular chapters are numbered ("Chapter 3" is the third regular chapter).
+// regular chapters with scenes are numbered ("Chapter 3" is the third).
 // The writer's order is kept as it is; a role never moves a chapter.
 export const CHAPTER_ROLES = [
 	'dedication',
@@ -43,25 +43,54 @@ export function chapterTypeLabel(value: unknown): string {
 	return role ? CHAPTER_ROLE_LABELS[role] : REGULAR_CHAPTER_LABEL;
 }
 
-type LabelledChapter = { title: string | null; role?: string | null };
+// A chapter with no scenes is a placeholder: it has no number, so the
+// chapters around it number without a gap, the same in the outline, the
+// exports and an edition (which leaves it out).
+type LabelledChapter = {
+	id?: string;
+	title: string | null;
+	role?: string | null;
+	// The chapter's own scenes, where the caller has them per chapter.
+	scenes?: readonly unknown[];
+};
+type PlacedScene = { chapterId: string | null };
 
-// Each chapter's number among the regular chapters, null for a role chapter.
-export function chapterNumbers(chapters: readonly LabelledChapter[]): (number | null)[] {
+// What an untitled regular chapter with no scenes shows.
+export const UNNUMBERED_CHAPTER_LABEL = 'Untitled chapter';
+
+// Each chapter's number among the regular chapters with scenes, null for a
+// role chapter or an empty one. Emptiness comes from each chapter's own
+// scenes, or from `scenes` by chapter id; given neither, no chapter is empty.
+export function chapterNumbers(
+	chapters: readonly LabelledChapter[],
+	scenes?: readonly PlacedScene[]
+): (number | null)[] {
+	const filled = scenes ? new Set(scenes.map((scene) => scene.chapterId)) : null;
+	const empty = (chapter: LabelledChapter) =>
+		chapter.scenes
+			? chapter.scenes.length === 0
+			: filled !== null && chapter.id !== undefined && !filled.has(chapter.id);
 	let count = 0;
-	return chapters.map((chapter) => (chapterRoleOf(chapter.role) ? null : ++count));
+	return chapters.map((chapter) =>
+		chapterRoleOf(chapter.role) || empty(chapter) ? null : ++count
+	);
 }
 
-// The name a chapter shows: its title, else its role, else "Chapter N".
+// The name a chapter shows: its title, else its role, else "Chapter N", or
+// UNNUMBERED_CHAPTER_LABEL for an empty one (number null).
 export function chapterLabel(chapter: LabelledChapter, number: number | null): string {
 	const title = chapter.title?.trim();
 	if (title) return title;
 	const role = chapterRoleOf(chapter.role);
 	if (role) return CHAPTER_ROLE_LABELS[role];
-	return `Chapter ${number ?? 1}`;
+	return number === null ? UNNUMBERED_CHAPTER_LABEL : `Chapter ${number}`;
 }
 
 // The shown name of every chapter in a story, in the order given.
-export function chapterLabels(chapters: readonly LabelledChapter[]): string[] {
-	const numbers = chapterNumbers(chapters);
+export function chapterLabels(
+	chapters: readonly LabelledChapter[],
+	scenes?: readonly PlacedScene[]
+): string[] {
+	const numbers = chapterNumbers(chapters, scenes);
 	return chapters.map((chapter, index) => chapterLabel(chapter, numbers[index]));
 }

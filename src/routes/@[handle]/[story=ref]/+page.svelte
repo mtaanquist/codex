@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { chapterLabels } from '#lib/chapter-role';
+	import { untrack } from 'svelte';
+	import { chapterLabels, chapterRoleOf } from '#lib/chapter-role';
 	import { page } from '$app/state';
 	import { withQuery } from '#lib/href';
 	import { resolve } from '$app/paths';
@@ -38,7 +39,9 @@
 			withAdult = null;
 			return;
 		}
-		const path = page.url.pathname;
+		// Untracked: a link within the page (the contents) changes only the
+		// hash, and must not fetch the list again.
+		const path = untrack(() => page.url.pathname);
 		const controller = new AbortController();
 		const url = withQuery(
 			resolve('/@[handle]/[story=ref]/similar', { handle: data.handle, story: data.story }),
@@ -57,6 +60,12 @@
 			.catch(() => {});
 		return () => controller.abort();
 	});
+
+	// The byline counts the numbered chapters: not front or back matter, nor
+	// the unfiled scenes.
+	const regularChapters = $derived(
+		data.gate ? 0 : data.content.chapters.filter((chapter) => !chapterRoleOf(chapter.role)).length
+	);
 
 	// Every chapter of the edition in one list, unfiled scenes last, so the
 	// contents and the prose below it are built from the same thing.
@@ -134,8 +143,11 @@
 				</p>
 				<h1 class="reader-title">{data.title}</h1>
 				<p class="reader-byline">
-					{chapters.length}
-					{chapters.length === 1 ? 'chapter' : 'chapters'} - {formatNumber(data.words)} words - published
+					{#if regularChapters > 0}
+						{regularChapters}
+						{regularChapters === 1 ? 'chapter' : 'chapters'} -
+					{/if}
+					{formatNumber(data.words)} words - published
 					{formatLongDate(data.publishedAt, page.data.timeZone)}{#if data.versionLabel}
 						- {data.versionLabel}{/if}
 				</p>

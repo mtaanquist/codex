@@ -40,6 +40,7 @@ import { effectiveLanguage, normaliseLanguage, writingLanguageName } from '#lib/
 import { effectivePreferences, type PreferenceSetting } from '#lib/assistant-preferences';
 import { liveWarnings } from '../../assistant-preferences.ts';
 import { paragraphWindow } from '#lib/paragraphs';
+import { chapterLabels } from '#lib/chapter-role';
 import { locateSplitBefore } from '#lib/scene-split-locate';
 import { locateQuote } from '#lib/quote-locate';
 import { universeSkeleton, type SceneSummary } from '../context/sources.ts';
@@ -630,17 +631,22 @@ async function listScenes(ctx: ToolContext): Promise<string> {
 		summary: s.summaryMd
 	});
 	return JSON.stringify({
-		stories: stories.map((story) => ({
-			storyId: story.storyId,
-			storyTitle: story.storyTitle,
-			chapters: story.chapters.map((c) => ({
-				title: c.title,
-				...(c.role && { role: c.role }),
-				summary: c.summaryMd,
-				scenes: c.scenes.map(scene)
-			})),
-			unfiledScenes: story.orphans.map(scene)
-		}))
+		stories: stories.map((story) => {
+			// The name the writer sees: the title, the type, or "Chapter N".
+			const labels = chapterLabels(story.chapters);
+			return {
+				storyId: story.storyId,
+				storyTitle: story.storyTitle,
+				chapters: story.chapters.map((c, index) => ({
+					title: c.title,
+					label: labels[index],
+					...(c.role && { role: c.role }),
+					summary: c.summaryMd,
+					scenes: c.scenes.map(scene)
+				})),
+				unfiledScenes: story.orphans.map(scene)
+			};
+		})
 	});
 }
 

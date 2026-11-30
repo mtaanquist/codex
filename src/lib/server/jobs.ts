@@ -498,7 +498,7 @@ export async function queueEmbeddingsIndex(input: {
 }
 
 // Cancels the writer's unsettled index jobs for a universe and its stories,
-// for Stop indexing, so a run does not keep paying for passages that are then
+// for Delete index, so a run does not keep paying for passages that are then
 // thrown away.
 export async function cancelEmbeddingsJobs(userId: string, universeId: string): Promise<void> {
 	try {
@@ -631,6 +631,25 @@ export async function getAssistantJobState(
 	} catch (error) {
 		logEvent('error', 'job.state_failed', { queue, jobId: id, ...errorFields(error) });
 		return 'done';
+	}
+}
+
+// Why the writer's own search index job stopped, as the worker recorded it
+// (see indexStopReason); null for another writer's job or one with none.
+export async function embeddingsJobReason(userId: string, id: string): Promise<string | null> {
+	try {
+		const boss = await getBoss();
+		const job = await boss.getJobById(EMBEDDINGS_INDEX_QUEUE, id);
+		if ((job?.data as { userId?: unknown } | undefined)?.userId !== userId) return null;
+		const reason = (job?.output as { reason?: unknown } | null | undefined)?.reason;
+		return typeof reason === 'string' ? reason : null;
+	} catch (error) {
+		logEvent('error', 'job.state_failed', {
+			queue: EMBEDDINGS_INDEX_QUEUE,
+			jobId: id,
+			...errorFields(error)
+		});
+		return null;
 	}
 }
 

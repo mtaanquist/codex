@@ -18,6 +18,11 @@ import type { TokenUsage } from './providers/types.ts';
 export const CAP_NOT_APPLIED_MESSAGE =
 	'A spend cap is set but the model has no known price, so it was not applied. Enter its price in your Assistant settings.';
 
+// The same, when the model with no price is the embeddings model (see
+// recordEmbeddings), whose price is entered in its own place.
+export const CAP_NOT_APPLIED_EMBEDDINGS_MESSAGE =
+	'A spend cap is set but the embeddings model has no price, so it was not applied. Enter its price under Embeddings in your Assistant settings.';
+
 // The other reason a priced run cannot be metered: the endpoint answered at
 // least one request without reporting how many tokens it billed, so that
 // request could not be priced and the cap could not cover the whole run.
@@ -66,6 +71,7 @@ export class SpendMeter {
 	private readonly provider: ProviderId | undefined;
 	private usd: number;
 	private unpriced = false;
+	private unpricedEmbeddings = false;
 	private unreported = false;
 	private estimated = false;
 	private held = false;
@@ -123,6 +129,17 @@ export class SpendMeter {
 			const total = this.usd;
 			this.saving = this.saving.then(() => persist(total)).catch(() => {});
 		}
+	}
+
+	// An embeddings request: its price is the writer's embeddings price, never
+	// one of the Assistant's, and a missing one is reported as such.
+	recordEmbeddings(model: string, usage?: TokenUsage, price?: TokenPrice): void {
+		if (!this.capUsd && !this.uncapped) return;
+		if (!price) {
+			this.unpricedEmbeddings = true;
+			return;
+		}
+		this.record(model, usage, price);
 	}
 
 	flush(): Promise<void> {
@@ -197,7 +214,9 @@ export class SpendMeter {
 	// A cap was set, but at least one request could not be priced, so the ceiling
 	// could not be enforced over the whole run.
 	get notApplied(): boolean {
-		return this.capUsd !== undefined && (this.unpriced || this.unreported);
+		return (
+			this.capUsd !== undefined && (this.unpriced || this.unpricedEmbeddings || this.unreported)
+		);
 	}
 
 	// Which of the two reasons to tell the writer about, when notApplied. An
@@ -206,6 +225,8 @@ export class SpendMeter {
 	// priced model. Undefined when the cap was applied cleanly.
 	get notAppliedMessage(): string | undefined {
 		if (!this.notApplied) return undefined;
-		return this.unpriced ? CAP_NOT_APPLIED_MESSAGE : CAP_NOT_APPLIED_NO_USAGE_MESSAGE;
+		if (this.unpriced) return CAP_NOT_APPLIED_MESSAGE;
+		if (this.unpricedEmbeddings) return CAP_NOT_APPLIED_EMBEDDINGS_MESSAGE;
+		return CAP_NOT_APPLIED_NO_USAGE_MESSAGE;
 	}
 }

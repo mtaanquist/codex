@@ -33,7 +33,7 @@
 	} = $props();
 
 	const chapterTitles = $derived.by(() => {
-		const labels = chapterLabels(chapters);
+		const labels = chapterLabels(chapters, scenes);
 		return new Map(chapters.map((chapter, index) => [chapter.id, labels[index]]));
 	});
 

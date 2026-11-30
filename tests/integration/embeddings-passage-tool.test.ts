@@ -40,13 +40,14 @@ const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
 const { completeDetailed } = await import('#lib/server/llm/gateway');
 const { dispatchToolCall } = await import('#lib/server/llm/tools/dispatch');
 const { toolSpecs } = await import('#lib/server/llm/tools/registry');
-const { MAX_PASSAGES, NO_PASSAGE_INDEX, PASSAGES_CAPPED } =
+const { MAX_PASSAGES, NO_PASSAGE_INDEX, PASSAGES_CAPPED, PASSAGES_FAILED } =
 	await import('#lib/server/llm/tools/passages');
 const { SpendCapError, SpendMeter } = await import('#lib/server/llm/spend');
 const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oauth');
 const { callMcpTool, mcpTools } = await import('#lib/server/mcp/tools');
 const { serveMcp } = await import('#lib/server/mcp/server');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
+const { PASSAGE_CALLS_PER_MINUTE } = await import('#lib/server/mcp/constants');
 
 const ORIGIN = 'http://localhost';
 
@@ -341,7 +342,7 @@ describe('search_passages in the Assistant', () => {
 					...embedDeps,
 					provider: {
 						async embed() {
-							throw new Error('endpoint down');
+							throw new Error('Endpoint returned 401: secret-looking body');
 						}
 					}
 				}
@@ -350,6 +351,9 @@ describe('search_passages in the Assistant', () => {
 		);
 		expect(outcome.failed).toBe(true);
 		expect(outcome.staged).toBe(false);
+		// The endpoint's words go to the log, not to the chat model.
+		expect(outcome.result).not.toContain('secret-looking body');
+		expect(outcome.result).toContain(PASSAGES_FAILED);
 	});
 
 	it('keeps to the focus story where the reads are confined', async () => {
@@ -490,5 +494,61 @@ describe('search_passages on the MCP endpoint', () => {
 		expect((await search(alice.otherUniverseId)).text).toBe(NO_PASSAGE_INDEX);
 		// Only Alice's query was embedded: no call for the refused universe.
 		expect(embedded).toEqual([['sea']]);
+	});
+
+	it("keeps the writer's other reads going while a query waits on the endpoint (#1885)", async () => {
+		await indexMain(alice);
+		const identity = await identityOf(alice);
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const slow = {
+			...embedDeps,
+			provider: {
+				async embed(request: { input: string[] }) {
+					await held;
+					return {
+						vectors: request.input.map(vectorOf),
+						usage: { promptTokens: 1, completionTokens: 0 }
+					};
+				}
+			}
+		};
+		const searches = [1, 2].map(() =>
+			callMcpTool(
+				db,
+				identity,
+				'search_passages',
+				{ universeId: alice.universeId, query: 'sea' },
+				ORIGIN,
+				{ embeddings: slow }
+			)
+		);
+		const read = callMcpTool(db, identity, 'list_universes', {}, ORIGIN);
+		const first = await Promise.race([
+			read.then(() => 'read'),
+			new Promise((resolve) => setTimeout(() => resolve('waiting'), 2000))
+		]);
+		release();
+		await Promise.all(searches);
+		expect(first).toBe('read');
+	});
+
+	it('has a tighter budget than other reads, since each query is a paid request', async () => {
+		await indexMain(alice);
+		const identity = await identityOf(alice);
+		const search = () =>
+			callMcpTool(
+				db,
+				identity,
+				'search_passages',
+				{ universeId: alice.universeId, query: 'sea' },
+				ORIGIN,
+				{ embeddings: embedDeps }
+			);
+		for (let i = 0; i < PASSAGE_CALLS_PER_MINUTE; i += 1) {
+			expect((await search()).isError).toBe(false);
+		}
+		expect((await search()).text).toMatch(/^Too many calls/);
+		expect((await callMcpTool(db, identity, 'list_universes', {}, ORIGIN)).isError).toBe(false);
 	});
 });

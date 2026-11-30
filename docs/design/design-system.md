@@ -495,7 +495,10 @@ primitive's own class too, but do not copy the pattern.
   errored, the form's first `FormStatus` shows the not-saved message in place
   of its own, so every autosaving form needs one. An autosaving form's
   action is `ownAction('name')` (or an id-based address for a form that
-  renames its page), never a relative `?/name`. The older
+  renames its page), never a relative `?/name`. A page with autosaving forms
+  that reloads its data itself runs the reload through
+  `reloadKeepingTyped(invalidateAll)`, as the forms' own saves do, so
+  unsaved typing survives the reload. The older
   `.form-error`/`.form-saved` classes remain in some routes; do not spread
   them further.
 - Do not hand-roll a text field. The codebase has 15+ one-off inputs that

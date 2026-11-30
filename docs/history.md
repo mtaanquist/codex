@@ -10,6 +10,34 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 remaining lows (2026-11-30, `fix/v4.1-lows-1`, #1892 #1893 #1881
+#1885 #1896 #1898 #1899 #1900 #1901). Mads chose to number untitled chapters
+without gaps everywhere: a regular chapter takes a number only while it holds a
+live scene, so an empty one shows "Untitled chapter" in the outline, exports,
+editions and the Assistant's chapter names, and `list_scenes` now carries each
+chapter's shown label for the MCP prompts. The autosave bug (#1896) was a
+Svelte 5 hydration quirk: `remove_input_defaults` clears the input's cached
+value in a microtask after hydration, so the next `data` reload writes the
+server value over anything typed since load (5.59.2 is unchanged).
+`reloadKeepingTyped()` in `autosave-form.ts` records each field's typed value
+and, around a save's `update()` or any other reload, puts back a field the
+reload itself changed away from it, caret included, when the typing came after
+that form's submit; reproduced in e2e with a delayed save and fast typing. A
+field the page's code cleared before the reload is left alone.
+Passages are now cut by content (a passage of at least half the limit also ends
+after a paragraph whose hash picks it, one in four), so an edit near the start
+of a scene re-embeds a handful of passages instead of every later one; on 200
+dialogue paragraphs the worst case fell from 18 changed passages to 5.
+Changing the embeddings server or provider drops the writer's index and its
+model; a run that sees the model change mid-way stops without retrying.
+Migration 0136 drops the asset-mark trigger from `scene_chunks`, which never
+holds asset references. Passage search over MCP got its own call places and a
+tighter per-minute budget, so a slow embeddings server does not hold a read
+place. A job's spend meter is now built without decrypting the Assistant key,
+an index that stops says why on its activity card, and an embeddings
+endpoint's error text no longer reaches the chat model. The palette's switch
+to meaning search has no test of its own: it only drops a pending text search.
+
 v4.1.0 staging review, round 1, publishing (2026-11-27,
 `fix/v4.1-review-1-publishing`, #1889, #1879, #1894). The reading page and
 the moderator's edition view dropped their own "1. " prefix, so a chapter
@@ -22,7 +50,8 @@ unmerge. EPUBCheck 5.4 reported RSC-011 for the toc landmark, so the nav
 document is in the spine with `linear="no"`; the EPUB importer now skips the
 nav document, or importing a Codex EPUB would bring the contents page in as a
 chapter. Left open: editions number chapters after dropping empty ones, while
-the outline and live exports count them, which needs a product decision.
+the outline and live exports count them, which needs a product decision
+(settled in #1898, above).
 
 Embeddings review round 1 (v4.1.0, 2026-11-27, `fix/v4.1-review-1-embeddings`,
 #1886 #1887 #1888 #1890 #1891). Readiness, status and estimates now read a

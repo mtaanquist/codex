@@ -8,7 +8,7 @@
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
-	const chapterNames = $derived(chapterLabels(data.chapters));
+	const chapterNames = $derived(chapterLabels(data.chapters, data.scenes));
 
 	function chapterScenes(chapterId: string | null) {
 		return data.scenes.filter((scene) => scene.chapterId === chapterId);

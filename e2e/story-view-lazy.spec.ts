@@ -20,7 +20,7 @@ test('whole-story view mounts scene editors as they scroll into view', async ({ 
 	const storyUrl = page.url();
 
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 
 	// Four scenes, each many screens long, written straight through the API.
 	const paragraph = 'The road ran on past the toll gate and into the hills. '.repeat(6);

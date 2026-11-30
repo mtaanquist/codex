@@ -20,7 +20,7 @@ test('selection menu: create a character from a selection, then bold it', async 
 	await expect(page.locator('.story-title')).toHaveText('Selections');
 
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 	await page.locator('.cm-content').click();

@@ -624,6 +624,8 @@ describe('the chapter names a whole-book pass sends', () => {
 			.values({ storyId, title: '  ', position: 2 })
 			.returning({ id: chapters.id });
 		const [one] = await db.select().from(chapters).where(eq(chapters.position, 1));
+		// An empty chapter takes no number, so the regular one holds a scene.
+		await db.update(scenes).set({ chapterId: regular.id }).where(eq(scenes.id, sceneIds[1]));
 		const { unit } = await planBookPass(db, {
 			userId,
 			storyId,

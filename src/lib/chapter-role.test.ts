@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { chapterLabel, chapterLabels, chapterNumbers, chapterRoleOf } from './chapter-role';
+import {
+	chapterLabel,
+	chapterLabels,
+	chapterNumbers,
+	chapterRoleOf,
+	UNNUMBERED_CHAPTER_LABEL
+} from './chapter-role';
 
 describe('chapterLabels', () => {
 	it('numbers untitled regular chapters by their place', () => {
@@ -46,6 +52,37 @@ describe('chapterNumbers and chapterLabel', () => {
 	it('labels one chapter from its number', () => {
 		expect(chapterLabel({ title: null, role: null }, 4)).toBe('Chapter 4');
 		expect(chapterLabel({ title: null, role: 'afterword' }, null)).toBe('Afterword');
+		// An empty regular chapter has no number.
+		expect(chapterLabel({ title: null, role: null }, null)).toBe(UNNUMBERED_CHAPTER_LABEL);
+	});
+
+	it('numbers without gaps, skipping chapters with no scenes (#1898)', () => {
+		const chapters = [
+			{ id: 'a', title: null },
+			{ id: 'b', title: null },
+			{ id: 'c', title: 'Named' },
+			{ id: 'd', title: null }
+		];
+		const scenes = [
+			{ chapterId: 'b' },
+			{ chapterId: 'c' },
+			{ chapterId: 'd' },
+			{ chapterId: null }
+		];
+		expect(chapterNumbers(chapters, scenes)).toEqual([null, 1, 2, 3]);
+		expect(chapterLabels(chapters, scenes)).toEqual([
+			UNNUMBERED_CHAPTER_LABEL,
+			'Chapter 1',
+			'Named',
+			'Chapter 3'
+		]);
+		// A chapter carrying its own scenes, as an edition's do.
+		expect(
+			chapterLabels([
+				{ title: null, scenes: [] },
+				{ title: null, scenes: [{}] }
+			])
+		).toEqual([UNNUMBERED_CHAPTER_LABEL, 'Chapter 1']);
 	});
 });
 

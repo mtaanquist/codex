@@ -138,7 +138,7 @@
 			bodyMd: string;
 			chapterTitle: string;
 		}[] = [];
-		const labels = chapterLabels(chapters);
+		const labels = chapterLabels(chapters, scenes);
 		chapters.forEach((chapter, i) => {
 			const label = labels[i];
 			for (const scene of scenes.filter((s) => s.chapterId === chapter.id)) {

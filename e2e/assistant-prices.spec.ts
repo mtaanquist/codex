@@ -213,6 +213,32 @@ test('the embeddings form saves on its own and leaves the Assistant endpoint alo
 	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(ENDPOINT);
 });
 
+test('keys typed at once while another field saves all stay in the field (#1896)', async ({
+	page
+}) => {
+	const section = page.locator('#assistant-embeddings');
+	const url = section.getByLabel('Embeddings base URL', { exact: true });
+	const model = section.getByLabel('Embeddings model', { exact: true });
+	// The save lands while the keys are still coming.
+	await page.route(/\?\/saveEmbeddings$/, async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		await route.continue();
+	});
+	for (let run = 0; run < 5; run += 1) {
+		await seed();
+		await gotoReady(page, '/account/assistant');
+		const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
+		await url.fill(`http://localhost:${11000 + run}/v1`);
+		await url.blur();
+		await model.click();
+		await model.pressSequentially('nomic-embed-text-v1.5-long-name', { delay: 0 });
+		await saved;
+		await page.waitForTimeout(300);
+		await expect(model).toHaveValue('nomic-embed-text-v1.5-long-name');
+		await expect(model).toBeFocused();
+	}
+});
+
 test('the search index list reloads when indexing found running after a reload ends', async ({
 	page
 }) => {

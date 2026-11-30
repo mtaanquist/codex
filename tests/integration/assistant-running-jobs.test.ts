@@ -22,7 +22,8 @@ import {
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
 	ASSISTANT_REVIEW_QUEUE,
-	ASSISTANT_SUMMARIES_QUEUE
+	ASSISTANT_SUMMARIES_QUEUE,
+	EMBEDDINGS_INDEX_QUEUE
 } from '../../src/lib/server/queues';
 
 // Against a real pg-boss, because the list reads its job table directly: this
@@ -31,7 +32,8 @@ const ASSISTANT_QUEUES = [
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
-	ASSISTANT_DRAFT_QUEUE
+	ASSISTANT_DRAFT_QUEUE,
+	EMBEDDINGS_INDEX_QUEUE
 ];
 let pool: pg.Pool;
 
@@ -106,6 +108,18 @@ describe('findRunningAssistantJobs', () => {
 		// When it was queued, for the list of background work.
 		const queued = Date.parse(jobs[0].startedAt);
 		expect(Math.abs(Date.now() - queued)).toBeLessThan(60_000);
+	});
+
+	it('lists a universe index as the embeddings kind, and leaves a story upkeep out', async () => {
+		const id = await send(EMBEDDINGS_INDEX_QUEUE, { userId, universeId });
+		await send(EMBEDDINGS_INDEX_QUEUE, { userId, storyId });
+		expect(await findRunningAssistantJobs(db, userId)).toMatchObject([
+			{ id, kind: 'embeddings', universeId, storyId: null, title: 'Hollow Coast' }
+		]);
+		// Stop in Background jobs cancels it.
+		await boss.fetch(EMBEDDINGS_INDEX_QUEUE);
+		expect(await stopAssistantJob(db, boss, userId, id!)).toBe(true);
+		expect((await boss.getJobById(EMBEDDINGS_INDEX_QUEUE, id!))?.state).toBe('cancelled');
 	});
 
 	it('lists a scene draft as its own kind, named for the scene', async () => {

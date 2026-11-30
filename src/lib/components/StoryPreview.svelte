@@ -22,7 +22,7 @@
 		toggleHref: ResolvedPathname;
 	} = $props();
 
-	const chapterNames = $derived(chapterLabels(chapters));
+	const chapterNames = $derived(chapterLabels(chapters, storyDoc));
 
 	function docScenes(chapterId: string | null) {
 		return storyDoc.filter((scene) => scene.chapterId === chapterId);

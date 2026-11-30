@@ -228,7 +228,14 @@ describe('a chapter draft on the real queue', () => {
 	});
 
 	it('names an untitled regular chapter by its number', async () => {
-		await db.insert(chapters).values({ storyId, position: 0, title: 'Before' });
+		const [before] = await db
+			.insert(chapters)
+			.values({ storyId, position: 0, title: 'Before' })
+			.returning({ id: chapters.id });
+		// An empty chapter takes no number, so the one before holds a scene.
+		await db
+			.insert(scenes)
+			.values({ storyId, chapterId: before.id, globalPosition: 99, title: 'Earlier', bodyMd: 'x' });
 		await db.update(chapters).set({ title: null }).where(eq(chapters.id, chapterId));
 		const started = await askForChapter();
 		expect(await settled(started.jobId)).toBe('completed');

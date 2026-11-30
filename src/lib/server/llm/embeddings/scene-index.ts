@@ -6,7 +6,8 @@ import { tokensForChars } from '../context/budgets.ts';
 import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
 import { chunkHash, chunkScene, WHITE_SPACE_CLASS } from './chunks.ts';
-import { embeddingsSettings, EmbeddingsKeyError } from './config.ts';
+import { embeddingsServer, embeddingsSettings, EmbeddingsKeyError, storyMuted } from './config.ts';
+import { EMBEDDING_PRESETS } from './presets.ts';
 import { isTransientFailure } from '../retry.ts';
 import {
 	embed,
@@ -184,7 +185,26 @@ export type IndexResult = {
 	spentUsd?: number;
 };
 
+// Why a run did not reach the end, in words for the writer, for the
+// activity card of an index they started.
+export function indexStopReason(result: IndexResult): string {
+	if (result.capped) {
+		return 'It reached your spend cap for background work. Raise the cap on the Assistant page, then select Continue.';
+	}
+	if (result.disabled) return 'Embeddings were turned off, or the Assistant was switched off.';
+	return result.error ?? 'It stopped before it finished. Select Continue to carry on.';
+}
+
 type Work = { scene: StaleScene; passages: Passage[]; missing: string[] };
+
+// The writer changed the model or server while a run was going: the vectors
+// it now gets belong to the new one, which a full index has to start over with.
+class ModelChangedError extends Error {
+	constructor() {
+		super('The embeddings model or server changed while indexing. Index again to use the new one.');
+		this.name = 'ModelChangedError';
+	}
+}
 
 // Brings the scope's scenes up to date: passages whose text is unchanged keep
 // their vector, the rest are embedded, a batch of about 64 at a time across
@@ -213,6 +233,19 @@ export async function indexScenes(
 	if (!config.ready) return { ...result, disabled: true };
 	const meter = await jobSpendMeter(db, { userId, jobId: opts.jobId });
 	result.removed += await dropTrashedChunks(db, userId, scope);
+	const server = embeddingsServer(config);
+	// Checked after each request, before its vectors are stored: a change
+	// saved while the request ran has already dropped the index.
+	const stillSame = async (embedded: EmbedResult) => {
+		const now = await embeddingsSettings(db, userId);
+		if (
+			embedded.model !== config.model ||
+			now.model !== config.model ||
+			embeddingsServer(now) !== server
+		) {
+			throw new ModelChangedError();
+		}
+	};
 
 	const plan = async (scene: StaleScene): Promise<Work> => {
 		const texts = chunkScene(scene.bodyMd);
@@ -254,6 +287,7 @@ export async function indexScenes(
 				{ meter, storyId: work.scene.storyId, signal: opts.signal },
 				opts.deps
 			);
+			await stillSame(again);
 			passages = passages.map((p, i) => ({ ...p, vector: again.vectors[i] }));
 			dimensions = again.dimensions;
 			sent += passages.length;
@@ -270,13 +304,15 @@ export async function indexScenes(
 	const flush = async (group: Work[]) => {
 		const texts = group.flatMap((w) => w.missing);
 		const storyId = group[0].scene.storyId;
-		const embedded = await embed(
-			db,
-			userId,
-			texts,
-			{ meter, storyId, signal: opts.signal },
-			opts.deps
-		);
+		let embedded: EmbedResult;
+		try {
+			embedded = await embed(db, userId, texts, { meter, storyId, signal: opts.signal }, opts.deps);
+		} catch (err) {
+			// A story muted while the run goes is left out; the rest carry on.
+			if (err instanceof EmbeddingsDisabledError && (await storyMuted(db, storyId))) return;
+			throw err;
+		}
+		await stillSame(embedded);
 		let offset = 0;
 		for (const work of group) {
 			await finish(work, embedded, offset);
@@ -321,7 +357,8 @@ export async function indexScenes(
 		} else if (opts.signal?.aborted) result.aborted = true;
 		else {
 			result.error = err instanceof Error ? err.message : 'The embeddings request failed.';
-			if (isTransientFailure(err) && !(err instanceof EmbeddingsKeyError)) result.retryable = true;
+			const final = err instanceof EmbeddingsKeyError || err instanceof ModelChangedError;
+			if (isTransientFailure(err) && !final) result.retryable = true;
 			logEvent('warn', 'embeddings.index_failed', { userId, ...errorFields(err) });
 		}
 	} finally {
@@ -410,12 +447,16 @@ export async function removeEmbeddingIndex(
 	});
 }
 
-// The SQL test for an account whose embeddings may run: the Assistant on, and
-// embeddings on with a model. `usr` is the users row.
+// The SQL test for an account whose embeddings may run, as embeddingsReady
+// tells it: the Assistant on, and embeddings on with a model (and a key on a
+// hosted provider). `usr` is the users row.
+const PRESET_IDS = EMBEDDING_PRESETS.map((preset) => `'${preset.id}'`).join(', ');
 const EMBEDDINGS_ON = sql.raw(`(usr.llm_config ->> 'enabled') = 'true'
 	and (usr.llm_config -> 'embeddings' ->> 'enabled') = 'true'
 	and coalesce(usr.llm_config -> 'embeddings' ->> 'endpoint', '') <> ''
-	and coalesce(usr.llm_config -> 'embeddings' ->> 'model', '') <> ''`);
+	and coalesce(usr.llm_config -> 'embeddings' ->> 'model', '') <> ''
+	and (coalesce(usr.llm_config -> 'embeddings' ->> 'provider', '') not in (${PRESET_IDS})
+		or coalesce(usr.llm_config -> 'embeddings' ->> 'apiKeyEnc', '') <> '')`);
 
 // Whose index keeps this story current, if anyone's: its owner, when the
 // story's universe has a finished index for the model they use now.
@@ -517,7 +558,8 @@ export type IndexStatus = {
 	indexed: number;
 };
 
-// Every universe the writer has a live story in, with how far its index is.
+// Every universe the writer has a live, unmuted story in, or an index they can
+// still delete, with how far its index is.
 export async function embeddingIndexStatus(db: Database, userId: string): Promise<IndexStatus[]> {
 	const config = await embeddingsSettings(db, userId);
 	const { rows } = await db.execute<{
@@ -534,11 +576,11 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 			count(s.id)::int as scenes,
 			count(s.id) filter (where not ${sceneStale(sql`${config.model}`)})::int as indexed
 		from universes u
-		join stories st on st.universe_id = u.id
+		left join stories st on st.universe_id = u.id and st.owner_id = ${userId}
+			and st.deleted_at is null and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
 		left join scenes s on s.story_id = st.id and s.deleted_at is null and ${HAS_TEXT}
 		left join embedding_indexes ei on ei.user_id = ${userId} and ei.universe_id = u.id
-		where st.owner_id = ${userId} and st.deleted_at is null and u.deleted_at is null
-			and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
+		where u.deleted_at is null and (st.id is not null or ei.user_id is not null)
 		group by u.id, u.name, u.standalone, ei.user_id, ei.model, ei.completed_at
 		order by u.standalone, lower(u.name)
 	`);
@@ -580,11 +622,17 @@ export async function nearestChunks(
 	userId: string,
 	scope: IndexScope,
 	query: { model: string; vector: number[] },
-	limit = 10
+	limit = 10,
+	// Only each scene's nearest passage, so one long scene cannot fill the list.
+	opts: { onePerScene?: boolean } = {}
 ): Promise<NearestChunk[]> {
 	if (query.vector.length === 0) return [];
 	const take = Math.max(1, Math.min(100, Math.floor(limit)));
 	const vector = JSON.stringify(query.vector);
+	const distinct = opts.onePerScene ? sql`distinct on (c.scene_id)` : sql``;
+	const order = opts.onePerScene
+		? sql`c.scene_id, distance, c.chunk_index`
+		: sql`distance, c.scene_id, c.chunk_index`;
 	const { rows } = await db.execute<{
 		scene_id: string;
 		story_id: string;
@@ -595,16 +643,19 @@ export async function nearestChunks(
 		story_title: string;
 		distance: number;
 	}>(sql`
-		select c.scene_id, s.story_id, st.universe_id, c.chunk_index, c.content,
-			s.title as scene_title, st.title as story_title,
-			(c.embedding <=> ${vector}::vector) as distance
-		from scene_chunks c
-		join scenes s on s.id = c.scene_id
-		join stories st on st.id = s.story_id
-		where ${indexedStories(userId, scope)}
-			and s.deleted_at is null
-			and c.model = ${query.model} and c.dimensions = ${query.vector.length}
-		order by distance, c.scene_id, c.chunk_index
+		select * from (
+			select ${distinct} c.scene_id, s.story_id, st.universe_id, c.chunk_index, c.content,
+				s.title as scene_title, st.title as story_title,
+				(c.embedding <=> ${vector}::vector) as distance
+			from scene_chunks c
+			join scenes s on s.id = c.scene_id
+			join stories st on st.id = s.story_id
+			where ${indexedStories(userId, scope)}
+				and s.deleted_at is null
+				and c.model = ${query.model} and c.dimensions = ${query.vector.length}
+			order by ${order}
+		) nearest
+		order by distance, scene_id, chunk_index
 		limit ${take}
 	`);
 	return rows.map((r) => ({

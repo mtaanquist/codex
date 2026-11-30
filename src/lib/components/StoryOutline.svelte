@@ -82,7 +82,7 @@
 
 	// "Chapter N" counts regular chapters only. The fallback is the name an
 	// untitled chapter shows, which search also matches.
-	const numbers = $derived(chapterNumbers(chapters));
+	const numbers = $derived(chapterNumbers(chapters, scenes));
 	const chapterFallbacks = $derived(
 		chapters.map((chapter, index) =>
 			chapterLabel({ title: null, role: chapter.role }, numbers[index])

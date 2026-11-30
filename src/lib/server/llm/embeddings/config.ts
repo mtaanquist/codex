@@ -1,6 +1,6 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
-import { stories, users } from '../../db/schema.ts';
+import { embeddingIndexes, sceneChunks, scenes, stories, users } from '../../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
 import { hostOf, originOf } from '../config.ts';
@@ -52,13 +52,20 @@ export function normaliseEmbeddings(raw: unknown): StoredEmbeddingsConfig {
 	};
 }
 
-// Whether embeddings may run: switched on, set up, and the Assistant's kill
-// switch not engaged. Pure, so the truth table is easy to pin down.
+// Whether embeddings may run: switched on, set up (a hosted provider needs a
+// key), and the Assistant's kill switch not engaged. Pure, so the truth table
+// is easy to pin down. EMBEDDINGS_ON in ./scene-index.ts is its SQL twin.
 export function embeddingsReady(
 	assistantEnabled: boolean,
 	config: StoredEmbeddingsConfig
 ): boolean {
-	return assistantEnabled && config.enabled && !!config.endpoint && !!config.model;
+	return (
+		assistantEnabled &&
+		config.enabled &&
+		!!config.endpoint &&
+		!!config.model &&
+		(!embeddingPreset(config.provider) || config.apiKeyEnc !== null)
+	);
 }
 
 async function readRow(
@@ -148,6 +155,14 @@ export async function embeddingsSettings(
 	return settingsOf(assistantEnabled, config);
 }
 
+// Which server makes the vectors: moving to another one (see
+// saveEmbeddingsConfig) drops the index, even under the same model name.
+export function embeddingsServer(settings: Pick<EmbeddingsSettings, 'provider' | 'endpoint'>) {
+	return embeddingPreset(settings.provider)
+		? settings.provider
+		: `${settings.provider} ${originOf(settings.endpoint)}`;
+}
+
 // Throws EmbeddingsKeyError when the stored key cannot be decrypted.
 export async function resolveEmbeddings(db: Database, userId: string): Promise<ResolvedEmbeddings> {
 	const { assistantEnabled, config } = await readRow(db, userId);
@@ -200,7 +215,10 @@ export async function saveEmbeddingsConfig(
 			return { ok: false, reason: 'The endpoint must be an http or https URL.' };
 		}
 	}
-	const model = input.model.trim();
+	const typedModel = input.model.trim();
+	// On a provider switch the model box still holds the old provider's model,
+	// which the new one does not serve.
+	const model = provider !== existing.provider && typedModel === existing.model ? '' : typedModel;
 
 	// The Assistant's rules: a key never follows a switch to another provider
 	// or another custom server, since it would be sent somewhere new, and a
@@ -246,14 +264,31 @@ export async function saveEmbeddingsConfig(
 		...(pricePerToken === undefined ? {} : { pricePerToken }),
 		...(dimensions === undefined ? {} : { dimensions })
 	};
-	// The whole embeddings object is replaced; the Assistant's keys beside it
-	// are left alone by the merge.
-	await db
-		.update(users)
-		.set({
-			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ embeddings: value })}::jsonb`
-		})
-		.where(eq(users.id, userId));
+	await db.transaction(async (tx) => {
+		// The whole embeddings object is replaced; the Assistant's keys beside it
+		// are left alone by the merge.
+		await tx
+			.update(users)
+			.set({
+				llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ embeddings: value })}::jsonb`
+			})
+			.where(eq(users.id, userId));
+		// Another server may give other vectors under the same model name, so
+		// what was indexed is dropped, and a finished index reads as made with
+		// another model until the writer indexes it again.
+		if (connectionChanged && existing.endpoint) {
+			const own = tx
+				.select({ id: scenes.id })
+				.from(scenes)
+				.innerJoin(stories, eq(stories.id, scenes.storyId))
+				.where(eq(stories.ownerId, userId));
+			await tx.delete(sceneChunks).where(inArray(sceneChunks.sceneId, own));
+			await tx
+				.update(embeddingIndexes)
+				.set({ model: null })
+				.where(eq(embeddingIndexes.userId, userId));
+		}
+	});
 	return dropPrice ? { ok: true, priceCleared: true } : { ok: true };
 }
 

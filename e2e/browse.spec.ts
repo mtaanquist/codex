@@ -243,9 +243,21 @@ test('a reading page shows similar stories, with adult work once the reader chos
 
 	// Once Browse remembers the adult choice, the plain story's page shows it too.
 	await reader.evaluate(() => localStorage.setItem('codex:browse-adult', 'show'));
+	let fetched = 0;
+	reader.on('request', (request) => {
+		if (new URL(request.url()).pathname.endsWith('/similar')) fetched += 1;
+	});
 	await gotoReady(reader, plainPath);
 	await expect(similar.locator('.shelf-item-title')).toHaveText([`Grown ${stamp}`]);
 	expect(await violations(reader)).toEqual([]);
+	// Following a link within the page, as the contents does, fetches nothing
+	// again.
+	expect(fetched).toBe(1);
+	await reader.evaluate(() => (location.hash = 'chapter-0'));
+	await expect(reader).toHaveURL(/#chapter-0$/);
+	await reader.waitForTimeout(500);
+	expect(fetched).toBe(1);
+	await expect(similar.locator('.shelf-item-title')).toHaveText([`Grown ${stamp}`]);
 
 	// Turning the choice off in another tab takes the adult match away here too.
 	const other = await anonymous.newPage();

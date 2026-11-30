@@ -244,6 +244,15 @@ describe('searching by meaning', () => {
 		]);
 	});
 
+	it('finds other scenes past a long scene whose every passage is nearer', async () => {
+		const long = Array.from({ length: 45 }, (_, i) => `The sea. ${'Waves. '.repeat(200)}${i}`);
+		const harbour = await makeScene(storyId, 'Harbour', long.join('\n\n'));
+		const letters = await makeScene(storyId, 'Letters', 'Love, love, love, and the sea.', 1);
+		await indexUniverse(userId, universeId);
+		const { results } = await (await search({ universeId, query: 'sea' })).json();
+		expect(results.map((r: { sceneId: string }) => r.sceneId)).toEqual([harbour, letters]);
+	});
+
 	it('leaves out stories muted for the Assistant', async () => {
 		const sea = await makeScene(storyId, 'Harbour', 'The sea.');
 		const quiet = await makeStory(userId, universeId, 'Quiet');

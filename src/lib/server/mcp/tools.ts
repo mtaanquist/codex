@@ -6,8 +6,11 @@ import { refundSlidingRateLimit, slidingRateLimit } from '../rate-limit.ts';
 import { dispatchToolCall, ownsUniverse } from '../llm/tools/dispatch.ts';
 import { TOOLS, type ToolDef } from '../llm/tools/registry.ts';
 import type { EmbedDeps } from '../llm/embeddings/embed.ts';
+import { PASSAGE_SEARCH_TOOL } from '../llm/tools/passages.ts';
 import {
 	MAX_NOTES_WAITING_PER_SCENE,
+	PASSAGE_CALLS_PER_MINUTE,
+	PASSAGE_CALLS_PER_MINUTE_PER_USER,
 	READ_CALLS_PER_MINUTE,
 	READ_CALLS_PER_MINUTE_PER_USER,
 	SCENE_BODY_MAX_CHARS,
@@ -15,7 +18,7 @@ import {
 	STAGING_CALLS_PER_MINUTE_PER_USER,
 	TOOL_RESULT_MAX_CHARS
 } from './constants.ts';
-import { GateBusyError, readGate, stagingGate } from './call-gate.ts';
+import { GateBusyError, passageGate, readGate, stagingGate } from './call-gate.ts';
 import {
 	CARD_TOOLS,
 	CARD_TURNED_OFF,
@@ -225,9 +228,20 @@ export async function callMcpTool(
 	// working through a note is not held up by the app staging notes.
 	const windowMs = 60 * 1000;
 	const staging = tool.kind === 'write';
-	const budget = card && staging ? 'card' : tool.kind;
-	const perGrant = staging ? STAGING_CALLS_PER_MINUTE : READ_CALLS_PER_MINUTE;
-	const perUser = staging ? STAGING_CALLS_PER_MINUTE_PER_USER : READ_CALLS_PER_MINUTE_PER_USER;
+	// Passage search sends each query to the writer's paid embeddings model,
+	// so it has a budget of its own too.
+	const passages = name === PASSAGE_SEARCH_TOOL;
+	const budget = card && staging ? 'card' : passages ? 'passages' : tool.kind;
+	const perGrant = staging
+		? STAGING_CALLS_PER_MINUTE
+		: passages
+			? PASSAGE_CALLS_PER_MINUTE
+			: READ_CALLS_PER_MINUTE;
+	const perUser = staging
+		? STAGING_CALLS_PER_MINUTE_PER_USER
+		: passages
+			? PASSAGE_CALLS_PER_MINUTE_PER_USER
+			: READ_CALLS_PER_MINUTE_PER_USER;
 	const now = performance.now();
 	const budgets = [
 		[`mcp:${budget}:grant:${identity.grantId}`, perGrant],
@@ -392,7 +406,8 @@ export async function callMcpTool(
 				return accepted;
 			}
 		}
-		return staging ? await run() : await readGate.run(identity.userId, run);
+		if (staging) return await run();
+		return await (passages ? passageGate : readGate).run(identity.userId, run);
 	} catch (err) {
 		if (err instanceof GateBusyError) {
 			refund();

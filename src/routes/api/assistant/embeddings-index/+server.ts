@@ -5,6 +5,7 @@ import { stories, universes } from '#lib/server/db/schema';
 import { readAssistantPayload } from '#lib/server/llm/assistant-route';
 import { embeddingsSettings } from '#lib/server/llm/embeddings';
 import {
+	embeddingIndexFor,
 	enableEmbeddingIndex,
 	estimateEmbeddingIndex,
 	removeEmbeddingIndex
@@ -61,7 +62,11 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 export const DELETE: RequestHandler = async ({ request, locals }) => {
 	const { userId, payload } = await readAssistantPayload<{ universeId?: unknown }>(request, locals);
-	const universeId = await universeOf(userId, payload.universeId);
+	// An index stays deletable after the writer's stories there are trashed or
+	// muted, as the account page still lists it.
+	const raw = typeof payload.universeId === 'string' ? payload.universeId : '';
+	const indexed = isUuid(raw) && (await embeddingIndexFor(db, userId, raw)) !== null;
+	const universeId = indexed ? raw : await universeOf(userId, payload.universeId);
 	await cancelEmbeddingsJobs(userId, universeId);
 	await removeEmbeddingIndex(db, userId, universeId);
 	return Response.json({ ok: true });

@@ -69,6 +69,8 @@ test('the reading page numbers only regular chapters', async ({ page, browser })
 	await gotoReady(page, readingPath);
 	await expect(page.locator('.reader-toc a')).toHaveText(names);
 	await expect(page.locator('h2.reader-chapter')).toHaveText(names);
+	// The byline counts the one numbered chapter.
+	await expect(page.locator('.reader-byline')).toContainText(/^\s*1\s+chapter -/);
 
 	const admin = await browser.newContext({ storageState: 'e2e/.auth/admin.json' });
 	try {

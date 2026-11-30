@@ -173,7 +173,8 @@ export type ChapterRename = { id: string; before: string; after: string };
 export type ChapterMove = { id: string; title: string };
 
 // A chapter kept in both whose type changed, named as it was before.
-export type ChapterRetype = { id: string; title: string; before: string; after: string };
+// title is null for an untitled chapter, whose shown name is its type.
+export type ChapterRetype = { id: string; title: string | null; before: string; after: string };
 
 type Side = Pick<DraftContent, 'chapters' | 'scenes'>;
 
@@ -235,8 +236,8 @@ export function compareDrafts(
 	const pairs = matchScenes(before.scenes, after.scenes);
 	const matched = new Set(pairs.values());
 	const labels = new Map<Side, string[]>([
-		[before, chapterLabels(before.chapters)],
-		[after, chapterLabels(after.chapters)]
+		[before, chapterLabels(before.chapters, before.scenes)],
+		[after, chapterLabels(after.chapters, after.scenes)]
 	]);
 	const chapterTitle = (side: Side, chapterId: string | null) => {
 		const index = side.chapters.findIndex((chapter) => chapter.id === chapterId);
@@ -340,7 +341,7 @@ export function compareDrafts(
 		if (!older || chapterRoleOf(older.role) === chapterRoleOf(chapter.role)) continue;
 		chapterRetypes.push({
 			id: chapter.id,
-			title: chapterTitle(before, older.id)!,
+			title: older.title?.trim() || null,
 			before: chapterTypeLabel(older.role),
 			after: chapterTypeLabel(chapter.role)
 		});

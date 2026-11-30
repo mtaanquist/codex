@@ -264,7 +264,9 @@ first answers `estimate: true` with the scenes, tokens and, given a price, the
 cost; the page asks before indexing above `EMBED_CONFIRM_TOKENS`, 50,000).
 `indexScenes` in `#lib/server/llm/embeddings/scene-index.ts` cuts each scene
 into passages of up to 1,500 characters at paragraph and then sentence
-breaks (`chunks.ts`), keeps the vector of any passage whose sha256 and model
+breaks (`chunks.ts`; a passage of at least 750 characters also ends after
+any paragraph whose own hash picks it, about one in four, so an edit moves
+only the cuts near it rather than every later one), keeps the vector of any passage whose sha256 and model
 are unchanged, embeds the rest about 64 at a time across one story's scenes,
 and replaces the scene's rows in one transaction that refuses to overwrite
 rows read from a later save. It only reads scenes. Trashed scenes lose their
@@ -277,11 +279,16 @@ the model in `embedding_indexes`. From then on a scene save queues the story's
 upkeep a minute later (`queueStoryEmbeddings`), and `reconcile-embeddings`
 every five minutes queues any story that has fallen behind. A model change
 stops the upkeep until the writer indexes the universe again, since a full
-re-embed is a cost they should see first. Upkeep that would send more than
+re-embed is a cost they should see first. A move to another server (a new
+provider or endpoint origin) also drops the writer's rows and clears the
+recorded model, since another server may give other vectors under the same
+model name, and a run that finds the model changed mid-way stops rather than
+store the new model's vectors under the old name. Upkeep that would send more than
 `EMBED_CONFIRM_TOKENS` (a long story pasted or imported) or that reaches the
 spend cap clears `completed_at` instead, handing the universe back to the
 writer with an estimate, so the sweep cannot spend a cap's worth every five
-minutes. Stop indexing cancels the universe's jobs, and the index row is held
+minutes. Delete index (on the account page, also while a run is going)
+cancels the universe's jobs, and the index row is held
 `FOR SHARE` while a scene's rows go in, so no rows outlive it. A run stops at the job's spend cap
 (through `jobSpendMeter`), when embeddings or the Assistant go off, or on an
 endpoint that keeps failing; the job then settles as failed and the list says
@@ -333,7 +340,14 @@ tool's answer, and a cap hold stops the run at its next request as any cap
 does. Output is bounded: `limit` 1 to 20 (default 8), each passage at most
 1,500 characters, the query at most 1,000. Passages are the text as last
 indexed, so the description tells the model to read the scene before quoting
-or editing. The `minimal` tool profile leaves it out.
+or editing. The `minimal` tool profile leaves it out. An endpoint's failure
+reaches the chat model as a fixed message (the detail is logged), since its
+text may say more than the writer meant to send another provider; the
+EmbeddingsKeyError text, which is ours, passes. On the MCP endpoint it has a
+budget of its own (`PASSAGE_CALLS_PER_MINUTE`, 30 a grant and 60 a writer, as
+tight as search by meaning in the app) and its own call gate (`passageGate`,
+one at a time per writer), so a slow embeddings endpoint never holds the
+places of the writer's other reads.
 
 ### Unnamed passages in Suggest details (#1786)
 

@@ -112,7 +112,7 @@ async function embedBatch(
 			await sleep(RETRY_DELAYS_MS[attempt]);
 		}
 	}
-	meter?.record(config.model, reply.usage, config.price);
+	meter?.recordEmbeddings(config.model, reply.usage, config.price);
 	await recordAssistantUsage(db, {
 		userId,
 		storyId: opts.storyId,
