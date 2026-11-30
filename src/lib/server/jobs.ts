@@ -634,6 +634,25 @@ export async function getAssistantJobState(
 	}
 }
 
+// Why the writer's own search index job stopped, as the worker recorded it
+// (see indexStopReason); null for another writer's job or one with none.
+export async function embeddingsJobReason(userId: string, id: string): Promise<string | null> {
+	try {
+		const boss = await getBoss();
+		const job = await boss.getJobById(EMBEDDINGS_INDEX_QUEUE, id);
+		if ((job?.data as { userId?: unknown } | undefined)?.userId !== userId) return null;
+		const reason = (job?.output as { reason?: unknown } | null | undefined)?.reason;
+		return typeof reason === 'string' ? reason : null;
+	} catch (error) {
+		logEvent('error', 'job.state_failed', {
+			queue: EMBEDDINGS_INDEX_QUEUE,
+			jobId: id,
+			...errorFields(error)
+		});
+		return null;
+	}
+}
+
 // Copies stored assets to newly saved storage, queued from the admin page.
 // The singleton key keeps one migration in flight at a time.
 export async function queueAssetMigration(): Promise<boolean> {

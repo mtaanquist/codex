@@ -6,7 +6,7 @@ import { tokensForChars } from '../context/budgets.ts';
 import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
 import { chunkHash, chunkScene, WHITE_SPACE_CLASS } from './chunks.ts';
-import { embeddingsSettings, EmbeddingsKeyError } from './config.ts';
+import { embeddingsSettings, EmbeddingsKeyError, storyMuted } from './config.ts';
 import { EMBEDDING_PRESETS } from './presets.ts';
 import { isTransientFailure } from '../retry.ts';
 import {
@@ -185,6 +185,16 @@ export type IndexResult = {
 	spentUsd?: number;
 };
 
+// Why a run did not reach the end, in words for the writer, for the
+// activity card of an index they started.
+export function indexStopReason(result: IndexResult): string {
+	if (result.capped) {
+		return 'It reached your spend cap for background work. Raise the cap on the Assistant page, then select Continue.';
+	}
+	if (result.disabled) return 'Embeddings were turned off, or the Assistant was switched off.';
+	return result.error ?? 'It stopped before it finished. Select Continue to carry on.';
+}
+
 type Work = { scene: StaleScene; passages: Passage[]; missing: string[] };
 
 // The writer changed the model while a run was going: the vectors it now gets
@@ -281,13 +291,14 @@ export async function indexScenes(
 	const flush = async (group: Work[]) => {
 		const texts = group.flatMap((w) => w.missing);
 		const storyId = group[0].scene.storyId;
-		const embedded = await embed(
-			db,
-			userId,
-			texts,
-			{ meter, storyId, signal: opts.signal },
-			opts.deps
-		);
+		let embedded: EmbedResult;
+		try {
+			embedded = await embed(db, userId, texts, { meter, storyId, signal: opts.signal }, opts.deps);
+		} catch (err) {
+			// A story muted while the run goes is left out; the rest carry on.
+			if (err instanceof EmbeddingsDisabledError && (await storyMuted(db, storyId))) return;
+			throw err;
+		}
 		if (embedded.model !== config.model) throw new ModelChangedError();
 		let offset = 0;
 		for (const work of group) {

@@ -81,6 +81,7 @@ import {
 	embeddingIndexFor,
 	estimateEmbeddingIndex,
 	indexScenes,
+	indexStopReason,
 	reopenEmbeddingIndex,
 	storiesBehindIndex,
 	storyIndexOwner,
@@ -735,7 +736,7 @@ export function createHandlers(deps: WorkerDeps) {
 					...counts
 				});
 				if (!complete && !result.aborted) {
-					await boss.complete(job.name, job.id, { failed: true });
+					await boss.complete(job.name, job.id, { failed: true, reason: indexStopReason(result) });
 				}
 			}
 		},

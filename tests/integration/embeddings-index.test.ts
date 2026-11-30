@@ -352,6 +352,32 @@ describe('indexing a universe', () => {
 		expect(inputs.flat()).toEqual(['The sea.']);
 	});
 
+	it('skips a story muted while the run is going, and carries on with the rest', async () => {
+		const embers = await makeStory(userId, universeId, 'Embers');
+		const sea = await makeScene(storyId, 'The sea.');
+		const fire = await makeScene(embers, 'The fire.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		let calls = 0;
+		const muting: EmbeddingsProvider = {
+			async embed(request) {
+				calls += 1;
+				// The first request mutes the other story.
+				if (calls === 1) {
+					const other = request.input[0] === 'The sea.' ? embers : storyId;
+					await saveStoryLlmOverride(db, other, { enabled: false });
+				}
+				return provider.embed(request, { endpoint: '', apiKey: '' }, undefined as never);
+			}
+		};
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			deps: { provider: muting, sleep: async () => {} }
+		});
+		expect(result).toMatchObject({ complete: true, scenes: 1 });
+		expect((await chunksOf(sea)).length + (await chunksOf(fire)).length).toBe(1);
+	});
+
 	it('indexes only the writer own stories, and nothing where the index is off', async () => {
 		const other = await makeUser('o@example.com');
 		await makeStory(other, universeId, 'Theirs').then((id) => makeScene(id, 'Their sea.'));
@@ -753,7 +779,15 @@ describe('the worker job', () => {
 		await db.update(scenes).set({ bodyMd: 'The love.' }).where(eq(scenes.id, id));
 		const failing = job({ userId, universeId });
 		await handlers.embeddingsIndex([failing]);
-		expect(completed).toEqual([{ id: failing.id, data: { failed: true } }]);
+		expect(completed).toEqual([
+			{
+				id: failing.id,
+				data: {
+					failed: true,
+					reason: 'Endpoint returned 400: bad model'
+				}
+			}
+		]);
 	});
 
 	it('keeps what a stopped index finished, without settling the job as failed', async () => {
@@ -767,6 +801,30 @@ describe('the worker job', () => {
 		expect(completed).toEqual([]);
 		expect(inputs).toEqual([]);
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('partial');
+	});
+
+	it('says why a full index stopped at the spend cap', async () => {
+		await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		await saveAccountLlmConfig(db, userId, {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced',
+			provider: 'anthropic',
+			endpoint: '',
+			apiKey: '',
+			models: {},
+			spendCapUsd: 0.000001
+		});
+		const { handlers, completed } = harness();
+		const capped = job({ userId, universeId });
+		await handlers.embeddingsIndex([capped]);
+		expect(completed).toEqual([
+			{
+				id: capped.id,
+				data: { failed: true, reason: expect.stringMatching(/spend cap/) }
+			}
+		]);
 	});
 
 	it('hands a large or capped upkeep back to the writer', async () => {
@@ -817,7 +875,9 @@ describe('the worker job', () => {
 		failWith = new Error('Endpoint returned 503: busy');
 		const busy = job({ userId, storyId });
 		await handlers.embeddingsIndex([busy]);
-		expect(completed).toEqual([{ id: busy.id, data: { failed: true } }]);
+		expect(completed).toEqual([
+			{ id: busy.id, data: { failed: true, reason: expect.stringContaining('503') } }
+		]);
 		expect(await storyIndexOwner(db, storyId)).toBe(userId);
 
 		failWith = new Error('Endpoint returned 401: the key was revoked');

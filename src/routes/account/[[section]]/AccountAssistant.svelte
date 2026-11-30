@@ -324,7 +324,12 @@
 		const endpointField = select.form?.elements.namedItem('embeddingsEndpoint');
 		if (endpointField instanceof HTMLInputElement) endpointField.value = '';
 	}
+	// Acts once per form result: a later reload of the page data (an index job
+	// ending, say) must not empty a key the writer is typing.
+	let handledEmbeddingsForm: unknown = null;
 	$effect(() => {
+		if (form === handledEmbeddingsForm) return;
+		handledEmbeddingsForm = form;
 		if (form?.scope === 'embeddings' || form?.scope === 'embeddings-test') {
 			// The key box empties once the key is saved. A refused save keeps what
 			// the writer typed, so they can fix the other field and save again.
