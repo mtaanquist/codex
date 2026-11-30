@@ -501,7 +501,19 @@ primitive's own class too, but do not copy the pattern.
   unsaved typing survives the reload. That includes the `update()` of any
   other enhanced form on the page (a button form): wrap it as
   `reloadKeepingTyped(() => update(...), landed)`, passing the form as
-  `landed` when its save succeeded so its own fields show the reload. The older
+  `landed` when its save succeeded so its own fields show the reload. An
+  autosaving form sends one save at a time and queues the rest in order: a
+  plain save posts the fields as they were when it was made, consecutive
+  plain saves go as one, and a button that posts to another action
+  (`formaction`, such as Test or Discover models) is queued on its own, never
+  merged with a save, so its action need not save the form. A button without
+  `formaction` posts to the form's own action and counts as a plain save. A
+  submit function that wraps `autosaveSubmit` (`savingKey`,
+  `AssistantPreferences`) calls it before any await of its own, reads what
+  the save posts from `formData` after calling it, since a queued save puts
+  its own fields in place, and in its
+  result handler checks `saveHeld(form)` before calling autosaveSubmit's: while
+  a save is queued it must not reload the page data itself. The older
   `.form-error`/`.form-saved` classes remain in some routes; do not spread
   them further.
 - Do not hand-roll a text field. The codebase has 15+ one-off inputs that

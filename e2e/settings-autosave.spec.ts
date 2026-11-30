@@ -110,16 +110,57 @@ test('a save made while another is slow to reach the server keeps the newer text
 		if (request.method() === 'POST' && request.url().endsWith('?/update'))
 			posts.push(request.postData() ?? '');
 	});
-	await page.locator('#st-description').fill('Model pasted.');
+	await page.locator('#st-description').fill('A courier races the ash north.');
 	await page.locator('#st-style-notes').click();
-	await page.keyboard.type('Price typed.');
+	await page.keyboard.type('Omniscient narrator.');
 	await page.locator('#st-description').click();
 	await expect.poll(() => posts.length).toBe(2);
-	expect(posts[1]).toContain('styleNotes=Price+typed.');
+	expect(posts[1]).toContain('styleNotes=Omniscient+narrator.');
 	await expect(page.getByRole('status')).toHaveText('Saved.');
 	await page.reload();
-	await expect(page.locator('#st-description')).toHaveValue('Model pasted.');
-	await expect(page.locator('#st-style-notes')).toHaveValue('Price typed.');
+	await expect(page.locator('#st-description')).toHaveValue('A courier races the ash north.');
+	await expect(page.locator('#st-style-notes')).toHaveValue('Omniscient narrator.');
+});
+
+// A save queued behind a slow one posts the form as it was when the writer
+// left the field, so a title still being typed when the earlier save lands is
+// not saved half-typed and does not move the story's address (#1941).
+test('a save queued while the title is being typed does not rename the story', async ({ page }) => {
+	const { slug, stamp } = await newStory(page);
+	const held: (() => void)[] = [];
+	await page.route(/\?\/update$/, async (route) => {
+		await new Promise<void>((resolve) => held.push(resolve));
+		await route.continue();
+	});
+	const posts: string[] = [];
+	page.on('request', (request) => {
+		if (request.method() === 'POST' && request.url().endsWith('?/update'))
+			posts.push(request.postData() ?? '');
+	});
+	await page.locator('#st-description').fill('A courier races the ash north.');
+	await page.locator('#st-style-notes').click();
+	await expect.poll(() => held.length).toBe(1);
+	await page.locator('#st-style-notes').fill('Omniscient narrator.');
+	const title = page.locator('#st-title');
+	await title.click();
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.type('The Lo');
+	// The first save lands while the title is half-typed, and the queued one goes.
+	held.shift()!();
+	await expect.poll(() => held.length).toBe(1);
+	expect(posts[1]).toContain('styleNotes=Omniscient+narrator.');
+	expect(posts[1]).toContain(`title=Autosave+${stamp}`);
+	held.shift()!();
+	await expect(page.getByRole('status')).toHaveText('Saved.');
+	await expect(page).toHaveURL(`/stories/${slug}/settings`);
+	await expect(title).toBeFocused();
+	await page.keyboard.type(`ng Road ${stamp}`);
+	await title.press('Tab');
+	await expect.poll(() => held.length).toBe(1);
+	expect(posts[2]).toContain(`title=The+Long+Road+${stamp}`);
+	held.shift()!();
+	await expect(page).toHaveURL(`/stories/the-long-road-${stamp}/settings`);
+	expect(posts).toHaveLength(3);
 });
 
 test('renaming and typing in the next field keeps both', async ({ page }) => {

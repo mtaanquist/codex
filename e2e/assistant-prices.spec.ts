@@ -130,6 +130,73 @@ test('Test connection pressed while a save is on its way still tests', async ({ 
 	expect(posts).toEqual(['?/saveAssistantEndpoint', '?/testAssistant']);
 });
 
+// Discover models saves nothing, so prices typed before the press are saved
+// on their own (#1939), and its answer stays on show when a save made while
+// it was on its way lands after it (#1940).
+test('Discover models pressed while a save is on its way keeps the prices and its answer', async ({
+	page
+}) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = llm_config || $2::jsonb where email = $1`, [
+			EMAIL,
+			JSON.stringify({ models: { chat: 'priced-model' } })
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-models');
+	// Each request waits for the test to let it go.
+	const held: (() => void)[] = [];
+	await page.route(/\?\/(saveAssistantModels|discoverAssistantModels)$/, async (route) => {
+		await new Promise<void>((resolve) => held.push(resolve));
+		await route.continue();
+	});
+	const posts: { action: string; body: string }[] = [];
+	page.on('request', (request) => {
+		if (request.method() === 'POST')
+			posts.push({ action: new URL(request.url()).search, body: request.postData() ?? '' });
+	});
+	const context = section.getByLabel('priced-model context window in tokens');
+	await context.fill('32000');
+	await context.blur();
+	await expect.poll(() => held.length).toBe(1);
+	// While that save is on its way: both prices, then Discover.
+	await section.getByLabel('priced-model price per million tokens sent, in dollars').fill('2');
+	await section.getByLabel('priced-model price per million tokens received, in dollars').fill('10');
+	await section.getByRole('button', { name: 'Discover models' }).click();
+	held.shift()!();
+	await expect.poll(() => posts.length).toBe(2);
+	expect(posts[1].action).toBe('?/saveAssistantModels');
+	expect(posts[1].body).toContain('price-in-priced-model=2&');
+	expect(posts[1].body).toContain('price-out-priced-model=10');
+	held.shift()!();
+	await expect.poll(() => posts.length).toBe(3);
+	expect(posts[2].action).toBe('?/discoverAssistantModels');
+	// The context window changes again while Discover is on its way.
+	await context.fill('64000');
+	await context.blur();
+	held.shift()!();
+	await expect.poll(() => posts.length).toBe(4);
+	expect(posts[3].action).toBe('?/saveAssistantModels');
+	// Nothing listens at the endpoint, so Discover says why it found nothing.
+	const answer = section.locator('.fs-error');
+	await expect(answer).toBeVisible();
+	const reason = await answer.textContent();
+	const saved = page.waitForResponse(/\?\/saveAssistantModels$/);
+	held.shift()!();
+	await saved;
+	await page.waitForTimeout(300);
+	await expect(answer).toHaveText(reason!);
+	await page.reload();
+	await expect(context).toHaveValue('64000');
+	await expect(
+		section.getByLabel('priced-model price per million tokens sent, in dollars')
+	).toHaveValue('2');
+	await expect(
+		section.getByLabel('priced-model price per million tokens received, in dollars')
+	).toHaveValue('10');
+});
+
 test('switching provider asks first when only typed prices would be lost', async ({ page }) => {
 	await seed(PRICED);
 	await gotoReady(page, '/account/assistant');

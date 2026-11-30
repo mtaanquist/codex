@@ -135,9 +135,11 @@
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const changedLimits = new Map<string, number>();
 	const markChanged = (slug: string) => changedLimits.set(slug, (changedLimits.get(slug) ?? 0) + 1);
-	// Saves run one at a time: autosaveSubmit holds a change made while a save
-	// is in flight and sends it once that save lands, with whatever the form
-	// then holds, and the save it follows skips its refresh.
+	// Saves run one at a time: autosaveSubmit queues a change made while a save
+	// is in flight and sends it once that save lands, with the fields as they
+	// were when the change was made, and the save it follows skips its refresh.
+	// The limits a save names are read when it is sent; each limit pick queues
+	// a save of its own, so they match the fields it posts.
 	// The writer's last pick in each select, numbered in order. A change made
 	// while a save's refresh is landing is sent at once, and the refresh can
 	// then put the older stored value on show until that save lands; the pick
@@ -228,8 +230,8 @@
 			if (stale.length > 0) dropLimitChanges(stale);
 			listMoved = false;
 			if (saveHeld(formElement)) {
-				// Sends the held save, which starts by clearing the note, and
-				// skips this save's refresh.
+				// Sends the queued save, which starts by clearing the note, and
+				// applies this save's result without its refresh.
 				await after(opts);
 				if (stale.length > 0) limitsDropped = true;
 				return;

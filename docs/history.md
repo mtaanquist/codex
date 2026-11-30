@@ -30,6 +30,35 @@ with a Postgres test beside the JavaScript sweep. The MCP endpoint's paid busy
 answer (no refund, logged `busy`) has its own test. The autosave items of
 #1944 are in `fix/v4.1-review-6-autosave`.
 
+v4.1.0 review round 6, autosave queue (2026-11-30,
+`fix/v4.1-review-6-autosave`, #1937 #1938 #1939 #1940 #1941). The round 5
+queue collapsed every held submit into one, sent with what the form held when
+it went. That swallowed a plain save into a held Discover models press (whose
+action saves nothing), posted a field still being typed in (a half-typed
+title renamed the story), and dropped a press's answer when a save followed
+it. The queue is now a list per form in submit order. A plain save keeps the
+`FormData` kit built when the writer made the change, and `autosaveSubmit`
+puts it in place of the form's current fields when the save is finally sent
+(it is re-sent through `requestSubmit`, so wrappers and enhance run as usual);
+consecutive plain saves go as one, the newest. A press of a button with
+`formaction` is queued on its own, never merged; a button without one posts
+to the form's own action and counts as a plain save. A press does not mark
+typed text as landed or clear a failed save, since its action may store
+nothing. Every result is applied; only the data reload is skipped while more
+is queued, and a plain save queued while a press was in flight reloads the
+data without replacing the press's answer. A save that has not answered in
+30 seconds (a press: 5 minutes, as Test and Discover wait on the model) is
+aborted with kit's controller and settled as an error, since kit does not
+call back for an aborted request. The aborted request can still reach the
+server after the next save; that is accepted, as a request stalled for 30
+seconds is rare and the next save carries every field again. `savingKey`
+moved to `#lib/autosave-form` so it is unit-tested, and reads the key from
+the posted fields after calling `autosaveSubmit`. The flaky e2e tests filled
+or used controls before the page hydrated: the admin sign-in filled the form
+straight after `page.goto` (hydration reset the email), and the kill switch,
+a plain form post, reloads the page, where the role tuning test picked a
+provider before the new page hydrated. Both now wait for hydration.
+
 v4.1.0 review round 5, autosave order (2026-11-30,
 `fix/v4.1-review-5-autosave`, #1928 #1932). Every autosaving form now sends
 one save at a time: `autosaveSubmit` cancels a submit made while the form's
