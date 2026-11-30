@@ -457,11 +457,18 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 		pricePerToken: price === null ? null : price / TOKENS_PER_MILLION
 	});
 	if (!result.ok) return fail(400, { scope: 'embeddings', message: result.reason });
-	return {
-		notice: result.priceCleared
+	const notices = [
+		result.modelCleared
+			? 'The model name was cleared because the provider changed. Enter the model the new provider serves.'
+			: '',
+		result.priceCleared
 			? 'The price you typed was cleared because the model or the server changed. Enter the new price, or the spend cap cannot be applied.'
-			: undefined
-	};
+			: '',
+		result.indexCleared
+			? 'The search index was deleted because the embeddings server changed. Index your universes again to search them by meaning.'
+			: ''
+	].filter(Boolean);
+	return { notice: notices.length > 0 ? notices.join(' ') : undefined };
 }
 
 export const actions: Actions = {

@@ -10,6 +10,28 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 3, embeddings (2026-11-30, `fix/v4.1-review-3-embeddings`,
+#1905 #1906 #1908 #1909 #1912 #1903). Passage search over MCP no longer holds
+a process-wide place while it waits on the writer's endpoint: the passage gate
+keeps one search per writer but allows 50 in the process, the search's two
+database reads each take a reading place, and the embeddings request has a
+30 second deadline (`PASSAGE_EMBED_TIMEOUT_MS`), since an app's call has no run
+to stop it. A server change now asks first whenever an index exists, including
+a custom URL moved to another origin (localhost to 127.0.0.1 counts), and the
+save's reply says when it deleted the index or cleared a carried-over model
+name. Index writes and the final "finished" record read the users row
+`FOR SHARE` and compare model and server, so a save that lands between the
+mid-run check and a write either drops the write or makes it fail with the
+model-changed error; the settings save updates that row first, which orders
+the two. The embeddings spend hold uses only the embeddings price (unpriced
+holds only at a cap already reached), matching how it is recorded. Starting a
+full index clears `completed_at`, so a re-index that stops reads "Not finished"
+with Continue, which is what the stop reasons already said. Smaller: meaning
+search answers an unreadable key with 409 and its own text, the tool error no
+longer ends in "..", a stopped search throws an AbortError instead of the
+endpoint's error, and the palette drops a meaning result that lands after the
+switch back to words.
+
 v4.1.0 review round 3, autosave and chapter labels (2026-11-30,
 `fix/v4.1-review-3-autosave`, #1907 #1910 #1914 #1911 #1913 #1902).
 `reloadKeepingTyped()` had treated text as saved once its save was sent, so

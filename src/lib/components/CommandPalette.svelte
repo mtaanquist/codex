@@ -398,8 +398,13 @@
 		mode = next;
 		selected = 0;
 		inputEl?.focus();
-		if (next === 'words') search();
-		else {
+		if (next === 'words') {
+			// Likewise a meaning search still on its way must not land in the
+			// words list. Enter in meaning mode runs it again.
+			meaningSeq++;
+			if (meaningState === 'searching') meaningState = 'idle';
+			search();
+		} else {
 			// A words search still on its way must not land and move the
 			// highlight in the meaning list.
 			clearTimeout(searchTimer);

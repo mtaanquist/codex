@@ -34,7 +34,9 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { saveAccountLlmConfig, saveStoryLlmOverride } = await import('#lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('#lib/server/llm/embeddings/config');
+const { saveEmbeddingsConfig, EmbeddingsKeyError } =
+	await import('#lib/server/llm/embeddings/config');
+const { encryptSecret } = await import('#lib/server/crypto');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
 	await import('#lib/server/llm/embeddings/scene-index');
 const { completeDetailed } = await import('#lib/server/llm/gateway');
@@ -356,6 +358,49 @@ describe('search_passages in the Assistant', () => {
 		expect(outcome.result).toContain(PASSAGES_FAILED);
 	});
 
+	it("passes on a stopped run as a stop, never the endpoint's own words (#1912)", async () => {
+		await indexMain(alice);
+		const stop = new AbortController();
+		const outcome = await dispatchToolCall(
+			{
+				db,
+				userId: alice.userId,
+				universeId: alice.universeId,
+				signal: stop.signal,
+				embedDeps: {
+					...embedDeps,
+					provider: {
+						async embed() {
+							stop.abort();
+							throw new Error('Endpoint returned 499: secret-looking body');
+						}
+					}
+				}
+			},
+			{ id: 'x', ...searchCall }
+		);
+		expect(outcome.failed).toBe(true);
+		expect(outcome.result).not.toContain('secret-looking body');
+	});
+
+	it('tells the model to enter the key again, in one sentence (#1912)', async () => {
+		await indexMain(alice);
+		const secret = process.env.APP_SECRET;
+		process.env.APP_SECRET = 'a-secret-since-rotated';
+		const sealed = encryptSecret('sk-embed');
+		process.env.APP_SECRET = secret;
+		await pool.query(
+			`update users set llm_config = jsonb_set(llm_config, '{embeddings,apiKeyEnc}', to_jsonb($1::text)) where id = $2`,
+			[sealed, alice.userId]
+		);
+		const outcome = await dispatchToolCall(
+			{ db, userId: alice.userId, universeId: alice.universeId, embedDeps },
+			{ id: 'x', ...searchCall }
+		);
+		expect(outcome.result).toBe(`Tool error: ${new EmbeddingsKeyError().message}`);
+		expect(outcome.result).not.toContain('..');
+	});
+
 	it('keeps to the focus story where the reads are confined', async () => {
 		await indexMain(alice);
 		const otherStory = (
@@ -531,6 +576,78 @@ describe('search_passages on the MCP endpoint', () => {
 		release();
 		await Promise.all(searches);
 		expect(first).toBe('read');
+	});
+
+	it("keeps other writers' searches going while slow endpoints hold theirs (#1905)", async () => {
+		const carol = await makeWriter('Carol');
+		for (const writer of [alice, bob, carol]) await indexMain(writer);
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const slow = {
+			...embedDeps,
+			provider: {
+				async embed(request: { input: string[] }) {
+					await held;
+					return {
+						vectors: request.input.map(vectorOf),
+						usage: { promptTokens: 1, completionTokens: 0 }
+					};
+				}
+			}
+		};
+		const search = async (writer: Writer, deps: { embeddings: typeof embedDeps }) =>
+			callMcpTool(
+				db,
+				await identityOf(writer),
+				'search_passages',
+				{ universeId: writer.universeId, query: 'sea' },
+				ORIGIN,
+				deps
+			);
+		// Alice and Bob each have a search waiting on a server that does not answer.
+		const stuck = [search(alice, { embeddings: slow }), search(bob, { embeddings: slow })];
+		const own = search(carol, { embeddings: embedDeps });
+		const first = await Promise.race([
+			own.then(() => 'answered'),
+			new Promise((resolve) => setTimeout(() => resolve('waiting'), 2000))
+		]);
+		release();
+		await Promise.all(stuck);
+		expect(first).toBe('answered');
+		expect((JSON.parse((await own).text) as Passages).passages).toHaveLength(1);
+	});
+
+	it('gives up on an endpoint that does not answer in time (#1905)', async () => {
+		await indexMain(alice);
+		const hanging = {
+			...embedDeps,
+			provider: {
+				embed: (_request: unknown, _conn: unknown, _http: unknown, signal?: AbortSignal) =>
+					new Promise<never>((_resolve, reject) => {
+						signal?.addEventListener('abort', () => reject(signal.reason));
+					})
+			}
+		};
+		const identity = await identityOf(alice);
+		const result = await callMcpTool(
+			db,
+			identity,
+			'search_passages',
+			{ universeId: alice.universeId, query: 'sea' },
+			ORIGIN,
+			{ embeddings: hanging, embedTimeoutMs: 50 }
+		);
+		expect(result.isError).toBe(true);
+		// Her next search runs: the first gave its place back.
+		const next = await callMcpTool(
+			db,
+			identity,
+			'search_passages',
+			{ universeId: alice.universeId, query: 'sea' },
+			ORIGIN,
+			{ embeddings: embedDeps }
+		);
+		expect(next.isError).toBe(false);
 	});
 
 	it('has a tighter budget than other reads, since each query is a paid request', async () => {

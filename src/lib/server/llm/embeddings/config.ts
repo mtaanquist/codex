@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
 import { embeddingIndexes, sceneChunks, scenes, stories, users } from '../../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../../crypto.ts';
@@ -155,6 +155,24 @@ export async function embeddingsSettings(
 	return settingsOf(assistantEnabled, config);
 }
 
+// The settings as they stand, with the users row held FOR SHARE until the
+// transaction ends. A save of the settings updates that row before it drops
+// the index (see saveEmbeddingsConfig), so a write that checks the model and
+// server here either lands before the save, which then drops it, or waits for
+// the save and sees the new settings.
+export async function heldEmbeddingsSettings(
+	tx: Database,
+	userId: string
+): Promise<EmbeddingsSettings> {
+	const [row] = await tx
+		.select({ llmConfig: users.llmConfig })
+		.from(users)
+		.where(eq(users.id, userId))
+		.for('share');
+	const raw = (row?.llmConfig ?? {}) as { enabled?: unknown; embeddings?: unknown };
+	return settingsOf(raw.enabled === true, normaliseEmbeddings(raw.embeddings));
+}
+
 // Which server makes the vectors: moving to another one (see
 // saveEmbeddingsConfig) drops the index, even under the same model name.
 export function embeddingsServer(settings: Pick<EmbeddingsSettings, 'provider' | 'endpoint'>) {
@@ -190,9 +208,12 @@ export type SaveEmbeddingsInput = {
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
-// model or the server changed, so the page can ask for it again.
+// model or the server changed, so the page can ask for it again. modelCleared
+// says it dropped the model name a provider switch carried over, and
+// indexCleared that it deleted indexed passages, so the page can say so.
 export type SaveEmbeddingsResult =
-	{ ok: true; priceCleared?: true } | { ok: false; reason: string };
+	| { ok: true; priceCleared?: true; modelCleared?: true; indexCleared?: true }
+	| { ok: false; reason: string };
 
 export async function saveEmbeddingsConfig(
 	db: Database,
@@ -218,7 +239,9 @@ export async function saveEmbeddingsConfig(
 	const typedModel = input.model.trim();
 	// On a provider switch the model box still holds the old provider's model,
 	// which the new one does not serve.
-	const model = provider !== existing.provider && typedModel === existing.model ? '' : typedModel;
+	const modelCleared =
+		provider !== existing.provider && !!typedModel && typedModel === existing.model;
+	const model = modelCleared ? '' : typedModel;
 
 	// The Assistant's rules: a key never follows a switch to another provider
 	// or another custom server, since it would be sent somewhere new, and a
@@ -264,9 +287,10 @@ export async function saveEmbeddingsConfig(
 		...(pricePerToken === undefined ? {} : { pricePerToken }),
 		...(dimensions === undefined ? {} : { dimensions })
 	};
-	await db.transaction(async (tx) => {
+	const indexCleared = await db.transaction(async (tx) => {
 		// The whole embeddings object is replaced; the Assistant's keys beside it
-		// are left alone by the merge.
+		// are left alone by the merge. The row is updated first: an index write
+		// checks the settings under a lock on it (see heldEmbeddingsSettings).
 		await tx
 			.update(users)
 			.set({
@@ -276,20 +300,31 @@ export async function saveEmbeddingsConfig(
 		// Another server may give other vectors under the same model name, so
 		// what was indexed is dropped, and a finished index reads as made with
 		// another model until the writer indexes it again.
-		if (connectionChanged && existing.endpoint) {
-			const own = tx
-				.select({ id: scenes.id })
-				.from(scenes)
-				.innerJoin(stories, eq(stories.id, scenes.storyId))
-				.where(eq(stories.ownerId, userId));
-			await tx.delete(sceneChunks).where(inArray(sceneChunks.sceneId, own));
-			await tx
-				.update(embeddingIndexes)
-				.set({ model: null })
-				.where(eq(embeddingIndexes.userId, userId));
-		}
+		if (!(connectionChanged && existing.endpoint)) return false;
+		const own = tx
+			.select({ id: scenes.id })
+			.from(scenes)
+			.innerJoin(stories, eq(stories.id, scenes.storyId))
+			.where(eq(stories.ownerId, userId));
+		const dropped = await tx
+			.select({ sceneId: sceneChunks.sceneId })
+			.from(sceneChunks)
+			.where(inArray(sceneChunks.sceneId, own))
+			.limit(1);
+		await tx.delete(sceneChunks).where(inArray(sceneChunks.sceneId, own));
+		const reset = await tx
+			.update(embeddingIndexes)
+			.set({ model: null })
+			.where(and(eq(embeddingIndexes.userId, userId), isNotNull(embeddingIndexes.model)))
+			.returning({ universeId: embeddingIndexes.universeId });
+		return dropped.length > 0 || reset.length > 0;
 	});
-	return dropPrice ? { ok: true, priceCleared: true } : { ok: true };
+	return {
+		ok: true,
+		...(dropPrice ? { priceCleared: true as const } : {}),
+		...(modelCleared ? { modelCleared: true as const } : {}),
+		...(indexCleared ? { indexCleared: true as const } : {})
+	};
 }
 
 // Store the vector size a test found, only if the endpoint and model are still

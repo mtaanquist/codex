@@ -380,9 +380,12 @@ Models that work well, as a place to start:
 Providers rename and replace their models, so check their own lists for a
 newer one of the same kind. Each request shows in the Usage list below with
 the role "embeddings". Changing the provider, or moving a custom endpoint to
-another address, clears the saved key and what your universes have indexed, and
-a new provider also clears the model name. Changing the model or the server
-clears the price you typed unless you enter a new one in the same change.
+another address, clears the saved key and deletes the search index of every
+universe, and a new provider also clears the model name. Codex asks before
+it does this. The same server under another address, such as `127.0.0.1` in
+place of `localhost`, counts as another server. Changing the model or the
+server clears the price you typed unless you enter a new one in the same
+change.
 OpenAI and Voyage AI need a saved key before embeddings run.
 
 ### Search index
@@ -419,7 +422,8 @@ revoked: check your embeddings settings and select Test embeddings, then
 select Continue. If your server is only busy or unreachable for a while, the
 change is tried again a few minutes later. If you change your embeddings
 model or server, select Index again: passages made with the old one cannot be
-searched with the new one. Delete index stops any indexing that is running
+searched with the new one. If that stops early too, the universe reads "Not
+finished" and you select Continue. Delete index stops any indexing that is running
 and deletes what was indexed for that universe. A universe you indexed stays
 in the list after you turn embeddings off, so you can still delete its index. Indexing never changes your writing, and the
 index is not part of an export: deleting a scene, story, universe or your

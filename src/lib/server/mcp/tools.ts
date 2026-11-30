@@ -10,6 +10,7 @@ import { PASSAGE_SEARCH_TOOL } from '../llm/tools/passages.ts';
 import {
 	MAX_NOTES_WAITING_PER_SCENE,
 	PASSAGE_CALLS_PER_MINUTE,
+	PASSAGE_EMBED_TIMEOUT_MS,
 	PASSAGE_CALLS_PER_MINUTE_PER_USER,
 	READ_CALLS_PER_MINUTE,
 	READ_CALLS_PER_MINUTE_PER_USER,
@@ -190,8 +191,8 @@ export async function callMcpTool(
 	args: Record<string, unknown>,
 	// Where this Codex is reached, for links in results.
 	origin: string,
-	// Test seam for the embeddings request search_passages sends.
-	deps: { embeddings?: EmbedDeps } = {}
+	// Test seams for the embeddings request search_passages sends.
+	deps: { embeddings?: EmbedDeps; embedTimeoutMs?: number } = {}
 ): Promise<McpToolResult> {
 	const log = (outcome: string) =>
 		logEvent('info', 'mcp.tool', {
@@ -346,6 +347,8 @@ export async function callMcpTool(
 					},
 					maxNotesPerScene: MAX_NOTES_WAITING_PER_SCENE,
 					origin,
+					embedTimeoutMs: deps.embedTimeoutMs ?? PASSAGE_EMBED_TIMEOUT_MS,
+					readSlot: (work) => readGate.run(identity.userId, () => work()),
 					// A staging call may wait its turn; the app may be disconnected,
 					// the universe trashed or access for outside apps turned off
 					// meanwhile.

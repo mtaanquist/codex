@@ -90,11 +90,18 @@ export const MAX_READ_CALLS_RUNNING = 3;
 // call past either is told to try again.
 export const MAX_READ_CALLS_WAITING = 20;
 // Passage searches one writer may have running at once, in the whole process,
-// and waiting. Each waits on the writer's embeddings endpoint, which may be
-// slow, so they have places of their own rather than the reading calls'.
+// and waiting. Each waits on the writer's own embeddings endpoint, which may
+// be slow, so they have places of their own rather than the reading calls'.
+// While it waits a search holds no connection (its reads take a reading
+// place each), so the process-wide number is high: one writer's slow
+// endpoint must not keep another writer's searches waiting.
 export const MAX_PASSAGE_CALLS_PER_WRITER = 1;
-export const MAX_PASSAGE_CALLS_RUNNING = 2;
+export const MAX_PASSAGE_CALLS_RUNNING = 50;
 export const MAX_PASSAGE_CALLS_WAITING = 4;
+// The longest a passage search's embeddings request may take. An app's call
+// has no run to stop it, and the request's own timeout only ends a server
+// that has gone quiet.
+export const PASSAGE_EMBED_TIMEOUT_MS = 30_000;
 export const READ_WAIT_TIMEOUT_MS = 10_000;
 // The longest a staging call waits for its turn before it is told to try
 // again.

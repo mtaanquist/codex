@@ -334,6 +334,32 @@ describe('embed', () => {
 		expect(requests).toHaveLength(1);
 	});
 
+	it("never holds a request back at the Assistant's price for a model of the same name (#1909)", async () => {
+		await assistantOn();
+		await setUp({ pricePerToken: null });
+		// The Assistant's price list has a costly model by the same name, which
+		// the request would pass the cap at; it is not the embeddings price.
+		const meter = new SpendMeter({
+			capUsd: 0.01,
+			pricing: { 'nomic-embed-text': { prompt: 1, completion: 1 } }
+		});
+		await embed(db, userId, ['a'], { meter }, { http });
+		expect(requests).toHaveLength(1);
+		expect(meter.capReached).toBe(false);
+		expect(meter.notAppliedMessage).toMatch(/embeddings model has no price/);
+	});
+
+	it('holds back an unpriced request once the cap is reached', async () => {
+		await assistantOn();
+		await setUp({ pricePerToken: null });
+		const meter = new SpendMeter({ capUsd: 0.01 });
+		meter.hold();
+		await expect(embed(db, userId, ['a'], { meter }, { http })).rejects.toBeInstanceOf(
+			SpendCapError
+		);
+		expect(requests).toHaveLength(0);
+	});
+
 	it('says the cap could not be applied when the model has no price', async () => {
 		await assistantOn();
 		await setUp({ pricePerToken: null });
