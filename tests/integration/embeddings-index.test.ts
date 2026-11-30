@@ -503,10 +503,12 @@ describe('indexing a universe', () => {
 		for (let i = 0; i < EMBED_BATCH_SIZE + 10; i += 1) await makeScene(storyId, `The sea ${i}.`, i);
 		await enableEmbeddingIndex(db, userId, universeId);
 		let requests = 0;
+		let sent = 0;
 		const counting: EmbeddingsProvider = {
 			async embed(request, connection) {
 				requests += 1;
 				if (requests === 1) {
+					sent = request.input.length;
 					await saveEmbeddingsConfig(db, userId, {
 						enabled: true,
 						endpoint: 'http://embeddings.test/v1',
@@ -527,6 +529,10 @@ describe('indexing a universe', () => {
 		expect(requests).toBe(1);
 		expect(result).toMatchObject({ complete: false, modelChanged: true });
 		expect(result.error).toMatch(/price changed/);
+		// The batch already paid for is the run's model, so it is kept (#1961).
+		expect(sent).toBeGreaterThan(0);
+		expect(await allChunks()).toHaveLength(sent);
+		expect(result.embedded).toBe(sent);
 		// Upkeep, which expects no price, is not stopped by it.
 		const upkeep = await indexScenes(db, {
 			userId,
@@ -535,6 +541,41 @@ describe('indexing a universe', () => {
 			deps
 		});
 		expect(upkeep.complete).toBe(true);
+	});
+
+	it('stops between the batches of one long scene once the price changes (#1961)', async () => {
+		const paragraph = (i: number) => `The sea ${i}. ` + 'Waves roll in. '.repeat(70);
+		const body = Array.from({ length: EMBED_BATCH_SIZE + 6 }, (_, i) => paragraph(i)).join('\n\n');
+		await makeScene(storyId, body);
+		await enableEmbeddingIndex(db, userId, universeId);
+		let requests = 0;
+		const counting: EmbeddingsProvider = {
+			async embed(request, connection) {
+				requests += 1;
+				if (requests === 1) {
+					expect(request.input).toHaveLength(EMBED_BATCH_SIZE);
+					await saveEmbeddingsConfig(db, userId, {
+						enabled: true,
+						endpoint: 'http://embeddings.test/v1',
+						apiKey: '',
+						model: 'fake-embed',
+						pricePerToken: 0.00001
+					});
+				}
+				return provider.embed(request, connection, undefined as never);
+			}
+		};
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			expect: { model: 'fake-embed', server: 'custom http://embeddings.test', price: 0.000001 },
+			deps: { provider: counting, sleep: async () => {} }
+		});
+		expect(requests).toBe(1);
+		expect(result).toMatchObject({ complete: false, modelChanged: true });
+		expect(result.error).toMatch(/price changed/);
+		// Half a scene is never stored.
+		expect(await allChunks()).toHaveLength(0);
 	});
 
 	it('says when a provider switch cleared the model name it carried over (#1903)', async () => {

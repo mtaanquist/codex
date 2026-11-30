@@ -386,6 +386,13 @@ describe('the chapter brief form', () => {
 		]);
 	});
 
+	it('names an untitled chapter as the outline does (#1961)', async () => {
+		await db.update(chapters).set({ title: null }).where(eq(chapters.id, chapterId));
+		expect((await chapterDraftDefaults(db, scope()))?.chapterTitle).toBe('Chapter 1');
+		await db.update(chapters).set({ role: 'prologue' }).where(eq(chapters.id, chapterId));
+		expect((await chapterDraftDefaults(db, scope()))?.chapterTitle).toBe('Prologue');
+	});
+
 	it("starts from the story's default draft length", async () => {
 		await db
 			.update(stories)

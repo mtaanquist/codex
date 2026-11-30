@@ -206,7 +206,8 @@ export type ChapterDraftScene = {
 
 // What the chapter brief form opens with.
 export type ChapterDraftDefaults = {
-	chapterTitle: string | null;
+	// The name the chapter shows (chapterLabel), never empty.
+	chapterTitle: string;
 	targetWords: number;
 	scenes: ChapterDraftScene[];
 };
@@ -223,7 +224,8 @@ export type ChapterDraftEstimate = SceneDraftEstimate & {
 // writer, in chapter order.
 export type ChapterDraftView = {
 	chapterId: string;
-	chapterTitle: string | null;
+	// The name the chapter shows (chapterLabel), never empty.
+	chapterTitle: string;
 	// The job still writing some of them, when there is one.
 	jobId: string | null;
 	scenes: {
