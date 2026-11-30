@@ -323,8 +323,11 @@ endpoint embeds the query once (`embed` with no `storyId`, so the usage row
 has no story), reads the 40 nearest passages with `nearestChunks`, keeps the
 best one per scene, and returns up to 10 scenes with the passage
 (`searchByMeaning` in `#lib/server/search-meaning.ts`), each linking to the
-scene. Embeddings switched off, a spend cap and a failed endpoint each come
-back as a plain message in the palette. Only the writer's own live, unmuted
+scene. Embeddings switched off, a key that can no longer be read and a
+failed endpoint each come back as a plain message in the palette. No spend
+meter is passed, so no spend cap applies to this search; the Assistant's rate
+limit bounds it instead. The embeddings request ends when the palette's
+request closes, and at the latest after 30 seconds (`PASSAGE_EMBED_TIMEOUT_MS`). Only the writer's own live, unmuted
 stories are searched, as `nearestChunks` guarantees.
 
 ### Passage search tool (#1788)
@@ -349,13 +352,25 @@ indexed, so the description tells the model to read the scene before quoting
 or editing. The `minimal` tool profile leaves it out. An endpoint's failure
 reaches the chat model as a fixed message (the detail is logged), since its
 text may say more than the writer meant to send another provider; the
-EmbeddingsKeyError text, which is ours, passes. On the MCP endpoint it has a
+EmbeddingsKeyError text, which is ours, comes back as the tool's answer on
+both surfaces. On the MCP endpoint it has a
 budget of its own (`PASSAGE_CALLS_PER_MINUTE`, 30 a grant and 60 a writer, as
 tight as search by meaning in the app) and its own call gate (`passageGate`,
 one at a time per writer, many in the process), so a slow embeddings endpoint
 never holds the places of the writer's other reads or another writer's
-searches. Its two database reads each take a place on the reading gate, and its
-embeddings request has a 30 second deadline (`PASSAGE_EMBED_TIMEOUT_MS`).
+searches. All of its database work takes a place on the reading gate, so
+outside apps keep to their share of the pool however many searches wait on
+their endpoints: the access checks and the index check, `embed`'s settings
+reads (its `slot` option), the usage row, and the `nearestChunks` read. The
+embeddings request itself holds no place and has a 30 second deadline
+(`PASSAGE_EMBED_TIMEOUT_MS`). Each of the search's own reads checks again that
+the app is still connected with read access, access for outside apps is
+still on and the universe is the writer's (a refusal reads as an unknown
+universe), and the final read also checks that embeddings are still ready
+(`PASSAGES_OFF` if not). The usage row of a request already paid for waits for its place as long as it takes (a
+patient call on the gate), and once the query is paid for, a full reading line
+answers "Too many calls at once" without giving back the call's budget, so
+paid requests never exceed `PASSAGE_CALLS_PER_MINUTE`.
 
 ### Unnamed passages in Suggest details (#1786)
 

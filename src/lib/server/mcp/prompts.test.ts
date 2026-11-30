@@ -191,6 +191,10 @@ describe('what a prompt says', () => {
 			})
 		);
 		expect(chapter).toContain(`the chapter "The Ford" of the story with id ${STORY}`);
+		const id = '0b6f5d2e-9c1a-4f3b-8e7d-2a1c5b4d3e6f';
+		expect(build('draft-chapter', { chapter: id, brief: 'x' })).toContain(
+			`Draft the scenes of the chapter with id ${id} of the story`
+		);
 
 		// A draft is handed over with stage_scene_draft, never put in the scene.
 		expect(draft).toContain('Hand it to the writer with stage_scene_draft');

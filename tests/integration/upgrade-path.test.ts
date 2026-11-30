@@ -298,10 +298,9 @@ describe('upgrading from the previous release', () => {
 			}
 		});
 		expect(await isPublicAsset(db, CHART)).toBe(true);
-		// Chapters from before roles read as regular ones, and the empty one
-		// takes no number, so the reader shows no gap.
+		// Chapters from before roles read as regular, numbered ones, as the
+		// reader page labels them.
 		expect(chapterLabels((edition!.content as EditionContent).chapters)).toEqual([
-			'Untitled chapter',
 			'Chapter 1',
 			'Chapter 2'
 		]);

@@ -14,6 +14,7 @@ import { buildRecapMessage } from '../llm/prompts/recap.ts';
 import {
 	buildContinuityBrief,
 	buildPatternBrief,
+	chapterReference,
 	buildReviewMessage,
 	CHAPTER_PATTERN_CAP
 } from '../llm/prompts/review.ts';
@@ -397,7 +398,7 @@ const PROMPTS: PromptDef[] = [
 			framed(
 				universe(args),
 				[
-					`Draft the scenes of the chapter "${text(args, 'chapter', MAX_SHORT_TEXT)}" of the story with id ${story(args)}, one at a time, in the order list_scenes gives them. Read the chapters before it for the voice, tense and point of view.`,
+					`Draft the scenes of ${chapterReference(text(args, 'chapter', MAX_SHORT_TEXT))} of the story with id ${story(args)}, one at a time, in the order list_scenes gives them. Read the chapters before it for the voice, tense and point of view.`,
 					`Each scene in turn is "the current scene" below. Read it with get_scene first; if it already has prose: ${CONTINUE_RULE} From the second scene on, carry on from where your draft of the one before ends and do not repeat it. A scene's summary in list_scenes is the writer's plan for it.`,
 					buildSceneDraftMessage({
 						source: READ_WITH_TOOLS,

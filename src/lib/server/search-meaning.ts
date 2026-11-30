@@ -28,17 +28,19 @@ export function passageSnippet(content: string): string {
 }
 
 // The caller checks passageSearchReady first. Throws what embed throws:
-// EmbeddingsDisabledError, SpendCapError, or the endpoint's own error.
+// EmbeddingsDisabledError, EmbeddingsKeyError, or the endpoint's own error.
+// No spend meter is passed, so no spend cap applies to the search.
 export async function searchByMeaning(
 	db: Database,
 	userId: string,
 	universeId: string,
 	query: string,
+	opts: { signal?: AbortSignal } = {},
 	deps?: EmbedDeps
 ): Promise<MeaningResult[]> {
 	const text = query.trim();
 	if (!text) return [];
-	const { model, vectors } = await embed(db, userId, [text], {}, deps);
+	const { model, vectors } = await embed(db, userId, [text], { signal: opts.signal }, deps);
 	const best = await nearestChunks(
 		db,
 		userId,

@@ -2,10 +2,10 @@ import { error, type RequestHandler } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
 import { readAssistantPayload } from '#lib/server/llm/assistant-route';
 import { EmbeddingsDisabledError, EmbeddingsKeyError } from '#lib/server/llm/embeddings';
-import { SpendCapError } from '#lib/server/llm/spend';
 import { errorFields, logEvent } from '#lib/server/log';
 import { rateLimit } from '#lib/server/rate-limit';
 import { passageSearchReady } from '#lib/server/llm/tools/passages';
+import { PASSAGE_EMBED_TIMEOUT_MS } from '#lib/server/mcp/constants';
 import { MEANING_QUERY_MAX, searchByMeaning } from '#lib/server/search-meaning';
 import { ownedStory } from '#lib/server/story-access';
 import { ownedUniverse } from '#lib/server/universe-access';
@@ -49,16 +49,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		error(404, 'This universe has no search index. Index it from your account Assistant page.');
 	}
 	try {
-		return Response.json({ results: await searchByMeaning(db, userId, universeId, query) });
+		// The request ends when the palette closes or the endpoint is too slow.
+		const signal = AbortSignal.any([request.signal, AbortSignal.timeout(PASSAGE_EMBED_TIMEOUT_MS)]);
+		return Response.json({
+			results: await searchByMeaning(db, userId, universeId, query, { signal })
+		});
 	} catch (err) {
 		if (err instanceof EmbeddingsDisabledError) {
 			error(403, 'Embeddings are off. Turn them on from your account Assistant page.');
 		}
 		// Trying again does not help: the writer enters the key again.
 		if (err instanceof EmbeddingsKeyError) error(409, err.message);
-		if (err instanceof SpendCapError) {
-			error(403, 'This search could take you past your spend cap, so it was not sent.');
-		}
 		logEvent('warn', 'search.meaning_failed', { userId, ...errorFields(err) });
 		error(
 			502,

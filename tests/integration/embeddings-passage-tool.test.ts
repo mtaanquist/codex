@@ -42,8 +42,15 @@ const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
 const { completeDetailed } = await import('#lib/server/llm/gateway');
 const { dispatchToolCall } = await import('#lib/server/llm/tools/dispatch');
 const { toolSpecs } = await import('#lib/server/llm/tools/registry');
-const { MAX_PASSAGES, NO_PASSAGE_INDEX, PASSAGES_CAPPED, PASSAGES_FAILED } =
-	await import('#lib/server/llm/tools/passages');
+const {
+	MAX_PASSAGES,
+	NO_PASSAGE_INDEX,
+	PASSAGES_BUSY,
+	PASSAGES_CAPPED,
+	PASSAGES_FAILED,
+	PASSAGES_OFF
+} = await import('#lib/server/llm/tools/passages');
+const { GateBusyError } = await import('#lib/server/mcp/call-gate');
 const { SpendCapError, SpendMeter } = await import('#lib/server/llm/spend');
 const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oauth');
 const { callMcpTool, mcpTools } = await import('#lib/server/mcp/tools');
@@ -397,8 +404,17 @@ describe('search_passages in the Assistant', () => {
 			{ db, userId: alice.userId, universeId: alice.universeId, embedDeps },
 			{ id: 'x', ...searchCall }
 		);
-		expect(outcome.result).toBe(`Tool error: ${new EmbeddingsKeyError().message}`);
-		expect(outcome.result).not.toContain('..');
+		expect(outcome.result).toBe(new EmbeddingsKeyError().message);
+		// Over MCP too, rather than a bare "The tool failed" (#1923).
+		const overMcp = await callMcpTool(
+			db,
+			await identityOf(alice),
+			'search_passages',
+			{ universeId: alice.universeId, query: 'sea' },
+			ORIGIN,
+			{ embeddings: embedDeps }
+		);
+		expect(overMcp.text).toBe(new EmbeddingsKeyError().message);
 	});
 
 	it('keeps to the focus story where the reads are confined', async () => {
@@ -648,6 +664,153 @@ describe('search_passages on the MCP endpoint', () => {
 			{ embeddings: embedDeps }
 		);
 		expect(next.isError).toBe(false);
+	});
+
+	// An embeddings request that, while it is out, does what the writer might
+	// do meanwhile.
+	const meanwhile = (act: () => Promise<unknown>) => ({
+		...embedDeps,
+		provider: {
+			async embed(request: { input: string[] }) {
+				await act();
+				return {
+					vectors: request.input.map(vectorOf),
+					usage: { promptTokens: 1, completionTokens: 0 }
+				};
+			}
+		}
+	});
+
+	it('returns nothing once the app is disconnected while the query is embedded (#1920)', async () => {
+		await indexMain(alice);
+		const identity = await identityOf(alice);
+		const result = await callMcpTool(
+			db,
+			identity,
+			'search_passages',
+			{ universeId: alice.universeId, query: 'sea' },
+			ORIGIN,
+			{
+				embeddings: meanwhile(() =>
+					pool.query('update api_tokens set revoked_at = now() where id = $1', [identity.tokenId])
+				)
+			}
+		);
+		expect(result).toEqual({ text: 'No universe with that id.', isError: true });
+		expect(result.text).not.toContain('Quay');
+	});
+
+	it('returns nothing once the Assistant is switched off while the query is embedded (#1920)', async () => {
+		await indexMain(alice);
+		const result = await callMcpTool(
+			db,
+			await identityOf(alice),
+			'search_passages',
+			{ universeId: alice.universeId, query: 'sea' },
+			ORIGIN,
+			{
+				embeddings: meanwhile(() =>
+					pool.query(
+						`update users set llm_config = jsonb_set(llm_config, '{enabled}', 'false') where id = $1`,
+						[alice.userId]
+					)
+				)
+			}
+		);
+		expect(result.text).toBe(PASSAGES_OFF);
+	});
+
+	// The reading place an outside app's search is given, recorded: each piece
+	// of its database work, and whether it follows a paid request.
+	function external(slot: (paid: boolean) => void) {
+		return {
+			sceneBodyCap: 100_000,
+			client: { id: 'c', name: 'App', host: 'app.example' },
+			maxNotesPerScene: 100,
+			origin: ORIGIN,
+			stillAllowed: async () => true,
+			readSlot: async <T>(work: () => Promise<T>, paid: boolean) => {
+				slot(paid);
+				return await work();
+			}
+		};
+	}
+
+	it('does all its database work in a reading place (#1921)', async () => {
+		await indexMain(alice);
+		const places: boolean[] = [];
+		let inside = false;
+		let queries = 0;
+		let outside = 0;
+		const query = pool.query.bind(pool);
+		const spy = vi.spyOn(pool, 'query').mockImplementation(((...args: Parameters<typeof query>) => {
+			queries += 1;
+			if (!inside) outside += 1;
+			return query(...args);
+		}) as typeof pool.query);
+		try {
+			const outcome = await dispatchToolCall(
+				{
+					db,
+					userId: alice.userId,
+					universeId: alice.universeId,
+					embedDeps,
+					external: {
+						...external(() => {}),
+						readSlot: async <T>(work: () => Promise<T>, paid: boolean) => {
+							places.push(paid);
+							inside = true;
+							try {
+								return await work();
+							} finally {
+								inside = false;
+							}
+						}
+					}
+				},
+				{ id: 'x', ...searchCall }
+			);
+			expect((JSON.parse(outcome.result) as Passages).passages).toHaveLength(1);
+		} finally {
+			spy.mockRestore();
+		}
+		// The index check, embed's settings, the usage row, then the passages.
+		expect(places).toEqual([false, false, true, false]);
+		expect(queries).toBeGreaterThan(0);
+		expect(outside).toBe(0);
+	});
+
+	it('keeps its budget spent once the query is paid for (#1922)', async () => {
+		await indexMain(alice);
+		let paid = false;
+		const outcome = await dispatchToolCall(
+			{
+				db,
+				userId: alice.userId,
+				universeId: alice.universeId,
+				embedDeps,
+				external: {
+					...external(() => {}),
+					readSlot: async <T>(work: () => Promise<T>, usage: boolean) => {
+						if (usage) paid = true;
+						// The reading line is full by the time the passages are read.
+						else if (paid) throw new GateBusyError();
+						return await work();
+					}
+				}
+			},
+			{ id: 'x', ...searchCall }
+		);
+		// An answer, not a call turned away (which would give the budget back).
+		expect(outcome).toEqual({ result: PASSAGES_BUSY, staged: false });
+		const usage = await db
+			.select()
+			.from(assistantUsage)
+			.where(eq(assistantUsage.userId, alice.userId));
+		// The query's usage row (indexing wrote the ones with a story).
+		expect(usage.filter((row) => row.role === 'embeddings' && row.storyId === null)).toHaveLength(
+			1
+		);
 	});
 
 	it('has a tighter budget than other reads, since each query is a paid request', async () => {

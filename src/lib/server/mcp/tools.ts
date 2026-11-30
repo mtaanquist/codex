@@ -6,7 +6,7 @@ import { refundSlidingRateLimit, slidingRateLimit } from '../rate-limit.ts';
 import { dispatchToolCall, ownsUniverse } from '../llm/tools/dispatch.ts';
 import { TOOLS, type ToolDef } from '../llm/tools/registry.ts';
 import type { EmbedDeps } from '../llm/embeddings/embed.ts';
-import { PASSAGE_SEARCH_TOOL } from '../llm/tools/passages.ts';
+import { PASSAGE_SEARCH_TOOL, PASSAGES_BUSY } from '../llm/tools/passages.ts';
 import {
 	MAX_NOTES_WAITING_PER_SCENE,
 	PASSAGE_CALLS_PER_MINUTE,
@@ -289,8 +289,11 @@ export async function callMcpTool(
 			? refuse('turned_off', CARD_TURNED_OFF)
 			: refuse('no_universe', NO_UNIVERSE_RESULT);
 	const run = async (waited = false): Promise<McpToolResult> => {
+		// A passage search holds no reading place until it reads, so it makes
+		// these checks in each of its reads instead (see readSlot below).
 		if (
 			waited &&
+			!passages &&
 			!((await connectionLive()) && (await grantPermits(db, identity.grantId, needed)))
 		) {
 			return notAllowed();
@@ -301,7 +304,7 @@ export async function callMcpTool(
 			if (
 				typeof universeArgument !== 'string' ||
 				!isUuid(universeArgument) ||
-				!(await ownsUniverse(db, identity.userId, universeArgument))
+				(!passages && !(await ownsUniverse(db, identity.userId, universeArgument)))
 			) {
 				return refuse('no_universe', NO_UNIVERSE_RESULT);
 			}
@@ -348,10 +351,13 @@ export async function callMcpTool(
 					maxNotesPerScene: MAX_NOTES_WAITING_PER_SCENE,
 					origin,
 					embedTimeoutMs: deps.embedTimeoutMs ?? PASSAGE_EMBED_TIMEOUT_MS,
-					readSlot: (work) => readGate.run(identity.userId, () => work()),
-					// A staging call may wait its turn; the app may be disconnected,
-					// the universe trashed or access for outside apps turned off
-					// meanwhile.
+					// A passage search's database work takes a reading place, so
+					// outside apps keep to their share of the pool. The usage row of
+					// a paid request waits for one as long as it takes.
+					readSlot: (work, paid) => readGate.run(identity.userId, () => work(), { patient: paid }),
+					// A staging call may wait its turn, and a passage search waits on
+					// the endpoint; the app may be disconnected, the universe trashed
+					// or access for outside apps turned off meanwhile.
 					stillAllowed: async (tx) =>
 						(await mcpInstanceEnabled(tx)) &&
 						(await credentialLive(tx, identity)) &&
@@ -365,7 +371,7 @@ export async function callMcpTool(
 		if (outcome.refused) return refuse('no_universe', NO_UNIVERSE_RESULT);
 		if (outcome.busy) {
 			refund();
-			return refuse('busy', outcome.result);
+			return refuse('busy', passages ? PASSAGES_BUSY : outcome.result);
 		}
 		if (outcome.failed) return failed(outcome.errorCode);
 		log(outcome.staged ? 'staged' : 'ok');

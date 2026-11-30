@@ -13,6 +13,7 @@ import {
 } from '../../../review-shape.ts';
 import { bodyExcerpt, estimateTokens } from '../context/assemble.ts';
 import { NO_LANGUAGE, type LanguageSetting } from '../../../writing-languages.ts';
+import { isUuid } from '../../../slug.ts';
 import { IN_CONTEXT, READ_WITH_TOOLS, type WorldSource } from './format.ts';
 import {
 	languageRule,
@@ -757,6 +758,12 @@ export function buildPatternSurveyMessage(
 	return lines.join('\n');
 }
 
+// A chapter named by the writer, as a prompt refers to it: by its label, or
+// by id when it was given one.
+export function chapterReference(chapter: string): string {
+	return isUuid(chapter) ? `the chapter with id ${chapter}` : `the chapter "${chapter}"`;
+}
+
 // The pattern pass as one brief, for an agent that reads the chapter through
 // its tools and stages the notes itself (an outside app over MCP). cap is the
 // most patterns to report per chapter.
@@ -772,7 +779,7 @@ export function buildPatternBrief(options: {
 	const preferences = options.preferences ?? NO_PREFERENCES;
 	return [
 		chapter
-			? `Run a pattern pass over the chapter "${chapter}" of the story with id ${options.storyId}.`
+			? `Run a pattern pass over ${chapterReference(chapter)} of the story with id ${options.storyId}.`
 			: `Run a pattern pass over the story with id ${options.storyId}, one chapter at a time.`,
 		languageRule(language),
 		// The brief stages fixes as well as notes, like the Assistant's apply stage.

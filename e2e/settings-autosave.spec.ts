@@ -387,7 +387,9 @@ test('text whose save failed survives another form saving, and is what the retry
 		input.dispatchEvent(new Event('change', { bubbles: true }));
 	});
 	expect((await details).ok()).toBe(true);
-	await page.waitForTimeout(300);
+	// The Details form says it saved once the reload that follows the save is
+	// done, and the goal is checked after that.
+	await expect(page.locator('form:has(#st-brief) [role="status"]')).toHaveText('Saved.');
 	await expect(target).toHaveValue('50000');
 	await page.unroute(/\?\/saveGoals$/);
 	const retry = page.waitForRequest(/\?\/saveGoals$/);

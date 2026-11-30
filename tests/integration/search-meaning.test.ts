@@ -19,7 +19,13 @@ function vectorOf(text: string): number[] {
 	return [...WORDS.map((w) => lower.split(w).length - 1), 1];
 }
 
-const stub = vi.hoisted(() => ({ inputs: [] as string[][], failWith: null as Error | null }));
+const stub = vi.hoisted(() => ({
+	inputs: [] as string[][],
+	failWith: null as Error | null,
+	// Answers only by giving up when the request is stopped.
+	hang: false,
+	entered: () => {}
+}));
 
 vi.mock('#lib/server/db', async () => {
 	const { default: pgModule } = await import('pg');
@@ -31,8 +37,14 @@ vi.mock('#lib/server/db', async () => {
 });
 vi.mock('../../src/lib/server/llm/embeddings/openai.ts', () => ({
 	openaiEmbeddings: {
-		async embed(request: { input: string[] }) {
+		async embed(request: { input: string[] }, _c: unknown, _h: unknown, signal?: AbortSignal) {
 			if (stub.failWith) throw stub.failWith;
+			if (stub.hang) {
+				stub.entered();
+				return new Promise((_resolve, reject) =>
+					signal?.addEventListener('abort', () => reject(signal.reason))
+				);
+			}
 			stub.inputs.push(request.input);
 			return {
 				vectors: request.input.map(vectorOf),
@@ -50,7 +62,6 @@ const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveAccountLlmConfig, saveStoryLlmOverride } =
 	await import('../../src/lib/server/llm/config');
 const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
-const { SpendCapError } = await import('../../src/lib/server/llm/spend');
 const { EmbeddingsDisabledError, EmbeddingsKeyError } =
 	await import('../../src/lib/server/llm/embeddings');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
@@ -138,11 +149,12 @@ function status(params: Record<string, string>, as = userId) {
 	} as unknown as Parameters<typeof route.GET>[0]) as Promise<Response>;
 }
 
-function search(body: object, as = userId) {
+function search(body: object, as = userId, signal?: AbortSignal) {
 	const request = new Request('http://localhost/api/search/meaning', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify(body)
+		body: JSON.stringify(body),
+		signal
 	});
 	return route.POST({
 		request,
@@ -167,6 +179,7 @@ beforeEach(async () => {
 	resetRateLimits();
 	stub.inputs = [];
 	stub.failWith = null;
+	stub.hang = false;
 	userId = await makeUser('w@example.com');
 	universeId = await makeUniverse(userId, 'Saltmarsh');
 	storyId = (await makeStory(userId, universeId, 'Tides')).id;
@@ -278,15 +291,22 @@ describe('searching by meaning', () => {
 	it('answers a failed request with a plain message', async () => {
 		await makeScene(storyId, 'Harbour', 'The sea.');
 		await indexUniverse(userId, universeId);
-		stub.failWith = new SpendCapError();
-		expect(await refused(search({ universeId, query: 'sea' }))).toEqual({
-			status: 403,
-			message: 'This search could take you past your spend cap, so it was not sent.'
-		});
 		stub.failWith = new EmbeddingsDisabledError();
 		expect((await refused(search({ universeId, query: 'sea' }))).status).toBe(403);
 		stub.failWith = new Error('Endpoint returned 401: Unauthorized');
 		expect((await refused(search({ universeId, query: 'sea' }))).status).toBe(502);
+	});
+
+	it('stops waiting on the endpoint once the request is closed', async () => {
+		await makeScene(storyId, 'Harbour', 'The sea.');
+		await indexUniverse(userId, universeId);
+		stub.hang = true;
+		const close = new AbortController();
+		const entered = new Promise<void>((resolve) => (stub.entered = resolve));
+		const pending = refused(search({ universeId, query: 'sea' }, userId, close.signal));
+		await entered;
+		close.abort();
+		expect((await pending).status).toBe(502);
 	});
 
 	it('asks for the key again when the saved one can no longer be read (#1912)', async () => {
