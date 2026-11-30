@@ -58,10 +58,17 @@ export type EmbedOptions = {
 	// the usage row.
 	storyId?: string;
 	signal?: AbortSignal;
+	// Runs embed's database work in a place the caller keeps for it: the reads
+	// before the first request (paid false), then each usage row (paid true).
+	// The request itself runs outside it. A usage row follows a request that
+	// was paid for, so the slot must not give up on it.
+	slot?: <T>(work: () => Promise<T>, paid: boolean) => Promise<T>;
 	// The model and server (see embeddingsServer) a run started with. Settings
 	// saved since are refused with ModelChangedError before anything is sent.
 	expect?: { model: string; server: string };
 };
+
+const noSlot = <T>(work: () => Promise<T>) => work();
 
 // Test seam: production passes none.
 export type EmbedDeps = {
@@ -135,15 +142,19 @@ async function embedBatch(
 		}
 	}
 	meter?.recordEmbeddings(config.model, reply.usage, config.price);
-	await recordAssistantUsage(db, {
-		userId,
-		storyId: opts.storyId,
-		role: 'embeddings',
-		provider: config.provider,
-		model: config.model,
-		usage: reply.usage,
-		price: config.price
-	});
+	await (opts.slot ?? noSlot)(
+		() =>
+			recordAssistantUsage(db, {
+				userId,
+				storyId: opts.storyId,
+				role: 'embeddings',
+				provider: config.provider,
+				model: config.model,
+				usage: reply.usage,
+				price: config.price
+			}),
+		true
+	);
 	return reply.vectors;
 }
 
@@ -160,15 +171,19 @@ export async function embed(
 	opts: EmbedOptions = {},
 	deps: EmbedDeps = {}
 ): Promise<EmbedResult> {
-	if (!(await embeddingsSettings(db, userId)).ready) throw new EmbeddingsDisabledError();
-	if (opts.storyId && (await storyMuted(db, opts.storyId))) throw new EmbeddingsDisabledError();
-	const config = await resolveEmbeddings(db, userId);
+	const { config, http } = await (opts.slot ?? noSlot)(async () => {
+		if (!(await embeddingsSettings(db, userId)).ready) throw new EmbeddingsDisabledError();
+		if (opts.storyId && (await storyMuted(db, opts.storyId))) throw new EmbeddingsDisabledError();
+		return {
+			config: await resolveEmbeddings(db, userId),
+			http: deps.http ?? egressHttpRequest(await egressPolicy(db))
+		};
+	}, false);
 	if (opts.expect && (opts.expect.model !== config.model || opts.expect.server !== config.server)) {
 		throw new ModelChangedError();
 	}
 	if (texts.some((text) => !text.trim())) throw new Error('Cannot embed an empty text.');
 	const provider = deps.provider ?? openaiEmbeddings;
-	const http = deps.http ?? egressHttpRequest(await egressPolicy(db));
 	const sleep = deps.sleep ?? realSleep;
 
 	const vectors: number[][] = [];

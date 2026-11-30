@@ -251,8 +251,10 @@ test('the search index list reloads when indexing found running after a reload e
 					enabled: true,
 					provider: 'custom',
 					endpoint: ENDPOINT,
+					// Off, so the e2e worker never runs upkeep on this index (it
+					// would fail against no server and hand the universe back).
 					embeddings: {
-						enabled: true,
+						enabled: false,
 						provider: 'custom',
 						endpoint: 'http://localhost:11434/v1',
 						model: 'nomic-embed-text'
@@ -268,8 +270,8 @@ test('the search index list reloads when indexing found running after a reload e
 		);
 		const id = universe.rows[0].id;
 		const story = await pool.query<{ id: string }>(
-			`insert into stories (universe_id, owner_id, title, slug) values ($1, $2, 'Tides', 'tides') returning id`,
-			[id, ownerId]
+			`insert into stories (universe_id, owner_id, title, slug) values ($1, $2, 'Tides', $3) returning id`,
+			[id, ownerId, `tides-${Date.now()}`]
 		);
 		await pool.query(
 			`insert into scenes (story_id, global_position, body_md) values ($1, 0, 'The sea came in.')`,

@@ -36,6 +36,29 @@ index jobs, and upkeep stopped by a move no longer reopens the universe. The
 key boxes empty only for the save that carried the key, and only while they
 still hold it.
 
+v4.1.0 review round 4, MCP passage search (2026-11-30,
+`fix/v4.1-review-4-mcp`, #1920 #1921 #1922 #1923 #1924). With 50 passage
+searches allowed at once, every query a search makes now takes a reading
+place, not only its two reads: the access and universe checks moved from
+`callMcpTool` into the search's reads (via the dispatcher's `stillAllowed`),
+and `embed` gained a `slot` option that wraps its settings reads and its usage
+row, so `embed` itself was not split. Each of the search's reads checks access
+again, since the request can take 30 seconds on top of any wait, and the last
+also checks embeddings are still ready. A paid request's usage row waits for
+its place as long as it takes (a new `patient` call on the gate) rather than
+being dropped, and a full reading line after the query is paid for answers
+"Too many calls at once" without refunding the budget. The alternative of
+holding a reading place across the request was rejected: a slow endpoint would
+hold the writer's other reads again. Smaller: the unreadable-key text now
+reaches an app (the tool answers with it on both surfaces), meaning search
+passes the request's signal with the 30 second deadline and no longer has a
+spend cap branch it could not reach, and a chapter given to a prompt by id
+reads "the chapter with id X". Test fixes: the upgrade seed's edition no
+longer holds an empty chapter v4.0.0 could not have published, and the
+autosave reload tests cover a save that lands while the writer types and a
+validation failure. The upkeep `ModelChangedError` item of #1923 is fixed in
+`fix/v4.1-review-4-settings`.
+
 v4.1.0 review round 3, embeddings (2026-11-30, `fix/v4.1-review-3-embeddings`,
 #1905 #1906 #1908 #1909 #1912 #1903). Passage search over MCP no longer holds
 a process-wide place while it waits on the writer's endpoint: the passage gate

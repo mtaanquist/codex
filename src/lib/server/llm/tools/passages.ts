@@ -6,6 +6,7 @@ import { errorFields, logEvent } from '../../log.ts';
 import { embed, EmbeddingsDisabledError, type EmbedDeps } from '../embeddings/embed.ts';
 import { nearestChunks, type IndexScope } from '../embeddings/scene-index.ts';
 import { SpendCapError, type SpendMeter } from '../spend.ts';
+import { GateBusyError } from '../../mcp/call-gate.ts';
 
 // The search_passages tool: the passages of the writer's own stories closest
 // in meaning to a query, from the search index (scene_chunks). It is offered
@@ -29,6 +30,15 @@ export const PASSAGES_FAILED =
 	'the embeddings endpoint did not answer the search. Try search_text instead';
 export const PASSAGES_CAPPED =
 	'Passage search was not run: it could take this run past your spend cap.';
+export const PASSAGES_BUSY = 'Too many calls at once. Try again.';
+
+// Thrown when the caller's stillAllowed says no: the call ends as refused.
+export class PassageSearchRefused extends Error {
+	constructor() {
+		super('Passage search is no longer allowed.');
+		this.name = 'PassageSearchRefused';
+	}
+}
 
 // Whether passage search can answer for the writer: in one universe, or in
 // any of theirs when none is given (an outside app picks the universe per
@@ -72,9 +82,15 @@ export type PassageSearchContext = {
 	// The longest the embeddings request may take, where the caller has no
 	// run of its own to stop it (an outside app's call).
 	embedTimeoutMs?: number;
-	// Runs a database read in a place the caller keeps for reads, so a slow
-	// endpoint holds no such place while the query is embedded.
-	readSlot?: <T>(work: () => Promise<T>) => Promise<T>;
+	// Runs database work in a place the caller keeps for reads, so a slow
+	// endpoint holds no such place while the query is embedded. paid is true
+	// for the usage row of a request already paid for, which the slot must
+	// not give up on (see EmbedOptions.slot).
+	readSlot?: <T>(work: () => Promise<T>, paid: boolean) => Promise<T>;
+	// Asked at the start of each of the search's own reads: whether the
+	// caller may still search (an outside app may be disconnected while it
+	// waits). False ends the search with PassageSearchRefused.
+	stillAllowed?: () => Promise<boolean>;
 	deps?: EmbedDeps;
 };
 
@@ -104,8 +120,13 @@ export async function searchPassages(
 	}
 	// Checked on every call: the tool list an app or a turn was given may be
 	// older than the index, and an app names its universe per call.
-	const readSlot = ctx.readSlot ?? anySlot;
-	if (!(await readSlot(() => passageSearchReady(ctx.db, ctx.userId, ctx.universeId)))) {
+	const slot = ctx.readSlot ?? anySlot;
+	const read = <T>(work: () => Promise<T>) =>
+		slot(async () => {
+			if (ctx.stillAllowed && !(await ctx.stillAllowed())) throw new PassageSearchRefused();
+			return await work();
+		}, false);
+	if (!(await read(() => passageSearchReady(ctx.db, ctx.userId, ctx.universeId)))) {
 		return NO_PASSAGE_INDEX;
 	}
 	const signals = [
@@ -119,17 +140,23 @@ export async function searchPassages(
 			ctx.db,
 			ctx.userId,
 			[text],
-			{ meter: ctx.meter, signal: signals.length > 0 ? AbortSignal.any(signals) : undefined },
+			{
+				meter: ctx.meter,
+				signal: signals.length > 0 ? AbortSignal.any(signals) : undefined,
+				slot: ctx.readSlot
+			},
 			ctx.deps
 		);
 		vector = { model: result.model, vector: result.vectors[0] ?? [] };
 	} catch (err) {
 		if (err instanceof EmbeddingsDisabledError) return PASSAGES_OFF;
 		if (err instanceof SpendCapError) return PASSAGES_CAPPED;
+		// No place for embed's own reads: nothing was sent.
+		if (err instanceof GateBusyError) throw err;
 		// The key error's text is ours and tells the writer what to do. An
 		// endpoint's own reply is not passed on to the chat model, which may be
 		// another provider and could repeat it.
-		if (err instanceof EmbeddingsKeyError) throw err;
+		if (err instanceof EmbeddingsKeyError) return err.message;
 		// The run was stopped: nothing to tell the model, and the endpoint's own
 		// error must not reach it either.
 		if (ctx.signal?.aborted) throw new DOMException('The search was stopped.', 'AbortError');
@@ -137,9 +164,21 @@ export async function searchPassages(
 		// eslint-disable-next-line preserve-caught-error -- the cause is logged above, and a cause would reach toolFailure, which reads its code
 		throw new Error(PASSAGES_FAILED);
 	}
-	const rows = await readSlot(() =>
-		nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit))
-	);
+	// The query is paid for by now, so a full read line ends the search with
+	// an answer rather than as a call turned away before it did anything.
+	let rows: Awaited<ReturnType<typeof nearestChunks>> | null;
+	try {
+		rows = await read(async () =>
+			// Embeddings may have been switched off while the query was embedded.
+			(await embeddingsView(ctx.db, ctx.userId)).ready
+				? await nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit))
+				: null
+		);
+	} catch (err) {
+		if (err instanceof GateBusyError) return PASSAGES_BUSY;
+		throw err;
+	}
+	if (!rows) return PASSAGES_OFF;
 	return JSON.stringify({
 		passages: rows.map((row) => ({
 			sceneId: row.sceneId,

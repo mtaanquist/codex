@@ -123,12 +123,27 @@ describe('reloadKeepingTyped', () => {
 		expect(el.value).toBe('sent text, as stored');
 	});
 
-	it('puts back text the landed save leaves the form for', async () => {
+	it('puts back text typed after the save that landed', async () => {
 		const form = fakeForm();
 		const el = field(form, 'old');
-		type(el, 'unsent');
+		type(el, 'sent');
+		const landed = await send(form);
+		type(el, 'sent, then more');
+		await landed({ result: { type: 'success' }, update: reloadWriting(new Map([[el, 'sent']])) });
+		expect(el.value).toBe('sent, then more');
+		await reloadKeepingTyped(reloadWriting(new Map([[el, 'sent']])));
+		expect(el.value).toBe('sent, then more');
+	});
+
+	it('keeps text a validation failure did not store', async () => {
+		const form = fakeForm();
+		const el = field(form, 'old');
+		type(el, 'too long');
+		const refused = await send(form);
+		await refused({ result: { type: 'failure' }, update: reloadWriting(new Map([[el, 'old']])) });
+		expect(el.value).toBe('too long');
 		await reloadKeepingTyped(reloadWriting(new Map([[el, 'old']])));
-		expect(el.value).toBe('unsent');
+		expect(el.value).toBe('too long');
 	});
 
 	// #1907: a failed save does not reload, so the next reload (another form's
