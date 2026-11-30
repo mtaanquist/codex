@@ -31,6 +31,7 @@ import { focusIsBeingRestored } from '#lib/enhance';
 // too, and waits for it (see flushBeforeNavigate).
 export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 	const startedAt = browser ? window.location.href : null;
+	submittedAt.set(formElement, edits);
 	failedSaves.delete(formElement);
 	formElement.removeEventListener('focusout', retryOnBlur);
 	const save = (lastSave.get(formElement) ?? 0) + 1;
@@ -65,6 +66,7 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 				if (leaving?.delta) await historyRestored;
 				const target = leaving && retarget(leaving.url, result.location);
 				await gotoOwn(result.location, { reset: false, replace: true, refreshAll: true });
+				keepTyped();
 				// A Back or Forward press goes on through the history, unless the
 				// entry it was going to is under the old address too.
 				if (leaving && target)
@@ -79,10 +81,62 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 		}
 		const moving = renamesInFlight > 0 || redirecting > 0;
 		await update({ reset: false, refreshAll: moving ? false : undefined });
+		keepTyped();
 		if (result.type !== 'success') leavingTo = null;
 		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
 };
+
+// Text typed into a field and not yet saved survives a reload of the page
+// data (#1896). Svelte leaves a hydrated field's value unknown to itself, so
+// the first reload after the page loads writes the stored value back into the
+// field whatever was typed there since: a save landing while the writer types
+// in the next field, or any other reload, would wipe it. Each text field's
+// last typed value is kept from its input events, which a value set by code
+// does not fire, so a field that no longer holds it after a reload was
+// overwritten, and is put back with its caret. Text a save has already sent
+// is left to the reload, which may show it as the server stored it.
+type Typed = { value: string; start: number | null; end: number | null; edit: number };
+const typed = new Map<HTMLInputElement | HTMLTextAreaElement, Typed>();
+// Counts the writer's edits; a form's save remembers the count it sent.
+let edits = 0;
+const submittedAt = new WeakMap<HTMLFormElement, number>();
+
+if (browser) {
+	document.addEventListener(
+		'input',
+		(event) => {
+			const field = event.target as Element | null;
+			if (!isTypedField(field)) return;
+			edits += 1;
+			typed.set(field, {
+				value: field.value,
+				start: field.selectionStart,
+				end: field.selectionEnd,
+				edit: edits
+			});
+		},
+		true
+	);
+}
+
+// Puts back unsaved typed text a reload of the page data overwrote. Call it
+// after any reload on a page with autosaving forms.
+export function keepTyped(): void {
+	if (!browser) return;
+	for (const [field, last] of typed) {
+		if (!field.isConnected) {
+			typed.delete(field);
+			continue;
+		}
+		if (field.value === last.value) continue;
+		if (field.form && last.edit <= (submittedAt.get(field.form) ?? 0)) continue;
+		field.value = last.value;
+		if (document.activeElement === field && last.start !== null) {
+			field.setSelectionRange(last.start, last.end ?? last.start);
+		}
+	}
+}
 
 // An autosaving form's action, on the page the form is on. A save that a Back
 // or Forward press starts runs after the browser has already moved to the
