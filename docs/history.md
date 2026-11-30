@@ -32,6 +32,27 @@ longer ends in "..", a stopped search throws an AbortError instead of the
 endpoint's error, and the palette drops a meaning result that lands after the
 switch back to words.
 
+v4.1.0 review round 3, autosave and chapter labels (2026-11-30,
+`fix/v4.1-review-3-autosave`, #1907 #1910 #1914 #1911 #1913 #1902).
+`reloadKeepingTyped()` had treated text as saved once its save was sent, so
+after a failed save the next reload from another form (the first since load
+rewrites every `value={data.x}` field) wrote the old value back and the retry
+then saved it. Each form now records the edit count of its newest save that
+landed (success or redirect; a validation failure stored nothing), and only
+text up to that count is left to the reload; unsent, in-flight and failed text
+is put back. The e2e fails Goals' save, saves Details from the same page, and
+checks what the retry posts. The two button forms on autosaving pages (token
+create, publish tags) now run their `update()` through it too, passing the
+form as `landed` on success so a reset form stays empty; wrapping it centrally
+in `#lib/enhance` was left out, since it would wrap the autosave forms' own
+reloads twice and import autosave-form into enhance, which imports it back.
+The Assistant's story outline heads chapters by the app's numbering
+(`Chapter 3 "Title"`, `Untitled chapter`), `list_scenes` carries each
+chapter's id so two empty untitled chapters can be told apart (the prompts
+take a label or an id), the guided pass card shows a chapter's shown name,
+and the chapter draft notice says "your chapter" for an untitled chapter
+with no live scenes left.
+
 v4.1.0 remaining lows (2026-11-30, `fix/v4.1-lows-1`, #1892 #1893 #1881
 #1885 #1896 #1898 #1899 #1900 #1901). Mads chose to number untitled chapters
 without gaps everywhere: a regular chapter takes a number only while it holds a

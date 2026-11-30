@@ -4,6 +4,7 @@
 	import { formatDateTime } from '#lib/format';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
+	import { reloadKeepingTyped } from '#lib/autosave-form';
 	import { browseHomeHref } from '#lib/browse-adult.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
 	import PenNamePrompt from '#lib/components/PenNamePrompt.svelte';
@@ -155,8 +156,11 @@
 		method="POST"
 		action="?/saveTags"
 		use:enhance={() =>
-			async ({ update, result }) => {
-				await update({ reset: false });
+			async ({ update, result, formElement }) => {
+				await reloadKeepingTyped(
+					() => update({ reset: false }),
+					result.type === 'success' ? formElement : undefined
+				);
 				// A save can leave the labels as they were (a skipped tag), so the
 				// key above may not change; show what was kept either way.
 				if (result.type === 'success') {

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	bodyTail,
 	buildSystemMessage,
+	chapterHeadings,
 	estimateTokens,
 	renderFrame,
 	selectWithinBudget,
@@ -31,6 +32,44 @@ describe('bodyTail', () => {
 		expect(tail).toContain('the very last words.');
 		// The opening is dropped: a continuation reads from where the prose left off.
 		expect(tail).not.toContain('HEAD');
+	});
+});
+
+// The outline numbers chapters as the app does: only regular chapters with
+// scenes, so "chapter 3" means the same chapter to the model (#1911).
+describe('chapterHeadings', () => {
+	const scene = {
+		id: 's',
+		title: null,
+		status: 'draft',
+		summaryMd: null
+	} as unknown as Parameters<typeof chapterHeadings>[0][number]['scenes'][number];
+	const chapter = (title: string | null, role: string | null, scenes: number) => ({
+		id: `c-${Math.random()}`,
+		title,
+		role: role as Parameters<typeof chapterHeadings>[0][number]['role'],
+		summaryMd: null,
+		scenes: Array.from({ length: scenes }, () => scene)
+	});
+
+	it('numbers only regular chapters with scenes', () => {
+		expect(
+			chapterHeadings([
+				chapter(null, 'prologue', 1),
+				chapter('The Ash', null, 2),
+				chapter(null, null, 0),
+				chapter('Later', null, 0),
+				chapter(null, null, 1),
+				chapter('Coda', 'epilogue', 1)
+			])
+		).toEqual([
+			'Prologue',
+			'Chapter 1 "The Ash"',
+			'Untitled chapter',
+			'Chapter "Later"',
+			'Chapter 2',
+			'Epilogue "Coda"'
+		]);
 	});
 });
 

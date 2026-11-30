@@ -17,6 +17,7 @@ import {
 import { queueSceneMentions } from '../jobs.ts';
 import { decideSuggestion, isOwnNote, listSuggestions, type MachineAuthor } from '../review.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
+import { chapterShown } from '../chapter-sql.ts';
 import { logEvent } from '../log.ts';
 import {
 	APP_DIFF_BUDGET,
@@ -310,7 +311,10 @@ async function buildPass(
 					title: scenes.title,
 					bodyMd: scenes.bodyMd,
 					position: scenes.globalPosition,
-					chapterTitle: chapters.title
+					// The name the chapter shows ("Chapter 3"), none for an unfiled scene.
+					chapterTitle: sql<
+						string | null
+					>`case when ${chapters.id} is null then null else ${chapterShown} end`
 				})
 				.from(scenes)
 				.leftJoin(chapters, eq(scenes.chapterId, chapters.id))

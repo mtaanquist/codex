@@ -547,12 +547,17 @@ export function createHandlers(deps: WorkerDeps) {
 			.from(schema.chapters)
 			.innerJoin(schema.stories, eq(schema.chapters.storyId, schema.stories.id))
 			.where(and(eq(schema.chapters.id, chapterId), eq(schema.stories.ownerId, userId)));
-		// "Chapter 3" reads as a name already; a title or a type is quoted.
+		// "Chapter 3" reads as a name already; a title or a type is quoted. An
+		// untitled chapter with no scenes left (all trashed mid-draft) has no
+		// number.
+		const number = chapter ? ordinalOf(chapter.ordinal) : null;
 		const name = !chapter
 			? 'your chapter'
 			: chapter.title?.trim() || chapterRoleOf(chapter.role)
 				? `the chapter "${chapterLabel(chapter, null)}"`
-				: chapterLabel(chapter, ordinalOf(chapter.ordinal));
+				: number === null
+					? 'your chapter'
+					: chapterLabel(chapter, number);
 		// A chapter deleted meanwhile leaves its scenes, and their drafts, in the
 		// story.
 		const href = chapter ? chapterDraftHref(storyId, chapterId) : `/stories/${storyId}`;

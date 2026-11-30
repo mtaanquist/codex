@@ -642,6 +642,8 @@ async function listScenes(ctx: ToolContext): Promise<string> {
 				storyId: story.storyId,
 				storyTitle: story.storyTitle,
 				chapters: story.chapters.map((c, index) => ({
+					// Two empty untitled chapters share a label; the id tells them apart.
+					id: c.id,
 					title: c.title,
 					label: labels[index],
 					...(c.role && { role: c.role }),
