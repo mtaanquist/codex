@@ -9,7 +9,7 @@
 	import { tick, untrack } from 'svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { enhance } from '#lib/enhance';
-	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
+	import { autosaveSubmit, autosubmitForm, ownAction, saveHeld } from '#lib/autosave-form';
 	import type { SubmitFunction } from '$app/forms';
 	import {
 		ASSISTANT_CHOICES,
@@ -135,13 +135,9 @@
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const changedLimits = new Map<string, number>();
 	const markChanged = (slug: string) => changedLimits.set(slug, (changedLimits.get(slug) ?? 0) + 1);
-	// Saves run one at a time, so two quick changes cannot land out of order and
-	// store the earlier one. A change made while a save is in flight is sent
-	// once that save lands, with whatever the form then holds; the save it
-	// follows skips its refresh, which would write that save's values back
-	// over the newer ones in the form.
-	let saving = false;
-	let queued = false;
+	// Saves run one at a time: autosaveSubmit holds a change made while a save
+	// is in flight and sends it once that save lands, with whatever the form
+	// then holds, and the save it follows skips its refresh.
 	// The writer's last pick in each select, numbered in order. A change made
 	// while a save's refresh is landing is sent at once, and the refresh can
 	// then put the older stored value on show until that save lands; the pick
@@ -198,35 +194,30 @@
 		});
 	}
 	const submitPreferences: SubmitFunction = async (input) => {
-		if (saving) {
-			queued = true;
-			input.cancel();
-			return;
-		}
-		saving = true;
+		const after = await autosaveSubmit(input);
+		// Held behind the save in flight.
+		if (!after) return;
 		limitsDropped = false;
 		const sent = new Map(changedLimits);
 		inFlight = sent;
 		for (const slug of sent.keys()) input.formData.append(CHANGED_LIMITS_FIELD, slug);
 		input.formData.set(WARNING_LIST_FIELD, warningListFingerprint(warnings));
-		const after = await autosaveSubmit(input);
 		return async (opts) => {
 			const { result, formElement } = opts;
 			const outdated = result.type === 'success' && Boolean(result.data?.notice);
 			// A limit the save left alone (the warning list changed) is still
 			// the writer's unsaved change. While the page still shows the list
-			// it was picked against, a save queued behind this one sends it
+			// it was picked against, a save held behind this one sends it
 			// again and gets the same notice.
 			if (result.type === 'success' && !outdated) {
 				for (const [slug, count] of sent) {
 					if (changedLimits.get(slug) === count) changedLimits.delete(slug);
 				}
 			}
-			saving = false;
 			inFlight = null;
 			// A save that did not land, or left the limits alone, while the page
 			// took on a new list leaves changes picked against the old list:
-			// dropped, as a refresh would, so a queued save cannot send them
+			// dropped, as a refresh would, so a held save cannot send them
 			// with the new list.
 			const stale =
 				listMoved && (result.type !== 'success' || outdated)
@@ -236,21 +227,17 @@
 					: [];
 			if (stale.length > 0) dropLimitChanges(stale);
 			listMoved = false;
-			if (queued) {
-				queued = false;
-				// Started before this save's own bookkeeping, so leaving the page
-				// still waits for it.
-				formElement.requestSubmit();
-				// The queued save starts by clearing the note.
+			if (saveHeld(formElement)) {
+				// Sends the held save, which starts by clearing the note, and
+				// skips this save's refresh.
+				await after(opts);
 				if (stale.length > 0) limitsDropped = true;
-				if (after) await after({ ...opts, update: async () => {} });
 				return;
 			}
 			const refreshedAt = pickCount;
 			if (outdated) settling.push(sent);
 			try {
-				if (after) await after(opts);
-				else await opts.update();
+				await after(opts);
 				await tick();
 			} finally {
 				if (outdated) settling.splice(settling.indexOf(sent), 1);

@@ -29,32 +29,57 @@ import { focusIsBeingRestored } from '#lib/enhance';
 // what the writer typed. The form's FormStatus says it was not saved, and the
 // writer's next blur in the form tries again. Leaving the page tries again
 // too, and waits for it (see flushBeforeNavigate).
-export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
+//
+// A form sends one save at a time (#1928). Each save posts every field and the
+// server keeps whichever it writes last, so two saves in flight at once could
+// keep the older text. A submit made while a save is in flight is held, and
+// any number of held submits go as one save once the server answers, with
+// what the form then holds. The save it follows skips its reload, which would
+// put that save's values back over newer ones before the held save reads
+// them. A rename's redirect is still followed first: the held save's reload
+// needs the new address.
+export const autosaveSubmit: SubmitFunction = ({ formElement, cancel }) => {
+	if (sending.has(formElement)) {
+		cancel();
+		if (!heldSaves.has(formElement)) {
+			heldSaves.add(formElement);
+			// Leaving the page waits for it like a save in flight.
+			savesInFlight += 1;
+		}
+		return;
+	}
+	sending.add(formElement);
 	const startedAt = browser ? window.location.href : null;
 	const sentAt = edits;
 	failedSaves.delete(formElement);
 	formElement.removeEventListener('focusout', retryOnBlur);
-	const save = (lastSave.get(formElement) ?? 0) + 1;
-	lastSave.set(formElement, save);
 	const renaming = hasUnsavedRename(formElement);
 	if (renaming) renamesInFlight += 1;
 	savesInFlight += 1;
 	return async ({ result, update }) => {
 		if (renaming) renamesInFlight -= 1;
 		savesInFlight -= 1;
+		// The server is done with this save, so the next may go, except after a
+		// rename until its redirect has been followed.
+		if (result.type !== 'redirect') {
+			const followed = heldSaves.has(formElement);
+			if (followed && result.type !== 'error' && result.type !== 'failure')
+				markLanded(formElement, sentAt);
+			sendHeld(formElement);
+			// The held save posts every field again, so its result is the one that
+			// counts, and it decides whether a held navigation goes on.
+			if (followed) return;
+		}
 		if (result.type === 'error') {
 			const held = leavingTo !== null;
 			leavingTo = null;
-			// A later save posts every field again, so only the latest one counts.
-			if (lastSave.get(formElement) === save) {
-				failedSaves.add(formElement);
-				unsaved.add(formElement);
-				formElement.addEventListener('focusout', retryOnBlur, { once: true });
-				if (held) await showNotSaved(formElement, startedAt);
-			}
+			failedSaves.add(formElement);
+			unsaved.add(formElement);
+			formElement.addEventListener('focusout', retryOnBlur, { once: true });
+			if (held) await showNotSaved(formElement, startedAt);
 			return;
 		}
-		if (lastSave.get(formElement) === save) unsaved.delete(formElement);
+		unsaved.delete(formElement);
 		// A validation failure stored nothing, so what it sent is still unsaved.
 		if (result.type !== 'failure') markLanded(formElement, sentAt);
 		if (result.type === 'redirect') {
@@ -71,7 +96,8 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 					gotoOwn(result.location, { reset: false, replace: true, refreshAll: true })
 				);
 				// A Back or Forward press goes on through the history, unless the
-				// entry it was going to is under the old address too.
+				// entry it was going to is under the old address too. With a save
+				// held, the navigation is held again until it lands.
 				if (leaving && target)
 					await goOn({
 						url: target,
@@ -79,6 +105,7 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 					});
 			} finally {
 				redirecting -= 1;
+				sendHeld(formElement);
 			}
 			return;
 		}
@@ -90,6 +117,29 @@ export const autosaveSubmit: SubmitFunction = ({ formElement }) => {
 		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
 };
+
+// Forms with a save in flight, and those with a save held behind it.
+const sending = new WeakSet<HTMLFormElement>();
+const heldSaves = new WeakSet<HTMLFormElement>();
+
+// Whether a save of the form is held behind the one in flight. A submit
+// function that wraps autosaveSubmit reads it in its result handler before
+// calling autosaveSubmit's: that save then skips its reload.
+export function saveHeld(form: HTMLFormElement): boolean {
+	return heldSaves.has(form);
+}
+
+function sendHeld(form: HTMLFormElement) {
+	sending.delete(form);
+	if (!heldSaves.delete(form)) return;
+	// enhance calls autosaveSubmit inside requestSubmit, so the held save is
+	// counted again before its own count is dropped.
+	form.requestSubmit();
+	savesInFlight -= 1;
+	// A form no longer on the page does not submit.
+	if (leavingTo && savesInFlight === 0 && savesStarting === 0 && unsavedForms().length === 0)
+		continueLeaving();
+}
 
 // Text typed into a field and not yet saved survives a reload of the page
 // data (#1896). Svelte leaves a hydrated field's value unknown to itself, so
@@ -178,7 +228,6 @@ export function ownAction(name: string): string {
 
 // Forms whose last save errored; FormStatus shows the failure.
 export const failedSaves = new SvelteSet<HTMLFormElement>();
-const lastSave = new WeakMap<HTMLFormElement, number>();
 // Forms whose change has not landed since a save errored, including while it
 // is being tried again.
 const unsaved = new Set<HTMLFormElement>();

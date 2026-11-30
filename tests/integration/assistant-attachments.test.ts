@@ -15,6 +15,7 @@ import {
 	universes,
 	users
 } from '../../src/lib/server/db/schema';
+import { chapterShown } from '../../src/lib/server/chapter-sql';
 import type { Database } from '../../src/lib/server/auth';
 import type { ChatAttachment } from '../../src/lib/assistant-chat';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -385,6 +386,39 @@ describe('searchContext', () => {
 		expect(found.filter((item) => item.kind === 'chapter').map((item) => item.label)).toEqual([
 			'Chapter 2'
 		]);
+	});
+
+	// SQL trims a title as chapterLabel's trim() does, Unicode spaces included
+	// (#1932).
+	it('names a chapter whose title is only odd spaces by its place, and trims a padded one', async () => {
+		const [blank, padded] = await db
+			.insert(chapters)
+			.values([
+				{ storyId, position: 2, title: '  ' },
+				{ storyId, position: 3, title: '　Padded \n' }
+			])
+			.returning({ id: chapters.id });
+		await db.insert(scenes).values([
+			{ storyId, chapterId: blank.id, globalPosition: 98, title: 'Later', bodyMd: '' },
+			{ storyId, chapterId: padded.id, globalPosition: 99, title: 'Last', bodyMd: '' }
+		]);
+		const shown = async (query: string) =>
+			(await searchContext(db, userId, query))
+				.filter((item) => item.kind === 'chapter')
+				.map((item) => item.label);
+		expect(await shown('chapter 2')).toEqual(['Chapter 2']);
+		expect(await shown('padded')).toEqual(['Padded']);
+		const rows = await db
+			.select({ id: chapters.id, shown: chapterShown })
+			.from(chapters)
+			.where(eq(chapters.storyId, storyId));
+		expect(new Map(rows.map((row) => [row.id, row.shown]))).toEqual(
+			new Map([
+				[chapterId, 'Arrival'],
+				[blank.id, 'Chapter 2'],
+				[padded.id, 'Padded']
+			])
+		);
 	});
 
 	it('names an untitled role chapter by its role and counts only regular chapters', async () => {

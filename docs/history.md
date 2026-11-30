@@ -10,6 +10,25 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 5, autosave order (2026-11-30,
+`fix/v4.1-review-5-autosave`, #1928 #1932). Every autosaving form now sends
+one save at a time: `autosaveSubmit` cancels a submit made while the form's
+save is in flight and sends one save for all held submits once the server
+answers, with what the form then holds, so two saves can no longer reach the
+server out of order and keep the older text (the `landedAt` rule from #1907
+would not put the newer text back). The save a held one follows skips its
+reload, which would write its values over the newer ones before the held save
+reads the form; a rename's redirect is still followed first, as the held
+save's reload needs the new address. A submit made while a save's reload is
+landing goes at once, since the server already has that save. A held save
+counts as in flight for `flushBeforeNavigate`. Assistant preferences had its
+own copy of this queue; it now uses the shared one (`saveHeld` tells a
+wrapping submit function that its save is followed). The SQL chapter label
+(`chapterShown`) now trims with the class JavaScript's `trim()` uses
+(`JS_TRIM_CLASS`, checked against `trim()` for every BMP character) and
+returns the trimmed title, so a title of only odd spaces reads as its place
+everywhere.
+
 v4.1.0 review round 4, embeddings settings (2026-11-30,
 `fix/v4.1-review-4-settings`, #1917 #1918 #1919, part of #1923). A server
 change no longer deletes anything. Round 3 guarded the delete with a confirm,

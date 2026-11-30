@@ -74,8 +74,14 @@ function reloadWriting(values: Map<FakeField, string>) {
 }
 
 type Callback = (opts: unknown) => Promise<void>;
-function send(form: HTMLFormElement) {
-	return (autosaveSubmit as unknown as (input: unknown) => Callback)({ formElement: form });
+// Starts a save as enhance does; null when autosaveSubmit held it.
+function send(form: HTMLFormElement): Callback | null {
+	let cancelled = false;
+	const callback = (autosaveSubmit as unknown as (input: unknown) => Callback)({
+		formElement: form,
+		cancel: () => (cancelled = true)
+	});
+	return cancelled ? null : callback;
 }
 const noUpdate = vi.fn(async () => {});
 
@@ -117,7 +123,7 @@ describe('reloadKeepingTyped', () => {
 		const form = fakeForm();
 		const el = field(form, 'old');
 		type(el, 'sent text');
-		const landed = await send(form);
+		const landed = send(form)!;
 		await landed({ result: { type: 'success' }, update: noUpdate });
 		await reloadKeepingTyped(reloadWriting(new Map([[el, 'sent text, as stored']])));
 		expect(el.value).toBe('sent text, as stored');
@@ -127,7 +133,7 @@ describe('reloadKeepingTyped', () => {
 		const form = fakeForm();
 		const el = field(form, 'old');
 		type(el, 'sent');
-		const landed = await send(form);
+		const landed = send(form)!;
 		type(el, 'sent, then more');
 		await landed({ result: { type: 'success' }, update: reloadWriting(new Map([[el, 'sent']])) });
 		expect(el.value).toBe('sent, then more');
@@ -139,7 +145,7 @@ describe('reloadKeepingTyped', () => {
 		const form = fakeForm();
 		const el = field(form, 'old');
 		type(el, 'too long');
-		const refused = await send(form);
+		const refused = send(form)!;
 		await refused({ result: { type: 'failure' }, update: reloadWriting(new Map([[el, 'old']])) });
 		expect(el.value).toBe('too long');
 		await reloadKeepingTyped(reloadWriting(new Map([[el, 'old']])));
@@ -154,10 +160,10 @@ describe('reloadKeepingTyped', () => {
 		const a = field(failing, 'old A');
 		const b = field(other, 'old B');
 		type(a, 'new A');
-		const failed = await send(failing);
+		const failed = send(failing)!;
 		await failed({ result: { type: 'error' }, update: noUpdate });
 		type(b, 'new B');
-		const saved = await send(other);
+		const saved = send(other)!;
 		await saved({
 			result: { type: 'success' },
 			update: reloadWriting(
@@ -171,33 +177,45 @@ describe('reloadKeepingTyped', () => {
 		expect(b.value).toBe('new B');
 	});
 
-	it('puts back text whose save is still in flight when an older save lands', async () => {
+	// #1928: a save asked for while another is in flight waits, and goes once
+	// that save lands, with what the form then holds.
+	it('puts back text whose save is held behind one in flight when it lands', async () => {
 		const form = fakeForm();
 		const el = field(form, 'old');
-		type(el, 'first');
-		const first = await send(form);
-		type(el, 'first, second');
-		const second = await send(form);
-		await first({
-			result: { type: 'success' },
-			update: reloadWriting(new Map([[el, 'first']]))
+		let next: Callback | null = null;
+		form.requestSubmit = vi.fn(() => {
+			next = send(form);
 		});
+		type(el, 'first');
+		const first = send(form)!;
+		type(el, 'first, second');
+		expect(send(form)).toBeNull();
+		const firstReload = vi.fn(reloadWriting(new Map([[el, 'first']])));
+		await first({ result: { type: 'success' }, update: firstReload });
+		expect(firstReload).not.toHaveBeenCalled();
 		expect(el.value).toBe('first, second');
-		await second({ result: { type: 'error' }, update: noUpdate });
+		expect(next).not.toBeNull();
+		await next!({ result: { type: 'error' }, update: noUpdate });
 		await reloadKeepingTyped(reloadWriting(new Map([[el, 'first']])));
 		expect(el.value).toBe('first, second');
 	});
 
-	it('does not let an older save landing late hide a newer landed one', async () => {
+	it('leaves the newest text to the reload once the held save lands', async () => {
 		const form = fakeForm();
 		const el = field(form, 'old');
+		let next: Callback | null = null;
+		form.requestSubmit = vi.fn(() => {
+			next = send(form);
+		});
 		type(el, 'first');
-		const first = await send(form);
+		const first = send(form)!;
 		type(el, 'second');
-		const second = await send(form);
-		await second({ result: { type: 'success' }, update: noUpdate });
+		send(form);
 		await first({ result: { type: 'success' }, update: noUpdate });
-		await reloadKeepingTyped(reloadWriting(new Map([[el, 'second, as stored']])));
+		await next!({
+			result: { type: 'success' },
+			update: reloadWriting(new Map([[el, 'second, as stored']]))
+		});
 		expect(el.value).toBe('second, as stored');
 	});
 
