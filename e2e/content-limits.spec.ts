@@ -413,6 +413,9 @@ test('a limit left alone while the list changed is not sent again by a queued sa
 		).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+		// A reload while the queued save is on its way would cut it off.
+		const answer = await sent.response();
+		expect((await answer!.json()).type).toBe('success');
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');

@@ -90,6 +90,38 @@ test('going back into a field before its save lands keeps the newer text', async
 	await expect(page.locator('#st-brief')).toHaveValue('First half, second half');
 });
 
+// Each save posts every field, so two saves of one form in flight at once
+// could reach the server out of order and keep the older text (#1928). The
+// second save waits for the first to land.
+test('a save made while another is slow to reach the server keeps the newer text', async ({
+	page
+}) => {
+	await newStory(page);
+	let first = true;
+	await page.route(/\?\/update$/, async (route) => {
+		if (first) {
+			first = false;
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+		}
+		await route.continue();
+	});
+	const posts: string[] = [];
+	page.on('requestfinished', (request) => {
+		if (request.method() === 'POST' && request.url().endsWith('?/update'))
+			posts.push(request.postData() ?? '');
+	});
+	await page.locator('#st-description').fill('Model pasted.');
+	await page.locator('#st-style-notes').click();
+	await page.keyboard.type('Price typed.');
+	await page.locator('#st-description').click();
+	await expect.poll(() => posts.length).toBe(2);
+	expect(posts[1]).toContain('styleNotes=Price+typed.');
+	await expect(page.getByRole('status')).toHaveText('Saved.');
+	await page.reload();
+	await expect(page.locator('#st-description')).toHaveValue('Model pasted.');
+	await expect(page.locator('#st-style-notes')).toHaveValue('Price typed.');
+});
+
 test('renaming and typing in the next field keeps both', async ({ page }) => {
 	const { stamp } = await newStory(page);
 	await slowSaves(page);

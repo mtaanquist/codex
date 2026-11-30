@@ -19,6 +19,12 @@ const roleShown = sql.join(
 	sql` `
 );
 
+// The characters JavaScript's trim() strips, as a Postgres regex bracket
+// class: btrim and \s leave out the Unicode spaces (#1932).
+export const JS_TRIM_CLASS =
+	'[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]';
+const trimmedTitle = sql`regexp_replace(coalesce(${chapters.title}, ''), ${sql.raw(`'^${JS_TRIM_CLASS}+|${JS_TRIM_CLASS}+$'`)}, '', 'g')`;
+
 // chapterLabel in SQL: the name a chapter shows, for selecting, searching and
 // sorting by it.
-export const chapterShown = sql<string>`(case when btrim(coalesce(${chapters.title}, ''), E' \\t\\n\\r') = '' then (case ${chapters.role} ${roleShown} else coalesce('Chapter ' || ${chapterOrdinal}, ${UNNUMBERED_CHAPTER_LABEL}) end) else ${chapters.title} end)`;
+export const chapterShown = sql<string>`(case when ${trimmedTitle} = '' then (case ${chapters.role} ${roleShown} else coalesce('Chapter ' || ${chapterOrdinal}, ${UNNUMBERED_CHAPTER_LABEL}) end) else ${trimmedTitle} end)`;
