@@ -40,12 +40,12 @@ export async function searchByMeaning(
 ): Promise<MeaningResult[]> {
 	const text = query.trim();
 	if (!text) return [];
-	const { model, vectors } = await embed(db, userId, [text], { signal: opts.signal }, deps);
+	const { model, server, vectors } = await embed(db, userId, [text], { signal: opts.signal }, deps);
 	const best = await nearestChunks(
 		db,
 		userId,
 		{ universeId },
-		{ model, vector: vectors[0] },
+		{ model, server, vector: vectors[0] },
 		SCENES,
 		{ onePerScene: true }
 	);

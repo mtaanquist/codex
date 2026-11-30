@@ -49,6 +49,14 @@
 	// searches again, Enter on the same one opens the highlighted scene.
 	let meaningQuery = $state('');
 	let meaningSeq = 0;
+	// Stops the meaning request on its way, so the server stops waiting on the
+	// embeddings model when the palette closes or moves on.
+	let meaningAbort: AbortController | null = null;
+	function stopMeaning() {
+		meaningSeq++;
+		meaningAbort?.abort();
+		meaningAbort = null;
+	}
 
 	const TYPE_LABELS: Record<string, string> = {
 		universe: 'Universe',
@@ -401,7 +409,7 @@
 		if (next === 'words') {
 			// Likewise a meaning search still on its way must not land in the
 			// words list. Enter in meaning mode runs it again.
-			meaningSeq++;
+			stopMeaning();
 			if (meaningState === 'searching') meaningState = 'idle';
 			search();
 		} else {
@@ -415,7 +423,10 @@
 	async function searchByMeaning() {
 		const value = query.trim();
 		if (!value || !meaningUniverseId) return;
-		const seq = ++meaningSeq;
+		stopMeaning();
+		const seq = meaningSeq;
+		const abort = new AbortController();
+		meaningAbort = abort;
 		meaningQuery = value;
 		meaningState = 'searching';
 		meaningError = '';
@@ -423,10 +434,12 @@
 		const response = await fetch('/api/search/meaning', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ universeId: meaningUniverseId, query: value })
+			body: JSON.stringify({ universeId: meaningUniverseId, query: value }),
+			signal: abort.signal
 		}).catch(() => null);
 		const data = response ? await response.json().catch(() => null) : null;
 		if (seq !== meaningSeq) return;
+		meaningAbort = null;
 		if (!response?.ok || !data) {
 			meaningState = 'error';
 			meaningError = response
@@ -496,7 +509,7 @@
 			results = [];
 			selected = 0;
 			mode = 'words';
-			meaningSeq++;
+			stopMeaning();
 			meaningResults = [];
 			meaningState = 'idle';
 			meaningError = '';
@@ -505,7 +518,7 @@
 			// Untracked: it reads the page address, and re-running this reset on a
 			// navigation would undo what a jump from the palette just did.
 			void untrack(checkMeaning);
-		}
+		} else stopMeaning();
 	});
 
 	// Keep the highlighted result visible: past a screenful the keyboard

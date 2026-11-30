@@ -48,7 +48,12 @@ import { sceneSummaryToSend } from '../../summary-currency.ts';
 import type { ProviderToolCall, SplitProposal } from '../providers/types.ts';
 import type { EmbedDeps } from '../embeddings/embed.ts';
 import type { SpendMeter } from '../spend.ts';
-import { PassageSearchRefused, searchPassages } from './passages.ts';
+import {
+	PASSAGES_BUSY,
+	PassageSearchBusy,
+	PassageSearchRefused,
+	searchPassages
+} from './passages.ts';
 import { findTool } from './registry.ts';
 
 // Executes one tool call within an owner-scoped universe context. Read tools
@@ -174,6 +179,9 @@ export type ToolOutcome = {
 	// The call came while the writer's other staging calls held its turn, and
 	// did nothing.
 	busy?: true;
+	// With busy: a passage search that paid for its query before it found no
+	// place to read, so the call did cost something.
+	paid?: true;
 	// True when the handler threw. The result says only that it failed, unless
 	// the error was one of the app's own with a message meant to be read.
 	failed?: boolean;
@@ -323,6 +331,9 @@ class ToolAbort extends Error {
 function toolFailure(err: unknown): ToolOutcome {
 	if (err instanceof ToolAbort) return { result: err.answer, staged: false };
 	if (err instanceof PassageSearchRefused) return { result: '', staged: false, refused: true };
+	if (err instanceof PassageSearchBusy) {
+		return { result: PASSAGES_BUSY, staged: false, busy: true, paid: true };
+	}
 	const cause = (err as { cause?: { code?: unknown } } | null)?.cause;
 	const code = typeof cause?.code === 'string' ? cause.code : undefined;
 	// Nothing went wrong; the call came at a busy moment and staged nothing.

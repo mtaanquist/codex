@@ -45,14 +45,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		estimate?: unknown;
 	}>(request, locals);
 	const universeId = await universeOf(userId, payload.universeId);
-	if (!(await embeddingsSettings(db, userId)).ready) {
-		error(403, 'Turn on embeddings on the Assistant page first.');
-	}
+	const settings = await embeddingsSettings(db, userId);
+	if (!settings.ready) error(403, 'Turn on embeddings on the Assistant page first.');
 	if (payload.estimate === true) {
 		return Response.json(await estimateEmbeddingIndex(db, userId, { universeId }));
 	}
 	await enableEmbeddingIndex(db, userId, universeId);
-	const jobId = await queueEmbeddingsIndex({ userId, universeId });
+	const jobId = await queueEmbeddingsIndex({
+		userId,
+		universeId,
+		expect: { model: settings.model, server: settings.server }
+	});
 	if (jobId === 'coalesced') {
 		error(409, 'This universe is already being indexed. It carries on; this started nothing new.');
 	}

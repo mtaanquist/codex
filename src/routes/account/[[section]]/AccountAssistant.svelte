@@ -888,8 +888,12 @@
 				</div>
 				<div class="settings-actions">
 					{#if form?.scope === 'assistant-test' && 'reply' in form && form.reply}
-						<FormStatus success={`Reply: ${form.reply}`} />
-						<FormStatus error={form.message ?? null} />
+						<!-- A notice from the save goes with the reply, as it does after Save. -->
+						<FormStatus
+							success={form.message
+								? `Reply: ${form.reply} ${form.message}`
+								: `Reply: ${form.reply}`}
+						/>
 					{:else}
 						<FormStatus
 							error={(form?.scope === 'assistant-test' || form?.scope === 'assistant-endpoint') &&
@@ -1238,9 +1242,8 @@
 				<div class="settings-actions">
 					{#if form?.scope === 'embeddings-test' && 'dimensions' in form && form.dimensions}
 						<FormStatus
-							success={`Connected. Each passage becomes ${formatNumber(form.dimensions)} numbers.`}
+							success={`Connected. Each passage becomes ${formatNumber(form.dimensions)} numbers.${form.message ? ` ${form.message}` : ''}`}
 						/>
-						<FormStatus error={form.message ?? null} />
 					{:else}
 						<FormStatus
 							error={(form?.scope === 'embeddings' || form?.scope === 'embeddings-test') &&

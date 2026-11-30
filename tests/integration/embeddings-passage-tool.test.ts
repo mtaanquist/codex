@@ -798,6 +798,43 @@ describe('search_passages on the MCP endpoint', () => {
 		expect(outside).toBe(0);
 	});
 
+	it('sends nothing once access is lost while embed waits for its reads (#1931)', async () => {
+		await indexMain(alice);
+		let checks = 0;
+		let sent = 0;
+		const outcome = await dispatchToolCall(
+			{
+				db,
+				userId: alice.userId,
+				universeId: alice.universeId,
+				embedDeps: {
+					...embedDeps,
+					provider: {
+						async embed(request: { input: string[] }) {
+							sent += 1;
+							return {
+								vectors: request.input.map(vectorOf),
+								usage: { promptTokens: 1, completionTokens: 0 }
+							};
+						}
+					}
+				},
+				external: {
+					...external(() => {}),
+					// Allowed for the index check, revoked by embed's own read.
+					stillAllowed: async () => {
+						checks += 1;
+						return checks < 2;
+					}
+				}
+			},
+			{ id: 'x', ...searchCall }
+		);
+		expect(checks).toBe(2);
+		expect(sent).toBe(0);
+		expect(outcome).toMatchObject({ refused: true });
+	});
+
 	it('keeps its budget spent once the query is paid for (#1922)', async () => {
 		await indexMain(alice);
 		let paid = false;
@@ -819,8 +856,8 @@ describe('search_passages on the MCP endpoint', () => {
 			},
 			{ id: 'x', ...searchCall }
 		);
-		// An answer, not a call turned away (which would give the budget back).
-		expect(outcome).toEqual({ result: PASSAGES_BUSY, staged: false });
+		// Busy, but paid: the MCP endpoint keeps the budget spent (#1933).
+		expect(outcome).toEqual({ result: PASSAGES_BUSY, staged: false, busy: true, paid: true });
 		const usage = await db
 			.select()
 			.from(assistantUsage)

@@ -324,7 +324,12 @@ describe('indexing a universe', () => {
 				apiKey: '',
 				model: 'fake-embed'
 			});
-		const sea = { model: 'fake-embed', vector: vectorOf('sea') };
+		const sea = {
+			model: 'fake-embed',
+			server: 'custom http://embeddings.test',
+			vector: vectorOf('sea')
+		};
+		const seaThere = { ...sea, server: 'custom http://other-embeddings.test' };
 		// A new path on the same server keeps it.
 		await save('http://embeddings.test/v1/');
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
@@ -339,7 +344,7 @@ describe('indexing a universe', () => {
 		});
 		expect(await storyIndexOwner(db, storyId)).toBeNull();
 		expect(await storiesBehindIndex(db)).toEqual([]);
-		expect(await nearestChunks(db, userId, { universeId }, sea)).toEqual([]);
+		expect(await nearestChunks(db, userId, { universeId }, seaThere)).toEqual([]);
 		expect((await estimateEmbeddingIndex(db, userId, { universeId })).scenes).toBe(1);
 
 		// Going back makes it current again, with nothing sent.
@@ -365,7 +370,8 @@ describe('indexing a universe', () => {
 			{ server: 'custom http://other-embeddings.test' }
 		]);
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
-		expect(await nearestChunks(db, userId, { universeId }, sea)).toHaveLength(1);
+		expect(await nearestChunks(db, userId, { universeId }, seaThere)).toHaveLength(1);
+		expect(await nearestChunks(db, userId, { universeId }, sea)).toEqual([]);
 	});
 
 	it('keeps the index when the base URL is emptied (#1917)', async () => {
@@ -383,13 +389,24 @@ describe('indexing a universe', () => {
 		expect(emptied).not.toHaveProperty('moved');
 		expect(emptied).not.toHaveProperty('indexStale');
 		expect(await chunksOf(scene)).toHaveLength(1);
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
-			model: 'fake-embed'
-		});
+		const save = (endpoint: string) =>
+			saveEmbeddingsConfig(db, userId, {
+				enabled: true,
+				endpoint,
+				apiKey: '',
+				model: 'fake-embed'
+			});
+		// Back to the same server: nothing moved (#1930).
+		expect(await save('http://embeddings.test/v1')).toEqual({ ok: true });
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
+		// Emptied, then another server: a move that leaves the index stale.
+		await save('');
+		expect(await save('http://elsewhere.test/v1')).toMatchObject({
+			ok: true,
+			moved: true,
+			indexStale: true
+		});
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('model-changed');
 	});
 
 	it('says when a save leaves a finished index on the old model or server, and only then', async () => {
@@ -429,31 +446,52 @@ describe('indexing a universe', () => {
 		for (let i = 0; i < EMBED_BATCH_SIZE + 10; i += 1) await makeScene(storyId, `The sea ${i}.`, i);
 		await enableEmbeddingIndex(db, userId, universeId);
 		const endpoints: string[] = [];
-		const moving: EmbeddingsProvider = {
+		// One passage per scene, so the first request's scenes are stored in as
+		// many writes.
+		let firstBatch = 0;
+		const recording: EmbeddingsProvider = {
 			async embed(request, connection) {
 				endpoints.push(connection.endpoint);
-				if (endpoints.length === 1) {
-					await saveEmbeddingsConfig(db, userId, {
-						enabled: true,
-						endpoint: 'http://elsewhere.test/v1',
-						apiKey: '',
-						model: 'fake-embed'
-					});
-				}
-				return {
-					vectors: request.input.map(vectorOf),
-					usage: { promptTokens: request.input.length * 10, completionTokens: 0 }
-				};
+				if (endpoints.length === 1) firstBatch = request.input.length;
+				return provider.embed(request, connection, undefined as never);
 			}
 		};
-		const result = await indexScenes(db, {
+		// The move is saved once the first batch is stored: after the check
+		// that follows its request, before the next request is made. Only the
+		// run's expected model and server stop that request.
+		let writes = 0;
+		const racing = new Proxy(db, {
+			get(target, prop) {
+				const value = Reflect.get(target, prop);
+				if (prop === 'transaction') {
+					return async (...args: Parameters<Database['transaction']>) => {
+						const result = await target.transaction(...args);
+						writes += 1;
+						if (writes === firstBatch) {
+							await saveEmbeddingsConfig(db, userId, {
+								enabled: true,
+								endpoint: 'http://elsewhere.test/v1',
+								apiKey: '',
+								model: 'fake-embed'
+							});
+						}
+						return result;
+					};
+				}
+				return typeof value === 'function' ? value.bind(target) : value;
+			}
+		});
+		const result = await indexScenes(racing, {
 			userId,
 			scope: { universeId },
-			deps: { provider: moving, sleep: async () => {} }
+			deps: { provider: recording, sleep: async () => {} }
 		});
+		expect(writes).toBe(firstBatch);
 		expect(result).toMatchObject({ complete: false, modelChanged: true });
 		expect(endpoints).toEqual(['http://embeddings.test/v1']);
-		expect(await allChunks()).toEqual([]);
+		const stored = await allChunks();
+		expect(stored).toHaveLength(firstBatch);
+		expect(stored.every((c) => c.server === 'custom http://embeddings.test')).toBe(true);
 	});
 
 	it('says when a provider switch cleared the model name it carried over (#1903)', async () => {
@@ -698,7 +736,11 @@ describe('nearestChunks', () => {
 		await run();
 		await indexScenes(db, { userId: other, scope: { universeId }, deps });
 
-		const query = { model: 'fake-embed', vector: vectorOf('sea') };
+		const query = {
+			model: 'fake-embed',
+			server: 'custom http://embeddings.test',
+			vector: vectorOf('sea')
+		};
 		const found = await nearestChunks(db, userId, { universeId }, query, 2);
 		expect(found.map((f) => f.content)).toEqual(['Sea sea sea.', 'Love and the sea.']);
 		expect(found[0]).toMatchObject({
@@ -713,10 +755,13 @@ describe('nearestChunks', () => {
 
 		const inStory = await nearestChunks(db, userId, { storyId: second }, query, 5);
 		expect(inStory.map((f) => f.content)).toEqual(['Love and the sea.']);
-		// Another model, or another size, compares with nothing.
+		// Another model, size or server compares with nothing.
 		expect(await nearestChunks(db, userId, { universeId }, { ...query, model: 'x' })).toEqual([]);
+		expect(await nearestChunks(db, userId, { universeId }, { ...query, vector: [1, 0] })).toEqual(
+			[]
+		);
 		expect(
-			await nearestChunks(db, userId, { universeId }, { model: 'fake-embed', vector: [1, 0] })
+			await nearestChunks(db, userId, { universeId }, { ...query, server: 'custom http://x.test' })
 		).toEqual([]);
 	});
 
@@ -727,7 +772,11 @@ describe('nearestChunks', () => {
 		await enableEmbeddingIndex(db, userId, universeId);
 		await run();
 		await saveStoryLlmOverride(db, muted, { enabled: false });
-		const query = { model: 'fake-embed', vector: vectorOf('sea') };
+		const query = {
+			model: 'fake-embed',
+			server: 'custom http://embeddings.test',
+			vector: vectorOf('sea')
+		};
 		expect((await nearestChunks(db, userId, { universeId }, query)).map((f) => f.sceneId)).toEqual([
 			sea
 		]);
@@ -1057,6 +1106,29 @@ describe('the worker job', () => {
 			{ id: moved.id, data: { failed: true, reason: expect.stringMatching(/server changed/) } }
 		]);
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('partial');
+	});
+
+	it('sends nothing when the settings moved after the writer started a full index (#1929)', async () => {
+		await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		const { handlers, completed } = harness();
+		const queued = job({
+			userId,
+			universeId,
+			expect: { model: 'fake-embed', server: 'custom http://embeddings.test' }
+		});
+		await saveEmbeddingsConfig(db, userId, {
+			enabled: true,
+			endpoint: 'http://elsewhere.test/v1',
+			apiKey: '',
+			model: 'fake-embed'
+		});
+		await handlers.embeddingsIndex([queued]);
+		expect(inputs).toEqual([]);
+		expect(await allChunks()).toEqual([]);
+		expect(completed).toEqual([
+			{ id: queued.id, data: { failed: true, reason: expect.stringMatching(/server changed/) } }
+		]);
 	});
 
 	it('does not hand back upkeep stopped by a move to another server (#1923)', async () => {

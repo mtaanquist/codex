@@ -8,7 +8,11 @@ per-story mute, and the background jobs with their activity cards are all
 merged. The "Frontend wiring map" at the end records where each surface
 landed. The tools the Assistant calls are also offered to outside apps over
 an MCP endpoint (#1175, 2026-11-21; see "The same toolbox over MCP"), with the
-exceptions listed there. The design intent below still holds and the shipped code matches
+exceptions listed there. v4.1.0 added an embeddings model of the writer's
+own choosing (account settings, off by default), a per-universe search index
+of the writer's stories built with it, search by meaning in the command
+palette, the `search_passages` tool for the Assistant and outside apps, and
+passages that describe an entry in "Suggest details". The design intent below still holds and the shipped code matches
 its shape; where the text speaks of the work in the future tense, read it
 as the rationale that produced what is now built. Numbers and prompts
 marked TODO remain placeholders to calibrate against a real prose corpus.

@@ -60,7 +60,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		}
 		// Trying again does not help: the writer enters the key again.
 		if (err instanceof EmbeddingsKeyError) error(409, err.message);
-		logEvent('warn', 'search.meaning_failed', { userId, ...errorFields(err) });
+		// A palette closed or moved on: nothing failed.
+		if (!request.signal.aborted) {
+			logEvent('warn', 'search.meaning_failed', { userId, ...errorFields(err) });
+		}
 		error(
 			502,
 			'Your embeddings model could not be reached. Try again, or check it with Test connection on your account Assistant page.'
