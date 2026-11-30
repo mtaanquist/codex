@@ -373,7 +373,14 @@ describe('searchContext', () => {
 	});
 
 	it('finds a chapter with no title by the name it is shown under', async () => {
-		await db.insert(chapters).values({ storyId, position: 2, title: '' });
+		const [second] = await db
+			.insert(chapters)
+			.values({ storyId, position: 2, title: '' })
+			.returning({ id: chapters.id });
+		// An empty chapter takes no number, so this one holds a scene.
+		await db
+			.insert(scenes)
+			.values({ storyId, chapterId: second.id, globalPosition: 99, title: 'Later', bodyMd: '' });
 		const found = await searchContext(db, userId, 'chapter 2');
 		expect(found.filter((item) => item.kind === 'chapter').map((item) => item.label)).toEqual([
 			'Chapter 2'
@@ -387,7 +394,13 @@ describe('searchContext', () => {
 			.insert(chapters)
 			.values({ storyId, position: 1, title: null, role: 'prologue' })
 			.returning({ id: chapters.id });
-		await db.insert(chapters).values({ storyId, position: 3, title: '' });
+		const [third] = await db
+			.insert(chapters)
+			.values({ storyId, position: 3, title: '' })
+			.returning({ id: chapters.id });
+		await db
+			.insert(scenes)
+			.values({ storyId, chapterId: third.id, globalPosition: 99, title: 'Later', bodyMd: '' });
 		const shown = async (query: string) =>
 			(await searchContext(db, userId, query))
 				.filter((item) => item.kind === 'chapter')

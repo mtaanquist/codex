@@ -93,7 +93,7 @@ import { remapPendingMarkers } from '../lib/server/markers.ts';
 import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
 import { insertNotifications } from '../lib/server/notify-core.ts';
 import { storyIsLive } from '../lib/server/universe-scope.ts';
-import { chapterOrdinal } from '../lib/server/chapter-sql.ts';
+import { chapterOrdinal, ordinalOf } from '../lib/server/chapter-sql.ts';
 import { chapterLabel, chapterRoleOf } from '../lib/chapter-role.ts';
 import { shouldNotifyWriter, withJobRunSignal } from './job-guard.ts';
 import { capContinueAdvice, capStopPhrase } from '../lib/format.ts';
@@ -551,7 +551,7 @@ export function createHandlers(deps: WorkerDeps) {
 			? 'your chapter'
 			: chapter.title?.trim() || chapterRoleOf(chapter.role)
 				? `the chapter "${chapterLabel(chapter, null)}"`
-				: chapterLabel(chapter, Number(chapter.ordinal));
+				: chapterLabel(chapter, ordinalOf(chapter.ordinal));
 		// A chapter deleted meanwhile leaves its scenes, and their drafts, in the
 		// story.
 		const href = chapter ? chapterDraftHref(storyId, chapterId) : `/stories/${storyId}`;

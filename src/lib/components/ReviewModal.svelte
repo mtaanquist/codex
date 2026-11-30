@@ -57,7 +57,7 @@
 	const chapter = $derived(chapters.find((c) => c.id === chapterId) ?? null);
 
 	function chapterLabel(c: { id: string }): string {
-		return chapterLabels(chapters)[chapters.findIndex((x) => x.id === c.id)];
+		return chapterLabels(chapters, scenes)[chapters.findIndex((x) => x.id === c.id)];
 	}
 
 	// Which levels are offered, narrowed to what the context allows.

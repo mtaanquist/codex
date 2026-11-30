@@ -8,7 +8,7 @@ import { noteIsLive, storyAssistantOn, storyIsLive } from '../universe-scope.ts'
 import { storySkeleton } from './context/sources.ts';
 import { chapterSummaryToSend } from './chapter-summary-request.ts';
 import { tokensForChars } from './context/budgets.ts';
-import { chapterOrdinal, chapterShown } from '../chapter-sql.ts';
+import { chapterOrdinal, chapterShown, ordinalOf } from '../chapter-sql.ts';
 import {
 	MAX_ATTACHMENT_LABEL,
 	type AttachmentEntityType,
@@ -77,8 +77,8 @@ async function chapterText(db: Database, userId: string, id: string) {
 	const parts = summary ? [`Summary: ${summary}`] : [];
 	for (const scene of rows) parts.push(`## ${sceneName(scene.title)}\n\n${scene.body}`);
 	return {
-		label: chapterLabel(chapter, Number(chapter.ordinal)),
-		title: `${chapterLabel(chapter, Number(chapter.ordinal))} from ${chapter.story}`,
+		label: chapterLabel(chapter, ordinalOf(chapter.ordinal)),
+		title: `${chapterLabel(chapter, ordinalOf(chapter.ordinal))} from ${chapter.story}`,
 		text: parts.join('\n\n')
 	};
 }
@@ -137,7 +137,7 @@ async function storyText(db: Database, userId: string, id: string, book: boolean
 			.from(chapters)
 			.where(eq(chapters.storyId, id))
 			.orderBy(asc(chapters.position));
-		const labels = chapterLabels(chapterRows);
+		const labels = chapterLabels(chapterRows, rows);
 		const chapterNames = new Map(chapterRows.map((chapter, index) => [chapter.id, labels[index]]));
 		// undefined until the first scene, so a book that opens outside a chapter
 		// gets its heading too.
@@ -394,7 +394,7 @@ export async function searchContext(
 		...chapterRows.map((row) => ({
 			kind: 'chapter' as const,
 			id: row.id,
-			label: chapterLabel(row, Number(row.ordinal)),
+			label: chapterLabel(row, ordinalOf(row.ordinal)),
 			sublabel: row.story
 		})),
 		...sceneRows.map((row) => ({

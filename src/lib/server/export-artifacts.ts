@@ -88,7 +88,7 @@ export function buildEditionHtml(
 			.join('\n<hr class="scene-break"/>\n');
 
 	const sections: string[] = [];
-	const titles = chapterLabels(content.chapters);
+	const titles = chapterLabels(content.chapters, content.scenes);
 	content.chapters.forEach((chapter, index) => {
 		const inChapter = content.scenes.filter((scene) => scene.chapterId === chapter.id);
 		if (inChapter.length === 0) return;

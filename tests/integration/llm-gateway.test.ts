@@ -1115,6 +1115,48 @@ describe('gateway tool loop', () => {
 		expect(allUnfiled).toContain(sceneId);
 	});
 
+	it('list_scenes gives each chapter the label the writer sees (#1900)', async () => {
+		await configure(true);
+		const { storyId, sceneId } = await seedStoryScene('Once.');
+		const [prologue, , first] = await db
+			.insert(schema.chapters)
+			.values([
+				{ storyId, position: 1, title: null, role: 'prologue' },
+				{ storyId, position: 2, title: null },
+				{ storyId, position: 3, title: null }
+			])
+			.returning({ id: schema.chapters.id });
+		await db
+			.insert(scenes)
+			.values({ storyId, chapterId: prologue.id, globalPosition: 2, title: 'Before', bodyMd: 'x' });
+		await db.update(scenes).set({ chapterId: first.id }).where(eq(scenes.id, sceneId));
+		const script = scriptedProvider([
+			{ content: '', toolCalls: [{ id: 'c1', name: 'list_scenes', arguments: '{}' }] },
+			{ content: 'Done.' }
+		]);
+		await complete(
+			db,
+			{
+				userId,
+				storyId,
+				role: 'chat',
+				enableTools: true,
+				messages: [{ role: 'user', content: 'what chapters are there?' }]
+			},
+			{ provider: script.provider, http: noHttp }
+		);
+		const toolMessage = script.seen[1].find((m) => m.role === 'tool');
+		const listed = JSON.parse(toolMessage!.content) as {
+			stories: { storyId: string; chapters: { title: string | null; label: string }[] }[];
+		};
+		const story = listed.stories.find((s) => s.storyId === storyId)!;
+		expect(story.chapters.map((c) => [c.title, c.label])).toEqual([
+			[null, 'Prologue'],
+			[null, 'Untitled chapter'],
+			[null, 'Chapter 1']
+		]);
+	});
+
 	it('a write tool stages a suggestion authored by the Assistant and changes nothing', async () => {
 		await configure(true, 'balanced', 'Muse');
 		const { storyId, sceneId } = await seedStoryScene('The cat sat on the mat.');

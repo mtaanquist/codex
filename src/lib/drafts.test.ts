@@ -192,7 +192,7 @@ describe('compareDrafts', () => {
 			}
 		);
 		expect(result.chapterRetypes).toEqual([
-			{ id: 'c1', title: 'Chapter 1', before: 'Regular chapter', after: 'Prologue' },
+			{ id: 'c1', title: null, before: 'Regular chapter', after: 'Prologue' },
 			{ id: 'c2', title: 'Last', before: 'Epilogue', after: 'Regular chapter' }
 		]);
 		// A new name that comes only from the type is not a rename.
@@ -201,8 +201,8 @@ describe('compareDrafts', () => {
 
 	it('does not list an untitled chapter given its own fallback name', () => {
 		const result = compareDrafts(
-			{ chapters: [{ id: 'c1', title: null, summaryMd: null }], scenes: [] },
-			{ chapters: [{ id: 'c1', title: 'Chapter 1', summaryMd: null }], scenes: [] }
+			{ chapters: [{ id: 'c1', title: null, summaryMd: null }], scenes: [scene('a', 'c1')] },
+			{ chapters: [{ id: 'c1', title: 'Chapter 1', summaryMd: null }], scenes: [scene('a', 'c1')] }
 		);
 		expect(result.chapterRenames).toEqual([]);
 	});

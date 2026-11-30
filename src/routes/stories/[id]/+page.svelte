@@ -61,7 +61,7 @@
 	} from '#lib/editor-view';
 
 	let { data }: { data: PageData } = $props();
-	const chapterNames = $derived(chapterLabels(data.chapters));
+	const chapterNames = $derived(chapterLabels(data.chapters, data.scenes));
 
 	// The platform's modifier labels for shortcut hints; SSR says Ctrl/Alt.
 	let mod = $state<'Cmd' | 'Ctrl'>('Ctrl');

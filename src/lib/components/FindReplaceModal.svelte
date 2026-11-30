@@ -23,7 +23,7 @@
 	}: {
 		storyId: string;
 		chapters: { id: string; title: string | null; role?: ChapterRole | null }[];
-		scenes: { id: string; title: string | null }[];
+		scenes: { id: string; chapterId: string | null; title: string | null }[];
 		// Lands the open editors' pending saves; an error message when it could not.
 		prepare: () => Promise<string | null>;
 		// Reloads the editors on the replaced text.
@@ -84,7 +84,7 @@
 	function chapterLabel(id: string | null): string {
 		const index = chapters.findIndex((c) => c.id === id);
 		if (index === -1) return 'No chapter';
-		return chapterLabels(chapters)[index];
+		return chapterLabels(chapters, scenes)[index];
 	}
 	const sceneTitle = (id: string, fallback: string | null) =>
 		scenes.find((s) => s.id === id)?.title?.trim() || fallback?.trim() || 'Untitled scene';

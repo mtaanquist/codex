@@ -75,7 +75,7 @@ export class PromptArgumentError extends Error {}
 type Args = Record<string, unknown>;
 
 // The longest free-text argument that is not a brief (a name, a query, a
-// chapter title).
+// chapter label).
 const MAX_SHORT_TEXT = 200;
 
 function text(args: Args, name: string, max: number, required = true): string {
@@ -252,7 +252,7 @@ const PROMPTS: PromptDef[] = [
 			{
 				name: 'chapter',
 				description:
-					'Optional. The title of one chapter, as list_scenes shows it. Leave out to go through the story chapter by chapter.',
+					'Optional. The label of one chapter, as list_scenes shows it (its title, or a name such as "Chapter 3" or "Prologue" when it has none). Leave out to go through the story chapter by chapter.',
 				required: false
 			}
 		],
@@ -382,7 +382,8 @@ const PROMPTS: PromptDef[] = [
 			STORY,
 			{
 				name: 'chapter',
-				description: 'The title of the chapter, as list_scenes shows it.',
+				description:
+					'The label of the chapter, as list_scenes shows it (its title, or a name such as "Chapter 3" or "Prologue" when it has none).',
 				required: true
 			},
 			{ name: 'brief', description: 'What happens in the chapter.', required: true },

@@ -424,7 +424,11 @@
 						{/each}
 						{#each compare.chapterRetypes as retype (retype.id)}
 							<li>
-								Chapter "{retype.title}" changed type from "{retype.before}" to "{retype.after}".
+								{#if retype.title}
+									Chapter "{retype.title}" changed type from "{retype.before}" to "{retype.after}".
+								{:else}
+									An untitled chapter changed type from "{retype.before}" to "{retype.after}".
+								{/if}
 							</li>
 						{/each}
 					</ul>

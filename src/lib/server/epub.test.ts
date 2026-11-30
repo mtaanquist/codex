@@ -84,7 +84,7 @@ describe('buildEpub with chapter roles', () => {
 		expect(opf).toMatch(/<spine>\s*<itemref idref="nav" linear="no"\/>/);
 	});
 
-	it('keeps the old numbering for a book without roles', async () => {
+	it('numbers chapters without gaps, leaving out an empty one (#1898)', async () => {
 		const file = await epubFiles({
 			chapters: [
 				{ id: 'a', title: null },
@@ -92,8 +92,9 @@ describe('buildEpub with chapter roles', () => {
 			],
 			scenes: [{ chapterId: 'b', title: null, bodyMd: 'Only b.' }]
 		});
-		// An empty chapter is skipped but still counted, as in the outline.
-		expect(file('ch2.xhtml')).toContain('<h1>Chapter 2</h1>');
+		// The empty chapter is skipped and not counted, as in the outline and
+		// an edition.
+		expect(file('ch2.xhtml')).toContain('<h1>Chapter 1</h1>');
 		expect(file('nav.xhtml')).toContain('<a epub:type="bodymatter" href="ch2.xhtml">');
 	});
 });

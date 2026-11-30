@@ -72,6 +72,21 @@ describe('buildEditionHtml', () => {
 		expect(html).toContain('<h2>Chapter 2</h2>');
 	});
 
+	it('numbers chapters without counting an empty one (#1898)', () => {
+		const withEmpty = editionStoryContent({
+			chapters: [
+				{ title: null, scenes: [{ title: null, bodyMd: 'First.' }] },
+				{ title: null, scenes: [] },
+				{ title: null, scenes: [{ title: null, bodyMd: 'Second.' }] }
+			],
+			unfiled: []
+		});
+		const html = buildEditionHtml({ title: 'Book', author: null }, withEmpty, new Map());
+		expect(html).toContain('<h2>Chapter 1</h2>');
+		expect(html).toContain('<h2>Chapter 2</h2>');
+		expect(html).not.toContain('Chapter 3');
+	});
+
 	it('escapes html in titles and omits a missing author', () => {
 		const html = buildEditionHtml({ title: '<b>Sly</b> & Co', author: null }, content, new Map());
 		expect(html).toContain('&lt;b&gt;Sly&lt;/b&gt; &amp; Co');

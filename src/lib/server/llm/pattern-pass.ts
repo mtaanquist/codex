@@ -195,7 +195,11 @@ async function chapterNames(db: Database, storyId: string) {
 		.from(chapters)
 		.where(eq(chapters.storyId, storyId))
 		.orderBy(asc(chapters.position));
-	const labels = chapterLabels(rows);
+	const placed = await db
+		.select({ chapterId: scenes.chapterId })
+		.from(scenes)
+		.where(and(eq(scenes.storyId, storyId), isNull(scenes.deletedAt)));
+	const labels = chapterLabels(rows, placed);
 	return new Map(rows.map((row, index) => [row.id, labels[index]]));
 }
 

@@ -122,7 +122,7 @@ export async function buildEpub(
 				return renderEpubMarkdown(body);
 			})
 			.join('\n<hr class="scene-break"/>\n');
-	const titles = chapterLabels(chapterList);
+	const titles = chapterLabels(chapterList, sceneList);
 	chapterList.forEach((chapter, index) => {
 		const inChapter = sceneList.filter((scene) => scene.chapterId === chapter.id);
 		if (inChapter.length === 0) return;
