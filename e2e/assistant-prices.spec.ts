@@ -242,7 +242,7 @@ test('keys typed at once while another field saves all stay in the field (#1896)
 test('the search index list reloads when indexing found running after a reload ends', async ({
 	page
 }) => {
-	const universeId = await withDb(async (pool) => {
+	const { universeId, universeName } = await withDb(async (pool) => {
 		const { rows } = await pool.query<{ id: string }>(
 			`update users set llm_config = $2 where email = $1 returning id`,
 			[
@@ -282,7 +282,7 @@ test('the search index list reloads when indexing found running after a reload e
 			ownerId,
 			id
 		]);
-		return id;
+		return { universeId: id, universeName: name };
 	});
 
 	// The page finds the index running, as after a reload, and it then ends.
@@ -303,7 +303,7 @@ test('the search index list reloads when indexing found running after a reload e
 	await gotoReady(page, '/account/assistant');
 	const row = page
 		.locator('#assistant-embeddings-index .list-row')
-		.filter({ has: page.locator('.list-title', { hasText: /^Index \d+$/ }) });
+		.filter({ has: page.locator('.list-title', { hasText: universeName }) });
 	await expect(row.locator('.list-sub')).toContainText('Indexing:');
 
 	await withDb((pool) =>
@@ -363,14 +363,13 @@ test('moving embeddings to another server keeps the search index and says it nee
 		.locator('#assistant-embeddings-index .list-row')
 		.filter({ has: page.locator('.list-title', { hasText: universeName }) });
 
-	// The same machine under another name is another server. Enter saves it
-	// and tests it, without asking, and the index reads as made with another
-	// server.
-	const saved = page.waitForResponse(/\?\/testEmbeddings$/);
+	// The same machine under another name is another server. It saves without
+	// asking, and the index reads as made with another server.
+	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
 	await url.fill('http://127.0.0.1:11434/v1');
-	await url.press('Enter');
+	await url.blur();
 	await saved;
-	await expect(section.getByRole('alert')).toContainText(
+	await expect(section.locator('.fs-ok')).toContainText(
 		'Your search index was made with the previous model or server.'
 	);
 	await expect(prompt).toHaveCount(0);
