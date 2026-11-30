@@ -338,7 +338,14 @@ tool's answer, and a cap hold stops the run at its next request as any cap
 does. Output is bounded: `limit` 1 to 20 (default 8), each passage at most
 1,500 characters, the query at most 1,000. Passages are the text as last
 indexed, so the description tells the model to read the scene before quoting
-or editing. The `minimal` tool profile leaves it out.
+or editing. The `minimal` tool profile leaves it out. An endpoint's failure
+reaches the chat model as a fixed message (the detail is logged), since its
+text may say more than the writer meant to send another provider; the
+EmbeddingsKeyError text, which is ours, passes. On the MCP endpoint it has a
+budget of its own (`PASSAGE_CALLS_PER_MINUTE`, 30 a grant and 60 a writer, as
+tight as search by meaning in the app) and its own call gate (`passageGate`,
+one at a time per writer), so a slow embeddings endpoint never holds the
+places of the writer's other reads.
 
 ### Unnamed passages in Suggest details (#1786)
 

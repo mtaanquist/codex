@@ -59,6 +59,10 @@ export const TOKEN_PER_MINUTE = 120;
 // their apps, so connecting several does not multiply the first number.
 export const READ_CALLS_PER_MINUTE = 120;
 export const READ_CALLS_PER_MINUTE_PER_USER = 240;
+// The same for passage search, which sends each query to the writer's paid
+// embeddings model: as tight as search by meaning in the app (60 a minute).
+export const PASSAGE_CALLS_PER_MINUTE = 30;
+export const PASSAGE_CALLS_PER_MINUTE_PER_USER = 60;
 // The same for calls that stage something for the writer to decide on.
 export const STAGING_CALLS_PER_MINUTE = 30;
 export const STAGING_CALLS_PER_MINUTE_PER_USER = 60;
@@ -85,6 +89,12 @@ export const MAX_READ_CALLS_RUNNING = 3;
 // Reading calls of one writer that may wait for a place, and for how long. A
 // call past either is told to try again.
 export const MAX_READ_CALLS_WAITING = 20;
+// Passage searches one writer may have running at once, in the whole process,
+// and waiting. Each waits on the writer's embeddings endpoint, which may be
+// slow, so they have places of their own rather than the reading calls'.
+export const MAX_PASSAGE_CALLS_PER_WRITER = 1;
+export const MAX_PASSAGE_CALLS_RUNNING = 2;
+export const MAX_PASSAGE_CALLS_WAITING = 4;
 export const READ_WAIT_TIMEOUT_MS = 10_000;
 // The longest a staging call waits for its turn before it is told to try
 // again.
