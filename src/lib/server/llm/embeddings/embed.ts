@@ -35,11 +35,33 @@ export class EmbeddingsDisabledError extends Error {
 // with.
 export const MODEL_CHANGED_MESSAGE =
 	'The embeddings model or server changed while indexing. Index again to use the new one.';
+// The writer changed the price after starting a full index: it runs only on
+// the price they saw in the estimate.
+export const PRICE_CHANGED_MESSAGE =
+	'The embeddings price changed after indexing started. Check the new estimate and index again.';
 export class ModelChangedError extends Error {
-	constructor() {
-		super(MODEL_CHANGED_MESSAGE);
+	constructor(message = MODEL_CHANGED_MESSAGE) {
+		super(message);
 		this.name = 'ModelChangedError';
 	}
+}
+
+// What a run started on: the model and server (see embeddingsServer) and, for
+// a run the writer started from an estimate, the price per token (null for
+// none). An absent price is not checked.
+export type RunExpect = { model: string; server: string; price?: number | null };
+
+// The reason settings saved since a run started stop it, or null when they
+// are still the ones it expects.
+export function expectChanged(
+	expect: RunExpect,
+	now: { model: string; server: string; price?: { prompt: number } }
+): string | null {
+	if (expect.model !== now.model || expect.server !== now.server) return MODEL_CHANGED_MESSAGE;
+	if (expect.price !== undefined && expect.price !== (now.price?.prompt ?? null)) {
+		return PRICE_CHANGED_MESSAGE;
+	}
+	return null;
 }
 
 // Texts per request. Well inside every supported server's limit (OpenAI takes
@@ -63,9 +85,9 @@ export type EmbedOptions = {
 	// The request itself runs outside it. A usage row follows a request that
 	// was paid for, so the slot must not give up on it.
 	slot?: <T>(work: () => Promise<T>, paid: boolean) => Promise<T>;
-	// The model and server (see embeddingsServer) a run started with. Settings
-	// saved since are refused with ModelChangedError before anything is sent.
-	expect?: { model: string; server: string };
+	// What a run started on (see RunExpect). Settings saved since are refused
+	// with ModelChangedError before anything is sent.
+	expect?: RunExpect;
 };
 
 const noSlot = <T>(work: () => Promise<T>) => work();
@@ -179,9 +201,8 @@ export async function embed(
 			http: deps.http ?? egressHttpRequest(await egressPolicy(db))
 		};
 	}, false);
-	if (opts.expect && (opts.expect.model !== config.model || opts.expect.server !== config.server)) {
-		throw new ModelChangedError();
-	}
+	const changed = opts.expect && expectChanged(opts.expect, config);
+	if (changed) throw new ModelChangedError(changed);
 	if (texts.some((text) => !text.trim())) throw new Error('Cannot embed an empty text.');
 	const provider = deps.provider ?? openaiEmbeddings;
 	const sleep = deps.sleep ?? realSleep;

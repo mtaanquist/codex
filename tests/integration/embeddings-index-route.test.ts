@@ -30,7 +30,7 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'embeddings-index-route-secre
 type Queued = {
 	userId: string;
 	universeId: string;
-	expect: { model: string; server: string };
+	expect: { model: string; server: string; price: number | null };
 };
 const queued: Queued[] = [];
 const cancelled: [string, string][] = [];
@@ -163,14 +163,9 @@ describe('the search index route', () => {
 
 		const started = await call('POST', { universeId, estimated: ESTIMATED });
 		expect(await started.json()).toEqual({ ok: true, jobId: 'job-1' });
-		// The job carries the model and server the writer started it on (#1929).
-		expect(queued).toEqual([
-			{
-				userId,
-				universeId,
-				expect: { model: 'fake-embed', server: 'custom http://embeddings.test' }
-			}
-		]);
+		// The job carries the model, server and price the writer started it on
+		// (#1929, #1952).
+		expect(queued).toEqual([{ userId, universeId, expect: ESTIMATED }]);
 		expect(await db.select().from(embeddingIndexes)).toHaveLength(1);
 	});
 
@@ -225,7 +220,11 @@ describe('the search index route', () => {
 		});
 		expect(started.status).toBe(200);
 		expect(queued).toEqual([
-			{ userId, universeId, expect: { model: 'fake-embed', server: 'custom http://other.test' } }
+			{
+				userId,
+				universeId,
+				expect: { model: 'fake-embed', server: 'custom http://other.test', price: null }
+			}
 		]);
 	});
 

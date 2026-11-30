@@ -40,6 +40,21 @@ server-side alternative (a hidden field naming the provider the form was
 drawn for) was set aside: it would also clear a model typed for the new
 provider.
 
+v4.1.0 review round 7, embeddings (2026-11-30, `fix/v4.1-review-7-embeddings`,
+#1952 #1953). A full index the writer starts now carries the price of the
+estimate in its job (`expect.price`, from `estimatedWith`), beside the model
+and server. The run checks it at the start, `embed` checks it before each
+request, and the check after each request reads it too, so a price changed or
+cleared after the start stops the run (failed, "the embeddings price
+changed") instead of running at the new price or unmetered. Upkeep and jobs
+queued before this carry no price and are not checked on it. A 412 from the
+index start no longer flashes a failed Background jobs card (`launchJob`
+takes `quietStatuses`), and a start clears the earlier 412 note. A price
+typed while the custom base URL is empty is kept for the first base URL
+entered, like the key (`priceForNextServer` in the stored settings); a price
+only carried into the empty box is still dropped on a move. The autosave
+items of #1953 are in `fix/v4.1-review-7-autosave`.
+
 v4.1.0 review round 6, embeddings (2026-11-30, `fix/v4.1-review-6-embeddings`,
 #1942 #1943 #1944). Starting an index is now tied to the estimate the writer
 saw: the estimate returns the model, server and price it was made with, the

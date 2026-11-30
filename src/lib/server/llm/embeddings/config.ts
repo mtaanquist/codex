@@ -38,6 +38,9 @@ export type StoredEmbeddingsConfig = {
 	// if any. The price, a move and a stale index are judged against it, so
 	// emptying the box and entering a URL again reads as one change.
 	lastServer?: string;
+	// The price was typed while a custom base URL was empty: like the key, it
+	// is for the first base URL entered.
+	priceForNextServer?: true;
 };
 
 // Which server makes the vectors: a provider, or a custom server by its
@@ -86,7 +89,8 @@ export function normaliseEmbeddings(raw: unknown): StoredEmbeddingsConfig {
 		dimensions: normaliseDimensions(value.dimensions),
 		keyServer: typeof value.keyServer === 'string' && value.keyServer ? value.keyServer : undefined,
 		lastServer:
-			typeof value.lastServer === 'string' && value.lastServer ? value.lastServer : undefined
+			typeof value.lastServer === 'string' && value.lastServer ? value.lastServer : undefined,
+		priceForNextServer: value.priceForNextServer === true ? true : undefined
 	};
 }
 
@@ -339,13 +343,18 @@ export async function saveEmbeddingsConfig(
 		input.pricePerToken === undefined
 			? existing.pricePerToken
 			: (normalisePrice(input.pricePerToken) ?? undefined);
+	const carried = existing.pricePerToken !== undefined && sent === existing.pricePerToken;
 	// A price the form only carried over (unchanged) is dropped on a switch; one
-	// typed in the same save is kept.
-	const dropPrice =
-		(serverChanged || modelChanged) &&
-		existing.pricePerToken !== undefined &&
-		sent === existing.pricePerToken;
+	// typed in the same save is kept, as is one typed while the custom base URL
+	// was empty when the first base URL is entered.
+	const keptForServer =
+		existing.priceForNextServer === true && !preset && !!endpoint && !modelChanged;
+	const dropPrice = (serverChanged || modelChanged) && carried && !keptForServer;
 	const pricePerToken = dropPrice ? undefined : sent;
+	const priceForNextServer =
+		server === NO_CUSTOM_SERVER &&
+		pricePerToken !== undefined &&
+		(!carried || existing.priceForNextServer === true);
 	const dimensions =
 		providerChanged || endpoint !== existing.endpoint || model !== existing.model
 			? undefined
@@ -360,7 +369,8 @@ export async function saveEmbeddingsConfig(
 		...(pricePerToken === undefined ? {} : { pricePerToken }),
 		...(dimensions === undefined ? {} : { dimensions }),
 		...(keyServer === undefined ? {} : { keyServer }),
-		...(lastServer === undefined ? {} : { lastServer })
+		...(lastServer === undefined ? {} : { lastServer }),
+		...(priceForNextServer ? { priceForNextServer: true as const } : {})
 	};
 	// The whole embeddings object is replaced; the Assistant's keys beside it
 	// are left alone by the merge.

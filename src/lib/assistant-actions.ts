@@ -99,6 +99,8 @@ async function launchJob(opts: {
 	startFallback: string;
 	track: Omit<Parameters<typeof trackJob>[0], 'jobId' | 'kind'>;
 	onJobId?: JobIdHandler;
+	// Refusals the caller shows itself, through onJobId: no failure card.
+	quietStatuses?: number[];
 }): Promise<void> {
 	let response: Response;
 	try {
@@ -123,6 +125,7 @@ async function launchJob(opts: {
 			void resumeRunningJobs();
 			return;
 		}
+		if (opts.quietStatuses?.includes(response.status)) return;
 		flashActivity('failed', opts.failLabel, message);
 		return;
 	}
@@ -263,7 +266,8 @@ export const EMBEDDINGS_INDEX_PATH = `${resolve('/account/[[section]]', { sectio
 // Queues the full search index of the writer's stories in a universe and
 // tracks it in the activity center. Resolves when the job settles. estimated
 // is the model, server and price of the estimate the writer saw: the server
-// refuses with 412 when the settings no longer match it.
+// refuses with 412 when the settings no longer match it, which onJobId hears
+// and no failure card shows.
 export async function startEmbeddingsIndex(opts: {
 	universeId: string;
 	name: string;
@@ -275,6 +279,7 @@ export async function startEmbeddingsIndex(opts: {
 		payload: { universeId: opts.universeId, estimated: opts.estimated },
 		kind: 'embeddings',
 		onJobId: opts.onJobId,
+		quietStatuses: [412],
 		failLabel: `Could not index ${opts.name}`,
 		startFallback: 'Could not start indexing.',
 		track: {
