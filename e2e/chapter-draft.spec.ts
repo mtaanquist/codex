@@ -35,7 +35,7 @@ async function chapterOfTwo(page: Page, stamp: number): Promise<string> {
 	await page.getByRole('button', { name: 'Create story' }).click();
 	await expect(page).toHaveURL(`/stories/flight-${stamp}`);
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page.locator('.scene-row')).toHaveCount(1);
 	await page.getByRole('button', { name: 'New scene' }).click();

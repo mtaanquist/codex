@@ -17,7 +17,7 @@ test('a form action keeps the open scene', async ({ page }) => {
 	await page.getByRole('button', { name: 'Create story' }).click();
 	await expect(page.locator('.story-title')).toHaveText('Stays put');
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 	const sceneUrl = page.url();

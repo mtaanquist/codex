@@ -22,7 +22,7 @@ test('scene trash and chapter tools', async ({ page }) => {
 
 	// An untitled chapter, renamed through the right-click menu.
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await (
 		await openRowMenu(page, page.locator('.chapter-row'))
 	)
@@ -35,7 +35,7 @@ test('scene trash and chapter tools', async ({ page }) => {
 	// A second chapter, made a prologue from the menu: untitled, it shows its
 	// role, and survives a reload.
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name').nth(1)).toHaveText('Chapter 2');
+	await expect(page.locator('.chapter-name').nth(1)).toHaveText('Untitled chapter');
 	const roleMenu = await openRowMenu(page, page.locator('.chapter-row').nth(1));
 	await roleMenu.getByRole('menuitem', { name: 'Chapter type' }).hover();
 	await roleMenu.getByRole('menuitemradio', { name: 'Prologue' }).click();
@@ -49,7 +49,7 @@ test('scene trash and chapter tools', async ({ page }) => {
 		'true'
 	);
 	await clearMenu.getByRole('menuitemradio', { name: 'Regular chapter' }).click();
-	await expect(page.locator('.chapter-name').nth(1)).toHaveText('Chapter 2');
+	await expect(page.locator('.chapter-name').nth(1)).toHaveText('Untitled chapter');
 	await (
 		await openRowMenu(page, page.locator('.chapter-row').nth(1))
 	)

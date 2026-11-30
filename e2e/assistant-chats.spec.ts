@@ -655,7 +655,7 @@ for (const unfinished of UNFINISHED) {
 		const { panel } = await freshStoryPanel(page, 'Broken');
 		// An open scene, so a reply that can be inserted shows its button.
 		await page.getByRole('button', { name: 'New chapter' }).click();
-		await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+		await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 		await page.getByRole('button', { name: 'New scene' }).click();
 		await expect(page).toHaveURL(/scene=/);
 		const sent: { role: string; content: string }[][] = [];

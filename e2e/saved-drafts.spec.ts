@@ -23,7 +23,7 @@ test('save a draft, switch to it, and restore a scene', async ({ page }) => {
 	await expect(path.getByRole('button', { name: 'Working draft' })).toHaveCount(0);
 
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 	await page.getByRole('textbox', { name: 'Scene text' }).click();

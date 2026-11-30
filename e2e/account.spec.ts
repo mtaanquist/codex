@@ -419,7 +419,7 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	// Assistant submenu; asking about the selection puts a reference chip into
 	// the chat composer, removable before sending.
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 	await page.locator('.cm-content').click();
