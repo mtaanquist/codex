@@ -498,7 +498,7 @@ export async function queueEmbeddingsIndex(input: {
 }
 
 // Cancels the writer's unsettled index jobs for a universe and its stories,
-// for Stop indexing, so a run does not keep paying for passages that are then
+// for Delete index, so a run does not keep paying for passages that are then
 // thrown away.
 export async function cancelEmbeddingsJobs(userId: string, universeId: string): Promise<void> {
 	try {

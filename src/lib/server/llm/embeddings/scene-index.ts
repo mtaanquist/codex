@@ -7,6 +7,7 @@ import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
 import { chunkHash, chunkScene, WHITE_SPACE_CLASS } from './chunks.ts';
 import { embeddingsSettings, EmbeddingsKeyError } from './config.ts';
+import { EMBEDDING_PRESETS } from './presets.ts';
 import { isTransientFailure } from '../retry.ts';
 import {
 	embed,
@@ -186,6 +187,15 @@ export type IndexResult = {
 
 type Work = { scene: StaleScene; passages: Passage[]; missing: string[] };
 
+// The writer changed the model while a run was going: the vectors it now gets
+// belong to the new model, which a full index has to start over with.
+class ModelChangedError extends Error {
+	constructor() {
+		super('The embeddings model changed while indexing. Index again to use the new one.');
+		this.name = 'ModelChangedError';
+	}
+}
+
 // Brings the scope's scenes up to date: passages whose text is unchanged keep
 // their vector, the rest are embedded, a batch of about 64 at a time across
 // scenes. Vectors of another model are never kept. Stops at the spend
@@ -254,6 +264,7 @@ export async function indexScenes(
 				{ meter, storyId: work.scene.storyId, signal: opts.signal },
 				opts.deps
 			);
+			if (again.model !== config.model) throw new ModelChangedError();
 			passages = passages.map((p, i) => ({ ...p, vector: again.vectors[i] }));
 			dimensions = again.dimensions;
 			sent += passages.length;
@@ -277,6 +288,7 @@ export async function indexScenes(
 			{ meter, storyId, signal: opts.signal },
 			opts.deps
 		);
+		if (embedded.model !== config.model) throw new ModelChangedError();
 		let offset = 0;
 		for (const work of group) {
 			await finish(work, embedded, offset);
@@ -321,7 +333,8 @@ export async function indexScenes(
 		} else if (opts.signal?.aborted) result.aborted = true;
 		else {
 			result.error = err instanceof Error ? err.message : 'The embeddings request failed.';
-			if (isTransientFailure(err) && !(err instanceof EmbeddingsKeyError)) result.retryable = true;
+			const final = err instanceof EmbeddingsKeyError || err instanceof ModelChangedError;
+			if (isTransientFailure(err) && !final) result.retryable = true;
 			logEvent('warn', 'embeddings.index_failed', { userId, ...errorFields(err) });
 		}
 	} finally {
@@ -410,12 +423,16 @@ export async function removeEmbeddingIndex(
 	});
 }
 
-// The SQL test for an account whose embeddings may run: the Assistant on, and
-// embeddings on with a model. `usr` is the users row.
+// The SQL test for an account whose embeddings may run, as embeddingsReady
+// tells it: the Assistant on, and embeddings on with a model (and a key on a
+// hosted provider). `usr` is the users row.
+const PRESET_IDS = EMBEDDING_PRESETS.map((preset) => `'${preset.id}'`).join(', ');
 const EMBEDDINGS_ON = sql.raw(`(usr.llm_config ->> 'enabled') = 'true'
 	and (usr.llm_config -> 'embeddings' ->> 'enabled') = 'true'
 	and coalesce(usr.llm_config -> 'embeddings' ->> 'endpoint', '') <> ''
-	and coalesce(usr.llm_config -> 'embeddings' ->> 'model', '') <> ''`);
+	and coalesce(usr.llm_config -> 'embeddings' ->> 'model', '') <> ''
+	and (coalesce(usr.llm_config -> 'embeddings' ->> 'provider', '') not in (${PRESET_IDS})
+		or coalesce(usr.llm_config -> 'embeddings' ->> 'apiKeyEnc', '') <> '')`);
 
 // Whose index keeps this story current, if anyone's: its owner, when the
 // story's universe has a finished index for the model they use now.
@@ -517,7 +534,8 @@ export type IndexStatus = {
 	indexed: number;
 };
 
-// Every universe the writer has a live story in, with how far its index is.
+// Every universe the writer has a live, unmuted story in, or an index they can
+// still delete, with how far its index is.
 export async function embeddingIndexStatus(db: Database, userId: string): Promise<IndexStatus[]> {
 	const config = await embeddingsSettings(db, userId);
 	const { rows } = await db.execute<{
@@ -534,11 +552,11 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 			count(s.id)::int as scenes,
 			count(s.id) filter (where not ${sceneStale(sql`${config.model}`)})::int as indexed
 		from universes u
-		join stories st on st.universe_id = u.id
+		left join stories st on st.universe_id = u.id and st.owner_id = ${userId}
+			and st.deleted_at is null and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
 		left join scenes s on s.story_id = st.id and s.deleted_at is null and ${HAS_TEXT}
 		left join embedding_indexes ei on ei.user_id = ${userId} and ei.universe_id = u.id
-		where st.owner_id = ${userId} and st.deleted_at is null and u.deleted_at is null
-			and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
+		where u.deleted_at is null and (st.id is not null or ei.user_id is not null)
 		group by u.id, u.name, u.standalone, ei.user_id, ei.model, ei.completed_at
 		order by u.standalone, lower(u.name)
 	`);

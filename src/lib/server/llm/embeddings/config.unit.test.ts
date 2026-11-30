@@ -36,5 +36,8 @@ describe('embeddingsReady', () => {
 		expect(embeddingsReady(true, { ...set, enabled: false })).toBe(false);
 		expect(embeddingsReady(true, { ...set, endpoint: '' })).toBe(false);
 		expect(embeddingsReady(true, { ...set, model: '' })).toBe(false);
+		// A hosted provider needs a key; a custom server may need none.
+		expect(embeddingsReady(true, { ...set, provider: 'openai' })).toBe(false);
+		expect(embeddingsReady(true, { ...set, provider: 'openai', apiKeyEnc: 'enc' })).toBe(true);
 	});
 });

@@ -380,8 +380,10 @@ Models that work well, as a place to start:
 Providers rename and replace their models, so check their own lists for a
 newer one of the same kind. Each request shows in the Usage list below with
 the role "embeddings". Changing the provider, or moving a custom endpoint to
-another server, clears the saved key. Changing the model or the server clears
-the price you typed unless you enter a new one in the same change.
+another address, clears the saved key and what your universes have indexed, and
+a new provider also clears the model name. Changing the model or the server
+clears the price you typed unless you enter a new one in the same change.
+OpenAI and Voyage AI need a saved key before embeddings run.
 
 ### Search index
 
@@ -410,16 +412,16 @@ stories you turned the Assistant off for, are left out. If indexing stops
 early, at your spend cap for background work or because the endpoint failed,
 the list shows how many scenes are done; select Continue to carry on from
 there. The same happens when a change would send as much as a large first
-index, such as a long story pasted or imported into the universe, so you see
-the estimate first. A universe that reads "Up to date" also stops this way
+index, such as a long story pasted or imported into the universe, or a find
+and replace that changes many scenes, so you see the estimate first. A universe that reads "Up to date" also stops this way
 when your embeddings endpoint refuses a change, for example after your key was
 revoked: check your embeddings settings and select Test embeddings, then
 select Continue. If your server is only busy or unreachable for a while, the
 change is tried again a few minutes later. If you change your embeddings
-model, select Index again: passages made with the old model cannot be
-searched with the new one. Stop
-indexing deletes what was indexed for that universe; it stays in the list
-after you turn embeddings off. Indexing never changes your writing, and the
+model or server, select Index again: passages made with the old one cannot be
+searched with the new one. Delete index stops any indexing that is running
+and deletes what was indexed for that universe. A universe you indexed stays
+in the list after you turn embeddings off, so you can still delete its index. Indexing never changes your writing, and the
 index is not part of an export: deleting a scene, story, universe or your
 account deletes its index too.
 

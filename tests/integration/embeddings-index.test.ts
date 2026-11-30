@@ -249,6 +249,66 @@ describe('indexing a universe', () => {
 		expect((await chunksOf(id)).map((c) => c.model)).toEqual(['fake-embed-2']);
 	});
 
+	it('stops, and stores nothing of the new model under the old name, when the model changes mid-run', async () => {
+		const first = await makeScene(storyId, 'The sea.');
+		const second = await makeScene(await makeStory(userId, universeId, 'Embers'), 'The fire.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		let calls = 0;
+		const switching: EmbeddingsProvider = {
+			async embed(request) {
+				calls += 1;
+				if (calls === 1) {
+					await saveEmbeddingsConfig(db, userId, {
+						enabled: true,
+						endpoint: 'http://embeddings.test/v1',
+						apiKey: '',
+						model: 'fake-embed-2'
+					});
+				}
+				return provider.embed(request, { endpoint: '', apiKey: '' }, undefined as never);
+			}
+		};
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			deps: { provider: switching, sleep: async () => {} }
+		});
+		expect(result.complete).toBe(false);
+		expect(result.error).toMatch(/model changed/);
+		expect(result.retryable).toBeUndefined();
+		// Stories are read in id order: the one embedded before the change keeps
+		// its passages, and the other gets none.
+		const stored = [...(await chunksOf(first)), ...(await chunksOf(second))];
+		expect(stored.map((c) => c.model)).toEqual(['fake-embed']);
+	});
+
+	it('drops the index on a move to another server, even with the same model name', async () => {
+		await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		await run();
+		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
+		// A new path on the same server keeps it.
+		await saveEmbeddingsConfig(db, userId, {
+			enabled: true,
+			endpoint: 'http://embeddings.test/v1/',
+			apiKey: '',
+			model: 'fake-embed'
+		});
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
+		await saveEmbeddingsConfig(db, userId, {
+			enabled: true,
+			endpoint: 'http://other-embeddings.test/v1',
+			apiKey: '',
+			model: 'fake-embed'
+		});
+		expect(await allChunks()).toEqual([]);
+		expect((await embeddingIndexStatus(db, userId))[0]).toMatchObject({
+			state: 'model-changed',
+			indexed: 0
+		});
+		expect(await storyIndexOwner(db, storyId)).toBeNull();
+	});
+
 	it('drops a trashed scene and an emptied one, and indexes a restored one', async () => {
 		const trashed = await makeScene(storyId, 'The sea.');
 		const emptied = await makeScene(storyId, 'Fire.', 1);
@@ -491,6 +551,24 @@ describe('keeping the index current', () => {
 	});
 });
 
+describe('the index list', () => {
+	it('keeps a universe with an index listed after its stories are muted or trashed', async () => {
+		await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		await run();
+		await saveStoryLlmOverride(db, storyId, { enabled: false });
+		expect(await embeddingIndexStatus(db, userId)).toEqual([
+			{ universeId, name: 'Saltmarsh', state: 'partial', scenes: 0, indexed: 0 }
+		]);
+		await saveStoryLlmOverride(db, storyId, { enabled: true });
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		expect((await embeddingIndexStatus(db, userId)).map((i) => i.universeId)).toEqual([universeId]);
+		// One with no index and no live story is not listed.
+		await removeEmbeddingIndex(db, userId, universeId);
+		expect(await embeddingIndexStatus(db, userId)).toEqual([]);
+	});
+});
+
 describe('a stored key that no longer decrypts', () => {
 	it('still reports where each universe stands and what indexing would send', async () => {
 		await makeScene(storyId, 'The sea.');
@@ -631,7 +709,7 @@ describe('the worker job', () => {
 		} as JobWithMetadata<T>;
 	}
 
-	it('records a finished universe index, so upkeep starts, and settles a stopped one as failed', async () => {
+	it('records a finished universe index, so upkeep starts, and settles a failing one as failed', async () => {
 		const id = await makeScene(storyId, 'The sea.');
 		const { handlers, completed, sent } = harness();
 		// Not turned on: nothing runs.
@@ -654,6 +732,19 @@ describe('the worker job', () => {
 		const failing = job({ userId, universeId });
 		await handlers.embeddingsIndex([failing]);
 		expect(completed).toEqual([{ id: failing.id, data: { failed: true } }]);
+	});
+
+	it('keeps what a stopped index finished, without settling the job as failed', async () => {
+		await makeScene(storyId, 'The sea.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		const stop = new AbortController();
+		stop.abort();
+		const { handlers, completed } = harness();
+		const stopped = { ...job({ userId, universeId }), signal: stop.signal };
+		await handlers.embeddingsIndex([stopped]);
+		expect(completed).toEqual([]);
+		expect(inputs).toEqual([]);
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('partial');
 	});
 
 	it('hands a large or capped upkeep back to the writer', async () => {

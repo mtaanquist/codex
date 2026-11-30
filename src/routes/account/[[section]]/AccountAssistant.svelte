@@ -326,7 +326,10 @@
 	}
 	$effect(() => {
 		if (form?.scope === 'embeddings' || form?.scope === 'embeddings-test') {
-			if (embeddingKeyField) embeddingKeyField.value = '';
+			// The key box empties once the key is saved. A refused save keeps what
+			// the writer typed, so they can fix the other field and save again.
+			const saved = form.scope === 'embeddings-test' || 'saved' in form;
+			if (saved && embeddingKeyField) embeddingKeyField.value = '';
 			// A refused save leaves the stored provider in place; show it again.
 			embeddingProvider = data.embeddings.provider;
 		}
@@ -337,7 +340,8 @@
 		if (!e.enabled || e.ready) return null;
 		if (!data.assistant.enabled) return 'Embeddings stay off while the Assistant is off.';
 		if (!e.endpoint) return 'Enter a base URL to start using embeddings.';
-		return 'Enter a model name to start using embeddings.';
+		if (!e.model) return 'Enter a model name to start using embeddings.';
+		return 'Enter your API key to start using embeddings.';
 	});
 
 	// The search index of each universe. Indexing runs in the background and
@@ -371,9 +375,9 @@
 		if (indexing(index.universeId)) return `Indexing: ${of}.`;
 		if (index.state === 'off') return 'Not indexed.';
 		if (index.state === 'model-changed') {
-			return 'Indexed with another embeddings model. Index it again to search it.';
+			return 'Indexed with another embeddings model or server. Index it again to search it.';
 		}
-		if (index.state === 'partial') return `Indexing stopped: ${of}.`;
+		if (index.state === 'partial') return `Not finished: ${of}. Select Continue to index the rest.`;
 		return index.indexed === index.scenes
 			? `Up to date: ${of}. Changes are indexed as you write.`
 			: `Catching up: ${of}. Changes are indexed as you write.`;
@@ -437,9 +441,9 @@
 
 	async function removeIndex(index: IndexStatus) {
 		const go = await askConfirm({
-			title: `Stop indexing "${index.name}"?`,
-			body: 'What has been indexed is deleted. You can index it again later.',
-			confirmLabel: 'Stop indexing'
+			title: `Delete the index of "${index.name}"?`,
+			body: 'Indexing stops, and what has been indexed is deleted. You can index it again later.',
+			confirmLabel: 'Delete index'
 		});
 		if (!go) return;
 		indexBusy = index.universeId;
@@ -448,7 +452,7 @@
 			if (!response.ok) {
 				indexNote = {
 					universeId: index.universeId,
-					text: await apiErrorMessage(response, 'Could not stop indexing.')
+					text: await apiErrorMessage(response, 'Could not delete the index.')
 				};
 			}
 		} catch {
@@ -1271,8 +1275,8 @@
 											<FormStatus error={indexNote.text} />
 										{/if}
 									</div>
-									{#if !running && indexAsk?.universeId !== index.universeId}
-										{#if index.state !== 'current' && data.embeddings.ready}
+									{#if indexAsk?.universeId !== index.universeId}
+										{#if !running && index.state !== 'current' && data.embeddings.ready}
 											<button
 												type="button"
 												class="btn btn-ghost btn-sm"
@@ -1293,7 +1297,7 @@
 												disabled={indexBusy === index.universeId}
 												onclick={() => removeIndex(index)}
 											>
-												Stop indexing
+												Delete index
 											</button>
 										{/if}
 									{/if}

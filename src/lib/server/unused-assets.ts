@@ -96,6 +96,8 @@ export async function tablesWithoutMarkTrigger(db: Database): Promise<string[]> 
 			and c.relkind in ('r', 'p')
 			and not c.relispartition
 			and c.relname <> 'assets'
+			-- Not read by the sweep (see referenceColumns), so not guarded.
+			and c.relname <> 'scene_chunks'
 			and not exists (
 				select 1 from pg_trigger t
 				where t.tgrelid = c.oid and t.tgname = 'clear_asset_marks' and t.tgenabled <> 'D'

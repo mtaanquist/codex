@@ -15,7 +15,8 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'llm-embeddings-test-secret';
 const { saveAccountLlmConfig, accountLlmView } = await import('../../src/lib/server/llm/config');
 const { embed, testEmbeddings, EmbeddingsDisabledError, EMBED_BATCH_SIZE, embeddingsView } =
 	await import('../../src/lib/server/llm/embeddings');
-const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
+const { saveEmbeddingsConfig, saveEmbeddingsDimensions } =
+	await import('../../src/lib/server/llm/embeddings/config');
 const { egressHttpRequest } = await import('../../src/lib/server/llm/egress');
 const { SpendCapError, SpendMeter } = await import('../../src/lib/server/llm/spend');
 
@@ -160,6 +161,43 @@ describe('the embeddings setting', () => {
 		});
 		expect(retyped).toEqual({ ok: true });
 		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000003);
+	});
+
+	it('keeps the key on a save to the same server, such as a new path', async () => {
+		await setUp();
+		await setUp({ endpoint: `${base}/`, apiKey: '' });
+		expect((await embeddingsView(db, userId)).hasKey).toBe(true);
+	});
+
+	it('clears a model carried over from the old provider on a switch', async () => {
+		await setUp();
+		await setUp({ provider: 'openai', apiKey: '', model: 'nomic-embed-text' });
+		expect((await embeddingsView(db, userId)).model).toBe('');
+		// A model typed with the switch is kept.
+		await setUp({ provider: 'voyage', apiKey: '', model: 'voyage-3.5' });
+		expect((await embeddingsView(db, userId)).model).toBe('voyage-3.5');
+	});
+
+	it('is not ready on a preset provider until a key is saved', async () => {
+		await assistantOn();
+		await setUp({ provider: 'openai', apiKey: '', model: 'text-embedding-3-small' });
+		expect((await embeddingsView(db, userId)).ready).toBe(false);
+		await setUp({ provider: 'openai', apiKey: 'sk-x', model: 'text-embedding-3-small' });
+		expect((await embeddingsView(db, userId)).ready).toBe(true);
+	});
+
+	it('stores a tested size only while the endpoint and model are the ones tested', async () => {
+		await setUp();
+		await saveEmbeddingsDimensions(db, userId, { endpoint: base, model: 'other-model' }, 8);
+		await saveEmbeddingsDimensions(
+			db,
+			userId,
+			{ endpoint: 'http://x.test/v1', model: 'nomic-embed-text' },
+			8
+		);
+		expect((await embeddingsView(db, userId)).dimensions).toBeUndefined();
+		await saveEmbeddingsDimensions(db, userId, { endpoint: base, model: 'nomic-embed-text' }, 8);
+		expect((await embeddingsView(db, userId)).dimensions).toBe(8);
 	});
 
 	it('stores the preset URL for a preset, whatever the form sent', async () => {
