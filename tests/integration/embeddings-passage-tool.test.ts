@@ -40,7 +40,7 @@ const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
 const { completeDetailed } = await import('#lib/server/llm/gateway');
 const { dispatchToolCall } = await import('#lib/server/llm/tools/dispatch');
 const { toolSpecs } = await import('#lib/server/llm/tools/registry');
-const { MAX_PASSAGES, NO_PASSAGE_INDEX, PASSAGES_CAPPED } =
+const { MAX_PASSAGES, NO_PASSAGE_INDEX, PASSAGES_CAPPED, PASSAGES_FAILED } =
 	await import('#lib/server/llm/tools/passages');
 const { SpendCapError, SpendMeter } = await import('#lib/server/llm/spend');
 const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oauth');
@@ -341,7 +341,7 @@ describe('search_passages in the Assistant', () => {
 					...embedDeps,
 					provider: {
 						async embed() {
-							throw new Error('endpoint down');
+							throw new Error('Endpoint returned 401: secret-looking body');
 						}
 					}
 				}
@@ -350,6 +350,9 @@ describe('search_passages in the Assistant', () => {
 		);
 		expect(outcome.failed).toBe(true);
 		expect(outcome.staged).toBe(false);
+		// The endpoint's words go to the log, not to the chat model.
+		expect(outcome.result).not.toContain('secret-looking body');
+		expect(outcome.result).toContain(PASSAGES_FAILED);
 	});
 
 	it('keeps to the focus story where the reads are confined', async () => {

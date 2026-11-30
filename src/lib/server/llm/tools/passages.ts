@@ -1,7 +1,8 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
 import { embeddingIndexes, universes } from '../../db/schema.ts';
-import { embeddingsView } from '../embeddings/config.ts';
+import { embeddingsView, EmbeddingsKeyError } from '../embeddings/config.ts';
+import { errorFields, logEvent } from '../../log.ts';
 import { embed, EmbeddingsDisabledError, type EmbedDeps } from '../embeddings/embed.ts';
 import { nearestChunks, type IndexScope } from '../embeddings/scene-index.ts';
 import { SpendCapError, type SpendMeter } from '../spend.ts';
@@ -24,6 +25,8 @@ export const NO_PASSAGE_INDEX =
 	'Passage search is not available in this universe: its search index is not built. Use search_text instead.';
 export const PASSAGES_OFF =
 	'Passage search is turned off or not set up on this account. Use search_text instead.';
+export const PASSAGES_FAILED =
+	'the embeddings endpoint did not answer the search. Try search_text instead';
 export const PASSAGES_CAPPED =
 	'Passage search was not run: it could take this run past your spend cap.';
 
@@ -101,7 +104,12 @@ export async function searchPassages(
 	} catch (err) {
 		if (err instanceof EmbeddingsDisabledError) return PASSAGES_OFF;
 		if (err instanceof SpendCapError) return PASSAGES_CAPPED;
-		throw err;
+		// The key error's text is ours and tells the writer what to do. An
+		// endpoint's own reply is not passed on to the chat model, which may be
+		// another provider and could repeat it.
+		if (err instanceof EmbeddingsKeyError || ctx.signal?.aborted) throw err;
+		logEvent('warn', 'embeddings.search_failed', { userId: ctx.userId, ...errorFields(err) });
+		throw new Error(PASSAGES_FAILED);
 	}
 	const rows = await nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit));
 	return JSON.stringify({
