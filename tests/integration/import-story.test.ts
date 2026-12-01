@@ -184,6 +184,17 @@ describe('previewImport', () => {
 		const storyRows = await db.select().from(stories);
 		expect(storyRows).toHaveLength(1);
 	});
+
+	it('counts only numbered chapters, as the story card does', async () => {
+		const plan = await exportPlan(await seedStory());
+		const scene = { title: null, status: null, bodyMd: 'Before it all.' };
+		plan.chapters.unshift({ title: null, role: 'prologue', scenes: [scene] });
+		plan.chapters.push({ title: 'Later', scenes: [] });
+		expect((await previewImport(db, universe, plan)).chapterCount).toBe(2);
+
+		plan.chapters = [{ title: null, role: 'prologue', scenes: [scene] }];
+		expect((await previewImport(db, universe, plan)).chapterCount).toBe(0);
+	});
 });
 
 describe('runImport', () => {
