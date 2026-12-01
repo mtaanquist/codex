@@ -171,6 +171,17 @@ describe('scoring', () => {
 		expect(await similar(source.id)).toEqual([]);
 	});
 
+	it('does not let shared genres lift a match on a near-universal tag', async () => {
+		// "fiction" is on 10 of 11 listed stories: ln(11/10) is about 0.1, and
+		// three shared genres add 0.45, which together would pass 0.5.
+		const genres = ['fantasy', 'horror', 'mystery'];
+		const source = await story('Source', { tags: ['fiction', 'dragons'], genres });
+		await story('Fiction and genres', { tags: ['fiction'], genres });
+		for (let i = 0; i < 8; i++) await story(`Fiction ${i}`, { tags: ['fiction'] });
+		await story('Dragons', { tags: ['dragons'] });
+		expect(await similar(source.id)).toEqual(['Dragons']);
+	});
+
 	it('leaves out a match on a tag most listed stories carry', async () => {
 		const source = await story('Source', { tags: ['fiction'] });
 		await story('Also fiction', { tags: ['fiction'] });

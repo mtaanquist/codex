@@ -279,6 +279,26 @@ describe('findRunningAssistantJobs', () => {
 		expect(job).toMatchObject({ storyId, chapterId: chapter.id, title: 'Saltglass: The Tidewall' });
 	});
 
+	it('names an untitled chapter as the outline does (#1961)', async () => {
+		const add = async (position: number, role: 'prologue' | null) => {
+			const [chapter] = await db
+				.insert(chapters)
+				.values({ storyId, position, title: null, role })
+				.returning({ id: chapters.id });
+			await db.insert(scenes).values({ storyId, chapterId: chapter.id, globalPosition: position });
+			return chapter.id;
+		};
+		const prologue = await add(1, 'prologue');
+		const first = await add(2, null);
+		for (const chapterId of [prologue, first]) {
+			await send(ASSISTANT_REVIEW_QUEUE, { userId, storyId, chapterId, categories: [] });
+		}
+		const jobs = await findRunningAssistantJobs(db, userId);
+		const titleOf = (chapterId: string) => jobs.find((j) => j.chapterId === chapterId)?.title;
+		expect(titleOf(prologue)).toBe('Saltglass: Prologue');
+		expect(titleOf(first)).toBe('Saltglass: Chapter 1');
+	});
+
 	it('keeps the story title when the chapter belongs to another story', async () => {
 		const [elsewhere] = await db
 			.insert(stories)

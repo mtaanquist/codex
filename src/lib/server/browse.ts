@@ -287,9 +287,10 @@ export async function browseStories(
 export const SIMILAR_LIMIT = 6;
 // A shared free-form tag weighs ln(listed stories / listed stories with the
 // tag), so a rare tag counts for more. A shared genre adds a small fixed
-// weight. A match needs at least one shared tag, and a score that a tag on
-// most stories does not reach. Genres alone never qualify, even on a story
-// left with more than MAX_GENRES of them by an unmerge.
+// weight. A match needs its shared tags alone to score over the minimum, so a
+// tag on most stories does not qualify and genres only rank the matches: they
+// never lift a weak tag match over the line, even on a story left with more
+// than MAX_GENRES of them by an unmerge.
 // Fandoms and content warnings do not count.
 const GENRE_WEIGHT = 0.15;
 const MIN_SIMILAR_SCORE = 0.5;
@@ -335,12 +336,12 @@ export async function similarStories(
 			from hits h join weights w on w.id = h.id
 			where h.story_id <> ${storyId}::uuid
 			group by h.story_id
-			having bool_or(h.kind = 'tag')
+			having coalesce(sum(w.weight) filter (where h.kind = 'tag'), 0) > ${MIN_SIMILAR_SCORE}
 		)
 		select ${BOOK_COLUMNS}
 		${BOOK_FROM}
 		join scored on scored.story_id = p.story_id
-		where ${listedInBrowseCondition} and scored.score > ${MIN_SIMILAR_SCORE}
+		where ${listedInBrowseCondition}
 			${adult ? sql`` : sql`and not p.is_adult`}
 		order by scored.score desc, p.published_at desc, p.id desc
 		limit ${SIMILAR_LIMIT}

@@ -23,6 +23,7 @@ import {
 	EmbeddingsDisabledError,
 	EMBED_BATCH_SIZE,
 	ModelChangedError,
+	MODEL_CHANGED_MESSAGE,
 	expectChanged,
 	type RunExpect,
 	type EmbedDeps,
@@ -275,13 +276,17 @@ export async function indexScenes(
 	const meter = await jobSpendMeter(db, { userId, jobId: opts.jobId });
 	result.removed += await dropTrashedChunks(db, userId, scope);
 	// embed() refuses to send once the settings moved (opts.expect); this
-	// stops the run when they moved while a request ran.
-	const stillSame = async (embedded: EmbedResult) => {
-		const now = await embeddingsSettings(db, userId);
-		// A reply carries no price: only its model and server are checked.
-		const changed =
-			expectChanged({ model: config.model, server }, embedded) ?? expectChanged(expect, now);
+	// stops the run when they moved while a request ran. A reply carries no
+	// price: when only the price moved, its vectors are still the run's model
+	// and already paid for, so the reason is returned for the caller to store
+	// them first and then stop.
+	const stillSame = async (embedded: EmbedResult): Promise<string | null> => {
+		const changed = expectChanged({ model: config.model, server }, embedded);
 		if (changed) throw new ModelChangedError(changed);
+		const now = await embeddingsSettings(db, userId);
+		const moved = expectChanged(expect, now);
+		if (moved === MODEL_CHANGED_MESSAGE) throw new ModelChangedError(moved);
+		return moved;
 	};
 
 	const plan = async (scene: StaleScene): Promise<Work> => {
@@ -308,7 +313,9 @@ export async function indexScenes(
 		return { scene, passages, missing };
 	};
 
-	const finish = async (work: Work, embedded?: EmbedResult, offset = 0) => {
+	// mayResend false: the price moved, so a scene that needs embedding again
+	// is left for the next run instead.
+	const finish = async (work: Work, embedded?: EmbedResult, offset = 0, mayResend = true) => {
 		const vectors = new Map<string, number[]>();
 		work.missing.forEach((text, i) => vectors.set(text, embedded!.vectors[offset + i]));
 		let passages = work.passages.map((p) => ({
@@ -319,7 +326,9 @@ export async function indexScenes(
 		let sent = work.missing.length;
 		// A kept vector of another size means the server changed its vectors
 		// under the same model name: embed the whole scene again.
+		let late: string | null = null;
 		if (passages.some((p) => p.vector!.length !== dimensions)) {
+			if (!mayResend) return;
 			const again = await embed(
 				db,
 				userId,
@@ -327,7 +336,7 @@ export async function indexScenes(
 				{ meter, storyId: work.scene.storyId, signal: opts.signal, expect },
 				opts.deps
 			);
-			await stillSame(again);
+			late = await stillSame(again);
 			passages = passages.map((p, i) => ({ ...p, vector: again.vectors[i] }));
 			dimensions = again.dimensions;
 			sent += passages.length;
@@ -338,6 +347,7 @@ export async function indexScenes(
 			result.embedded += sent;
 			result.reused += Math.max(0, passages.length - sent);
 		}
+		if (late) throw new ModelChangedError(late);
 	};
 
 	// Embeds a group of scenes in one go and stores each.
@@ -358,12 +368,13 @@ export async function indexScenes(
 			if (err instanceof EmbeddingsDisabledError && (await storyMuted(db, storyId))) return;
 			throw err;
 		}
-		await stillSame(embedded);
+		const late = await stillSame(embedded);
 		let offset = 0;
 		for (const work of group) {
-			await finish(work, embedded, offset);
+			await finish(work, embedded, offset, !late);
 			offset += work.missing.length;
 		}
+		if (late) throw new ModelChangedError(late);
 	};
 
 	try {
