@@ -77,15 +77,17 @@
 	// with the ones the page showed, and the server refuses it if those are no
 	// longer stored. The rest of the form waits meanwhile, so nothing is typed
 	// against the old connection, and the page data reloads after. A key still
-	// in the box was typed for the old connection, so it is emptied once the
-	// change lands.
+	// in the box was typed for the connection the page showed, so it is emptied
+	// once the change lands, or once a refusal shows another connection.
+	// Returns 'changed', 'stale' (refused, the page now shows the stored
+	// connection) or 'failed' (nothing changed, the page shows the same).
 	async function changeConnection(opts: {
 		action: string;
 		scope: string;
 		fields: Record<string, string>;
 		keyBox: HTMLInputElement | undefined;
 		keyCleared: () => void;
-	}): Promise<boolean> {
+	}): Promise<'changed' | 'stale' | 'failed'> {
 		const body = new FormData();
 		for (const [name, value] of Object.entries(opts.fields)) body.set(name, value);
 		const notSaved: ActionResult = {
@@ -106,14 +108,32 @@
 			result = notSaved;
 		}
 		if (result.type === 'error' || result.type === 'redirect') result = notSaved;
-		const changed = result.type === 'success';
-		if (changed && opts.keyBox?.value) {
+		const outcome =
+			result.type === 'success'
+				? 'changed'
+				: result.type === 'failure' && result.status === 409
+					? 'stale'
+					: 'failed';
+		if (outcome !== 'failed' && opts.keyBox?.value) {
 			opts.keyBox.value = '';
 			opts.keyCleared();
 		}
 		await applyAction(result);
 		await reloadKeepingTyped(invalidateAll);
-		return changed;
+		return outcome;
+	}
+
+	// A press (Test connection) made while the form's connection is changing is
+	// dropped: it would test the connection the page showed before. The rest of
+	// the form is inert then, so this only catches a click that got through.
+	function unlessChanging(submit: SubmitFunction, changing: () => boolean): SubmitFunction {
+		return (input) => {
+			if (changing() && input.submitter?.hasAttribute('formaction')) {
+				input.cancel();
+				return;
+			}
+			return submit(input);
+		};
 	}
 
 	// A custom base URL box's change event also fires when kit's focus reset
@@ -134,13 +154,15 @@
 		});
 	}
 
-	// The origin and host of a URL, or the text itself when it is not one.
-	function urlParts(url: string): { origin: string; host: string } {
+	// The origin and host of a URL; both empty for no URL, null for text that
+	// is not one (the server refuses it, so nothing is cleared).
+	function urlParts(url: string): { origin: string; host: string } | null {
+		if (!url) return { origin: '', host: '' };
 		try {
 			const parsed = new URL(url);
 			return { origin: parsed.origin, host: parsed.hostname };
 		} catch {
-			return { origin: url, host: url };
+			return null;
 		}
 	}
 
@@ -332,14 +354,17 @@
 	let endpointBox = $state<HTMLInputElement>();
 	// A change of connection, or a refusal, emptied a key the writer had typed (#1980).
 	let apiKeyCleared = $state(false);
-	const saveEndpointForm = clearingKeyWhenStale(
-		saveAssistantEndpoint,
-		() => apiKeyField,
-		() => (apiKeyCleared = true)
+	const saveEndpointForm = unlessChanging(
+		clearingKeyWhenStale(
+			saveAssistantEndpoint,
+			() => apiKeyField,
+			() => (apiKeyCleared = true)
+		),
+		() => assistantChanging !== null
 	);
 	async function changeAssistantConnection(provider: string, endpoint: string) {
 		assistantChanging = { provider: provider as PageData['assistant']['provider'], endpoint };
-		const changed = await changeConnection({
+		const outcome = await changeConnection({
 			action: 'switchAssistantConnection',
 			scope: 'assistant-endpoint',
 			fields: {
@@ -351,11 +376,14 @@
 			keyBox: apiKeyField,
 			keyCleared: () => (apiKeyCleared = true)
 		});
-		if (changed) discoveredModels = [];
+		if (outcome === 'changed') discoveredModels = [];
 		assistantChanging = null;
-		// The box shows the stored URL again, not what was typed into it.
+		// The box shows the stored URL, or what was typed when it was refused
+		// as it stands (not a URL), so it can be corrected.
 		await tick();
-		if (endpointBox && !endpointBox.readOnly) endpointBox.value = data.assistant.endpoint;
+		if (endpointBox && !endpointBox.readOnly) {
+			endpointBox.value = outcome === 'failed' ? endpoint : data.assistant.endpoint;
+		}
 	}
 	// A switch clears the saved key and the model picks on the server, so it
 	// asks first when there is something to lose.
@@ -390,16 +418,17 @@
 			if (endpoint === stored || assistantChanging) return;
 			const from = urlParts(stored);
 			const to = urlParts(endpoint);
-			const cleared = stored
-				? [
-						(data.assistant.hasKey || !!apiKeyField?.value) && from.origin !== to.origin
-							? 'your saved API key'
-							: '',
-						Object.keys(manualPricing).length > 0 && from.host !== to.host
-							? 'the prices you typed'
-							: ''
-					].filter(Boolean)
-				: [];
+			const cleared =
+				stored && from && to
+					? [
+							(data.assistant.hasKey || !!apiKeyField?.value) && from.origin !== to.origin
+								? 'your saved API key'
+								: '',
+							Object.keys(manualPricing).length > 0 && from.host !== to.host
+								? 'the prices you typed'
+								: ''
+						].filter(Boolean)
+					: [];
 			const go =
 				cleared.length === 0 ||
 				(await askConfirm({
@@ -456,14 +485,17 @@
 	let embeddingKeyField = $state<HTMLInputElement>();
 	let embeddingsEndpointBox = $state<HTMLInputElement>();
 	let embeddingKeyCleared = $state(false);
-	const saveEmbeddingsForm = clearingKeyWhenStale(
-		saveEmbeddings,
-		() => embeddingKeyField,
-		() => (embeddingKeyCleared = true)
+	const saveEmbeddingsForm = unlessChanging(
+		clearingKeyWhenStale(
+			saveEmbeddings,
+			() => embeddingKeyField,
+			() => (embeddingKeyCleared = true)
+		),
+		() => embeddingsChanging !== null
 	);
 	async function changeEmbeddingsConnection(provider: string, endpoint: string) {
 		embeddingsChanging = { provider: provider as PageData['embeddings']['provider'], endpoint };
-		await changeConnection({
+		const outcome = await changeConnection({
 			action: 'switchEmbeddingsConnection',
 			scope: 'embeddings',
 			fields: {
@@ -478,7 +510,7 @@
 		embeddingsChanging = null;
 		await tick();
 		if (embeddingsEndpointBox && !embeddingsEndpointBox.readOnly) {
-			embeddingsEndpointBox.value = data.embeddings.endpoint;
+			embeddingsEndpointBox.value = outcome === 'failed' ? endpoint : data.embeddings.endpoint;
 		}
 	}
 	// A switch clears a typed price and the model name on the server, so it
@@ -513,11 +545,15 @@
 			const endpoint = box.value.trim();
 			const stored = data.embeddings.endpoint;
 			if (endpoint === stored || embeddingsChanging) return;
+			const from = urlParts(stored);
+			const to = urlParts(endpoint);
 			const ask =
 				!!stored &&
 				!!endpoint &&
+				!!from &&
+				!!to &&
 				data.embeddings.pricePerToken !== undefined &&
-				urlParts(stored).origin !== urlParts(endpoint).origin;
+				from.origin !== to.origin;
 			const go =
 				!ask ||
 				(await askConfirm({
@@ -1117,10 +1153,13 @@
 						{:else}
 							<FormStatus
 								error={(form?.scope === 'assistant-test' || form?.scope === 'assistant-endpoint') &&
-								form.message
+								form.message &&
+								!('saved' in form && form.saved)
 									? form.message
 									: null}
-								success={form?.scope === 'assistant-endpoint' && form.saved ? 'Saved.' : null}
+								success={form?.scope === 'assistant-endpoint' && form.saved
+									? (form.message ?? 'Saved.')
+									: null}
 							/>
 						{/if}
 						<button type="submit" class="btn btn-ghost" formaction={ownAction('testAssistant')}>

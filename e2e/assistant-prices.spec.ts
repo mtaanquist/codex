@@ -187,6 +187,15 @@ test('a new base URL applies when the box is left, and Cancel puts the old one b
 	await expect(prompt).toContainText('This clears your saved API key.');
 	await prompt.getByRole('button', { name: 'Cancel' }).click();
 	await expect(url).toHaveValue(ENDPOINT);
+	// Text that is not a URL is refused, and stays in the box to correct.
+	const refused = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await url.fill('not a url');
+	await url.blur();
+	await refused;
+	await expect(page.locator('#assistant-endpoint .fs-error')).toContainText(
+		'Enter a valid endpoint URL.'
+	);
+	await expect(url).toHaveValue('not a url');
 	// The same server on another path keeps the key, so it does not ask.
 	const saved = page.waitForResponse(/\?\/switchAssistantConnection$/);
 	await url.fill('http://ollama.local:11434/v2');
