@@ -10,6 +10,22 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 15, embeddings and chapter counts (2026-12-01,
+`fix/round15-embeddings-chapters`, #2016). Emptying the custom embeddings base
+URL left a running index to stop at its next batch with a reason that named
+only turning embeddings or the Assistant off. A save of the Embeddings form now
+cancels the writer's index jobs whenever it leaves embeddings not ready (off,
+an empty base URL, no model), as the kill switch already did, and the reply
+says so; the stop reason names an incomplete setup too. Cancelling on every
+not-ready save, rather than only on a ready-to-not-ready change, needs no
+reading of the settings before the save, and a job could not run anyway. The
+home card and the book switcher hide a zero chapter count, as the public
+reader's byline does, and the home count is now tested through the page's
+`load`. `assistant.md` gained the server in `embed`'s result and the passage
+keep rule, what `embedding_indexes` holds and when search by meaning and
+`search_passages` are offered, and the switch action with its `mayClear`
+refusal in place of the old typed-price rule.
+
 v4.1.0 connection step, round 14 (2026-12-01,
 `fix/account-connection-round14`, #2003 #2004 #2005 #2006 #2007 #2008, parts
 of #2010). The key box keeps its text across a reload of the page data, so a
@@ -48,9 +64,9 @@ Embeddings form (a stale model would also have read as a move and stopped the
 other tab's indexing) and the Models form (`shown-<name>`, since a model id
 can end in anything), and fixed a value put back while its first change was
 saving (10, 50, then 10) being left at 50: when a save lands with another
-queued behind it, the queued one gets the posted values as its shown values. Discovered models go when the page shows another
-connection, a refused-save note is told once, and a paste over the whole key
-box records the connection again.
+queued behind it, the queued one gets the posted values as its shown values.
+Discovered models go when the page shows another connection, a refused-save note
+is told once, and a paste over the whole key box records the connection again.
 
 v4.1.0 review round 14, chapter counts and docs (2026-12-01,
 `fix/chapter-counts-docs-round14`, #2009, part of #2010). The book switcher
@@ -60,8 +76,8 @@ counted only numbered chapters. Both counts now use
 `numberedChapterCount` from `chapter-sql.ts`, which shares its rule (a
 regular chapter with a live scene) with `chapterOrdinal`, so the total is
 the last chapter's number. The docs part of #2010 fixed the `scene_chunks`
-schema line, raw white space in a test (U+00A0, U+2003, U+3000) written as escapes, and marked two older notes here
-as superseded.
+schema line, raw white space in a test (U+00A0, U+2003, U+3000) written as
+escapes, and marked two older notes here as superseded.
 
 v4.1.0 connection step (2026-12-01, `fix/v4.1-connection-step`, #1997
 #1998 #1999 #2000 #2001). From review round 8 on, every round found another

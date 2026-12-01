@@ -1015,6 +1015,7 @@ describe('saveEmbeddings', () => {
 			.update(users)
 			.set({
 				llmConfig: {
+					enabled: true,
 					provider: 'custom',
 					endpoint: 'http://local/v1',
 					embeddings: { provider: 'custom', endpoint: 'http://localhost:11434/v1', ...config }
@@ -1147,10 +1148,25 @@ describe('saveEmbeddings', () => {
 		});
 
 		it('stops nothing when the server stays the same', async () => {
-			await storeEmbeddings({ model: 'nomic-embed-text' });
+			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
 			const result = await switchEmbeddings({ embeddingsEndpoint: 'http://localhost:11434/v2' });
 			expect(result).toEqual({ scope: 'embeddings', saved: true });
 			expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
+		});
+
+		// #2016: an emptied base URL leaves embeddings not ready, so a running
+		// index stops now rather than at its next batch, and the page says so.
+		it('stops running index jobs when the base URL is emptied', async () => {
+			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
+			cancelEmbeddingsJobs.mockResolvedValueOnce(1);
+			const result = (await switchEmbeddings({ embeddingsEndpoint: '' })) as {
+				message: string;
+			};
+			expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+			expect(result.message).toMatch(
+				/Indexing that was running has stopped, because embeddings are now turned off or not fully set up/
+			);
+			expect(result.message).not.toMatch(/previous model or server/);
 		});
 
 		// #2003: the page judges a new base URL against the server set before

@@ -242,10 +242,18 @@ endpoint, encrypted key, model, a per-token price the writer types, and the
 vector size the last Test connection found. It has its own endpoint and key
 because the Assistant's provider may have none (Claude does not); a writer on
 Claude picks a second provider here. It runs only while the Assistant's kill
-switch is off, since the switch promises nothing reaches a model. The key and
-price follow the Assistant's switch rules (a key never follows a switch of
-provider or custom server; a typed price is dropped on a new model or server
-unless retyped in the same save).
+switch is off, since the switch promises nothing reaches a model. A change
+of provider or base URL is its own action (`switchEmbeddingsConnection`), sent
+as soon as the writer picks a provider or leaves the base URL box; Save sends
+the rest and cannot move the connection. The key never follows a switch of
+provider or custom server. A typed price is dropped when the model or server
+changes, unless a new one comes in the same save (a price typed while a custom
+base URL is still empty is kept for the first base URL entered); a provider
+switch also clears the model name. The page asks first when a switch would
+clear the model or price, and posts what it counted as `mayClear`; a switch
+that would clear something not on that list (another tab changed the settings
+meanwhile) is refused, as is a save whose shown provider or base URL is no
+longer the stored one.
 
 One adapter (`#lib/server/llm/embeddings/openai.ts`) speaks the OpenAI
 `/v1/embeddings` shape, which OpenAI, Voyage AI, Ollama, LM Studio and
@@ -257,8 +265,10 @@ LocalAI all serve. It sends only `model` and `input`, and reads usage from
 the egress guard, retries with the gateway's rule (`retry.ts`), logs one
 usage row per request (role `embeddings`, price stored), and checks and
 records a passed `SpendMeter` the way the gateway does, so a background job
-counts against the account's spend cap. It returns `{ model, dimensions,
-vectors }`; vectors from another model or size are not comparable.
+counts against the account's spend cap. It returns `{ model, server,
+dimensions, vectors }`, where `server` is the provider and endpoint origin
+(`embeddingsServer`); vectors from another model, server or size are not
+comparable.
 
 ### Search index (#1785)
 
@@ -270,8 +280,9 @@ cost; the page asks before indexing above `EMBED_CONFIRM_TOKENS`, 50,000).
 into passages of up to 1,500 characters at paragraph and then sentence
 breaks (`chunks.ts`; a passage of at least 750 characters also ends after
 any paragraph whose own hash picks it, about one in four, so an edit moves
-only the cuts near it rather than every later one), keeps the vector of any passage whose sha256 and model
-are unchanged, embeds the rest about 64 at a time across one story's scenes,
+only the cuts near it rather than every later one), keeps the vector of any
+passage whose sha256, model and server are all unchanged, embeds the rest
+about 64 at a time across one story's scenes,
 and replaces the scene's rows in one transaction that refuses to overwrite
 rows read from a later save. It only reads scenes. Trashed scenes lose their
 rows; muted stories and other writers' stories are never read.
@@ -279,7 +290,12 @@ rows; muted stories and other writers' stories are never read.
 Jobs run on `embeddings-index` (exclusive, one per writer at a time, the
 Assistant's expiry and heartbeat). The universe job the writer starts shows
 in Background jobs (kind `embeddings`) and, when it reaches the end, records
-the model in `embedding_indexes`. From then on a scene save queues the story's
+the model and server in `embedding_indexes`. That row (one per writer and
+universe) is the opt-in: it holds the model and server of the last full index
+and `completed_at`, which is empty while a full index runs or after upkeep
+hands the universe back. Search by meaning and `search_passages` are offered
+only for a universe whose row is complete on the current model and server
+(`passageSearchReady`). From then on a scene save queues the story's
 upkeep a minute later (`queueStoryEmbeddings`), and `reconcile-embeddings`
 every five minutes queues any story that has fallen behind. A model change
 stops the upkeep until the writer indexes the universe again, since a full
@@ -294,7 +310,9 @@ set up", not a server change. The saved key is bound to the server it was
 saved for (`keyServer`) and is never sent to another; it comes back into use
 on a return. A run passes its model and server to `embed` (`expect`), which
 refuses to send once the settings moved, and a save that moves the model or
-server cancels the writer's running and queued index jobs. Each write of a
+server cancels the writer's running and queued index jobs, as does a save
+that leaves embeddings not ready (turned off, or the custom base URL emptied),
+and the reply says so. Each write of a
 scene's rows, and the record of a finished index, also reads the users row
 `FOR SHARE` and checks the model and server against the run's, so a run that
 finds them changed mid-way stops. The account page asks before a provider
@@ -350,7 +368,7 @@ toolbox: it embeds the query with `embed` (no `storyId`) and returns
 `nearestChunks` for the call's universe, or the focus story under
 `toolScope.storyOnly`. Its registry entry carries `needsIndex`, so it is
 offered only where `passageSearchReady` holds: embeddings ready and a
-completed index on the current model in that universe (the gateway asks for
+completed index on the current model and server in that universe (the gateway asks for
 the turn's universe; the MCP endpoint asks once per request for any of the
 writer's universes, since an app names its universe per call). The handler
 checks the call's universe again and answers with a plain refusal when there

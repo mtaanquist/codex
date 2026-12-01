@@ -454,7 +454,8 @@ passages made with the old one cannot be searched with the new one. Changing the
 model or the server also stops any indexing that is running, and the save
 message says so. Changing the price stops indexing you started with Index or
 Continue, as in step 2. Turning the Assistant off with the kill switch stops all
-indexing at once. Nothing is deleted when you change: go back to the old model
+indexing at once, and so does turning embeddings off or clearing the base URL
+box: the save message says so. Nothing is deleted when you change: go back to the old model
 and server and the index is up to date again, as long as you did not start
 indexing that universe with the new one. If indexing again stops early too, the
 universe reads "Not finished" and you select Continue. Delete index stops any

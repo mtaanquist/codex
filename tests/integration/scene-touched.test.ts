@@ -189,3 +189,48 @@ async function touchedAt(id: string): Promise<string | undefined> {
 		.where(eq(scenes.id, id));
 	return row.touchedAt?.toISOString();
 }
+
+// #2016: the card counts numbered chapters with a live scene, through the
+// home page's own query, so a new story with only an empty chapter shows 0
+// (and the page hides a zero count, as the public reader does).
+describe('home page chapter count', () => {
+	async function chapterCounts(): Promise<Map<string, number>> {
+		const data = (await dashboard.load({
+			url: new URL('http://localhost/'),
+			locals: { user: { id: ownerId, displayName: 'O' }, session: null },
+			cookies: { get: vi.fn(), set: vi.fn(), delete: vi.fn(), getAll: vi.fn(() => []) }
+		} as never)) as { stories: { id: string; chapters: number }[] };
+		return new Map(data.stories.map((s) => [s.id, s.chapters]));
+	}
+
+	it('counts only numbered chapters with a live scene', async () => {
+		const extra = await db
+			.insert(chapters)
+			.values([
+				{ storyId, position: 0, role: 'dedication' },
+				{ storyId, position: 2 },
+				{ storyId, position: 3 }
+			])
+			.returning({ id: chapters.id });
+		await db.insert(scenes).values([
+			{ storyId, chapterId: extra[0].id, globalPosition: 3, bodyMd: 'For R.' },
+			{
+				storyId,
+				chapterId: extra[2].id,
+				globalPosition: 4,
+				bodyMd: 'Gone.',
+				deletedAt: new Date()
+			}
+		]);
+		const [story] = await db.select().from(stories).where(eq(stories.id, storyId));
+		const [fresh] = await db
+			.insert(stories)
+			.values({ universeId: story.universeId, ownerId, title: 'New' })
+			.returning({ id: stories.id });
+		await db.insert(chapters).values({ storyId: fresh.id, position: 1 });
+
+		const counts = await chapterCounts();
+		expect(counts.get(storyId)).toBe(1);
+		expect(counts.get(fresh.id)).toBe(0);
+	});
+});
