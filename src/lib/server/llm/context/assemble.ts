@@ -1,3 +1,8 @@
+import {
+	CHAPTER_ROLE_LABELS,
+	chapterNumbers,
+	UNNUMBERED_CHAPTER_LABEL
+} from '../../../chapter-role.ts';
 import type { Database } from '../../auth.ts';
 import type { ChatMessage } from '../providers/types.ts';
 import { DEFAULT_BUDGET_TOKENS, estimateTokens } from './budgets.ts';
@@ -697,8 +702,9 @@ function renderUniverseBackbone(stories: StorySkeleton[]): string {
 function renderStoryOutlineBlock(story: StorySkeleton): string {
 	const lines = [`### Story: ${story.storyTitle}`];
 	if (story.storyBrief) lines.push(story.storyBrief);
-	for (const chapter of story.chapters) {
-		lines.push(`#### Chapter${title(chapter.title)}`);
+	const headings = chapterHeadings(story.chapters);
+	for (const [index, chapter] of story.chapters.entries()) {
+		lines.push(`#### ${headings[index]}`);
 		if (chapter.summaryMd) lines.push(chapter.summaryMd);
 		for (const scene of chapter.scenes) lines.push(renderSceneSummaryLine(scene));
 	}
@@ -757,8 +763,9 @@ function renderSkeleton(skeleton: {
 	orphans: SceneSummary[];
 }): string {
 	const blocks: string[] = [];
-	for (const chapter of skeleton.chapters) {
-		const lines = [`### Chapter${title(chapter.title)}`];
+	const headings = chapterHeadings(skeleton.chapters);
+	for (const [index, chapter] of skeleton.chapters.entries()) {
+		const lines = [`### ${headings[index]}`];
 		if (chapter.summaryMd) lines.push(chapter.summaryMd);
 		for (const scene of chapter.scenes) lines.push(renderSceneSummaryLine(scene));
 		blocks.push(lines.join('\n'));
@@ -843,6 +850,23 @@ function renderNotes(notes: ScopeNote[]): string {
 	return lines.length > 1 ? lines.join('\n') : '';
 }
 
+// Each chapter's heading, numbered the way the app numbers it (only regular
+// chapters with scenes), so "chapter 3" means the same chapter to the model
+// as to the writer: `Chapter 3 "Title"`, `Prologue "Title"`, `Chapter "Title"`
+// for an empty titled one, or "Untitled chapter". Exported for the unit test.
+export function chapterHeadings(chapters: ChapterSkeleton[]): string[] {
+	const numbers = chapterNumbers(chapters);
+	return chapters.map((chapter, index) => {
+		const number = numbers[index];
+		const named = title(chapter.title);
+		if (chapter.role) return `${CHAPTER_ROLE_LABELS[chapter.role]}${named}`;
+		if (number !== null) return `Chapter ${number}${named}`;
+		return named ? `Chapter${named}` : UNNUMBERED_CHAPTER_LABEL;
+	});
+}
+
+// Trimmed as chapterLabel trims, so a blank title reads as none.
 function title(value: string | null): string {
-	return value ? ` "${value}"` : '';
+	const trimmed = value?.trim();
+	return trimmed ? ` "${trimmed}"` : '';
 }

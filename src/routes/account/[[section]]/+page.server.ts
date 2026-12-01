@@ -27,7 +27,7 @@ import {
 import { DELETION_GRACE_DAYS, scheduleAccountDeletion } from '#lib/server/account-deletion';
 import { SESSION_COOKIE } from '#lib/server/auth';
 import { users } from '#lib/server/db/schema';
-import { queueEmail, queueUserExport } from '#lib/server/jobs';
+import { cancelEmbeddingsJobs, queueEmail, queueUserExport } from '#lib/server/jobs';
 import { listUserExports, markExportFailed, requestExport } from '#lib/server/user-exports';
 import { exportLimit, uploadLimit } from '#lib/server/rate-limit';
 import { saveLibraryView, savePreferences, userPreferences } from '#lib/server/preferences';
@@ -36,8 +36,6 @@ import {
 	accountLlmView,
 	scopeChosenModels,
 	ASSISTANT_ROLES,
-	EFFORT_LEVELS,
-	type EffortLevel,
 	type ExtraParams,
 	type TuningMap,
 	saveAccountLlmConfig,
@@ -46,19 +44,32 @@ import {
 	type ModelContextMap,
 	type ModelPricing,
 	type ModelMap,
-	type SaveResult,
 	MAX_TOOL_BUDGET,
 	TOOL_PROFILES,
-	type ToolProfile
+	type ToolProfile,
+	CONNECTION_CLEARS
 } from '#lib/server/llm/config';
+import { CONNECTION_CLEAR_PHRASE } from '#lib/assistant-connection';
+import { listPhrase } from '#lib/format';
 import { discoverModels, testAccountConnection } from '#lib/server/llm/models';
+import {
+	EMBEDDING_PRESETS,
+	embeddingsSettings,
+	embeddingsView,
+	saveEmbeddingsConfig,
+	testEmbeddings,
+	type SaveEmbeddingsResult
+} from '#lib/server/llm/embeddings';
+import { normaliseEmbeddingProviderId } from '#lib/server/llm/embeddings/presets';
+import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
 import {
 	normaliseProviderId,
 	PROVIDER_PRESETS,
 	type ProviderId
 } from '#lib/server/llm/providers/presets';
 import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
-import { resolveRoleModel } from '#lib/assistant-tuning';
+import { patchRoleTuning, resolveRoleModel } from '#lib/assistant-tuning';
+import { EXTRA_PARAMS_MESSAGE } from '#lib/reserved-params';
 import { recentAssistantUsage } from '#lib/server/llm/usage';
 import { normalisePersona, PERSONAS } from '#lib/server/llm/prompts/persona';
 import { saveUserPageSetup, userPageSetup } from '#lib/server/page-setup';
@@ -190,6 +201,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		const pending = await pendingEnrollment(db, user.id, user.email);
 		if (pending) totpSetup = { ...pending, qr: await QRCode.toDataURL(pending.otpauthUri) };
 	}
+	const embeddings = await embeddingsView(db, user.id);
 
 	return {
 		displayName: user.displayName,
@@ -224,6 +236,13 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			keyHint: p.keyHint,
 			docsUrl: p.docsUrl
 		})),
+		embeddings,
+		embeddingProviders: EMBEDDING_PRESETS,
+		// The search index of each universe. With embeddings off, only the
+		// indexed ones, so their passages can still be deleted.
+		embeddingIndexes: (await embeddingIndexStatus(db, user.id)).filter(
+			(index) => embeddings.ready || index.state !== 'off'
+		),
 		// Which model to suggest for each role, on every provider.
 		modelGuide: { tiers: ROLE_TIER, providers: MODEL_GUIDE },
 		personas: PERSONAS.map((p) => ({ id: p.id, label: p.label, description: p.description })),
@@ -281,66 +300,19 @@ function paramsField(raw: string): ExtraParams | 'invalid' {
 	return parsed as ExtraParams;
 }
 
-// Prices are typed in dollars per million tokens and stored per token.
-const TOKENS_PER_MILLION = 1_000_000;
-const PARAMS_MESSAGE = 'Extra settings must be a JSON object, like {"top_p": 0.9}.';
-
-// The Assistant section saves in pieces (identity, endpoint, models, the kill
-// switch), each its own button. saveAccountLlmConfig replaces the whole config
-// from its input, so a partial save first reads the current view and overlays
-// only the changed fields; a blank api key keeps the stored one. A provider
-// switch resets what belonged to the old one (see saveAccountLlmConfig).
-async function patchAssistant(
-	userId: string,
-	patch: Partial<{
-		enabled: boolean;
-		assistantName: string;
-		persona: string;
-		provider: ProviderId;
-		endpoint: string;
-		apiKey: string;
-		models: ModelMap;
-		tuning: TuningMap;
-		extraParams: ExtraParams;
-		webSearch: boolean;
-		toolProfile: ToolProfile;
-		toolCallBudget: number;
-		modelContextManual: ModelContextMap;
-		modelPricingManual: ModelPricing;
-		cacheTtl: CacheTtl;
-		spendCapUsd: number | null;
-		spendWarnUsd: number | null;
-	}>
-): Promise<SaveResult> {
-	const current = await accountLlmView(db, userId);
-	return saveAccountLlmConfig(db, userId, {
-		enabled: patch.enabled ?? current.enabled,
-		assistantName: patch.assistantName ?? current.assistantName,
-		persona: normalisePersona(patch.persona ?? current.persona),
-		// Left out unless this save is the provider picker's, so a save from
-		// another form cannot undo a switch that landed after it read the config.
-		provider: patch.provider,
-		endpoint: patch.endpoint ?? current.endpoint,
-		apiKey: patch.apiKey ?? '',
-		models: patch.models ?? current.models,
-		tuning: patch.tuning ?? current.tuning,
-		extraParams: patch.extraParams,
-		webSearch: patch.webSearch,
-		toolCallBudget: patch.toolCallBudget,
-		toolProfile: patch.toolProfile ?? current.toolProfile,
-		modelContextManual: patch.modelContextManual,
-		modelPricingManual: patch.modelPricingManual,
-		cacheTtl: patch.cacheTtl,
-		spendCapUsd: patch.spendCapUsd,
-		spendWarnUsd: patch.spendWarnUsd,
-		supportsStreaming: current.supportsStreaming,
-		supportsTools: current.supportsTools
-	});
+// The Assistant forms post only the fields the writer edited since the form
+// last loaded or saved (see AccountAssistant), so each save writes what it
+// posts and leaves every other field as stored. A checkbox the writer edited is
+// posted, empty when unchecked.
+function checkboxField(data: FormData, name: string): boolean | undefined {
+	return data.has(name) ? data.get(name) === 'on' : undefined;
 }
 
-// Save the Endpoint form. Test connection submits the same form and saves it
-// first, so the test runs against what is on screen: a key typed just before
-// clicking Test would otherwise race the autosave its blur fires.
+// Prices are typed in dollars per million tokens and stored per token.
+const TOKENS_PER_MILLION = 1_000_000;
+
+// Save the Endpoint form; null when it saved. Test connection submits the
+// same form and saves it first, so the test runs against what is on screen.
 async function saveEndpointForm(userId: string, data: FormData) {
 	const profile = formText(data, 'toolProfile');
 	// An empty box clears the figure (null), rather than being left out, so the
@@ -353,15 +325,10 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		if (!Number.isFinite(value) || value < 0) return 'invalid';
 		return value > 0 ? value : null;
 	};
-	// A whole number from 1 up to the instance maximum. The box is always shown
-	// filled in and rides every save of this form, so it is only written when it
-	// differs from the value the page loaded with; otherwise an account that
-	// never chose a limit would have the default pinned by an unrelated save.
+	// A whole number from 1 up to the instance maximum. Written only when
+	// posted, so an account that never chose a limit follows the default.
 	const limitRaw = formText(data, 'toolCallLimit').trim();
-	const toolCallBudget =
-		limitRaw && limitRaw !== formText(data, 'toolCallLimitShown').trim()
-			? Number(limitRaw)
-			: undefined;
+	const toolCallBudget = limitRaw ? Number(limitRaw) : undefined;
 	if (
 		toolCallBudget !== undefined &&
 		(!Number.isInteger(toolCallBudget) || toolCallBudget < 1 || toolCallBudget > MAX_TOOL_BUDGET)
@@ -371,33 +338,26 @@ async function saveEndpointForm(userId: string, data: FormData) {
 			message: `Enter a whole number of lookups from 1 to ${MAX_TOOL_BUDGET}.`
 		});
 	}
-	const spendCapUsd = usdField('spendCapUsd');
-	const spendWarnUsd = usdField('spendWarnUsd');
+	const spendCapUsd = data.has('spendCapUsd') ? usdField('spendCapUsd') : undefined;
+	const spendWarnUsd = data.has('spendWarnUsd') ? usdField('spendWarnUsd') : undefined;
 	if (spendCapUsd === 'invalid' || spendWarnUsd === 'invalid') {
 		return fail(400, {
 			scope: 'assistant-endpoint',
 			message: 'Enter an amount in dollars, or leave it blank.'
 		});
 	}
-	// The box is only rendered for an OpenAI-compatible endpoint; a save that
-	// did not carry it leaves the stored object alone.
 	const extraParams = data.has('extraParams')
 		? paramsField(String(data.get('extraParams')))
 		: undefined;
 	if (extraParams === 'invalid') {
-		return fail(400, { scope: 'assistant-endpoint', message: PARAMS_MESSAGE });
+		return fail(400, { scope: 'assistant-endpoint', message: EXTRA_PARAMS_MESSAGE });
 	}
-	// An unchecked box sends nothing at all, so the hidden marker is what
-	// separates "turned off" from "this form never showed the box".
-	const webSearch = data.has('webSearchShown') ? data.get('webSearch') === 'on' : undefined;
-	// Only on the form for Claude; a save without it keeps what is stored.
+	const webSearch = checkboxField(data, 'webSearch');
 	const cacheRaw = formText(data, 'cacheTtl');
 	const cacheTtl = (CACHE_TTLS as readonly string[]).includes(cacheRaw)
 		? (cacheRaw as CacheTtl)
 		: undefined;
-	const result = await patchAssistant(userId, {
-		provider: normaliseProviderId(data.get('provider')),
-		endpoint: formText(data, 'endpoint'),
+	const result = await saveAccountLlmConfig(db, userId, {
 		apiKey: formText(data, 'apiKey'),
 		extraParams,
 		webSearch,
@@ -407,18 +367,100 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		toolCallBudget,
 		toolProfile: (TOOL_PROFILES as readonly string[]).includes(profile)
 			? (profile as ToolProfile)
-			: undefined
+			: undefined,
+		// This form never changes the connection (see switchAssistantConnection),
+		// and saves nothing when it was shown for another one. The 409 reloads
+		// the page data.
+		...shownAssistantConnection(data)
 	});
-	if (!result.ok) return fail(400, { scope: 'assistant-endpoint', message: result.reason });
-	// A new host drops the typed prices (see saveAccountLlmConfig), and without
-	// them the spend cap cannot be applied, so the reply says which went.
-	const cleared = result.clearedPrices ?? [];
+	if (!result.ok) {
+		return fail(result.stale ? 409 : 400, { scope: 'assistant-endpoint', message: result.reason });
+	}
+	return null;
+}
+
+function shownAssistantConnection(data: FormData) {
 	return {
-		notice:
-			cleared.length > 0
-				? `The prices you typed for ${cleared.join(', ')} were cleared because the endpoint changed. Enter them again under Models, or your spend cap cannot be applied.`
-				: undefined
+		shownProvider: data.has('shownProvider')
+			? normaliseProviderId(data.get('shownProvider'))
+			: undefined,
+		shownEndpoint: data.has('shownEndpoint') ? formText(data, 'shownEndpoint') : undefined
 	};
+}
+
+function shownEmbeddingsConnection(data: FormData) {
+	return {
+		shownProvider: data.has('embeddingsShownProvider')
+			? normaliseEmbeddingProviderId(data.get('embeddingsShownProvider'))
+			: undefined,
+		shownEndpoint: data.has('embeddingsShownEndpoint')
+			? formText(data, 'embeddingsShownEndpoint')
+			: undefined
+	};
+}
+
+// What a change of connection may clear: the comma list the page counted
+// when it asked first (see SaveAccountInput.mayClear). Absent skips the check.
+function mayClear<T extends string>(data: FormData, kinds: readonly T[]): T[] | undefined {
+	if (!data.has('mayClear')) return undefined;
+	return formText(data, 'mayClear')
+		.split(',')
+		.filter((kind): kind is T => (kinds as readonly string[]).includes(kind));
+}
+
+// What a change of embeddings model or server stopped or left out of date.
+async function embeddingsNotices(userId: string, result: SaveEmbeddingsResult & { ok: true }) {
+	// A run under the old model or server, or with embeddings no longer ready
+	// (turned off, or the base URL emptied), would only stop at its next request.
+	const { ready } = await embeddingsSettings(db, userId);
+	const stopped = result.moved || !ready ? await cancelEmbeddingsJobs(userId) : 0;
+	const notices = [
+		result.modelCleared
+			? 'The model name was cleared because the provider changed. Enter the model the new provider serves.'
+			: '',
+		result.priceCleared
+			? 'The price you typed was cleared because the model or the server changed. Enter the new price, or the spend cap cannot be applied.'
+			: '',
+		result.indexStale
+			? 'Your search index was made with the previous model or server. Index your universes again to search them by meaning.'
+			: '',
+		// Not ready says more than a move: the new model or server cannot run yet.
+		stopped > 0 && ready
+			? 'Indexing that was running has stopped. Index your universes again under Search index to use the new model or server.'
+			: '',
+		stopped > 0 && !ready
+			? 'Indexing that was running has stopped, because embeddings are now turned off or not fully set up. To keep searching by meaning, finish the settings above and index your universes again under Search index.'
+			: ''
+	].filter(Boolean);
+	return notices.length > 0 ? notices.join(' ') : undefined;
+}
+
+// Save the Embeddings form. Its Test connection submits the same form, so the
+// test runs against what is on screen.
+async function saveEmbeddingsForm(userId: string, data: FormData) {
+	const priceRaw = data.has('embeddingsPrice')
+		? formText(data, 'embeddingsPrice').trim()
+		: undefined;
+	const price = priceRaw === undefined ? undefined : priceRaw ? Number(priceRaw) : null;
+	if (typeof price === 'number' && (!Number.isFinite(price) || price < 0)) {
+		return fail(400, {
+			scope: 'embeddings',
+			message: 'Enter the price in dollars per million tokens, or leave it blank.'
+		});
+	}
+	const result = await saveEmbeddingsConfig(db, userId, {
+		enabled: checkboxField(data, 'embeddingsEnabled'),
+		apiKey: formText(data, 'embeddingsApiKey'),
+		model: data.has('embeddingsModel') ? formText(data, 'embeddingsModel') : undefined,
+		pricePerToken:
+			price === undefined ? undefined : price === null ? null : price / TOKENS_PER_MILLION,
+		// As on the Endpoint form.
+		...shownEmbeddingsConnection(data)
+	});
+	if (!result.ok) {
+		return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
+	}
+	return { notice: await embeddingsNotices(userId, result) };
 }
 
 export const actions: Actions = {
@@ -587,183 +629,229 @@ export const actions: Actions = {
 		const data = await request.formData();
 		// The kill switch: checked means engaged, which turns the Assistant off.
 		const enabled = data.get('killSwitch') !== 'on';
-		const result = await patchAssistant(locals.user!.id, { enabled });
+		const result = await saveAccountLlmConfig(db, locals.user!.id, { enabled });
 		if (!result.ok) return fail(400, { scope: 'assistant-kill', message: result.reason });
+		// A running index would only stop at its next request.
+		if (!enabled) await cancelEmbeddingsJobs(locals.user!.id);
 		return { scope: 'assistant-kill', saved: true };
 	},
 	saveAssistantIdentity: async ({ request, locals }) => {
 		const data = await request.formData();
-		const result = await patchAssistant(locals.user!.id, {
-			assistantName: formText(data, 'assistantName'),
-			persona: formText(data, 'persona')
+		const result = await saveAccountLlmConfig(db, locals.user!.id, {
+			assistantName: data.has('assistantName') ? formText(data, 'assistantName') : undefined,
+			persona: data.has('persona') ? normalisePersona(formText(data, 'persona')) : undefined
 		});
 		if (!result.ok) return fail(400, { scope: 'assistant-identity', message: result.reason });
 		return { scope: 'assistant-identity', saved: true };
 	},
 	saveAssistantEndpoint: async ({ request, locals }) => {
-		const saved = await saveEndpointForm(locals.user!.id, await request.formData());
-		if (!('notice' in saved)) return saved;
+		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
+		return refused ?? { scope: 'assistant-endpoint', saved: true };
+	},
+	// A change of provider or base URL, on its own: nothing else on the form
+	// rides with it. It applies only over the connection the page showed, and
+	// clears what belonged to the old one (see saveAccountLlmConfig).
+	switchAssistantConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await saveAccountLlmConfig(db, locals.user!.id, {
+			provider: normaliseProviderId(data.get('provider')),
+			endpoint: formText(data, 'endpoint'),
+			...shownAssistantConnection(data),
+			mayClear: mayClear(data, CONNECTION_CLEARS),
+			signal: request.signal
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, {
+				scope: 'assistant-endpoint',
+				message: result.reason
+			});
+		}
+		// The reply names everything the change cleared, some of which the page
+		// does not show (choices on universes and stories, extra settings inside
+		// a role's Tune window). Without the typed prices the spend cap cannot be
+		// applied, so those are named by model.
+		const notices: string[] = [];
+		const choices = (result.cleared ?? []).flatMap((kind) =>
+			kind === 'prices' ? [] : [CONNECTION_CLEAR_PHRASE[kind]]
+		);
+		if (choices.length > 0) {
+			const phrase = listPhrase(choices);
+			const verb = choices.length === 1 && result.cleared?.[0] === 'key' ? 'was' : 'were';
+			notices.push(
+				`${phrase[0].toUpperCase()}${phrase.slice(1)} ${verb} cleared because the provider or base URL changed.`
+			);
+		}
+		const cleared = result.clearedPrices ?? [];
+		if (cleared.length > 0) {
+			notices.push(
+				`The prices you typed for ${cleared.join(', ')} were cleared because the endpoint changed. Enter them again under Models, or your spend cap cannot be applied.`
+			);
+		}
 		return {
 			scope: 'assistant-endpoint',
 			saved: true,
-			...(saved.notice ? { message: `Saved. ${saved.notice}` } : {})
+			...(notices.length > 0 ? { message: `Saved. ${notices.join(' ')}` } : {})
 		};
 	},
 	saveAssistantModels: async ({ request, locals }) => {
 		const data = await request.formData();
-		const models: ModelMap = {};
-		const tuning: TuningMap = {};
-		// The form shows the controls the provider can act on: effort for Claude,
-		// temperature for an OpenAI-compatible endpoint. A control the form did not
-		// show is not part of this save, so its stored value is carried through
-		// instead of being wiped (the blank-api-key pattern).
-		const storedView = await accountLlmView(db, locals.user!.id);
-		const stored = storedView.tuning;
+		const posted = (name: string) => (data.has(name) ? formText(data, name).trim() : undefined);
 		for (const role of ASSISTANT_ROLES) {
-			const value = formText(data, role).trim();
-			if (value) models[role] = value;
-			const roleTuning: TuningMap[typeof role] = {};
-
-			if (data.has(`${role}-thinking`)) {
-				const thinking = String(data.get(`${role}-thinking`));
-				if (thinking === 'on') roleTuning.thinking = true;
-				else if (thinking === 'off') roleTuning.thinking = false;
-			} else if (stored[role]?.thinking !== undefined) {
-				roleTuning.thinking = stored[role].thinking;
+			const extras = posted(`${role}-extraParams`);
+			if (extras !== undefined && paramsField(extras) === 'invalid') {
+				return fail(400, { scope: 'assistant-models', message: EXTRA_PARAMS_MESSAGE });
 			}
-
-			if (data.has(`${role}-effort`)) {
-				const effort = String(data.get(`${role}-effort`));
-				if ((EFFORT_LEVELS as readonly string[]).includes(effort)) {
-					roleTuning.effort = effort as EffortLevel;
-				}
-			} else if (stored[role]?.effort !== undefined) {
-				roleTuning.effort = stored[role].effort;
-			}
-
-			if (data.has(`${role}-temperature`)) {
-				// Blank clears it; the config clamps whatever number lands to 0..2.
-				const raw = String(data.get(`${role}-temperature`)).trim();
-				const temperature = Number(raw);
-				if (raw && Number.isFinite(temperature)) roleTuning.temperature = temperature;
-			} else if (stored[role]?.temperature !== undefined) {
-				roleTuning.temperature = stored[role].temperature;
-			}
-
-			if (data.has(`${role}-maxTokens`)) {
-				// Blank clears it, so the role goes back to what the surface asks for.
-				const raw = String(data.get(`${role}-maxTokens`)).trim();
-				const maxTokens = Number(raw);
-				if (raw && Number.isFinite(maxTokens) && maxTokens >= 1) roleTuning.maxTokens = maxTokens;
-			} else if (stored[role]?.maxTokens !== undefined) {
-				roleTuning.maxTokens = stored[role].maxTokens;
-			}
-
-			if (data.has(`${role}-extraParams`)) {
-				const extras = paramsField(String(data.get(`${role}-extraParams`)));
-				if (extras === 'invalid') {
-					return fail(400, { scope: 'assistant-models', message: PARAMS_MESSAGE });
-				}
-				if (Object.keys(extras).length > 0) roleTuning.extraParams = extras;
-			} else if (stored[role]?.extraParams !== undefined) {
-				roleTuning.extraParams = stored[role].extraParams;
-			}
-
-			if (Object.keys(roleTuning).length > 0) tuning[role] = roleTuning;
 		}
-		// A context field per model shown on the form (context-<model id>); a blank
-		// one drops the writer's entry, so the discovered value applies again. The
-		// form only renders the models currently assigned to a role, so the save
-		// starts from what is stored and touches only the models it rendered: an
-		// entry for a model that was not on the form survives.
-		const modelContextManual: ModelContextMap = { ...storedView.modelContextManual };
-		for (const [field, value] of data.entries()) {
-			if (!field.startsWith('context-')) continue;
-			const model = field.slice('context-'.length);
-			const tokens = Number(String(value).trim());
-			if (Number.isFinite(tokens) && tokens > 0) modelContextManual[model] = Math.floor(tokens);
-			else delete modelContextManual[model];
-		}
-		// A pair of price fields per model shown (price-in-<model id> and
-		// price-out-<model id>), in dollars per million tokens. Both blank drops
-		// the writer's entry. Half a price, or one that is not an amount, cannot
-		// cost a request: that model's stored entry is left as it was, the rest
-		// of the form still saves, and the reply says which model to finish.
-		// Like the context fields, only the models on the form are touched.
-		const modelPricingManual: ModelPricing = { ...storedView.modelPricingManual };
+		// Each posted field is one the writer edited (see checkboxField). It is
+		// laid over what is stored when the save is written, under the row lock,
+		// so whatever another save wrote meanwhile stays. A blank field drops
+		// the stored entry.
+		let models: ModelMap = {};
+		let provider: ProviderId = 'custom';
 		const unpriced: string[] = [];
-		for (const field of data.keys()) {
-			if (!field.startsWith('price-in-')) continue;
-			const model = field.slice('price-in-'.length);
-			const promptRaw = String(data.get(field)).trim();
-			const completionRaw = String(data.get(`price-out-${model}`) ?? '').trim();
-			if (!promptRaw && !completionRaw) {
-				delete modelPricingManual[model];
-				continue;
-			}
-			const prompt = Number(promptRaw);
-			const completion = Number(completionRaw);
-			if (
-				!promptRaw ||
-				!completionRaw ||
-				!Number.isFinite(prompt) ||
-				!Number.isFinite(completion) ||
-				prompt < 0 ||
-				completion < 0
-			) {
-				unpriced.push(model);
-				continue;
-			}
-			modelPricingManual[model] = {
-				prompt: prompt / TOKENS_PER_MILLION,
-				completion: completion / TOKENS_PER_MILLION
-			};
-		}
-		const result = await patchAssistant(locals.user!.id, {
-			models,
-			tuning,
-			modelContextManual,
-			modelPricingManual
+		const result = await saveAccountLlmConfig(db, locals.user!.id, {
+			patch: (stored) => {
+				provider = stored.provider;
+				models = { ...stored.models };
+				const tuning: TuningMap = {};
+				for (const role of ASSISTANT_ROLES) {
+					const pick = posted(role);
+					if (pick) models[role] = pick;
+					else if (pick !== undefined) delete models[role];
+					const own = patchRoleTuning(stored.tuning[role], role, posted);
+					if (Object.keys(own).length > 0) tuning[role] = own;
+				}
+				// A context window per model (context-<model id>); a blank one drops
+				// the writer's entry, so the discovered value applies again.
+				const modelContextManual: ModelContextMap = { ...stored.modelContextManual };
+				for (const field of data.keys()) {
+					if (!field.startsWith('context-')) continue;
+					const model = field.slice('context-'.length);
+					const tokens = Number(posted(field));
+					if (Number.isFinite(tokens) && tokens > 0) modelContextManual[model] = Math.floor(tokens);
+					else delete modelContextManual[model];
+				}
+				// A pair of prices per model (price-in-<model id> and
+				// price-out-<model id>), in dollars per million tokens; a half not
+				// posted keeps what is stored. Both blank drops the writer's entry.
+				// Half a price, or one that is not an amount, cannot cost a request:
+				// that model's entry is left as it was, the rest of the form still
+				// saves, and the reply says which model to finish.
+				const modelPricingManual: ModelPricing = { ...stored.modelPricingManual };
+				const priced = new Set(
+					[...data.keys()].flatMap((field) => {
+						const match = /^price-(?:in|out)-(.+)$/.exec(field);
+						return match ? [match[1]] : [];
+					})
+				);
+				for (const model of priced) {
+					const was = stored.modelPricingManual?.[model];
+					const half = (name: string, kept: number | undefined) => {
+						const raw = posted(name);
+						if (raw === undefined) return kept;
+						if (!raw) return undefined;
+						const value = Number(raw);
+						return Number.isFinite(value) && value >= 0 ? value / TOKENS_PER_MILLION : null;
+					};
+					const prompt = half(`price-in-${model}`, was?.prompt);
+					const completion = half(`price-out-${model}`, was?.completion);
+					if (prompt === undefined && completion === undefined) delete modelPricingManual[model];
+					else if (prompt == null || completion == null) unpriced.push(model);
+					else modelPricingManual[model] = { prompt, completion };
+				}
+				return { models, tuning, modelContextManual, modelPricingManual };
+			},
+			// A provider switch that landed after the form was shown cleared the
+			// picks, prices and context windows; this save would put the old
+			// provider's back (#1956), or another host's prices (#1978). The 409
+			// reloads the page data, so the form shows the new connection.
+			...shownAssistantConnection(data)
 		});
-		if (!result.ok) return fail(400, { scope: 'assistant-models', message: result.reason });
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, {
+				scope: 'assistant-models',
+				message: result.reason
+			});
+		}
 		// A model this save took off its last role has no price boxes after the
 		// reload, so its unfinished pair is dropped without a word.
-		const shown = new Set([
+		const onForm = new Set([
 			...ASSISTANT_ROLES.map((role) =>
-				resolveRoleModel(models, role, suggestedModel(storedView.provider, role))
+				resolveRoleModel(models, role, suggestedModel(provider, role))
 			),
 			...(await scopeChosenModels(db, locals.user!.id))
 		]);
-		const unfinished = unpriced.filter((model) => shown.has(model));
+		const unfinished = unpriced.filter((model) => onForm.has(model));
 		if (unfinished.length > 0) {
 			return {
 				scope: 'assistant-models',
 				saved: true,
-				message: `Saved, except the price for ${unfinished.join(', ')}. Enter both prices as dollar amounts, or leave both empty.`
+				message: `Saved, except the price for ${unfinished.join(', ')}. Enter both prices as dollar amounts, or leave both empty.`,
+				// The page keeps these models' price edits unsaved.
+				unfinished
 			};
 		}
 		return { scope: 'assistant-models', saved: true };
 	},
 	testAssistant: async ({ request, locals }) => {
-		const saved = await saveEndpointForm(locals.user!.id, await request.formData());
-		if (!('notice' in saved)) return saved;
+		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
+		if (refused) return refused;
 		const result = await testAccountConnection(db, locals.user!.id);
+		// The save landed even when the test failed, so the page counts it saved.
 		if (!result.ok) {
-			return fail(400, {
-				scope: 'assistant-test',
+			return fail(400, { scope: 'assistant-test', message: result.reason, landed: true });
+		}
+		return { scope: 'assistant-test', reply: result.reply };
+	},
+	saveEmbeddings: async ({ request, locals }) => {
+		const saved = await saveEmbeddingsForm(locals.user!.id, await request.formData());
+		if (!('notice' in saved)) return saved;
+		return { scope: 'embeddings', saved: true, ...(saved.notice ? { message: saved.notice } : {}) };
+	},
+	// As switchAssistantConnection, for the Embeddings form.
+	switchEmbeddingsConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const userId = locals.user!.id;
+		const result = await saveEmbeddingsConfig(db, userId, {
+			provider: normaliseEmbeddingProviderId(data.get('embeddingsProvider')),
+			endpoint: formText(data, 'embeddingsEndpoint'),
+			...shownEmbeddingsConnection(data),
+			mayClear: mayClear(data, ['model', 'price'] as const),
+			signal: request.signal
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
+		}
+		const notice = await embeddingsNotices(userId, result);
+		return { scope: 'embeddings', saved: true, ...(notice ? { message: notice } : {}) };
+	},
+	testEmbeddings: async ({ request, locals }) => {
+		const saved = await saveEmbeddingsForm(locals.user!.id, await request.formData());
+		if (!('notice' in saved)) return saved;
+		const result = await testEmbeddings(db, locals.user!.id);
+		// Not a fail(): the save landed, and only a success reloads the page data.
+		if (!result.ok) {
+			return {
+				scope: 'embeddings-test',
 				message: saved.notice ? `${result.reason} ${saved.notice}` : result.reason
-			});
+			};
 		}
 		return {
-			scope: 'assistant-test',
-			reply: result.reply,
+			scope: 'embeddings-test',
+			dimensions: result.dimensions,
 			...(saved.notice ? { message: saved.notice } : {})
 		};
 	},
 	discoverAssistantModels: async ({ locals }) => {
 		const result = await discoverModels(db, locals.user!.id);
 		if (!result.ok) return fail(400, { scope: 'assistant-discover', message: result.reason });
-		return { scope: 'assistant-discover', models: result.models };
+		// The connection it ran on, so the page can drop a list that comes back
+		// after a change of connection.
+		return {
+			scope: 'assistant-discover',
+			models: result.models,
+			connection: `${result.provider} ${result.endpoint}`
+		};
 	},
 	saveNotifications: async ({ request, locals }) => {
 		const data = await request.formData();

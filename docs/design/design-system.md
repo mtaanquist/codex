@@ -488,16 +488,126 @@ primitive's own class too, but do not copy the pattern.
   `.field-hint` and errors are `FormStatus`; do not add per-card note, hint
   or error classes. What a run would cost is said with the sentences in
   `src/lib/cost-notes.ts` (`DraftCostNote.svelte` for a draft).
-- Inline result messages: the `FormStatus.svelte` component. Pass `live`
-  where the message changes without a page load (an enhanced form whose row
-  goes away): the status region then stays in the page, so each new message
-  is read out. In an autosaving form (`#lib/autosave-form`) whose last save
-  errored, the form's first `FormStatus` shows the not-saved message in place
-  of its own, so every autosaving form needs one. An autosaving form's
-  action is `ownAction('name')` (or an id-based address for a form that
-  renames its page), never a relative `?/name`. The older
-  `.form-error`/`.form-saved` classes remain in some routes; do not spread
-  them further.
+- Inline result messages: the `FormStatus.svelte` component. Pass `live` where
+  the message changes without a page load (an enhanced form whose row goes
+  away): the status region then stays in the page, so each new message is read
+  out. In an autosaving form (`#lib/autosave-form`) whose last save errored,
+  the form's first `FormStatus` shows the not-saved message in place of its
+  own, so every autosaving form needs one. An autosaving form's action is
+  `ownAction('name')` (or an id-based address for a form that renames its
+  page), never a relative `?/name`. A page with autosaving forms that reloads
+  its data itself runs the reload through `reloadKeepingTyped(invalidateAll)`,
+  as the forms' own saves do, so unsaved typing survives the reload. That
+  includes the `update()` of any other enhanced form on the page (a button
+  form): wrap it as `reloadKeepingTyped(() => update(...), landed)`, passing
+  the form as `landed` when its save succeeded so its own fields show the
+  reload. An autosaving form sends one save at a time and queues the rest in
+  order: a plain save posts the fields as they were when it was made, and
+  consecutive plain saves go as one. A queued save is resent through
+  `requestSubmit` with the form's `noValidate` set, since it passed the
+  browser's field checks when it was made. Each save posts an `autosave-order`
+  field, and the server (`#lib/server/autosave-order`) runs a form's saves in
+  the order they were made: a save waits for an earlier one still running, and
+  a save older than one already seen, one that has waited 25 seconds, or one
+  whose browser has gone is refused with an empty 409, which the form shows as
+  not saved. This order holds within one server process only. A button that
+  posts to another action (`formaction`) is a press:
+  its action must save the form's fields too, and it is queued on its own,
+  never merged with a save. A press waits on the saves before it on the
+  server, but the saves after it do not wait for it (its `autosave-order` ends
+  in `.press`). A press whose button is gone when its turn comes goes as a
+  plain save. A button without `formaction` posts to the form's own action
+  and counts as a plain save.
+- The account Assistant forms (Identity, Endpoint, Models per role with its
+  Tune window, Embeddings) are the exception: they save with a Save button
+  (`savedForm` in `AccountAssistant.svelte`), because autosaving forms whose
+  fields belong to a provider and base URL kept losing edits to timing races.
+  A save posts only the fields edited (an `input` or `change` event) since the
+  form last loaded or saved, plus the connection it was shown with in hidden
+  fields (`shownProvider`, `shownEndpoint`; `#lib/edited-fields`). A control
+  whose edit stands for other named fields names them in `data-edits` (one
+  name, or a JSON array when a name can hold a space): each box of a price pair
+  names both, so a pair is always posted whole. One save per form at a time:
+  while it is on its way the form's fields sit in an `inert` `.settings-wait`
+  wrapper, the Save button (`.btn-primary`, last in `.settings-actions`) says
+  "Saving..." with `aria-disabled`, and another press does nothing; nothing is
+  queued. Save and the form's Test button are `aria-disabled` the same way
+  while the form's connection is changing. Each form with a Test or Discover
+  button starts with a `.visually-hidden` submit button (`enterSaves`), so
+  Enter in a text box saves rather than pressing the test; a text box that
+  is not a setting (the model filter) stops Enter. An edit whose control has
+  left the form (a price box of a model no longer picked), or a select pick
+  whose option went, no longer counts as unsaved, and the status line says it
+  was dropped. A role select keeps listing a pick not saved yet. Success
+  clears the edits and reloads the page data, except the edits the answer
+  names as unfinished (`unfinished`: a price pair left half typed). A 409 (the
+  stored connection is not the one shown) reloads, builds the form again from
+  what is stored (a `{#key}` block), empties a typed key with its hint, and
+  shows the server's message; any other refusal keeps the edits and shows the
+  message; no answer keeps them and says "May not have been saved. Check your
+  connection and press Save again." Discard changes (shown only with unsaved
+  changes) builds the form again, after reloading the page data when the last
+  save had no answer. Leaving the page or the section with unsaved changes
+  asks first (`holdsLeaving`, called before the page's autosave flush); a
+  link that changes only the query (the usage list's pages) does not. A save
+  carrying a key posts the connection shown when the key box was first typed
+  into (`keyBox`), so a key is only stored for the connection it was typed
+  under. Tune's Done hands the fields edited in the window to the Models form
+  as unsaved changes (hidden fields, and "(not saved)" on the role's line);
+  Cancel, Escape and a click outside ask before discarding the window's
+  changes. The provider select and the custom base URL box have no `name`: a
+  change of either is its own step (`changeConnection`), posted to its own
+  action (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only
+  the new provider and base URL and the ones the page showed (read before any
+  question), and the server refuses it with a 409 if those are no longer
+  stored. It is turned down while the forms it clears (Endpoint and Models;
+  Embeddings) hold unsaved changes or a save ("Save or discard your changes
+  first."); a base URL turned down this way is not kept in the box, which goes
+  back to the stored URL, and the note names the typed one ("..., then enter
+  <url> again."), so every form still posts the connection the page shows. It
+  asks before posting if it would clear something, counting the page data,
+  posts what it counted (`mayClear`), and the server refuses it with a 409
+  when it would clear anything else. The reply names everything it
+  cleared. The forms it clears wait in their `inert` wrappers while it posts;
+  the post and the reload after each have the save time limit, and the server
+  writes nothing once the request is aborted. A Discover models answer names
+  the connection it ran on, and the page drops one for a connection it no
+  longer shows. "The stored connection changed" is one event on the page
+  (`onConnectionChange`): whatever reload brings a new one, unsaved edits of
+  the fields bound to it (role picks, typed prices and extra settings; the
+  embeddings model and price) go, the form is built again and its status line
+  says so, a key typed for another connection empties with its hint, and an
+  open Tune window holding changes opens again on the stored settings with a
+  notice. A new embeddings model saved elsewhere drops an unsaved embeddings
+  price the same way, unless the model was also edited here. The model filter
+  hides options (`hidden`) rather than removing them, so a pick not saved yet
+  stays picked. Other unsaved edits stay, and a reload that writes over one puts it
+  back. The actions write only the fields posted and check nothing against the
+  page but the shown connection, so per field the last save wins. The Models
+  save lays its posted picks, tuning (`patchRoleTuning`), context windows and
+  prices over the stored maps under the users-row lock (`patch` in
+  `SaveAccountInput`).
+- In an autosaving form, while more of its saves are queued, an answer skips its reload of the
+  page data, and a later success with nothing queued reloads for all of them.
+  A refusal or an error never reloads, since a reload would put the stored
+  values back over the failing form's changes (a box the writer unchecked) and
+  kit may leave the page when the connection is gone; only an action's
+  `fail(409)` (the page data is out of date) reloads first. Every answer is
+  shown, except that a plain "Saved." from a save made before a press's answer
+  or a save's notice was shown does not replace it, and a save's notice
+  replaced by the answer to something made before the notice was shown is
+  added to that answer's `message` (so every answer of the form shows its
+  `message`). A save gives up after 30 seconds and a press after 5 minutes
+  (`limitTime` in `#lib/submit-time-limit`, wired into `enhance`): the request
+  is aborted and the form's outermost result handler gets an error, so a
+  wrapper's handler runs too, and a late answer is ignored. A submit function
+  that wraps `autosaveSubmit` (`AssistantPreferences`) calls it
+  before any await of its own, and reads what the save posts from `formData`
+  after calling it, since a queued save puts its own fields in place. A
+  wrapper that reloads the page data itself checks `saveHeld(form)` in its
+  result handler before calling autosaveSubmit's: while a save is queued it
+  must not reload. The older `.form-error`/`.form-saved` classes remain in
+  some routes; do not spread them further.
 - Do not hand-roll a text field. The codebase has 15+ one-off inputs that
   each re-declare the border and focus ring; that list is frozen.
 

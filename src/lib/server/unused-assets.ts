@@ -27,7 +27,8 @@ import { CANCEL_ON_MIGRATE_APP_NAME, SWEEP_LOCK_SQL } from './db/migrate.ts';
 // Deleting is in two phases. A run that finds an image unused marks it
 // (assets.unreferenced_since) and keeps it; a run that finds it in use again
 // clears the mark, and so does any write that stores its id in the meantime
-// (the clear_asset_marks trigger on every table, migration 0112), so one used
+// (the clear_asset_marks trigger, migration 0112, on every table but
+// scene_chunks since 0136, whose passages are copies of scene text), so one used
 // only between two runs starts over too. Only an image unused for
 // UNREFERENCED_DAYS since its mark is deleted, so one taken out of a field
 // with no history (a description, a bio) can still come back from an open
@@ -96,6 +97,8 @@ export async function tablesWithoutMarkTrigger(db: Database): Promise<string[]> 
 			and c.relkind in ('r', 'p')
 			and not c.relispartition
 			and c.relname <> 'assets'
+			-- Not read by the sweep (see referenceColumns), so not guarded.
+			and c.relname <> 'scene_chunks'
 			and not exists (
 				select 1 from pg_trigger t
 				where t.tgrelid = c.oid and t.tgname = 'clear_asset_marks' and t.tgenabled <> 'D'
@@ -111,8 +114,10 @@ type Column = { table: string; column: string; uuid: boolean };
 
 // Every column that could hold an asset id, from pg_catalog rather than
 // information_schema (which leaves out columns the role has no privilege
-// on). Numbers, booleans, dates, network and bit types, bytes and search
-// vectors cannot hold one; anything else is read as text.
+// on). Numbers, booleans, dates, network and bit types, bytes, search
+// vectors and embedding vectors cannot hold one; anything else is read as
+// text. The search index's passages are copies of scene text, so an image a
+// scene no longer shows is not kept by an old passage.
 export async function referenceColumns(db: Database): Promise<Column[]> {
 	const result = await db.execute(sql`
 		select c.relname as "table", a.attname as "column", t.typname = 'uuid' as uuid
@@ -124,10 +129,12 @@ export async function referenceColumns(db: Database): Promise<Column[]> {
 			and c.relkind in ('r', 'p')
 			and not c.relispartition
 			and c.relname <> 'assets'
+			-- Search passages copy scene text, so the scene is the reference.
+			and c.relname <> 'scene_chunks'
 			and a.attnum > 0
 			and not a.attisdropped
 			and t.typcategory not in ('N', 'B', 'D', 'T', 'G', 'I', 'V')
-			and t.typname not in ('bytea', 'tsvector', 'tsquery')
+			and t.typname not in ('bytea', 'tsvector', 'tsquery', 'vector')
 		order by c.relname, a.attname
 	`);
 	const columns = result.rows as Column[];

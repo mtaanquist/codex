@@ -939,6 +939,41 @@
 			"when": 1795691289262,
 			"tag": "0133_publication-taken-down-at",
 			"breakpoints": true
+		},
+		{
+			"idx": 134,
+			"version": "7",
+			"when": 1795765903303,
+			"tag": "0134_chapter-role",
+			"breakpoints": true
+		},
+		{
+			"idx": 135,
+			"version": "7",
+			"when": 1795771808216,
+			"tag": "0135_embedding-index",
+			"breakpoints": true
+		},
+		{
+			"idx": 136,
+			"version": "7",
+			"when": 1796050432202,
+			"tag": "0136_scene-chunks-no-asset-marks",
+			"breakpoints": true
+		},
+		{
+			"idx": 137,
+			"version": "7",
+			"when": 1796061591029,
+			"tag": "0137_embedding-server",
+			"breakpoints": true
+		},
+		{
+			"idx": 138,
+			"version": "7",
+			"when": 1796067673373,
+			"tag": "0138_scene-chunks-server-required",
+			"breakpoints": true
 		}
 	]
 }

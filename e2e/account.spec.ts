@@ -1,8 +1,22 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { openRowMenu } from './context-menu';
-import { gotoReady } from './navigate';
+import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { acceptPrompts, confirmPrompt } from './confirm';
+
+// The kill switch is a plain form post, so the page loads again: the status
+// shows the new state before the new page hydrates, and a control used in
+// that window does nothing (#1938).
+async function setAssistant(page: Page, on: boolean) {
+	const status = page.locator('.ks-status');
+	await expect(status).toBeVisible();
+	const want = on ? 'Assistant on' : 'Assistant off';
+	if ((await status.textContent())?.trim() !== want) {
+		await page.locator('label.toggle-xl').click();
+		await expect(status).toHaveText(want);
+	}
+	await waitForHydration(page);
+}
 
 test('account settings: rename and see the current session', async ({ page }) => {
 	await gotoReady(page, '/');
@@ -127,24 +141,22 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 
 	// Normalize to off first: this test mutates account state, and a prior retry
 	// may have left the Assistant on.
-	await expect(status).toBeVisible();
-	if ((await status.textContent())?.trim() === 'Assistant on') await killToggle.click();
-	await expect(status).toHaveText('Assistant off');
+	await setAssistant(page, false);
 	await expect(gated).toHaveClass(/off/);
 
 	// Turning the kill switch off enables the Assistant; the toggle auto-submits
 	// and the page reloads with the config lit up.
 	await killToggle.click();
 	await expect(status).toHaveText('Assistant on');
+	await waitForHydration(page);
 	await expect(gated).not.toHaveClass(/off/);
 
-	// Identity saves on change: picking a style submits the form, carrying the
-	// name typed just before it. selectOption always fires a change event, so
-	// this saves deterministically even on repeated runs. Exact labels: "Name"
-	// otherwise also matches "Display name" and "Pen name".
+	// Identity saves with its Save button. Exact labels: "Name" otherwise also
+	// matches "Display name" and "Pen name".
 	await page.getByLabel('Name', { exact: true }).fill('Margin');
 	await page.getByLabel('Style', { exact: true }).selectOption('concise');
-	await expect(page.getByRole('status')).toContainText('Saved');
+	await page.locator('#assistant-identity').getByRole('button', { name: 'Save' }).click();
+	await expect(page.locator('#assistant-identity').getByRole('status')).toContainText('Saved');
 	await page.reload();
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Margin');
 
@@ -164,22 +176,22 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 	);
 
 	// Claude reports no prices, so each model a role runs on has price boxes,
-	// the suggested ones included. One box alone waits for the other; the pair
-	// saves together and is still there after a reload.
+	// the suggested ones included. The pair saves together and is still there
+	// after a reload.
 	const priceIn = page.getByLabel('claude-opus-5-5 price per million tokens sent, in dollars');
 	const priceOut = page.getByLabel('claude-opus-5-5 price per million tokens received, in dollars');
 	let modelSaves = 0;
 	page.on('request', (request) => {
 		if (request.url().includes('saveAssistantModels')) modelSaves += 1;
 	});
+	const models = page.locator('#assistant-models');
 	await priceIn.fill('4');
-	await priceIn.blur();
 	const pricesSaved = page.waitForResponse(
 		(response) =>
 			response.url().includes('saveAssistantModels') && response.request().method() === 'POST'
 	);
 	await priceOut.fill('20');
-	await priceOut.blur();
+	await models.getByRole('button', { name: 'Save' }).click();
 	expect((await pricesSaved).ok()).toBe(true);
 	expect(modelSaves).toBe(1);
 	await page.reload();
@@ -191,9 +203,8 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 			response.url().includes('saveAssistantModels') && response.request().method() === 'POST'
 	);
 	await priceIn.fill('');
-	await priceIn.blur();
 	await priceOut.fill('');
-	await priceOut.blur();
+	await models.getByRole('button', { name: 'Save' }).click();
 	expect((await pricesCleared).ok()).toBe(true);
 
 	// A key saved for Claude empties the box, and switching away asks first and
@@ -203,19 +214,20 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 		(response) =>
 			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
 	);
+	const endpoint = page.locator('#assistant-endpoint');
 	await keyField.fill('sk-ant-e2e');
-	await keyField.blur();
+	await endpoint.getByRole('button', { name: 'Save' }).click();
 	await keySaved;
 	await expect(keyField).toHaveValue('');
 	const switchSaved = page.waitForResponse(
 		(response) =>
-			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
+			response.url().includes('switchAssistantConnection') && response.request().method() === 'POST'
 	);
 
-	// Back to a custom endpoint: switching the provider saves at once (with an
-	// empty URL), then typing the URL and leaving the field saves again. The
-	// reload below must not race that second save, so wait for its response.
-	// A key is saved, so this switch always asks.
+	// Back to a custom endpoint: switching the provider changes it at once
+	// (with an empty URL), then typing the URL and leaving the field changes
+	// it again. The reload below must not race that second change, so wait for
+	// its response. A key is saved, so this switch always asks.
 	await page.removeLocatorHandler(page.getByRole('alertdialog'));
 	await page.getByLabel('Provider', { exact: true }).selectOption('custom');
 	await confirmPrompt(page, 'Switch provider');
@@ -224,7 +236,7 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 	await urlField.fill('http://ollama.local:11434/v1');
 	const endpointSaved = page.waitForResponse(
 		(response) =>
-			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
+			response.url().includes('switchAssistantConnection') && response.request().method() === 'POST'
 	);
 	await urlField.blur();
 	await endpointSaved;
@@ -241,7 +253,7 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
 	);
 	await extras.fill('{"top_p": 0.9}');
-	await extras.blur();
+	await endpoint.getByRole('button', { name: 'Save' }).click();
 	await extrasSaved;
 	await page.reload();
 	await expect(page.getByLabel('Extra request settings', { exact: true })).toHaveValue(
@@ -252,7 +264,7 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
 	);
 	await page.getByLabel('Extra request settings', { exact: true }).fill('');
-	await page.getByLabel('Extra request settings', { exact: true }).blur();
+	await endpoint.getByRole('button', { name: 'Save' }).click();
 	await extrasCleared;
 	await page.reload();
 	await expect(page.getByLabel('Extra request settings', { exact: true })).toHaveValue('');
@@ -264,18 +276,20 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 
 // Third in this file for the reason the second is second: it mutates the same
 // shared account Assistant state.
-test('assistant role tuning: the modal holds its changes until it closes', async ({ page }) => {
+test('assistant role tuning: the modal holds its changes until Save', async ({ page }) => {
 	await gotoReady(page, '/account/assistant');
 	const killToggle = page.locator('label.toggle-xl');
 	const status = page.locator('.ks-status');
-	await expect(status).toBeVisible();
-	if ((await status.textContent())?.trim() === 'Assistant off') await killToggle.click();
-	await expect(status).toHaveText('Assistant on');
+	await setAssistant(page, true);
 
 	// Temperature and extra settings are the OpenAI-compatible controls; the
 	// Claude provider shows effort in their place.
+	// The test before leaves it on custom; a change is only posted when it is not.
+	await acceptPrompts(page);
 	await page.getByLabel('Provider', { exact: true }).selectOption('custom');
-	await expect(page.getByRole('status')).toContainText('Saved');
+	await expect(page.getByLabel('Provider', { exact: true })).toHaveValue('custom');
+	await expect(page.locator('#assistant-endpoint .settings-wait')).not.toHaveAttribute('inert', '');
+	await page.removeLocatorHandler(page.getByRole('alertdialog'));
 
 	// The row says what the role is tuned to without opening anything.
 	const row = page.locator('.role-row').filter({ hasText: 'Rubber duck' });
@@ -319,13 +333,15 @@ test('assistant role tuning: the modal holds its changes until it closes', async
 	await expect(modal).toBeVisible();
 	await box.fill('0.35');
 
+	const models = page.locator('#assistant-models');
 	const tuningSaved = page.waitForResponse(
 		(response) =>
 			response.url().includes('saveAssistantModels') && response.request().method() === 'POST'
 	);
 	await modal.getByRole('button', { name: 'Done' }).click();
-	await tuningSaved;
 	await expect(modal).toBeHidden();
+	await models.getByRole('button', { name: 'Save' }).click();
+	await tuningSaved;
 	await page.reload();
 	await expect(row.locator('.role-row-summary')).toHaveText('Thinking off, Temperature 0.35');
 
@@ -340,6 +356,7 @@ test('assistant role tuning: the modal holds its changes until it closes', async
 			response.url().includes('saveAssistantModels') && response.request().method() === 'POST'
 	);
 	await reopened.getByRole('button', { name: 'Done' }).click();
+	await models.getByRole('button', { name: 'Save' }).click();
 	await tuningCleared;
 	await page.reload();
 	await expect(row.locator('.role-row-summary')).toHaveText('Defaults');
@@ -361,8 +378,7 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	// network: nothing is sent until a message is actually asked). The tab needs
 	// both an endpoint and the master on.
 	await gotoReady(page, '/account/assistant');
-	if ((await status.textContent())?.trim() === 'Assistant off') await killToggle.click();
-	await expect(status).toHaveText('Assistant on');
+	await setAssistant(page, true);
 	// The first test normally leaves the custom Ollama endpoint saved; set it
 	// only when absent, since an unchanged field fires no change event.
 	const urlField = page.getByLabel('Base URL', { exact: true });
@@ -419,7 +435,7 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	// Assistant submenu; asking about the selection puts a reference chip into
 	// the chat composer, removable before sending.
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 	await page.locator('.cm-content').click();

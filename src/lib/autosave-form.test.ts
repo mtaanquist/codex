@@ -3,18 +3,29 @@ import type { BeforeNavigate } from '$app/navigation';
 
 const env = vi.hoisted(() => ({ browser: false }));
 const goto = vi.hoisted(() => vi.fn(async () => {}));
+const refreshAll = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('$app/env', () => ({
 	get browser() {
 		return env.browser;
 	}
 }));
-vi.mock('$app/navigation', () => ({ goto }));
+vi.mock('$app/navigation', () => ({ goto, refreshAll }));
+const applyAction = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('$app/forms', () => ({ applyAction }));
 const state = vi.hoisted(() => ({ page: { url: new URL('http://localhost/') } }));
 vi.mock('$app/state', () => state);
 vi.mock('#lib/enhance', () => ({ focusIsBeingRestored: () => false }));
 
-const { autosaveSubmit, autosubmitForm, failedSaves, flushBeforeNavigate, ownAction } =
-	await import('./autosave-form');
+const {
+	autosaveSubmit,
+	autosubmitForm,
+	failedSaves,
+	flushBeforeNavigate,
+	ownAction,
+	PRESS_TIME_LIMIT_MS,
+	SAVE_TIME_LIMIT_MS
+} = await import('./autosave-form');
+const { timeLimited } = await import('./submit-time-limit');
 
 function fakeForm() {
 	return {
@@ -28,7 +39,8 @@ function fakeForm() {
 async function save(formElement: HTMLFormElement, result: { type: string }) {
 	const update = vi.fn(async () => {});
 	const callback = await (autosaveSubmit as unknown as (input: unknown) => unknown)({
-		formElement
+		formElement,
+		formData: new FormData()
 	});
 	await (callback as (opts: unknown) => Promise<void>)({ result, update });
 	return update;
@@ -72,16 +84,576 @@ describe('autosaveSubmit', () => {
 	});
 });
 
-describe('autosaveSubmit with overlapping saves', () => {
-	it('does not mark the form unsaved when an older save errors after a newer one started', async () => {
-		const form = fakeForm();
-		const submit = autosaveSubmit as unknown as (input: unknown) => unknown;
-		const older = (await submit({ formElement: form })) as (opts: unknown) => Promise<void>;
-		const newer = (await submit({ formElement: form })) as (opts: unknown) => Promise<void>;
-		await older({ result: { type: 'error' }, update: vi.fn() });
-		expect(failedSaves.has(form)).toBe(false);
-		await newer({ result: { type: 'error' }, update: vi.fn() });
-		expect(failedSaves.has(form)).toBe(true);
+// Two saves of one form in flight at once could land out of order and keep
+// the older text (#1928), so a form sends one save at a time.
+describe('autosaveSubmit with a save in flight', () => {
+	type Callback = (opts: unknown) => Promise<void>;
+	type Sent = { callback: Callback; data: FormData; submitter: unknown; abort: () => void };
+	let sent: Sent[];
+	type FakeForm = HTMLFormElement & {
+		requestSubmit: ReturnType<typeof vi.fn>;
+		fields: Record<string, string>;
+		// A field fails the browser's checks (a half-typed URL in a url field).
+		invalid: boolean;
+	};
+
+	class Button {
+		form: unknown = null;
+		type = 'submit';
+		isConnected = true;
+		dataset: Record<string, string> = {};
+		formaction: string | null = '?/testEmbeddings';
+		hasAttribute(name: string) {
+			return name === 'formaction' && this.formaction !== null;
+		}
+	}
+
+	// A form whose requestSubmit runs the submit function as enhance does: it
+	// checks the fields unless the form says not to, builds the form data from
+	// what the fields hold now, and sends the save unless it was cancelled.
+	function form(
+		submit: (input: unknown) => unknown = autosaveSubmit as unknown as (input: unknown) => unknown,
+		fields: Record<string, string> = {}
+	): FakeForm {
+		const el = {
+			...fakeForm(),
+			isConnected: true,
+			noValidate: false,
+			invalid: false,
+			fields
+		} as unknown as FakeForm;
+		const limited = timeLimited(submit as never) as unknown as (input: unknown) => unknown;
+		el.requestSubmit = vi.fn(async (submitter: unknown = null) => {
+			// The browser shows its own message and fires no submit event.
+			if (el.invalid && !el.noValidate) return;
+			let cancelled = false;
+			const data = new FormData();
+			for (const [key, value] of Object.entries(el.fields)) data.set(key, value);
+			const abort = vi.fn();
+			const callback = limited({
+				formElement: el,
+				formData: data,
+				cancel: () => (cancelled = true),
+				submitter,
+				controller: { abort }
+			});
+			// enhance reads the result before it looks at cancelled.
+			const resolved = (await callback) as Callback;
+			if (!cancelled) sent.push({ callback: resolved, data, submitter, abort });
+		});
+		made.push(el);
+		return el;
+	}
+	function press(el: HTMLFormElement): HTMLElement {
+		return Object.assign(new Button(), { form: el }) as unknown as HTMLElement;
+	}
+	let made: HTMLFormElement[];
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+	const update = () => vi.fn(async () => {});
+
+	beforeEach(() => {
+		sent = [];
+		made = [];
+		refreshAll.mockClear();
+		vi.stubGlobal('HTMLButtonElement', Button);
+		vi.stubGlobal('HTMLInputElement', class {});
+	});
+	afterEach(() => {
+		failedSaves.clear();
+		// Gone from the page, so a form left unsaved holds no later test.
+		for (const el of made) (el as { isConnected: boolean }).isConnected = false;
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	});
+
+	it('holds a second save until the first settles, then sends one save for all held', async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit();
+		el.requestSubmit();
+		await settle();
+		expect(sent).toHaveLength(1);
+		const first = update();
+		await sent[0].callback({ result: { type: 'success' }, update: first });
+		await settle();
+		expect(sent).toHaveLength(2);
+		// The first save's result is applied, but its reload would put its
+		// values back over newer ones on show.
+		expect(first).toHaveBeenCalledWith({ reset: false, refreshAll: false });
+		const last = update();
+		await sent[1].callback({ result: { type: 'success' }, update: last });
+		expect(last).toHaveBeenCalledWith({ reset: false, refreshAll: undefined });
+		await settle();
+		expect(sent).toHaveLength(2);
+	});
+
+	// A reload on a failing answer would put the stored values back over the
+	// writer's changes that did not land (a box they unchecked), and with the
+	// connection gone kit may navigate the page away (#1974, #1975). The
+	// earlier saves' skipped reload waits for the next success, which kit
+	// reloads on.
+	it.each([
+		['a refusal', { type: 'failure', status: 400, data: { message: 'Bad key' } }],
+		['an error', { type: 'error', error: new Error('offline') }]
+	])('does not reload when the last save is %s after one that skipped it', async (_, last) => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit(press(el));
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		await sent[1].callback({ result: last, update: update() });
+		expect(refreshAll).not.toHaveBeenCalled();
+		el.requestSubmit();
+		await settle();
+		const next = update();
+		await sent[2].callback({ result: { type: 'success' }, update: next });
+		expect(next).toHaveBeenCalledWith({ reset: false, refreshAll: undefined });
+	});
+
+	it('reloads the page data when a save is refused as out of date', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		const answer = update();
+		await sent[0].callback({
+			result: { type: 'failure', status: 409, data: { message: 'The provider changed.' } },
+			update: answer
+		});
+		expect(refreshAll).toHaveBeenCalledTimes(1);
+		expect(answer).toHaveBeenCalled();
+	});
+
+	it('does not reload for a refusal with nothing owed', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'failure', status: 400 }, update: update() });
+		expect(refreshAll).not.toHaveBeenCalled();
+	});
+
+	// #1941: the field being typed in when the earlier save lands is not
+	// posted half-typed.
+	it('posts a held save as the form was when the save was made', async () => {
+		const el = form(undefined, { description: 'A courier', title: 'Old title' });
+		el.requestSubmit();
+		el.fields.genre = 'Fantasy';
+		el.requestSubmit();
+		// The writer has moved into the title and is typing.
+		el.fields.title = 'The Lo';
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent[1].data.get('genre')).toBe('Fantasy');
+		expect(sent[1].data.get('title')).toBe('Old title');
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	it('does not count a half-typed title in a held save as a rename', async () => {
+		const title = { name: 'title', defaultValue: 'Old title' };
+		const el = form(undefined, { title: 'Old title' });
+		(el as { querySelectorAll: unknown }).querySelectorAll = () => [title];
+		el.requestSubmit();
+		el.requestSubmit();
+		el.fields.title = 'The Lo';
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		// Not a rename, so its reload is not held back for one.
+		const second = update();
+		await sent[1].callback({ result: { type: 'success' }, update: second });
+		expect(second).toHaveBeenCalledWith({ reset: false, refreshAll: undefined });
+	});
+
+	// #1939: a press is never merged into a plain save made before it.
+	it('sends a held save and a held press after it, each on its own, in order', async () => {
+		const el = form(undefined, { price: '' });
+		el.requestSubmit();
+		el.fields.price = '4';
+		el.requestSubmit();
+		const discover = press(el);
+		el.requestSubmit(discover);
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent).toHaveLength(2);
+		expect(sent[1].submitter).toBeNull();
+		expect(sent[1].data.get('price')).toBe('4');
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent).toHaveLength(3);
+		expect(sent[2].submitter).toBe(discover);
+		await sent[2].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	// A Save button posts to the form's own action, like a blur.
+	it('merges a held press of a button without its own action with held saves', async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit();
+		const save = Object.assign(press(el), { formaction: null });
+		el.requestSubmit(save);
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent).toHaveLength(2);
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent).toHaveLength(2);
+	});
+
+	it('sends a held press before a save made after it', async () => {
+		const el = form(undefined, { model: 'a' });
+		el.requestSubmit();
+		const test = press(el);
+		el.requestSubmit(test);
+		el.fields.model = 'b';
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent[1].submitter).toBe(test);
+		expect(sent[1].data.get('model')).toBe('a');
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent[2].submitter).toBeNull();
+		expect(sent[2].data.get('model')).toBe('b');
+		await sent[2].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	// #1940: Test or Discover answers after the writer edited a field.
+	it("shows a press's answer when a save made while it was in flight follows", async () => {
+		const el = form();
+		el.requestSubmit(press(el));
+		el.requestSubmit();
+		await settle();
+		const answer = update();
+		await sent[0].callback({
+			result: { type: 'failure', data: { message: 'Bad key' } },
+			update: answer
+		});
+		expect(answer).toHaveBeenCalledWith({ reset: false, refreshAll: false });
+		await settle();
+		// The save's own "Saved." would replace the answer, so its success only
+		// reloads the page data.
+		const saved = update();
+		await sent[1].callback({ result: { type: 'success' }, update: saved });
+		expect(saved).not.toHaveBeenCalled();
+		expect(refreshAll).toHaveBeenCalled();
+	});
+
+	it("still shows a save's own failure after a press", async () => {
+		const el = form();
+		el.requestSubmit(press(el));
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		const refused = update();
+		await sent[1].callback({ result: { type: 'failure' }, update: refused });
+		expect(refused).toHaveBeenCalled();
+	});
+
+	// #1948: each press shows its own answer, even after a save that followed
+	// an earlier press.
+	it('shows the answer of a second press made after a save', async () => {
+		const el = form();
+		el.requestSubmit(press(el));
+		el.requestSubmit();
+		el.requestSubmit(press(el));
+		await settle();
+		await sent[0].callback({
+			result: { type: 'failure', data: { message: 'Bad key' } },
+			update: update()
+		});
+		await settle();
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent).toHaveLength(3);
+		const answer = update();
+		await sent[2].callback({
+			result: { type: 'success', data: { dimensions: 768 } },
+			update: answer
+		});
+		expect(answer).toHaveBeenCalled();
+	});
+
+	// #1949: a save's notice (a price cleared) is shown even after a press.
+	it("shows a save's notice when it follows a press", async () => {
+		const el = form();
+		el.requestSubmit(press(el));
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({
+			result: { type: 'success', data: { dimensions: 768 } },
+			update: update()
+		});
+		await settle();
+		const notice = update();
+		await sent[1].callback({
+			result: { type: 'success', data: { saved: true, message: 'The price was cleared.' } },
+			update: notice
+		});
+		expect(notice).toHaveBeenCalled();
+	});
+
+	it("adds a save's notice to the answer of a press made before it showed", async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit(press(el));
+		await settle();
+		await sent[0].callback({
+			result: { type: 'success', data: { saved: true, message: 'The price was cleared.' } },
+			update: update()
+		});
+		await settle();
+		const data: Record<string, unknown> = { dimensions: 768 };
+		const answer = update();
+		await sent[1].callback({ result: { type: 'success', data }, update: answer });
+		expect(answer).toHaveBeenCalled();
+		expect(data.message).toBe('The price was cleared.');
+	});
+
+	it("keeps a save's notice on show when a plain save made before it showed follows", async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({
+			result: { type: 'success', data: { saved: true, message: 'The price was cleared.' } },
+			update: update()
+		});
+		await settle();
+		const saved = update();
+		await sent[1].callback({ result: { type: 'success', data: { saved: true } }, update: saved });
+		expect(saved).not.toHaveBeenCalled();
+		expect(refreshAll).toHaveBeenCalled();
+	});
+
+	it('replaces a failed save with the success of the save made to fix it', async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({
+			result: { type: 'failure', data: { message: 'Enter a price.' } },
+			update: update()
+		});
+		await settle();
+		const saved = update();
+		await sent[1].callback({ result: { type: 'success', data: { saved: true } }, update: saved });
+		expect(saved).toHaveBeenCalled();
+	});
+
+	// #1950: the queued save passed the checks when it was made.
+	it('sends a held save while another field fails the browser checks', async () => {
+		const el = form(undefined, { model: 'a', url: '' });
+		el.requestSubmit();
+		el.fields.model = 'b';
+		el.requestSubmit();
+		el.fields.url = 'htt';
+		el.invalid = true;
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent).toHaveLength(2);
+		expect(sent[1].data.get('model')).toBe('b');
+		expect(el.noValidate).toBe(false);
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	it('says a held save was not saved when it could not be sent', async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit();
+		await settle();
+		// Something else stops the submit.
+		el.requestSubmit.mockImplementationOnce(async () => {});
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		expect(failedSaves.has(el)).toBe(true);
+	});
+
+	// #1953: a press whose button is gone still saves what it posts.
+	it('sends a held press whose button is gone as a plain save', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'error' }, update: update() });
+		expect(failedSaves.has(el)).toBe(true);
+		el.requestSubmit();
+		const test = Object.assign(press(el), { isConnected: false });
+		el.requestSubmit(test);
+		await settle();
+		await sent[1].callback({ result: { type: 'error' }, update: update() });
+		await settle();
+		expect(sent[2].submitter).toBeNull();
+		await sent[2].callback({ result: { type: 'success' }, update: update() });
+		// Counted as a save of what the writer typed.
+		expect(failedSaves.has(el)).toBe(false);
+	});
+
+	// #1946: the server keeps a form's saves in this order.
+	it('posts each save with its form and a number that grows', async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		const [formA, first] = String(sent[0].data.get('autosave-order')).split('.');
+		const [formB, second] = String(sent[1].data.get('autosave-order')).split('.');
+		expect(formB).toBe(formA);
+		expect(Number(second)).toBeGreaterThan(Number(first));
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	// #1957: the server does not hold later saves behind a press.
+	it('marks a press in its order field', async () => {
+		const el = form();
+		el.requestSubmit(press(el));
+		await settle();
+		expect(String(sent[0].data.get('autosave-order'))).toMatch(/^[\w-]+\.\d+\.press$/);
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	it('does not count a press as a save of what the writer typed', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'error' }, update: update() });
+		expect(failedSaves.has(el)).toBe(true);
+		el.requestSubmit(press(el));
+		await settle();
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+		expect(failedSaves.has(el)).toBe(true);
+	});
+
+	it('marks a save that errored unsaved when only a press follows it', async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit(press(el));
+		await settle();
+		await sent[0].callback({ result: { type: 'error' }, update: update() });
+		expect(failedSaves.has(el)).toBe(true);
+		await settle();
+		expect(sent).toHaveLength(2);
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	it('sends the next save at once when nothing is in flight', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		el.requestSubmit();
+		await settle();
+		expect(sent).toHaveLength(2);
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	// The server has stored the first by then.
+	it('sends a save made while the last one reloads the page at once', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		let reloaded!: () => void;
+		const slow = vi.fn(() => new Promise<void>((resolve) => (reloaded = resolve)));
+		const landing = sent[0].callback({ result: { type: 'success' }, update: slow });
+		el.requestSubmit();
+		await settle();
+		expect(sent).toHaveLength(2);
+		reloaded();
+		await landing;
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	it('leaves an error to the held save, which sends every field again', async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'error' }, update: vi.fn() });
+		expect(failedSaves.has(el)).toBe(false);
+		await settle();
+		expect(sent).toHaveLength(2);
+		await sent[1].callback({ result: { type: 'error' }, update: vi.fn() });
+		expect(failedSaves.has(el)).toBe(true);
+	});
+
+	it('sends the held save after a save that errored on its own', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'error' }, update: vi.fn() });
+		el.requestSubmit();
+		await settle();
+		expect(sent).toHaveLength(2);
+		expect(failedSaves.has(el)).toBe(false);
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	// #1937: kit's fetch has no time limit, and a stalled request held every
+	// later save of the form until the browser gave up on it.
+	it('gives up on a save that does not answer, and sends the next', async () => {
+		vi.useFakeTimers();
+		const el = form();
+		el.requestSubmit();
+		await vi.advanceTimersByTimeAsync(0);
+		vi.advanceTimersByTime(SAVE_TIME_LIMIT_MS - 1);
+		expect(sent[0].abort).not.toHaveBeenCalled();
+		el.requestSubmit();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(sent[0].abort).toHaveBeenCalled();
+		expect(sent).toHaveLength(2);
+		// The held save posts every field again, so the stalled one is not
+		// reported.
+		expect(failedSaves.has(el)).toBe(false);
+		// An answer that comes after all is ignored.
+		const late = update();
+		await sent[0].callback({ result: { type: 'success' }, update: late });
+		expect(late).not.toHaveBeenCalled();
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	it('reports a save that does not answer as not saved', async () => {
+		vi.useFakeTimers();
+		const el = form();
+		el.requestSubmit();
+		await vi.advanceTimersByTimeAsync(SAVE_TIME_LIMIT_MS);
+		expect(sent[0].abort).toHaveBeenCalled();
+		expect(failedSaves.has(el)).toBe(true);
+	});
+
+	it('gives a press longer than a save', async () => {
+		vi.useFakeTimers();
+		const el = form();
+		el.requestSubmit(press(el));
+		await vi.advanceTimersByTimeAsync(SAVE_TIME_LIMIT_MS);
+		expect(sent[0].abort).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(PRESS_TIME_LIMIT_MS - SAVE_TIME_LIMIT_MS);
+		expect(sent[0].abort).toHaveBeenCalled();
+	});
+
+	// #1953: a wrapper's own result handler runs when the save times out, and
+	// not again for a late answer.
+	it("calls a wrapper's result handler when the save times out", async () => {
+		vi.useFakeTimers();
+		const handled: string[] = [];
+		const wrapper = async (input: unknown) => {
+			const after = await (autosaveSubmit as unknown as (input: unknown) => unknown)(input);
+			if (typeof after !== 'function') return;
+			return async (opts: { result: { type: string } }) => {
+				await (after as Callback)(opts);
+				handled.push(opts.result.type);
+			};
+		};
+		const el = form(wrapper);
+		el.requestSubmit();
+		await vi.advanceTimersByTimeAsync(SAVE_TIME_LIMIT_MS);
+		expect(handled).toEqual(['error']);
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		expect(handled).toEqual(['error']);
 	});
 });
 
@@ -95,9 +667,13 @@ describe('flushBeforeNavigate holding a navigation', () => {
 	function connectedForm() {
 		const form = { ...fakeForm(), isConnected: true } as unknown as HTMLFormElement;
 		form.requestSubmit = vi.fn(() => {
-			retries.push(
-				(autosaveSubmit as unknown as (input: unknown) => Callback)({ formElement: form })
-			);
+			let cancelled = false;
+			const callback = (autosaveSubmit as unknown as (input: unknown) => Callback)({
+				formElement: form,
+				formData: new FormData(),
+				cancel: () => (cancelled = true)
+			});
+			if (!cancelled) retries.push(callback);
 		});
 		forms.push(form);
 		return form;
@@ -330,6 +906,65 @@ describe('flushBeforeNavigate holding a navigation', () => {
 			expect.objectContaining({ replace: true })
 		);
 		expect(redirect.cancel).not.toHaveBeenCalled();
+		await retries[1]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+	});
+
+	// A save held behind the one in flight (#1928) is waited for too.
+	it('holds the navigation through a held save, and goes on when it lands', async () => {
+		const form = connectedForm();
+		form.requestSubmit();
+		form.requestSubmit();
+		const nav = navigation('link');
+		flushBeforeNavigate(nav);
+		expect(nav.cancel).toHaveBeenCalled();
+		await retries[0]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+		await settle();
+		expect(retries).toHaveLength(2);
+		expect(goto).not.toHaveBeenCalled();
+		await retries[1]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+		expect(goto).toHaveBeenCalledWith(nav.to!.url);
+	});
+
+	it('stays on the page when the held save fails', async () => {
+		const form = connectedForm();
+		form.requestSubmit();
+		form.requestSubmit();
+		flushBeforeNavigate(navigation('link'));
+		await retries[0]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+		await retries[1]({ result: { type: 'error' }, update: vi.fn() });
+		await settle();
+		expect(goto).not.toHaveBeenCalled();
+		expect(failedSaves.has(form)).toBe(true);
+	});
+
+	it('goes on when the form of a held save has left the page', async () => {
+		const form = connectedForm();
+		form.requestSubmit();
+		form.requestSubmit();
+		const nav = navigation('link');
+		flushBeforeNavigate(nav);
+		// A form no longer on the page does not submit.
+		(form as { isConnected: boolean }).isConnected = false;
+		form.requestSubmit = vi.fn();
+		await retries[0]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
+		expect(goto).toHaveBeenCalledWith(nav.to!.url);
+	});
+
+	// The held save posts to the id-based address, and its reload needs the
+	// page at its new address.
+	it('follows a rename redirect before sending the held save', async () => {
+		const form = connectedForm();
+		form.requestSubmit();
+		form.requestSubmit();
+		await retries[0]({
+			result: { type: 'redirect', location: '/universes/new-name' },
+			update: vi.fn()
+		});
+		expect(goto).toHaveBeenCalledWith(
+			'/universes/new-name',
+			expect.objectContaining({ replace: true })
+		);
+		expect(retries).toHaveLength(2);
 		await retries[1]({ result: { type: 'success' }, update: vi.fn(async () => {}) });
 	});
 

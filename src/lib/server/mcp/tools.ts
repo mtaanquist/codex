@@ -5,8 +5,13 @@ import { logEvent } from '../log.ts';
 import { refundSlidingRateLimit, slidingRateLimit } from '../rate-limit.ts';
 import { dispatchToolCall, ownsUniverse } from '../llm/tools/dispatch.ts';
 import { TOOLS, type ToolDef } from '../llm/tools/registry.ts';
+import type { EmbedDeps } from '../llm/embeddings/embed.ts';
+import { PASSAGE_SEARCH_TOOL, PASSAGES_BUSY } from '../llm/tools/passages.ts';
 import {
 	MAX_NOTES_WAITING_PER_SCENE,
+	PASSAGE_CALLS_PER_MINUTE,
+	PASSAGE_EMBED_TIMEOUT_MS,
+	PASSAGE_CALLS_PER_MINUTE_PER_USER,
 	READ_CALLS_PER_MINUTE,
 	READ_CALLS_PER_MINUTE_PER_USER,
 	SCENE_BODY_MAX_CHARS,
@@ -14,7 +19,7 @@ import {
 	STAGING_CALLS_PER_MINUTE_PER_USER,
 	TOOL_RESULT_MAX_CHARS
 } from './constants.ts';
-import { GateBusyError, readGate, stagingGate } from './call-gate.ts';
+import { GateBusyError, passageGate, readGate, stagingGate } from './call-gate.ts';
 import {
 	CARD_TOOLS,
 	CARD_TURNED_OFF,
@@ -98,8 +103,16 @@ const EXTRA_ARGUMENTS: Record<string, ExtraArgument[]> = {
 };
 
 // The tools a connection is offered: every read tool, and the staging tools
-// when the writer allowed suggestions.
-function offered(tool: ToolDef, permissions: readonly McpPermission[]): boolean {
+// when the writer allowed suggestions. The tools that need the search index
+// come only when one of the writer's universes has one that can answer
+// (passageSearchReady); the tool still checks the universe it is called on.
+export type OfferOptions = { passageSearch?: boolean };
+function offered(
+	tool: ToolDef,
+	permissions: readonly McpPermission[],
+	opts: OfferOptions = {}
+): boolean {
+	if (tool.needsIndex && !opts.passageSearch) return false;
 	return permissions.includes(PERMISSION_FOR[tool.kind]);
 }
 
@@ -130,8 +143,11 @@ function cardAllowed(permissions: readonly McpPermission[]): boolean {
 	return permissions.includes('apply') && permissions.includes('suggest');
 }
 
-export function mcpTools(permissions: readonly McpPermission[]): McpTool[] {
-	const shared = TOOLS.filter((tool) => offered(tool, permissions)).map((tool) => ({
+export function mcpTools(
+	permissions: readonly McpPermission[],
+	opts: OfferOptions = {}
+): McpTool[] {
+	const shared = TOOLS.filter((tool) => offered(tool, permissions, opts)).map((tool) => ({
 		name: tool.name,
 		description: tool.description,
 		inputSchema: inputSchema(tool),
@@ -174,7 +190,9 @@ export async function callMcpTool(
 	name: string,
 	args: Record<string, unknown>,
 	// Where this Codex is reached, for links in results.
-	origin: string
+	origin: string,
+	// Test seams for the embeddings request search_passages sends.
+	deps: { embeddings?: EmbedDeps; embedTimeoutMs?: number } = {}
 ): Promise<McpToolResult> {
 	const log = (outcome: string) =>
 		logEvent('info', 'mcp.tool', {
@@ -194,7 +212,9 @@ export async function callMcpTool(
 	const tool = shared ?? card;
 	if (
 		!tool ||
-		(shared && !offered(shared, identity.permissions)) ||
+		// Passage search answers for itself, per universe, when there is no
+		// index there (see searchPassages).
+		(shared && !offered(shared, identity.permissions, { passageSearch: true })) ||
 		(card && !cardAllowed(identity.permissions))
 	) {
 		return refuse('unknown_tool', `Unknown tool: ${name}.`);
@@ -209,9 +229,20 @@ export async function callMcpTool(
 	// working through a note is not held up by the app staging notes.
 	const windowMs = 60 * 1000;
 	const staging = tool.kind === 'write';
-	const budget = card && staging ? 'card' : tool.kind;
-	const perGrant = staging ? STAGING_CALLS_PER_MINUTE : READ_CALLS_PER_MINUTE;
-	const perUser = staging ? STAGING_CALLS_PER_MINUTE_PER_USER : READ_CALLS_PER_MINUTE_PER_USER;
+	// Passage search sends each query to the writer's paid embeddings model,
+	// so it has a budget of its own too.
+	const passages = name === PASSAGE_SEARCH_TOOL;
+	const budget = card && staging ? 'card' : passages ? 'passages' : tool.kind;
+	const perGrant = staging
+		? STAGING_CALLS_PER_MINUTE
+		: passages
+			? PASSAGE_CALLS_PER_MINUTE
+			: READ_CALLS_PER_MINUTE;
+	const perUser = staging
+		? STAGING_CALLS_PER_MINUTE_PER_USER
+		: passages
+			? PASSAGE_CALLS_PER_MINUTE_PER_USER
+			: READ_CALLS_PER_MINUTE_PER_USER;
 	const now = performance.now();
 	const budgets = [
 		[`mcp:${budget}:grant:${identity.grantId}`, perGrant],
@@ -258,8 +289,11 @@ export async function callMcpTool(
 			? refuse('turned_off', CARD_TURNED_OFF)
 			: refuse('no_universe', NO_UNIVERSE_RESULT);
 	const run = async (waited = false): Promise<McpToolResult> => {
+		// A passage search holds no reading place until it reads, so it makes
+		// these checks in each of its reads instead (see readSlot below).
 		if (
 			waited &&
+			!passages &&
 			!((await connectionLive()) && (await grantPermits(db, identity.grantId, needed)))
 		) {
 			return notAllowed();
@@ -270,7 +304,7 @@ export async function callMcpTool(
 			if (
 				typeof universeArgument !== 'string' ||
 				!isUuid(universeArgument) ||
-				!(await ownsUniverse(db, identity.userId, universeArgument))
+				(!passages && !(await ownsUniverse(db, identity.userId, universeArgument)))
 			) {
 				return refuse('no_universe', NO_UNIVERSE_RESULT);
 			}
@@ -306,6 +340,7 @@ export async function callMcpTool(
 				userId: identity.userId,
 				universeId,
 				allowedTools: [name],
+				embedDeps: deps.embeddings,
 				external: {
 					sceneBodyCap: SCENE_BODY_MAX_CHARS,
 					client: {
@@ -315,9 +350,14 @@ export async function callMcpTool(
 					},
 					maxNotesPerScene: MAX_NOTES_WAITING_PER_SCENE,
 					origin,
-					// A staging call may wait its turn; the app may be disconnected,
-					// the universe trashed or access for outside apps turned off
-					// meanwhile.
+					embedTimeoutMs: deps.embedTimeoutMs ?? PASSAGE_EMBED_TIMEOUT_MS,
+					// A passage search's database work takes a reading place, so
+					// outside apps keep to their share of the pool. The usage row of
+					// a paid request waits for one as long as it takes.
+					readSlot: (work, paid) => readGate.run(identity.userId, () => work(), { patient: paid }),
+					// A staging call may wait its turn, and a passage search waits on
+					// the endpoint; the app may be disconnected, the universe trashed
+					// or access for outside apps turned off meanwhile.
 					stillAllowed: async (tx) =>
 						(await mcpInstanceEnabled(tx)) &&
 						(await credentialLive(tx, identity)) &&
@@ -330,8 +370,9 @@ export async function callMcpTool(
 		// The same answer as for a universe that was never the writer's.
 		if (outcome.refused) return refuse('no_universe', NO_UNIVERSE_RESULT);
 		if (outcome.busy) {
-			refund();
-			return refuse('busy', outcome.result);
+			// A search that paid for its query keeps its place in the budgets.
+			if (!outcome.paid) refund();
+			return refuse('busy', passages ? PASSAGES_BUSY : outcome.result);
 		}
 		if (outcome.failed) return failed(outcome.errorCode);
 		log(outcome.staged ? 'staged' : 'ok');
@@ -375,7 +416,8 @@ export async function callMcpTool(
 				return accepted;
 			}
 		}
-		return staging ? await run() : await readGate.run(identity.userId, run);
+		if (staging) return await run();
+		return await (passages ? passageGate : readGate).run(identity.userId, run);
 	} catch (err) {
 		if (err instanceof GateBusyError) {
 			refund();

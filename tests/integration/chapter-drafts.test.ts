@@ -366,7 +366,7 @@ describe('the chapter brief form', () => {
 
 	it("lists the chapter's scenes in order, each with its summary as its brief", async () => {
 		const defaults = await chapterDraftDefaults(db, scope());
-		expect(defaults).toMatchObject({ chapterTitle: 'The River', targetWords: 300 });
+		expect(defaults).toMatchObject({ chapterName: '"The River"', targetWords: 300 });
 		expect(defaults!.scenes).toEqual([
 			{
 				sceneId: quay,
@@ -384,6 +384,18 @@ describe('the chapter brief form', () => {
 			},
 			{ sceneId: bank, title: 'The Far Bank', brief: '', hasText: false, hasDraft: false }
 		]);
+	});
+
+	it('names an untitled chapter as the outline does, quoting only a title or role (#1961, #1969)', async () => {
+		const name = async () => (await chapterDraftDefaults(db, scope()))?.chapterName;
+		await db.update(chapters).set({ title: null }).where(eq(chapters.id, chapterId));
+		expect(await name()).toBe('Chapter 1');
+		await db.update(chapters).set({ role: 'prologue' }).where(eq(chapters.id, chapterId));
+		expect(await name()).toBe('"Prologue"');
+		// No scenes left and no title: no number, so no name.
+		await db.update(chapters).set({ role: null }).where(eq(chapters.id, chapterId));
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.chapterId, chapterId));
+		expect(await name()).toBeNull();
 	});
 
 	it("starts from the story's default draft length", async () => {
@@ -715,7 +727,7 @@ describe('the endpoint', () => {
 			chapterRoute.POST,
 			event(owner, { body: { storyId, chapterId, defaults: true } })
 		);
-		expect(defaults).toMatchObject({ status: 200, body: { chapterTitle: 'The River' } });
+		expect(defaults).toMatchObject({ status: 200, body: { chapterName: '"The River"' } });
 		const estimate = await call(
 			chapterRoute.POST,
 			event(owner, { body: { ...body(), estimate: true } })
@@ -1637,7 +1649,7 @@ describe("reading a chapter's drafts back", () => {
 		const started = await request();
 		expect(await chapterDraftFor(db, scope(), jobs.assistantDraftJobState)).toEqual({
 			chapterId,
-			chapterTitle: 'The River',
+			chapterName: '"The River"',
 			jobId: started.jobId,
 			scenes: [
 				{

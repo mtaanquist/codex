@@ -592,7 +592,6 @@ export async function runSceneDraft(
 	// what earlier attempts spent.
 	const meter = await jobSpendMeter(db, {
 		userId,
-		storyId: draft.storyId,
 		jobId: opts.jobId,
 		meterUncapped: true
 	});
@@ -849,7 +848,6 @@ export async function runChapterDraft(
 
 	const meter = await jobSpendMeter(db, {
 		userId,
-		storyId,
 		jobId: opts.jobId,
 		meterUncapped: true
 	});

@@ -2,6 +2,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { entityCategories, entityMentions, scenes } from './db/schema';
 import { entityNameColumn, entityTable, type EntityType } from './entity-lookups';
+import { numberedChapterCount } from './chapter-sql';
 import { listStoryTodos } from './markers';
 import { listRevisions, type RevisionRow } from './revisions';
 
@@ -28,7 +29,7 @@ export async function loadStoryLive(
 		// chapter and word counts its menu rows show.
 		db.execute(sql`
 			select st.id, st.slug, st.title,
-				(select count(*)::int from chapters c where c.story_id = st.id) as chapters,
+				${numberedChapterCount(sql`st.id`)} as chapters,
 				coalesce(
 					(select sum(s.word_count)::int from scenes s
 						where s.story_id = st.id and s.deleted_at is null),

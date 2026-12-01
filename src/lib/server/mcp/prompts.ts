@@ -14,6 +14,7 @@ import { buildRecapMessage } from '../llm/prompts/recap.ts';
 import {
 	buildContinuityBrief,
 	buildPatternBrief,
+	chapterReference,
 	buildReviewMessage,
 	CHAPTER_PATTERN_CAP
 } from '../llm/prompts/review.ts';
@@ -75,7 +76,7 @@ export class PromptArgumentError extends Error {}
 type Args = Record<string, unknown>;
 
 // The longest free-text argument that is not a brief (a name, a query, a
-// chapter title).
+// chapter label).
 const MAX_SHORT_TEXT = 200;
 
 function text(args: Args, name: string, max: number, required = true): string {
@@ -252,7 +253,7 @@ const PROMPTS: PromptDef[] = [
 			{
 				name: 'chapter',
 				description:
-					'Optional. The title of one chapter, as list_scenes shows it. Leave out to go through the story chapter by chapter.',
+					'Optional. The label of one chapter, as list_scenes shows it (its title, or a name such as "Chapter 3" or "Prologue" when it has none), or its id. Leave out to go through the story chapter by chapter.',
 				required: false
 			}
 		],
@@ -382,7 +383,8 @@ const PROMPTS: PromptDef[] = [
 			STORY,
 			{
 				name: 'chapter',
-				description: 'The title of the chapter, as list_scenes shows it.',
+				description:
+					'The label of the chapter, as list_scenes shows it (its title, or a name such as "Chapter 3" or "Prologue" when it has none), or its id.',
 				required: true
 			},
 			{ name: 'brief', description: 'What happens in the chapter.', required: true },
@@ -396,7 +398,7 @@ const PROMPTS: PromptDef[] = [
 			framed(
 				universe(args),
 				[
-					`Draft the scenes of the chapter "${text(args, 'chapter', MAX_SHORT_TEXT)}" of the story with id ${story(args)}, one at a time, in the order list_scenes gives them. Read the chapters before it for the voice, tense and point of view.`,
+					`Draft the scenes of ${chapterReference(text(args, 'chapter', MAX_SHORT_TEXT))} of the story with id ${story(args)}, one at a time, in the order list_scenes gives them. Read the chapters before it for the voice, tense and point of view.`,
 					`Each scene in turn is "the current scene" below. Read it with get_scene first; if it already has prose: ${CONTINUE_RULE} From the second scene on, carry on from where your draft of the one before ends and do not repeat it. A scene's summary in list_scenes is the writer's plan for it.`,
 					buildSceneDraftMessage({
 						source: READ_WITH_TOOLS,

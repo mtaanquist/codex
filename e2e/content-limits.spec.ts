@@ -33,7 +33,10 @@ test('a content limit is kept when another preference saves', async ({ page }) =
 		const limit = page.getByRole('combobox', { name });
 		await limit.selectOption('avoid');
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+		// The first save's "Saved." is still on show, so wait for this save itself.
+		const tenseSaved = page.waitForResponse(/\?\/saveAssistantPreferences$/);
 		await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+		await tenseSaved;
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('avoid');
@@ -413,6 +416,9 @@ test('a limit left alone while the list changed is not sent again by a queued sa
 		).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+		// A reload while the queued save is on its way would cut it off.
+		const answer = await sent.response();
+		expect((await answer!.json()).type).toBe('success');
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');

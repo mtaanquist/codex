@@ -235,9 +235,9 @@
 				{:else if preview}
 					<div class="import-report">
 						<p>
-							"{preview.storyTitle}": {preview.chapterCount}
-							{preview.chapterCount === 1 ? 'chapter' : 'chapters'},
-							{preview.sceneCount}
+							"{preview.storyTitle}": {preview.chapterCount > 0
+								? `${preview.chapterCount} ${preview.chapterCount === 1 ? 'chapter' : 'chapters'}, `
+								: ''}{preview.sceneCount}
 							{preview.sceneCount === 1 ? 'scene' : 'scenes'},
 							{formatNumber(preview.words)} words{preview.assetCount > 0
 								? `, ${preview.assetCount} ${preview.assetCount === 1 ? 'image' : 'images'}`

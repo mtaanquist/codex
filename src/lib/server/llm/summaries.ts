@@ -137,7 +137,7 @@ export async function summariseStory(
 ): Promise<SummaryResult> {
 	const { userId, storyId, signal } = opts;
 	const ownMeter = !opts.meter;
-	const meter = opts.meter ?? (await jobSpendMeter(db, { userId, storyId, jobId: opts.jobId }));
+	const meter = opts.meter ?? (await jobSpendMeter(db, { userId, jobId: opts.jobId }));
 	let written = 0;
 	let chaptersWritten = 0;
 	let failed = 0;

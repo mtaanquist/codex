@@ -13,6 +13,8 @@ import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
 import type { ReviewCategory } from '../../src/lib/review-shape';
 import { textHash } from '../../src/lib/text-hash';
+import { chapterLabels } from '../../src/lib/chapter-role';
+import type { EditionContent } from '../../src/lib/server/publish';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 // The previous release's data, upgraded. A database of its own is migrated to
@@ -278,7 +280,7 @@ describe('upgrading from the previous release', () => {
 		expect(result.ok).toBe(true);
 	});
 
-	it('counts the images stored before the upgrade, on a default plan with no limits', async () => {
+	it('keeps the storage use counted before the upgrade, on a default plan with no limits', async () => {
 		const { rows } = await pool.query(
 			'select storage_used_bytes::int as used, plan_id from users where id = $1',
 			[USER]
@@ -292,11 +294,16 @@ describe('upgrading from the previous release', () => {
 		expect(edition).toMatchObject({
 			title: 'The Long Tide',
 			content: {
-				chapters: [],
 				unfiled: [{ title: 'Chart', bodyMd: `The chart: ![chart](/assets/${CHART})` }]
 			}
 		});
 		expect(await isPublicAsset(db, CHART)).toBe(true);
+		// Chapters from before roles read as regular, numbered ones, as the
+		// reader page labels them.
+		expect(chapterLabels((edition!.content as EditionContent).chapters)).toEqual([
+			'Chapter 1',
+			'Chapter 2'
+		]);
 	});
 
 	it('only marks unused images on the first sweep, and deletes none', async () => {

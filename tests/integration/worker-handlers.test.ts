@@ -1086,6 +1086,31 @@ describe('a chapter draft', () => {
 		expect(completed).toEqual([]);
 	});
 
+	it('names the chapter by its number once the run has ended (#1977)', async () => {
+		const { owner, story, chapter, data } = await seedRun();
+		await db.update(chapters).set({ title: null, position: 2 }).where(eq(chapters.id, chapter.id));
+		const [first] = await db
+			.insert(chapters)
+			.values({ storyId: story.id, position: 1 })
+			.returning();
+		const [earlier] = await db
+			.insert(scenes)
+			.values({ storyId: story.id, chapterId: first.id, globalPosition: 0 })
+			.returning();
+		const { handlers } = harness({
+			// The earlier chapter's only scene is trashed while the run goes, so
+			// this one moves from Chapter 2 to Chapter 1.
+			runChapterDraft: async () => {
+				await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, earlier.id));
+				return done({});
+			}
+		});
+		await handlers.assistantDraft([job(data)]);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant drafted 3 scenes in Chapter 1. Open each scene to keep or discard its draft.'
+		]);
+	});
+
 	it('says why a run stopped early and what it kept', async () => {
 		const { owner, data } = await seedRun();
 		const results = [

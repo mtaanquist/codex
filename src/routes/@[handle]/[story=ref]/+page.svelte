@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+	import { chapterLabels, chapterRoleOf } from '#lib/chapter-role';
 	import { page } from '$app/state';
 	import { withQuery } from '#lib/href';
 	import { resolve } from '$app/paths';
@@ -6,6 +8,8 @@
 	import AppBar from '#lib/components/AppBar.svelte';
 	import ReaderFooter from '#lib/components/ReaderFooter.svelte';
 	import StoryLabels from '#lib/components/StoryLabels.svelte';
+	import ShelfGrid from '#lib/components/ShelfGrid.svelte';
+	import { browseAdult } from '#lib/browse-adult.svelte';
 	import { pageCrumb } from '#lib/chrome';
 	import { formatLongDate, formatNumber } from '#lib/format';
 	import type { PageData } from './$types';
@@ -21,15 +25,58 @@
 		page.url.origin + resolve('/@[handle]/[story=ref]', { handle: data.handle, story: data.story })
 	);
 
+	type Book = NonNullable<Extract<PageData, { gate: false }>['similar']>[number];
+	// A reader who chose to include adult work in Browse gets it among the
+	// similar stories too. The server cannot read that choice, so the list is
+	// fetched again with it, and shown for the page it was fetched for.
+	let withAdult = $state<{ path: string; books: Book[] } | null>(null);
+	const similar = $derived(
+		data.gate ? null : withAdult?.path === page.url.pathname ? withAdult.books : data.similar
+	);
+	$effect(() => {
+		if (data.gate || data.similar === null || data.similarAdult || !browseAdult.remembered) {
+			// The choice may have been turned off in another tab.
+			withAdult = null;
+			return;
+		}
+		// Untracked: a link within the page (the contents) changes only the
+		// hash, and must not fetch the list again.
+		const path = untrack(() => page.url.pathname);
+		const controller = new AbortController();
+		const url = withQuery(
+			resolve('/@[handle]/[story=ref]/similar', { handle: data.handle, story: data.story }),
+			{ adult: 'show' }
+		);
+		fetch(url, { signal: controller.signal })
+			.then((response) => (response.ok ? response.json() : null))
+			.then((body: { books: (Omit<Book, 'publishedAt'> & { publishedAt: string })[] } | null) => {
+				if (!body) return;
+				withAdult = {
+					path,
+					books: body.books.map((book) => ({ ...book, publishedAt: new Date(book.publishedAt) }))
+				};
+			})
+			// The list without adult work stays.
+			.catch(() => {});
+		return () => controller.abort();
+	});
+
+	// The byline counts the numbered chapters: not front or back matter, nor
+	// the unfiled scenes.
+	const regularChapters = $derived(
+		data.gate ? 0 : data.content.chapters.filter((chapter) => !chapterRoleOf(chapter.role)).length
+	);
+
 	// Every chapter of the edition in one list, unfiled scenes last, so the
 	// contents and the prose below it are built from the same thing.
+	const chapterNames = $derived(data.gate ? [] : chapterLabels(data.content.chapters));
 	const chapters = $derived(
 		data.gate
 			? []
 			: [
 					...data.content.chapters.map((chapter, index) => ({
 						id: `chapter-${index}`,
-						title: chapter.title ?? `Chapter ${index + 1}`,
+						title: chapterNames[index],
 						scenes: chapter.scenes
 					})),
 					...(data.content.unfiled.length > 0
@@ -96,8 +143,11 @@
 				</p>
 				<h1 class="reader-title">{data.title}</h1>
 				<p class="reader-byline">
-					{chapters.length}
-					{chapters.length === 1 ? 'chapter' : 'chapters'} - {formatNumber(data.words)} words - published
+					{#if regularChapters > 0}
+						{regularChapters}
+						{regularChapters === 1 ? 'chapter' : 'chapters'} -
+					{/if}
+					{formatNumber(data.words)} words - published
 					{formatLongDate(data.publishedAt, page.data.timeZone)}{#if data.versionLabel}
 						- {data.versionLabel}{/if}
 				</p>
@@ -123,14 +173,14 @@
 				{#if chapters.length > 1}
 					<nav class="reader-toc" aria-label="Chapters">
 						<div class="reader-toc-label">Contents</div>
-						{#each chapters as chapter, index (chapter.id)}
-							<a href="#{chapter.id}">{index + 1}. {chapter.title}</a>
+						{#each chapters as chapter (chapter.id)}
+							<a href="#{chapter.id}">{chapter.title}</a>
 						{/each}
 					</nav>
 				{/if}
 
-				{#each chapters as chapter, index (chapter.id)}
-					<h2 class="reader-chapter" id={chapter.id}>{index + 1}. {chapter.title}</h2>
+				{#each chapters as chapter (chapter.id)}
+					<h2 class="reader-chapter" id={chapter.id}>{chapter.title}</h2>
 					<div class="reader-prose">
 						{#each chapter.scenes as scene, si (si)}
 							{#if si > 0}<p class="break">* * *</p>{/if}
@@ -142,6 +192,12 @@
 					</div>
 				{/each}
 			</div>
+			{#if similar && similar.length > 0}
+				<section class="reader-col wide" aria-labelledby="similar-stories">
+					<h2 class="shelf-label" id="similar-stories">Similar stories</h2>
+					<ShelfGrid books={similar} />
+				</section>
+			{/if}
 		{/if}
 	</main>
 

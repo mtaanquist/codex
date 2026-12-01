@@ -2,12 +2,14 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { Database } from './auth.ts';
 import { isUuid } from '../slug.ts';
+import { chapterShown } from './chapter-sql.ts';
 import { chapters, characters, scenes, stories, universes } from './db/schema.ts';
 import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_REVIEW_QUEUE,
-	ASSISTANT_SUMMARIES_QUEUE
+	ASSISTANT_SUMMARIES_QUEUE,
+	EMBEDDINGS_INDEX_QUEUE
 } from './queues.ts';
 
 // The writer's Assistant jobs that have not settled yet, so a page that loads
@@ -17,7 +19,7 @@ import {
 
 export type RunningAssistantJob = {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft';
+	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
 	mode: 'full' | 'continuity';
 	storyId: string | null;
 	chapterId: string | null;
@@ -64,10 +66,12 @@ export async function findRunningAssistantJobs(
 		select id, name, data, created_on from pgboss.job
 		where name in (
 			${ASSISTANT_REVIEW_QUEUE}, ${ASSISTANT_SUMMARIES_QUEUE}, ${ASSISTANT_ENRICH_QUEUE},
-			${ASSISTANT_DRAFT_QUEUE}
+			${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}
 		)
 			and state in ('created', 'retry', 'active')
 			and data @> ${JSON.stringify({ userId })}::jsonb
+			-- A story's index upkeep runs unseen; the index the writer starts shows.
+			and not (name = ${EMBEDDINGS_INDEX_QUEUE} and data ? 'storyId')
 		order by created_on
 		limit 100
 	`);
@@ -84,7 +88,9 @@ export async function findRunningAssistantJobs(
 							: ('enrich' as const)
 					: row.name === ASSISTANT_DRAFT_QUEUE
 						? ('draft' as const)
-						: ('review' as const),
+						: row.name === EMBEDDINGS_INDEX_QUEUE
+							? ('embeddings' as const)
+							: ('review' as const),
 		data: row.data,
 		startedAt: new Date(row.created_on).toISOString()
 	}));
@@ -150,7 +156,7 @@ export async function findRunningAssistantJobs(
 		chapterIds.length
 			? (
 					await db
-						.select({ id: chapters.id, storyId: chapters.storyId, title: chapters.title })
+						.select({ id: chapters.id, storyId: chapters.storyId, title: chapterShown })
 						.from(chapters)
 						.where(inArray(chapters.id, chapterIds))
 				).map((r) => [r.id, r])
@@ -232,7 +238,7 @@ export async function stopAssistantJob(
 		where id = ${jobId}::uuid
 			and name in (
 				${ASSISTANT_REVIEW_QUEUE}, ${ASSISTANT_SUMMARIES_QUEUE}, ${ASSISTANT_ENRICH_QUEUE},
-				${ASSISTANT_DRAFT_QUEUE}
+				${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}
 			)
 			and state in ('created', 'retry', 'active')
 			and data @> ${JSON.stringify({ userId })}::jsonb

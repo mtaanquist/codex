@@ -3,13 +3,46 @@
 Open your account page from the avatar menu at the top right of any page. Its
 sections are Profile, Security, Connected apps, Assistant, Display, Editor,
 Notifications, and Page setup, plus Invites once an admin has given you invites.
-Connected apps is missing when the person who runs your Codex has turned it off. Changes save on their own:
-a choice saves as soon as you make it, and a text field saves when you leave it.
-A "Saved." note confirms each save. If a save fails, for example because you lost your connection, a note says
-your change was not saved; what you typed stays in the field, and leaving a field again tries the save once more.
-If you follow a link while a change is still saving, or has failed, the link waits for the save (trying it
-again if it failed) and you stay on the page with your text if it does not go through.
-If you close the tab or reload first, your browser asks you to confirm.
+Connected apps is missing when the person who runs your Codex has turned it off.
+
+Most settings save on their own: a choice saves as soon as you make it, and a
+text field saves when you leave it. A "Saved." note confirms each save. If a
+save fails, for example because you lost your connection, a note says your
+change was not saved; what you typed stays in the field, and leaving a field
+again tries the save once more. If you follow a link while a change is still
+saving, or has failed, the link waits for the save (trying it again if it
+failed) and you stay on the page with your text if it does not go through. If
+you close the tab or reload first, your browser asks you to confirm.
+
+The Assistant section is different: each part of it (Identity, Endpoint, Models
+per role, Embeddings) has its own Save button. Make your changes, then press
+Save, or press Enter in a text box. While it saves, that part waits and the
+button says "Saving...". A "Saved." note confirms it. Discard changes puts
+back what is saved. If you leave the page, or go to another section, with
+changes you have not saved, you are asked first.
+
+- If a save cannot be made, for example because a value is not something Codex
+  can use, a note says why and what you typed stays, so fix it and press Save
+  again.
+- If there is no answer, for example because you lost your connection, a note
+  says it may not have been saved. What you typed stays; press Save again. If
+  you select Discard changes instead, the page shows what is saved now.
+- Saving only sends the settings you changed, so a page left open in another
+  tab never puts back an older setting you did not touch there. If you change
+  the same setting in two tabs, the one saved last is kept.
+- If the provider or base URL was changed somewhere else (in another tab, for
+  example), your save is not made. The page then shows the settings as they
+  are saved now and says so; check them and make your change again. An API key
+  you typed is emptied from its box, so enter it again if the new provider
+  needs one. A key is only ever saved for the provider and base URL shown when
+  you typed it.
+- If the page learns of such a change some other way, for example when you
+  save another part of the page, unsaved model picks, prices and extra
+  settings (or, under Embeddings, the model and price) are put back to what is
+  saved, and a note says so. Other changes you have not saved stay.
+- If a setting you changed is no longer on the page, for example the price of
+  a model that another tab took off every role, your change to it is dropped
+  and a note says so.
 
 On a large window, the sidebar lists the parts of Security and Assistant under
 "On this page". Pick one to jump to it.
@@ -63,12 +96,24 @@ contacts a model on its own.
   provider's website; the link under the picker takes you to the right page to
   create one. The base URL fills in by itself for these. Leave the key blank to
   keep the one already saved. Changing the provider clears the saved key, the
-  models picked for each role, and any extra request settings, and asks first
-  when there is something to clear. Paste the new provider's key, then select
-  Discover models and pick again. Moving a custom endpoint to a different
-  server clears its key too. Select Test connection to send a short message
-  and see the model reply; it saves what you typed first, and tests with the
-  Rubber duck model.
+  models picked for each role, the models chosen for your universes and
+  stories, any prices you typed, and any extra request settings (including
+  those in a role's Tune window), and asks first when there is something to
+  clear. Save or discard your other changes on Endpoint and Models per role
+  first; the page asks you to. The rest of the section, and Models per role,
+  wait until the change is done. Then paste the new provider's key, press
+  Save, select Discover models, and pick again. For a custom endpoint, the new
+  base URL is used once you leave the box (or press Enter). If the page asks
+  you to save or discard other changes first, the box goes back to the saved
+  address and the message shows the one you typed, so you can copy it and
+  enter it again once you have saved or discarded. Any change of address clears
+  its key, even only a new port or a switch between http and https; the prices
+  you typed are cleared only when the server's name changes. Either change
+  asks first when there is something to clear. If you switch from a custom
+  endpoint to a provider and back without leaving the page, the custom base
+  URL you had is filled in again.
+  Select Test connection to send a short message and see the model reply; it
+  saves your changes first, and tests with the Rubber duck model.
   - **Claude (Anthropic)**: create a key in the Anthropic console. A Claude.ai
     subscription (Pro or Max) is not an API key; API use is billed separately
     through the console, where you add credit first.
@@ -130,7 +175,12 @@ contacts a model on its own.
   publishes prices (OpenRouter does), each model shows what it costs per million
   tokens sent and received. Next to each role, Tune opens a window holding the
   rest of that role's settings, with the line beside the button saying what is
-  set. The window saves when you close it.
+  set. Select Done to keep what you changed in the window, then press Save
+  under Models per role to save it; until then the line beside the button
+  ends in "(not saved)". If a box holds something that cannot be saved, such
+  as extra settings that are not a JSON object, Done points at that box.
+  Cancel, Escape, or a click outside asks before it discards your changes in
+  the window.
 - **Prices**: each model a role runs on gets two price boxes under
   the role list, next to its context window: dollars per million tokens sent
   (in) and received (out). Most providers, Claude and ChatGPT among them, do
@@ -141,8 +191,10 @@ contacts a model on its own.
   to what the endpoint reports. Check the boxes again when your provider
   changes its prices. If you fill only one of a model's two boxes, the rest of
   the form still saves and a message asks you to finish that price or empty
-  both boxes. If you switch provider, or move a custom endpoint to another
-  server, the prices you typed are cleared, so enter them again.
+  both boxes. That price stays as you typed it, not saved yet. Press Save
+  under Models per role to save prices, context windows and model picks. If
+  you switch provider, or move a custom endpoint to another server, the prices
+  you typed are cleared, so enter them again.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
   text it was sent a short while ago, such as your story notes going out again
   with each message. Normally it remembers that text for 5 minutes. Choose 1
@@ -344,6 +396,121 @@ universe or story gets its own "Context window" and "Prices" boxes above, so you
 can fill them in when your endpoint does not report them. If you switch provider,
 the choices on your universes and stories are cleared along with your account's,
 since they name the old provider's models.
+
+### Embeddings
+
+An embeddings model turns a passage of your writing into a list of numbers that
+stands for what it means, so passages about the same thing end up close together
+even when they use different words. It is a separate model from the one that
+writes replies, with its own provider and key, so you can use it with any
+Assistant provider, Claude included. Embeddings are off until you turn them on.
+They stay off while the Assistant's kill switch is on, and a story you turned
+the Assistant off for is never sent.
+
+1. Under Embeddings on the Assistant page, pick a provider. For OpenAI or Voyage
+   AI, paste an API key from that provider; the link under the picker takes you
+   to the right page. For a model on your own machine, pick Custom endpoint and
+   enter the server's base URL. The new base URL is used once you leave the box.
+   The rest of the form waits while the provider or base URL changes. Save or
+   discard your other changes under Embeddings first.
+2. Type the model's name exactly as your provider lists it.
+3. Enter its price in dollars per million tokens, from your provider's pricing
+   page, or 0 for a model on your own machine. The spend cap needs a price to
+   count these requests.
+4. Select Test embeddings. It saves what you typed, sends one short sentence,
+   and tells you how many numbers each passage becomes.
+5. Turn on "Use embeddings" and press Save.
+
+Models that work well, as a place to start:
+
+- **OpenAI**: `text-embedding-3-small`, cheap and good enough for most books.
+- **Voyage AI**: `voyage-3.5`.
+- **Ollama** (`http://localhost:11434/v1`): run `ollama pull nomic-embed-text`
+  first, then use `nomic-embed-text`.
+- **LM Studio** (`http://localhost:1234/v1`): download an embeddings model such
+  as Nomic Embed Text v1.5 in LM Studio, load it, and use the name LM Studio
+  shows for it.
+
+Providers rename and replace their models, so check their own lists for a newer
+one of the same kind. Each request shows in the Usage list below with the role
+"embeddings". A saved key is only ever sent to the provider or server you saved
+it for. If you change the provider, or move a custom endpoint to another
+address, the key is not used there: enter that server's key if it needs one. Go
+back and the saved key works again, unless you entered a new one meanwhile. The
+same server under another address, such as `127.0.0.1` in place of `localhost`,
+counts as another server. A new provider also clears the model name, and Codex
+asks first. If a key you just typed is still in its box when you change the
+provider or base URL, the question says the key is for the settings shown, not
+for the new ones. Switching from Custom endpoint to a provider and back on the
+same page fills in the custom base URL you had. Changing the provider or the
+server clears the price you typed, and so does changing the model: enter the
+new model's price after changing the model. If you clear the base URL box,
+embeddings stop until you enter one again. Your key and your search index are
+kept. OpenAI and Voyage AI need a saved key before embeddings run.
+
+### Search index
+
+Once embeddings are on, the Search index list under Embeddings shows each
+universe you have stories in. Nothing is sent until you index a universe.
+
+1. Select Index next to a universe. For a large one you first see how many
+   scenes it covers, roughly how many tokens that sends, and the cost when you
+   entered a price. Select Index to go ahead or Cancel to stop. If you change
+   the embeddings model, server or price meanwhile, the question closes: select
+   Index again to see the new estimate.
+2. Indexing runs in the background. "Background jobs" in the top bar shows it,
+   with Stop to end it early. If you change the embeddings model, server or
+   price while it runs, it stops: select Continue to see the new estimate and
+   index the rest.
+3. When it finishes, the universe reads "Up to date". From then on, a scene you
+   change is indexed again within a few minutes, and usually only the passages
+   you changed are sent.
+
+Once a universe is up to date, you can search it by meaning: press Ctrl+K in
+that universe or one of its stories and select **Meaning** next to the search
+box. See [jumping around](/docs/getting-started#jumping-around).
+
+Once a universe is up to date, "Suggest details with the Assistant" on an entry
+there also reads passages that describe the entry without naming it. See
+Planning for how that works.
+
+The index covers your own stories in the universe. Scenes in the trash, and
+stories you turned the Assistant off for, are left out. If indexing stops early,
+at your spend cap for background work or because the endpoint failed, the list
+shows how many scenes are done; select Continue to carry on from there. The same
+happens when a change would send as much as a large first index, such as a long
+story pasted or imported into the universe, or a find and replace that changes
+many scenes, so you see the estimate first. A universe that reads "Up to date"
+also stops this way when your embeddings endpoint refuses a change, for example
+after your key was revoked: check your embeddings settings and select Test
+embeddings, then select Continue. If your server is only busy or unreachable for
+a while, the change is tried again a few minutes later. If you change your
+embeddings model or server, each universe reads "Indexed with another embeddings
+model or server" and is not searched until you select Index again, since
+passages made with the old one cannot be searched with the new one. Changing the
+model or the server also stops any indexing that is running, and the save
+message says so. Changing the price stops indexing you started with Index or
+Continue, as in step 2. Turning the Assistant off with the kill switch stops all
+indexing at once. Any change that leaves embeddings without something they
+need, such as turning them off or clearing the base URL, the model name, or a
+key the provider needs, also stops indexing, and the save message says so.
+Nothing is deleted when you change: go back to the old model and server and the
+index is up to date again, as long as you did not start indexing that universe
+with the new one. If indexing stops before the end, the universe reads "Not
+finished": select Continue.
+Delete index stops any indexing that is running and deletes what was indexed for
+that universe. A universe you indexed stays in the list after you turn
+embeddings off, so you can still delete its index. Indexing never changes your
+writing, and the index is not part of an export: deleting a scene, story,
+universe or your account deletes its index too.
+
+While a universe reads "Up to date", the Assistant can look through it for
+passages by what they are about, not only by the words in them. Ask it, for
+example, "find the scenes where someone lies to protect a friend". Apps you
+connected can do the same (see [Connecting an app](/docs/connecting-apps)). Each
+search sends your question, not your writing, to your embeddings model, and
+shows in the Usage list with the role "embeddings". The Assistant only offers
+this in a universe that reads "Up to date".
 
 ## Display
 

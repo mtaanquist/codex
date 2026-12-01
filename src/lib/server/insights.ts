@@ -6,6 +6,7 @@ import type { Database } from './auth';
 import { entityRelationships, relationTypes } from './db/schema';
 import { dailyNetWords, dayAxis, streaks, type DailyWords } from '../insights';
 import type { WebLink } from '../relationship-web';
+import { WHITE_SPACE_CLASS } from './white-space';
 
 export type StoryProgress = {
 	id: string;
@@ -39,13 +40,13 @@ export type WritingActivity = {
 };
 
 // Word count for prose, matching src/lib/word-count.ts: the number of maximal
-// runs of non-whitespace. Postgres POSIX \s is ASCII-only, so the Unicode
-// spaces JS \s treats as whitespace (NBSP and friends) are first normalised to
-// a space; otherwise this SQL total would drift from the stored, JS-computed
+// runs of non-whitespace. What Postgres \s matches depends on the database
+// locale and never covers all of JS \s (U+FEFF, and NBSP in some locales), so
+// every character JS \s treats as whitespace is first normalised to a space;
+// otherwise this SQL total would drift from the stored, JS-computed
 // scenes.word_count for prose using those characters.
-const UNICODE_WS = '\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff';
 export const WORDS_SQL = (column: string) =>
-	`(select count(*)::int from regexp_matches(regexp_replace(${column}, '[${UNICODE_WS}]', ' ', 'g'), '\\S+', 'g'))`;
+	`(select count(*)::int from regexp_matches(regexp_replace(${column}, '[${WHITE_SPACE_CLASS}]', ' ', 'g'), '\\S+', 'g'))`;
 
 export async function storyProgress(db: Database, universeId: string): Promise<StoryProgress[]> {
 	const result = await db.execute(sql`

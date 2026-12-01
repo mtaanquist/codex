@@ -10,6 +10,970 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 account page, Save buttons on the Assistant forms (2026-12-01,
+`feat/account-assistant-save-buttons`, #2031 #2032 #2033). Identity, Endpoint,
+Models per role (with Tune) and Embeddings saved on every change, and every
+review round from round 8 to round 18 found another timing bug in that: queued
+saves merged across a change of connection (#2031), a value refused with a 409
+that looked saved but was never sent (#2032), edit marks given the wrong age on
+a rebuild (#2033), and before those held values, resent edits and Tune windows
+that waited on their own save. Each fix added state (edit marks with ages,
+merged queued saves, `submitAndWait`, `data-drops-edits`, `data-saved-apart`,
+rebuild counters, held boxes), and each added state was a new place for the
+next race. The forms now save with a Save button instead, one save per form at
+a time with the form waiting meanwhile, so there is no queue to merge and no
+mark to age. A save still posts only the fields edited since the form last
+loaded or saved (`#lib/edited-fields`) plus the shown connection, and the
+server actions and their checks (the 409 for a shown connection that is no
+longer stored, `mayClear`, the key's typed-for connection) are unchanged. A 409
+builds the form again from what is stored and shows the server's message; any
+other refusal, or no answer, keeps what was typed. The connection-change event
+from round 17 stays, now dropping only unsaved edits of bound fields and saying
+so in the form's status line (the #2033 notice). Tune's Done hands its fields to
+the Models form as unsaved changes (hidden fields) and the role's line says
+"(not saved)"; the window is no longer inside the form. A change of provider or
+base URL is refused while those forms hold unsaved changes ("Save or discard
+your changes first") rather than carrying them across, which also removed the
+waits for saves and Test connection presses on their way and the "a change
+just before was not saved" notice. Leaving the page with unsaved changes asks.
+Decided: a Discard changes button beside Save, so "discard" in that message
+names something on the page; Test connection and Test embeddings still save
+the form's edits first, as their actions do. The Tune parsing moved to
+`patchRoleTuning` in `#lib/assistant-tuning`, shared by the server and the
+row summary. Removed from `#lib/autosave-form` as used only by these forms:
+`data-edited-only` marks, `mergeEdited`, `forgetEdits`, `editedFields`,
+`submitAndWait`, `pressHeld`, `savingKey`, `data-drops-edits`,
+`data-saved-apart`. The other autosaving forms are unchanged. Not tried:
+keeping autosave with a merge rule for queued saves (#2031's suggested fix),
+since each such rule so far needed another the round after. From review: a
+new embeddings model saved elsewhere now drops an unsaved embeddings price
+(as autosave used to) unless the model was edited too, and says so; Models
+per role prices and context windows are keyed by model id, so they have no
+such gap. Enter in a text box saves its form through a hidden first submit
+button, where it used to press Test connection, Discover models or Test
+embeddings. The model filter hides options instead of removing them, since
+removing an unsaved pick lost it and Save then cleared the stored one. The
+unused `data-no-autosave` press path went from `#lib/autosave-form`.
+Review round 19 (`fix/round19`, #2037): an unsaved role pick stays listed when
+the stored pick it was listed for changes elsewhere (the reload left a select
+with no matching option, which then posted nothing and said "Saved."), and a
+select whose option goes all the same drops its edit with a note. An edit whose
+control leaves the form (a model taken off every role, a field the provider
+shown now lacks) goes with a note too, instead of silently. Enter in the model
+filter no longer saves. A save with no answer says it "may not have been
+saved", since it may have landed, and Discard after one reloads the page data
+before building the form again. The usage list's Newer and Older links (only
+the query changes) no longer ask about leaving. A save that leaves a price half
+typed returns `unfinished`, and those price boxes stay marked unsaved. A custom
+base URL turned down for unsaved changes goes back to the stored one, and the
+note names the typed URL so the writer can enter it again. Tried first and
+dropped in review: keeping the typed URL in the box and retrying it on the next
+blur (`retryOnBlur`). The box then showed a connection that was not stored, so
+a key pasted and saved meanwhile was stored under the old connection while the
+screen showed the new one. Discard after a lost save keeps other forms' typed
+text through its reload, as a change of connection does.
+
+v4.1.0 account page, one "connection changed" event (2026-12-01,
+`fix/round17`, #2026 #2027 #2028 #2030). #2004 kept a key typed for one
+connection from being stored for another, and #2025 dropped the other edits only
+on the form's own 409 and on a change of connection made on the page. Every
+other way the page learns of a new stored connection (another form's save,
+the reload after indexing, a change refused or left unanswered) rewrote the
+shown connection the forms post while their unsaved edits stayed marked, so
+a price typed for one host, whose save had failed, could be stored for
+another once a later save went. The page now watches the stored Assistant
+and embeddings connection in its data, and a change by any route is one
+event (`rebuildForConnection`): every mark on the forms bound to that
+connection goes but the key box's, the forms are built again from the
+reloaded data with the `{#key}` counters, the key box keeps its text unless
+it was typed for another connection (then it empties with the hint), and
+focus goes back to the control it was on, by id, name or Tune role. This
+replaced three paths: the `rebuildOnStale` submit wrapper, the `forgetStale`
+step in `autosave-form` (a 409 now keeps marks like any refusal and the reload
+it brings triggers the event), and `clearEdits` after a landed change (the
+rebuild shows what the server cleared). A key typed for the old connection now
+empties as soon as the reload shows the new one, rather than at the next
+save's 409. An open Tune window is not rebuilt under the writer: it opens again
+on the stored settings with a notice (unless its own save is on its way, which
+answers for itself, and never while another save of the form is queued, so it
+does not reopen on old data), and the table is rebuilt when it closes, with
+focus back on that role's Tune button. Leaving the page with unsaved Tune
+changes now asks, as Cancel does, instead of discarding them or saving them
+through the retry of a failed save; the page asks the window before its autosave
+flush. A price whose edit a new embeddings model drops (`data-drops-edits`) is
+emptied too, rather than left on show beside "Saved.". A rebuild can still drop
+an edit the writer made for the new connection in the moment before the reload
+landed; the server would have refused it anyway, and the form shows the
+stored values.
+
+Review of that change narrowed it. Only the fields bound to a server lose
+their edits (role picks, typed prices, extra settings; the embeddings model
+and price); a spend cap, a context window or Use embeddings keeps what was
+typed across the rebuild and goes with the next save, so the rebuild carries
+every still-marked field, the key box among them, rather than the key box
+alone; a mark made on the field itself now holds what the writer left there,
+since a reload writes a checkbox or list back to the stored value. Focus is
+found again by id, name or Tune role only: a first version
+fell back to the control's place in the form, which landed on the wrong box
+when the model filter came and went. A connection change during the Tune
+save is now remembered, so a failed or refused save reopens the window
+instead of offering a Done that would post nothing. A new embeddings model
+saved elsewhere drops an unsaved price edit too, and a dropped price shows
+the stored one (`data-stored`), so a model changed back keeps its price
+(#2030). Leaving with Tune open goes on with a full page load when the
+target is outside the app.
+(Superseded by #2036: the Assistant forms save with a Save button; edit marks,
+held values and `submitAndWait` went. See "v4.1.0 account page, Save buttons on
+the Assistant forms".)
+
+v4.1.0 account page, held values removed (2026-12-01,
+`fix/account-held-values-round16`, #2020 #2021 #2022). #2018 made each edit
+mark hold the value its field last posted and resend it once the field had
+left the form, to keep a Tune edit whose save failed after the window closed
+(#2019). Held values outlived the context they were typed in: a Tune value
+the server refused was resent with every later Models save, and a value held
+across a 409 or a change of provider was stored under the new connection. A
+first fix narrowed them (held only after a save with no answer, tied to the
+connection shown, dropped on a refusal), and review then found another case:
+reopening Tune after a lost save posted the stored value shown with the held
+mark, overwriting the lost edit, or another tab's value, while the form said
+Saved. Each review round of held values had found a medium, so they went
+instead: a mark whose field leaves the form is dropped, and the Tune window
+keeps its fields on the form until they are saved. Done saves with
+`submitAndWait`, which resolves with the answer of the save carrying the
+window's fields (or of the save that replaced it in the queue), and the
+window stays open with a refusal or "press Done again" until one lands;
+Cancel and Escape ask before discarding. An unsaved price for a model no
+longer picked goes with its row, which is acceptable since a price only
+matters for a model in use. The Tune window also refuses extra settings that
+are not an object or name a reserved key; the keys and messages moved to
+`#lib/reserved-params` so the page checks the server's own list. Smaller
+items: `data-edits` takes a JSON array (a model id can hold a space),
+`data-drops-edits` drops an embeddings price on the model's change event, a
+409 on the Models form puts the role picks back to the stored ones
+(`forgetEdits`), a landed provider change always clears picks, prices and
+extra settings, and a change waiting for a Test press, on its way or queued,
+says so under the provider.
+
+A second review of the rework found two gaps, both fixed with a general rule
+rather than per-field patches. A mark now never outlives the control that
+made it (a mark records its control), so a Tune edit cancelled and a window
+opened again under the same names posts nothing stale; closing the window
+also forgets its role's edits. And a 409 on any edited-only form now means
+"make your change again": every mark but the key box's goes, and the page
+builds the form's body again from the reloaded data (a `{#key}` block per
+form, counted by `rebuildOnStale`), since Svelte writes a control only when
+its stored value changes. The key box's text is read before the rebuild and
+written back after, and `keyBox` then empties it if it was typed for another
+connection. A first try put each control back to what it showed before the
+writer reached it (`rendered`), and a third review found that record went
+stale (a landed connection change, a box toggled from its label, a mark
+dropped before its save landed), once putting a provider back over the
+stored one; building the form again has no such record to keep. A 409 on
+the Tune save opens the window again on the stored settings with the
+server's message. `submitAndWait` skips the browser's checks of other
+boxes, and a blur inside the Tune window no longer retries a failed save of
+the form (`data-saved-apart`). (Superseded by #2026: the 409 rebuild and
+`rebuildOnStale` went; a new stored connection, by any route, drops the
+marks and rebuilds the forms. See "v4.1.0 account page, one "connection
+changed" event".)
+(Superseded by #2036: the Assistant forms save with a Save button; edit marks,
+held values and `submitAndWait` went. See "v4.1.0 account page, Save buttons on
+the Assistant forms".)
+
+v4.1.0 review round 16, docs and import chapter count (2026-12-01,
+`fix/docs-chapters-round16`, #2023). The import preview counted every chapter
+in the file, a prologue and an empty chapter included, while the story card
+counts only numbered chapters and hides a zero. The preview now counts with
+`chapterNumbers` from `chapter-role.ts` (the plan is in memory, so the SQL
+`numberedChapterCount` does not apply) and leaves the count out when it is
+zero. The docs part rewrapped a long line in `design-system.md`, wrote the last
+raw U+00A0 in a test as an escape, and marked two notes here superseded by
+#2018.
+
+v4.1.0 account page, edited fields (2026-12-01, `fix/account-edited-fields`,
+#2013 #2014 #2015). The shown-value rule from round 14 inferred whether the
+writer changed a field by comparing what a save posted with what the page
+had shown, and the save queue rewrites what a queued save carries, so after a
+lost reply a value put back (10, 50, then 10) still read as unchanged and
+was left at 50 while the page said Saved. The Identity form and the Tune
+window never had the rule at all. The page now records which fields the
+writer edited instead: a form marked `data-edited-only` posts only the fields
+with an `input` or `change` event since a save carrying them answered
+success, plus its hidden fields, and the server writes exactly what is
+posted. A mark stays after a failed, lost or timed-out answer, so the next
+save sends the edit again; the fields are picked when the save is made, so a
+queued save carries the edits made by then. It lives in `autosave-form.ts`
+beside the save queue, which already knows each save's edit count and when
+it answers, rather than in a wrapper in the page. Removed: the `<name>Shown`
+and `shown-<name>` fields, `fieldChanged`, `checkboxChanged`, the
+`shownValues` wrapper and its `carried` values. Tune's sliders and default
+boxes name the number box they set (`data-edits`). The Models save used to
+read the stored tuning, picks and prices outside the users-row lock and write
+whole maps back; it now lays the posted fields over the stored maps under
+the lock (`patch`).
+
+An independent review then found two holes. A price pair whose halves
+landed in different saves could never be finished or cleared, since each
+save posted one half and the server kept the stored other: each box of a
+pair now marks both (`data-edits` takes a list). And a Tune edit was lost
+when its field left the form before a save carrying it landed (a failed
+save, or a queued save replaced by a later one): each mark now holds the
+value its field last posted and resends it, which also fixes #2019, and a
+plain save that replaces a queued one carries the fields only the replaced
+one had. A change of connection that lands now empties the fields it cleared,
+with their edits, so nothing typed for the old connection is posted under
+the new one. A Test connection whose test failed after its save landed says
+so (`landed`), so its edits are not sent again. The embeddings rule that
+dropped a price posted equal to the stored one with a new model went: a
+posted price is always a typed one now.
+
+Round 15's connection step items (#2015) stayed within the #2002 design. A
+change of connection waits for a Test connection press on its way as well
+as the saves, and for the reloads their answers bring, rather than marking
+presses as superseded, which would have needed the queue to skip an answer
+it still has to count. Discover models returns the connection it ran on and
+the page drops a list for another one before it is shown. The server now
+counts universe and story choices with `scopeChosenModels`, as the page
+does, so a `models` key that holds nothing no longer refuses every switch. A
+change has `try`/`finally` around it and a time limit on its reload, the
+server writes nothing once its request is aborted, and the base URL boxes
+wait while the forms settle, so a second change cannot slip in. On a 409 the
+key box empties only when the key was typed for another connection than the
+one the reload shows, so a switch refused because something else was saved
+meanwhile keeps it, and the hint about a changed connection shows only then.
+(Superseded by #2025: held values were removed, a mark goes when its control
+leaves the form, and the Tune window stays open until its save lands. The
+`clearEdits` step after a landed change went with #2026. See "v4.1.0 account
+page, held values removed".)
+(Superseded by #2036: the Assistant forms save with a Save button; edit marks,
+held values and `submitAndWait` went. See "v4.1.0 account page, Save buttons on
+the Assistant forms".)
+
+v4.1.0 review round 15, embeddings and chapter counts (2026-12-01,
+`fix/round15-embeddings-chapters`, #2016). Emptying the custom embeddings base
+URL left a running index to stop at its next batch with a reason that named only
+turning embeddings or the Assistant off. A save of the Embeddings form now
+cancels the writer's index jobs whenever it leaves embeddings not ready (off, an
+empty base URL, no model), as the kill switch already did, and the reply says
+so; the stop reason names an incomplete setup too. Cancelling on every not-ready
+save, rather than only on a ready-to-not-ready change, needs no reading of the
+settings before the save, and a job could not run anyway. A move that also
+leaves embeddings not ready gets the not-ready wording. The home card and the
+book switcher hide a zero chapter count, as the public reader's byline does, and
+the home count is now tested through the page's `load`. `assistant.md` gained
+the server in `embed`'s result and the passage keep rule, what
+`embedding_indexes` holds and when search by meaning and `search_passages` are
+offered, and the switch action with its `mayClear` refusal in place of the old
+typed-price rule.
+
+v4.1.0 connection step, round 14 (2026-12-01,
+`fix/account-connection-round14`, #2003 #2004 #2005 #2006 #2007 #2008, parts
+of #2010). The key box keeps its text across a reload of the page data, so a
+key typed under one connection could be posted with the shown fields of
+another that a reload brought in meanwhile. Of the two fixes the issue
+offered, recording the connection when the box is first typed into and
+posting that one for any save that carries the key won over emptying the box
+when the reloaded connection differs: the check then happens on the server
+under the users-row lock, whatever order the reload, the effect and
+`reloadKeepingTyped` putting the text back run in, and it also covers a
+switch whose reply was lost. The record resets once the box is empty. A
+change of connection now captures the shown provider and base URL before
+its question and posts those (`changeConnection` takes them), has the save
+time limit, and holds the Models form too. The provider switch also counts
+universe and story model choices and account and role extra settings, so
+those alone make it ask, and the reply names them, since the page does not
+show them as gone. It waits for the forms' saves on their way through a
+wrapper in the page (`shownValues`) that counts them, with `saveHeld` for
+the queued ones, so nothing was added to `autosave-form.ts`. The embeddings base
+URL check compares against `previousServer` (the server set before the box
+was emptied) from `embeddingsView`, as the save does. Every Endpoint field
+that rides every save now posts its shown value and is written only when it
+differs, as the lookup limit already did; `webSearchShown` carries `on` or
+`off` for that. A switch made right after a refused save says that save did
+not land. Switching from a custom endpoint to a provider and back on the
+same page puts the custom base URL back; the confirm-and-help alternative
+would have left the writer retyping it.
+
+An independent review of the branch then found that a switch could
+still clear what another tab saved after the page loaded, since the confirm
+counts only what this page knows. The switch now posts what it counted
+(`mayClear`) and the server refuses it with a 409 under the row lock when it
+would clear anything else; the reply names everything cleared, the key and
+picks included. That review also extended the shown-value rule to the
+Embeddings form (a stale model would also have read as a move and stopped the
+other tab's indexing) and the Models form (`shown-<name>`, since a model id
+can end in anything), and fixed a value put back while its first change was
+saving (10, 50, then 10) being left at 50: when a save lands with another
+queued behind it, the queued one gets the posted values as its shown values.
+Discovered models go when the page shows another connection, a refused-save note
+is told once, and a paste over the whole key box records the connection again.
+(Superseded by #2018: the shown-value rule, the `shownValues` wrapper and the
+`shown-<name>` fields went, and the page now posts only the fields the writer
+edited; see "v4.1.0 account page, edited fields".)
+
+v4.1.0 review round 14, chapter counts and docs (2026-12-01,
+`fix/chapter-counts-docs-round14`, #2009, part of #2010). The book switcher
+and the home page counted every chapter row, so a dedication, a prologue
+and an empty chapter each added one, while the public reader's byline
+counted only numbered chapters. Both counts now use
+`numberedChapterCount` from `chapter-sql.ts`, which shares its rule (a
+regular chapter with a live scene) with `chapterOrdinal`, so the total is
+the last chapter's number. The docs part of #2010 fixed the `scene_chunks`
+schema line, raw white space in a test (U+00A0, U+2003, U+3000) written as
+escapes, and marked two older notes here as superseded.
+
+v4.1.0 connection step (2026-12-01, `fix/v4.1-connection-step`, #1997
+#1998 #1999 #2000 #2001). From review round 8 on, every round found another
+race in which an autosave of the Endpoint or Embeddings form changed,
+reverted or undid the provider or base URL, or carried a key, model, price
+or extra settings across to another provider. Each fix (shown values, the
+picked-providers list, `setEndpointBox`, the carried-value rules, more
+409s) added state and the next round found a new hole, because the
+provider and base URL rode along with every save of the form. They are now
+their own step. The select and the custom base URL box have no `name` and
+are not autosaved; a change posts only the new provider and base URL, with
+the ones the page showed, to `?/switchAssistantConnection` or
+`?/switchEmbeddingsConnection`, and the page data reloads after. The base
+URL applies when its box loses focus (or on Enter), with the same confirm
+as a provider switch when it would clear something; a button was the other
+option, but leaving the box is how every other text field on the page
+saves. Every other save of those forms (and of Models) posts the shown
+connection and is refused with a 409 when the stored one differs, so a key
+is only stored for the connection it was typed under; that 409 empties the
+key box. While a change posts, the rest of the form sits in an `inert`
+wrapper (`.settings-wait`) rather than a disabled fieldset: disabled fields
+are left out of a post, and a retry-on-blur submit during the change would
+then have cleared the spend fields. The server side lost `carried()`, the
+picked lists and the shown model and price: a call that changes the
+connection clears what belonged to the old one unless it sends a new value
+for it (the route never sends one; test fixtures do). The shown-endpoint
+check is now an exact match rather than by host, so a Models save after a
+port change is refused too. The embeddings rule that drops an unchanged
+price when the model changes stays, judged against the stored price. Not
+done: the switch does not wait for the form's saves already in flight, so
+the confirm's "saved key" check reads the page data as loaded.
+(Superseded by #2018: a change of connection now waits for the form's saves
+and Test connection presses on their way, and the reloads they bring; see
+"v4.1.0 account page, edited fields".)
+
+v4.1.0 review round 12, settings (2026-12-01, `fix/v4.1-review-12-settings`,
+#1989 #1990 #1991 #1992, parts of #1993 and #1994). A 409 on the Endpoint
+or Embeddings form now empties the key box (a small wrapper around
+`savingKey` in `AccountAssistant.svelte`, nothing in `autosave-form.ts`):
+the reload moves the select to the stored provider, and the key typed for
+the one the form showed would otherwise be saved for it, and sent to its
+server, by the next change (#1990). The cleared-key hint no longer asks for
+the same key again (#1991). For #1989 the review suggested posting the last
+switched-to provider as the shown one; that breaks when the queue merges a
+switch's save with a later plain save, which would then post a shown
+provider that was never stored. Instead each form posts the providers
+picked on it since the page data last loaded, and the server does
+not refuse when the stored provider is among them. `switchProvider` compares
+against the last pick, so a flip back is a switch that empties the key box;
+a flip back to the provider the page shows does not ask, since nothing of
+that provider is left to lose. #1992 (a stale form picking the provider
+another tab already switched to) is refused like #1982 rather than merged
+field by field: the reload shows the provider the writer picked with its
+own settings, and the Endpoint form had the same hole (an empty custom
+base URL that also dropped the key). The Models form's base URL refusal now
+names models as well as prices. `saveModelPricing` and `saveModelContext`
+are marked test-only; moving them would touch fifteen test files.
+
+v4.1.0 review round 12, embeddings (2026-12-01,
+`fix/v4.1-review-12-embeddings`, parts of #1993 and #1994). A passage search
+whose recheck before a retry finds the reading line full is now busy but
+paid, so the MCP endpoint no longer refunds a call that already sent a
+request. `search_passages` counts embed's unpaid reads: the first comes
+before any request, and every later one is a recheck, which only follows a
+sent request. That keeps `embed` free of any knowledge of the call gate. The
+"settings changed during the search" answers (meaning search and the tool)
+no longer say to search again, since the index belongs to the old model or
+server; they point at indexing again instead.
+
+v4.1.0 review round 11, settings (2026-12-01, `fix/v4.1-review-11-settings`,
+#1978 #1980 #1982 #1983 #1984, parts of #1986). Every fix is on the server
+and keyed on what the form showed, with nothing added to the autosave
+queue. The Endpoint form now posts the provider it was shown for, and a save
+that posts that provider back while another is stored gets a 409, which
+reloads the page; before, a refused save after a switch reset the select to
+the stale provider, and the next save switched back, clearing the key, the
+picks and the prices (#1982). A switch away from the shown provider still
+saves, so a save made before a switch reloaded goes through. The cost: a
+switch to a preset and straight back before the reload is refused once, and
+the page then shows the stored provider. `saveEmbeddingsConfig` has the same
+rule, and now reads and writes under one `for('no key update')` lock, so a
+key another tab saved meanwhile is kept (#1984). The Models form posts the
+base URL it was shown with, and a save shown for another host is refused, as
+that move cleared the typed prices the form would put back (#1978). Merging
+a per-model patch under the lock was considered and dropped: the form's
+price boxes still hold the old host's prices, so the patch would write them
+back too. Discover models stores its two snapshots in one locked
+transaction, only if the provider and the endpoint's origin are still the
+ones it asked, and otherwise asks to discover again (#1983). For #1980 the
+key box now says when a switch cleared a key the writer had typed; keeping
+the key in the queued save would need more queue machinery.
+`saveAccountLlmConfig` locks with `for('no key update')` rather than
+`for('update')`, so a row that only references the user does not wait.
+
+v4.1.0 review round 11, embeddings (2026-12-01, `fix/v4.1-review-11-embeddings`,
+#1985, parts of #1986). `embed()` now always rechecks the model and server
+before a later batch or a resend: without `opts.expect` it expects those of
+its own first read. Meaning search, `search_passages` and Suggest details
+pass none, so a switch to another server during a retry's backoff used to
+resend the query (or an entry's summary) to the server the writer had just
+left. The meaning route answers the stop with a 409 asking to search again,
+the tool with `PASSAGES_MOVED`, and Suggest details leaves the passages out
+without logging a failure. A price change part way through one long
+`embed()` call still throws away the batches already paid for: indexing
+only passes more than a batch for a single scene, so no scene is fully
+covered when it stops and there is nothing to store; a comment says so
+instead of returning partial vectors. Tests added for the second read's
+`ready`, a story mute and an MCP disconnect during a retry's backoff, and
+the index skipping a story muted then. The Embeddings and Search index
+sections of `account.md` are rewrapped. The users row lock and the
+design-system 409 wording from #1986 went in `fix/v4.1-review-11-settings`.
+
+v4.1.0 review round 10, embeddings (2026-12-01, `fix/v4.1-review-10-embeddings`,
+#1976, parts of #1977). `embed()` now runs the same check before a retry of
+a failed request as before each later batch (kill switch, embeddings off,
+story mute, expected model and server), so a change made during the backoff
+stops the resend. It also checks `ready` on the second settings read, the one
+it sends with. The full index's re-embed of a scene whose kept vectors
+changed size now leaves out a story muted on the way, as `flush` does, rather
+than ending the whole run as disabled; the rest of that story's group is
+skipped too. The chapter draft notice now reads the chapter's name after the
+run, so a number that moved when scenes were trashed meanwhile is current,
+and the chapter review's job label names the chapter as the chapter draft's
+does (`chapterInSentence`, "this chapter" for an untitled empty one). An e2e
+now covers #1968 on the embeddings form: a custom, preset, custom flip while
+a save is held keeps the typed base URL, and a key saved for the old server
+stays with it. A key typed into the box and then left behind by a quick
+provider switch is not saved, since the queued save is replaced by the
+switch's, which empties the box (#1980). The test lock poll in
+#1977 went in `fix/v4.1-review-10-autosave`.
+
+v4.1.0 review round 10, autosave (2026-12-01, `fix/v4.1-review-10-autosave`,
+#1973 #1974 #1975, part of #1977). The owed reload from round 9 was taken
+out again. Paid on an error, it ran when the connection was gone, and kit
+then fell back to its error page or a full page load, losing what the
+writer had typed (#1974); paid on a refusal, it put the stored values back
+over the failing form's checkboxes and selects, which Svelte does not keep
+the way the typed-text guard does, so the retry saved the old values
+(#1975). A refusal or an error now never reloads, except a `fail(409)`,
+which says the page data is out of date; any other skipped reload waits for
+the next success, which kit reloads on. #1966's case (a failed Test
+connection after a provider switch) now costs one refused Models save, whose
+409 reloads the page. Snapshotting the non-text controls around the reload
+was considered and left out as more machinery for the queue. The Assistant
+config save now reads the stored config under a row lock in its write's
+transaction, and each field a save leaves out keeps what is stored then, so
+a save from one form no longer writes back another form's fields as it read
+them, including `enabled` after the kill switch (#1973). The partial-save
+wrapper on the account page was removed: the forms call
+`saveAccountLlmConfig` with only their own fields. The race tests hold
+another transaction's update open and wait for the save to be blocked by
+that backend's pid, failing if it never is.
+
+v4.1.0 review round 9, autosave (2026-12-01, `fix/v4.1-review-9-autosave`,
+#1964 #1966 #1967 #1968, parts of #1969 and #1970). Small changes, no new
+machinery. An answer that skipped its reload because more saves were queued
+now leaves the reload owed, and the last answer pays it even when it is a
+refusal or an error (kit reloads only for a success), so a failed Test
+connection after a provider switch no longer leaves the Models form on the
+old provider (#1966). A `fail(409)` from an action also reloads, so a switch
+made in another tab recovers. The Models form's provider check moved into
+the config save, under a row lock in the same transaction as the write, so
+a switch cannot commit between the check and the write (#1967); the test
+holds the switch's uncommitted update open while the save runs. The
+embeddings form also posts the base URL it was shown with, and a carried
+price is dropped when the server or model differs from what the form
+showed, not only from what is stored (#1964). A shown custom server with no
+base URL counts as no server, as it does against the stored config. The
+custom base URL box now takes what the writer left in it when they switch to
+a preset, and shows that again on a switch back, instead of the stored URL
+from page data that may not have reloaded yet (#1968); it follows the stored
+URL again on the next reload (a writable `$derived`). On the server,
+`waitFor` returns at once for a browser already gone, and dropping a busy
+form from the order map was documented rather than guarded: it needs 50
+newer forms of one user within a single save.
+
+v4.1.0 review round 9, embeddings (2026-12-01, `fix/v4.1-review-9-embeddings`,
+#1965, part of #1969 and #1970). `embed()` now reads the settings again before
+every request after the first, not only for a run started from an estimate,
+and stops with `EmbeddingsDisabledError` once the kill switch is engaged,
+embeddings are off or the story was muted, before checking the expected model,
+server and price. The requests already sent stay recorded. Engaging the kill
+switch also cancels the writer's index jobs, as a move to another model or
+server already did, so a waiting one does not start. The chapter draft panel
+now names a chapter the way the worker's notice does, through one helper
+(`chapterInSentence`): a title or role quoted, "Chapter N" bare, and "this
+chapter" for an untitled chapter with no number. The response field is now
+`chapterName` (already in that form) instead of `chapterTitle`.
+
+v4.1.0 review round 8, autosave (2026-11-30, `fix/v4.1-review-8-autosave`,
+#1956 #1957 #1958 #1959, part of #1961). This round took machinery out
+rather than adding it. Presses (Test connection) no longer hold the server's
+save order: the order field carries `.press`, a press still waits for the
+saves before it, but the saves after it do not wait for its model call, which
+the browser only sends after the press answered or was given up on. Giving
+test calls a deadline was set aside, since it needs a signal through the
+model and embeddings providers and a slow local model can need minutes. A
+save now waits at most 25 seconds (below the browser's 30) for an earlier
+one, and is dropped if the browser has gone by its turn, so a page's held
+saves can no longer run minutes later over newer settings. The order map
+keeps each user's forms and the users in last-used order, sweeps old entries
+from the front, and caps forms per user and users in all (#1959). A body over
+the size limit is left to kit's own 413. The embeddings form no longer
+empties its model and price boxes on a provider switch: it posts the
+provider, model and price it was shown with (hidden fields), and the server
+clears a model or price equal to what was shown when the provider posted
+differs. A failed switch leaves the boxes as they were (#1958), a save made
+before the switch's reload is cleared again (#1951), and a model typed for
+the new provider is kept, which is what set the hidden-field approach aside
+last round. A switch also now clears a carried price on its own, so the
+confirm's "clears the price" holds for a custom server with no base URL yet.
+Writing the e2e test for #1958 showed that switching back to a stored custom
+provider posted the old preset's URL as the custom base URL (the box had not
+re-rendered yet); both provider pickers now set the box to what the new
+provider shows before the save reads the form.
+The Models form posts the provider it was shown for, and a save for a
+provider the account has since left is refused with a message (#1956). A
+failed Discover press is shown as its own failure through `applyAction`
+under its button's `data-scope`, instead of marking the form not saved.
+
+v4.1.0 review round 8, embeddings and loose ends (2026-11-30,
+`fix/v4.1-review-8-embeddings`, #1960, part of #1961). Similar stories now
+need the shared tags alone to score over 0.5; genres only rank the matches.
+Requiring any shared tag let a tag on nearly every story, plus three genres,
+pass the line. Capping the genre part was the other option, but it would
+still let genres decide close calls on a weak tag. A full index started from
+an estimate now checks the price before each 64-text batch of one `embed()`
+call, not only at the start, and a batch whose reply arrived after only the
+price changed is stored before the run stops, since its vectors are the run's
+model and already paid for (a scene that would need embedding again is left
+for the next run instead). Half a scene is still never stored, so the paid
+batches of a long scene that stops between batches are dropped. The chapter
+draft panel and the Background jobs card name a chapter with `chapterShown`,
+so an untitled Prologue or chapter reads as the outline shows it; the field
+keeps the name `chapterTitle`, as the pattern pass's does. The autosave items
+of #1961 are in `fix/v4.1-review-8-autosave`.
+
+v4.1.0 review round 7, autosave queue (2026-11-30,
+`fix/v4.1-review-7-autosave`, #1946 #1948 #1949 #1950 #1951, part of #1953).
+Each round 6 rule had grown its own edge cases, so this round removed rules
+where it could. Discover models saves nothing, so it now skips the queue: its
+button carries `data-no-autosave`, it is sent at once, and role picks no
+longer wait up to five minutes behind it. Presses still queued (Test
+connection) save the form, so one whose button is gone goes as a plain save.
+The `afterPress` flag on queued saves is gone. In its place each form keeps
+what its status line shows: a plain "Saved." from a save made before a
+press's answer or a save's notice was shown does not replace it, a press
+always shows its own answer (a second Test press no longer loses its answer),
+and a save's notice replaced by an answer to something made before the notice
+showed is added to that answer's message. A queued save is resent with the
+form's `noValidate` set, since it passed the checks when it was made, so a
+half-typed URL elsewhere no longer drops it silently; a resend that still does
+not start marks the form not saved. The time limit moved out of
+`autosaveSubmit` into `enhance` (`#lib/submit-time-limit`), which calls the
+form's outermost result handler, so wrappers such as `savingKey` and
+`AssistantPreferences` settle on a timeout and ignore a late answer. Each
+save also posts an `autosave-order` field (a form id per page load and a
+growing number); the server hook runs a form's saves one after another and
+refuses one older than a save already seen, so a save given up on that still
+arrives cannot store older text (#1946). This holds within one server
+process. An embeddings provider switch now empties the model and price boxes
+once its save has taken them, so a save made before the switch's reload does
+not send them back (#1951); the server still clears them and says so. A
+server-side alternative (a hidden field naming the provider the form was
+drawn for) was set aside: it would also clear a model typed for the new
+provider.
+
+v4.1.0 review round 7, embeddings (2026-11-30, `fix/v4.1-review-7-embeddings`,
+#1952 #1953). A full index the writer starts now carries the price of the
+estimate in its job (`expect.price`, from `estimatedWith`), beside the model
+and server. The run checks it at the start, `embed` checks it before each
+request, and the check after each request reads it too, so a price changed or
+cleared after the start stops the run (failed, "the embeddings price
+changed") instead of running at the new price or unmetered. Upkeep and jobs
+queued before this carry no price and are not checked on it. A 412 from the
+index start no longer flashes a failed Background jobs card (`launchJob`
+takes `quietStatuses`), and a start clears the earlier 412 note. A price
+typed while the custom base URL is empty is kept for the first base URL
+entered, like the key (`priceForNextServer` in the stored settings); a price
+only carried into the empty box is still dropped on a move. The autosave
+items of #1953 are in `fix/v4.1-review-7-autosave`.
+
+v4.1.0 review round 6, embeddings (2026-11-30, `fix/v4.1-review-6-embeddings`,
+#1942 #1943 #1944). Starting an index is now tied to the estimate the writer
+saw: the estimate returns the model, server and price it was made with, the
+start sends them back, and the route answers 412 when the settings differ
+(not 409, which the page reads as a run already going). The page then reloads
+and shows the new estimate, and an open question closes on its own once the
+embeddings form saves another model, server or price. A provider switch now
+counts as a server change even when no custom base URL was ever set, so a
+price typed for an empty custom server does not carry over to OpenAI or
+Voyage. While a custom base URL is empty, index status is judged against the
+last server set (`indexServer` in the settings), so a finished index no
+longer reads as made with another server. The "indexing has stopped" save
+notice counts only full indexes and running jobs, not a story's upkeep that
+was only waiting. The outline's chapter headings trim titles as
+`chapterLabel` does. The white space class used to trim and test text in SQL
+lives once in `src/lib/server/white-space.ts` (it was defined three times),
+with a Postgres test beside the JavaScript sweep. The MCP endpoint's paid busy
+answer (no refund, logged `busy`) has its own test. The autosave items of
+#1944 are in `fix/v4.1-review-6-autosave`.
+
+v4.1.0 review round 6, autosave queue (2026-11-30,
+`fix/v4.1-review-6-autosave`, #1937 #1938 #1939 #1940 #1941). The round 5
+queue collapsed every held submit into one, sent with what the form held when
+it went. That swallowed a plain save into a held Discover models press (whose
+action saves nothing), posted a field still being typed in (a half-typed
+title renamed the story), and dropped a press's answer when a save followed
+it. The queue is now a list per form in submit order. A plain save keeps the
+`FormData` kit built when the writer made the change, and `autosaveSubmit`
+puts it in place of the form's current fields when the save is finally sent
+(it is re-sent through `requestSubmit`, so wrappers and enhance run as usual);
+consecutive plain saves go as one, the newest. A press of a button with
+`formaction` is queued on its own, never merged; a button without one posts
+to the form's own action and counts as a plain save. A press does not mark
+typed text as landed or clear a failed save, since its action may store
+nothing. Every result is applied; only the data reload is skipped while more
+is queued, and a plain save queued while a press was in flight reloads the
+data without replacing the press's answer. A save that has not answered in
+30 seconds (a press: 5 minutes, as Test and Discover wait on the model) is
+aborted with kit's controller and settled as an error, since kit does not
+call back for an aborted request. The aborted request can still reach the
+server after the next save; that is accepted, as a request stalled for 30
+seconds is rare and the next save carries every field again. `savingKey`
+moved to `#lib/autosave-form` so it is unit-tested, and reads the key from
+the posted fields after calling `autosaveSubmit`. The flaky e2e tests filled
+or used controls before the page hydrated: the admin sign-in filled the form
+straight after `page.goto` (hydration reset the email), and the kill switch,
+a plain form post, reloads the page, where the role tuning test picked a
+provider before the new page hydrated. Both now wait for hydration.
+
+v4.1.0 review round 5, autosave order (2026-11-30,
+`fix/v4.1-review-5-autosave`, #1928 #1932). Every autosaving form now sends
+one save at a time: `autosaveSubmit` cancels a submit made while the form's
+save is in flight and sends one save for all held submits once the server
+answers, with what the form then holds, so two saves can no longer reach the
+server out of order and keep the older text (the `landedAt` rule from #1907
+would not put the newer text back). The save a held one follows skips its
+reload, which would write its values over the newer ones before the held save
+reads the form; a rename's redirect is still followed first, as the held
+save's reload needs the new address. A submit made while a save's reload is
+landing goes at once, since the server already has that save. A held save
+counts as in flight for `flushBeforeNavigate`, and a held button press (Test
+connection, Discover models) is sent with its button. Assistant preferences had its
+own copy of this queue; it now uses the shared one (`saveHeld` tells a
+wrapping submit function that its save is followed). The SQL chapter label
+(`chapterShown`) now trims with the class JavaScript's `trim()` uses
+(`JS_TRIM_CLASS`, checked in JavaScript against `trim()` for every BMP
+character; round 6 shares it as `WHITE_SPACE_CLASS` and checks Postgres too) and
+returns the trimmed title, so a title of only odd spaces reads as its place
+everywhere.
+
+v4.1.0 review round 5, embeddings (2026-11-30, `fix/v4.1-review-5-embeddings`,
+#1927 #1929 #1930 #1931 #1933 #1934). An emptied custom base URL now stores
+`lastServer`, the server set before it, and the price, `moved` and
+`indexStale` are all judged against that rather than the empty value, so A to
+empty to B reads as one move (price dropped, jobs cancelled, index stale) and
+A to empty to A as no change. The price now follows the server's origin like
+the key and the index, so another port drops a carried-over price too. A full
+index job carries the model and server the writer started it on and passes
+them as `expect`, so a job that starts after a move sends nothing.
+`search_passages` gives `embed` a slot that runs `stillAllowed` on its unpaid
+reads, and a read place that does not come free after the query was paid for
+ends the MCP call as busy (an error, logged `busy`) without refunding the
+budgets. `nearestChunks` now requires the server, and every consumer passes the
+one `embed` returned. The palette aborts its meaning request on close, mode
+switch and a new search, and the route does not log an aborted request as a
+failure. Migration 0138 makes `scene_chunks.server` NOT NULL, first deleting
+rows from before 0137 (derived data no search could match, and no release
+stored any). A successful test connection shows a save notice with its success
+line, and a save that stopped running index jobs says so.
+
+v4.1.0 review round 4, embeddings settings (2026-11-30,
+`fix/v4.1-review-4-settings`, #1917 #1918 #1919, part of #1923). A server
+change no longer deletes anything. Round 3 guarded the delete with a confirm,
+but the review found paths around it (Enter in the URL box submitting through
+Test embeddings, an emptied URL, trashed universes, leaving the page), and a
+lock-order deadlock with Delete index. Instead `scene_chunks.server` and
+`embedding_indexes.server` (migration 0137, nullable) record the server
+(`embeddingsServer`) beside the model, and every reader compares both, so a
+server move reads exactly like a model change: "Indexed with another
+embeddings model or server", not searched, Index again replaces the rows, and
+going back makes it current with nothing sent. Rows from before 0137 have no
+server and read as stale (the tables were new in this release). The key is
+bound to the server it was saved for (`keyServer` in the settings JSON) rather
+than cleared, so no URL change loses anything except a carried-over price,
+which the Assistant's own endpoint already drops with a notice; the URL
+confirm went, and the provider-switch confirm now names only the price and the
+model name. An empty base URL keeps key and index; a key typed before any URL
+goes to the first one entered. The sweep (`storiesBehindIndex`) reads the
+writers' settings first and joins them as a recordset, since SQL cannot tell a
+server from a URL the way `URL.origin` does. `embed` takes `expect` and
+refuses to send once the model or server moved, story upkeep passes the stamp
+it checked (`storyIndexStamp`), a save that moves either cancels the writer's
+index jobs, and upkeep stopped by a move no longer reopens the universe. The
+key boxes empty only for the save that carried the key, and only while they
+still hold it.
+
+v4.1.0 review round 4, MCP passage search (2026-11-30,
+`fix/v4.1-review-4-mcp`, #1920 #1921 #1922 #1923 #1924). With 50 passage
+searches allowed at once, every query a search makes now takes a reading
+place, not only its two reads: the access and universe checks moved from
+`callMcpTool` into the search's reads (via the dispatcher's `stillAllowed`),
+and `embed` gained a `slot` option that wraps its settings reads and its usage
+row, so `embed` itself was not split. Each of the search's reads checks access
+again, since the request can take 30 seconds on top of any wait, and the last
+also checks embeddings are still ready. A paid request's usage row waits for
+its place as long as it takes (a new `patient` call on the gate) rather than
+being dropped, and a full reading line after the query is paid for answers
+"Too many calls at once" without refunding the budget. The alternative of
+holding a reading place across the request was rejected: a slow endpoint would
+hold the writer's other reads again. Smaller: the unreadable-key text now
+reaches an app (the tool answers with it on both surfaces), meaning search
+passes the request's signal with the 30 second deadline and no longer has a
+spend cap branch it could not reach, and a chapter given to a prompt by id
+reads "the chapter with id X". Test fixes: the upgrade seed's edition no
+longer holds an empty chapter v4.0.0 could not have published, and the
+autosave reload tests cover a save that lands while the writer types and a
+validation failure. The upkeep `ModelChangedError` item of #1923 is fixed in
+`fix/v4.1-review-4-settings`.
+
+v4.1.0 review round 3, embeddings (2026-11-30, `fix/v4.1-review-3-embeddings`,
+#1905 #1906 #1908 #1909 #1912 #1903). Passage search over MCP no longer holds
+a process-wide place while it waits on the writer's endpoint: the passage gate
+keeps one search per writer but allows 50 in the process, the search's two
+database reads each take a reading place, and the embeddings request has a
+30 second deadline (`PASSAGE_EMBED_TIMEOUT_MS`), since an app's call has no run
+to stop it. A server change now asks first whenever an index exists, including
+a custom URL moved to another origin (localhost to 127.0.0.1 counts), and the
+save's reply says when it deleted the index or cleared a carried-over model
+name. Index writes and the final "finished" record read the users row
+`FOR SHARE` and compare model and server, so a save that lands between the
+mid-run check and a write either drops the write or makes it fail with the
+model-changed error; the settings save updates that row first, which orders
+the two. The embeddings spend hold uses only the embeddings price (unpriced
+holds only at a cap already reached), matching how it is recorded. Starting a
+full index clears `completed_at`, so a re-index that stops reads "Not finished"
+with Continue, which is what the stop reasons already said. Smaller: meaning
+search answers an unreadable key with 409 and its own text, the tool error no
+longer ends in "..", a stopped search throws an AbortError instead of the
+endpoint's error, and the palette drops a meaning result that lands after the
+switch back to words.
+
+v4.1.0 review round 3, autosave and chapter labels (2026-11-30,
+`fix/v4.1-review-3-autosave`, #1907 #1910 #1914 #1911 #1913 #1902).
+`reloadKeepingTyped()` had treated text as saved once its save was sent, so
+after a failed save the next reload from another form (the first since load
+rewrites every `value={data.x}` field) wrote the old value back and the retry
+then saved it. Each form now records the edit count of its newest save that
+landed (success or redirect; a validation failure stored nothing), and only
+text up to that count is left to the reload; unsent, in-flight and failed text
+is put back. The e2e fails Goals' save, saves Details from the same page, and
+checks what the retry posts. The two button forms on autosaving pages (token
+create, publish tags) now run their `update()` through it too, passing the
+form as `landed` on success so a reset form stays empty; wrapping it centrally
+in `#lib/enhance` was left out, since it would wrap the autosave forms' own
+reloads twice and import autosave-form into enhance, which imports it back.
+The Assistant's story outline heads chapters by the app's numbering
+(`Chapter 3 "Title"`, `Untitled chapter`), `list_scenes` carries each
+chapter's id so two empty untitled chapters can be told apart (the prompts
+take a label or an id), the guided pass card shows a chapter's shown name,
+and the chapter draft notice says "your chapter" for an untitled chapter
+with no live scenes left.
+
+v4.1.0 remaining lows (2026-11-30, `fix/v4.1-lows-1`, #1892 #1893 #1881
+#1885 #1896 #1898 #1899 #1900 #1901). Mads chose to number untitled chapters
+without gaps everywhere: a regular chapter takes a number only while it holds a
+live scene, so an empty one shows "Untitled chapter" in the outline, exports,
+editions and the Assistant's chapter names, and `list_scenes` now carries each
+chapter's shown label for the MCP prompts. The autosave bug (#1896) was a
+Svelte 5 hydration quirk: `remove_input_defaults` clears the input's cached
+value in a microtask after hydration, so the next `data` reload writes the
+server value over anything typed since load (5.59.2 is unchanged).
+`reloadKeepingTyped()` in `autosave-form.ts` records each field's typed value
+and, around a save's `update()` or any other reload, puts back a field the
+reload itself changed away from it, caret included, when the typing came after
+that form's submit; reproduced in e2e with a delayed save and fast typing. A
+field the page's code cleared before the reload is left alone.
+Passages are now cut by content (a passage of at least half the limit also ends
+after a paragraph whose hash picks it, one in four), so an edit near the start
+of a scene re-embeds a handful of passages instead of every later one; on 200
+dialogue paragraphs the worst case fell from 18 changed passages to 5.
+Changing the embeddings server or provider drops the writer's index and its
+model; a run that sees the model change mid-way stops without retrying.
+Migration 0136 drops the asset-mark trigger from `scene_chunks`, which never
+holds asset references. Passage search over MCP got its own call places and a
+tighter per-minute budget, so a slow embeddings server does not hold a read
+place. A job's spend meter is now built without decrypting the Assistant key,
+an index that stops says why on its activity card, and an embeddings
+endpoint's error text no longer reaches the chat model. The palette's switch
+to meaning search has no test of its own: it only drops a pending text search.
+
+v4.1.0 staging review, round 1, publishing (2026-11-27,
+`fix/v4.1-review-1-publishing`, #1889, #1879, #1894). The reading page and
+the moderator's edition view dropped their own "1. " prefix, so a chapter
+shows only its label, as in print and exports. The Assistant's pattern pass,
+Suggest details reads and the chapter draft notice now name an untitled
+chapter by its type or number; the SQL form of `chapterLabel` moved from the
+attachments to `chapter-sql.ts` for that. Similar stories now need a shared
+free-form tag, since a story can keep more genres than it may pick after an
+unmerge. EPUBCheck 5.4 reported RSC-011 for the toc landmark, so the nav
+document is in the spine with `linear="no"`; the EPUB importer now skips the
+nav document, or importing a Codex EPUB would bring the contents page in as a
+chapter. Left open: editions number chapters after dropping empty ones, while
+the outline and live exports count them, which needs a product decision
+(settled in #1898, above).
+
+Embeddings review round 1 (v4.1.0, 2026-11-27, `fix/v4.1-review-1-embeddings`,
+#1886 #1887 #1888 #1890 #1891). Readiness, status and estimates now read a
+key-free `embeddingsSettings`; only `embed()` and `testEmbeddings()` decrypt,
+and an unreadable key becomes `EmbeddingsKeyError`, a failure a retry would
+repeat. `embed()` retries only the request and records the meter and usage
+once after it. Upkeep that fails in a way a retry would repeat (a 4xx other
+than 429, a malformed reply, an unreadable key) hands the universe back like a
+capped run, so the writer sees "Indexing stopped" with Continue; a busy or
+unreachable server is left for the next sweep. Storing the failure's reason
+for the account page was left out: it needs a column, and Test embeddings
+already says what the endpoint answers. The sweep takes each writer's
+longest-waiting story before anyone's second, oldest change first. The search
+index list reloads whenever an embeddings job for a listed universe stops
+being tracked, not only one started from the page. The flaky autosave e2e
+filled the next field while the previous save's page update was still being
+applied (kit reloads the data, then moves focus to the page and back); it now
+waits for the save's "Saved." to be drawn again, the last step of the update.
+
+Search by meaning (v4.1.0, 2026-11-27, `feat/embeddings-search`, #1787). There
+is no separate universe search page: search is the command palette, so the
+meaning search is a Words / Meaning switch there, shown only on a story or
+universe page whose universe has a finished index on the current model. The
+palette asks for that on open with a GET that sends nothing to a model, and
+the paid search runs on Enter alone (Enter on results already shown for the
+same text opens the highlighted scene instead). Results are one per scene, the
+best of the 40 nearest passages, since a long scene can hold several of the
+top passages and would crowd the list. No score cut-off: the nearest are shown
+even when weak, because distances differ too much between models for a fixed
+threshold. The link opens the scene without selecting the passage, which may
+have changed since it was indexed.
+
+Passage search tool (v4.1.0, 2026-11-27, `feat/embeddings-tool`, #1788).
+`search_passages` is one entry in the shared registry with a new
+`needsIndex` flag rather than a third surface exception: `toolSpecs` and
+`mcpTools` leave it out unless the caller says the index can answer, so the
+Assistant and an outside app see the same tool under the same rule. The
+gateway asks per turn for the turn's universe; the MCP endpoint cannot, since
+an app picks the universe per call, so it lists the tool when any of the
+writer's universes has a current index and the handler refuses per universe.
+A stale tool list or a model change mid-conversation therefore gets a plain
+answer, not an error. The query embedding takes the run's meter through the
+tool context, the only tool so far that sends a request of its own; a cap
+hold surfaces as the tool's answer and the gateway's own cap check ends the
+run at the next request. Not added: a hint in the assembled world context
+about the tool (the description carries it), and similarity thresholds (the
+model gets the score and judges).
+
+Unnamed passages in Suggest details (v4.1.0, 2026-11-27,
+`feat/embeddings-enrich`, #1786). The passages found by meaning are modelled
+as `ExcerptScene` rows flagged `related` and appended after the scenes, so the
+existing part splitter places them (the last part when they fit, otherwise
+one more) and the existing per-part mute check covers them; no second
+budgeting path. They are capped at a quarter of one part and 12 passages, so
+a passage never displaces a scene that names the entity. They never count as
+read scenes for the /enrich pass fingerprint, which stays the snippets
+request: a passage is only part of a scene. The query is the entity's name,
+aliases, summary and details; the entry body was left out to keep the query
+about who the entity is. No distance cutoff: distances are not comparable
+across models, so the nearest passages are taken and the prompt says they
+may be about something else. An entity no scene names still reads nothing,
+as before, rather than a read made only of guesses. Any failure of the query
+(other than the spend cap, which stops the read as capped) leaves the
+passages out instead of failing the read.
+
+Search index for embeddings (v4.1.0, 2026-11-27, `feat/embeddings-index`,
+#1785). Two tables, migration 0135: `embedding_indexes` (the writer's choice
+to index a universe, and the model its last full index finished with) and
+`scene_chunks` (the passages, hashed, with an unsized `vector` column through
+a Drizzle `customType`). No vector index: HNSW and IVFFlat need a fixed size,
+writers' models differ, and every query is scoped to one writer's universe, so
+exact cosine distance is fast enough; a per-size partial index can come later
+if a search over a whole instance is ever wanted. The passage text is stored
+so the search features can show and send it without re-cutting a scene that
+may have changed. Staleness compares each scene's `updated_at` (read as text,
+so no microseconds are lost) with the one stored on its rows. The first full
+index is the writer's to start, per universe, with an estimate; automatic
+upkeep starts only once one finishes on the current model, so neither a
+capped run nor a model change re-embeds a large universe unasked; for the
+same reason a capped or very large upkeep run hands the universe back. Blank
+is decided by one white-space class shared by the chunker and the SQL, so a
+scene of no-break spaces is not stale for ever. Upkeep is
+not shown in Background jobs, which would otherwise flicker while the writer
+types. `vector` columns and the passage copies in `scene_chunks` are left out of
+the unused-image sweep: a vector cannot hold an id, and the scene is the
+reference for its own images. Deferred: notifying the writer when an index finishes
+(the activity card and the account list say so), and indexing on the other
+prose paths (split, merge, review accepts, replace) beyond the editor save,
+which the sweep covers within five minutes.
+
+v4.1.0, front and back matter (2026-11-27, `feat/chapter-roles`, #849). The
+role is a nullable `chapters.role` column with a check on the allowed values
+(migration 0134), rather than a scene kind: front and back matter are whole
+sections of the book, and every export already works chapter by chapter. One
+helper (`chapter-role.ts`) now makes every chapter label, replacing about
+fifteen copies of the "Chapter N" fallback, and the Assistant's attachment
+search does the same in SQL (the ordinal counts only chapters with no role).
+Numbering is still by place in the list being shown: the live outline counts
+empty chapters, a published edition (which drops them) does not, as before.
+(Superseded by #1898: numbering is now without gaps everywhere, see "v4.1.0
+remaining lows".)
+In EPUB the vocabulary has no term for an author's note, so it is marked
+`frontmatter` or `backmatter` by where it sits; front matter is the opening
+run of dedication, foreword, acknowledgements and author's note, and the body
+landmark points at the first section after it (a prologue is body). An
+edition only stores `role` on a role chapter, so editions and their tests keep
+their old shape. The AO3 import's "Chapter N: title" note names were left
+alone: they number AO3's chapters, and import never guesses roles.
+
+Embeddings model setting and adapter (v4.1.0, 2026-11-27,
+`feat/embeddings-setting`, #1784). The embeddings model lives under an
+`embeddings` key in `users.llm_config` rather than in new columns, so no
+migration: the Assistant's saves merge at the top level and leave it alone,
+and its own save replaces only that key. It has its own provider, endpoint
+and key, since a writer on Claude has no embeddings endpoint to share, and
+it obeys the Assistant's kill switch, which promises nothing reaches a model.
+Presets are OpenAI and Voyage AI plus a custom endpoint; Voyage's
+`/v1/embeddings` takes the OpenAI request body and answers in the same shape,
+except that its usage has only `total_tokens`, which the adapter reads when
+`prompt_tokens` is missing. That is from Voyage's API reference as known
+when this was built; neither its docs nor a live call could be reached from
+the build environment, so the first real Voyage key should confirm it. The adapter sends no `encoding_format` or
+`dimensions`, which not every server accepts. Model discovery was left out:
+`/v1/models` lists chat models too, so the writer types the name. A Test
+connection is not logged, like the Assistant's. `isTransientFailure` moved
+from the gateway to `retry.ts` so `embed()` can share it without importing
+the gateway, whose tool registry a later passage search tool would import
+`embed()` from.
+
+Similar stories (v4.1.0, 2026-11-27, `feat/similar-stories`, #1444). One
+query in `similarStories` (`src/lib/server/browse.ts`) over `story_tags`, since
+there is no `publication_tags`: tags and genres are live on the story, which is
+what the reading page already shows. Candidates reuse
+`listedInBrowseCondition`, so moderation, opt-outs and the listing rules stay in
+one place, and the book mapping moved into a shared `toBooks` used by Browse
+too. The issue's log weight falls to zero for a tag on every listed story and is
+small on a tiny instance, so the minimum is 0.5 with genres at 0.15 each (three
+genres alone stay under it; superseded by #1960, where the shared tags alone
+must pass 0.5 and genres only rank the matches). The remembered adult choice lives in localStorage,
+so the server renders without adult work and the page refetches from a small
+endpoint with `adult=show`; a confirmed adult story's page includes adult work
+from the server. Browse's only cache is the on/off setting, so nothing here
+needed invalidating. No per-edition cache: the query gathers every listed story
+once per page load (for the count and to keep matches listed), and reads the
+labels of only the stories that share one, through the `story_tags_tag` index.
+
 v4.0.0 staging review, round 14 (2026-11-26, `staging/v4.0.0`, #1871).
 The loop's last round: every area found only lows, after content limits had
 turned up a medium in each of rounds 4 to 12. The lows were fixed before the

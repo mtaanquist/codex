@@ -26,12 +26,28 @@ import type { TokenPrice } from '../../assistant-cost.ts';
 import { randomCoverColor } from '../../entity-color.ts';
 import { NOTIFICATION_KINDS, type NotificationPayload } from '../../notifications.ts';
 import { SCENE_STATUSES } from '../../scene-status.ts';
+import { CHAPTER_ROLES } from '../../chapter-role.ts';
 
 // Case-insensitive text, used for the public handle. The citext extension is
 // created in the first migration.
 const citext = customType<{ data: string }>({
 	dataType() {
 		return 'citext';
+	}
+});
+
+// A pgvector column with no fixed size: embeddings models differ in how many
+// numbers a vector holds, and each row records its own (see sceneChunks).
+// Vectors go to the driver in pgvector's text form, '[1,2,3]'.
+const vector = customType<{ data: number[]; driverData: string }>({
+	dataType() {
+		return 'vector';
+	},
+	toDriver(value) {
+		return JSON.stringify(value);
+	},
+	fromDriver(value) {
+		return JSON.parse(value) as number[];
 	}
 });
 
@@ -422,6 +438,9 @@ export const chapters = pgTable(
 			.notNull(),
 		position: integer('position').notNull(),
 		title: text('title'),
+		// Front or back matter (a prologue, a dedication); null for a regular
+		// chapter. See chapter-role.ts.
+		role: text('role', { enum: CHAPTER_ROLES }),
 		summaryMd: text('summary_md'),
 		// When the Assistant last generated this summary. Null means it was never
 		// auto-generated (so a non-null summary here is the writer's own and is never
@@ -439,7 +458,13 @@ export const chapters = pgTable(
 			.defaultNow()
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
-	(table) => [index('chapters_story_idx').on(table.storyId)]
+	(table) => [
+		index('chapters_story_idx').on(table.storyId),
+		check(
+			'chapters_role_check',
+			sql.raw(`role in (${CHAPTER_ROLES.map((role) => `'${role}'`).join(', ')})`)
+		)
+	]
 );
 
 export const scenes = pgTable(
@@ -2269,4 +2294,64 @@ export const sceneSplitProposals = pgTable(
 		index('scene_split_proposals_scene_idx').on(table.sceneId),
 		index('scene_split_proposals_client_idx').on(table.clientId)
 	]
+);
+
+// A universe the writer asked to index for search by meaning, with their own
+// embeddings model. The index covers the writer's own stories in it. The first
+// full index runs when the writer starts it; completedAt, model and server
+// record the last one that finished, and while they match the writer's current
+// embeddings model and server the worker keeps the index current as scenes
+// change. A different model or server needs a full index again, which the
+// writer starts; going back to the old one makes it current again.
+export const embeddingIndexes = pgTable(
+	'embedding_indexes',
+	{
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		universeId: uuid('universe_id')
+			.references(() => universes.id, { onDelete: 'cascade' })
+			.notNull(),
+		model: text('model'),
+		// The server the model ran on (see embeddingsServer), since another
+		// server may give other vectors under the same model name.
+		server: text('server'),
+		completedAt: timestamp('completed_at', { withTimezone: true }),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		primaryKey({ columns: [table.userId, table.universeId] }),
+		// Every universe delete checks this foreign key.
+		index('embedding_indexes_universe_idx').on(table.universeId)
+	]
+);
+
+// The embedded passages of a scene (see llm/embeddings/chunks.ts). Derived
+// data only: the scene's markdown stays the source, nothing here is exported,
+// and the rows go with the scene. content is the passage as it was embedded;
+// sceneUpdatedAt is the scene's updated_at when it was read, so a scene saved
+// since is known to need indexing again. Searches are exact (no vector index):
+// they always run inside one writer's universe or story, and vectors of
+// different sizes cannot share one approximate index.
+export const sceneChunks = pgTable(
+	'scene_chunks',
+	{
+		sceneId: uuid('scene_id')
+			.references(() => scenes.id, { onDelete: 'cascade' })
+			.notNull(),
+		chunkIndex: integer('chunk_index').notNull(),
+		content: text('content').notNull(),
+		// sha256 of content, hex.
+		contentHash: text('content_hash').notNull(),
+		// The model that made the vector, the server it ran on (see
+		// embeddingsServer), and its size. Only vectors of the same model,
+		// server and size can be compared.
+		model: text('model').notNull(),
+		server: text('server').notNull(),
+		dimensions: integer('dimensions').notNull(),
+		embedding: vector('embedding').notNull(),
+		sceneUpdatedAt: timestamp('scene_updated_at', { withTimezone: true }).notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [primaryKey({ columns: [table.sceneId, table.chunkIndex] })]
 );

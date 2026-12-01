@@ -91,6 +91,16 @@ export function pluralSuffix(n: number): string {
 	return n === 1 ? '' : 's';
 }
 
+/** "a", "a and b", "a, b, and c". Commas also when an item has an "and" of
+ * its own, so "x and y, and z" cannot read as three items or two. */
+export function listPhrase(items: string[]): string {
+	if (items.length < 2) return items.join('');
+	if (items.length === 2 && !items.some((item) => item.includes(' and '))) {
+		return items.join(' and ');
+	}
+	return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}
+
 /** "1,234": grouped integers for counts shown in the UI. */
 export function formatNumber(n: number): string {
 	return n.toLocaleString(DISPLAY_LOCALE);

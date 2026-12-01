@@ -3,6 +3,8 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } f
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { isUniqueViolation } from './db-errors.ts';
+import { chapterInSentence } from '../chapter-role.ts';
+import { chapterOrdinal, ordinalOf } from './chapter-sql.ts';
 import { assistantDrafts, chapters, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
 import { ownedScene } from './scene-access.ts';
@@ -641,11 +643,18 @@ const ALREADY_DRAFTING_CHAPTER: ActionFailure = {
 export const CHAPTER_HAS_NO_SCENES =
 	'This chapter has no scenes yet. Add a scene for each part of the chapter, then ask again.';
 
-// A chapter of a live story of the user's, with its live scenes in order.
+// A chapter of a live story of the user's, with its live scenes in order. Its
+// name is how the panel names it in a sentence (chapterInSentence): null for
+// an untitled chapter with no number.
 async function chapterScenes(db: Database, userId: string, storyId: string, chapterId: string) {
 	if (!isUuid(chapterId)) return null;
-	const [chapter] = await db
-		.select({ id: chapters.id, title: chapters.title })
+	const [found] = await db
+		.select({
+			id: chapters.id,
+			title: chapters.title,
+			role: chapters.role,
+			ordinal: chapterOrdinal
+		})
 		.from(chapters)
 		.innerJoin(stories, eq(chapters.storyId, stories.id))
 		.where(
@@ -656,7 +665,11 @@ async function chapterScenes(db: Database, userId: string, storyId: string, chap
 				storyIsLive()
 			)
 		);
-	if (!chapter) return null;
+	if (!found) return null;
+	const chapter = {
+		id: found.id,
+		name: chapterInSentence(found, ordinalOf(found.ordinal))?.name ?? null
+	};
 	const rows = await db
 		.select({
 			id: scenes.id,
@@ -795,7 +808,7 @@ export async function chapterDraftDefaults(
 		.where(and(eq(scenes.storyId, opts.storyId), isNull(scenes.deletedAt)));
 	const preferences = await storyAssistantPreferences(db, opts.storyId, opts.userId);
 	return {
-		chapterTitle: found.chapter.title,
+		chapterName: found.chapter.name,
 		targetWords: defaultDraftWords(
 			counts.map((row) => row.wordCount),
 			preferences.draftWords
@@ -1054,7 +1067,7 @@ export async function chapterDraftFor(
 	const writing = listed.find((row) => row.status === 'pending' || row.status === 'running');
 	return {
 		chapterId: opts.chapterId,
-		chapterTitle: found.chapter.title,
+		chapterName: found.chapter.name,
 		jobId: writing?.jobId ?? null,
 		scenes: listed.map((row) => ({
 			draftId: row.draftId,

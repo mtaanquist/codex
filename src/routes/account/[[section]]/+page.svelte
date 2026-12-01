@@ -24,9 +24,15 @@
 
 	// The settings forms save on change instead of with a button; see
 	// #lib/autosave-form. One-shot actions (claim a handle, change the
-	// password, test the connection) keep their buttons. Flushing a focused
-	// field before navigation is page-level, across every section.
-	beforeNavigate(flushBeforeNavigate);
+	// password, test the connection) keep their buttons, and so do the
+	// Assistant section's forms, which ask before the writer leaves them with
+	// changes not saved. Flushing a focused field before navigation is
+	// page-level, across every section.
+	let assistant = $state<ReturnType<typeof AccountAssistant>>();
+	beforeNavigate((navigation) => {
+		if (assistant?.holdsLeaving(navigation)) return;
+		flushBeforeNavigate(navigation);
+	});
 
 	type Section =
 		| 'profile'
@@ -65,6 +71,7 @@
 			{ id: 'assistant-identity', label: 'Identity' },
 			{ id: 'assistant-endpoint', label: 'Endpoint' },
 			{ id: 'assistant-models', label: 'Models per role' },
+			{ id: 'assistant-embeddings', label: 'Embeddings' },
 			{ id: 'assistant-usage', label: 'Usage' }
 		]
 	};
@@ -349,7 +356,7 @@
 
 	<!-- ========== ASSISTANT ========== -->
 	<section class="admin-section" class:active={active === 'assistant'}>
-		<AccountAssistant {data} {form} />
+		<AccountAssistant bind:this={assistant} {data} {form} />
 	</section>
 
 	<!-- ========== DISPLAY ========== -->

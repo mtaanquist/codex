@@ -15,6 +15,7 @@ import {
 	universes,
 	users
 } from '../../src/lib/server/db/schema';
+import { chapterShown } from '../../src/lib/server/chapter-sql';
 import type { Database } from '../../src/lib/server/auth';
 import type { ChatAttachment } from '../../src/lib/assistant-chat';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -373,11 +374,107 @@ describe('searchContext', () => {
 	});
 
 	it('finds a chapter with no title by the name it is shown under', async () => {
-		await db.insert(chapters).values({ storyId, position: 2, title: '' });
+		const [second] = await db
+			.insert(chapters)
+			.values({ storyId, position: 2, title: '' })
+			.returning({ id: chapters.id });
+		// An empty chapter takes no number, so this one holds a scene.
+		await db
+			.insert(scenes)
+			.values({ storyId, chapterId: second.id, globalPosition: 99, title: 'Later', bodyMd: '' });
 		const found = await searchContext(db, userId, 'chapter 2');
 		expect(found.filter((item) => item.kind === 'chapter').map((item) => item.label)).toEqual([
 			'Chapter 2'
 		]);
+	});
+
+	// SQL trims a title as chapterLabel's trim() does, Unicode spaces included
+	// (#1932).
+	it('names a chapter whose title is only odd spaces by its place, and trims a padded one', async () => {
+		const [blank, padded] = await db
+			.insert(chapters)
+			.values([
+				{ storyId, position: 2, title: '\u00a0\u2003' },
+				{ storyId, position: 3, title: '\u3000Padded\u00a0\n' }
+			])
+			.returning({ id: chapters.id });
+		await db.insert(scenes).values([
+			{ storyId, chapterId: blank.id, globalPosition: 98, title: 'Later', bodyMd: '' },
+			{ storyId, chapterId: padded.id, globalPosition: 99, title: 'Last', bodyMd: '' }
+		]);
+		const shown = async (query: string) =>
+			(await searchContext(db, userId, query))
+				.filter((item) => item.kind === 'chapter')
+				.map((item) => item.label);
+		expect(await shown('chapter 2')).toEqual(['Chapter 2']);
+		expect(await shown('padded')).toEqual(['Padded']);
+		const rows = await db
+			.select({ id: chapters.id, shown: chapterShown })
+			.from(chapters)
+			.where(eq(chapters.storyId, storyId));
+		expect(new Map(rows.map((row) => [row.id, row.shown]))).toEqual(
+			new Map([
+				[chapterId, 'Arrival'],
+				[blank.id, 'Chapter 2'],
+				[padded.id, 'Padded']
+			])
+		);
+	});
+
+	it('names an untitled role chapter by its role and counts only regular chapters', async () => {
+		// Arrival is chapter 1; the prologue before it takes no number.
+		await db.update(chapters).set({ position: 2 }).where(eq(chapters.storyId, storyId));
+		const [prologue] = await db
+			.insert(chapters)
+			.values({ storyId, position: 1, title: null, role: 'prologue' })
+			.returning({ id: chapters.id });
+		const [third] = await db
+			.insert(chapters)
+			.values({ storyId, position: 3, title: '' })
+			.returning({ id: chapters.id });
+		await db
+			.insert(scenes)
+			.values({ storyId, chapterId: third.id, globalPosition: 99, title: 'Later', bodyMd: '' });
+		const shown = async (query: string) =>
+			(await searchContext(db, userId, query))
+				.filter((item) => item.kind === 'chapter')
+				.map((item) => item.label);
+		expect(await shown('prologue')).toEqual(['Prologue']);
+		expect(await shown('chapter 2')).toEqual(['Chapter 2']);
+		const [chapter] = await resolveAttachments(
+			db,
+			userId,
+			[{ kind: 'chapter', id: prologue.id, label: '' }],
+			BIG
+		);
+		expect(chapter.title).toBe('Prologue from Book of Ash');
+	});
+
+	// A chapter whose only scene is trashed loses its number, and the chapters
+	// after it number on without a gap (#1913).
+	it('names an untitled chapter with no live scenes as untitled and renumbers the rest', async () => {
+		const [middle, last] = await db
+			.insert(chapters)
+			.values([
+				{ storyId, position: 2, title: null },
+				{ storyId, position: 3, title: null }
+			])
+			.returning({ id: chapters.id });
+		const [only] = await db
+			.insert(scenes)
+			.values({ storyId, chapterId: middle.id, globalPosition: 98, title: 'Only', bodyMd: '' })
+			.returning({ id: scenes.id });
+		await db
+			.insert(scenes)
+			.values({ storyId, chapterId: last.id, globalPosition: 99, title: 'Later', bodyMd: '' });
+		const labels = async () =>
+			(await searchContext(db, userId, 'chapter'))
+				.filter((item) => item.kind === 'chapter')
+				.map((item) => item.label)
+				.sort();
+		expect(await labels()).toEqual(['Chapter 2', 'Chapter 3']);
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, only.id));
+		expect(await labels()).toEqual(['Chapter 2', 'Untitled chapter']);
 	});
 
 	it('matches % and _ literally', async () => {

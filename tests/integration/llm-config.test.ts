@@ -369,13 +369,8 @@ describe('account config round-trip', () => {
 			tuning: { chat: { temperature: 0.4, extraParams: { top_k: 20 } } }
 		});
 		await saveModelContext(db, userId, { 'local-model': 8192 });
-		// The caller carries what it read, as a partial save does.
-		await saveAccountLlmConfig(db, userId, {
-			...base,
-			provider: 'anthropic',
-			apiKey: '',
-			models: { chat: 'local-model' }
-		});
+		// A switch on its own, as the account page makes it.
+		await saveAccountLlmConfig(db, userId, { provider: 'anthropic', endpoint: '' });
 		const view = await accountLlmView(db, userId);
 		expect(view.hasKey).toBe(false);
 		expect(view.models).toEqual({});
@@ -384,14 +379,15 @@ describe('account config round-trip', () => {
 		expect(view.tuning).toEqual({ chat: { temperature: 0.4 } });
 		expect((await resolveLlmConfig(db, userId)).config.apiKey).toBe('');
 
-		// A key typed with the switch is the one kept.
+		// A key or picks sent with a switch are for the new provider, so they stay.
 		await saveAccountLlmConfig(db, userId, {
 			...base,
 			provider: 'openai',
 			apiKey: 'sk-openai',
-			models: {}
+			models: { chat: 'gpt-x' }
 		});
 		expect((await resolveLlmConfig(db, userId)).config.apiKey).toBe('sk-openai');
+		expect((await accountLlmView(db, userId)).models).toEqual({ chat: 'gpt-x' });
 	});
 
 	it('a save that leaves the provider out keeps the stored one and its key', async () => {
@@ -668,6 +664,27 @@ describe('account config round-trip', () => {
 		expect(pickModel(config, 'utility')).toBe('chat-model');
 		expect(pickModel(config, 'chat')).toBe('chat-model');
 		expect(pickModel(config, 'reviewer')).toBe('reviewer-model');
+	});
+});
+
+// #1986: the save locks the users row FOR NO KEY UPDATE, which does not wait
+// on a row that only references the user (a foreign key takes KEY SHARE).
+describe('account config save lock', () => {
+	it('does not wait on a transaction holding a key share lock on the user', async () => {
+		const other = await pool.connect();
+		try {
+			await other.query('begin');
+			await other.query('select id from users where id = $1 for key share', [userId]);
+			await other.query("set local lock_timeout = '2s'");
+			const result = await Promise.race([
+				saveAccountLlmConfig(db, userId, { assistantName: 'Wren' }),
+				new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 1000))
+			]);
+			expect(result).toEqual({ ok: true });
+		} finally {
+			await other.query('rollback');
+			other.release();
+		}
 	});
 });
 

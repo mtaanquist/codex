@@ -90,10 +90,12 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	await page.getByRole('link', { name: /Help is open/ }).click();
 	await expect(page).toHaveURL(/\/stories\//);
 
-	// Build the tree: a chapter, then a scene inside it, which opens.
+	// Build the tree: a chapter, then a scene inside it, which opens. An empty
+	// chapter takes its number once it holds a scene.
 	await page.getByRole('button', { name: 'New chapter' }).click();
-	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
 	await page.getByRole('button', { name: 'New scene' }).click();
+	await expect(page.locator('.chapter-name')).toHaveText('Chapter 1');
 	await expect(page).toHaveURL(/scene=/);
 	await expect(page.getByPlaceholder('Untitled scene')).toBeVisible();
 	await expect(page.locator('.scene-row.active .scene-name')).toHaveText('Untitled scene');

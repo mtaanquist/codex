@@ -22,7 +22,8 @@ import {
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
 	ASSISTANT_REVIEW_QUEUE,
-	ASSISTANT_SUMMARIES_QUEUE
+	ASSISTANT_SUMMARIES_QUEUE,
+	EMBEDDINGS_INDEX_QUEUE
 } from '../../src/lib/server/queues';
 
 // Against a real pg-boss, because the list reads its job table directly: this
@@ -31,7 +32,8 @@ const ASSISTANT_QUEUES = [
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
-	ASSISTANT_DRAFT_QUEUE
+	ASSISTANT_DRAFT_QUEUE,
+	EMBEDDINGS_INDEX_QUEUE
 ];
 let pool: pg.Pool;
 
@@ -106,6 +108,18 @@ describe('findRunningAssistantJobs', () => {
 		// When it was queued, for the list of background work.
 		const queued = Date.parse(jobs[0].startedAt);
 		expect(Math.abs(Date.now() - queued)).toBeLessThan(60_000);
+	});
+
+	it('lists a universe index as the embeddings kind, and leaves a story upkeep out', async () => {
+		const id = await send(EMBEDDINGS_INDEX_QUEUE, { userId, universeId });
+		await send(EMBEDDINGS_INDEX_QUEUE, { userId, storyId });
+		expect(await findRunningAssistantJobs(db, userId)).toMatchObject([
+			{ id, kind: 'embeddings', universeId, storyId: null, title: 'Hollow Coast' }
+		]);
+		// Stop in Background jobs cancels it.
+		await boss.fetch(EMBEDDINGS_INDEX_QUEUE);
+		expect(await stopAssistantJob(db, boss, userId, id!)).toBe(true);
+		expect((await boss.getJobById(EMBEDDINGS_INDEX_QUEUE, id!))?.state).toBe('cancelled');
 	});
 
 	it('lists a scene draft as its own kind, named for the scene', async () => {
@@ -263,6 +277,26 @@ describe('findRunningAssistantJobs', () => {
 
 		const [job] = await findRunningAssistantJobs(db, userId);
 		expect(job).toMatchObject({ storyId, chapterId: chapter.id, title: 'Saltglass: The Tidewall' });
+	});
+
+	it('names an untitled chapter as the outline does (#1961)', async () => {
+		const add = async (position: number, role: 'prologue' | null) => {
+			const [chapter] = await db
+				.insert(chapters)
+				.values({ storyId, position, title: null, role })
+				.returning({ id: chapters.id });
+			await db.insert(scenes).values({ storyId, chapterId: chapter.id, globalPosition: position });
+			return chapter.id;
+		};
+		const prologue = await add(1, 'prologue');
+		const first = await add(2, null);
+		for (const chapterId of [prologue, first]) {
+			await send(ASSISTANT_REVIEW_QUEUE, { userId, storyId, chapterId, categories: [] });
+		}
+		const jobs = await findRunningAssistantJobs(db, userId);
+		const titleOf = (chapterId: string) => jobs.find((j) => j.chapterId === chapterId)?.title;
+		expect(titleOf(prologue)).toBe('Saltglass: Prologue');
+		expect(titleOf(first)).toBe('Saltglass: Chapter 1');
 	});
 
 	it('keeps the story title when the chapter belongs to another story', async () => {

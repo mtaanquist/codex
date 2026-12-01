@@ -139,8 +139,12 @@
 			</div>
 			{#if story.brief}<p class="story-card-brief">{story.brief}</p>{/if}
 			<div class="story-card-meta">
-				<span>{count(story.chapters, 'chapter')}</span>
-				<span class="story-card-meta-sep">·</span>
+				<!-- As in the public reader, a story with no numbered chapters yet
+				     shows no count. -->
+				{#if story.chapters > 0}
+					<span>{count(story.chapters, 'chapter')}</span>
+					<span class="story-card-meta-sep">·</span>
+				{/if}
 				<span>{count(story.words, 'word')}</span>
 				<span class="story-card-meta-sep">·</span>
 				<span>edited {edited(story.editedAt)}</span>

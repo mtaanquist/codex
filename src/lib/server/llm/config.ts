@@ -10,7 +10,11 @@ import {
 	type ProviderId
 } from './providers/presets.ts';
 import { suggestedModel } from './providers/model-guide.ts';
-import { RESERVED_PARAM_KEYS, reservedParamKeys } from './providers/reserved.ts';
+import {
+	RESERVED_PARAM_KEYS,
+	reservedParamKeys,
+	reservedParamsMessage
+} from '../../reserved-params.ts';
 import {
 	ASSISTANT_ROLES,
 	EFFORT_LEVELS,
@@ -49,8 +53,8 @@ export type { AssistantRole, EffortLevel, ExtraParams, RoleTuning, TuningMap };
 export type ModelMap = Partial<Record<AssistantRole, string>>;
 
 // The fields an adapter owns, which a stored parameter may never rewrite, live
-// with the adapters (./providers/reserved) because they are wire-format
-// knowledge. Re-exported here so callers of the config keep one import.
+// in #lib/reserved-params, which the settings page can check them with too.
+// Re-exported here so callers of the config keep one import.
 export { RESERVED_PARAM_KEYS, reservedParamKeys };
 
 function normaliseExtraParams(raw: unknown): ExtraParams | undefined {
@@ -234,8 +238,9 @@ export function effectivePricing(config: {
 	return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-// Snapshot the prices a model discovery reported, replacing the previous
-// snapshot (so switching endpoints does not leave stale prices behind).
+// Test-only: seeds the discovered price snapshot directly, without the row
+// lock or the provider check. The app stores snapshots with
+// saveDiscoverySnapshots.
 export async function saveModelPricing(
 	db: Database,
 	userId: string,
@@ -259,9 +264,8 @@ function normaliseContext(raw: unknown): ModelContextMap | undefined {
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
-// Snapshot the context windows a model discovery reported, replacing the
-// previous snapshot. The writer's own entries live in a separate map and are
-// not touched here, so a rediscovery never overwrites them.
+// Test-only, like saveModelPricing: seeds the discovered context windows.
+// The writer's own entries live in a separate map and are not touched.
 export async function saveModelContext(
 	db: Database,
 	userId: string,
@@ -273,6 +277,37 @@ export async function saveModelContext(
 			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ modelContext: context })}::jsonb`
 		})
 		.where(eq(users.id, userId));
+}
+
+// Store both snapshots of a model discovery, only if the provider and the
+// endpoint's origin are still the ones it asked: a discovery can take minutes,
+// and a switch or a move meanwhile emptied the snapshots for the new server
+// (#1983). Returns whether they were stored.
+export async function saveDiscoverySnapshots(
+	db: Database,
+	userId: string,
+	asked: { provider: ProviderId; endpoint: string },
+	snapshots: { pricing: ModelPricing; context: ModelContextMap }
+): Promise<boolean> {
+	return db.transaction(async (tx) => {
+		const [row] = await tx
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId))
+			.for('no key update');
+		const stored = normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>);
+		if (
+			stored.provider !== asked.provider ||
+			originOf(stored.endpoint) !== originOf(asked.endpoint)
+		)
+			return false;
+		const value = { modelPricing: snapshots.pricing, modelContext: snapshots.context };
+		await tx
+			.update(users)
+			.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(value)}::jsonb` })
+			.where(eq(users.id, userId));
+		return true;
+	});
 }
 
 // Stored in stories.llm_config: a mute and/or a model selection, nothing else.
@@ -706,18 +741,22 @@ export async function accountLlmView(db: Database, userId: string): Promise<Acco
 	};
 }
 
+// A field left out keeps what is stored when the save is written (the
+// partial-save pattern): the stored config is read under a row lock in the
+// write's transaction, so a save from one form never writes back another
+// form's field as it was before that form's save landed (#1973).
 export type SaveAccountInput = {
-	enabled: boolean;
-	assistantName: string;
-	persona: Persona;
+	enabled?: boolean;
+	assistantName?: string;
+	persona?: Persona;
 	// Absent keeps the stored provider, which is 'custom' (a bring-your-own
 	// endpoint) for an account that has never picked one.
 	provider?: ProviderId;
-	endpoint: string;
+	endpoint?: string;
 	// Blank keeps the stored key, so the writer can edit other fields without
 	// re-entering it (the SMTP/S3 pattern).
-	apiKey: string;
-	models: ModelMap;
+	apiKey?: string;
+	models?: ModelMap;
 	tuning?: TuningMap;
 	// Account-wide extra request fields; absent keeps what is stored, {} clears
 	// it (the modelContextManual pattern).
@@ -741,15 +780,33 @@ export type SaveAccountInput = {
 	spendWarnUsd?: number | null;
 	supportsStreaming?: boolean;
 	supportsTools?: boolean;
+	// The connection (provider and base URL) the form was shown with. When the
+	// stored one differs, nothing is saved: the form's fields were for another
+	// connection, and a key typed there would go to the wrong server. The
+	// account page's forms always send both; a change of connection sends them
+	// too, so it only applies over the connection the writer saw.
+	shownProvider?: ProviderId;
+	shownEndpoint?: string;
+	// What a change of connection may clear: what the page counted when it
+	// asked first, or knew there was nothing to ask about. A change that would
+	// clear anything else (saved meanwhile in another tab) is refused as
+	// stale, so the page reloads and asks again. Absent skips the check.
+	mayClear?: ConnectionClear[];
+	// Fields worked out from the stored config as it is when the save is
+	// written, under the row lock: a save that changes some entries of a map
+	// keeps the entries another save wrote meanwhile.
+	patch?: (
+		stored: StoredAccountConfig
+	) => Pick<SaveAccountInput, 'models' | 'tuning' | 'modelContextManual' | 'modelPricingManual'>;
+	// The request a change of connection came with. Once it is aborted (the
+	// page gave up on it and said so), nothing is written.
+	signal?: AbortSignal;
 };
 
-// On a switch, only what the caller carried over from the stored config is
-// reset; a value it sent deliberately for the new provider is kept.
-function carried(sent: unknown, stored: unknown): boolean {
-	return JSON.stringify(sent) === JSON.stringify(stored);
-}
+import type { ConnectionClear } from '../../assistant-connection.ts';
+export { CONNECTION_CLEARS, type ConnectionClear } from '../../assistant-connection.ts';
 
-function originOf(endpoint: string): string {
+export function originOf(endpoint: string): string {
 	try {
 		return new URL(endpoint).origin;
 	} catch {
@@ -757,7 +814,7 @@ function originOf(endpoint: string): string {
 	}
 }
 
-function hostOf(endpoint: string): string {
+export function hostOf(endpoint: string): string {
 	try {
 		return new URL(endpoint).hostname;
 	} catch {
@@ -775,23 +832,76 @@ function withoutExtraParams(tuning: TuningMap): TuningMap {
 	return out;
 }
 
-// clearedPrices names the models whose typed prices this save dropped because
-// the provider or the endpoint's host changed, so the caller can say so.
-export type SaveResult = { ok: true; clearedPrices?: string[] } | { ok: false; reason: string };
+// cleared lists what a change of connection cleared, and clearedPrices names
+// the models whose typed prices it dropped because the provider or the
+// endpoint's host changed, so the caller can say so. stale says the form was
+// shown for another provider or endpoint than the stored one (see
+// shownProvider), or the change would clear something it was not asked about
+// (see mayClear), so the page should load the stored settings.
+export type SaveResult =
+	| { ok: true; clearedPrices?: string[]; cleared?: ConnectionClear[] }
+	| { ok: false; reason: string; stale?: true };
+
+// A change of connection the page gave up on before it was written.
+export const NOT_CHANGED = 'Not changed, because the request was stopped. Try again.';
 
 export async function saveAccountLlmConfig(
 	db: Database,
 	userId: string,
 	input: SaveAccountInput
 ): Promise<SaveResult> {
-	const existing = await accountLlmConfig(db, userId);
+	return db.transaction(async (tx) => {
+		const [row] = await tx
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId))
+			.for('no key update');
+		return writeAccountLlmConfig(
+			tx,
+			userId,
+			normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>),
+			input
+		);
+	});
+}
+
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+// Why a save is refused because the stored connection is not the one the form
+// was shown with, or null when it is (or the caller sent none).
+export function staleConnection(
+	stored: { provider: string; endpoint: string },
+	shown: { provider?: unknown; endpoint?: unknown; shownProvider?: string; shownEndpoint?: string }
+): string | null {
+	const providerMoved =
+		shown.shownProvider !== undefined && shown.shownProvider !== stored.provider;
+	const endpointMoved =
+		shown.shownEndpoint !== undefined && shown.shownEndpoint.trim() !== stored.endpoint;
+	if (!providerMoved && !endpointMoved) return null;
+	if (shown.provider !== undefined || shown.endpoint !== undefined) {
+		return 'Not changed, because the provider or base URL was changed somewhere else, such as in another tab. Check the settings and try again.';
+	}
+	return providerMoved
+		? 'Not saved, because the provider changed. Check the settings and make your change again.'
+		: 'Not saved, because the base URL changed. Check the settings and make your change again.';
+}
+
+async function writeAccountLlmConfig(
+	tx: Tx,
+	userId: string,
+	existing: StoredAccountConfig,
+	input: SaveAccountInput
+): Promise<SaveResult> {
+	const refusal = staleConnection(existing, input);
+	if (refusal) return { ok: false, reason: refusal, stale: true };
+	if (input.patch) input = { ...input, ...input.patch(existing) };
 	// Absent keeps the stored provider (the partial-save pattern).
 	const provider =
 		input.provider === undefined ? existing.provider : normaliseProviderId(input.provider);
 	// A preset owns its endpoint: the stored URL comes from the preset table, not
 	// the form, so a stale or tampered field cannot point a preset elsewhere.
 	const preset = providerPreset(provider);
-	const endpoint = preset ? preset.baseUrl : input.endpoint.trim();
+	const endpoint = preset ? preset.baseUrl : (input.endpoint ?? existing.endpoint).trim();
 	if (endpoint) {
 		let url: URL;
 		try {
@@ -814,19 +924,17 @@ export async function saveAccountLlmConfig(
 		if (extras) for (const key of reservedParamKeys(extras)) reserved.add(key);
 	}
 	if (reserved.size > 0) {
-		const names = [...reserved].sort().join(', ');
-		return {
-			ok: false,
-			reason: `Codex sets ${names} itself. Remove ${reserved.size === 1 ? 'it' : 'them'} from your extra settings.`
-		};
+		return { ok: false, reason: reservedParamsMessage([...reserved]) };
 	}
 
-	// A key belongs to the provider and endpoint it was saved for, so a switch
-	// never carries it over: it would be sent somewhere new. The discovered
-	// snapshots describe the old endpoint too. A preset's URL is fixed, so only a
-	// custom endpoint is compared, by host, and a first URL typed after the key
-	// is not a switch. A provider switch also starts the model picks and the extra request
-	// settings over, since they name the old provider's models and parameters.
+	// A change of connection clears what belonged to the old one, unless this
+	// call sends a new value for it. A key belongs to the provider and endpoint
+	// it was saved for: it would be sent somewhere new. The discovered snapshots
+	// describe the old endpoint too. A preset's URL is fixed, so only a custom
+	// endpoint is compared, by origin, and a first URL typed after the key is
+	// not a change. A provider switch also starts the model picks and the extra
+	// request settings over, since they name the old provider's models and
+	// parameters.
 	const providerChanged = provider !== existing.provider;
 	const connectionChanged =
 		providerChanged ||
@@ -849,36 +957,79 @@ export async function saveAccountLlmConfig(
 	// carries a manual opt-out that would disable surfaces.
 	const supportsStreaming = preset?.adapter === 'anthropic' ? true : input.supportsStreaming;
 	const supportsTools = preset?.adapter === 'anthropic' ? true : input.supportsTools;
-	const tuning = input.tuning === undefined ? existing.tuning : normaliseTuning(input.tuning);
-	const models = normaliseModels(input.models);
+	const tuning =
+		input.tuning !== undefined
+			? normaliseTuning(input.tuning)
+			: providerChanged
+				? withoutExtraParams(existing.tuning)
+				: existing.tuning;
+	const models =
+		input.models !== undefined
+			? normaliseModels(input.models)
+			: providerChanged
+				? {}
+				: existing.models;
 	const extraParams =
-		input.extraParams === undefined ? undefined : (normaliseExtraParams(input.extraParams) ?? {});
+		input.extraParams !== undefined
+			? (normaliseExtraParams(input.extraParams) ?? {})
+			: providerChanged
+				? {}
+				: undefined;
 	const pricingManual =
-		input.modelPricingManual === undefined
-			? undefined
-			: (normalisePricing(input.modelPricingManual) ?? {});
-	const dropPrices =
-		serverChanged &&
-		(pricingManual === undefined || carried(pricingManual, existing.modelPricingManual ?? {}));
-	const clearedPrices = dropPrices ? Object.keys(existing.modelPricingManual ?? {}) : [];
+		input.modelPricingManual !== undefined
+			? (normalisePricing(input.modelPricingManual) ?? {})
+			: serverChanged
+				? {}
+				: undefined;
+	const clearedPrices =
+		input.modelPricingManual === undefined && serverChanged
+			? Object.keys(existing.modelPricingManual ?? {})
+			: [];
+	const hasParams = (params: ExtraParams | undefined) => !!params && Object.keys(params).length > 0;
+	// Counted as the page counts them, so an empty choice is not something to
+	// ask about.
+	const scopeModelsCleared = providerChanged && (await scopeChosenModels(tx, userId)).length > 0;
+	const cleared = (
+		[
+			['key', connectionChanged && !!existing.apiKeyEnc && !input.apiKey],
+			[
+				'picks',
+				providerChanged &&
+					input.models === undefined &&
+					Object.values(existing.models).some(Boolean)
+			],
+			['scopeModels', scopeModelsCleared],
+			[
+				'extraParams',
+				providerChanged &&
+					((input.extraParams === undefined && hasParams(existing.extraParams)) ||
+						(input.tuning === undefined &&
+							ASSISTANT_ROLES.some((role) => hasParams(existing.tuning[role]?.extraParams))))
+			],
+			['prices', clearedPrices.length > 0]
+		] as [ConnectionClear, boolean][]
+	)
+		.filter(([, clears]) => clears)
+		.map(([kind]) => kind);
+	if (input.mayClear && cleared.some((kind) => !input.mayClear!.includes(kind))) {
+		return {
+			ok: false,
+			stale: true,
+			reason:
+				'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
+		};
+	}
+	if (input.signal?.aborted) return { ok: false, reason: NOT_CHANGED };
 	const value: StoredAccountConfig = {
-		enabled: input.enabled,
-		assistantName: normaliseAssistantName(input.assistantName),
-		persona: normalisePersona(input.persona),
+		enabled: input.enabled ?? existing.enabled,
+		assistantName: normaliseAssistantName(input.assistantName ?? existing.assistantName),
+		persona: normalisePersona(input.persona ?? existing.persona),
 		provider,
 		endpoint,
 		apiKeyEnc,
-		models: providerChanged && carried(models, existing.models) ? {} : models,
-		// Absent means "not part of this form", keeping the stored map (the
-		// blank-api-key pattern); pass {} to clear it.
-		tuning:
-			providerChanged && carried(tuning, existing.tuning) ? withoutExtraParams(tuning) : tuning,
-		...(providerChanged &&
-		(extraParams === undefined || carried(extraParams, existing.extraParams ?? {}))
-			? { extraParams: {} }
-			: extraParams === undefined
-				? {}
-				: { extraParams }),
+		models,
+		tuning,
+		...(extraParams === undefined ? {} : { extraParams }),
 		webSearch: input.webSearch === undefined ? existing.webSearch : input.webSearch === true,
 		toolCallBudget:
 			input.toolCallBudget === undefined
@@ -891,16 +1042,11 @@ export async function saveAccountLlmConfig(
 		...(input.modelContextManual === undefined
 			? {}
 			: { modelContextManual: normaliseContext(input.modelContextManual) ?? {} }),
-		// A typed price belongs to the endpoint it was looked up for: another
-		// one can serve the same model id at another price, and the spend cap
-		// would meter at the old one. So a connection change drops the typed
-		// prices unless this save sent new ones, and the cap then reports the
-		// model as unpriced until the writer enters them again.
-		...(dropPrices
-			? { modelPricingManual: {} }
-			: pricingManual === undefined
-				? {}
-				: { modelPricingManual: pricingManual }),
+		// A typed price belongs to the server it was looked up for: another one
+		// can serve the same model id at another price, and the spend cap would
+		// meter at the old one. The cap then reports the model as unpriced until
+		// the writer enters the prices again.
+		...(pricingManual === undefined ? {} : { modelPricingManual: pricingManual }),
 		cacheTtl: input.cacheTtl === undefined ? existing.cacheTtl : normaliseCacheTtl(input.cacheTtl),
 		...(supportsStreaming !== undefined ? { supportsStreaming } : {}),
 		...(supportsTools !== undefined ? { supportsTools } : {})
@@ -921,31 +1067,33 @@ export async function saveAccountLlmConfig(
 	const { toolCallBudget, ...rest } = value;
 	const limit = input.toolCallBudget === undefined ? {} : { toolCallLimit: toolCallBudget };
 	const stored: Record<string, unknown> = { ...rest, ...limit, ...spend, ...snapshots };
-	await db.transaction(async (tx) => {
+	await tx
+		.update(users)
+		.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(stored)}::jsonb` })
+		.where(eq(users.id, userId));
+	if (providerChanged) {
+		// The picks on universes and stories name the old provider's models
+		// too, and would be sent to the new one. A story's mute stays.
 		await tx
-			.update(users)
-			.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(stored)}::jsonb` })
-			.where(eq(users.id, userId));
-		if (providerChanged) {
-			// The picks on universes and stories name the old provider's models
-			// too, and would be sent to the new one. A story's mute stays.
-			await tx
-				.update(universes)
-				.set({
-					llmConfig: sql`${universes.llmConfig} - 'models'`,
-					updatedAt: sql`${universes.updatedAt}`
-				})
-				.where(and(eq(universes.ownerId, userId), sql`${universes.llmConfig} ? 'models'`));
-			await tx
-				.update(stories)
-				.set({
-					llmConfig: sql`${stories.llmConfig} - 'models'`,
-					updatedAt: sql`${stories.updatedAt}`
-				})
-				.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
-		}
-	});
-	return clearedPrices.length > 0 ? { ok: true, clearedPrices } : { ok: true };
+			.update(universes)
+			.set({
+				llmConfig: sql`${universes.llmConfig} - 'models'`,
+				updatedAt: sql`${universes.updatedAt}`
+			})
+			.where(and(eq(universes.ownerId, userId), sql`${universes.llmConfig} ? 'models'`));
+		await tx
+			.update(stories)
+			.set({
+				llmConfig: sql`${stories.llmConfig} - 'models'`,
+				updatedAt: sql`${stories.updatedAt}`
+			})
+			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
+	}
+	return {
+		ok: true,
+		...(clearedPrices.length > 0 ? { clearedPrices } : {}),
+		...(cleared.length > 0 ? { cleared } : {})
+	};
 }
 
 // Replaces the models chosen for a universe; an empty map clears them, so the

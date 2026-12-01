@@ -3,8 +3,7 @@ import {
 	pickModel,
 	resolveLlmConfig,
 	roleExtraParams,
-	saveModelContext,
-	saveModelPricing,
+	saveDiscoverySnapshots,
 	type ModelContextMap,
 	type ModelPricing
 } from './config';
@@ -53,7 +52,7 @@ export async function discoverModels(
 	db: Database,
 	userId: string,
 	deps: DiscoveryDeps = {}
-): Promise<ModelListResult> {
+): Promise<DiscoveryResult> {
 	const { config } = await resolveLlmConfig(db, userId);
 	const result = await listEndpointModels(
 		db,
@@ -72,11 +71,22 @@ export async function discoverModels(
 			if (model.pricing) pricing[model.id] = model.pricing;
 			if (model.contextLength) context[model.id] = model.contextLength;
 		}
-		await saveModelPricing(db, userId, pricing);
-		await saveModelContext(db, userId, context);
+		const stored = await saveDiscoverySnapshots(db, userId, config, { pricing, context });
+		if (!stored) {
+			return {
+				ok: false,
+				reason:
+					'The provider or base URL changed while models were being looked up. Discover models again.'
+			};
+		}
 	}
-	return result;
+	return result.ok ? { ...result, provider: config.provider, endpoint: config.endpoint } : result;
 }
+
+// The connection a discovery ran on rides along with its list.
+export type DiscoveryResult =
+	| (ModelListResult & { ok: false })
+	| { ok: true; models: ModelInfo[]; provider: ProviderId; endpoint: string };
 
 export type TestConnectionResult = { ok: true; reply: string } | { ok: false; reason: string };
 

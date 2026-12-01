@@ -59,6 +59,10 @@ export const TOKEN_PER_MINUTE = 120;
 // their apps, so connecting several does not multiply the first number.
 export const READ_CALLS_PER_MINUTE = 120;
 export const READ_CALLS_PER_MINUTE_PER_USER = 240;
+// The same for passage search, which sends each query to the writer's paid
+// embeddings model: as tight as search by meaning in the app (60 a minute).
+export const PASSAGE_CALLS_PER_MINUTE = 30;
+export const PASSAGE_CALLS_PER_MINUTE_PER_USER = 60;
 // The same for calls that stage something for the writer to decide on.
 export const STAGING_CALLS_PER_MINUTE = 30;
 export const STAGING_CALLS_PER_MINUTE_PER_USER = 60;
@@ -85,6 +89,21 @@ export const MAX_READ_CALLS_RUNNING = 3;
 // Reading calls of one writer that may wait for a place, and for how long. A
 // call past either is told to try again.
 export const MAX_READ_CALLS_WAITING = 20;
+// Passage searches one writer may have running at once, in the whole process,
+// and waiting. Each waits on the writer's own embeddings endpoint, which may
+// be slow, so they have places of their own rather than the reading calls'.
+// A search holds a connection only on a reading place: every query it makes
+// (its checks, the embeddings settings, the usage row and the passages)
+// takes one, so the process-wide number can be high without passing the
+// share of the pool above, and one writer's slow endpoint does not keep
+// another writer's searches waiting.
+export const MAX_PASSAGE_CALLS_PER_WRITER = 1;
+export const MAX_PASSAGE_CALLS_RUNNING = 50;
+export const MAX_PASSAGE_CALLS_WAITING = 4;
+// The longest a passage search's embeddings request may take. An app's call
+// has no run to stop it, and the request's own timeout only ends a server
+// that has gone quiet.
+export const PASSAGE_EMBED_TIMEOUT_MS = 30_000;
 export const READ_WAIT_TIMEOUT_MS = 10_000;
 // The longest a staging call waits for its turn before it is told to try
 // again.

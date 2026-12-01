@@ -89,7 +89,7 @@ export type JobProgress = {
 
 export type TrackedJob = JobScope & {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft';
+	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
 	progress?: JobProgress;
 	// What the job is doing, as its card says it ("Reviewing "Tides"").
 	label: string;
@@ -161,7 +161,7 @@ const following: Record<string, Promise<void>> = {};
 // follows is not tracked twice: the second call settles with the first.
 type TrackOptions = {
 	jobId: string | null;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft';
+	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
 	scope?: JobScope;
 	runningLabel: string;
 	doneLabel: string;
@@ -245,6 +245,8 @@ async function followJob(opts: TrackOptions, jobId: string | null): Promise<void
 		for (;;) {
 			await pollPause(startedAt);
 			let state: ActivityState | 'stale' = 'running';
+			// Why it failed, when the job says (a search index does).
+			let reason: string | undefined;
 			try {
 				const response = await fetch(
 					`/api/assistant/job-status?kind=${opts.kind}&id=${encodeURIComponent(jobId)}`
@@ -266,8 +268,10 @@ async function followJob(opts: TrackOptions, jobId: string | null): Promise<void
 						phase?: JobProgress['phase'];
 						completed?: number;
 						total?: number;
+						reason?: string;
 					};
 					state = body.state;
+					reason = body.reason;
 					if (body.phase) {
 						updateJob(jobId, {
 							progress: {
@@ -313,9 +317,11 @@ async function followJob(opts: TrackOptions, jobId: string | null): Promise<void
 					detail:
 						state === 'stale'
 							? 'It stopped before it finished. Run it again to continue.'
-							: opts.kind === 'draft'
-								? 'Open the draft in the Assistant panel to see why.'
-								: 'Check the Assistant endpoint in your settings.'
+							: reason
+								? reason
+								: opts.kind === 'draft'
+									? 'Open the draft in the Assistant panel to see why.'
+									: 'Check the Assistant endpoint in your settings.'
 				});
 				return;
 			}

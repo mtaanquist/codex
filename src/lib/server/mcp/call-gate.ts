@@ -1,4 +1,7 @@
 import {
+	MAX_PASSAGE_CALLS_PER_WRITER,
+	MAX_PASSAGE_CALLS_RUNNING,
+	MAX_PASSAGE_CALLS_WAITING,
 	MAX_READ_CALLS_PER_WRITER,
 	MAX_READ_CALLS_RUNNING,
 	MAX_READ_CALLS_WAITING,
@@ -43,8 +46,13 @@ export type CallGate = {
 	// Runs `work` when the writer has a place, telling it whether it had to
 	// wait for one (and so whether what it checked before may have changed).
 	// Throws GateBusyError at once when the writer's line is full, and at the
-	// deadline when no place came.
-	run<T>(writer: string, work: (waited: boolean) => Promise<T>): Promise<T>;
+	// deadline when no place came. A patient call is never turned away: it
+	// joins the line however long it is and waits as long as it takes.
+	run<T>(
+		writer: string,
+		work: (waited: boolean) => Promise<T>,
+		opts?: { patient?: boolean }
+	): Promise<T>;
 	// How many of the writer's calls are waiting for a place. For tests, which
 	// wait on it rather than on a guessed delay.
 	waiting(writer: string): number;
@@ -83,26 +91,27 @@ export function createCallGate(limits: GateLimits): CallGate {
 	}
 
 	return {
-		async run(writer, work) {
+		async run(writer, work, opts = {}) {
 			const line = lines.get(writer);
 			const waited = !(!line && mayRun(writer) && running < limits.total);
 			if (!waited) {
 				take(writer);
 			} else {
-				if ((line?.length ?? 0) >= limits.waiting) throw new GateBusyError();
+				if (!opts.patient && (line?.length ?? 0) >= limits.waiting) throw new GateBusyError();
 				await new Promise<void>((resolve, reject) => {
 					const start = () => {
 						clearTimeout(timer);
 						resolve();
 					};
-					const timer = setTimeout(() => {
+					const giveUp = () => {
 						const waitingNow = lines.get(writer);
 						if (waitingNow) {
 							waitingNow.splice(waitingNow.indexOf(start), 1);
 							if (waitingNow.length === 0) lines.delete(writer);
 						}
 						reject(new GateBusyError());
-					}, limits.waitMs);
+					};
+					const timer = opts.patient ? undefined : setTimeout(giveUp, limits.waitMs);
 					const mine = lines.get(writer) ?? [];
 					mine.push(start);
 					lines.set(writer, mine);
@@ -141,6 +150,16 @@ export const readGate = createCallGate({
 	perWriter: MAX_READ_CALLS_PER_WRITER,
 	total: MAX_READ_CALLS_RUNNING,
 	waiting: MAX_READ_CALLS_WAITING,
+	waitMs: READ_WAIT_TIMEOUT_MS
+});
+
+// Passage searches. Each waits on the writer's embeddings endpoint, so on the
+// reading calls' places a slow endpoint would hold up the writer's other
+// reads. A search takes a reading place only for its database work.
+export const passageGate = createCallGate({
+	perWriter: MAX_PASSAGE_CALLS_PER_WRITER,
+	total: MAX_PASSAGE_CALLS_RUNNING,
+	waiting: MAX_PASSAGE_CALLS_WAITING,
 	waitMs: READ_WAIT_TIMEOUT_MS
 });
 

@@ -4,6 +4,8 @@ import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	DIGEST_DELAY_SECONDS,
+	EMBEDDINGS_INDEX_QUEUE,
+	embeddingsSendOptions,
 	NOTIFICATION_DIGEST_QUEUE
 } from '../lib/server/queues.ts';
 import * as schema from '../lib/server/db/schema.ts';
@@ -74,12 +76,26 @@ import {
 } from '../lib/server/llm/scene-draft.ts';
 import { chapterDraftHref, sceneDraftHref } from '../lib/scene-draft.ts';
 import { purgeJobSpend } from '../lib/server/llm/job-spend.ts';
+import {
+	completeEmbeddingIndex,
+	embeddingIndexFor,
+	estimateEmbeddingIndex,
+	indexScenes,
+	indexStopReason,
+	MODEL_CHANGED_MESSAGE,
+	reopenEmbeddingIndex,
+	storiesBehindIndex,
+	storyIndexStamp,
+	type IndexResult
+} from '../lib/server/llm/embeddings/scene-index.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
 import { purgeSessions } from '../lib/server/auth.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
 import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
 import { insertNotifications } from '../lib/server/notify-core.ts';
 import { storyIsLive } from '../lib/server/universe-scope.ts';
+import { chapterOrdinal, ordinalOf } from '../lib/server/chapter-sql.ts';
+import { chapterInSentence } from '../lib/chapter-role.ts';
 import { shouldNotifyWriter, withJobRunSignal } from './job-guard.ts';
 import { capContinueAdvice, capStopPhrase } from '../lib/format.ts';
 
@@ -98,6 +114,7 @@ const defaultServices = {
 	summariseCharacterArc,
 	runSceneDraft,
 	runChapterDraft,
+	indexScenes,
 	sendEmail,
 	s3AssetStore
 };
@@ -132,6 +149,17 @@ export type AssistantEnrichData = {
 	universeId: string;
 	characterId?: string;
 	read?: { entityId: string; name: string; storyId?: string; mode: 'scenes' | 'book' };
+};
+
+// An index job: the full index of a universe the writer started (universeId),
+// or a story's upkeep after a save or the sweep (storyId). A full index
+// carries the model and server it was started on (expect).
+export type EmbeddingsIndexData = {
+	userId: string;
+	universeId?: string;
+	storyId?: string;
+	// Absent price: a job queued before the price was recorded.
+	expect?: { model: string; server: string; price?: number | null };
 };
 
 // One scene draft: the staged row (assistant_drafts) the job writes.
@@ -381,6 +409,7 @@ export function createHandlers(deps: WorkerDeps) {
 				entityId,
 				scenes: result.scenes,
 				requests: result.requests,
+				...(result.related ? { related: result.related } : {}),
 				staged,
 				...(result.skipped ? { skipped: result.skipped } : {}),
 				...(result.partial ? { partial: true } : {}),
@@ -516,15 +545,26 @@ export function createHandlers(deps: WorkerDeps) {
 	// early, why.
 	async function chapterDraft(job: JobWithMetadata<AssistantChapterDraftData>) {
 		const { userId, storyId, chapterId, draftIds, brief } = job.data;
-		const [chapter] = await db
-			.select({ title: schema.chapters.title })
-			.from(schema.chapters)
-			.innerJoin(schema.stories, eq(schema.chapters.storyId, schema.stories.id))
-			.where(and(eq(schema.chapters.id, chapterId), eq(schema.stories.ownerId, userId)));
-		const name = chapter?.title ? `the chapter "${chapter.title}"` : 'your chapter';
-		// A chapter deleted meanwhile leaves its scenes, and their drafts, in the
-		// story.
-		const href = chapter ? chapterDraftHref(storyId, chapterId) : `/stories/${storyId}`;
+		// Read once the run has ended, so the notice uses the chapter's number
+		// after any scenes trashed meanwhile. An untitled chapter with no scenes
+		// left has no number, so no name, and a chapter deleted meanwhile leaves
+		// its scenes, and their drafts, in the story.
+		const naming = async () => {
+			const [chapter] = await db
+				.select({
+					title: schema.chapters.title,
+					role: schema.chapters.role,
+					ordinal: chapterOrdinal
+				})
+				.from(schema.chapters)
+				.innerJoin(schema.stories, eq(schema.chapters.storyId, schema.stories.id))
+				.where(and(eq(schema.chapters.id, chapterId), eq(schema.stories.ownerId, userId)));
+			const named = chapter ? chapterInSentence(chapter, ordinalOf(chapter.ordinal)) : null;
+			return {
+				name: !named ? 'your chapter' : named.quoted ? `the chapter ${named.name}` : named.name,
+				href: chapter ? chapterDraftHref(storyId, chapterId) : `/stories/${storyId}`
+			};
+		};
 		const settleFailed = () => boss.complete(ASSISTANT_DRAFT_QUEUE, job, { failed: true });
 		// What a run that ended on a fault leaves, for its notice.
 		const kept = (drafted: number) =>
@@ -532,6 +572,7 @@ export function createHandlers(deps: WorkerDeps) {
 				? ` ${sceneCount(drafted)} ${drafted === 1 ? 'was' : 'were'} drafted before that. ${KEEP_OR_DISCARD}`
 				: '';
 		let title: string;
+		let href: string;
 		try {
 			const result = await withJobRunSignal(boss, job, (signal) =>
 				services.runChapterDraft(db, { userId, storyId, brief, draftIds, jobId: job.id, signal })
@@ -540,6 +581,9 @@ export function createHandlers(deps: WorkerDeps) {
 				logEvent('warn', 'assistant.chapter_draft_skipped', { chapterId, userId });
 				return;
 			}
+			const named = await naming();
+			const name = named.name;
+			href = named.href;
 			const { drafted, total, ended } = result;
 			if (!ended) {
 				title =
@@ -578,6 +622,7 @@ export function createHandlers(deps: WorkerDeps) {
 			logEvent('info', 'assistant.chapter_draft', { chapterId, drafted, total, ended });
 		} catch (error) {
 			logEvent('error', 'assistant.chapter_draft_failed', { chapterId, ...errorFields(error) });
+			const { name, href } = await naming();
 			const settled =
 				error instanceof ReplyRefusedError ||
 				error instanceof EndpointReplyError ||
@@ -659,6 +704,96 @@ export function createHandlers(deps: WorkerDeps) {
 		async reconcileMentions() {
 			const reindexed = await reconcileMentions(db);
 			if (reindexed > 0) logEvent('info', 'mentions.reconcile', { scenes: reindexed });
+		},
+
+		// Embeds scenes for search by meaning. Re-checked at run time: a story's
+		// upkeep runs only while its universe's index is kept current, and a
+		// universe's full index only while the writer has it turned on. A full
+		// index that reaches the end is recorded, so upkeep starts. One that
+		// stops early (spend cap, embeddings off, a failing endpoint) settles as
+		// failed and the writer starts it again from the account page. Upkeep
+		// that is very large, reaches the cap, or fails in a way a later try
+		// would repeat (a refused key, a rejected request) hands the universe
+		// back to the writer too; one a busy server failed waits for the sweep.
+		async embeddingsIndex(jobs: JobWithMetadata<EmbeddingsIndexData>[]) {
+			for (const job of jobs) {
+				const { userId, universeId, storyId, expect } = job.data;
+				let result: IndexResult;
+				if (storyId) {
+					const stamp = await storyIndexStamp(db, storyId);
+					if (stamp?.userId !== userId) continue;
+					// Upkeep the writer would be asked about as a first index goes
+					// back to them instead, as does upkeep stopped at the cap, so
+					// the sweep cannot spend a cap's worth every five minutes.
+					if ((await estimateEmbeddingIndex(db, userId, { storyId })).confirm) {
+						await reopenEmbeddingIndex(db, userId, storyId);
+						logEvent('info', 'embeddings.upkeep_handed_back', { userId, storyId });
+						continue;
+					}
+					result = await withJobRunSignal(boss, job, (signal) =>
+						services.indexScenes(db, {
+							userId,
+							scope: { storyId },
+							jobId: job.id,
+							signal,
+							expect: { model: stamp.model, server: stamp.server }
+						})
+					);
+					// A move to another model or server is not the story's to hand
+					// back: the universe already reads as indexed with another one.
+					if (result.capped || (result.error && !result.retryable && !result.modelChanged)) {
+						await reopenEmbeddingIndex(db, userId, storyId);
+						logEvent('info', 'embeddings.upkeep_handed_back', { userId, storyId });
+					}
+				} else if (universeId && (await embeddingIndexFor(db, userId, universeId))) {
+					result = await withJobRunSignal(boss, job, (signal) =>
+						services.indexScenes(db, {
+							userId,
+							scope: { universeId },
+							jobId: job.id,
+							signal,
+							expect
+						})
+					);
+					// A save that moved to another model or server after the last
+					// write: what the run indexed is not current for the new one.
+					if (
+						result.complete &&
+						!(await completeEmbeddingIndex(db, userId, universeId, result.model, result.server))
+					) {
+						result = {
+							...result,
+							complete: false,
+							modelChanged: true,
+							error: MODEL_CHANGED_MESSAGE
+						};
+					}
+				} else continue;
+				const { complete, ...counts } = result;
+				logEvent(complete ? 'info' : 'warn', 'embeddings.index', {
+					userId,
+					...(storyId ? { storyId } : { universeId }),
+					...counts
+				});
+				if (!complete && !result.aborted) {
+					await boss.complete(job.name, job.id, { failed: true, reason: indexStopReason(result) });
+				}
+			}
+		},
+
+		// Backstop for upkeep that was dropped (a save during a run, a failed
+		// enqueue, a restored scene): queues each story whose kept-current index
+		// has fallen behind.
+		async reconcileEmbeddings() {
+			const behind = await storiesBehindIndex(db);
+			for (const { userId, storyId } of behind) {
+				await boss.send(
+					EMBEDDINGS_INDEX_QUEUE,
+					{ userId, storyId },
+					{ singletonKey: `story:${storyId}`, ...embeddingsSendOptions(userId) }
+				);
+			}
+			if (behind.length > 0) logEvent('info', 'embeddings.reconcile', { stories: behind.length });
 		},
 
 		// Generates the stored export files (markdown zip, EPUB, PDF) for a freshly

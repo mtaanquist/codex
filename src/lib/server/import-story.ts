@@ -18,6 +18,7 @@ import { entityNameColumn, entityTable, type EntityType } from './entity-lookups
 import { uniqueSlug } from './slugs';
 import { isUniqueViolation } from './db-errors';
 import { wordCount } from '../word-count';
+import { chapterNumbers } from '../chapter-role';
 import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
 import { rewriteBundledAssetLinks, type ImportedNote, type ImportPlan } from '../import-markdown';
 import { effectiveAssetConfig, createAsset, deleteAsset, s3AssetStore } from './assets';
@@ -54,6 +55,8 @@ export type ImportPreview = {
 	// A story with this exact title already exists in the universe; the
 	// import still proceeds, as a second story.
 	titleTaken: boolean;
+	// Numbered chapters only, as the story card counts them: no role chapters
+	// and no empty ones.
 	chapterCount: number;
 	sceneCount: number;
 	words: number;
@@ -193,7 +196,7 @@ export async function previewImport(
 	return {
 		storyTitle: plan.story.title,
 		titleTaken: titleRows.some((row) => row.title === plan.story.title),
-		chapterCount: plan.chapters.length,
+		chapterCount: chapterNumbers(plan.chapters).filter((n) => n !== null).length,
 		sceneCount: allScenes.length,
 		words: allScenes.reduce((sum, scene) => sum + wordCount(scene.bodyMd), 0),
 		notes: resolutions.map(({ kind, name, outcome }) => ({ kind, name, outcome })),
@@ -414,6 +417,7 @@ export async function runImport(
 						.values({
 							storyId: story.id,
 							title: chapter.title,
+							role: chapter.role ?? null,
 							summaryMd: chapter.summaryMd ? rewrite(chapter.summaryMd) : null,
 							// The Assistant's summary, stamped with no fingerprint so it
 							// counts as out of date and the next summary pass rewrites it.

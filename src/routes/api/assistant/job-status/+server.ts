@@ -1,6 +1,6 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
-import { getAssistantJobState, reviewJobState } from '#lib/server/jobs';
+import { embeddingsJobReason, getAssistantJobState, reviewJobState } from '#lib/server/jobs';
 import { loadReviewRun } from '#lib/server/review-runs';
 import { chapterDraftProgress } from '#lib/server/scene-drafts';
 
@@ -12,7 +12,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	if (!locals.user) error(401, 'Sign in to check a job.');
 	const kind = url.searchParams.get('kind');
 	const id = url.searchParams.get('id');
-	const known = ['review', 'summaries', 'enrich', 'arc', 'details', 'draft'] as const;
+	const known = ['review', 'summaries', 'enrich', 'arc', 'details', 'draft', 'embeddings'] as const;
 	const isKind = (value: string | null): value is (typeof known)[number] =>
 		known.includes(value as (typeof known)[number]);
 	if (!isKind(kind) || !id) {
@@ -23,6 +23,10 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		// A chapter draft says how many of its scenes are settled.
 		const progress = await chapterDraftProgress(db, locals.user.id, id);
 		return Response.json(progress ? { state, phase: 'scenes', ...progress } : { state });
+	}
+	if (kind === 'embeddings' && state === 'failed') {
+		const reason = await embeddingsJobReason(locals.user.id, id);
+		return Response.json(reason ? { state, reason } : { state });
 	}
 	if (kind !== 'review') return Response.json({ state });
 

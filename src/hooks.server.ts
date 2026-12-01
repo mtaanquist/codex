@@ -6,6 +6,7 @@ import { errorFields, logEvent } from '#lib/server/log';
 import { assertOriginConfigured, publicOrigin } from '#lib/server/origin';
 import { dev } from '$app/env';
 import { isForbiddenCrossSiteForm } from '#lib/server/csrf';
+import { inSaveOrder, readSaveOrder } from '#lib/server/autosave-order';
 import {
 	isPageNavigation,
 	isReturnablePath,
@@ -202,7 +203,18 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return redirectFromHook(event, '/', false);
 	}
 
-	const response = await resolve(event);
+	const order = event.locals.user ? await readSaveOrder(event.request) : null;
+	const response = order
+		? await inSaveOrder(event.locals.user!.id, order, () => resolve(event), {
+				signal: event.request.signal
+			})
+		: await resolve(event);
+	if (!response) {
+		// An autosave out of order, or one that waited too long (see inSaveOrder).
+		const headers = new Headers();
+		setSecurityHeaders(headers, event.url);
+		return new Response(null, { status: 409, headers });
+	}
 	setSecurityHeaders(response.headers, event.url);
 	return response;
 };

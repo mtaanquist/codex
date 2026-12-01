@@ -40,11 +40,20 @@ import { effectiveLanguage, normaliseLanguage, writingLanguageName } from '#lib/
 import { effectivePreferences, type PreferenceSetting } from '#lib/assistant-preferences';
 import { liveWarnings } from '../../assistant-preferences.ts';
 import { paragraphWindow } from '#lib/paragraphs';
+import { chapterLabels } from '#lib/chapter-role';
 import { locateSplitBefore } from '#lib/scene-split-locate';
 import { locateQuote } from '#lib/quote-locate';
 import { universeSkeleton, type SceneSummary } from '../context/sources.ts';
 import { sceneSummaryToSend } from '../../summary-currency.ts';
 import type { ProviderToolCall, SplitProposal } from '../providers/types.ts';
+import type { EmbedDeps } from '../embeddings/embed.ts';
+import type { SpendMeter } from '../spend.ts';
+import {
+	PASSAGES_BUSY,
+	PassageSearchBusy,
+	PassageSearchRefused,
+	searchPassages
+} from './passages.ts';
 import { findTool } from './registry.ts';
 
 // Executes one tool call within an owner-scoped universe context. Read tools
@@ -101,6 +110,12 @@ export type ToolContext = {
 	// The turn's model context window in tokens, when known; it bounds how much
 	// of a scene get_scene may return (see sceneBodyCap).
 	contextWindow?: number;
+	// A background run's spend meter, for a tool that sends a request of its
+	// own (search_passages embeds its query); the gateway passes the run's.
+	meter?: SpendMeter;
+	signal?: AbortSignal;
+	// Test seam for the embeddings request: production passes none.
+	embedDeps?: EmbedDeps;
 	// Set when the call comes from an outside app through the MCP endpoint,
 	// which is the only surface the external tools run on.
 	external?: {
@@ -120,6 +135,12 @@ export type ToolContext = {
 		// Shorter limits for a staging call's transaction, in place of the
 		// constants. For tests.
 		timeouts?: { lockMs?: number; transactionMs?: number };
+		// search_passages: the longest its embeddings request may take, and the
+		// place its database work waits for (see PassageSearchContext). Each of
+		// its own reads asks stillAllowed first, as the request and any wait for
+		// a place may have taken long.
+		embedTimeoutMs?: number;
+		readSlot?: <T>(work: () => Promise<T>, paid: boolean) => Promise<T>;
 	};
 };
 
@@ -158,6 +179,9 @@ export type ToolOutcome = {
 	// The call came while the writer's other staging calls held its turn, and
 	// did nothing.
 	busy?: true;
+	// With busy: a passage search that paid for its query before it found no
+	// place to read, so the call did cost something.
+	paid?: true;
 	// True when the handler threw. The result says only that it failed, unless
 	// the error was one of the app's own with a message meant to be read.
 	failed?: boolean;
@@ -306,6 +330,10 @@ class ToolAbort extends Error {
 
 function toolFailure(err: unknown): ToolOutcome {
 	if (err instanceof ToolAbort) return { result: err.answer, staged: false };
+	if (err instanceof PassageSearchRefused) return { result: '', staged: false, refused: true };
+	if (err instanceof PassageSearchBusy) {
+		return { result: PASSAGES_BUSY, staged: false, busy: true, paid: true };
+	}
 	const cause = (err as { cause?: { code?: unknown } } | null)?.cause;
 	const code = typeof cause?.code === 'string' ? cause.code : undefined;
 	// Nothing went wrong; the call came at a busy moment and staged nothing.
@@ -317,7 +345,7 @@ function toolFailure(err: unknown): ToolOutcome {
 	return {
 		result:
 			err instanceof Error && !fromDatabase
-				? `Tool error: ${err.message}.`
+				? `Tool error: ${err.message.replace(/\.$/, '')}.`
 				: 'Tool error: the request could not be completed.',
 		staged: false,
 		failed: true,
@@ -345,6 +373,8 @@ async function runTool(
 			return { result: await findAppearances(ctx, asString(args.entityId)), staged: false };
 		case 'search_text':
 			return { result: await searchText(ctx, asString(args.query)), staged: false };
+		case 'search_passages':
+			return { result: await passageSearch(ctx, asString(args.query), args.limit), staged: false };
 		case 'list_review_notes':
 			return { result: await listReviewNotes(ctx, asString(args.storyId)), staged: false };
 		case 'get_review_note':
@@ -619,16 +649,24 @@ async function listScenes(ctx: ToolContext): Promise<string> {
 		summary: s.summaryMd
 	});
 	return JSON.stringify({
-		stories: stories.map((story) => ({
-			storyId: story.storyId,
-			storyTitle: story.storyTitle,
-			chapters: story.chapters.map((c) => ({
-				title: c.title,
-				summary: c.summaryMd,
-				scenes: c.scenes.map(scene)
-			})),
-			unfiledScenes: story.orphans.map(scene)
-		}))
+		stories: stories.map((story) => {
+			// The name the writer sees: the title, the type, or "Chapter N".
+			const labels = chapterLabels(story.chapters);
+			return {
+				storyId: story.storyId,
+				storyTitle: story.storyTitle,
+				chapters: story.chapters.map((c, index) => ({
+					// Two empty untitled chapters share a label; the id tells them apart.
+					id: c.id,
+					title: c.title,
+					label: labels[index],
+					...(c.role && { role: c.role }),
+					summary: c.summaryMd,
+					scenes: c.scenes.map(scene)
+				})),
+				unfiledScenes: story.orphans.map(scene)
+			};
+		})
 	});
 }
 
@@ -682,6 +720,31 @@ async function findAppearances(ctx: ToolContext, entityId: string): Promise<stri
 			position: a.position,
 			snippet: a.snippet
 		}))
+	);
+}
+
+// Confined to the focus story where the scene reads are (see ToolScope).
+async function passageSearch(ctx: ToolContext, query: string, limit: unknown): Promise<string> {
+	if (ctx.scope?.storyOnly && !ctx.storyId) return JSON.stringify({ passages: [] });
+	const stillAllowed = ctx.external?.stillAllowed;
+	return await searchPassages(
+		{
+			db: ctx.db,
+			userId: ctx.userId,
+			universeId: ctx.universeId,
+			scope:
+				ctx.scope?.storyOnly && ctx.storyId
+					? { storyId: ctx.storyId }
+					: { universeId: ctx.universeId },
+			meter: ctx.meter,
+			signal: ctx.signal,
+			embedTimeoutMs: ctx.external?.embedTimeoutMs,
+			readSlot: ctx.external?.readSlot,
+			stillAllowed: stillAllowed && (() => stillAllowed(ctx.db)),
+			deps: ctx.embedDeps
+		},
+		query,
+		limit
 	);
 }
 

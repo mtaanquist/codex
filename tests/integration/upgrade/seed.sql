@@ -64,18 +64,23 @@ insert into entity_mentions (source_type, source_id, target_type, target_id, pos
 insert into assistant_review_runs (job_id, user_id, state) values
 	('00000000-0000-4000-8000-0000000000aa', '00000000-0000-4000-8000-0000000000a1', '{"phase":"scenes","scope":"full:00000000-0000-4000-8000-0000000000c1:mechanics+prose","total":3,"completed":["00000000-0000-4000-8000-0000000000e1","00000000-0000-4000-8000-0000000000e2"],"reviewed":2,"failed":0,"notes":4,"failures":[],"capped":true,"spentUsd":0.5}');
 
--- Uploaded images from before storage use was counted, long past the unused
--- image sweep's grace period: a cover in a universe and an account avatar
--- that nothing shows, and an image only a published edition shows.
+-- Uploaded images, long past the unused image sweep's grace period and not
+-- yet marked by it: a cover in a universe and an account avatar that nothing
+-- shows, and an image only a published edition shows.
 insert into assets (id, owner_id, universe_id, kind, filename, content_type, byte_size, storage_key, created_at) values
 	(gen_random_uuid(), '00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b1', 'cover', 'cover.png', 'image/png', 1000, 'codex-assets/upgrade-cover', now() - interval '90 days'),
 	(gen_random_uuid(), '00000000-0000-4000-8000-0000000000a1', null, 'avatar', 'me.png', 'image/png', 2345, 'codex-assets/upgrade-avatar', now() - interval '90 days'),
 	('00000000-0000-4000-8000-0000000000ab', '00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000b1', 'inline', 'chart.png', 'image/png', 500, 'codex-assets/upgrade-chart', now() - interval '90 days');
 
--- A published edition of The Long Tide, public, that shows the chart.
+-- The account's storage use, as this release kept it on upload.
+update users set storage_used_bytes = 3845 where id = '00000000-0000-4000-8000-0000000000a1';
+
+-- A published edition of The Long Tide, public, that shows the chart. Its
+-- two untitled chapters predate chapter roles (no role key); v4.0.0's publish
+-- left empty chapters out, so both have scenes.
 update users set handle = 'upgrader' where id = '00000000-0000-4000-8000-0000000000a1';
 update stories set visibility = 'public' where id = '00000000-0000-4000-8000-0000000000c1';
 insert into publications (id, story_id, owner_id, handle, title, content, published_at) values
-	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000a1', 'upgrader', 'The Long Tide', '{"chapters":[],"unfiled":[{"title":"Chart","bodyMd":"The chart: ![chart](/assets/00000000-0000-4000-8000-0000000000ab)"}]}', now() - interval '40 days');
+	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000a1', 'upgrader', 'The Long Tide', '{"chapters":[{"title":null,"scenes":[{"title":"Landfall","bodyMd":"They came ashore."}]},{"title":"","scenes":[{"title":"Inland","bodyMd":"The road climbed."}]}],"unfiled":[{"title":"Chart","bodyMd":"The chart: ![chart](/assets/00000000-0000-4000-8000-0000000000ab)"}]}', now() - interval '40 days');
 insert into publication_assets (publication_id, asset_id) values
 	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000ab');

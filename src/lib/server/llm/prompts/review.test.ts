@@ -133,6 +133,10 @@ describe('the briefs for an agent that runs a pass itself', () => {
 		const review = buildReviewMessage({ id: 's1', title: 'T' }, [], [], false, true);
 		expect(shared(brief, review).join(' ')).toContain('use leave_pattern_note');
 		expect(brief).toContain('the chapter "The Ford" of the story with id story-1');
+		const id = '0b6f5d2e-9c1a-4f3b-8e7d-2a1c5b4d3e6f';
+		expect(buildPatternBrief({ storyId: 'story-1', chapter: id, cap: 5 })).toContain(
+			`over the chapter with id ${id} of the story`
+		);
 		expect(brief).toContain('patternNoteId');
 		expect(brief).not.toContain('JSON');
 	});

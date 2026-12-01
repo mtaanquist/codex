@@ -446,6 +446,8 @@ describe('a write that stores an image id', () => {
 		);
 		const guarded = new Set(rows.map((row: { relname: string }) => row.relname));
 		expect([...tables].filter((table) => !guarded.has(table))).toEqual([]);
+		// The search index's passages are not read, so they carry no trigger.
+		expect(guarded.has('scene_chunks')).toBe(false);
 	});
 
 	it('deletes nothing while a table is missing it', async () => {

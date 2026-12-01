@@ -1,4 +1,5 @@
 import { PgBoss } from 'pg-boss';
+import { sql } from 'drizzle-orm';
 import { DATABASE_URL } from '$app/env/private';
 import type { EmailJob } from './token-email';
 import type { PatternScope, ReviewCategory } from '../review-shape';
@@ -45,8 +46,12 @@ import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
 	ASSISTANT_JOB_EXPIRY_SECONDS,
+	EMBEDDINGS_INDEX_QUEUE,
+	EMBEDDINGS_SAVE_DELAY_SECONDS,
+	embeddingsSendOptions,
 	JOB_HEARTBEAT_SECONDS
 } from './queues.ts';
+import { storyIndexOwner } from './llm/embeddings/scene-index.ts';
 import { reviewScopeKey } from './review-runs.ts';
 import {
 	findRunningAssistantJobs,
@@ -77,6 +82,7 @@ function getBoss(): Promise<PgBoss> {
 		await boss.createQueue(ASSISTANT_SUMMARIES_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+		await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		return boss;
 	})();
 	return starting;
@@ -468,6 +474,103 @@ export async function queueAssistantChapterDraft(input: {
 	}
 }
 
+// Queues a full index of the writer's stories in a universe, the one the
+// writer starts. The singleton key holds one unfinished index per universe.
+// expect is the model, server and price the writer started it on (see
+// estimatedWith): the job sends nothing once the settings differ.
+export async function queueEmbeddingsIndex(input: {
+	userId: string;
+	universeId: string;
+	expect: { model: string; server: string; price: number | null };
+}): Promise<string | 'coalesced' | null> {
+	try {
+		const boss = await getBoss();
+		const jobId = await boss.send(EMBEDDINGS_INDEX_QUEUE, input, {
+			singletonKey: `universe:${input.userId}:${input.universeId}`,
+			...embeddingsSendOptions(input.userId)
+		});
+		return jobId ?? 'coalesced';
+	} catch (error) {
+		logEvent('error', 'job.queue_failed', {
+			queue: EMBEDDINGS_INDEX_QUEUE,
+			universeId: input.universeId,
+			...errorFields(error)
+		});
+		return null;
+	}
+}
+
+// Cancels the writer's unsettled index jobs for a universe and its stories,
+// for Delete index, so a run does not keep paying for passages that are then
+// thrown away. With no universe, every one of theirs, for a move to another
+// embeddings model or server, or a save that leaves embeddings not ready
+// (turned off, or the base URL emptied): a run would only stop at its next
+// request.
+// Returns how many of those it stopped were full indexes or running: a
+// story's upkeep that was only waiting to start is not something the writer
+// started or saw.
+export async function cancelEmbeddingsJobs(userId: string, universeId?: string): Promise<number> {
+	try {
+		const { rows } = await db.execute<{ id: string; seen: boolean }>(sql`
+			select id, (state = 'active' or data ? 'universeId') as seen from pgboss.job
+			where name = ${EMBEDDINGS_INDEX_QUEUE}
+				and state in ('created', 'retry', 'active')
+				and data @> ${JSON.stringify({ userId })}::jsonb
+				${
+					universeId === undefined
+						? sql``
+						: sql`and (
+					data ->> 'universeId' = ${universeId}
+					or data ->> 'storyId' in (
+						select id::text from stories where universe_id = ${universeId} and owner_id = ${userId}
+					)
+				)`
+				}
+		`);
+		if (rows.length === 0) return 0;
+		const boss = await getBoss();
+		await boss.cancel(
+			EMBEDDINGS_INDEX_QUEUE,
+			rows.map((row) => row.id)
+		);
+		return rows.filter((row) => row.seen).length;
+	} catch (error) {
+		logEvent('error', 'job.stop_failed', {
+			queue: EMBEDDINGS_INDEX_QUEUE,
+			universeId,
+			...errorFields(error)
+		});
+		return 0;
+	}
+}
+
+// Call after a save that changed a scene's text. When the story's universe is
+// indexed and kept current, queues the story's upkeep a minute later; a save
+// while one is waiting joins it. A save that lands while one runs is left to
+// the next save or the worker's sweep.
+export async function queueStoryEmbeddings(storyId: string): Promise<void> {
+	try {
+		const userId = await storyIndexOwner(db, storyId);
+		if (!userId) return;
+		const boss = await getBoss();
+		await boss.send(
+			EMBEDDINGS_INDEX_QUEUE,
+			{ userId, storyId },
+			{
+				singletonKey: `story:${storyId}`,
+				startAfter: EMBEDDINGS_SAVE_DELAY_SECONDS,
+				...embeddingsSendOptions(userId)
+			}
+		);
+	} catch (error) {
+		logEvent('error', 'job.queue_failed', {
+			queue: EMBEDDINGS_INDEX_QUEUE,
+			storyId,
+			...errorFields(error)
+		});
+	}
+}
+
 // What the queue says about a scene draft's job, for settling a draft whose
 // job ended without settling it (see scene-drafts.ts). 'stopped' is the
 // writer's Stop; 'missing' is a job the queue does not have (never queued, or
@@ -521,7 +624,8 @@ const JOB_QUEUES = {
 	enrich: ASSISTANT_ENRICH_QUEUE,
 	arc: ASSISTANT_ENRICH_QUEUE,
 	details: ASSISTANT_ENRICH_QUEUE,
-	draft: ASSISTANT_DRAFT_QUEUE
+	draft: ASSISTANT_DRAFT_QUEUE,
+	embeddings: EMBEDDINGS_INDEX_QUEUE
 } as const;
 
 export async function getAssistantJobState(
@@ -542,6 +646,25 @@ export async function getAssistantJobState(
 	} catch (error) {
 		logEvent('error', 'job.state_failed', { queue, jobId: id, ...errorFields(error) });
 		return 'done';
+	}
+}
+
+// Why the writer's own search index job stopped, as the worker recorded it
+// (see indexStopReason); null for another writer's job or one with none.
+export async function embeddingsJobReason(userId: string, id: string): Promise<string | null> {
+	try {
+		const boss = await getBoss();
+		const job = await boss.getJobById(EMBEDDINGS_INDEX_QUEUE, id);
+		if ((job?.data as { userId?: unknown } | undefined)?.userId !== userId) return null;
+		const reason = (job?.output as { reason?: unknown } | null | undefined)?.reason;
+		return typeof reason === 'string' ? reason : null;
+	} catch (error) {
+		logEvent('error', 'job.state_failed', {
+			queue: EMBEDDINGS_INDEX_QUEUE,
+			jobId: id,
+			...errorFields(error)
+		});
+		return null;
 	}
 }
 
