@@ -20,15 +20,15 @@ const {
 } = await import('./assistant-actions');
 const { flashActivity, trackJob, labelJob } = await import('#lib/activity.svelte');
 
-type Handled = { jobId: string | null; message?: string; reason?: string };
+type Handled = { jobId: string | null; message?: string; reason?: string; status?: number };
 
 function collect(): { calls: Handled[]; onJobId: (id: string | null, f?: unknown) => void } {
 	const calls: Handled[] = [];
 	return {
 		calls,
 		onJobId: (jobId, failure) => {
-			const f = failure as { message?: string; reason?: string } | undefined;
-			calls.push({ jobId, message: f?.message, reason: f?.reason });
+			const f = failure as { message?: string; reason?: string; status?: number } | undefined;
+			calls.push({ jobId, message: f?.message, reason: f?.reason, status: f?.status });
 		}
 	};
 }
@@ -148,7 +148,7 @@ describe('a request that joined a job already running (#1046)', () => {
 			estimated: { model: 'm', server: 's', price: null },
 			onJobId
 		});
-		expect(calls).toEqual([{ jobId: null, message: 'Changed.', reason: 'rejected' }]);
+		expect(calls).toEqual([{ jobId: null, message: 'Changed.', reason: 'rejected', status: 412 }]);
 		expect(flashActivity).not.toHaveBeenCalled();
 		expect(trackJob).not.toHaveBeenCalled();
 	});

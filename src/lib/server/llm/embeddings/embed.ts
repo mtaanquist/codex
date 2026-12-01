@@ -209,6 +209,13 @@ export async function embed(
 
 	const vectors: number[][] = [];
 	for (let start = 0; start < texts.length; start += EMBED_BATCH_SIZE) {
+		// A run started from an estimate stops at a price saved while earlier
+		// batches ran, rather than send the rest at the old one.
+		if (start > 0 && opts.expect?.price !== undefined) {
+			const now = await (opts.slot ?? noSlot)(() => embeddingsSettings(db, userId), false);
+			const moved = expectChanged(opts.expect, now);
+			if (moved) throw new ModelChangedError(moved);
+		}
 		const batch = texts.slice(start, start + EMBED_BATCH_SIZE);
 		vectors.push(...(await embedBatch(db, userId, config, batch, opts, provider, http, sleep)));
 	}

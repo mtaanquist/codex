@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { Database } from './auth.ts';
 import { isUuid } from '../slug.ts';
+import { chapterShown } from './chapter-sql.ts';
 import { chapters, characters, scenes, stories, universes } from './db/schema.ts';
 import {
 	ASSISTANT_DRAFT_QUEUE,
@@ -155,7 +156,7 @@ export async function findRunningAssistantJobs(
 		chapterIds.length
 			? (
 					await db
-						.select({ id: chapters.id, storyId: chapters.storyId, title: chapters.title })
+						.select({ id: chapters.id, storyId: chapters.storyId, title: chapterShown })
 						.from(chapters)
 						.where(inArray(chapters.id, chapterIds))
 				).map((r) => [r.id, r])

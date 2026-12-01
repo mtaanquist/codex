@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, notInArray, sql } f
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { isUniqueViolation } from './db-errors.ts';
+import { chapterShown } from './chapter-sql.ts';
 import { assistantDrafts, chapters, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
 import { ownedScene } from './scene-access.ts';
@@ -641,11 +642,13 @@ const ALREADY_DRAFTING_CHAPTER: ActionFailure = {
 export const CHAPTER_HAS_NO_SCENES =
 	'This chapter has no scenes yet. Add a scene for each part of the chapter, then ask again.';
 
-// A chapter of a live story of the user's, with its live scenes in order.
+// A chapter of a live story of the user's, with its live scenes in order. Its
+// title is the name it shows (chapterLabel), so an untitled one still reads
+// as "Prologue" or "Chapter 3".
 async function chapterScenes(db: Database, userId: string, storyId: string, chapterId: string) {
 	if (!isUuid(chapterId)) return null;
 	const [chapter] = await db
-		.select({ id: chapters.id, title: chapters.title })
+		.select({ id: chapters.id, title: chapterShown })
 		.from(chapters)
 		.innerJoin(stories, eq(chapters.storyId, stories.id))
 		.where(

@@ -41,6 +41,23 @@ provider the account has since left is refused with a message (#1956). A
 failed Discover press is shown as its own failure through `applyAction`
 under its button's `data-scope`, instead of marking the form not saved.
 
+v4.1.0 review round 8, embeddings and loose ends (2026-11-30,
+`fix/v4.1-review-8-embeddings`, #1960, part of #1961). Similar stories now
+need the shared tags alone to score over 0.5; genres only rank the matches.
+Requiring any shared tag let a tag on nearly every story, plus three genres,
+pass the line. Capping the genre part was the other option, but it would
+still let genres decide close calls on a weak tag. A full index started from
+an estimate now checks the price before each 64-text batch of one `embed()`
+call, not only at the start, and a batch whose reply arrived after only the
+price changed is stored before the run stops, since its vectors are the run's
+model and already paid for (a scene that would need embedding again is left
+for the next run instead). Half a scene is still never stored, so the paid
+batches of a long scene that stops between batches are dropped. The chapter
+draft panel and the Background jobs card name a chapter with `chapterShown`,
+so an untitled Prologue or chapter reads as the outline shows it; the field
+keeps the name `chapterTitle`, as the pattern pass's does. The autosave items
+of #1961 are in `fix/v4.1-review-8-autosave`.
+
 v4.1.0 review round 7, autosave queue (2026-11-30,
 `fix/v4.1-review-7-autosave`, #1946 #1948 #1949 #1950 #1951, part of #1953).
 Each round 6 rule had grown its own edge cases, so this round removed rules
