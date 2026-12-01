@@ -492,6 +492,37 @@ describe('embed', () => {
 		expect(requests).toHaveLength(2);
 	});
 
+	it('does not resend once the kill switch is engaged during a failed request (#1976)', async () => {
+		await assistantOn();
+		await setUp();
+		failNext = 1;
+		duringRequest = () => assistantOn(false);
+		await expect(embed(db, userId, ['a'], {}, { http, sleep: noSleep })).rejects.toBeInstanceOf(
+			EmbeddingsDisabledError
+		);
+		expect(requests).toHaveLength(1);
+	});
+
+	it('does not resend once the model changes during a failed request (#1976)', async () => {
+		await assistantOn();
+		await setUp();
+		const view = await embeddingsView(db, userId);
+		failNext = 1;
+		duringRequest = async () => {
+			await setUp({ model: 'mxbai-embed-large' });
+		};
+		await expect(
+			embed(
+				db,
+				userId,
+				['a'],
+				{ expect: { model: view.model, server: view.server } },
+				{ http, sleep: noSleep }
+			)
+		).rejects.toBeInstanceOf(ModelChangedError);
+		expect(requests).toHaveLength(1);
+	});
+
 	it('never sends a request again once it succeeded, even when recording it fails (#1888)', async () => {
 		await assistantOn();
 		await setUp({ pricePerToken: 0.001 });

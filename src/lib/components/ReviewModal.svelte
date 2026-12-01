@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { chapterLabels, type ChapterRole } from '#lib/chapter-role';
+	import { chapterInSentence, chapterNumbers, type ChapterRole } from '#lib/chapter-role';
 	import {
 		NO_PRICE_NOTE,
 		capNotAppliedNote,
@@ -56,8 +56,11 @@
 	const chapterId = $derived(reviewModal.request.chapterId ?? scene?.chapterId ?? null);
 	const chapter = $derived(chapters.find((c) => c.id === chapterId) ?? null);
 
-	function chapterLabel(c: { id: string }): string {
-		return chapterLabels(chapters, scenes)[chapters.findIndex((x) => x.id === c.id)];
+	// How the job's label names the chapter in a sentence, as a chapter draft's
+	// does: "this chapter" for an untitled one with no number.
+	function chapterInLabel(c: (typeof chapters)[number]): string {
+		const number = chapterNumbers(chapters, scenes)[chapters.findIndex((x) => x.id === c.id)];
+		return chapterInSentence(c, number)?.name ?? 'this chapter';
 	}
 
 	// Which levels are offered, narrowed to what the context allows.
@@ -346,7 +349,7 @@
 				chapterId,
 				categories,
 				patterns,
-				label: `"${chapterLabel(chapter)}"`,
+				label: chapterInLabel(chapter),
 				reviewHref,
 				onJobId
 			});
