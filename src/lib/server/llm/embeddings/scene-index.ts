@@ -313,8 +313,13 @@ export async function indexScenes(
 		return { scene, passages, missing };
 	};
 
+	// A story muted while the run goes is left out; the rest carry on.
+	const mutedNow = async (err: unknown, storyId: string) =>
+		err instanceof EmbeddingsDisabledError && (await storyMuted(db, storyId));
+
 	// mayResend false: the price moved, so a scene that needs embedding again
-	// is left for the next run instead.
+	// is left for the next run instead. False when the scene's story was muted
+	// on the way, so the rest of it is left out too.
 	const finish = async (work: Work, embedded?: EmbedResult, offset = 0, mayResend = true) => {
 		const vectors = new Map<string, number[]>();
 		work.missing.forEach((text, i) => vectors.set(text, embedded!.vectors[offset + i]));
@@ -328,14 +333,20 @@ export async function indexScenes(
 		// under the same model name: embed the whole scene again.
 		let late: string | null = null;
 		if (passages.some((p) => p.vector!.length !== dimensions)) {
-			if (!mayResend) return;
-			const again = await embed(
-				db,
-				userId,
-				passages.map((p) => p.content),
-				{ meter, storyId: work.scene.storyId, signal: opts.signal, expect },
-				opts.deps
-			);
+			if (!mayResend) return true;
+			let again: EmbedResult;
+			try {
+				again = await embed(
+					db,
+					userId,
+					passages.map((p) => p.content),
+					{ meter, storyId: work.scene.storyId, signal: opts.signal, expect },
+					opts.deps
+				);
+			} catch (err) {
+				if (await mutedNow(err, work.scene.storyId)) return false;
+				throw err;
+			}
 			late = await stillSame(again);
 			passages = passages.map((p, i) => ({ ...p, vector: again.vectors[i] }));
 			dimensions = again.dimensions;
@@ -348,6 +359,7 @@ export async function indexScenes(
 			result.reused += Math.max(0, passages.length - sent);
 		}
 		if (late) throw new ModelChangedError(late);
+		return true;
 	};
 
 	// Embeds a group of scenes in one go and stores each.
@@ -364,14 +376,13 @@ export async function indexScenes(
 				opts.deps
 			);
 		} catch (err) {
-			// A story muted while the run goes is left out; the rest carry on.
-			if (err instanceof EmbeddingsDisabledError && (await storyMuted(db, storyId))) return;
+			if (await mutedNow(err, storyId)) return;
 			throw err;
 		}
 		const late = await stillSame(embedded);
 		let offset = 0;
 		for (const work of group) {
-			await finish(work, embedded, offset, !late);
+			if (!(await finish(work, embedded, offset, !late))) break;
 			offset += work.missing.length;
 		}
 		if (late) throw new ModelChangedError(late);

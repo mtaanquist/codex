@@ -734,6 +734,57 @@ describe('indexing a universe', () => {
 		expect((await chunksOf(sea)).length + (await chunksOf(fire)).length).toBe(1);
 	});
 
+	it('skips a story muted before it is embedded again at a new size, and carries on (#1976)', async () => {
+		const embers = await makeStory(userId, universeId, 'Embers');
+		const longOf = (word: string) =>
+			Array.from({ length: 4 }, (_, i) => `Paragraph ${i} about the ${word}. `.repeat(40));
+		const sea = await makeScene(storyId, longOf('sea').join('\n\n'));
+		const fire = await makeScene(embers, longOf('fire').join('\n\n'));
+		await enableEmbeddingIndex(db, userId, universeId);
+		await run();
+		const before = { [sea]: await chunksOf(sea), [fire]: await chunksOf(fire) };
+		for (const [id, word] of [
+			[sea, 'sea'],
+			[fire, 'fire']
+		]) {
+			await db
+				.update(scenes)
+				.set({ bodyMd: [...longOf(word), `A new ending by the ${word}.`].join('\n\n') })
+				.where(eq(scenes.id, id));
+		}
+		// The server now returns longer vectors under the same model name, so
+		// each scene is embedded again whole. The first request mutes its story.
+		let mutedStory: string | null = null;
+		const resized: EmbeddingsProvider = {
+			async embed(request) {
+				if (!mutedStory) {
+					mutedStory = request.input[0].includes('sea') ? storyId : embers;
+					await saveStoryLlmOverride(db, mutedStory, { enabled: false });
+				}
+				inputs.push(request.input);
+				return {
+					vectors: request.input.map((text) => [...vectorOf(text), 0]),
+					usage: { promptTokens: request.input.length * 10, completionTokens: 0 }
+				};
+			}
+		};
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			deps: { provider: resized, sleep: async () => {} }
+		});
+		expect(result).toMatchObject({ complete: true, scenes: 1 });
+		expect(result.disabled).toBeUndefined();
+		const quiet = mutedStory === storyId ? sea : fire;
+		const kept = quiet === sea ? fire : sea;
+		expect((await chunksOf(quiet)).map((c) => c.contentHash)).toEqual(
+			before[quiet].map((c) => c.contentHash)
+		);
+		const after = await chunksOf(kept);
+		expect(after).toHaveLength(before[kept].length);
+		expect(after.every((c) => c.dimensions === 5)).toBe(true);
+	});
+
 	it('indexes only the writer own stories, and nothing where the index is off', async () => {
 		const other = await makeUser('o@example.com');
 		await makeStory(other, universeId, 'Theirs').then((id) => makeScene(id, 'Their sea.'));

@@ -163,6 +163,85 @@ test('a quick switch to a preset and back keeps a base URL typed just before', a
 	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(typed);
 });
 
+// #1968 on the embeddings form: a switch to a preset and back while a save is
+// held keeps the typed base URL, and the key saved for the old server stays
+// with that server rather than following the new base URL.
+test('a quick embeddings switch to a preset and back keeps the typed base URL, and the key stays with its server (#1976)', async ({
+	page
+}) => {
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = $2 where email = $1`, [
+			EMAIL,
+			JSON.stringify({
+				enabled: true,
+				provider: 'custom',
+				endpoint: ENDPOINT,
+				embeddings: { enabled: false, provider: 'custom', endpoint: 'http://localhost:11434/v1' }
+			})
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	const url = section.getByLabel('Embeddings base URL', { exact: true });
+	const key = section.getByLabel('Embeddings API key', { exact: true });
+	const provider = section.getByLabel('Embeddings provider', { exact: true });
+	const saved = 'Saved. Leave blank to keep it.';
+	// A key saved for the server the page loaded with.
+	const keySaved = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await key.fill('sk-local');
+	await key.blur();
+	await keySaved;
+	await expect(key).toHaveAttribute('placeholder', saved);
+
+	// From here every save waits until the test lets them all go.
+	let release = false;
+	const held: (() => void)[] = [];
+	await page.route(/\?\/saveEmbeddings$/, async (route) => {
+		if (!release) await new Promise<void>((resolve) => held.push(resolve));
+		await route.continue();
+	});
+	const typed = 'http://typed.local:11434/v1';
+	await url.fill(typed);
+	await url.blur();
+	await expect.poll(() => held.length).toBe(1);
+	await provider.selectOption('openai');
+	await expect(url).toHaveValue('https://api.openai.com/v1');
+	await provider.selectOption('custom');
+	await expect(url).toHaveValue(typed);
+
+	release = true;
+	const stored = () =>
+		withDb(async (pool) => {
+			const { rows } = await pool.query<{ embeddings: Record<string, unknown> }>(
+				`select llm_config->'embeddings' as embeddings from users where email = $1`,
+				[EMAIL]
+			);
+			const e = rows[0].embeddings;
+			return {
+				provider: e.provider,
+				endpoint: e.endpoint,
+				keyServer: e.keyServer,
+				hasKey: !!e.apiKeyEnc
+			};
+		});
+	await expect
+		.poll(async () => {
+			while (held.length > 0) held.shift()!();
+			return await stored();
+		})
+		.toEqual({
+			provider: 'custom',
+			endpoint: typed,
+			keyServer: 'custom http://localhost:11434',
+			hasKey: true
+		});
+	await expect(url).toHaveValue(typed);
+	await page.reload();
+	await expect(url).toHaveValue(typed);
+	// The key is not offered for the new server.
+	await expect(key).not.toHaveAttribute('placeholder', saved);
+});
+
 // Discover models saves nothing, so it goes at once, beside the form's saves
 // (#1953), prices typed before the press are saved on their own (#1939), and
 // its answer stays on show when a save made while it was on its way lands

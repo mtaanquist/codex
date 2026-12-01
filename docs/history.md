@@ -10,6 +10,25 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 10, embeddings (2026-12-01, `fix/v4.1-review-10-embeddings`,
+#1976, parts of #1977). `embed()` now runs the same check before a retry of
+a failed request as before each later batch (kill switch, embeddings off,
+story mute, expected model and server), so a change made during the backoff
+stops the resend. It also checks `ready` on the second settings read, the one
+it sends with. The full index's re-embed of a scene whose kept vectors
+changed size now leaves out a story muted on the way, as `flush` does, rather
+than ending the whole run as disabled; the rest of that story's group is
+skipped too. The chapter draft notice now reads the chapter's name after the
+run, so a number that moved when scenes were trashed meanwhile is current,
+and the chapter review's job label names the chapter as the chapter draft's
+does (`chapterInSentence`, "this chapter" for an untitled empty one). An e2e
+now covers #1968 on the embeddings form: a custom, preset, custom flip while
+a save is held keeps the typed base URL, and a key saved for the old server
+stays with it. A key typed into the box and then left behind by a quick
+provider switch is not saved, since the queued save is replaced by the
+switch's, which empties the box (#1980). The test lock poll in
+#1977 went in `fix/v4.1-review-10-autosave`.
+
 v4.1.0 review round 10, autosave (2026-12-01, `fix/v4.1-review-10-autosave`,
 #1973 #1974 #1975, part of #1977). The owed reload from round 9 was taken
 out again. Paid on an error, it ran when the connection was gone, and kit

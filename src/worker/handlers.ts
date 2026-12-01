@@ -545,22 +545,26 @@ export function createHandlers(deps: WorkerDeps) {
 	// early, why.
 	async function chapterDraft(job: JobWithMetadata<AssistantChapterDraftData>) {
 		const { userId, storyId, chapterId, draftIds, brief } = job.data;
-		const [chapter] = await db
-			.select({
-				title: schema.chapters.title,
-				role: schema.chapters.role,
-				ordinal: chapterOrdinal
-			})
-			.from(schema.chapters)
-			.innerJoin(schema.stories, eq(schema.chapters.storyId, schema.stories.id))
-			.where(and(eq(schema.chapters.id, chapterId), eq(schema.stories.ownerId, userId)));
-		// An untitled chapter with no scenes left (all trashed mid-draft) has no
-		// number, so no name.
-		const named = chapter ? chapterInSentence(chapter, ordinalOf(chapter.ordinal)) : null;
-		const name = !named ? 'your chapter' : named.quoted ? `the chapter ${named.name}` : named.name;
-		// A chapter deleted meanwhile leaves its scenes, and their drafts, in the
-		// story.
-		const href = chapter ? chapterDraftHref(storyId, chapterId) : `/stories/${storyId}`;
+		// Read once the run has ended, so the notice uses the chapter's number
+		// after any scenes trashed meanwhile. An untitled chapter with no scenes
+		// left has no number, so no name, and a chapter deleted meanwhile leaves
+		// its scenes, and their drafts, in the story.
+		const naming = async () => {
+			const [chapter] = await db
+				.select({
+					title: schema.chapters.title,
+					role: schema.chapters.role,
+					ordinal: chapterOrdinal
+				})
+				.from(schema.chapters)
+				.innerJoin(schema.stories, eq(schema.chapters.storyId, schema.stories.id))
+				.where(and(eq(schema.chapters.id, chapterId), eq(schema.stories.ownerId, userId)));
+			const named = chapter ? chapterInSentence(chapter, ordinalOf(chapter.ordinal)) : null;
+			return {
+				name: !named ? 'your chapter' : named.quoted ? `the chapter ${named.name}` : named.name,
+				href: chapter ? chapterDraftHref(storyId, chapterId) : `/stories/${storyId}`
+			};
+		};
 		const settleFailed = () => boss.complete(ASSISTANT_DRAFT_QUEUE, job, { failed: true });
 		// What a run that ended on a fault leaves, for its notice.
 		const kept = (drafted: number) =>
@@ -568,6 +572,7 @@ export function createHandlers(deps: WorkerDeps) {
 				? ` ${sceneCount(drafted)} ${drafted === 1 ? 'was' : 'were'} drafted before that. ${KEEP_OR_DISCARD}`
 				: '';
 		let title: string;
+		let href: string;
 		try {
 			const result = await withJobRunSignal(boss, job, (signal) =>
 				services.runChapterDraft(db, { userId, storyId, brief, draftIds, jobId: job.id, signal })
@@ -576,6 +581,9 @@ export function createHandlers(deps: WorkerDeps) {
 				logEvent('warn', 'assistant.chapter_draft_skipped', { chapterId, userId });
 				return;
 			}
+			const named = await naming();
+			const name = named.name;
+			href = named.href;
 			const { drafted, total, ended } = result;
 			if (!ended) {
 				title =
@@ -614,6 +622,7 @@ export function createHandlers(deps: WorkerDeps) {
 			logEvent('info', 'assistant.chapter_draft', { chapterId, drafted, total, ended });
 		} catch (error) {
 			logEvent('error', 'assistant.chapter_draft_failed', { chapterId, ...errorFields(error) });
+			const { name, href } = await naming();
 			const settled =
 				error instanceof ReplyRefusedError ||
 				error instanceof EndpointReplyError ||

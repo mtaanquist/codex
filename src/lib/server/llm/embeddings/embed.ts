@@ -122,7 +122,8 @@ async function embedBatch(
 	opts: EmbedOptions,
 	provider: EmbeddingsProvider,
 	http: HttpRequest,
-	sleep: (ms: number) => Promise<void>
+	sleep: (ms: number) => Promise<void>,
+	recheck: () => Promise<void>
 ): Promise<number[][]> {
 	const meter = opts.meter;
 	const ceiling: TokenUsage = {
@@ -161,6 +162,9 @@ async function embedBatch(
 				error: err instanceof Error ? err.message : 'request failed'
 			});
 			await sleep(RETRY_DELAYS_MS[attempt]);
+			// The kill switch, a mute or new settings during the wait stop the
+			// resend too.
+			await recheck();
 		}
 	}
 	meter?.recordEmbeddings(config.model, reply.usage, config.price);
@@ -183,8 +187,9 @@ async function embedBatch(
 // Embed texts with the writer's embeddings model. Throws EmbeddingsDisabledError
 // when embeddings may not run (or opts.storyId is muted) and ModelChangedError
 // when the settings are no longer opts.expect, both checked again before every
-// request after the first; SpendCapError when the next request could pass the
-// meter's cap; and the endpoint's or the egress guard's own error otherwise.
+// request after the first and before every retry; SpendCapError when the next
+// request could pass the meter's cap; and the endpoint's or the egress guard's
+// own error otherwise.
 // Requests already made stay recorded. Empty texts are refused: every server
 // rejects them.
 export async function embed(
@@ -202,28 +207,34 @@ export async function embed(
 			http: deps.http ?? egressHttpRequest(await egressPolicy(db))
 		};
 	}, false);
+	// A second read: settings saved between the two may have turned it off.
+	if (!config.ready) throw new EmbeddingsDisabledError();
 	const changed = opts.expect && expectChanged(opts.expect, config);
 	if (changed) throw new ModelChangedError(changed);
 	if (texts.some((text) => !text.trim())) throw new Error('Cannot embed an empty text.');
 	const provider = deps.provider ?? openaiEmbeddings;
 	const sleep = deps.sleep ?? realSleep;
 
+	// A long run stops at the kill switch, a story mute, or settings saved
+	// while earlier requests ran, rather than send the rest.
+	const recheck = async () => {
+		const now = await (opts.slot ?? noSlot)(async () => {
+			const settings = await embeddingsSettings(db, userId);
+			const muted = settings.ready && opts.storyId ? await storyMuted(db, opts.storyId) : false;
+			return { settings, muted };
+		}, false);
+		if (!now.settings.ready || now.muted) throw new EmbeddingsDisabledError();
+		const moved = opts.expect && expectChanged(opts.expect, now.settings);
+		if (moved) throw new ModelChangedError(moved);
+	};
+
 	const vectors: number[][] = [];
 	for (let start = 0; start < texts.length; start += EMBED_BATCH_SIZE) {
-		// A long run stops at the kill switch, a story mute, or settings saved
-		// while earlier batches ran, rather than send the rest.
-		if (start > 0) {
-			const now = await (opts.slot ?? noSlot)(async () => {
-				const settings = await embeddingsSettings(db, userId);
-				const muted = settings.ready && opts.storyId ? await storyMuted(db, opts.storyId) : false;
-				return { settings, muted };
-			}, false);
-			if (!now.settings.ready || now.muted) throw new EmbeddingsDisabledError();
-			const moved = opts.expect && expectChanged(opts.expect, now.settings);
-			if (moved) throw new ModelChangedError(moved);
-		}
+		if (start > 0) await recheck();
 		const batch = texts.slice(start, start + EMBED_BATCH_SIZE);
-		vectors.push(...(await embedBatch(db, userId, config, batch, opts, provider, http, sleep)));
+		vectors.push(
+			...(await embedBatch(db, userId, config, batch, opts, provider, http, sleep, recheck))
+		);
 	}
 	const dimensions = vectors[0]?.length ?? config.dimensions ?? 0;
 	if (vectors.some((vector) => vector.length !== dimensions)) {
