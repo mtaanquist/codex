@@ -1471,6 +1471,65 @@ test('Tune stays open on extra settings the server would refuse', async ({ page 
 	await expect(modal).toBeHidden();
 });
 
+// #2020, #2021: the Tune window keeps its fields until their save lands, so a
+// lost or refused save leaves the change in the window to try again.
+test('Tune stays open on a lost save and closes once Done saves', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	await page.route(/\?\/saveAssistantModels$/, (route) => route.abort(), { times: 1 });
+	await page.getByRole('button', { name: 'Tune Rubber duck' }).click();
+	const modal = page.getByRole('dialog', { name: 'Tune Rubber duck' });
+	await modal.getByRole('checkbox', { name: 'Use the endpoint default' }).uncheck();
+	await modal.getByLabel('Temperature', { exact: true }).fill('0.4');
+	await modal.getByRole('button', { name: 'Done' }).click();
+	await expect(modal).toContainText('Not saved. Check your connection and press Done again.');
+	await expect(modal.getByLabel('Temperature', { exact: true })).toHaveValue('0.4');
+	const saved = page.waitForResponse(/\?\/saveAssistantModels$/);
+	await modal.getByRole('button', { name: 'Done' }).click();
+	expect((await saved).status()).toBe(200);
+	await expect(modal).toBeHidden();
+	const stored = await withDb((pool) =>
+		pool.query<{ temperature: unknown }>(
+			`select llm_config->'tuning'->'chat'->'temperature' as temperature from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].temperature).toBe(0.4);
+});
+
+test('Tune stays open with the reason when its save is refused', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	await page.getByRole('button', { name: 'Tune Rubber duck' }).click();
+	const modal = page.getByRole('dialog', { name: 'Tune Rubber duck' });
+	await modal.getByRole('checkbox', { name: 'Use the endpoint default' }).uncheck();
+	await modal.getByLabel('Temperature', { exact: true }).fill('0.4');
+	// Another tab moves the endpoint meanwhile.
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"endpoint":"http://elsewhere.local/v1"}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const refused = page.waitForResponse(/\?\/saveAssistantModels$/);
+	await modal.getByRole('button', { name: 'Done' }).click();
+	await refused;
+	await expect(modal).toBeVisible();
+	await expect(modal.locator('.fs-error')).not.toBeEmpty();
+	await expect(modal.locator('.fs-error')).not.toContainText('Check your connection');
+	// Cancel asks before it discards the change.
+	await modal.getByRole('button', { name: 'Cancel' }).click();
+	await confirmPrompt(page, 'Discard changes');
+	await expect(modal).toBeHidden();
+	const stored = await withDb((pool) =>
+		pool.query<{ tuning: unknown }>(
+			`select llm_config->'tuning'->'chat' as tuning from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].tuning ?? null).toBeNull();
+});
+
 // #2015: a change of provider waits for a Test connection press on its way,
 // so the press's answer cannot replace what the change said.
 test('a provider switch waits for a Test connection press on its way', async ({ page }) => {

@@ -11,6 +11,9 @@
 		autosaveSubmit,
 		autosubmitForm,
 		clearEdits,
+		forgetEdits,
+		pressHeld,
+		submitAndWait,
 		NOT_SAVED,
 		ownAction,
 		reloadKeepingTyped,
@@ -273,7 +276,7 @@
 	// before it counts what it clears. Test connection is waited for too, or
 	// its answer would land after the change and replace what the change
 	// said (#2015). Discover models saves nothing and is not waited for.
-	// `testing` says a Test connection press is on its way, so a change
+	// `testing` says a Test connection press is on its way or queued, so a change
 	// waiting for it can say so.
 	function counted(submit: SubmitFunction) {
 		let form: HTMLFormElement | undefined;
@@ -299,7 +302,7 @@
 				};
 			}) satisfies SubmitFunction,
 			get testing() {
-				return presses > 0;
+				return presses > 0 || (form !== undefined && pressHeld(form));
 			},
 			async settled() {
 				while (sending > 0 || (form && saveHeld(form))) {
@@ -369,9 +372,17 @@
 		tuningOpener = event.currentTarget as HTMLButtonElement;
 		tuningRole = role;
 	}
-	function closeTuning(changed: boolean) {
-		// The save posts only the tuning fields edited in the modal.
-		if (changed) modelsForm?.requestSubmit();
+	// The save posts only the tuning fields edited in the modal, and the modal
+	// stays open until it lands.
+	async function saveTuning(): Promise<string | null> {
+		if (!modelsForm) return TUNING_NOT_SAVED;
+		const result = await submitAndWait(modelsForm);
+		if (result?.type === 'success') return null;
+		const message = result?.type === 'failure' ? result.data?.message : undefined;
+		return typeof message === 'string' && message ? message : TUNING_NOT_SAVED;
+	}
+	const TUNING_NOT_SAVED = 'Not saved. Check your connection and press Done again.';
+	function closeTuning() {
 		tuningRole = null;
 		tuningOpener?.focus();
 		tuningOpener = null;
@@ -392,6 +403,27 @@
 			discoveredFor = form.connection as string;
 		}
 	});
+	// A Models save refused with a 409 reloads onto the stored settings. The
+	// role picks then show what is stored, and are not sent again: a pick made
+	// for the connection the page showed before means nothing on another.
+	function picksOnStale(submit: SubmitFunction): SubmitFunction {
+		return async (input) => {
+			const after = await submit(input);
+			if (typeof after !== 'function') return after;
+			return async (answer) => {
+				await after(answer);
+				const { result } = answer;
+				if (result.type !== 'failure' || result.status !== 409) return;
+				const roles = new Set<string>(ROLE_META.map((role) => role.id));
+				forgetEdits(input.formElement, (name) => roles.has(name));
+				await tick();
+				for (const role of ROLE_META) {
+					const select = input.formElement.elements.namedItem(role.id);
+					if (select instanceof HTMLSelectElement) select.value = savedModels[role.id] ?? '';
+				}
+			};
+		};
+	}
 	function dropStaleDiscovery(submit: SubmitFunction): SubmitFunction {
 		return async (input) => {
 			const after = await submit(input);
@@ -552,7 +584,7 @@
 		assistantKey.submit(endpointSaves.submit),
 		() => assistantChanging !== null
 	);
-	const modelsSaves = counted(dropStaleDiscovery(autosaveSubmit));
+	const modelsSaves = counted(dropStaleDiscovery(picksOnStale(autosaveSubmit)));
 	// A change of connection waits for the saves of the forms it clears on
 	// their way, so what it asks about is what they stored.
 	let assistantSettling = $state(false);
@@ -1596,6 +1628,7 @@
 								contextWindow={savedModels[tuningRole.id]
 									? contextWindow(savedModels[tuningRole.id]!)
 									: undefined}
+								onSave={saveTuning}
 								onClose={closeTuning}
 							/>
 						{/key}

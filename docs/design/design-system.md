@@ -531,10 +531,10 @@ primitive's own class too, but do not copy the pattern.
   stored. It first waits for the saves and presses (Test connection) of the
   forms it clears that are on their way or queued, and the reloads their
   answers bring (saying "Waiting for Test connection to finish..." under the
-  provider while a press holds it), then asks before posting if it would clear something (the
-  select on change, the base URL box when it loses focus with a changed
-  value), counting the page data and what the forms hold; for an Assistant
-  provider switch that is the key, the role picks, the universe and story
+  provider while a press, on its way or queued, holds it), then asks before
+  posting if it would clear something (the select on change, the base URL
+  box when it loses focus with a changed value), counting the page data and
+  what the forms hold; for an Assistant provider switch that is the key, the role picks, the universe and story
   model choices, the extra request settings (account and per role), and the
   typed prices. It posts what it counted (`mayClear`), and the server refuses
   it with a 409 when it would clear anything else (saved in another tab
@@ -563,22 +563,26 @@ primitive's own class too, but do not copy the pattern.
   them in `data-edits` (one name, or a JSON array when a name can hold a
   space, as a model id can): a Tune slider names its number box, and each box
   of a price pair names both, so a pair is always posted whole. A control
-  whose edit makes an earlier one meaningless names that field in
-  `data-drops-edits` (the embeddings model drops a price sent for the old
-  model). The fields are picked when the save is made, so a queued save posts
-  the edits made by then, and a plain save that replaces a queued one also
-  carries the edits only the replaced one had. An edit stays marked after a
-  failed, lost or timed-out answer, so the next save sends it again. A save
-  that got no answer holds what it sent for a field that has since left the
-  form (a closed Tune window, the price boxes of a model no longer chosen),
-  and the next save sends that again; nothing else is held. A held value goes
-  when a save carrying it is refused (400 or 409), when the form's hidden
-  fields no longer match the ones it was sent with, and when a change of
-  connection lands. A field that leaves before it was ever posted takes its
-  edit with it. A change of connection that lands empties the fields it
-  cleared on the server (picks, typed prices, extra settings, always all three
-  on a new provider; the embeddings model and price), with their edits and
-  typed text (`clearEdits`). Its actions write only the fields posted and
+  whose change makes an earlier edit meaningless names that field in
+  `data-drops-edits`, and the mark goes on the control's `change` event (a
+  new embeddings model drops a price sent for the old model). The fields are
+  picked when the save is made, so a queued save posts the edits made by
+  then, and a plain save that replaces a queued one also carries the edits
+  only the replaced one had. An edit stays marked after a failed, refused,
+  lost or timed-out answer, so the next save sends it again while its field
+  is on the form. A field that leaves the form takes its edit with it, saved
+  or not; nothing is held for it. So a window holding fields of the form
+  (Tune) saves them with `submitAndWait` when Done is pressed and stays open
+  until that save lands, showing a refusal or "Not saved. Check your
+  connection and press Done again." in the window; Cancel, Escape and a click
+  outside ask before discarding unsaved changes. An unsaved edit in the price
+  boxes of a model no longer picked goes with its row, since a price only
+  matters for a model in use. A Models save refused with a 409 puts the role
+  picks back to the stored ones and forgets their edits (`forgetEdits`); other
+  fields keep their text. A change of connection that lands empties the
+  fields it cleared on the server (picks, typed prices, extra settings, always
+  all three on a new provider; the embeddings model and price), with their
+  edits and typed text (`clearEdits`). Its actions write only the fields posted and
   never compare with what the page showed, so per field the last edit to land
   wins and a stale tab never writes a field it did not edit. The Models save
   lays its posted picks, tuning, context windows and prices over the stored

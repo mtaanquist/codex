@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { modal } from '#lib/modal';
+	import { askConfirm } from '#lib/confirm.svelte';
 	import { extraParamsProblem } from '#lib/reserved-params';
 	import { formatNumber } from '#lib/format';
 	import {
@@ -23,10 +24,13 @@
 	// The page saves on change, but this modal does not: a slider passes through
 	// dozens of values on the way to the one you want, and each would be a save.
 	// Changes inside the panel are held back (the handlers on the panel stop
-	// them reaching the form) and the form is submitted once, by the page, when
-	// the modal closes. It posts only the fields edited here: the sliders and
-	// their default boxes name the number box they set (data-edits). Every way
-	// out closes the same way, so an edit is never lost to Escape.
+	// them reaching the form) and the form is saved once, by the page, when
+	// Done is pressed. It posts only the fields edited here: the sliders and
+	// their default boxes name the number box they set (data-edits). The window
+	// stays open until that save lands, since its fields, and the edits in
+	// them, leave the form when it closes (#2019): a refusal or no answer is
+	// shown here, and Done tries again. Escape, a click outside and Cancel ask
+	// before they discard unsaved changes.
 
 	let {
 		role,
@@ -35,6 +39,7 @@
 		anthropic,
 		model,
 		contextWindow,
+		onSave,
 		onClose
 	}: {
 		role: { id: AssistantRole; name: string; hint: string; tip: string };
@@ -50,9 +55,10 @@
 		// The chosen model's context window, when the endpoint reported one or
 		// the writer typed one: it bounds the reply-length slider.
 		contextWindow: number | undefined;
-		// True when something in the panel was touched, so a look-and-close does
-		// not write the config or report a save that changed nothing.
-		onClose: (changed: boolean) => void;
+		// Saves the form with the edits made here: null once it landed, or what
+		// to tell the writer.
+		onSave: () => Promise<string | null>;
+		onClose: () => void;
 	} = $props();
 
 	// The effort Codex sends when none is set here, or nothing for a model
@@ -93,18 +99,50 @@
 	let extraEl = $state<HTMLTextAreaElement>();
 
 	// A number outside its bounds, or extra settings the server refuses (not a
-	// JSON object, or a field Codex sets itself), would be thrown away by a save
-	// that closed over them, so closing stops and the browser points at the
-	// field instead. The server still owns the rules; this only catches what it
-	// would reject after the panel had gone.
-	function requestClose() {
+	// JSON object, or a field Codex sets itself), would be refused by the save,
+	// so Done stops and the browser points at the field instead. The server
+	// still owns the rules.
+	let saving = $state(false);
+	let problem = $state<string | null>(null);
+	async function done() {
+		if (saving) return;
 		if (extraEl) extraEl.setCustomValidity(extraParamsProblem(extraEl.value));
 		const invalid = panelEl?.querySelector<HTMLInputElement | HTMLTextAreaElement>(':invalid');
 		if (invalid) {
 			invalid.reportValidity();
 			return;
 		}
-		onClose(changed);
+		// Opening a role to read what it is set to writes nothing.
+		if (!changed) {
+			onClose();
+			return;
+		}
+		saving = true;
+		problem = null;
+		try {
+			problem = await onSave();
+		} finally {
+			saving = false;
+		}
+		if (problem === null) onClose();
+	}
+
+	let asking = false;
+	async function cancel() {
+		if (saving || asking) return;
+		asking = true;
+		try {
+			const discard =
+				!changed ||
+				(await askConfirm({
+					title: 'Discard changes?',
+					body: `Your changes to ${role.name} are not saved.`,
+					confirmLabel: 'Discard changes'
+				}));
+			if (discard) onClose();
+		} finally {
+			asking = false;
+		}
 	}
 </script>
 
@@ -112,7 +150,7 @@
 	class="modal-backdrop"
 	role="presentation"
 	onclick={(event) => {
-		if (event.target === event.currentTarget) requestClose();
+		if (event.target === event.currentTarget) void cancel();
 	}}
 >
 	<div
@@ -122,7 +160,7 @@
 		role="dialog"
 		aria-modal="true"
 		aria-label="Tune {role.name}"
-		use:modal={{ close: requestClose }}
+		use:modal={{ close: () => void cancel() }}
 		onchange={(event) => {
 			event.stopPropagation();
 			changed = true;
@@ -139,7 +177,7 @@
 			</div>
 		</div>
 
-		<div class="modal-body">
+		<div class="modal-body" inert={saving}>
 			<div class="field">
 				<label for="tune-thinking">Thinking</label>
 				<select
@@ -309,8 +347,19 @@
 		</div>
 
 		<div class="modal-foot">
-			<div class="modal-foot-note">Saved when you close this.</div>
-			<button class="btn btn-sm btn-primary" type="button" onclick={requestClose}>Done</button>
+			<div class="modal-foot-note">
+				{#if problem}
+					<p class="field-hint fs-error" role="alert">{problem}</p>
+				{:else}
+					{saving ? 'Saving...' : 'Saved when you press Done.'}
+				{/if}
+			</div>
+			<button class="btn btn-sm btn-ghost" type="button" disabled={saving} onclick={cancel}>
+				Cancel
+			</button>
+			<button class="btn btn-sm btn-primary" type="button" disabled={saving} onclick={done}>
+				Done
+			</button>
 		</div>
 	</div>
 </div>

@@ -10,29 +10,34 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
-v4.1.0 account page, held values narrowed (2026-12-01,
-`fix/account-held-values-round16`, #2020 #2021 #2022). The held values from
-#2019 outlived the context they were typed in: a Tune value the server
-refused (reserved keys, or JSON that is not an object) was resent with every
-later Models save and refused each time, with nothing on the page to fix,
-and a value held across a 409 or a change of provider was stored under the
-new connection. A held value is now made only from a save that got no answer
-(error, lost reply, time limit), not from every save, and is carried into the
-save queued behind that one. It records the form's hidden fields (the
-connection shown) and is sent only while they match; it goes on any refusal
-(400 or 409), and on any change of connection that lands (`clearEdits`
-drops every mark whose field has left the form). A landed provider change
-always drops the picks, typed prices and extra settings, whatever `mayClear`
-listed. The Tune window also refuses to close on extra settings that are not
-an object or name a reserved key; the keys and the message moved from
-`#lib/server/llm/providers/reserved` to `#lib/reserved-params` so the page
-checks the server's own list. Considered and not taken: keeping Tune's fields
-mounted while hidden, which would end held values for Tune but not for the
-price boxes of a model no longer chosen, and would mount five copies of the
-window's fields. Smaller items: `data-edits` takes a JSON array (a model id
-can hold a space), `data-drops-edits` lets a new embeddings model drop a
-price sent for the old one, also from a queued save it replaces, and a
-change of connection waiting for a Test press says so under the provider.
+v4.1.0 account page, held values removed (2026-12-01,
+`fix/account-held-values-round16`, #2020 #2021 #2022). #2018 made each edit
+mark hold the value its field last posted and resend it once the field had
+left the form, to keep a Tune edit whose save failed after the window closed
+(#2019). Held values outlived the context they were typed in: a Tune value
+the server refused was resent with every later Models save, and a value held
+across a 409 or a change of provider was stored under the new connection. A
+first fix narrowed them (held only after a save with no answer, tied to the
+connection shown, dropped on a refusal), and review then found another case:
+reopening Tune after a lost save posted the stored value shown with the held
+mark, overwriting the lost edit, or another tab's value, while the form said
+Saved. Each review round of held values had found a medium, so they went
+instead: a mark whose field leaves the form is dropped, and the Tune window
+keeps its fields on the form until they are saved. Done saves with
+`submitAndWait`, which resolves with the answer of the save carrying the
+window's fields (or of the save that replaced it in the queue), and the
+window stays open with a refusal or "press Done again" until one lands;
+Cancel and Escape ask before discarding. An unsaved price for a model no
+longer picked goes with its row, which is acceptable since a price only
+matters for a model in use. The Tune window also refuses extra settings that
+are not an object or name a reserved key; the keys and messages moved to
+`#lib/reserved-params` so the page checks the server's own list. Smaller
+items: `data-edits` takes a JSON array (a model id can hold a space),
+`data-drops-edits` drops an embeddings price on the model's change event, a
+409 on the Models form puts the role picks back to the stored ones
+(`forgetEdits`), a landed provider change always clears picks, prices and
+extra settings, and a change waiting for a Test press, on its way or queued,
+says so under the provider.
 
 v4.1.0 review round 16, docs and import chapter count (2026-12-01,
 `fix/docs-chapters-round16`, #2023). The import preview counted every chapter

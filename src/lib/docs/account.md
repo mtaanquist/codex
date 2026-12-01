@@ -17,8 +17,8 @@ instead, and is never saved for a provider or base URL other than the one shown 
 that the provider is the one you want and enter the key again. A save in the Assistant section only saves
 the settings you changed on that page, so a page left open in another tab never puts back an older spend cap,
 model, price, or other setting you did not touch there. If you change the same setting in two tabs, the change
-saved last is kept. A change that did not reach Codex (no connection, or no answer in time) is sent again
-with your next change. A change Codex refused is not: the page says why, so fix it and make it again.
+saved last is kept. If a change is not saved, the page says why and the box keeps what you typed; it is
+sent again with your next change until you fix it.
 A change of provider or base URL that would clear something saved in another tab since your page loaded is
 not made either; the page shows the current settings, and the next try asks about it first.
 
@@ -150,9 +150,11 @@ contacts a model on its own.
   publishes prices (OpenRouter does), each model shows what it costs per million
   tokens sent and received. Next to each role, Tune opens a window holding the
   rest of that role's settings, with the line beside the button saying what is
-  set. The window saves when you close it. It stays open while a box in it
-  holds something that cannot be saved, such as extra settings that are not a
-  JSON object, and points at that box so you can fix it.
+  set. Select Done to save what you changed in the window. It stays open until
+  your changes are saved: if a box holds something that cannot be saved, such
+  as extra settings that are not a JSON object, it points at that box, and if
+  the save fails it says so there, so select Done again. Cancel or Escape asks
+  before it discards changes you have not saved.
 - **Prices**: each model a role runs on gets two price boxes under
   the role list, next to its context window: dollars per million tokens sent
   (in) and received (out). Most providers, Claude and ChatGPT among them, do
@@ -462,9 +464,10 @@ message says so. Changing the price stops indexing you started with Index or
 Continue, as in step 2. Turning the Assistant off with the kill switch stops all
 indexing at once. Any change that leaves embeddings without something they
 need, such as turning them off or clearing the base URL, the model name, or a
-key the provider needs, also stops indexing, and the save message says so. Nothing is deleted when you change: go
-back to the old model and server and the index is up to date again, as long as
-you did not start indexing that universe with the new one. If indexing again
+key the provider needs, also stops indexing, and the save message says so.
+Nothing is deleted when you change: go back to the old model and server and the
+index is up to date again, as long as you did not start indexing that universe
+with the new one. If indexing again
 stops early too, the universe reads "Not finished" and you select Continue.
 Delete index stops any indexing that is running and deletes what was indexed for
 that universe. A universe you indexed stays in the list after you turn
