@@ -508,10 +508,9 @@ primitive's own class too, but do not copy the pattern.
   with the form's `noValidate` set, since it passed the browser's field
   checks when it was made. Each save posts an `autosave-order` field, and the
   server (`#lib/server/autosave-order`) runs a form's saves in the order they
-  were made: a save waits for an earlier one still running, a save older than
-  one already seen is refused, and a save that has waited 25 seconds, or
-  whose browser has gone, is refused with an empty 409, which the form shows
-  as not saved. This order holds within one server process only. A button
+  were made: a save waits for an earlier one still running, and a save older
+  than one already seen, one that has waited 25 seconds, or one whose browser
+  has gone is refused with an empty 409, which the form shows as not saved. This order holds within one server process only. A button
   that posts to another action (`formaction`, such as Test connection) is a
   press: its action must save the form's fields too, and it is queued on its
   own, never merged with a save. A press waits on the saves before it on the
@@ -522,8 +521,13 @@ primitive's own class too, but do not copy the pattern.
   no save and no navigation; it names the scope its failure shows under with
   `data-scope`. A form that clears fields on a switch (a provider) posts
   what it was shown with in hidden fields and leaves the clearing to the
-  server, so a failed save leaves the fields as they were; a save shown for
-  a provider that is no longer stored is refused with a 409. A button
+  server, so a failed save leaves the fields as they were. A form whose
+  fields belong to a provider or server also posts the one it was shown
+  for, and the server refuses with a 409 a save that would put back what a
+  switch since then cleared: on the Models form, any save shown for another
+  provider or another host; on the Endpoint and Embeddings forms, which can
+  switch, a save that posts back the provider it was shown for while
+  another is stored. A button
   without `formaction` posts to the form's own action and counts as a plain
   save. While more of a form's saves are queued, an answer skips its reload
   of the page data, and a later success with nothing queued reloads for all

@@ -40,6 +40,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { accountLlmView } = await import('#lib/server/llm/config');
 const { embeddingsView } = await import('#lib/server/llm/embeddings');
+const { encryptSecret } = await import('#lib/server/crypto');
 const { actions } = await import('../../src/routes/account/[[section]]/+page.server');
 
 let userId: string;
@@ -477,6 +478,108 @@ describe('which saves carry the provider', () => {
 	});
 });
 
+// #1982: an Endpoint save shown for one provider, posting that provider back,
+// while another is stored. It would switch back and clear the key, the picks
+// and the prices.
+describe('Endpoint saves shown for a provider the account has since left', () => {
+	it('refuses a save that posts the shown provider back', async () => {
+		await storeConfig({ provider: 'anthropic', models: { chat: 'claude-x' } });
+		const result = (await saveEndpoint({ shownProvider: 'custom', spendCapUsd: '5' })) as {
+			status: number;
+			data: { scope: string };
+		};
+		expect(result.status).toBe(409);
+		expect(result.data.scope).toBe('assistant-endpoint');
+		const view = await stored();
+		expect(view.provider).toBe('anthropic');
+		expect(view.models.chat).toBe('claude-x');
+		expect(view.spendCapUsd).toBeUndefined();
+	});
+
+	it('does not test when the save is refused', async () => {
+		testedWith.length = 0;
+		await storeConfig({ provider: 'anthropic' });
+		const form = new FormData();
+		form.set('provider', 'custom');
+		form.set('shownProvider', 'custom');
+		form.set('endpoint', 'http://local/v1');
+		const result = (await call('testAssistant', form)) as { status?: number };
+		expect(result.status).toBe(409);
+		expect(testedWith).toEqual([]);
+		expect((await stored()).provider).toBe('anthropic');
+	});
+
+	it('saves a switch away from the provider shown', async () => {
+		await saveEndpoint({ shownProvider: 'custom', provider: 'anthropic' });
+		expect((await stored()).provider).toBe('anthropic');
+	});
+
+	it('saves a save made before the switch reloaded, which still posts the new provider', async () => {
+		await storeConfig({ provider: 'anthropic' });
+		await saveEndpoint({ shownProvider: 'custom', provider: 'anthropic', spendCapUsd: '5' });
+		const view = await stored();
+		expect(view.provider).toBe('anthropic');
+		expect(view.spendCapUsd).toBe(5);
+	});
+
+	it('refuses when a switch commits while the save is running', async () => {
+		await storeConfig({ models: { chat: 'local-model' } });
+		const result = (await whileRowLocked(
+			`update users set llm_config = '{"provider":"anthropic","models":{"chat":"claude-x"}}'::jsonb where id = $1`,
+			() => saveEndpoint({ shownProvider: 'custom', spendCapUsd: '5' })
+		)) as { status?: number };
+		expect(result.status).toBe(409);
+		const view = await stored();
+		expect(view.provider).toBe('anthropic');
+		expect(view.models.chat).toBe('claude-x');
+	});
+});
+
+// #1978: a Models save shown before the endpoint moved to another host still
+// carries the old host's prices.
+describe('Models saves shown for an endpoint the account has since left', () => {
+	const oldPrices = {
+		shownProvider: 'custom',
+		shownEndpoint: 'http://local/v1',
+		chat: 'some-model',
+		'price-in-some-model': '3',
+		'price-out-some-model': '15'
+	};
+
+	it('refuses prices shown for another host', async () => {
+		await storeConfig({ endpoint: 'http://other-host/v1' });
+		const result = (await saveModels(oldPrices)) as { status: number; data: { scope: string } };
+		expect(result.status).toBe(409);
+		expect(result.data.scope).toBe('assistant-models');
+		expect((await stored()).modelPricingManual ?? {}).toEqual({});
+	});
+
+	it('refuses when a host change commits while the save is running', async () => {
+		const result = (await whileRowLocked(
+			`update users set llm_config = llm_config || '{"endpoint":"http://other-host/v1","modelPricingManual":{}}'::jsonb where id = $1`,
+			() => saveModels(oldPrices)
+		)) as { status?: number };
+		expect(result.status).toBe(409);
+		const view = await stored();
+		expect(view.endpoint).toBe('http://other-host/v1');
+		expect(view.modelPricingManual ?? {}).toEqual({});
+	});
+
+	it('saves when only the port changed, which keeps the prices', async () => {
+		await storeConfig({ endpoint: 'http://local:8080/v1' });
+		const result = (await saveModels(oldPrices)) as { status?: number };
+		expect(result.status).toBeUndefined();
+		expect((await stored()).modelPricingManual?.['some-model']).toBeDefined();
+	});
+
+	it('saves a form shown with no base URL yet', async () => {
+		const result = (await saveModels({ ...oldPrices, shownEndpoint: '' })) as {
+			status?: number;
+		};
+		expect(result.status).toBeUndefined();
+	});
+});
+
 // #1973: each form's save merges onto what is stored when it writes, so a
 // save that started before another form's landed does not write that form's
 // fields back as they were.
@@ -707,6 +810,50 @@ describe('saveEmbeddings', () => {
 			});
 			expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
 		});
+	});
+
+	// #1982: a save shown for the provider the account had before a switch
+	// landed, posting that provider back.
+	it('refuses a save that posts back a provider the account has since left', async () => {
+		await saveEmbeddings({ embeddingsPrice: '0.02' });
+		await saveEmbeddings({
+			embeddingsShownProvider: 'custom',
+			embeddingsShownModel: 'nomic-embed-text',
+			embeddingsShownPrice: '0.02',
+			embeddingsProvider: 'openai',
+			embeddingsModel: 'text-embedding-3-small',
+			embeddingsPrice: '0.03'
+		});
+		const result = (await saveEmbeddings({
+			embeddingsShownProvider: 'custom',
+			embeddingsShownModel: 'nomic-embed-text',
+			embeddingsShownPrice: '0.02',
+			embeddingsPrice: '0.02',
+			embeddingsEnabled: 'on'
+		})) as { status: number; data: { scope: string } };
+		expect(result.status).toBe(409);
+		expect(result.data.scope).toBe('embeddings');
+		const view = await embeddingsView(db, userId);
+		expect(view).toMatchObject({
+			provider: 'openai',
+			model: 'text-embedding-3-small',
+			enabled: false
+		});
+		expect(view.pricePerToken).toBeCloseTo(0.00000003, 12);
+	});
+
+	// #1984: the save reads and writes under one lock, so a key another tab
+	// saved meanwhile is kept by a save with a blank key box.
+	it('keeps a key saved by another tab while it runs', async () => {
+		await saveEmbeddings({});
+		const enc = encryptSecret('sk-other-tab');
+		const result = (await whileRowLocked(
+			`update users set llm_config = jsonb_set(llm_config, '{embeddings,apiKeyEnc}', '"${enc}"'::jsonb) where id = $1`,
+			() => saveEmbeddings({ embeddingsEnabled: 'on' })
+		)) as { status?: number };
+		expect(result.status).toBeUndefined();
+		const view = await embeddingsView(db, userId);
+		expect(view).toMatchObject({ enabled: true, hasKey: true });
 	});
 
 	it('saves before it tests, and reports a failed test under its own scope', async () => {

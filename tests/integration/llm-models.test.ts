@@ -127,6 +127,61 @@ describe('discoverModels', () => {
 		expect((await accountLlmView(db, userId)).modelContext).toBeUndefined();
 	});
 
+	// #1983: the endpoint changed while the catalogue was being fetched, so
+	// what it reports is the old endpoint's.
+	it('stores nothing when the endpoint moved while it was asking', async () => {
+		await configure('https://host-a.example.com/v1', {});
+		const moving: Provider = {
+			...stub,
+			async listModels() {
+				await saveAccountLlmConfig(db, userId, { endpoint: 'https://host-b.example.com/v1' });
+				return [
+					{ id: 'paid', pricing: { prompt: 0.000003, completion: 0.000015 }, contextLength: 8000 }
+				];
+			}
+		};
+		const result = await discoverModels(db, userId, { provider: moving, http: noHttp });
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.reason).toMatch(/discover models again/i);
+		const { accountLlmView } = await import('../../src/lib/server/llm/config');
+		const view = await accountLlmView(db, userId);
+		expect(view.endpoint).toBe('https://host-b.example.com/v1');
+		expect(view.modelPricing).toBeUndefined();
+		expect(view.modelContext).toBeUndefined();
+	});
+
+	it('stores nothing when the provider changed while it was asking', async () => {
+		await configure('https://host-a.example.com/v1', {});
+		const switching: Provider = {
+			...stub,
+			async listModels() {
+				await saveAccountLlmConfig(db, userId, { provider: 'anthropic' });
+				return [{ id: 'paid', pricing: { prompt: 0.000003, completion: 0.000015 } }];
+			}
+		};
+		const result = await discoverModels(db, userId, { provider: switching, http: noHttp });
+		expect(result.ok).toBe(false);
+		const { accountLlmView } = await import('../../src/lib/server/llm/config');
+		expect((await accountLlmView(db, userId)).modelPricing).toBeUndefined();
+	});
+
+	it('stores the answer when only the path changed while it was asking', async () => {
+		await configure('https://host-a.example.com/v1', {});
+		const repathing: Provider = {
+			...stub,
+			async listModels() {
+				await saveAccountLlmConfig(db, userId, { endpoint: 'https://host-a.example.com/api/v1' });
+				return [{ id: 'paid', pricing: { prompt: 0.000003, completion: 0.000015 } }];
+			}
+		};
+		const result = await discoverModels(db, userId, { provider: repathing, http: noHttp });
+		expect(result.ok).toBe(true);
+		const { accountLlmView } = await import('../../src/lib/server/llm/config');
+		expect((await accountLlmView(db, userId)).modelPricing).toEqual({
+			paid: { prompt: 0.000003, completion: 0.000015 }
+		});
+	});
+
 	it('asks for an endpoint when none is configured', async () => {
 		await configure('', {});
 		const result = await discoverModels(db, userId, { provider: stub, http: noHttp });

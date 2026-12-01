@@ -3,8 +3,7 @@ import {
 	pickModel,
 	resolveLlmConfig,
 	roleExtraParams,
-	saveModelContext,
-	saveModelPricing,
+	saveDiscoverySnapshots,
 	type ModelContextMap,
 	type ModelPricing
 } from './config';
@@ -72,8 +71,14 @@ export async function discoverModels(
 			if (model.pricing) pricing[model.id] = model.pricing;
 			if (model.contextLength) context[model.id] = model.contextLength;
 		}
-		await saveModelPricing(db, userId, pricing);
-		await saveModelContext(db, userId, context);
+		const stored = await saveDiscoverySnapshots(db, userId, config, { pricing, context });
+		if (!stored) {
+			return {
+				ok: false,
+				reason:
+					'The provider or base URL changed while models were being looked up. Discover models again.'
+			};
+		}
 	}
 	return result;
 }

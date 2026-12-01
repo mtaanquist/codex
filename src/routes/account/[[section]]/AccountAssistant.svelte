@@ -235,6 +235,9 @@
 	// the form saves: a key typed for the old provider must not be saved as the
 	// new one's.
 	let apiKeyField = $state<HTMLInputElement>();
+	// A switch emptied a key the writer had typed. Its save may not have been
+	// sent before the switch's (#1980), so the hint asks for it again.
+	let apiKeyCleared = $state(false);
 	async function switchProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		customEndpoint = setEndpointBox(select, 'endpoint', customEndpoint);
@@ -254,6 +257,7 @@
 			selectedProvider = data.assistant.provider;
 			return;
 		}
+		if (apiKeyField?.value) apiKeyCleared = true;
 		if (apiKeyField) apiKeyField.value = '';
 		discoveredModels = [];
 		if (ask) select.form?.requestSubmit();
@@ -323,6 +327,7 @@
 	let embeddingProvider = $state(data.embeddings.provider);
 	const embeddingPreset = $derived(data.embeddingProviders.find((p) => p.id === embeddingProvider));
 	let embeddingKeyField = $state<HTMLInputElement>();
+	let embeddingKeyCleared = $state(false);
 	// A switch clears a typed price and the model name on the server, so it
 	// asks first when there is either to lose. The server does the clearing,
 	// from the provider, model and price the form was shown with (hidden
@@ -355,6 +360,7 @@
 			embeddingProvider = data.embeddings.provider;
 			return;
 		}
+		if (embeddingKeyField?.value) embeddingKeyCleared = true;
 		if (embeddingKeyField) embeddingKeyField.value = '';
 		if (ask) select.form?.requestSubmit();
 	}
@@ -731,6 +737,8 @@
 				use:enhance={saveAssistantEndpoint}
 				onchange={autosubmitForm}
 			>
+				<!-- A save posting back a provider the account has since left is refused (#1982). -->
+				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
 				<div class="field">
 					<label for="assistant_provider">Provider</label>
 					<select
@@ -794,9 +802,15 @@
 						placeholder={data.assistant.hasKey
 							? 'Saved. Leave blank to keep it.'
 							: (activePreset?.keyHint ?? '')}
+						oninput={() => (apiKeyCleared = false)}
 					/>
 					<p class="field-hint">
-						Leave blank to keep your saved key. Not every endpoint needs one.
+						{#if apiKeyCleared}
+							Switching provider cleared the key you typed. If the box does not say a key is saved,
+							enter it again.
+						{:else}
+							Leave blank to keep your saved key. Not every endpoint needs one.
+						{/if}
 					</p>
 				</div>
 				{#if anthropicShown}
@@ -962,8 +976,9 @@
 				use:enhance={autosaveSubmit}
 				onchange={autosubmitForm}
 			>
-				<!-- Picks and prices made for another provider are refused (#1956). -->
+				<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
 				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
+				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
 				{#if discoveredModels.length > 20}
 					<div class="field">
 						<label for="model_filter">Filter models</label>
@@ -1246,9 +1261,15 @@
 						placeholder={data.embeddings.hasKey
 							? 'Saved. Leave blank to keep it.'
 							: (embeddingPreset?.keyHint ?? '')}
+						oninput={() => (embeddingKeyCleared = false)}
 					/>
 					<p class="field-hint">
-						Leave blank to keep your saved key. A server on your own machine usually needs none.
+						{#if embeddingKeyCleared}
+							Switching provider cleared the key you typed. If the box does not say a key is saved,
+							enter it again.
+						{:else}
+							Leave blank to keep your saved key. A server on your own machine usually needs none.
+						{/if}
 					</p>
 				</div>
 				<div class="field">
