@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { modal } from '#lib/modal';
+	import { extraParamsProblem } from '#lib/reserved-params';
 	import { formatNumber } from '#lib/format';
 	import {
 		EFFORT_LEVELS,
@@ -91,20 +92,14 @@
 	let changed = $state(false);
 	let extraEl = $state<HTMLTextAreaElement>();
 
-	// A number outside its bounds, or extra settings that are not JSON, would be
-	// thrown away by a save that closed over them, so closing stops and the
-	// browser points at the field instead. The server still owns the rules; this
-	// only catches what it would reject after the panel had gone.
+	// A number outside its bounds, or extra settings the server refuses (not a
+	// JSON object, or a field Codex sets itself), would be thrown away by a save
+	// that closed over them, so closing stops and the browser points at the
+	// field instead. The server still owns the rules; this only catches what it
+	// would reject after the panel had gone.
 	function requestClose() {
-		if (extraEl) {
-			let problem = '';
-			try {
-				if (extraEl.value.trim()) JSON.parse(extraEl.value);
-			} catch {
-				problem = 'Extra settings must be JSON, for example {"top_p": 0.9}.';
-			}
-			extraEl.setCustomValidity(problem);
-		}
+		if (extraEl) extraEl.setCustomValidity(extraParamsProblem(extraEl.value));
+
 		const invalid = panelEl?.querySelector<HTMLInputElement | HTMLTextAreaElement>(':invalid');
 		if (invalid) {
 			invalid.reportValidity();

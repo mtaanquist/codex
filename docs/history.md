@@ -10,6 +10,30 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 account page, held values narrowed (2026-12-01,
+`fix/account-held-values-round16`, #2020 #2021 #2022). The held values from
+#2019 outlived the context they were typed in: a Tune value the server
+refused (reserved keys, or JSON that is not an object) was resent with every
+later Models save and refused each time, with nothing on the page to fix,
+and a value held across a 409 or a change of provider was stored under the
+new connection. A held value is now made only from a save that got no answer
+(error, lost reply, time limit), not from every save, and is carried into the
+save queued behind that one. It records the form's hidden fields (the
+connection shown) and is sent only while they match; it goes on any refusal
+(400 or 409), and on any change of connection that lands (`clearEdits`
+drops every mark whose field has left the form). A landed provider change
+always drops the picks, typed prices and extra settings, whatever `mayClear`
+listed. The Tune window also refuses to close on extra settings that are not
+an object or name a reserved key; the keys and the message moved from
+`#lib/server/llm/providers/reserved` to `#lib/reserved-params` so the page
+checks the server's own list. Considered and not taken: keeping Tune's fields
+mounted while hidden, which would end held values for Tune but not for the
+price boxes of a model no longer chosen, and would mount five copies of the
+window's fields. Smaller items: `data-edits` takes a JSON array (a model id
+can hold a space), `data-drops-edits` lets a new embeddings model drop a
+price sent for the old one, also from a queued save it replaces, and a
+change of connection waiting for a Test press says so under the provider.
+
 v4.1.0 account page, edited fields (2026-12-01, `fix/account-edited-fields`,
 #2013 #2014 #2015). The shown-value rule from round 14 inferred whether the
 writer changed a field by comparing what a save posted with what the page

@@ -121,9 +121,11 @@ export const autosaveSubmit: SubmitFunction = ({
 		// A press whose own step failed after its save landed says so (landed).
 		if (result.type === 'success' || (result.type === 'failure' && result.data?.landed === true)) {
 			markSaved(formElement, save);
-		}
-		if (result.type === 'error') markFailed(formElement);
-		else if (plain) {
+		} else if (result.type === 'failure') dropRefused(formElement);
+		if (result.type === 'error') {
+			holdUnanswered(formElement, save);
+			markFailed(formElement);
+		} else if (plain) {
 			// It answers for every field, whatever errored before it.
 			failedSaves.delete(formElement);
 			unsaved.delete(formElement);
@@ -409,56 +411,132 @@ if (browser) {
 // writes only what is posted. A tab loaded earlier then never puts back a
 // value it did not touch, and per field the last edit to land wins. An edit
 // stays marked until a save that carried it lands: after a save that failed,
-// or whose answer was lost, the next save sends it again. Each mark holds the
-// value its field last posted, so an edit whose field has since left the form
-// (a closed Tune window) is still sent; a field that leaves before it was
-// ever posted takes its edit with it. A control whose edit stands for other
-// named fields (a slider beside its number box, one box of a price pair)
-// names them all, space separated, in data-edits.
-type Mark = { at: number; held?: FormDataEntryValue[] };
+// or whose answer was lost, the next save sends it again.
+//
+// A field can leave the form after its save was sent (a closed Tune window,
+// the price boxes of a model no longer chosen). Only a save that got no
+// answer (no connection, a lost reply, the time limit) holds the value it
+// sent for such a field, and the next save sends it again (#2019). A held
+// value goes:
+// - when a save carrying it is refused (400 or 409): what the server said
+//   no to is not on the form any more to fix, and sending it again would be
+//   refused again (#2020);
+// - when the form's hidden fields (the connection shown) are no longer the
+//   ones it was sent with, or a change of connection lands (clearEdits): it
+//   was typed for the old connection (#2021).
+// A field that leaves before it was ever posted takes its edit with it.
+//
+// A control whose edit stands for other named fields (a slider beside its
+// number box, one box of a price pair) names them in data-edits: one name,
+// or a JSON array of names when a name may hold a space (a model id). A
+// control whose edit makes an earlier edit of another field meaningless
+// (a new embeddings model, for a price sent for the old one) names that
+// field in data-drops-edits, and its mark goes.
+type Mark = { at: number; held?: { values: FormDataEntryValue[]; under: string } };
 const edited = new WeakMap<HTMLFormElement, Map<string, Mark>>();
+
+function namesIn(attribute: string | undefined): string[] {
+	if (!attribute?.startsWith('[')) return attribute ? [attribute] : [];
+	try {
+		const names: unknown = JSON.parse(attribute);
+		if (Array.isArray(names)) return names.filter((name) => typeof name === 'string' && name);
+	} catch {
+		// Not a list: no names.
+	}
+	return [];
+}
 
 function markEdited(target: Element | null) {
 	// A form control: an input, a select or a textarea.
 	const field = target as Partial<HTMLInputElement> | null;
 	const form = field?.form;
-	const names = (field?.dataset?.edits ?? field?.name ?? '').split(' ').filter(Boolean);
-	if (!form || names.length === 0 || form.dataset?.editedOnly === undefined) return;
+	if (!form || form.dataset?.editedOnly === undefined) return;
+	const names = field.dataset?.edits
+		? namesIn(field.dataset.edits)
+		: field.name
+			? [field.name]
+			: [];
+	if (names.length === 0) return;
 	let marks = edited.get(form);
 	if (!marks) edited.set(form, (marks = new Map()));
 	edits += 1;
-	for (const name of names) marks.set(name, { at: edits, held: marks.get(name)?.held });
+	for (const name of namesIn(field.dataset?.dropsEdits)) marks.delete(name);
+	// A new edit replaces whatever an earlier save held for the field.
+	for (const name of names) marks.set(name, { at: edits });
+}
+
+function isHidden(form: HTMLFormElement, name: string): boolean {
+	const field = form.elements.namedItem(name);
+	return field instanceof HTMLInputElement && field.type === 'hidden';
+}
+
+// The values a save posts in the form's hidden fields: the connection it was
+// shown with.
+function hiddenValues(form: HTMLFormElement, data: FormData): string {
+	const values: [string, string][] = [];
+	for (const element of form.elements) {
+		const field = element as HTMLInputElement;
+		if (field.type === 'hidden' && field.name)
+			values.push([field.name, String(data.get(field.name))]);
+	}
+	return JSON.stringify(values);
 }
 
 function keepEdited(form: HTMLFormElement, data: FormData) {
 	const marks = edited.get(form) ?? new Map<string, Mark>();
 	for (const name of new Set(data.keys())) {
-		const field = form.elements.namedItem(name);
-		const hidden = field instanceof HTMLInputElement && field.type === 'hidden';
-		if (!hidden && !marks.has(name)) data.delete(name);
+		if (!isHidden(form, name) && !marks.has(name)) data.delete(name);
 	}
+	const under = hiddenValues(form, data);
 	for (const [name, mark] of [...marks]) {
-		if (!data.has(name)) {
-			const field = form.elements.namedItem(name);
-			// An unchecked box posts nothing.
-			if (field instanceof HTMLInputElement && field.type === 'checkbox') data.set(name, '');
-			else if (field) continue;
-			else if (mark.held) for (const value of mark.held) data.append(name, value);
-			else {
-				marks.delete(name);
-				continue;
-			}
-		}
-		mark.held = data.getAll(name);
+		if (data.has(name)) continue;
+		const field = form.elements.namedItem(name);
+		// An unchecked box posts nothing.
+		if (field instanceof HTMLInputElement && field.type === 'checkbox') data.set(name, '');
+		else if (field) continue;
+		else if (mark.held?.under === under)
+			for (const value of mark.held.values) data.append(name, value);
+		else marks.delete(name);
+	}
+}
+
+// A save that got no answer holds what it sent for the fields that have left
+// the form, and the save queued next carries them.
+function holdUnanswered(form: HTMLFormElement, save: Save) {
+	if (form.dataset?.editedOnly === undefined) return;
+	let marks = edited.get(form);
+	if (!marks) edited.set(form, (marks = new Map()));
+	const under = hiddenValues(form, save.data);
+	for (const name of new Set(save.data.keys())) {
+		if (name === SAVE_ORDER_FIELD || form.elements.namedItem(name)) continue;
+		const mark = marks.get(name);
+		// An edit made since was sent by a later save, which holds it in turn.
+		if (mark && mark.at > save.at) continue;
+		marks.set(name, { at: mark?.at ?? save.at, held: { values: save.data.getAll(name), under } });
+	}
+	const next = queues.get(form)?.[0];
+	if (next && hiddenValues(form, next.data) === under) mergeEdited(form, save, next);
+}
+
+// A refused save: an edit whose field has left the form goes, and what the
+// others hold is no longer sent once they leave.
+function dropRefused(form: HTMLFormElement) {
+	const marks = edited.get(form);
+	for (const [name, mark] of [...(marks ?? [])]) {
+		if (!form.elements.namedItem(name)) marks!.delete(name);
+		else mark.held = undefined;
 	}
 }
 
 // A plain save that replaces a queued one also carries the edits only the
-// replaced one had.
+// replaced one had, unless an edit since made one meaningless
+// (data-drops-edits).
 function mergeEdited(form: HTMLFormElement, replaced: Save, save: Save) {
 	if (form.dataset?.editedOnly === undefined) return;
+	const marks = edited.get(form);
 	for (const name of new Set(replaced.data.keys())) {
-		if (save.data.has(name)) continue;
+		if (save.data.has(name) || name === SAVE_ORDER_FIELD) continue;
+		if (form.elements.namedItem(name) && !marks?.has(name)) continue;
 		for (const value of replaced.data.getAll(name)) save.data.append(name, value);
 	}
 }
@@ -472,12 +550,15 @@ function markSaved(form: HTMLFormElement, save: Save) {
 	}
 }
 
-// Empties the fields `drop` names, with their edits and typed text, once
-// the server has cleared what they hold (a change of connection), so nothing
-// typed for the old one is posted under the new one.
+// Once a change of connection has landed: empties the fields `drop` names,
+// with their edits and typed text, since the server has cleared what they
+// hold, and drops every edit whose field has left the form. Nothing typed for
+// the old connection is posted under the new one.
 export function clearEdits(form: HTMLFormElement, drop: (name: string) => boolean) {
 	const marks = edited.get(form);
-	for (const name of [...(marks?.keys() ?? [])]) if (drop(name)) marks!.delete(name);
+	for (const name of [...(marks?.keys() ?? [])]) {
+		if (drop(name) || !form.elements.namedItem(name)) marks!.delete(name);
+	}
 	for (const element of form.elements) {
 		const field = element as HTMLInputElement;
 		if (!field.name || field.type === 'hidden' || !drop(field.name)) continue;

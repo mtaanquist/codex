@@ -273,9 +273,12 @@
 	// before it counts what it clears. Test connection is waited for too, or
 	// its answer would land after the change and replace what the change
 	// said (#2015). Discover models saves nothing and is not waited for.
+	// `testing` says a Test connection press is on its way, so a change
+	// waiting for it can say so.
 	function counted(submit: SubmitFunction) {
 		let form: HTMLFormElement | undefined;
 		let sending = 0;
+		let presses = $state(0);
 		return {
 			submit: (async (input) => {
 				form = input.formElement;
@@ -283,15 +286,21 @@
 				if (typeof after !== 'function' || input.submitter?.dataset.noAutosave !== undefined) {
 					return after;
 				}
+				const press = input.submitter?.hasAttribute('formaction') === true;
 				sending += 1;
+				if (press) presses += 1;
 				return async (answer) => {
 					try {
 						await after(answer);
 					} finally {
 						sending -= 1;
+						if (press) presses -= 1;
 					}
 				};
 			}) satisfies SubmitFunction,
+			get testing() {
+				return presses > 0;
+			},
 			async settled() {
 				while (sending > 0 || (form && saveHeld(form))) {
 					await new Promise((resolve) => setTimeout(resolve, 50));
@@ -441,7 +450,10 @@
 	// pair with one box filled waits for the other before it saves. A change
 	// elsewhere on the form still saves, and the reply names the unfinished pair.
 	// An edit of either box marks both (data-edits), so a pair is always
-	// posted whole.
+	// posted whole. A model id may hold a space, so the names go as a list.
+	function priceEdits(model: string): string {
+		return JSON.stringify([`price-in-${model}`, `price-out-${model}`]);
+	}
 	function holdHalfPrice(event: Event & { currentTarget: HTMLElement }) {
 		const filled = [...event.currentTarget.querySelectorAll('input')].filter(
 			(box) => box.value.trim() !== ''
@@ -577,12 +589,15 @@
 				keyCleared: () => (apiKeyCleared = true),
 				mayClear,
 				onChanged: () => {
+					// A new provider always starts the picks, typed prices and extra
+					// settings afresh, whatever was there to ask about (#2021).
+					const switched = provider !== shown.provider;
+					const clears = (kind: ConnectionClear) => switched || mayClear.includes(kind);
 					const roles = new Set<string>(ROLE_META.map((role) => role.id));
 					const cleared = (name: string) =>
-						(mayClear.includes('picks') && roles.has(name)) ||
-						(mayClear.includes('prices') && name.startsWith('price-')) ||
-						(mayClear.includes('extraParams') &&
-							(name === 'extraParams' || name.endsWith('-extraParams')));
+						(clears('picks') && roles.has(name)) ||
+						(clears('prices') && name.startsWith('price-')) ||
+						(clears('extraParams') && (name === 'extraParams' || name.endsWith('-extraParams')));
 					for (const form of [endpointForm, modelsForm]) if (form) clearEdits(form, cleared);
 				}
 			});
@@ -1265,6 +1280,9 @@
 						{/each}
 						<option value="custom">Custom endpoint</option>
 					</select>
+					{#if assistantSettling && endpointSaves.testing}
+						<p class="field-hint" role="status">Waiting for Test connection to finish...</p>
+					{/if}
 					{#if activePreset}
 						<p class="field-hint">
 							<a href={activePreset.docsUrl} target="_blank" rel="external noopener noreferrer">
@@ -1616,7 +1634,7 @@
 												min="0"
 												step="any"
 												name="price-in-{model}"
-												data-edits="price-in-{model} price-out-{model}"
+												data-edits={priceEdits(model)}
 												aria-label="{model} price per million tokens sent, in dollars"
 												value={perMillionValue(manualPricing[model]?.prompt)}
 												placeholder={discoveredPricing[model]
@@ -1629,7 +1647,7 @@
 												min="0"
 												step="any"
 												name="price-out-{model}"
-												data-edits="price-in-{model} price-out-{model}"
+												data-edits={priceEdits(model)}
 												aria-label="{model} price per million tokens received, in dollars"
 												value={perMillionValue(manualPricing[model]?.completion)}
 												placeholder={discoveredPricing[model]
@@ -1741,6 +1759,9 @@
 						{/each}
 						<option value="custom">Custom endpoint</option>
 					</select>
+					{#if embeddingsSettling && embeddingsSaves.testing}
+						<p class="field-hint" role="status">Waiting for Test embeddings to finish...</p>
+					{/if}
 					{#if embeddingPreset}
 						<p class="field-hint">
 							<a href={embeddingPreset.docsUrl} target="_blank" rel="external noopener noreferrer">
@@ -1830,6 +1851,7 @@
 						<input
 							id="embeddings_model"
 							name="embeddingsModel"
+							data-drops-edits="embeddingsPrice"
 							type="text"
 							class="input"
 							spellcheck="false"

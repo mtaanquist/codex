@@ -10,7 +10,11 @@ import {
 	type ProviderId
 } from './providers/presets.ts';
 import { suggestedModel } from './providers/model-guide.ts';
-import { RESERVED_PARAM_KEYS, reservedParamKeys } from './providers/reserved.ts';
+import {
+	RESERVED_PARAM_KEYS,
+	reservedParamKeys,
+	reservedParamsMessage
+} from '../../reserved-params.ts';
 import {
 	ASSISTANT_ROLES,
 	EFFORT_LEVELS,
@@ -49,8 +53,8 @@ export type { AssistantRole, EffortLevel, ExtraParams, RoleTuning, TuningMap };
 export type ModelMap = Partial<Record<AssistantRole, string>>;
 
 // The fields an adapter owns, which a stored parameter may never rewrite, live
-// with the adapters (./providers/reserved) because they are wire-format
-// knowledge. Re-exported here so callers of the config keep one import.
+// in #lib/reserved-params, which the settings page can check them with too.
+// Re-exported here so callers of the config keep one import.
 export { RESERVED_PARAM_KEYS, reservedParamKeys };
 
 function normaliseExtraParams(raw: unknown): ExtraParams | undefined {
@@ -920,11 +924,7 @@ async function writeAccountLlmConfig(
 		if (extras) for (const key of reservedParamKeys(extras)) reserved.add(key);
 	}
 	if (reserved.size > 0) {
-		const names = [...reserved].sort().join(', ');
-		return {
-			ok: false,
-			reason: `Codex sets ${names} itself. Remove ${reserved.size === 1 ? 'it' : 'them'} from your extra settings.`
-		};
+		return { ok: false, reason: reservedParamsMessage([...reserved]) };
 	}
 
 	// A change of connection clears what belonged to the old one, unless this
