@@ -536,11 +536,11 @@ primitive's own class too, but do not copy the pattern.
   box when it loses focus with a changed value), counting the page data and
   what the forms hold; for an Assistant provider switch that is the key, the
   role picks, the universe and story model choices, the extra request settings
-  (account and per role), and the typed prices. It posts what it counted (`mayClear`), and the server refuses
-  it with a 409 when it would clear anything else (saved in another tab
-  meanwhile), so nothing goes without being asked about. The reply names
-  everything it cleared. The rest of the form, and any form whose fields belong
-  to the connection (Models), waits in a `.settings-wait` wrapper made `inert`
+  (account and per role), and the typed prices. It posts what it counted
+  (`mayClear`), and the server refuses it with a 409 when it would clear
+  anything else (saved in another tab meanwhile), so nothing goes without
+  being asked about. The reply names everything it cleared. The rest of the
+  form, and any form whose fields belong to the connection (Models), waits in a `.settings-wait` wrapper made `inert`
   while it posts, and the page data reloads after. The post and the reload
   each have the save time limit; no answer in time counts as not known. The
   server writes nothing once the post's request is aborted. A Discover models
@@ -583,16 +583,18 @@ primitive's own class too, but do not copy the pattern.
   edit in the price boxes of a model no longer picked goes with its row,
   since a price only matters for a model in use. A 409 on a
   `data-edited-only` form means the writer makes the change again: every
-  edit of the form goes and each control shows the stored value the reload
-  brings (`rendered`, recorded when the writer first reaches a control and
-  kept up to date as saves land and reloads write into it), except a password
-  box, whose page handles a key typed for another connection. A 409 on the
-  Tune save opens the window again on the stored settings with the server's
-  message. A change of connection that lands empties the
-  fields it cleared on the server (picks, typed prices, extra settings, always
-  all three on a new provider; the embeddings model and price), with their
-  edits and typed text (`clearEdits`). Its actions write only the fields posted and
-  never compare with what the page showed, so per field the last edit to land
+  edit of the form goes except a password box's, and the page builds the
+  form's body again from the reloaded data (a `{#key}` block counted by
+  `rebuildOnStale` in `AccountAssistant.svelte`), since a reload writes a
+  control only when its stored value changed. The key box's text is read
+  before the rebuild and written back after, and `keyBox` then empties it if
+  it was typed for another connection. A 409 on the Tune save opens the
+  window again on the stored settings with the server's message. A change of
+  connection that lands empties the fields it cleared on the server (picks,
+  typed prices, extra settings, always all three on a new provider; the
+  embeddings model and price), with their edits and typed text
+  (`clearEdits`). Its actions write only the fields posted and never compare
+  with what the page showed, so per field the last edit to land
   wins and a stale tab never writes a field it did not edit. The Models save
   lays its posted picks, tuning, context windows and prices over the stored
   maps under the users-row lock (`patch` in `SaveAccountInput`). A button

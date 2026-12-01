@@ -1576,6 +1576,117 @@ test('prices refused because the endpoint moved are not sent again', async ({ pa
 	expect(stored.rows[0].prices ?? {}).toEqual({});
 });
 
+// #2025 review: a 409 builds the form again from the stored settings, so no
+// control keeps a value from before a change that landed.
+test('after a landed switch and a 409 the provider shows what is stored', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-endpoint');
+	const provider = section.getByLabel('Provider', { exact: true });
+	const switched = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await provider.selectOption('openai');
+	await switched;
+	await expect(provider).toHaveValue('openai');
+	// Another tab goes back to a custom endpoint.
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"provider":"custom","endpoint":"http://other-tab.local/v1"}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const key = section.getByLabel('API key', { exact: true });
+	await key.fill('sk-for-openai');
+	const cap = section.getByLabel('Spend cap per background run (USD)', { exact: true });
+	const refused = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
+	await cap.fill('7');
+	await cap.blur();
+	expect((await refused).status()).toBe(409);
+	await expect(provider).toHaveValue('custom');
+	await expect(section.getByLabel('Base URL', { exact: true })).toHaveValue(
+		'http://other-tab.local/v1'
+	);
+	await expect(cap).toHaveValue('');
+	// The key was typed for OpenAI, so it is not kept for the custom server.
+	await expect(key).toHaveValue('');
+	const stored = await withDb((pool) =>
+		pool.query<{ key: unknown }>(
+			`select llm_config->'apiKeyEnc' as key from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].key ?? null).toBeNull();
+});
+
+test('a 409 shows a box toggled from its label as stored', async ({ page }) => {
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = $2 where email = $1`, [
+			EMAIL,
+			JSON.stringify({
+				enabled: true,
+				provider: 'custom',
+				endpoint: ENDPOINT,
+				embeddings: {
+					enabled: true,
+					provider: 'custom',
+					endpoint: 'http://localhost:11434/v1',
+					model: 'nomic-embed-text'
+				}
+			})
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = jsonb_set(llm_config, '{embeddings,endpoint}', '"http://other-tab.local/v1"') where email = $1`,
+			[EMAIL]
+		)
+	);
+	const enabled = section.getByRole('checkbox', { name: 'Use embeddings' });
+	const refused = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await section.getByText('Use embeddings', { exact: true }).click();
+	expect((await refused).status()).toBe(409);
+	await expect(enabled).toBeChecked();
+});
+
+test('a 409 after a move that cleared the prices does not bring them back', async ({ page }) => {
+	await seed(PRICED);
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = llm_config || $2::jsonb where email = $1`, [
+			EMAIL,
+			JSON.stringify({ models: { chat: 'priced-model' } })
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const models = page.locator('#assistant-models');
+	const priceIn = models.getByLabel('priced-model price per million tokens sent, in dollars');
+	await expect(priceIn).toHaveValue('2');
+	const url = page.getByLabel('Base URL', { exact: true });
+	await url.fill('http://other.local:11434/v1');
+	await url.blur();
+	const moved = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await confirmPrompt(page, 'Change base URL');
+	await moved;
+	await expect(priceIn).toHaveValue('');
+	// The reload after the move has landed before the other tab moves on.
+	await expect(models.locator('input[name="shownEndpoint"]')).toHaveValue(
+		'http://other.local:11434/v1'
+	);
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"endpoint":"http://third.local/v1"}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const context = models.getByLabel('priced-model context window in tokens');
+	const refused = page.waitForResponse(/\?\/saveAssistantModels$/);
+	await context.fill('32000');
+	await context.blur();
+	expect((await refused).status()).toBe(409);
+	await expect(priceIn).toHaveValue('');
+	await expect(context).toHaveValue('');
+});
+
 // #2015: a change of provider waits for a Test connection press on its way,
 // so the press's answer cannot replace what the change said.
 test('a provider switch waits for a Test connection press on its way', async ({ page }) => {

@@ -44,13 +44,18 @@ rather than per-field patches. A mark now never outlives the control that
 made it (a mark records its control), so a Tune edit cancelled and a window
 opened again under the same names posts nothing stale; closing the window
 also forgets its role's edits. And a 409 on any edited-only form now means
-"make your change again": every mark goes, typed text is not put back, and
-each control shows the stored value the reload brings. Svelte writes a field
-only when its stored value changes, so the page records what each control
-showed before the writer reached it (`rendered`), updates it as saves land
-and reloads write in, and puts it back. The key box keeps its own handling.
-A 409 on the Tune save opens the window again on the stored settings with
-the server's message. `submitAndWait` skips the browser's checks of other
+"make your change again": every mark but the key box's goes, and the page
+builds the form's body again from the reloaded data (a `{#key}` block per
+form, counted by `rebuildOnStale`), since Svelte writes a control only when
+its stored value changes. The key box's text is read before the rebuild and
+written back after, and `keyBox` then empties it if it was typed for another
+connection. A first try put each control back to what it showed before the
+writer reached it (`rendered`), and a third review found that record went
+stale (a landed connection change, a box toggled from its label, a mark
+dropped before its save landed), once putting a provider back over the
+stored one; building the form again has no such record to keep. A 409 on
+the Tune save opens the window again on the stored settings with the
+server's message. `submitAndWait` skips the browser's checks of other
 boxes, and a blur inside the Tune window no longer retries a failed save of
 the form (`data-saved-apart`).
 

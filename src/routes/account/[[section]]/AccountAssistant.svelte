@@ -278,6 +278,39 @@
 	// said (#2015). Discover models saves nothing and is not waited for.
 	// `testing` says a Test connection press is on its way or queued, so a change
 	// waiting for it can say so.
+	// A refusal with status 409 says the page was out of date: autosaveSubmit
+	// forgets the form's edits, and the form's body is built again from the
+	// reloaded data, so every control shows what is stored (a reload alone
+	// writes a control only when its stored value changed). A key still in the
+	// key box is kept, and marked edited again: keyBox decides what happens to
+	// it once the reload shows the stored connection.
+	const rebuilt = $state({ endpoint: 0, models: 0, embeddings: 0 });
+	function rebuildOnStale(
+		submit: SubmitFunction,
+		body: keyof typeof rebuilt,
+		keyName?: string
+	): SubmitFunction {
+		return async (input) => {
+			const after = await submit(input);
+			if (typeof after !== 'function') return after;
+			return async (answer) => {
+				await after(answer);
+				const { result } = answer;
+				if (result.type !== 'failure' || result.status !== 409) return;
+				const form = input.formElement;
+				const keyBefore = keyName ? form.elements.namedItem(keyName) : null;
+				const key = keyBefore instanceof HTMLInputElement ? keyBefore.value : '';
+				rebuilt[body] += 1;
+				await tick();
+				const box = keyName ? form.elements.namedItem(keyName) : null;
+				if (key && box instanceof HTMLInputElement) {
+					box.value = key;
+					box.dispatchEvent(new Event('input', { bubbles: true }));
+				}
+			};
+		};
+	}
+
 	function counted(submit: SubmitFunction) {
 		let form: HTMLFormElement | undefined;
 		let sending = 0;
@@ -571,12 +604,12 @@
 		cleared: () => (apiKeyCleared = true),
 		typed: () => (apiKeyCleared = false)
 	});
-	const endpointSaves = counted(saveAssistantEndpoint);
+	const endpointSaves = counted(rebuildOnStale(saveAssistantEndpoint, 'endpoint', 'apiKey'));
 	const saveEndpointForm = unlessChanging(
 		assistantKey.submit(endpointSaves.submit),
 		() => assistantChanging !== null
 	);
-	const modelsSaves = counted(dropStaleDiscovery(autosaveSubmit));
+	const modelsSaves = counted(rebuildOnStale(dropStaleDiscovery(autosaveSubmit), 'models'));
 	// A change of connection waits for the saves of the forms it clears on
 	// their way, so what it asks about is what they stored.
 	let assistantSettling = $state(false);
@@ -782,7 +815,7 @@
 		cleared: () => (embeddingKeyCleared = true),
 		typed: () => (embeddingKeyCleared = false)
 	});
-	const embeddingsSaves = counted(saveEmbeddings);
+	const embeddingsSaves = counted(rebuildOnStale(saveEmbeddings, 'embeddings', 'embeddingsApiKey'));
 	const saveEmbeddingsForm = unlessChanging(
 		embeddingsKey.submit(embeddingsSaves.submit),
 		() => embeddingsChanging !== null
@@ -1285,242 +1318,247 @@
 				use:enhance={saveEndpointForm}
 				onchange={autosubmitForm}
 			>
-				<!-- A save shown for another provider or base URL than the stored one is refused. -->
-				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
-				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
-				<!-- The provider and base URL change on their own (changeConnection), not with a save. -->
-				<div class="field">
-					<label for="assistant_provider">Provider</label>
-					<select
-						id="assistant_provider"
-						class="select"
-						data-no-autosave
-						value={selectedProvider}
-						disabled={assistantChanging !== null || assistantSettling}
-						onchange={switchProvider}
-					>
-						{#each data.providers as preset (preset.id)}
-							<option value={preset.id}>{preset.label}</option>
-						{/each}
-						<option value="custom">Custom endpoint</option>
-					</select>
-					{#if assistantSettling && endpointSaves.testing}
-						<p class="field-hint" role="status">Waiting for Test connection to finish...</p>
-					{/if}
-					{#if activePreset}
-						<p class="field-hint">
-							<a href={activePreset.docsUrl} target="_blank" rel="external noopener noreferrer">
-								Get an API key
-							</a>
-							from {activePreset.label}.
-						</p>
-					{/if}
-				</div>
-				<div class="field">
-					<label for="endpoint">Base URL</label>
-					{#if activePreset}
-						<input
-							id="endpoint"
-							type="url"
-							class="input"
-							data-no-autosave
-							value={activePreset.baseUrl}
-							readonly
-						/>
-						<p class="field-hint">Set by the provider you picked.</p>
-					{:else}
-						<input
-							bind:this={endpointBox}
-							id="endpoint"
-							type="url"
-							class="input"
-							data-no-autosave
-							value={assistantChanging?.endpoint ?? data.assistant.endpoint}
-							disabled={assistantChanging !== null || assistantSettling}
-							placeholder="http://ollama.local:11434/v1"
-							onchange={changeEndpoint}
-							onkeydown={(event) => {
-								if (event.key === 'Enter') {
-									event.preventDefault();
-									event.currentTarget.blur();
-								}
-							}}
-						/>
-						<p class="field-hint">
-							Example: <code style="font-family: var(--font-mono); font-size: 12px;">
-								http://ollama.local:11434/v1
-							</code> for Ollama, or any other OpenAI-compatible endpoint. The new address is used once
-							you leave the box.
-						</p>
-					{/if}
-				</div>
-				<div
-					class="settings-wait"
-					inert={assistantChanging !== null}
-					aria-busy={assistantChanging !== null}
-				>
+				<!-- Built again from the stored settings after a 409 (rebuildOnStale). -->
+				{#key rebuilt.endpoint}
+					<!-- A save shown for another provider or base URL than the stored one is refused. -->
+					<input type="hidden" name="shownProvider" value={data.assistant.provider} />
+					<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
+					<!-- The provider and base URL change on their own (changeConnection), not with a save. -->
 					<div class="field">
-						<label for="api_key">API key</label>
-						<input
-							bind:this={apiKeyField}
-							id="api_key"
-							name="apiKey"
-							type="password"
-							class="input"
-							autocomplete="off"
-							placeholder={data.assistant.hasKey
-								? 'Saved. Leave blank to keep it.'
-								: (activePreset?.keyHint ?? '')}
-							onbeforeinput={assistantKey.onbeforeinput}
-							oninput={assistantKey.oninput}
-						/>
-						<p class="field-hint">
-							{#if apiKeyCleared}
-								The key you typed is not used here, because the provider or base URL changed. Enter
-								the key for the provider and base URL shown above if they need one.
-							{:else}
-								Leave blank to keep your saved key. Not every endpoint needs one.
-							{/if}
-						</p>
-					</div>
-					{#if anthropicShown}
-						<div class="field">
-							<label class="check-row">
-								<input type="checkbox" name="webSearch" checked={data.assistant.webSearch} />
-								Let the assistant search the web
-							</label>
+						<label for="assistant_provider">Provider</label>
+						<select
+							id="assistant_provider"
+							class="select"
+							data-no-autosave
+							value={selectedProvider}
+							disabled={assistantChanging !== null || assistantSettling}
+							onchange={switchProvider}
+						>
+							{#each data.providers as preset (preset.id)}
+								<option value={preset.id}>{preset.label}</option>
+							{/each}
+							<option value="custom">Custom endpoint</option>
+						</select>
+						{#if assistantSettling && endpointSaves.testing}
+							<p class="field-hint" role="status">Waiting for Test connection to finish...</p>
+						{/if}
+						{#if activePreset}
 							<p class="field-hint">
-								Claude can look things up while it works, on Anthropic's servers rather than yours.
-								It only does so in a universe you have marked as an established setting, where it
-								may need to check your draft against a published world's canon. Searches are part of
-								what Anthropic bills you for.
+								<a href={activePreset.docsUrl} target="_blank" rel="external noopener noreferrer">
+									Get an API key
+								</a>
+								from {activePreset.label}.
+							</p>
+						{/if}
+					</div>
+					<div class="field">
+						<label for="endpoint">Base URL</label>
+						{#if activePreset}
+							<input
+								id="endpoint"
+								type="url"
+								class="input"
+								data-no-autosave
+								value={activePreset.baseUrl}
+								readonly
+							/>
+							<p class="field-hint">Set by the provider you picked.</p>
+						{:else}
+							<input
+								bind:this={endpointBox}
+								id="endpoint"
+								type="url"
+								class="input"
+								data-no-autosave
+								value={assistantChanging?.endpoint ?? data.assistant.endpoint}
+								disabled={assistantChanging !== null || assistantSettling}
+								placeholder="http://ollama.local:11434/v1"
+								onchange={changeEndpoint}
+								onkeydown={(event) => {
+									if (event.key === 'Enter') {
+										event.preventDefault();
+										event.currentTarget.blur();
+									}
+								}}
+							/>
+							<p class="field-hint">
+								Example: <code style="font-family: var(--font-mono); font-size: 12px;">
+									http://ollama.local:11434/v1
+								</code> for Ollama, or any other OpenAI-compatible endpoint. The new address is used once
+								you leave the box.
+							</p>
+						{/if}
+					</div>
+					<div
+						class="settings-wait"
+						inert={assistantChanging !== null}
+						aria-busy={assistantChanging !== null}
+					>
+						<div class="field">
+							<label for="api_key">API key</label>
+							<input
+								bind:this={apiKeyField}
+								id="api_key"
+								name="apiKey"
+								type="password"
+								class="input"
+								autocomplete="off"
+								placeholder={data.assistant.hasKey
+									? 'Saved. Leave blank to keep it.'
+									: (activePreset?.keyHint ?? '')}
+								onbeforeinput={assistantKey.onbeforeinput}
+								oninput={assistantKey.oninput}
+							/>
+							<p class="field-hint">
+								{#if apiKeyCleared}
+									The key you typed is not used here, because the provider or base URL changed.
+									Enter the key for the provider and base URL shown above if they need one.
+								{:else}
+									Leave blank to keep your saved key. Not every endpoint needs one.
+								{/if}
 							</p>
 						</div>
+						{#if anthropicShown}
+							<div class="field">
+								<label class="check-row">
+									<input type="checkbox" name="webSearch" checked={data.assistant.webSearch} />
+									Let the assistant search the web
+								</label>
+								<p class="field-hint">
+									Claude can look things up while it works, on Anthropic's servers rather than
+									yours. It only does so in a universe you have marked as an established setting,
+									where it may need to check your draft against a published world's canon. Searches
+									are part of what Anthropic bills you for.
+								</p>
+							</div>
+							<div class="field">
+								<label for="cache_ttl">Keep repeated text ready for</label>
+								<select id="cache_ttl" name="cacheTtl" class="select">
+									<option value="5m" selected={data.assistant.cacheTtl !== '1h'}>5 minutes</option>
+									<option value="1h" selected={data.assistant.cacheTtl === '1h'}>1 hour</option>
+								</select>
+								<p class="field-hint">
+									Claude charges much less for text it was sent a short while ago, such as your
+									story notes going out again with each message. Choose 1 hour if you often pause
+									for more than 5 minutes between messages. With 1 hour, new text costs about twice
+									the normal price the first time it is sent.
+								</p>
+							</div>
+						{/if}
+						{#if extraParamsShown}
+							<div class="field">
+								<label for="extra_params">Extra request settings</label>
+								<input
+									id="extra_params"
+									name="extraParams"
+									type="text"
+									class="input"
+									spellcheck="false"
+									autocomplete="off"
+									value={paramsText(data.assistant.extraParams)}
+									placeholder={'{"top_p": 0.9}'}
+								/>
+								<p class="field-hint">
+									Anything else your endpoint expects, written as JSON and sent with every request.
+									Use this for settings Codex has no box for, such as a switch your server needs to
+									turn reasoning off, or sampler settings of your own. Check your server's
+									documentation for what it accepts. Leave it empty if you are not sure.
+								</p>
+							</div>
+						{/if}
 						<div class="field">
-							<label for="cache_ttl">Keep repeated text ready for</label>
-							<select id="cache_ttl" name="cacheTtl" class="select">
-								<option value="5m" selected={data.assistant.cacheTtl !== '1h'}>5 minutes</option>
-								<option value="1h" selected={data.assistant.cacheTtl === '1h'}>1 hour</option>
+							<label for="tool_profile">Tools offered</label>
+							<select id="tool_profile" name="toolProfile" class="select">
+								<option value="full" selected={data.assistant.toolProfile !== 'minimal'}>
+									All tools
+								</option>
+								<option value="minimal" selected={data.assistant.toolProfile === 'minimal'}>
+									Fewer tools
+								</option>
 							</select>
 							<p class="field-hint">
-								Claude charges much less for text it was sent a short while ago, such as your story
-								notes going out again with each message. Choose 1 hour if you often pause for more
-								than 5 minutes between messages. With 1 hour, new text costs about twice the normal
-								price the first time it is sent.
+								The assistant can look things up in your work and hand suggestions back. Pick Fewer
+								tools if your model is small or runs on your own machine: it then only reads a
+								scene, suggests an edit, and leaves a comment, which smaller models handle far more
+								reliably.
 							</p>
 						</div>
-					{/if}
-					{#if extraParamsShown}
 						<div class="field">
-							<label for="extra_params">Extra request settings</label>
+							<label for="tool_call_limit">Lookups per reply</label>
 							<input
-								id="extra_params"
-								name="extraParams"
-								type="text"
+								id="tool_call_limit"
+								name="toolCallLimit"
+								type="number"
 								class="input"
-								spellcheck="false"
-								autocomplete="off"
-								value={paramsText(data.assistant.extraParams)}
-								placeholder={'{"top_p": 0.9}'}
+								min="1"
+								max={data.toolCallLimitMax}
+								step="1"
+								value={data.assistant.toolCallBudget}
 							/>
 							<p class="field-hint">
-								Anything else your endpoint expects, written as JSON and sent with every request.
-								Use this for settings Codex has no box for, such as a switch your server needs to
-								turn reasoning off, or sampler settings of your own. Check your server's
-								documentation for what it accepts. Leave it empty if you are not sure.
+								How many times the Assistant may look something up (read a scene, check a character,
+								search your work) before it has to answer. This also applies to reviews. A question
+								about a whole chapter needs one lookup per scene. Raise it if replies say they ran
+								out of lookups; lower it if your endpoint charges per request. With Fewer tools, the
+								Assistant gets half this number.
 							</p>
 						</div>
-					{/if}
-					<div class="field">
-						<label for="tool_profile">Tools offered</label>
-						<select id="tool_profile" name="toolProfile" class="select">
-							<option value="full" selected={data.assistant.toolProfile !== 'minimal'}>
-								All tools
-							</option>
-							<option value="minimal" selected={data.assistant.toolProfile === 'minimal'}>
-								Fewer tools
-							</option>
-						</select>
-						<p class="field-hint">
-							The assistant can look things up in your work and hand suggestions back. Pick Fewer
-							tools if your model is small or runs on your own machine: it then only reads a scene,
-							suggests an edit, and leaves a comment, which smaller models handle far more reliably.
-						</p>
-					</div>
-					<div class="field">
-						<label for="tool_call_limit">Lookups per reply</label>
-						<input
-							id="tool_call_limit"
-							name="toolCallLimit"
-							type="number"
-							class="input"
-							min="1"
-							max={data.toolCallLimitMax}
-							step="1"
-							value={data.assistant.toolCallBudget}
-						/>
-						<p class="field-hint">
-							How many times the Assistant may look something up (read a scene, check a character,
-							search your work) before it has to answer. This also applies to reviews. A question
-							about a whole chapter needs one lookup per scene. Raise it if replies say they ran out
-							of lookups; lower it if your endpoint charges per request. With Fewer tools, the
-							Assistant gets half this number.
-						</p>
-					</div>
-					<div class="field">
-						<label for="spend_cap">Spend cap per background run (USD)</label>
-						<input
-							id="spend_cap"
-							name="spendCapUsd"
-							type="number"
-							class="input"
-							min="0"
-							step="0.01"
-							value={data.assistant.spendCapUsd ?? ''}
-							placeholder="No cap"
-						/>
-						<p class="field-hint">
-							A background run stops once it has spent about this much. Leave it empty for no cap.
-							<a href={resolve('/docs/[topic]', { topic: 'account' })}>How the cap works</a>
-						</p>
-					</div>
-					<div class="field">
-						<label for="spend_warn">Warn above (USD)</label>
-						<input
-							id="spend_warn"
-							name="spendWarnUsd"
-							type="number"
-							class="input"
-							min="0"
-							step="0.01"
-							value={data.assistant.spendWarnUsd ?? ''}
-							placeholder="2.00"
-						/>
-						<p class="field-hint">
-							Before a chapter or whole-story review starts, you are shown what it will send. Above
-							this figure the window asks you to confirm again.
-						</p>
-					</div>
-					<div class="settings-actions">
-						{#if form?.scope === 'assistant-test' && 'reply' in form && form.reply}
-							<FormStatus success={`Reply: ${form.reply}`} />
-						{:else}
-							<FormStatus
-								error={(form?.scope === 'assistant-test' || form?.scope === 'assistant-endpoint') &&
-								form.message &&
-								!('saved' in form && form.saved)
-									? form.message
-									: null}
-								success={form?.scope === 'assistant-endpoint' && form.saved
-									? (form.message ?? 'Saved.')
-									: null}
+						<div class="field">
+							<label for="spend_cap">Spend cap per background run (USD)</label>
+							<input
+								id="spend_cap"
+								name="spendCapUsd"
+								type="number"
+								class="input"
+								min="0"
+								step="0.01"
+								value={data.assistant.spendCapUsd ?? ''}
+								placeholder="No cap"
 							/>
-						{/if}
-						<button type="submit" class="btn btn-ghost" formaction={ownAction('testAssistant')}>
-							Test connection
-						</button>
+							<p class="field-hint">
+								A background run stops once it has spent about this much. Leave it empty for no cap.
+								<a href={resolve('/docs/[topic]', { topic: 'account' })}>How the cap works</a>
+							</p>
+						</div>
+						<div class="field">
+							<label for="spend_warn">Warn above (USD)</label>
+							<input
+								id="spend_warn"
+								name="spendWarnUsd"
+								type="number"
+								class="input"
+								min="0"
+								step="0.01"
+								value={data.assistant.spendWarnUsd ?? ''}
+								placeholder="2.00"
+							/>
+							<p class="field-hint">
+								Before a chapter or whole-story review starts, you are shown what it will send.
+								Above this figure the window asks you to confirm again.
+							</p>
+						</div>
+						<div class="settings-actions">
+							{#if form?.scope === 'assistant-test' && 'reply' in form && form.reply}
+								<FormStatus success={`Reply: ${form.reply}`} />
+							{:else}
+								<FormStatus
+									error={(form?.scope === 'assistant-test' ||
+										form?.scope === 'assistant-endpoint') &&
+									form.message &&
+									!('saved' in form && form.saved)
+										? form.message
+										: null}
+									success={form?.scope === 'assistant-endpoint' && form.saved
+										? (form.message ?? 'Saved.')
+										: null}
+								/>
+							{/if}
+							<button type="submit" class="btn btn-ghost" formaction={ownAction('testAssistant')}>
+								Test connection
+							</button>
+						</div>
 					</div>
-				</div>
+				{/key}
 			</form>
 		</div>
 	</div>
@@ -1542,192 +1580,196 @@
 				use:enhance={modelsSaves.submit}
 				onchange={autosubmitForm}
 			>
-				<!-- Held while the provider or base URL changes, as on the Endpoint form. -->
-				<div
-					class="settings-wait"
-					inert={assistantChanging !== null}
-					aria-busy={assistantChanging !== null}
-				>
-					<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
-					<input type="hidden" name="shownProvider" value={data.assistant.provider} />
-					<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
-					{#if discoveredModels.length > 20}
-						<div class="field">
-							<label for="model_filter">Filter models</label>
-							<input
-								id="model_filter"
-								type="search"
-								class="input"
-								data-no-autosave
-								bind:value={modelFilter}
-								placeholder="Type part of a model name"
-							/>
-							<p class="field-hint">
-								Narrows the lists below. Models you already picked always stay listed.
-							</p>
-						</div>
-					{/if}
-					<div class="role-table">
-						{#each ROLE_META as role (role.id)}
-							<div class="role-row">
-								<div class="role-row-label">
-									<div class="role-row-name">{role.name}</div>
-									<div class="role-row-hint">{role.hint}</div>
-									<div class="role-row-hint">Suggested: {suggestionLine(role.id)}.</div>
-								</div>
-								<div class="role-row-controls">
-									<select class="select" name={role.id}>
-										<option value="" selected={!savedModels[role.id]}>
-											{unpickedLabel(role.id)}
-										</option>
-										{#each modelOptions as model (model)}
-											<option value={model} selected={savedModels[role.id] === model}>
-												{modelLabel(model)}
-											</option>
-										{/each}
-									</select>
-									<div class="role-row-tune">
-										<span class="role-row-summary" title={tuningSummary(role.id)}>
-											{tuningSummary(role.id)}
-										</span>
-										<button
-											type="button"
-											class="btn btn-ghost btn-sm"
-											aria-label="Tune {role.name}"
-											onclick={(event) => openTuning(role, event)}
-										>
-											Tune
-										</button>
-									</div>
-								</div>
+				<!-- Built again from the stored settings after a 409 (rebuildOnStale). -->
+				{#key rebuilt.models}
+					<!-- Held while the provider or base URL changes, as on the Endpoint form. -->
+					<div
+						class="settings-wait"
+						inert={assistantChanging !== null}
+						aria-busy={assistantChanging !== null}
+					>
+						<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
+						<input type="hidden" name="shownProvider" value={data.assistant.provider} />
+						<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
+						{#if discoveredModels.length > 20}
+							<div class="field">
+								<label for="model_filter">Filter models</label>
+								<input
+									id="model_filter"
+									type="search"
+									class="input"
+									data-no-autosave
+									bind:value={modelFilter}
+									placeholder="Type part of a model name"
+								/>
+								<p class="field-hint">
+									Narrows the lists below. Models you already picked always stay listed.
+								</p>
 							</div>
-						{/each}
-					</div>
-					<p class="field-hint">
-						Pick a model for each role; the suggestion under each name is a good place to start for
-						the provider you picked. Tune opens that role's thinking, temperature, and reply length.
-					</p>
-					{#if tuningRole}
-						<!-- Rendered inside the form so its fields save with the table. Only
-					     the fields edited in it are posted. -->
-						{#key `${tuningRole.id} ${tuningOpened}`}
-							<RoleTuningModal
-								role={tuningRole}
-								suggestion={suggestionLine(tuningRole.id)}
-								saved={savedTuning[tuningRole.id] ?? {}}
-								anthropic={anthropicShown}
-								model={runningModel(tuningRole.id)}
-								contextWindow={savedModels[tuningRole.id]
-									? contextWindow(savedModels[tuningRole.id]!)
-									: undefined}
-								notice={tuningNotice}
-								onSave={saveTuning}
-								onClose={closeTuning}
-							/>
-						{/key}
-					{/if}
-					{#if chosenModels.length > 0}
+						{/if}
 						<div class="role-table">
-							{#each chosenModels as model (model)}
+							{#each ROLE_META as role (role.id)}
 								<div class="role-row">
 									<div class="role-row-label">
-										<div class="role-row-name">{model}</div>
-										<div class="role-row-hint">
-											{#if discoveredContext[model]}
-												Your endpoint reports {formatNumber(discoveredContext[model])} tokens.
-											{:else}
-												Your endpoint does not report a context window.
-											{/if}
-										</div>
+										<div class="role-row-name">{role.name}</div>
+										<div class="role-row-hint">{role.hint}</div>
+										<div class="role-row-hint">Suggested: {suggestionLine(role.id)}.</div>
 									</div>
 									<div class="role-row-controls">
-										<input
-											class="input"
-											type="number"
-											min="1"
-											step="1"
-											name="context-{model}"
-											aria-label="{model} context window in tokens"
-											value={manualContext[model] ?? ''}
-											placeholder={discoveredContext[model]
-												? String(discoveredContext[model])
-												: 'Context window in tokens'}
-										/>
-										<div class="price-pair" onchange={holdHalfPrice}>
-											<input
-												class="input"
-												type="number"
-												min="0"
-												step="any"
-												name="price-in-{model}"
-												data-edits={priceEdits(model)}
-												aria-label="{model} price per million tokens sent, in dollars"
-												value={perMillionValue(manualPricing[model]?.prompt)}
-												placeholder={discoveredPricing[model]
-													? perMillionValue(discoveredPricing[model].prompt)
-													: 'Price in'}
-											/>
-											<input
-												class="input"
-												type="number"
-												min="0"
-												step="any"
-												name="price-out-{model}"
-												data-edits={priceEdits(model)}
-												aria-label="{model} price per million tokens received, in dollars"
-												value={perMillionValue(manualPricing[model]?.completion)}
-												placeholder={discoveredPricing[model]
-													? perMillionValue(discoveredPricing[model].completion)
-													: 'Price out'}
-											/>
+										<select class="select" name={role.id}>
+											<option value="" selected={!savedModels[role.id]}>
+												{unpickedLabel(role.id)}
+											</option>
+											{#each modelOptions as model (model)}
+												<option value={model} selected={savedModels[role.id] === model}>
+													{modelLabel(model)}
+												</option>
+											{/each}
+										</select>
+										<div class="role-row-tune">
+											<span class="role-row-summary" title={tuningSummary(role.id)}>
+												{tuningSummary(role.id)}
+											</span>
+											<button
+												type="button"
+												class="btn btn-ghost btn-sm"
+												aria-label="Tune {role.name}"
+												onclick={(event) => openTuning(role, event)}
+											>
+												Tune
+											</button>
 										</div>
 									</div>
 								</div>
 							{/each}
 						</div>
 						<p class="field-hint">
-							The context window is how much text a model can take in one request, counted in
-							tokens. Type a number to set it yourself; what you type is kept when you discover
-							models again. Leave a box empty to use what your endpoint reports. If you run the
-							model yourself, enter the size you started the server with, which is often smaller
-							than the model can handle.
+							Pick a model for each role; the suggestion under each name is a good place to start
+							for the provider you picked. Tune opens that role's thinking, temperature, and reply
+							length.
 						</p>
-						<p class="field-hint">
-							Prices are in dollars per million tokens: what you send (in) and what the model writes
-							back (out). If your endpoint does not report prices, look them up on your provider's
-							pricing page and type both in. Cost estimates and the spend cap need them. What you
-							type is kept when you discover models again; leave both boxes empty to use what your
-							endpoint reports. If you switch provider or move a custom endpoint to another server,
-							the prices you typed are cleared, so enter them again.
-						</p>
-					{/if}
-					<div class="settings-actions">
-						{#if form?.scope === 'assistant-discover' && 'models' in form}
-							<FormStatus
-								success={`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.${discoverNotice(form) ? ` ${discoverNotice(form)}` : ''}`}
-							/>
-						{:else}
-							<FormStatus
-								error={(form?.scope === 'assistant-discover' ||
-									form?.scope === 'assistant-models') &&
-								form.message
-									? form.message
-									: null}
-								success={form?.scope === 'assistant-models' && form.saved ? 'Saved.' : null}
-							/>
+						{#if tuningRole}
+							<!-- Rendered inside the form so its fields save with the table. Only
+					     the fields edited in it are posted. -->
+							{#key `${tuningRole.id} ${tuningOpened}`}
+								<RoleTuningModal
+									role={tuningRole}
+									suggestion={suggestionLine(tuningRole.id)}
+									saved={savedTuning[tuningRole.id] ?? {}}
+									anthropic={anthropicShown}
+									model={runningModel(tuningRole.id)}
+									contextWindow={savedModels[tuningRole.id]
+										? contextWindow(savedModels[tuningRole.id]!)
+										: undefined}
+									notice={tuningNotice}
+									onSave={saveTuning}
+									onClose={closeTuning}
+								/>
+							{/key}
 						{/if}
-						<!-- Saves nothing, so it goes at once, beside the form's saves. -->
-						<button
-							type="submit"
-							class="btn btn-ghost"
-							formaction={ownAction('discoverAssistantModels')}
-							data-no-autosave
-							data-scope="assistant-discover"
-						>
-							Discover models
-						</button>
+						{#if chosenModels.length > 0}
+							<div class="role-table">
+								{#each chosenModels as model (model)}
+									<div class="role-row">
+										<div class="role-row-label">
+											<div class="role-row-name">{model}</div>
+											<div class="role-row-hint">
+												{#if discoveredContext[model]}
+													Your endpoint reports {formatNumber(discoveredContext[model])} tokens.
+												{:else}
+													Your endpoint does not report a context window.
+												{/if}
+											</div>
+										</div>
+										<div class="role-row-controls">
+											<input
+												class="input"
+												type="number"
+												min="1"
+												step="1"
+												name="context-{model}"
+												aria-label="{model} context window in tokens"
+												value={manualContext[model] ?? ''}
+												placeholder={discoveredContext[model]
+													? String(discoveredContext[model])
+													: 'Context window in tokens'}
+											/>
+											<div class="price-pair" onchange={holdHalfPrice}>
+												<input
+													class="input"
+													type="number"
+													min="0"
+													step="any"
+													name="price-in-{model}"
+													data-edits={priceEdits(model)}
+													aria-label="{model} price per million tokens sent, in dollars"
+													value={perMillionValue(manualPricing[model]?.prompt)}
+													placeholder={discoveredPricing[model]
+														? perMillionValue(discoveredPricing[model].prompt)
+														: 'Price in'}
+												/>
+												<input
+													class="input"
+													type="number"
+													min="0"
+													step="any"
+													name="price-out-{model}"
+													data-edits={priceEdits(model)}
+													aria-label="{model} price per million tokens received, in dollars"
+													value={perMillionValue(manualPricing[model]?.completion)}
+													placeholder={discoveredPricing[model]
+														? perMillionValue(discoveredPricing[model].completion)
+														: 'Price out'}
+												/>
+											</div>
+										</div>
+									</div>
+								{/each}
+							</div>
+							<p class="field-hint">
+								The context window is how much text a model can take in one request, counted in
+								tokens. Type a number to set it yourself; what you type is kept when you discover
+								models again. Leave a box empty to use what your endpoint reports. If you run the
+								model yourself, enter the size you started the server with, which is often smaller
+								than the model can handle.
+							</p>
+							<p class="field-hint">
+								Prices are in dollars per million tokens: what you send (in) and what the model
+								writes back (out). If your endpoint does not report prices, look them up on your
+								provider's pricing page and type both in. Cost estimates and the spend cap need
+								them. What you type is kept when you discover models again; leave both boxes empty
+								to use what your endpoint reports. If you switch provider or move a custom endpoint
+								to another server, the prices you typed are cleared, so enter them again.
+							</p>
+						{/if}
+						<div class="settings-actions">
+							{#if form?.scope === 'assistant-discover' && 'models' in form}
+								<FormStatus
+									success={`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.${discoverNotice(form) ? ` ${discoverNotice(form)}` : ''}`}
+								/>
+							{:else}
+								<FormStatus
+									error={(form?.scope === 'assistant-discover' ||
+										form?.scope === 'assistant-models') &&
+									form.message
+										? form.message
+										: null}
+									success={form?.scope === 'assistant-models' && form.saved ? 'Saved.' : null}
+								/>
+							{/if}
+							<!-- Saves nothing, so it goes at once, beside the form's saves. -->
+							<button
+								type="submit"
+								class="btn btn-ghost"
+								formaction={ownAction('discoverAssistantModels')}
+								data-no-autosave
+								data-scope="assistant-discover"
+							>
+								Discover models
+							</button>
+						</div>
 					</div>
-				</div>
+				{/key}
 			</form>
 		</div>
 	</div>
@@ -1752,185 +1794,193 @@
 				use:enhance={saveEmbeddingsForm}
 				onchange={autosubmitForm}
 			>
-				<!-- As on the Endpoint form. -->
-				<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
-				<input type="hidden" name="embeddingsShownEndpoint" value={data.embeddings.endpoint} />
-				<div
-					class="settings-wait"
-					inert={embeddingsChanging !== null}
-					aria-busy={embeddingsChanging !== null}
-				>
-					<div class="field">
-						<label class="check-row">
-							<input type="checkbox" name="embeddingsEnabled" checked={data.embeddings.enabled} />
-							Use embeddings
-						</label>
-						{#if embeddingsWaiting}
-							<p class="field-hint">{embeddingsWaiting}</p>
-						{/if}
-					</div>
-				</div>
-				<div class="field">
-					<label for="embeddings_provider">Embeddings provider</label>
-					<select
-						id="embeddings_provider"
-						class="select"
-						data-no-autosave
-						value={embeddingProvider}
-						disabled={embeddingsChanging !== null || embeddingsSettling}
-						onchange={switchEmbeddingProvider}
+				<!-- Built again from the stored settings after a 409 (rebuildOnStale). -->
+				{#key rebuilt.embeddings}
+					<!-- As on the Endpoint form. -->
+					<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
+					<input type="hidden" name="embeddingsShownEndpoint" value={data.embeddings.endpoint} />
+					<div
+						class="settings-wait"
+						inert={embeddingsChanging !== null}
+						aria-busy={embeddingsChanging !== null}
 					>
-						{#each data.embeddingProviders as preset (preset.id)}
-							<option value={preset.id}>{preset.label}</option>
-						{/each}
-						<option value="custom">Custom endpoint</option>
-					</select>
-					{#if embeddingsSettling && embeddingsSaves.testing}
-						<p class="field-hint" role="status">Waiting for Test embeddings to finish...</p>
-					{/if}
-					{#if embeddingPreset}
-						<p class="field-hint">
-							<a href={embeddingPreset.docsUrl} target="_blank" rel="external noopener noreferrer">
-								Get an API key
-							</a>
-							from {embeddingPreset.label}.
-						</p>
-					{:else}
-						<p class="field-hint">
-							Any server with an OpenAI-compatible embeddings endpoint, such as Ollama or LM Studio
-							on your own machine.
-						</p>
-					{/if}
-				</div>
-				<div class="field">
-					<label for="embeddings_endpoint">Embeddings base URL</label>
-					{#if embeddingPreset}
-						<input
-							id="embeddings_endpoint"
-							type="url"
-							class="input"
+						<div class="field">
+							<label class="check-row">
+								<input type="checkbox" name="embeddingsEnabled" checked={data.embeddings.enabled} />
+								Use embeddings
+							</label>
+							{#if embeddingsWaiting}
+								<p class="field-hint">{embeddingsWaiting}</p>
+							{/if}
+						</div>
+					</div>
+					<div class="field">
+						<label for="embeddings_provider">Embeddings provider</label>
+						<select
+							id="embeddings_provider"
+							class="select"
 							data-no-autosave
-							value={embeddingPreset.baseUrl}
-							readonly
-						/>
-						<p class="field-hint">Set by the provider you picked.</p>
-					{:else}
-						<input
-							bind:this={embeddingsEndpointBox}
-							id="embeddings_endpoint"
-							type="url"
-							class="input"
-							data-no-autosave
-							value={embeddingsChanging?.endpoint ?? data.embeddings.endpoint}
+							value={embeddingProvider}
 							disabled={embeddingsChanging !== null || embeddingsSettling}
-							placeholder="http://localhost:11434/v1"
-							onchange={changeEmbeddingsEndpoint}
-							onkeydown={(event) => {
-								if (event.key === 'Enter') {
-									event.preventDefault();
-									event.currentTarget.blur();
-								}
-							}}
-						/>
-						<p class="field-hint">
-							Example: <code style="font-family: var(--font-mono); font-size: 12px;">
-								http://localhost:11434/v1
-							</code>
-							for Ollama, or
-							<code style="font-family: var(--font-mono); font-size: 12px;">
-								http://localhost:1234/v1
-							</code> for LM Studio. The new address is used once you leave the box.
-						</p>
-					{/if}
-				</div>
-				<div
-					class="settings-wait"
-					inert={embeddingsChanging !== null}
-					aria-busy={embeddingsChanging !== null}
-				>
-					<div class="field">
-						<label for="embeddings_api_key">Embeddings API key</label>
-						<input
-							bind:this={embeddingKeyField}
-							id="embeddings_api_key"
-							name="embeddingsApiKey"
-							type="password"
-							class="input"
-							autocomplete="off"
-							placeholder={data.embeddings.hasKey
-								? 'Saved. Leave blank to keep it.'
-								: (embeddingPreset?.keyHint ?? '')}
-							onbeforeinput={embeddingsKey.onbeforeinput}
-							oninput={embeddingsKey.oninput}
-						/>
-						<p class="field-hint">
-							{#if embeddingKeyCleared}
-								The key you typed is not used here, because the provider or base URL changed. Enter
-								the key for the provider and base URL shown above if they need one.
-							{:else}
-								Leave blank to keep your saved key. A server on your own machine usually needs none.
-							{/if}
-						</p>
-					</div>
-					<div class="field">
-						<label for="embeddings_model">Embeddings model</label>
-						<input
-							id="embeddings_model"
-							name="embeddingsModel"
-							data-drops-edits="embeddingsPrice"
-							type="text"
-							class="input"
-							spellcheck="false"
-							autocomplete="off"
-							value={data.embeddings.model}
-							placeholder={embeddingPreset?.suggestedModel ?? 'nomic-embed-text'}
-						/>
-						<p class="field-hint">
-							The embeddings model's name exactly as your provider lists it.
-							{#if data.embeddings.dimensions}
-								The last test found {formatNumber(data.embeddings.dimensions)} numbers per passage.
-							{/if}
-						</p>
-					</div>
-					<div class="field">
-						<label for="embeddings_price">Embeddings price per million tokens (USD)</label>
-						<input
-							id="embeddings_price"
-							name="embeddingsPrice"
-							type="number"
-							class="input"
-							min="0"
-							step="any"
-							value={perMillionValue(data.embeddings.pricePerToken)}
-							placeholder="No price"
-						/>
-						<p class="field-hint">
-							Look it up on your provider's pricing page. Enter 0 for a model on your own machine.
-							The spend cap above needs a price to count these requests.
-						</p>
-					</div>
-					<div class="settings-actions">
-						{#if form?.scope === 'embeddings-test' && 'dimensions' in form && form.dimensions}
-							<FormStatus
-								success={`Connected. Each passage becomes ${formatNumber(form.dimensions)} numbers.${form.message ? ` ${form.message}` : ''}`}
-							/>
-						{:else}
-							<FormStatus
-								error={(form?.scope === 'embeddings' || form?.scope === 'embeddings-test') &&
-								form.message &&
-								!('saved' in form)
-									? form.message
-									: null}
-								success={form?.scope === 'embeddings' && 'saved' in form && form.saved
-									? (form.message ?? 'Saved.')
-									: null}
-							/>
+							onchange={switchEmbeddingProvider}
+						>
+							{#each data.embeddingProviders as preset (preset.id)}
+								<option value={preset.id}>{preset.label}</option>
+							{/each}
+							<option value="custom">Custom endpoint</option>
+						</select>
+						{#if embeddingsSettling && embeddingsSaves.testing}
+							<p class="field-hint" role="status">Waiting for Test embeddings to finish...</p>
 						{/if}
-						<button type="submit" class="btn btn-ghost" formaction={ownAction('testEmbeddings')}>
-							Test embeddings
-						</button>
+						{#if embeddingPreset}
+							<p class="field-hint">
+								<a
+									href={embeddingPreset.docsUrl}
+									target="_blank"
+									rel="external noopener noreferrer"
+								>
+									Get an API key
+								</a>
+								from {embeddingPreset.label}.
+							</p>
+						{:else}
+							<p class="field-hint">
+								Any server with an OpenAI-compatible embeddings endpoint, such as Ollama or LM
+								Studio on your own machine.
+							</p>
+						{/if}
 					</div>
-				</div>
+					<div class="field">
+						<label for="embeddings_endpoint">Embeddings base URL</label>
+						{#if embeddingPreset}
+							<input
+								id="embeddings_endpoint"
+								type="url"
+								class="input"
+								data-no-autosave
+								value={embeddingPreset.baseUrl}
+								readonly
+							/>
+							<p class="field-hint">Set by the provider you picked.</p>
+						{:else}
+							<input
+								bind:this={embeddingsEndpointBox}
+								id="embeddings_endpoint"
+								type="url"
+								class="input"
+								data-no-autosave
+								value={embeddingsChanging?.endpoint ?? data.embeddings.endpoint}
+								disabled={embeddingsChanging !== null || embeddingsSettling}
+								placeholder="http://localhost:11434/v1"
+								onchange={changeEmbeddingsEndpoint}
+								onkeydown={(event) => {
+									if (event.key === 'Enter') {
+										event.preventDefault();
+										event.currentTarget.blur();
+									}
+								}}
+							/>
+							<p class="field-hint">
+								Example: <code style="font-family: var(--font-mono); font-size: 12px;">
+									http://localhost:11434/v1
+								</code>
+								for Ollama, or
+								<code style="font-family: var(--font-mono); font-size: 12px;">
+									http://localhost:1234/v1
+								</code> for LM Studio. The new address is used once you leave the box.
+							</p>
+						{/if}
+					</div>
+					<div
+						class="settings-wait"
+						inert={embeddingsChanging !== null}
+						aria-busy={embeddingsChanging !== null}
+					>
+						<div class="field">
+							<label for="embeddings_api_key">Embeddings API key</label>
+							<input
+								bind:this={embeddingKeyField}
+								id="embeddings_api_key"
+								name="embeddingsApiKey"
+								type="password"
+								class="input"
+								autocomplete="off"
+								placeholder={data.embeddings.hasKey
+									? 'Saved. Leave blank to keep it.'
+									: (embeddingPreset?.keyHint ?? '')}
+								onbeforeinput={embeddingsKey.onbeforeinput}
+								oninput={embeddingsKey.oninput}
+							/>
+							<p class="field-hint">
+								{#if embeddingKeyCleared}
+									The key you typed is not used here, because the provider or base URL changed.
+									Enter the key for the provider and base URL shown above if they need one.
+								{:else}
+									Leave blank to keep your saved key. A server on your own machine usually needs
+									none.
+								{/if}
+							</p>
+						</div>
+						<div class="field">
+							<label for="embeddings_model">Embeddings model</label>
+							<input
+								id="embeddings_model"
+								name="embeddingsModel"
+								data-drops-edits="embeddingsPrice"
+								type="text"
+								class="input"
+								spellcheck="false"
+								autocomplete="off"
+								value={data.embeddings.model}
+								placeholder={embeddingPreset?.suggestedModel ?? 'nomic-embed-text'}
+							/>
+							<p class="field-hint">
+								The embeddings model's name exactly as your provider lists it.
+								{#if data.embeddings.dimensions}
+									The last test found {formatNumber(data.embeddings.dimensions)} numbers per passage.
+								{/if}
+							</p>
+						</div>
+						<div class="field">
+							<label for="embeddings_price">Embeddings price per million tokens (USD)</label>
+							<input
+								id="embeddings_price"
+								name="embeddingsPrice"
+								type="number"
+								class="input"
+								min="0"
+								step="any"
+								value={perMillionValue(data.embeddings.pricePerToken)}
+								placeholder="No price"
+							/>
+							<p class="field-hint">
+								Look it up on your provider's pricing page. Enter 0 for a model on your own machine.
+								The spend cap above needs a price to count these requests.
+							</p>
+						</div>
+						<div class="settings-actions">
+							{#if form?.scope === 'embeddings-test' && 'dimensions' in form && form.dimensions}
+								<FormStatus
+									success={`Connected. Each passage becomes ${formatNumber(form.dimensions)} numbers.${form.message ? ` ${form.message}` : ''}`}
+								/>
+							{:else}
+								<FormStatus
+									error={(form?.scope === 'embeddings' || form?.scope === 'embeddings-test') &&
+									form.message &&
+									!('saved' in form)
+										? form.message
+										: null}
+									success={form?.scope === 'embeddings' && 'saved' in form && form.saved
+										? (form.message ?? 'Saved.')
+										: null}
+								/>
+							{/if}
+							<button type="submit" class="btn btn-ghost" formaction={ownAction('testEmbeddings')}>
+								Test embeddings
+							</button>
+						</div>
+					</div>
+				{/key}
 			</form>
 		</div>
 	</div>

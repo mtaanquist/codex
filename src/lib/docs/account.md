@@ -415,10 +415,10 @@ asks first. If a key you just typed is still in its box when you change the
 provider or base URL, the question says the key is for the settings shown, not
 for the new ones. Switching from Custom endpoint to a provider and back on the
 same page fills in the custom base URL you had. Changing the provider or the
-server clears the price you typed, and changing the model clears it unless you
-enter its price in the same change. If you clear the base URL box, embeddings
-stop until you enter one again. Your key and your search index
-are kept. OpenAI and Voyage AI need a saved key before embeddings run.
+server clears the price you typed, and so does changing the model: enter the
+new model's price after changing the model. If you clear the base URL box,
+embeddings stop until you enter one again. Your key and your search index are
+kept. OpenAI and Voyage AI need a saved key before embeddings run.
 
 ### Search index
 

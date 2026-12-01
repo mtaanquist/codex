@@ -190,7 +190,6 @@ export const autosaveSubmit: SubmitFunction = ({
 				update({ reset: false, refreshAll: moving() ? false : undefined })
 			);
 		}
-		if (stale) showStored(formElement);
 		if (result.type !== 'success') leavingTo = null;
 		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
@@ -442,9 +441,6 @@ function markLanded(form: HTMLFormElement, sentAt: number) {
 }
 
 if (browser) {
-	for (const type of ['focusin', 'pointerdown']) {
-		document.addEventListener(type, (event) => noteShown(event.target as Element | null), true);
-	}
 	document.addEventListener(
 		'change',
 		(event) => markEdited(event.target as Element | null, 'change'),
@@ -482,10 +478,11 @@ if (browser) {
 // before it closes (submitAndWait).
 //
 // A refusal with status 409 says the page was out of date, and the writer
-// makes the change again: every edit of the form goes, and its fields show
-// the stored values the reload brings (forgetStale, showStored). A password
-// box (an API key) keeps its text and edit: its page decides what happens to
-// a key typed for a connection the page no longer shows.
+// makes the change again: every edit of the form goes (forgetStale), and the
+// page builds the form again from the reloaded data, since a reload writes a
+// control only when its stored value changed. A password box (an API key)
+// keeps its edit: its page keeps its text across the rebuild and decides
+// what happens to a key typed for a connection the page no longer shows.
 //
 // A control whose edit stands for other named fields (a slider beside its
 // number box, one box of a price pair) names them in data-edits: one name,
@@ -564,41 +561,12 @@ function markSaved(form: HTMLFormElement, save: Save) {
 	const marks = edited.get(form);
 	if (!marks) return;
 	for (const name of save.data.keys()) {
-		if ((marks.get(name)?.at ?? Infinity) > save.at) continue;
-		marks.delete(name);
-		// What the field holds now is what is stored.
-		const field = form.elements.namedItem(name);
-		if (isControl(field)) rendered.set(field, snapshot(field));
+		if ((marks.get(name)?.at ?? Infinity) <= save.at) marks.delete(name);
 	}
 }
 
-// What each control of a data-edited-only form showed before the writer
-// edited it: the stored value as the page last rendered it, kept up to date
-// as saves land and reloads write new stored values in. Recorded when the
-// writer first reaches the control (focus or a press on it).
-type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-type Rendered = { value: string; checked: boolean };
-const rendered = new Map<Control, Rendered>();
-
-function isControl(el: unknown): el is Control {
-	return (
-		el instanceof HTMLInputElement ||
-		el instanceof HTMLTextAreaElement ||
-		(typeof HTMLSelectElement !== 'undefined' && el instanceof HTMLSelectElement)
-	);
-}
-
-function snapshot(field: Control): Rendered {
-	return { value: field.value, checked: 'checked' in field && field.checked };
-}
-
-function noteShown(target: Element | null) {
-	if (!isControl(target) || target.form?.dataset.editedOnly === undefined) return;
-	if (!rendered.has(target)) rendered.set(target, snapshot(target));
-}
-
 // A 409 on a data-edited-only form: its edits go, but for a password box's,
-// and typed text is left to the reload.
+// and typed text is left to the reload and the rebuild after it.
 function forgetStale(form: HTMLFormElement) {
 	if (form.dataset?.editedOnly === undefined) return;
 	forgetEdits(form, (name) => {
@@ -608,25 +576,8 @@ function forgetStale(form: HTMLFormElement) {
 	markLanded(form, edits);
 }
 
-// After the reload a 409 brings: each control the writer changed shows the
-// stored value again. A reload writes a control only when the stored value
-// itself changed, so one that still holds the writer's text is put back.
-function showStored(form: HTMLFormElement) {
-	if (form.dataset?.editedOnly === undefined) return;
-	for (const element of form.elements) {
-		if (!isControl(element) || element.type === 'password' || element.type === 'hidden') continue;
-		const stored = rendered.get(element);
-		if (!stored) continue;
-		if (element.value !== stored.value) element.value = stored.value;
-		if ('checked' in element && element.checked !== stored.checked)
-			element.checked = stored.checked;
-		if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
-			typed.delete(element);
-	}
-}
-
 // Forgets the edits of the fields `drop` names, leaving the fields as they
-// are: the page puts back what the reload shows (a role pick after a 409).
+// are (a closed Tune window's).
 export function forgetEdits(form: HTMLFormElement, drop: (name: string) => boolean) {
 	const marks = edited.get(form);
 	for (const name of [...(marks?.keys() ?? [])]) if (drop(name)) marks!.delete(name);
@@ -647,7 +598,6 @@ export function clearEdits(form: HTMLFormElement, drop: (name: string) => boolea
 
 function forgetGone() {
 	for (const field of typed.keys()) if (!field.isConnected) typed.delete(field);
-	for (const field of rendered.keys()) if (!field.isConnected) rendered.delete(field);
 }
 
 // Runs a reload of the page data (an enhance update, invalidateAll, a goto)
@@ -663,13 +613,7 @@ export async function reloadKeepingTyped<T>(
 	if (landed) markLanded(landed, edits);
 	forgetGone();
 	const before = new Map([...typed.keys()].map((field) => [field, field.value]));
-	const shownBefore = new Map([...rendered.keys()].map((field) => [field, snapshot(field)]));
 	const result = await reload();
-	// A control the reload wrote into shows the stored value now.
-	for (const [field, was] of shownBefore) {
-		const now = snapshot(field);
-		if (now.value !== was.value || now.checked !== was.checked) rendered.set(field, now);
-	}
 	for (const [field, last] of typed) {
 		if (!field.isConnected) {
 			typed.delete(field);

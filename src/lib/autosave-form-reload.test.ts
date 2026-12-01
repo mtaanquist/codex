@@ -16,14 +16,12 @@ vi.mock('#lib/enhance', () => ({ focusIsBeingRestored: () => false }));
 
 const listeners = vi.hoisted(() => [] as ((event: { target: unknown }) => void)[]);
 const changeListeners = vi.hoisted(() => [] as ((event: { target: unknown }) => void)[]);
-const focusListeners = vi.hoisted(() => [] as ((event: { target: unknown }) => void)[]);
 const doc = vi.hoisted(() => {
 	const doc = {
 		activeElement: null as unknown,
 		addEventListener: (type: string, listener: (event: { target: unknown }) => void) => {
 			if (type === 'input') listeners.push(listener);
 			if (type === 'change') changeListeners.push(listener);
-			if (type === 'focusin') focusListeners.push(listener);
 		}
 	};
 	(globalThis as Record<string, unknown>).document = doc;
@@ -269,7 +267,6 @@ describe('a form that posts only edited fields', () => {
 	}
 
 	function edit(el: Control, value: string | boolean) {
-		for (const listener of focusListeners) listener({ target: el });
 		if (typeof value === 'boolean') el.checked = value;
 		else el.value = value;
 		for (const listener of listeners) listener({ target: el });
@@ -432,8 +429,8 @@ describe('a form that posts only edited fields', () => {
 	});
 
 	// #2025 review M2: a 409 means the page was out of date; the writer makes
-	// the change again under what the reload shows.
-	it('forgets every edit on a 409 and shows the stored values again', async () => {
+	// the change again, on a form the page builds again from the reload.
+	it("forgets every edit but the key box's on a 409", async () => {
 		const form = editedForm();
 		const price = control(form, 'price-in-m', '3');
 		const key = control(form, 'apiKey', '', 'password');
@@ -441,36 +438,8 @@ describe('a form that posts only edited fields', () => {
 		edit(price, '5');
 		edit(key, 'sk-typed');
 		await post(form).callback!({ result: { type: 'failure', status: 409 }, update: noUpdate });
-		expect(price.value).toBe('3');
-		// The key box keeps its text and edit; its page decides.
-		expect(key.value).toBe('sk-typed');
 		edit(pick, 'n');
 		expect(post(form).posted).toEqual({ apiKey: 'sk-typed', chat: 'n' });
-	});
-
-	it('shows the value a landed save stored after a later 409', async () => {
-		const form = editedForm();
-		const price = control(form, 'price-in-m', '3');
-		edit(price, '4');
-		await post(form).callback!({ result: { type: 'success' }, update: noUpdate });
-		edit(price, '6');
-		await post(form).callback!({ result: { type: 'failure', status: 409 }, update: noUpdate });
-		expect(price.value).toBe('4');
-	});
-
-	it('leaves the stored value a reload wrote in after a 409', async () => {
-		const form = editedForm();
-		const price = control(form, 'price-in-m', '3');
-		edit(price, '5');
-		const save = post(form);
-		// The reload brings what another tab stored.
-		await save.callback!({
-			result: { type: 'failure', status: 409 },
-			update: async () => {
-				price.value = '7';
-			}
-		});
-		expect(price.value).toBe('7');
 	});
 
 	it('keeps a Tune edit queued behind a save when a later save replaces it', async () => {
