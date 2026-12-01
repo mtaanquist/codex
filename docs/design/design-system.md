@@ -525,16 +525,30 @@ primitive's own class too, but do not copy the pattern.
   `data-no-autosave` and no `name`; a change of either is its own step
   (`changeConnection` in `AccountAssistant.svelte`), posted to its own action
   (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only the new
-  provider and base URL and the ones the page showed, and the server refuses it
-  with a 409 if those are no longer stored. It asks first when it would clear
-  something (the select on change, the base URL box when it loses focus with a
-  changed value), the rest of the form waits in a `.settings-wait` wrapper
-  made `inert` while it posts, and the page data reloads after. Every save of
-  such a form, and of any form whose fields belong to the connection (Models),
-  posts the connection it was shown with in hidden fields (`shownProvider`,
+  provider and base URL and the ones the page showed when the writer made the
+  change (read before any question, so a reload while it is open cannot
+  retarget it), and the server refuses it with a 409 if those are no longer
+  stored. It asks first when it would clear something (the select on change,
+  the base URL box when it loses focus with a changed value), counting what
+  the forms hold now as well as the page data, so a save still on its way is
+  counted; for an Assistant provider switch that is the key, the role picks,
+  the universe and story model choices, the extra request settings (account
+  and per role), and the typed prices, and the reply names what the page does
+  not show as gone. The rest of the form, and any form whose fields belong to
+  the connection (Models), waits in a `.settings-wait` wrapper made `inert`
+  while it posts, and the page data reloads after. The post has the save time
+  limit; no answer in time counts as not known. Every save of such a form,
+  and of any form whose fields belong to the connection (Models), posts the
+  connection it was shown with in hidden fields (`shownProvider`,
   `shownEndpoint`), and the server refuses it with a 409 when the stored
-  connection differs. On that 409 the key box empties, so a key is only stored
-  for the connection it was typed under. A button without
+  connection differs. A save carrying a key posts instead the connection shown
+  when the key box was first typed into (`keyBox` in `AccountAssistant.svelte`),
+  since the box keeps its text across a reload of the page data. On that 409
+  the key box empties, so a key is only stored for the connection it was typed
+  under. A field that rides every save of a form (the Endpoint form's spend
+  cap, warning, tools, cache time, web search, extra settings, lookups) also
+  posts the value it was shown with (`<name>Shown`), and the server writes it
+  only when the two differ, so a stale tab does not put an old value back. A button without
   `formaction` posts to the form's own action and counts as a plain save.
   While more of a form's saves are queued, an answer skips its reload of the
   page data, and a later success with nothing queued reloads for all of them.

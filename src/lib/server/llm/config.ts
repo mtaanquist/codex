@@ -813,10 +813,19 @@ function withoutExtraParams(tuning: TuningMap): TuningMap {
 
 // clearedPrices names the models whose typed prices this save dropped because
 // the provider or the endpoint's host changed, so the caller can say so.
+// clearedScopeModels and clearedExtraParams say a provider switch dropped the
+// models chosen on universes and stories, or extra request settings (the
+// account's or a role's), which the page does not otherwise show as gone.
 // stale says the form was shown for another provider or endpoint than the
 // stored one (see shownProvider), so the page should load the stored settings.
 export type SaveResult =
-	{ ok: true; clearedPrices?: string[] } | { ok: false; reason: string; stale?: true };
+	| {
+			ok: true;
+			clearedPrices?: string[];
+			clearedScopeModels?: true;
+			clearedExtraParams?: true;
+	  }
+	| { ok: false; reason: string; stale?: true };
 
 export async function saveAccountLlmConfig(
 	db: Database,
@@ -961,6 +970,12 @@ async function writeAccountLlmConfig(
 		input.modelPricingManual === undefined && serverChanged
 			? Object.keys(existing.modelPricingManual ?? {})
 			: [];
+	const hasParams = (params: ExtraParams | undefined) => !!params && Object.keys(params).length > 0;
+	const clearedExtraParams =
+		providerChanged &&
+		((input.extraParams === undefined && hasParams(existing.extraParams)) ||
+			(input.tuning === undefined &&
+				ASSISTANT_ROLES.some((role) => hasParams(existing.tuning[role]?.extraParams))));
 	const value: StoredAccountConfig = {
 		enabled: input.enabled ?? existing.enabled,
 		assistantName: normaliseAssistantName(input.assistantName ?? existing.assistantName),
@@ -1012,25 +1027,34 @@ async function writeAccountLlmConfig(
 		.update(users)
 		.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(stored)}::jsonb` })
 		.where(eq(users.id, userId));
+	let clearedScopeModels = false;
 	if (providerChanged) {
 		// The picks on universes and stories name the old provider's models
 		// too, and would be sent to the new one. A story's mute stays.
-		await tx
+		const fromUniverses = await tx
 			.update(universes)
 			.set({
 				llmConfig: sql`${universes.llmConfig} - 'models'`,
 				updatedAt: sql`${universes.updatedAt}`
 			})
-			.where(and(eq(universes.ownerId, userId), sql`${universes.llmConfig} ? 'models'`));
-		await tx
+			.where(and(eq(universes.ownerId, userId), sql`${universes.llmConfig} ? 'models'`))
+			.returning({ id: universes.id });
+		const fromStories = await tx
 			.update(stories)
 			.set({
 				llmConfig: sql`${stories.llmConfig} - 'models'`,
 				updatedAt: sql`${stories.updatedAt}`
 			})
-			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
+			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`))
+			.returning({ id: stories.id });
+		clearedScopeModels = fromUniverses.length + fromStories.length > 0;
 	}
-	return clearedPrices.length > 0 ? { ok: true, clearedPrices } : { ok: true };
+	return {
+		ok: true,
+		...(clearedPrices.length > 0 ? { clearedPrices } : {}),
+		...(clearedScopeModels ? { clearedScopeModels: true as const } : {}),
+		...(clearedExtraParams ? { clearedExtraParams: true as const } : {})
+	};
 }
 
 // Replaces the models chosen for a universe; an empty map clears them, so the

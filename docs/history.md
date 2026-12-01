@@ -10,6 +10,39 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 connection step, round 14 (2026-12-01,
+`fix/account-connection-round14`, #2003 #2004 #2005 #2006 #2007 #2008, parts
+of #2010). The key box keeps its text across a reload of the page data, so a
+key typed under one connection could be posted with the shown fields of
+another that a reload brought in meanwhile. Of the two fixes the issue
+offered, recording the connection when the box is first typed into and
+posting that one for any save that carries the key won over emptying the box
+when the reloaded connection differs: the check then happens on the server
+under the users-row lock, whatever order the reload, the effect and
+`reloadKeepingTyped` putting the text back run in, and it also covers a
+switch whose reply was lost. The record resets once the box is empty. A
+change of connection now captures the shown provider and base URL before
+its question and posts those (`changeConnection` takes them), has the save
+time limit, and holds the Models form too. The provider switch counts what
+the forms hold as well as the page data (a save still on its way lands
+first), so universe and story model choices, account and role extra
+settings, and a Models save in flight all make it ask; reading the forms was
+simpler than waiting for their saves and needs nothing from
+`autosave-form.ts`. The reply names the universe and story choices and the
+extra settings, which the page does not show as gone. The embeddings base
+URL check compares against `previousServer` (the server set before the box
+was emptied) from `embeddingsView`, as the save does. Every Endpoint field
+that rides every save now posts its shown value and is written only when it
+differs, as the lookup limit already did; `webSearchShown` carries `on` or
+`off` for that. A switch made right after a refused save says that save did
+not land. Switching from a custom endpoint to a provider and back on the
+same page puts the custom base URL back; the confirm-and-help alternative
+would have left the writer retyping it. Known limit, shared with the lookup
+limit: a field changed twice while its first save is in flight, back to the
+value the page loaded with, is not written by the second save, since that
+save was made before the reload updated the shown value; the page then shows
+the stored value.
+
 v4.1.0 connection step (2026-12-01, `fix/v4.1-connection-step`, #1997
 #1998 #1999 #2000 #2001). From review round 8 on, every round found another
 race in which an autosave of the Endpoint or Embeddings form changed,

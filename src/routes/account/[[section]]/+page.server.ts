@@ -312,15 +312,19 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		if (!Number.isFinite(value) || value < 0) return 'invalid';
 		return value > 0 ? value : null;
 	};
-	// A whole number from 1 up to the instance maximum. The box is always shown
-	// filled in and rides every save of this form, so it is only written when it
-	// differs from the value the page loaded with; otherwise an account that
-	// never chose a limit would have the default pinned by an unrelated save.
+	// Every field rides every save of this form, so one is only written when it
+	// differs from the value the page loaded with (its hidden <name>Shown
+	// field): a save from a tab loaded earlier must not put back a spend cap
+	// another tab changed, and an account that never chose a lookup limit must
+	// not have the default pinned by an unrelated save. A post without the
+	// Shown field writes the value.
+	const changed = (name: string) =>
+		data.has(name) &&
+		(!data.has(`${name}Shown`) ||
+			formText(data, name).trim() !== formText(data, `${name}Shown`).trim());
+	// A whole number from 1 up to the instance maximum.
 	const limitRaw = formText(data, 'toolCallLimit').trim();
-	const toolCallBudget =
-		limitRaw && limitRaw !== formText(data, 'toolCallLimitShown').trim()
-			? Number(limitRaw)
-			: undefined;
+	const toolCallBudget = limitRaw && changed('toolCallLimit') ? Number(limitRaw) : undefined;
 	if (
 		toolCallBudget !== undefined &&
 		(!Number.isInteger(toolCallBudget) || toolCallBudget < 1 || toolCallBudget > MAX_TOOL_BUDGET)
@@ -330,8 +334,8 @@ async function saveEndpointForm(userId: string, data: FormData) {
 			message: `Enter a whole number of lookups from 1 to ${MAX_TOOL_BUDGET}.`
 		});
 	}
-	const spendCapUsd = usdField('spendCapUsd');
-	const spendWarnUsd = usdField('spendWarnUsd');
+	const spendCapUsd = changed('spendCapUsd') ? usdField('spendCapUsd') : undefined;
+	const spendWarnUsd = changed('spendWarnUsd') ? usdField('spendWarnUsd') : undefined;
 	if (spendCapUsd === 'invalid' || spendWarnUsd === 'invalid') {
 		return fail(400, {
 			scope: 'assistant-endpoint',
@@ -340,17 +344,23 @@ async function saveEndpointForm(userId: string, data: FormData) {
 	}
 	// The box is only rendered for an OpenAI-compatible endpoint; a save that
 	// did not carry it leaves the stored object alone.
-	const extraParams = data.has('extraParams')
+	const extraParams = changed('extraParams')
 		? paramsField(String(data.get('extraParams')))
 		: undefined;
 	if (extraParams === 'invalid') {
 		return fail(400, { scope: 'assistant-endpoint', message: PARAMS_MESSAGE });
 	}
 	// An unchecked box sends nothing at all, so the hidden marker is what
-	// separates "turned off" from "this form never showed the box".
-	const webSearch = data.has('webSearchShown') ? data.get('webSearch') === 'on' : undefined;
+	// separates "turned off" from "this form never showed the box". It holds
+	// what the box showed ('on' or 'off'), so an unchanged box is not written.
+	const webSearchOn = data.get('webSearch') === 'on';
+	const webSearchWas = formText(data, 'webSearchShown');
+	const webSearch =
+		data.has('webSearchShown') && webSearchWas !== (webSearchOn ? 'on' : 'off')
+			? webSearchOn
+			: undefined;
 	// Only on the form for Claude; a save without it keeps what is stored.
-	const cacheRaw = formText(data, 'cacheTtl');
+	const cacheRaw = changed('cacheTtl') ? formText(data, 'cacheTtl') : '';
 	const cacheTtl = (CACHE_TTLS as readonly string[]).includes(cacheRaw)
 		? (cacheRaw as CacheTtl)
 		: undefined;
@@ -362,9 +372,10 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		spendCapUsd,
 		spendWarnUsd,
 		toolCallBudget,
-		toolProfile: (TOOL_PROFILES as readonly string[]).includes(profile)
-			? (profile as ToolProfile)
-			: undefined,
+		toolProfile:
+			(TOOL_PROFILES as readonly string[]).includes(profile) && changed('toolProfile')
+				? (profile as ToolProfile)
+				: undefined,
 		// This form never changes the connection (see switchAssistantConnection),
 		// and saves nothing when it was shown for another one. The 409 reloads
 		// the page data.
@@ -643,17 +654,30 @@ export const actions: Actions = {
 				message: result.reason
 			});
 		}
-		// Without the typed prices the spend cap cannot be applied, so the reply
-		// says which went.
+		// The reply names what went that the page does not show as gone:
+		// choices on universes and stories, and extra settings inside a role's
+		// Tune window. Without the typed prices the spend cap cannot be applied.
+		const notices: string[] = [];
+		const choices = [
+			result.clearedScopeModels ? 'the models chosen for your universes and stories' : '',
+			result.clearedExtraParams ? 'your extra request settings' : ''
+		].filter(Boolean);
+		if (choices.length > 0) {
+			const phrase = choices.join(' and ');
+			notices.push(
+				`${phrase[0].toUpperCase()}${phrase.slice(1)} were cleared because the provider changed.`
+			);
+		}
 		const cleared = result.clearedPrices ?? [];
+		if (cleared.length > 0) {
+			notices.push(
+				`The prices you typed for ${cleared.join(', ')} were cleared because the endpoint changed. Enter them again under Models, or your spend cap cannot be applied.`
+			);
+		}
 		return {
 			scope: 'assistant-endpoint',
 			saved: true,
-			...(cleared.length > 0
-				? {
-						message: `Saved. The prices you typed for ${cleared.join(', ')} were cleared because the endpoint changed. Enter them again under Models, or your spend cap cannot be applied.`
-					}
-				: {})
+			...(notices.length > 0 ? { message: `Saved. ${notices.join(' ')}` } : {})
 		};
 	},
 	saveAssistantModels: async ({ request, locals }) => {
