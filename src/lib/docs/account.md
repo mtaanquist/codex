@@ -11,13 +11,15 @@ If you follow a link while a change is still saving, or has failed, the link wai
 again if it failed) and you stay on the page with your text if it does not go through.
 If you close the tab or reload first, your browser asks you to confirm.
 In the Assistant section, if the provider or base URL was changed meanwhile (in another tab, for
-example), your change is not saved. The page then shows the current provider and base URL, and what you typed
-stays in its box so you can check it and make the change again. An API key you typed is emptied from its box
-instead, and is never saved for a provider or base URL other than the one shown when you typed it, so check
-that the provider is the one you want and enter the key again. A save in the Assistant section only saves
-the settings you changed on that page, so a page left open in another tab never puts back an older spend cap,
-model, price, or other setting you did not touch there. If you change the same setting in two tabs, the change
-saved last is kept. A change that did not save is sent again with your next change.
+example), your change is not saved. The page then shows the current settings, including the provider and
+base URL, in place of what you typed, so check them and make your change again. An API key you typed is never
+saved for a provider or base URL other than the one shown when you typed it: if the provider or base URL is
+now another one, the key is emptied from its box, so enter the key again if the new one needs it. A save in
+the Assistant section only saves the settings you changed on that page, so a page left open in another tab
+never puts back an older spend cap, model, price, or other setting you did not touch there. If you change the
+same setting in two tabs, the change saved last is kept. If a change is not saved for another reason (no
+connection, or a value Codex cannot use), the page says why, the box keeps what you typed, and your next
+change sends it again.
 A change of provider or base URL that would clear something saved in another tab since your page loaded is
 not made either; the page shows the current settings, and the next try asks about it first.
 
@@ -149,7 +151,11 @@ contacts a model on its own.
   publishes prices (OpenRouter does), each model shows what it costs per million
   tokens sent and received. Next to each role, Tune opens a window holding the
   rest of that role's settings, with the line beside the button saying what is
-  set. The window saves when you close it.
+  set. Select Done to save what you changed in the window. It stays open until
+  your changes are saved: if a box holds something that cannot be saved, such
+  as extra settings that are not a JSON object, it points at that box, and if
+  the save fails it says so there, so select Done again. Cancel or Escape asks
+  before it discards changes you have not saved.
 - **Prices**: each model a role runs on gets two price boxes under
   the role list, next to its context window: dollars per million tokens sent
   (in) and received (out). Most providers, Claude and ChatGPT among them, do
@@ -408,10 +414,11 @@ counts as another server. A new provider also clears the model name, and Codex
 asks first. If a key you just typed is still in its box when you change the
 provider or base URL, the question says the key is for the settings shown, not
 for the new ones. Switching from Custom endpoint to a provider and back on the
-same page fills in the custom base URL you had. Changing the provider or the server clears the price you typed, and
-changing the model clears it unless you enter a new one in the same change. If you clear the base URL
-box, embeddings stop until you enter one again. Your key and your search index
-are kept. OpenAI and Voyage AI need a saved key before embeddings run.
+same page fills in the custom base URL you had. Changing the provider or the
+server clears the price you typed, and so does changing the model: enter the
+new model's price after changing the model. If you clear the base URL box,
+embeddings stop until you enter one again. Your key and your search index are
+kept. OpenAI and Voyage AI need a saved key before embeddings run.
 
 ### Search index
 
@@ -456,10 +463,12 @@ passages made with the old one cannot be searched with the new one. Changing the
 model or the server also stops any indexing that is running, and the save
 message says so. Changing the price stops indexing you started with Index or
 Continue, as in step 2. Turning the Assistant off with the kill switch stops all
-indexing at once. Turning embeddings off or clearing the base URL box also stops
-indexing, and the save message says so. Nothing is deleted when you change: go
-back to the old model and server and the index is up to date again, as long as
-you did not start indexing that universe with the new one. If indexing again
+indexing at once. Any change that leaves embeddings without something they
+need, such as turning them off or clearing the base URL, the model name, or a
+key the provider needs, also stops indexing, and the save message says so.
+Nothing is deleted when you change: go back to the old model and server and the
+index is up to date again, as long as you did not start indexing that universe
+with the new one. If indexing again
 stops early too, the universe reads "Not finished" and you select Continue.
 Delete index stops any indexing that is running and deletes what was indexed for
 that universe. A universe you indexed stays in the list after you turn

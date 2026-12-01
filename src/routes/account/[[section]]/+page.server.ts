@@ -72,6 +72,7 @@ import {
 } from '#lib/server/llm/providers/presets';
 import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
 import { resolveRoleModel } from '#lib/assistant-tuning';
+import { EXTRA_PARAMS_MESSAGE } from '#lib/reserved-params';
 import { recentAssistantUsage } from '#lib/server/llm/usage';
 import { normalisePersona, PERSONAS } from '#lib/server/llm/prompts/persona';
 import { saveUserPageSetup, userPageSetup } from '#lib/server/page-setup';
@@ -312,7 +313,6 @@ function checkboxField(data: FormData, name: string): boolean | undefined {
 
 // Prices are typed in dollars per million tokens and stored per token.
 const TOKENS_PER_MILLION = 1_000_000;
-const PARAMS_MESSAGE = 'Extra settings must be a JSON object, like {"top_p": 0.9}.';
 
 // Save the Endpoint form; null when it saved. Test connection submits the
 // same form and saves it first, so the test runs against what is on screen: a key typed just before
@@ -354,7 +354,7 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		? paramsField(String(data.get('extraParams')))
 		: undefined;
 	if (extraParams === 'invalid') {
-		return fail(400, { scope: 'assistant-endpoint', message: PARAMS_MESSAGE });
+		return fail(400, { scope: 'assistant-endpoint', message: EXTRA_PARAMS_MESSAGE });
 	}
 	const webSearch = checkboxField(data, 'webSearch');
 	const cacheRaw = formText(data, 'cacheTtl');
@@ -703,7 +703,7 @@ export const actions: Actions = {
 		for (const role of ASSISTANT_ROLES) {
 			const extras = posted(`${role}-extraParams`);
 			if (extras !== undefined && paramsField(extras) === 'invalid') {
-				return fail(400, { scope: 'assistant-models', message: PARAMS_MESSAGE });
+				return fail(400, { scope: 'assistant-models', message: EXTRA_PARAMS_MESSAGE });
 			}
 		}
 		// Each posted field is one the writer edited (see checkboxField). It is

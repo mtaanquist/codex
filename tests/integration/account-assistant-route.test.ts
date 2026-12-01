@@ -1321,6 +1321,25 @@ describe('saveEmbeddings', () => {
 		expect(view.pricePerToken).toBeCloseTo(0.00000002, 12);
 	});
 
+	// #2022: a save that leaves embeddings not ready stops a running index now.
+	it('stops running index jobs when a save turns embeddings off, and says so', async () => {
+		await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
+		cancelEmbeddingsJobs.mockResolvedValueOnce(1);
+		const result = (await saveEmbeddings({ embeddingsEnabled: '' })) as { message: string };
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+		expect(result.message).toMatch(
+			/Indexing that was running has stopped, because embeddings are now turned off or not fully set up/
+		);
+		expect((await embeddingsView(db, userId)).enabled).toBe(false);
+	});
+
+	it('says nothing about indexing when a save leaves embeddings not ready with none running', async () => {
+		await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
+		const result = await saveEmbeddings({ embeddingsEnabled: '' });
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+		expect(result).toEqual({ scope: 'embeddings', saved: true });
+	});
+
 	it('writes nothing for a change of connection given up on', async () => {
 		const form = new FormData();
 		for (const [key, value] of Object.entries(SHOWN)) form.set(key, value);

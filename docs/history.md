@@ -10,6 +10,55 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 account page, held values removed (2026-12-01,
+`fix/account-held-values-round16`, #2020 #2021 #2022). #2018 made each edit
+mark hold the value its field last posted and resend it once the field had
+left the form, to keep a Tune edit whose save failed after the window closed
+(#2019). Held values outlived the context they were typed in: a Tune value
+the server refused was resent with every later Models save, and a value held
+across a 409 or a change of provider was stored under the new connection. A
+first fix narrowed them (held only after a save with no answer, tied to the
+connection shown, dropped on a refusal), and review then found another case:
+reopening Tune after a lost save posted the stored value shown with the held
+mark, overwriting the lost edit, or another tab's value, while the form said
+Saved. Each review round of held values had found a medium, so they went
+instead: a mark whose field leaves the form is dropped, and the Tune window
+keeps its fields on the form until they are saved. Done saves with
+`submitAndWait`, which resolves with the answer of the save carrying the
+window's fields (or of the save that replaced it in the queue), and the
+window stays open with a refusal or "press Done again" until one lands;
+Cancel and Escape ask before discarding. An unsaved price for a model no
+longer picked goes with its row, which is acceptable since a price only
+matters for a model in use. The Tune window also refuses extra settings that
+are not an object or name a reserved key; the keys and messages moved to
+`#lib/reserved-params` so the page checks the server's own list. Smaller
+items: `data-edits` takes a JSON array (a model id can hold a space),
+`data-drops-edits` drops an embeddings price on the model's change event, a
+409 on the Models form puts the role picks back to the stored ones
+(`forgetEdits`), a landed provider change always clears picks, prices and
+extra settings, and a change waiting for a Test press, on its way or queued,
+says so under the provider.
+
+A second review of the rework found two gaps, both fixed with a general rule
+rather than per-field patches. A mark now never outlives the control that
+made it (a mark records its control), so a Tune edit cancelled and a window
+opened again under the same names posts nothing stale; closing the window
+also forgets its role's edits. And a 409 on any edited-only form now means
+"make your change again": every mark but the key box's goes, and the page
+builds the form's body again from the reloaded data (a `{#key}` block per
+form, counted by `rebuildOnStale`), since Svelte writes a control only when
+its stored value changes. The key box's text is read before the rebuild and
+written back after, and `keyBox` then empties it if it was typed for another
+connection. A first try put each control back to what it showed before the
+writer reached it (`rendered`), and a third review found that record went
+stale (a landed connection change, a box toggled from its label, a mark
+dropped before its save landed), once putting a provider back over the
+stored one; building the form again has no such record to keep. A 409 on
+the Tune save opens the window again on the stored settings with the
+server's message. `submitAndWait` skips the browser's checks of other
+boxes, and a blur inside the Tune window no longer retries a failed save of
+the form (`data-saved-apart`).
+
 v4.1.0 review round 16, docs and import chapter count (2026-12-01,
 `fix/docs-chapters-round16`, #2023). The import preview counted every chapter
 in the file, a prologue and an empty chapter included, while the story card

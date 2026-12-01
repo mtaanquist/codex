@@ -15,11 +15,13 @@ vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/') } }));
 vi.mock('#lib/enhance', () => ({ focusIsBeingRestored: () => false }));
 
 const listeners = vi.hoisted(() => [] as ((event: { target: unknown }) => void)[]);
+const changeListeners = vi.hoisted(() => [] as ((event: { target: unknown }) => void)[]);
 const doc = vi.hoisted(() => {
 	const doc = {
 		activeElement: null as unknown,
 		addEventListener: (type: string, listener: (event: { target: unknown }) => void) => {
 			if (type === 'input') listeners.push(listener);
+			if (type === 'change') changeListeners.push(listener);
 		}
 	};
 	(globalThis as Record<string, unknown>).document = doc;
@@ -42,7 +44,8 @@ const doc = vi.hoisted(() => {
 	return doc;
 });
 
-const { autosaveSubmit, clearEdits, reloadKeepingTyped } = await import('./autosave-form');
+const { autosaveSubmit, clearEdits, forgetEdits, reloadKeepingTyped, submitAndWait } =
+	await import('./autosave-form');
 
 type FakeField = HTMLTextAreaElement & { isConnected: boolean };
 
@@ -269,6 +272,11 @@ describe('a form that posts only edited fields', () => {
 		for (const listener of listeners) listener({ target: el });
 	}
 
+	// The field's change event, as a blur after a real change fires it.
+	function changed(el: Control) {
+		for (const listener of changeListeners) listener({ target: el });
+	}
+
 	// Starts a save with the form's fields as the browser reads them, and
 	// returns what it posts; callback is null when the save was held.
 	function post(form: EditedForm) {
@@ -358,7 +366,7 @@ describe('a form that posts only edited fields', () => {
 		const priceIn = control(form, 'price-in-m', '3');
 		const priceOut = control(form, 'price-out-m', '15');
 		const pick = control(form, 'chat', 'm');
-		priceIn.dataset.edits = priceOut.dataset.edits = 'price-in-m price-out-m';
+		priceIn.dataset.edits = priceOut.dataset.edits = '["price-in-m","price-out-m"]';
 		edit(priceIn, '');
 		edit(pick, 'n');
 		const first = post(form);
@@ -369,8 +377,10 @@ describe('a form that posts only edited fields', () => {
 		expect(post(form).posted).toEqual({ 'price-in-m': '', 'price-out-m': '' });
 	});
 
-	// #2019: a Tune window posts its fields on closing and takes them away.
-	it('sends the value an edit last posted once its field has left the form', async () => {
+	// #2020, #2021: nothing is held for a field once it has left the form, so
+	// an edit the server refused, or typed for another connection, is never
+	// sent again. A Tune window waits for its own save instead (submitAndWait).
+	it('drops an edit whose field has left the form, even after a lost answer', async () => {
 		const form = editedForm();
 		const temperature = control(form, 'chat-temperature', '');
 		const pick = control(form, 'chat', 'm');
@@ -379,10 +389,57 @@ describe('a form that posts only edited fields', () => {
 		form.controls.splice(form.controls.indexOf(temperature), 1);
 		await closing.callback!({ result: { type: 'error' }, update: noUpdate });
 		edit(pick, 'n');
-		const next = post(form);
-		expect(next.posted).toEqual({ 'chat-temperature': '0.4', chat: 'n' });
-		await next.callback!({ result: { type: 'success' }, update: noUpdate });
-		expect(post(form).posted).toEqual({});
+		expect(post(form).posted).toEqual({ chat: 'n' });
+	});
+
+	it('drops a refused edit whose field has left the form', async () => {
+		const form = editedForm();
+		const extra = control(form, 'chat-extraParams', '');
+		const pick = control(form, 'chat', 'm');
+		edit(extra, '{"max_tokens": 500}');
+		const closing = post(form);
+		form.controls.splice(form.controls.indexOf(extra), 1);
+		await closing.callback!({ result: { type: 'failure', status: 400 }, update: noUpdate });
+		edit(pick, 'n');
+		expect(post(form).posted).toEqual({ chat: 'n' });
+	});
+
+	it('sends a refused edit again while its field is still on the form', async () => {
+		const form = editedForm();
+		const cap = control(form, 'cap', '1');
+		const pick = control(form, 'chat', 'm');
+		edit(cap, 'abc');
+		await post(form).callback!({ result: { type: 'failure', status: 400 }, update: noUpdate });
+		edit(pick, 'n');
+		expect(post(form).posted).toEqual({ cap: 'abc', chat: 'n' });
+	});
+
+	// #2025 review M1: a Tune window cancelled and opened again has new
+	// controls under the same names.
+	it('drops an edit once the control that made it has left, even if its name comes back', () => {
+		const form = editedForm();
+		const first = control(form, 'chat-temperature', '');
+		edit(first, '0.4');
+		Object.assign(first, { isConnected: false });
+		form.controls.splice(form.controls.indexOf(first), 1);
+		control(form, 'chat-temperature', '1');
+		const length = control(form, 'chat-maxTokens', '');
+		edit(length, '900');
+		expect(post(form).posted).toEqual({ 'chat-maxTokens': '900' });
+	});
+
+	// #2025 review M2: a 409 means the page was out of date; the writer makes
+	// the change again, on a form the page builds again from the reload.
+	it("forgets every edit but the key box's on a 409", async () => {
+		const form = editedForm();
+		const price = control(form, 'price-in-m', '3');
+		const key = control(form, 'apiKey', '', 'password');
+		const pick = control(form, 'chat', 'm');
+		edit(price, '5');
+		edit(key, 'sk-typed');
+		await post(form).callback!({ result: { type: 'failure', status: 409 }, update: noUpdate });
+		edit(pick, 'n');
+		expect(post(form).posted).toEqual({ apiKey: 'sk-typed', chat: 'n' });
 	});
 
 	it('keeps a Tune edit queued behind a save when a later save replaces it', async () => {
@@ -403,6 +460,112 @@ describe('a form that posts only edited fields', () => {
 		expect(post(form).callback).toBeNull();
 		await first({ result: { type: 'success' }, update: noUpdate });
 		expect(resent!.posted).toEqual({ cap: '2', 'chat-temperature': '0.4', chat: 'n' });
+	});
+
+	// #2022: a model id may hold a space.
+	it('marks every name a data-edits list holds, spaces and all', () => {
+		const form = editedForm();
+		const priceIn = control(form, 'price-in-my model', '');
+		control(form, 'price-out-my model', '15');
+		priceIn.dataset.edits = JSON.stringify(['price-in-my model', 'price-out-my model']);
+		edit(priceIn, '3');
+		expect(post(form).posted).toEqual({ 'price-in-my model': '3', 'price-out-my model': '15' });
+	});
+
+	// #2022: a price sent for one embeddings model is not kept for the next.
+	it('drops the edit a control names in data-drops-edits when it changes', async () => {
+		const form = editedForm();
+		const model = control(form, 'embeddingsModel', 'a');
+		const price = control(form, 'embeddingsPrice', '');
+		model.dataset.dropsEdits = 'embeddingsPrice';
+		edit(price, '0.02');
+		await post(form).callback!({ result: { type: 'error' }, update: noUpdate });
+		// Typing alone, or a blur that changed nothing, keeps it.
+		edit(model, 'b');
+		edit(model, 'a');
+		const kept = post(form);
+		expect(kept.posted).toEqual({ embeddingsModel: 'a', embeddingsPrice: '0.02' });
+		await kept.callback!({ result: { type: 'error' }, update: noUpdate });
+		edit(model, 'b');
+		changed(model);
+		expect(post(form).posted).toEqual({ embeddingsModel: 'b' });
+	});
+
+	it('does not carry a dropped edit from a queued save into the one replacing it', async () => {
+		const form = editedForm();
+		const cap = control(form, 'cap', '1');
+		const model = control(form, 'embeddingsModel', 'a');
+		const price = control(form, 'embeddingsPrice', '');
+		model.dataset.dropsEdits = 'embeddingsPrice';
+		let resent: ReturnType<typeof post> | null = null;
+		form.requestSubmit = vi.fn(() => {
+			resent = post(form);
+		});
+		edit(cap, '2');
+		const first = post(form).callback!;
+		edit(price, '0.02');
+		expect(post(form).callback).toBeNull();
+		edit(model, 'b');
+		changed(model);
+		expect(post(form).callback).toBeNull();
+		await first({ result: { type: 'success' }, update: noUpdate });
+		// The cap was still on its way when the queued saves were made.
+		expect(resent!.posted).toEqual({ cap: '2', embeddingsModel: 'b' });
+	});
+
+	// #2022 L4: after a 409 the page shows the stored picks again.
+	it('forgets the edits forgetEdits names and leaves the fields alone', () => {
+		const form = editedForm();
+		const pick = control(form, 'chat', 'm');
+		const cap = control(form, 'cap', '1');
+		edit(pick, 'n');
+		edit(cap, '2');
+		forgetEdits(form, (name) => name === 'chat');
+		expect(pick.value).toBe('n');
+		expect(post(form).posted).toEqual({ cap: '2' });
+	});
+
+	describe('submitAndWait', () => {
+		it('resolves with the answer to its save', async () => {
+			const form = editedForm();
+			const temperature = control(form, 'chat-temperature', '');
+			let sent: ReturnType<typeof post> | null = null;
+			form.requestSubmit = vi.fn(() => {
+				sent = post(form);
+			});
+			edit(temperature, '0.4');
+			const waiting = submitAndWait(form);
+			expect(sent!.posted).toEqual({ 'chat-temperature': '0.4' });
+			await sent!.callback!({ result: { type: 'failure', status: 400 }, update: noUpdate });
+			expect(await waiting).toEqual({ type: 'failure', status: 400 });
+		});
+
+		it('resolves a queued save with the answer of the save that replaced it', async () => {
+			const form = editedForm();
+			const cap = control(form, 'cap', '1');
+			const temperature = control(form, 'chat-temperature', '');
+			let sent: ReturnType<typeof post> | null = null;
+			form.requestSubmit = vi.fn(() => {
+				sent = post(form);
+			});
+			edit(cap, '2');
+			const first = post(form).callback!;
+			edit(temperature, '0.4');
+			const waiting = submitAndWait(form);
+			expect(sent!.callback).toBeNull();
+			edit(cap, '3');
+			expect(post(form).callback).toBeNull();
+			await first({ result: { type: 'success' }, update: noUpdate });
+			expect(sent!.posted).toEqual({ cap: '3', 'chat-temperature': '0.4' });
+			await sent!.callback!({ result: { type: 'success' }, update: noUpdate });
+			expect(await waiting).toEqual({ type: 'success' });
+		});
+
+		it('resolves null when nothing was sent', async () => {
+			const form = editedForm();
+			form.requestSubmit = vi.fn();
+			expect(await submitAndWait(form)).toBeNull();
+		});
 	});
 
 	it('empties the fields a change of connection cleared, with their edits', () => {

@@ -1,4 +1,4 @@
-import { withoutReservedParams } from './reserved.ts';
+import { withoutReservedParams } from '../../../reserved-params.ts';
 import type {
 	ChatMessage,
 	CompletionRequest,

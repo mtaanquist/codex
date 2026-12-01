@@ -530,16 +530,17 @@ primitive's own class too, but do not copy the pattern.
   retarget it), and the server refuses it with a 409 if those are no longer
   stored. It first waits for the saves and presses (Test connection) of the
   forms it clears that are on their way or queued, and the reloads their
-  answers bring, then asks before posting if it would clear something (the
-  select on change, the base URL box when it loses focus with a changed
-  value), counting the page data and what the forms hold; for an Assistant
-  provider switch that is the key, the role picks, the universe and story
-  model choices, the extra request settings (account and per role), and the
-  typed prices. It posts what it counted (`mayClear`), and the server refuses
-  it with a 409 when it would clear anything else (saved in another tab
-  meanwhile), so nothing goes without being asked about. The reply names
-  everything it cleared. The rest of the form, and any form whose fields belong
-  to the connection (Models), waits in a `.settings-wait` wrapper made `inert`
+  answers bring (saying "Waiting for Test connection to finish..." under the
+  provider while a press, on its way or queued, holds it), then asks before
+  posting if it would clear something (the select on change, the base URL
+  box when it loses focus with a changed value), counting the page data and
+  what the forms hold; for an Assistant provider switch that is the key, the
+  role picks, the universe and story model choices, the extra request settings
+  (account and per role), and the typed prices. It posts what it counted
+  (`mayClear`), and the server refuses it with a 409 when it would clear
+  anything else (saved in another tab meanwhile), so nothing goes without
+  being asked about. The reply names everything it cleared. The rest of the
+  form, and any form whose fields belong to the connection (Models), waits in a `.settings-wait` wrapper made `inert`
   while it posts, and the page data reloads after. The post and the reload
   each have the save time limit; no answer in time counts as not known. The
   server writes nothing once the post's request is aborted. A Discover models
@@ -558,25 +559,47 @@ primitive's own class too, but do not copy the pattern.
   edited (an `input` or `change` event) since a save carrying them answered
   success (or a press's failure marked `landed`, when its save step stored
   them), plus its hidden fields; an edited checkbox posts an empty value
-  when unchecked. A control whose edit stands for other named fields lists
-  them, space separated, in `data-edits`: a Tune slider names its number box,
-  and each box of a price pair names both, so a pair is always posted whole.
-  The fields are picked when the save is made, so a queued save posts the
-  edits made by then, and a plain save that replaces a queued one also
-  carries the fields only the replaced one had. An edit stays marked after a
-  failed, lost or timed-out answer, so the next save sends it again. Each
-  mark holds the value its field last posted, so an edit whose field has
-  since left the form (a closed Tune window) is still sent; a field that
-  leaves before it was ever posted takes its edit with it. A change of
+  when unchecked. A control whose edit stands for other named fields names
+  them in `data-edits` (one name, or a JSON array when a name can hold a
+  space, as a model id can): a Tune slider names its number box, and each box
+  of a price pair names both, so a pair is always posted whole. A control
+  whose change makes an earlier edit meaningless names that field in
+  `data-drops-edits`, and the mark goes on the control's `change` event (a
+  new embeddings model drops a price sent for the old model). The fields are
+  picked when the save is made, so a queued save posts the edits made by
+  then, and a plain save that replaces a queued one also carries the edits
+  only the replaced one had. An edit stays marked after a failed, lost or
+  timed-out answer, or a refusal other than a 409, so the next save sends it
+  again while its field is on the form. A mark never outlives the control
+  that made it: once that control or its field leaves the form, the edit
+  goes, saved or not, even if a control of the same name comes back, and
+  nothing is held for it. So a window holding fields of the form (Tune) saves
+  them with `submitAndWait` when Done is pressed (skipping the browser's
+  checks of other boxes) and stays open until that save lands, showing a
+  refusal or "Not saved. Check your connection and press Done again." in the
+  window; Cancel, Escape and a click outside ask before discarding unsaved
+  changes, and closing forgets the window's edits. A blur inside such a part
+  (`data-saved-apart`) does not retry a failed save of the form. An unsaved
+  edit in the price boxes of a model no longer picked goes with its row,
+  since a price only matters for a model in use. A 409 on a
+  `data-edited-only` form means the writer makes the change again: every
+  edit of the form goes except a password box's, and the page builds the
+  form's body again from the reloaded data (a `{#key}` block counted by
+  `rebuildOnStale` in `AccountAssistant.svelte`), since a reload writes a
+  control only when its stored value changed. The key box's text is read
+  before the rebuild and written back after, and `keyBox` then empties it if
+  it was typed for another connection. A 409 on the Tune save opens the
+  window again on the stored settings with the server's message. A change of
   connection that lands empties the fields it cleared on the server (picks,
-  typed prices, extra settings; the embeddings model and price), with their
-  edits and typed text (`clearEdits`). Its actions write only the fields
-  posted and never compare with what the page showed, so per field the last
-  edit to land wins and a stale tab never writes a field it did not edit. The
-  Models save lays its posted picks, tuning, context windows and prices over
-  the stored maps under the users-row lock (`patch` in `SaveAccountInput`). A
-  button without `formaction` posts to the form's own action and counts as a
-  plain save.
+  typed prices, extra settings, always all three on a new provider; the
+  embeddings model and price), with their edits and typed text
+  (`clearEdits`). Its actions write only the fields posted and never compare
+  with what the page showed, so per field the last edit to land
+  wins and a stale tab never writes a field it did not edit. The Models save
+  lays its posted picks, tuning, context windows and prices over the stored
+  maps under the users-row lock (`patch` in `SaveAccountInput`). A button
+  without `formaction` posts to the form's own action and counts as a plain
+  save.
   While more of a form's saves are queued, an answer skips its reload of the
   page data, and a later success with nothing queued reloads for all of them.
   A refusal or an error never reloads, since a reload would put the stored

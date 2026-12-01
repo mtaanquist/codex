@@ -120,7 +120,7 @@ export type CompletionRequest = {
 	// needs that Codex has no field of its own for. The OpenAI-compatible adapter
 	// merges them into the request; the Anthropic adapter ignores them. The
 	// config layer has already removed anything that would rewrite a field the
-	// adapter owns (see RESERVED_PARAM_KEYS in ../config).
+	// adapter owns (see RESERVED_PARAM_KEYS in #lib/reserved-params).
 	extraParams?: Record<string, unknown>;
 };
 
