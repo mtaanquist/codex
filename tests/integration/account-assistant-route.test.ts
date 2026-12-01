@@ -85,9 +85,9 @@ async function storeConfig(config: Record<string, unknown>) {
 		.where(eq(users.id, userId));
 }
 
-function call(action: keyof typeof actions, form: FormData) {
+function call(action: keyof typeof actions, form: FormData, signal = new AbortController().signal) {
 	const run = actions[action] as (event: unknown) => Promise<unknown>;
-	return run({ request: { formData: async () => form }, locals: { user: { id: userId } } });
+	return run({ request: { formData: async () => form, signal }, locals: { user: { id: userId } } });
 }
 
 function saveModels(fields: Record<string, string>) {
@@ -419,33 +419,21 @@ describe('saveAssistantEndpoint spend fields', () => {
 	});
 });
 
-// #2007: every field rides every save, so a tab loaded before another tab's
-// change must not put the old value back with an unrelated save.
-describe('saveAssistantEndpoint fields shown unchanged', () => {
-	const SHOWN_AS_LOADED = {
-		spendCapUsd: '10',
-		spendCapUsdShown: '10',
-		spendWarnUsd: '3',
-		spendWarnUsdShown: '3',
-		toolProfile: 'full',
-		toolProfileShown: 'full',
-		cacheTtl: '5m',
-		cacheTtlShown: '5m',
-		extraParams: '{"top_p":0.9}',
-		extraParamsShown: '{"top_p":0.9}',
-		webSearchShown: 'off'
-	};
-
-	it('leaves what another tab changed when they are posted as the page loaded them', async () => {
+// #2014: the forms post only the fields the writer edited, and a save writes
+// only what it posts, so a tab loaded before another tab's change never puts
+// the old value back.
+describe('saveAssistantEndpoint writes only the fields posted', () => {
+	it('leaves every field it was not sent', async () => {
 		await storeConfig({
 			spendCapUsd: 2,
 			spendWarnUsd: 1,
 			toolProfile: 'minimal',
 			cacheTtl: '1h',
 			extraParams: { min_p: 0.1 },
-			webSearch: true
+			webSearch: true,
+			toolCallLimit: 30
 		});
-		const result = await saveEndpoint({ ...SHOWN_AS_LOADED, apiKey: 'sk-local' });
+		const result = await saveEndpoint({ apiKey: 'sk-local' });
 		expect(result).toEqual({ scope: 'assistant-endpoint', saved: true });
 		expect(await stored()).toMatchObject({
 			hasKey: true,
@@ -454,16 +442,16 @@ describe('saveAssistantEndpoint fields shown unchanged', () => {
 			toolProfile: 'minimal',
 			cacheTtl: '1h',
 			extraParams: { min_p: 0.1 },
-			webSearch: true
+			webSearch: true,
+			toolCallBudget: 30
 		});
 	});
 
-	it('writes each field the writer changed from what the page showed', async () => {
+	it('writes each field posted, even one posted as stored', async () => {
 		await storeConfig({ spendCapUsd: 10, spendWarnUsd: 3, extraParams: { top_p: 0.9 } });
 		await saveEndpoint({
-			...SHOWN_AS_LOADED,
 			spendCapUsd: '',
-			spendWarnUsd: '4',
+			spendWarnUsd: '3',
 			toolProfile: 'minimal',
 			cacheTtl: '1h',
 			extraParams: '',
@@ -471,7 +459,7 @@ describe('saveAssistantEndpoint fields shown unchanged', () => {
 		});
 		const view = await stored();
 		expect(view).toMatchObject({
-			spendWarnUsd: 4,
+			spendWarnUsd: 3,
 			toolProfile: 'minimal',
 			cacheTtl: '1h',
 			webSearch: true
@@ -480,56 +468,79 @@ describe('saveAssistantEndpoint fields shown unchanged', () => {
 		expect(view.extraParams ?? {}).toEqual({});
 	});
 
-	it('turns web search off only when the box was shown on', async () => {
+	it('turns web search off only when the box is posted unchecked', async () => {
 		await storeConfig({ webSearch: true });
-		await saveEndpoint({ webSearchShown: 'off' });
+		await saveEndpoint({ spendCapUsd: '5' });
 		expect((await stored()).webSearch).toBe(true);
-		await saveEndpoint({ webSearchShown: 'on' });
+		await saveEndpoint({ webSearch: '' });
 		expect((await stored()).webSearch).toBe(false);
 	});
 });
 
-// Round 14 review M2: the Models form's picks, context windows and prices.
-describe('saveAssistantModels fields shown unchanged', () => {
-	it('keeps what another tab changed when posted as the page loaded them', async () => {
+describe('saveAssistantIdentity writes only the fields posted', () => {
+	it('keeps the name another tab saved when only the style is posted (#2014)', async () => {
+		await storeConfig({ assistantName: 'Renamed in tab 2', persona: 'balanced' });
+		const style = new FormData();
+		style.set('persona', 'concise');
+		await call('saveAssistantIdentity', style);
+		expect(await stored()).toMatchObject({ assistantName: 'Renamed in tab 2', persona: 'concise' });
+		const name = new FormData();
+		name.set('assistantName', 'Wren');
+		await call('saveAssistantIdentity', name);
+		expect(await stored()).toMatchObject({ assistantName: 'Wren', persona: 'concise' });
+	});
+});
+
+describe('saveAssistantModels writes only the fields posted', () => {
+	it('keeps the picks, context windows and prices it was not sent', async () => {
 		await storeConfig({
-			models: { chat: 'newer-model' },
+			models: { chat: 'newer-model', reviewer: 'b' },
 			modelContextManual: { m: 64000 },
 			modelPricingManual: { m: { prompt: 0.000003, completion: 0.00001 } }
 		});
-		await saveModels({
-			shownProvider: 'custom',
-			shownEndpoint: 'http://local/v1',
-			chat: 'older-model',
-			'shown-chat': 'older-model',
-			'context-m': '32000',
-			'shown-context-m': '32000',
-			'price-in-m': '1',
-			'shown-price-in-m': '1',
-			'price-out-m': '2',
-			'shown-price-out-m': '2'
-		});
+		await saveModels({ shownProvider: 'custom', shownEndpoint: 'http://local/v1', reviewer: '' });
 		const view = await stored();
 		expect(view.models).toEqual({ chat: 'newer-model' });
 		expect(view.modelContextManual).toEqual({ m: 64000 });
 		expect(view.modelPricingManual?.m?.prompt).toBeCloseTo(0.000003, 12);
 	});
 
-	it('writes what the writer changed, and clears a pick emptied', async () => {
-		await storeConfig({ models: { chat: 'a', reviewer: 'b' } });
-		await saveModels({
-			chat: '',
-			'shown-chat': 'a',
-			reviewer: 'b',
-			'shown-reviewer': 'b',
-			'price-in-m': '1',
-			'shown-price-in-m': '',
-			'price-out-m': '2',
-			'shown-price-out-m': ''
+	it('changes one half of a price and keeps the stored other half', async () => {
+		await storeConfig({ modelPricingManual: { m: { prompt: 0.000003, completion: 0.00001 } } });
+		await saveModels({ 'price-in-m': '1' });
+		const price = (await stored()).modelPricingManual?.m;
+		expect(price?.prompt).toBeCloseTo(0.000001, 12);
+		expect(price?.completion).toBeCloseTo(0.00001, 12);
+	});
+
+	// #2014: Tune posts only what was changed in it.
+	it("changes only a role's temperature, keeping its other tuning another tab saved", async () => {
+		await storeConfig({
+			tuning: {
+				chat: { maxTokens: 4000, thinking: true, extraParams: { top_k: 20 } },
+				reviewer: { temperature: 0.2 }
+			}
 		});
+		await saveModels({ 'chat-temperature': '0.7' });
+		const { tuning } = await stored();
+		expect(tuning.chat).toEqual({
+			maxTokens: 4000,
+			thinking: true,
+			extraParams: { top_k: 20 },
+			temperature: 0.7
+		});
+		expect(tuning.reviewer).toEqual({ temperature: 0.2 });
+	});
+
+	it('keeps a pick another tab saved while its own save waited for the row', async () => {
+		await storeConfig({ models: { chat: 'a' } });
+		await whileRowLocked(
+			`update users set llm_config = llm_config || '{"models":{"chat":"a","reviewer":"from-tab-2"},"tuning":{"chat":{"maxTokens":900}}}'::jsonb where id = $1`,
+			() => saveModels({ chat: 'b', 'chat-temperature': '0.5' })
+		);
 		const view = await stored();
-		expect(view.models).toEqual({ reviewer: 'b' });
-		expect(view.modelPricingManual?.m?.completion).toBeCloseTo(0.000002, 12);
+		expect(view.models).toEqual({ chat: 'b', reviewer: 'from-tab-2' });
+		expect(view.tuning.chat).toEqual({ maxTokens: 900, temperature: 0.5 });
 	});
 });
 
@@ -543,13 +554,13 @@ describe('saveAssistantEndpoint lookups per reply', () => {
 	}
 
 	it('does not pin the default when an unrelated field is saved', async () => {
-		await saveEndpoint({ toolCallLimit: '20', toolCallLimitShown: '20', spendCapUsd: '5' });
+		await saveEndpoint({ spendCapUsd: '5' });
 		expect(await storedLimit()).toBeUndefined();
 		expect((await stored()).toolCallBudget).toBe(20);
 	});
 
 	it('stores a limit the writer changed', async () => {
-		await saveEndpoint({ toolCallLimit: '35', toolCallLimitShown: '20' });
+		await saveEndpoint({ toolCallLimit: '35' });
 		expect(await storedLimit()).toBe(35);
 		expect((await stored()).toolCallBudget).toBe(35);
 	});
@@ -557,9 +568,7 @@ describe('saveAssistantEndpoint lookups per reply', () => {
 	it('refuses a limit outside 1 to 100, or not a whole number', async () => {
 		await storeConfig({ toolCallLimit: 30 });
 		for (const value of ['0', '101', '2.5', 'abc']) {
-			const result = (await saveEndpoint({ toolCallLimit: value, toolCallLimitShown: '30' })) as {
-				status?: number;
-			};
+			const result = (await saveEndpoint({ toolCallLimit: value })) as { status?: number };
 			expect(result.status).toBe(400);
 		}
 		expect((await stored()).toolCallBudget).toBe(30);
@@ -678,6 +687,29 @@ describe('switchAssistantConnection', () => {
 		expect(result.status).toBe(409);
 		const [universe] = await db.select({ llmConfig: universes.llmConfig }).from(universes);
 		expect(universe.llmConfig).toEqual({ models: { chat: 'x' } });
+	});
+
+	// #2015: counted as the page counts them.
+	it('does not refuse a switch over universe choices that hold no model', async () => {
+		await db.insert(universes).values({
+			ownerId: userId,
+			name: 'Tides',
+			slug: 'tides',
+			llmConfig: { models: {} }
+		});
+		const result = await switchConnection({ provider: 'openai', mayClear: '' });
+		expect(result).toEqual({ scope: 'assistant-endpoint', saved: true });
+		expect((await stored()).provider).toBe('openai');
+	});
+
+	it('writes nothing once its request was given up on', async () => {
+		const form = new FormData();
+		form.set('shownProvider', 'custom');
+		form.set('shownEndpoint', 'http://local/v1');
+		form.set('provider', 'openai');
+		const result = (await call('switchAssistantConnection', form, AbortSignal.abort())) as Refusal;
+		expect(result.status).toBe(400);
+		expect((await stored()).provider).toBe('custom');
 	});
 
 	it('refuses a base URL change that would clear a key saved meanwhile', async () => {
@@ -1228,21 +1260,17 @@ describe('saveEmbeddings', () => {
 		expect(view.pricePerToken).toBeCloseTo(0.00000003, 12);
 	});
 
-	// Round 14 review M2: a tab loaded earlier puts nothing back.
-	it('keeps what another tab saved when posted as the page loaded it', async () => {
+	// #2014: a tab loaded earlier writes only what was edited in it.
+	it('keeps the model, price and switch another tab saved when they are not posted', async () => {
 		await storeEmbeddings({
 			enabled: true,
 			model: 'mxbai-embed-large',
 			pricePerToken: 0.00000005
 		});
-		const result = await saveEmbeddings({
-			embeddingsModel: 'nomic-embed-text',
-			embeddingsModelShown: 'nomic-embed-text',
-			embeddingsPrice: '0.02',
-			embeddingsPriceShown: '0.02',
-			embeddingsEnabledShown: 'off',
-			embeddingsApiKey: 'sk-local'
-		});
+		const form = new FormData();
+		for (const [key, value] of Object.entries(SHOWN)) form.set(key, value);
+		form.set('embeddingsApiKey', 'sk-local');
+		const result = await call('saveEmbeddings', form);
 		expect(result).toEqual({ scope: 'embeddings', saved: true });
 		expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
 		const view = await embeddingsView(db, userId);
@@ -1250,18 +1278,25 @@ describe('saveEmbeddings', () => {
 		expect(view.pricePerToken).toBeCloseTo(0.00000005, 12);
 	});
 
-	it('writes the fields the writer changed from what the page showed', async () => {
+	it('writes the fields posted, and turns the switch off when it is posted unchecked', async () => {
 		await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
 		await saveEmbeddings({
 			embeddingsModel: 'mxbai',
-			embeddingsModelShown: 'nomic-embed-text',
 			embeddingsPrice: '0.02',
-			embeddingsPriceShown: '',
-			embeddingsEnabledShown: 'on'
+			embeddingsEnabled: ''
 		});
 		const view = await embeddingsView(db, userId);
 		expect(view).toMatchObject({ enabled: false, model: 'mxbai' });
 		expect(view.pricePerToken).toBeCloseTo(0.00000002, 12);
+	});
+
+	it('writes nothing for a change of connection given up on', async () => {
+		const form = new FormData();
+		for (const [key, value] of Object.entries(SHOWN)) form.set(key, value);
+		form.set('embeddingsProvider', 'openai');
+		const result = (await call('switchEmbeddingsConnection', form, AbortSignal.abort())) as Refusal;
+		expect(result.status).toBe(400);
+		expect((await embeddingsView(db, userId)).provider).toBe('custom');
 	});
 
 	it('refuses a switch that would clear a model saved meanwhile', async () => {

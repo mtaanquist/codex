@@ -788,6 +788,15 @@ export type SaveAccountInput = {
 	// clear anything else (saved meanwhile in another tab) is refused as
 	// stale, so the page reloads and asks again. Absent skips the check.
 	mayClear?: ConnectionClear[];
+	// Fields worked out from the stored config as it is when the save is
+	// written, under the row lock: a save that changes some entries of a map
+	// keeps the entries another save wrote meanwhile.
+	patch?: (
+		stored: StoredAccountConfig
+	) => Pick<SaveAccountInput, 'models' | 'tuning' | 'modelContextManual' | 'modelPricingManual'>;
+	// The request a change of connection came with. Once it is aborted (the
+	// page gave up on it and said so), nothing is written.
+	signal?: AbortSignal;
 };
 
 import type { ConnectionClear } from '../../assistant-connection.ts';
@@ -828,6 +837,9 @@ function withoutExtraParams(tuning: TuningMap): TuningMap {
 export type SaveResult =
 	| { ok: true; clearedPrices?: string[]; cleared?: ConnectionClear[] }
 	| { ok: false; reason: string; stale?: true };
+
+// A change of connection the page gave up on before it was written.
+export const NOT_CHANGED = 'Not changed, because the request was stopped. Try again.';
 
 export async function saveAccountLlmConfig(
 	db: Database,
@@ -878,6 +890,7 @@ async function writeAccountLlmConfig(
 ): Promise<SaveResult> {
 	const refusal = staleConnection(existing, input);
 	if (refusal) return { ok: false, reason: refusal, stale: true };
+	if (input.patch) input = { ...input, ...input.patch(existing) };
 	// Absent keeps the stored provider (the partial-save pattern).
 	const provider =
 		input.provider === undefined ? existing.provider : normaliseProviderId(input.provider);
@@ -973,16 +986,9 @@ async function writeAccountLlmConfig(
 			? Object.keys(existing.modelPricingManual ?? {})
 			: [];
 	const hasParams = (params: ExtraParams | undefined) => !!params && Object.keys(params).length > 0;
-	const scopeModelsCleared =
-		providerChanged &&
-		(
-			await tx.execute(
-				sql`select 1 from ${universes} where ${universes.ownerId} = ${userId} and ${universes.llmConfig} ? 'models'
-					union all
-					select 1 from ${stories} where ${stories.ownerId} = ${userId} and ${stories.llmConfig} ? 'models'
-					limit 1`
-			)
-		).rows.length > 0;
+	// Counted as the page counts them, so an empty choice is not something to
+	// ask about.
+	const scopeModelsCleared = providerChanged && (await scopeChosenModels(tx, userId)).length > 0;
 	const cleared = (
 		[
 			['key', connectionChanged && !!existing.apiKeyEnc && !input.apiKey],
@@ -1013,6 +1019,7 @@ async function writeAccountLlmConfig(
 				'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
 		};
 	}
+	if (input.signal?.aborted) return { ok: false, reason: NOT_CHANGED };
 	const value: StoredAccountConfig = {
 		enabled: input.enabled ?? existing.enabled,
 		assistantName: normaliseAssistantName(input.assistantName ?? existing.assistantName),

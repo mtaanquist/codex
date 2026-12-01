@@ -3,7 +3,7 @@ import type { Database } from '../../auth.ts';
 import { embeddingIndexes, stories, users } from '../../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
-import { originOf, staleConnection } from '../config.ts';
+import { NOT_CHANGED, originOf, staleConnection } from '../config.ts';
 import {
 	embeddingPreset,
 	normaliseEmbeddingProviderId,
@@ -272,6 +272,8 @@ export type SaveEmbeddingsInput = {
 	shownEndpoint?: string;
 	// What a change of connection may clear (see SaveAccountInput.mayClear).
 	mayClear?: ('model' | 'price')[];
+	// See SaveAccountInput.signal.
+	signal?: AbortSignal;
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -404,6 +406,7 @@ async function writeEmbeddingsConfig(
 				'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
 		};
 	}
+	if (input.signal?.aborted) return { ok: false, reason: NOT_CHANGED };
 	const pricePerToken = dropPrice ? undefined : sent;
 	const priceForNextServer =
 		server === NO_CUSTOM_SERVER &&

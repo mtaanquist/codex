@@ -22,9 +22,10 @@
 	// The page saves on change, but this modal does not: a slider passes through
 	// dozens of values on the way to the one you want, and each would be a save.
 	// Changes inside the panel are held back (the handlers on the panel stop
-	// them reaching the form) and the whole form is submitted once, by the page,
-	// when the modal closes. Every way out closes the same way, so an edit is
-	// never lost to Escape.
+	// them reaching the form) and the form is submitted once, by the page, when
+	// the modal closes. It posts only the fields edited here: the sliders and
+	// their default boxes name the number box they set (data-edits). Every way
+	// out closes the same way, so an edit is never lost to Escape.
 
 	let {
 		role,
@@ -197,6 +198,7 @@
 					<label class="check-row">
 						<input
 							type="checkbox"
+							data-edits="{role.id}-temperature"
 							checked={temperature === null}
 							onchange={(event) =>
 								(temperature = event.currentTarget.checked ? null : TEMPERATURE_START)}
@@ -207,6 +209,7 @@
 						<input
 							class="slider"
 							type="range"
+							data-edits="{role.id}-temperature"
 							min="0"
 							max={MAX_TEMPERATURE}
 							step={TEMPERATURE_STEP}
@@ -241,6 +244,7 @@
 				<label class="check-row">
 					<input
 						type="checkbox"
+						data-edits="{role.id}-maxTokens"
 						checked={maxTokens === null}
 						onchange={(event) => (maxTokens = event.currentTarget.checked ? null : codexMaxTokens)}
 					/>
@@ -250,6 +254,7 @@
 					<input
 						class="slider"
 						type="range"
+						data-edits="{role.id}-maxTokens"
 						min={MAX_TOKENS_STEP}
 						max={maxTokensCeiling}
 						step={MAX_TOKENS_STEP}

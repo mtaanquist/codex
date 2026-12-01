@@ -1370,3 +1370,136 @@ test('an embeddings save from a tab loaded earlier keeps the model another tab s
 		'mxbai-embed-large'
 	);
 });
+
+// #2013: the first change lands on the server but its reply is lost; the
+// change back, queued meanwhile, is still sent and stored.
+test('a spend cap put back after a change whose reply was lost is saved', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"spendCapUsd":10}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	let release: (() => void) | null = null;
+	await page.route(
+		/\?\/saveAssistantEndpoint$/,
+		async (route) => {
+			await route.fetch();
+			await new Promise<void>((resolve) => (release = resolve));
+			await route.abort();
+		},
+		{ times: 1 }
+	);
+	const section = page.locator('#assistant-endpoint');
+	const cap = section.getByLabel('Spend cap per background run (USD)', { exact: true });
+	await cap.fill('50');
+	await cap.blur();
+	await expect.poll(() => release !== null).toBe(true);
+	await cap.fill('10');
+	await cap.blur();
+	const last = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
+	release!();
+	await last;
+	await expect(section.locator('.fs-ok')).toHaveText('Saved.');
+	const stored = await withDb((pool) =>
+		pool.query<{ cap: number }>(
+			`select (llm_config->>'spendCapUsd')::float as cap from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].cap).toBe(10);
+});
+
+// #2014: Tune posts only what was changed in it, so a tab loaded earlier
+// does not put back the reply length another tab saved.
+test('Tune saves only the setting changed in it', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"tuning":{"chat":{"maxTokens":900,"thinking":false}}}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	await page.getByRole('button', { name: 'Tune Rubber duck' }).click();
+	const modal = page.getByRole('dialog', { name: 'Tune Rubber duck' });
+	await modal.getByRole('checkbox', { name: 'Use the endpoint default' }).uncheck();
+	await modal.getByLabel('Temperature', { exact: true }).fill('0.4');
+	const saved = page.waitForResponse(/\?\/saveAssistantModels$/);
+	await modal.getByRole('button', { name: 'Done' }).click();
+	const response = await saved;
+	expect(response.status()).toBe(200);
+	const posted = [...new URLSearchParams(response.request().postData() ?? '').keys()];
+	expect(posted.sort()).toEqual(
+		['autosave-order', 'chat-temperature', 'shownEndpoint', 'shownProvider'].sort()
+	);
+	await expect(page.locator('#assistant-models .fs-ok')).toHaveText('Saved.');
+	const stored = await withDb((pool) =>
+		pool.query<{ tuning: unknown }>(
+			`select llm_config->'tuning'->'chat' as tuning from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].tuning).toEqual({ maxTokens: 900, thinking: false, temperature: 0.4 });
+});
+
+// #2015: a change of provider waits for a Test connection press on its way,
+// so the press's answer cannot replace what the change said.
+test('a provider switch waits for a Test connection press on its way', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	let release: (() => void) | null = null;
+	await page.route(
+		/\?\/testAssistant$/,
+		async (route) => {
+			await new Promise<void>((resolve) => (release = resolve));
+			await route.continue();
+		},
+		{ times: 1 }
+	);
+	const section = page.locator('#assistant-endpoint');
+	await section.getByRole('button', { name: 'Test connection' }).click();
+	await expect.poll(() => release !== null).toBe(true);
+	let switched = false;
+	page.on('request', (request) => {
+		if (/\?\/switchAssistantConnection$/.test(request.url())) switched = true;
+	});
+	await section.getByLabel('Provider', { exact: true }).selectOption('openai');
+	await page.waitForTimeout(500);
+	expect(switched).toBe(false);
+	const change = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	release!();
+	expect((await change).status()).toBe(200);
+	await expect(section.getByLabel('Provider', { exact: true })).toHaveValue('openai');
+	await expect(section.locator('.fs-ok')).toHaveText('Saved.');
+});
+
+// #2015: a change refused because something else was saved meanwhile leaves
+// a key typed for the connection still shown in its box.
+test('a key typed for the connection shown stays after a switch refused for another reason', async ({
+	page
+}) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-endpoint');
+	const key = section.getByLabel('API key', { exact: true });
+	await key.evaluate((box: HTMLInputElement) => {
+		box.value = 'sk-for-custom';
+		box.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"models":{"chat":"from-tab-2"}}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const refused = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await section.getByLabel('Provider', { exact: true }).selectOption('openai');
+	await confirmPrompt(page, 'Switch provider');
+	expect((await refused).status()).toBe(409);
+	await expect(section.locator('.fs-error')).toContainText('saved somewhere else meanwhile');
+	await expect(key).toHaveValue('sk-for-custom');
+	await expect(section.getByText('The key you typed is not used here')).toBeHidden();
+});

@@ -236,3 +236,116 @@ describe('reloadKeepingTyped', () => {
 		expect(el.value).toBe('');
 	});
 });
+
+// #2013, #2014: a form marked data-edited-only posts only the fields edited
+// since a save carrying them landed, and its hidden fields.
+describe('a form that posts only edited fields', () => {
+	type Control = HTMLInputElement & { checked: boolean };
+	type EditedForm = HTMLFormElement & { controls: Control[] };
+
+	function editedForm(): EditedForm {
+		const controls: Control[] = [];
+		return {
+			...fakeForm(),
+			dataset: { editedOnly: '' },
+			controls,
+			elements: { namedItem: (name: string) => controls.find((c) => c.name === name) ?? null }
+		} as unknown as EditedForm;
+	}
+
+	function control(form: EditedForm, name: string, value: string, type = 'text'): Control {
+		const el = new (globalThis.HTMLInputElement as unknown as new () => Control)();
+		Object.assign(el, { name, value, type, form, dataset: {}, checked: false });
+		form.controls.push(el);
+		return el;
+	}
+
+	function edit(el: Control, value: string | boolean) {
+		if (typeof value === 'boolean') el.checked = value;
+		else el.value = value;
+		for (const listener of listeners) listener({ target: el });
+	}
+
+	// Starts a save with the form's fields as the browser reads them, and
+	// returns what it posts; callback is null when the save was held.
+	function post(form: EditedForm) {
+		const formData = new FormData();
+		for (const c of form.controls) {
+			if (c.type !== 'checkbox') formData.append(c.name, c.value);
+			else if (c.checked) formData.append(c.name, 'on');
+		}
+		let cancelled = false;
+		const callback = (autosaveSubmit as unknown as (input: unknown) => Callback)({
+			formElement: form,
+			formData,
+			cancel: () => (cancelled = true)
+		});
+		formData.delete('autosave-order');
+		return { callback: cancelled ? null : callback, posted: Object.fromEntries(formData) };
+	}
+
+	it('posts the edited fields and the hidden ones', () => {
+		const form = editedForm();
+		control(form, 'shownProvider', 'custom', 'hidden');
+		const cap = control(form, 'spendCapUsd', '10');
+		control(form, 'spendWarnUsd', '2');
+		edit(cap, '50');
+		expect(post(form).posted).toEqual({ shownProvider: 'custom', spendCapUsd: '50' });
+	});
+
+	it('sends an edit again after a lost answer, and not once a save of it landed', async () => {
+		const form = editedForm();
+		const cap = control(form, 'spendCapUsd', '10');
+		const warn = control(form, 'spendWarnUsd', '2');
+		let resent: ReturnType<typeof post> | null = null;
+		form.requestSubmit = vi.fn(() => {
+			resent = post(form);
+		});
+		edit(cap, '50');
+		const first = post(form).callback!;
+		// Put back while the first is on its way: queued with what it was made with.
+		edit(cap, '10');
+		expect(post(form).callback).toBeNull();
+		edit(cap, '10, typed on');
+		await first({ result: { type: 'error' }, update: noUpdate });
+		expect(resent!.posted).toEqual({ spendCapUsd: '10' });
+		await resent!.callback!({ result: { type: 'success' }, update: noUpdate });
+		// Typed after the queued save was made, so still unsaved.
+		const third = post(form);
+		expect(third.posted).toEqual({ spendCapUsd: '10, typed on' });
+		await third.callback!({ result: { type: 'success' }, update: noUpdate });
+		edit(warn, '3');
+		const next = post(form);
+		expect(next.posted).toEqual({ spendWarnUsd: '3' });
+		await next.callback!({ result: { type: 'success' }, update: noUpdate });
+		expect(post(form).posted).toEqual({});
+	});
+
+	it('keeps the edits a refused save carried', async () => {
+		const form = editedForm();
+		const cap = control(form, 'spendCapUsd', '10');
+		edit(cap, 'abc');
+		await post(form).callback!({ result: { type: 'failure' }, update: noUpdate });
+		expect(post(form).posted).toEqual({ spendCapUsd: 'abc' });
+	});
+
+	it('posts an edited checkbox left unchecked as empty', () => {
+		const form = editedForm();
+		const box = control(form, 'webSearch', 'on', 'checkbox');
+		box.checked = true;
+		edit(box, false);
+		expect(post(form).posted).toEqual({ webSearch: '' });
+	});
+
+	it('marks the field a control names in data-edits, and drops a field gone from the form', () => {
+		const form = editedForm();
+		const temperature = control(form, 'chat-temperature', '');
+		const slider = control(form, '', '1', 'range');
+		slider.dataset.edits = 'chat-temperature';
+		edit(slider, '1.2');
+		temperature.value = '1.2';
+		expect(post(form).posted).toEqual({ 'chat-temperature': '1.2' });
+		form.controls.splice(0, 2);
+		expect(post(form).posted).toEqual({});
+	});
+});

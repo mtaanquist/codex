@@ -84,6 +84,7 @@ export const autosaveSubmit: SubmitFunction = ({
 		for (const [key, value] of save.data) formData.append(key, value);
 	} else {
 		const press = submitter && isPressOf(submitter, formElement) ? submitter : null;
+		if (formElement.dataset?.editedOnly !== undefined) keepEdited(formElement, formData);
 		save = { data: formData, submitter: press, at: edits, seq: ++made };
 		if (press && 'noAutosave' in press.dataset) {
 			if (controller) limitTime(controller, PRESS_TIME_LIMIT_MS);
@@ -117,6 +118,7 @@ export const autosaveSubmit: SubmitFunction = ({
 		const more = queued.length > 0;
 		// A press is not counted as a save of what the writer typed: its action
 		// can answer with a failure after the save landed (a failed test).
+		if (result.type === 'success') markSaved(formElement, save);
 		if (result.type === 'error') markFailed(formElement);
 		else if (plain) {
 			// It answers for every field, whatever errored before it.
@@ -378,10 +380,12 @@ function markLanded(form: HTMLFormElement, sentAt: number) {
 }
 
 if (browser) {
+	document.addEventListener('change', (event) => markEdited(event.target as Element | null), true);
 	document.addEventListener(
 		'input',
 		(event) => {
 			const field = event.target as Element | null;
+			markEdited(field);
 			if (!isTypedField(field)) return;
 			edits += 1;
 			if (!typed.has(field)) forgetGone();
@@ -394,6 +398,54 @@ if (browser) {
 		},
 		true
 	);
+}
+
+// A form marked data-edited-only posts only the fields the writer edited
+// since a save carrying them landed, and its hidden fields, and its server
+// writes only what is posted. A tab loaded earlier then never puts back a
+// value it did not touch, and per field the last edit to land wins. An edit
+// stays marked until a save that carried it answers success: after a save
+// that failed, or whose answer was lost, the next save sends it again. The
+// mark goes with its field when the field leaves the form. A control that
+// sets a named field from code (a slider beside its number box) names that
+// field in data-edits.
+const edited = new WeakMap<HTMLFormElement, Map<string, number>>();
+
+function markEdited(target: Element | null) {
+	// A form control: an input, a select or a textarea.
+	const field = target as Partial<HTMLInputElement> | null;
+	const form = field?.form;
+	const name = field?.dataset?.edits ?? field?.name;
+	if (!form || !name || form.dataset?.editedOnly === undefined) return;
+	let marks = edited.get(form);
+	if (!marks) edited.set(form, (marks = new Map()));
+	edits += 1;
+	marks.set(name, edits);
+}
+
+function keepEdited(form: HTMLFormElement, data: FormData) {
+	const marks = edited.get(form) ?? new Map<string, number>();
+	for (const name of new Set(data.keys())) {
+		const field = form.elements.namedItem(name);
+		const hidden = field instanceof HTMLInputElement && field.type === 'hidden';
+		if (!hidden && !marks.has(name)) data.delete(name);
+	}
+	for (const name of [...marks.keys()]) {
+		if (data.has(name)) continue;
+		const field = form.elements.namedItem(name);
+		// An unchecked box posts nothing.
+		if (field instanceof HTMLInputElement && field.type === 'checkbox') data.set(name, '');
+		else if (!field) marks.delete(name);
+	}
+}
+
+// The marks of the edits a landed save carried; an edit made since stays.
+function markSaved(form: HTMLFormElement, save: Save) {
+	const marks = edited.get(form);
+	if (!marks) return;
+	for (const name of save.data.keys()) {
+		if ((marks.get(name) ?? Infinity) <= save.at) marks.delete(name);
+	}
 }
 
 function forgetGone() {

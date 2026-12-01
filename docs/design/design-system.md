@@ -528,8 +528,9 @@ primitive's own class too, but do not copy the pattern.
   provider and base URL and the ones the page showed when the writer made the
   change (read before any question, so a reload while it is open cannot
   retarget it), and the server refuses it with a 409 if those are no longer
-  stored. It first waits for the saves of the forms it clears that are on
-  their way or queued, then asks first when it would clear something (the
+  stored. It first waits for the saves and presses (Test connection) of the forms
+  it clears that are on their way or queued, and the reloads their answers
+  bring, then asks first when it would clear something (the
   select on change, the base URL box when it loses focus with a changed
   value), counting the page data and what the forms hold; for an Assistant
   provider switch that is the key, the role picks, the universe and story
@@ -539,25 +540,32 @@ primitive's own class too, but do not copy the pattern.
   meanwhile), so nothing goes without being asked about. The reply names
   everything it cleared. The rest of the form, and any form whose fields belong to
   the connection (Models), waits in a `.settings-wait` wrapper made `inert`
-  while it posts, and the page data reloads after. The post has the save time
-  limit; no answer in time counts as not known. Every save of such a form,
+  while it posts, and the page data reloads after. The post and the reload
+  each have the save time limit; no answer in time counts as not known. The
+  server writes nothing once the post's request is aborted. A Discover models
+  answer names the connection it ran on, and the page drops one for a
+  connection it no longer shows. Every save of such a form,
   and of any form whose fields belong to the connection (Models), posts the
   connection it was shown with in hidden fields (`shownProvider`,
   `shownEndpoint`), and the server refuses it with a 409 when the stored
   connection differs. A save carrying a key posts instead the connection shown
   when the key box was first typed into (`keyBox` in `AccountAssistant.svelte`),
-  since the box keeps its text across a reload of the page data. On that 409
-  the key box empties, so a key is only stored for the connection it was typed
-  under. A field that rides every save of a form (on the Endpoint form the
-  spend cap, warning, tools, cache time, web search, extra settings and
-  lookups; on Embeddings the switch, model and price; on Models each role's
-  pick, context window and price) also posts the value it was shown with
-  (`<name>Shown`, or `shown-<name>` on Models, where a model id can end in
-  anything; a checkbox posts `on` or `off`), and the server writes it only
-  when the two differ, so a stale tab does not put an old value back. A save
-  queued behind one in flight gets, when that one lands, the values it posted
-  as its shown values (`shownValues` in `AccountAssistant.svelte`), since it
-  was made before the reload that would have updated them. A button without
+  since the box keeps its text across a reload of the page data. On a 409
+  the key box empties when the key was typed for another connection than the
+  one the reload shows, so a key is only stored for the connection it was
+  typed under. A form marked `data-edited-only` (the Assistant's Identity,
+  Endpoint, Models and Embeddings forms) posts only the fields the writer
+  edited (an `input` or `change` event) since a save carrying them answered
+  success, plus its hidden fields; an edited checkbox posts an empty value
+  when unchecked, and a control that sets a named field from code (a Tune
+  slider) names it in `data-edits`. The fields are picked when the save is
+  made, so a queued save posts the edits made by then. An edit stays marked
+  after a failed, lost or timed-out answer, so the next save sends it again.
+  Its actions write only the fields posted and never compare with what the
+  page showed, so per field the last edit to land wins and a stale tab never
+  writes a field it did not edit. The Models save lays its posted picks,
+  tuning, context windows and prices over the stored maps under the users-row
+  lock (`patch` in `SaveAccountInput`). A button without
   `formaction` posts to the form's own action and counts as a plain save.
   While more of a form's saves are queued, an answer skips its reload of the
   page data, and a later success with nothing queued reloads for all of them.

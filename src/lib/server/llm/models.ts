@@ -52,7 +52,7 @@ export async function discoverModels(
 	db: Database,
 	userId: string,
 	deps: DiscoveryDeps = {}
-): Promise<ModelListResult> {
+): Promise<DiscoveryResult> {
 	const { config } = await resolveLlmConfig(db, userId);
 	const result = await listEndpointModels(
 		db,
@@ -80,8 +80,13 @@ export async function discoverModels(
 			};
 		}
 	}
-	return result;
+	return result.ok ? { ...result, provider: config.provider, endpoint: config.endpoint } : result;
 }
+
+// The connection a discovery ran on rides along with its list.
+export type DiscoveryResult =
+	| (ModelListResult & { ok: false })
+	| { ok: true; models: ModelInfo[]; provider: ProviderId; endpoint: string };
 
 export type TestConnectionResult = { ok: true; reply: string } | { ok: false; reason: string };
 
