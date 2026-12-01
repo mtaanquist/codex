@@ -263,8 +263,15 @@ export type SaveEmbeddingsInput = {
 	// What the form showed when the save was made. A model or price equal to
 	// it was carried over, not typed. A form shown before a provider switch
 	// landed still holds the old provider's, and a switch that failed leaves
-	// them in place (#1951, #1958). Absent: judged against the stored config.
-	shown?: { provider: EmbeddingProviderId; model: string; pricePerToken: number | null };
+	// them in place (#1951, #1958). A form shown before a base URL or model
+	// change landed holds the old server's price (#1964). Absent: judged
+	// against the stored config.
+	shown?: {
+		provider: EmbeddingProviderId;
+		endpoint: string;
+		model: string;
+		pricePerToken: number | null;
+	};
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -313,6 +320,7 @@ export async function saveEmbeddingsConfig(
 	const shown = input.shown
 		? {
 				provider: normaliseEmbeddingProviderId(input.shown.provider),
+				endpoint: input.shown.endpoint.trim(),
 				model: input.shown.model.trim(),
 				pricePerToken: normalisePrice(input.shown.pricePerToken)
 			}
@@ -363,7 +371,15 @@ export async function saveEmbeddingsConfig(
 	// entered.
 	const keptForServer =
 		existing.priceForNextServer === true && !preset && !!endpoint && !modelChanged;
-	const dropPrice = (switched || serverChanged || modelChanged) && carried && !keptForServer;
+	// Against what the form showed too: a save made before a base URL or model
+	// change reloaded still carries the old price. A shown custom server with
+	// no base URL is no server yet, as above.
+	const shownServer = embeddingsServer(shown);
+	const movedFromShown =
+		(shownServer !== NO_CUSTOM_SERVER && server !== NO_CUSTOM_SERVER && server !== shownServer) ||
+		(!!shown.model && model !== shown.model);
+	const dropPrice =
+		(switched || serverChanged || modelChanged || movedFromShown) && carried && !keptForServer;
 	const pricePerToken = dropPrice ? undefined : sent;
 	const priceForNextServer =
 		server === NO_CUSTOM_SERVER &&

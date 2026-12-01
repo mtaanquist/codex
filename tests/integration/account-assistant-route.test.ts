@@ -434,6 +434,36 @@ describe('which saves carry the provider', () => {
 		await saveModels({ shownProvider: 'anthropic', chat: 'claude-x' });
 		expect((await stored()).models.chat).toBe('claude-x');
 	});
+
+	// #1967: a switch that commits while the Models save is running.
+	it('refuses picks when a switch commits between its check and its write', async () => {
+		await storeConfig({ models: { chat: 'old-model' } });
+		const other = await pool.connect();
+		try {
+			await other.query('begin');
+			await other.query(
+				`update users set llm_config = '{"provider":"anthropic","models":{}}'::jsonb where id = $1`,
+				[userId]
+			);
+			const saving = saveModels({ shownProvider: 'custom', chat: 'old-model-2' });
+			// Wait until the save is blocked on the switch's row lock.
+			for (let i = 0; i < 200; i++) {
+				const { rows } = await pool.query(
+					`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'`
+				);
+				if (rows[0].n > 0) break;
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			await other.query('commit');
+			const result = (await saving) as { status?: number };
+			expect(result.status).toBe(409);
+		} finally {
+			other.release();
+		}
+		const view = await stored();
+		expect(view.provider).toBe('anthropic');
+		expect(view.models.chat).toBeUndefined();
+	});
 });
 
 describe('testAssistant', () => {
@@ -564,6 +594,39 @@ describe('saveEmbeddings', () => {
 			const view = await embeddingsView(db, userId);
 			expect(view.model).toBe('nomic-embed-text');
 			expect(view.pricePerToken).toBeCloseTo(0.00000002, 12);
+		});
+
+		// #1964: the base URL moved, and a save made before that reload still
+		// carries the old server's price.
+		it('clears a carried price from a save made before a base URL change reloaded', async () => {
+			await setUpCustom();
+			const shownA = { ...shownCustom, embeddingsShownEndpoint: 'http://localhost:11434/v1' };
+			await saveEmbeddings({
+				...shownA,
+				embeddingsEndpoint: 'http://other-server/v1',
+				embeddingsPrice: '0.02'
+			});
+			await saveEmbeddings({
+				...shownA,
+				embeddingsEndpoint: 'http://other-server/v1',
+				embeddingsPrice: '0.02',
+				embeddingsEnabled: 'on'
+			});
+			const view = await embeddingsView(db, userId);
+			expect(view).toMatchObject({ endpoint: 'http://other-server/v1', enabled: true });
+			expect(view.pricePerToken).toBeUndefined();
+		});
+
+		it('clears a carried price from a save made before a model change reloaded', async () => {
+			await setUpCustom();
+			await saveEmbeddings({ ...shownCustom, embeddingsModel: 'mxbai', embeddingsPrice: '0.02' });
+			await saveEmbeddings({
+				...shownCustom,
+				embeddingsModel: 'mxbai',
+				embeddingsPrice: '0.02',
+				embeddingsEnabled: 'on'
+			});
+			expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
 		});
 
 		// #1961: the confirm says the price is cleared on a switch to a custom

@@ -503,35 +503,48 @@ primitive's own class too, but do not copy the pattern.
   `reloadKeepingTyped(() => update(...), landed)`, passing the form as
   `landed` when its save succeeded so its own fields show the reload. An
   autosaving form sends one save at a time and queues the rest in order: a
-  plain save posts the fields as they were when it was made, consecutive
-  plain saves go as one, and the server keeps a form's saves in the order
-  they were made (each posts an `autosave-order` field). A queued save is
-  resent through `requestSubmit` with the form's `noValidate` set, since it
-  passed the browser's field checks when it was made. A button that posts to
-  another action (`formaction`, such as Test connection) is a press: its
-  action must save the form's fields too, and it is queued on its own, never
-  merged with a save. A press whose button is gone when its turn comes goes as
-  a plain save. A press that saves nothing (Discover models) carries
+  plain save posts the fields as they were when it was made, and consecutive
+  plain saves go as one. A queued save is resent through `requestSubmit`
+  with the form's `noValidate` set, since it passed the browser's field
+  checks when it was made. Each save posts an `autosave-order` field, and the
+  server (`#lib/server/autosave-order`) runs a form's saves in the order they
+  were made: a save waits for an earlier one still running, a save older than
+  one already seen is refused, and a save that has waited 25 seconds, or
+  whose browser has gone, is refused with an empty 409, which the form shows
+  as not saved. This order holds within one server process only. A button
+  that posts to another action (`formaction`, such as Test connection) is a
+  press: its action must save the form's fields too, and it is queued on its
+  own, never merged with a save. A press waits on the saves before it on the
+  server, but the saves after it do not wait for it (its `autosave-order`
+  ends in `.press`). A press whose button is gone when its turn comes goes
+  as a plain save. A press that saves nothing (Discover models) carries
   `data-no-autosave`: it is sent at once, beside the form's saves, and holds
   no save and no navigation; it names the scope its failure shows under with
-  `data-scope`. A form that clears fields on a switch (a provider) posts what
-  it was shown with in hidden fields and leaves the clearing to the server,
-  so a failed save leaves the fields as they were. A button without `formaction` posts to the form's
-  own action and counts as a plain save. Every answer is shown, except that a
-  plain "Saved." from a save made before a press's answer or a save's notice
-  was shown does not replace it, and a save's notice replaced by the answer
-  to something made before the notice was shown is added to that answer's
-  `message` (so every answer of the form shows its `message`). A save gives up after 30 seconds and a press
-  after 5 minutes (`limitTime` in `#lib/submit-time-limit`, wired into
-  `enhance`): the request is aborted and the form's outermost result handler
-  gets an error, so a wrapper's handler runs too, and a late answer is
-  ignored. A submit function that wraps `autosaveSubmit` (`savingKey`,
-  `AssistantPreferences`) calls it before any await of its own, reads what
-  the save posts from `formData` after calling it, since a queued save puts
-  its own fields in place, and in its result handler checks `saveHeld(form)`
-  before calling autosaveSubmit's: while a save is queued it must not reload
-  the page data itself. The older `.form-error`/`.form-saved` classes remain
-  in some routes; do not spread them further.
+  `data-scope`. A form that clears fields on a switch (a provider) posts
+  what it was shown with in hidden fields and leaves the clearing to the
+  server, so a failed save leaves the fields as they were; a save shown for
+  a provider that is no longer stored is refused with a 409. A button
+  without `formaction` posts to the form's own action and counts as a plain
+  save. While more of a form's saves are queued, an answer skips its reload
+  of the page data; the last answer reloads for all of them, also when it
+  is a refusal or an error, and an action's `fail(409)` (the page data is
+  out of date) reloads it too. Every
+  answer is shown, except that a plain "Saved." from a save made before a
+  press's answer or a save's notice was shown does not replace it, and a
+  save's notice replaced by the answer to something made before the notice
+  was shown is added to that answer's `message` (so every answer of the form
+  shows its `message`). A save gives up after 30 seconds and a press after
+  5 minutes (`limitTime` in `#lib/submit-time-limit`, wired into `enhance`):
+  the request is aborted and the form's outermost result handler gets an
+  error, so a wrapper's handler runs too, and a late answer is ignored. A
+  submit function that wraps `autosaveSubmit` (`savingKey`,
+  `AssistantPreferences`) calls it before any await of its own, and reads
+  what the save posts from `formData` after calling it, since a queued save
+  puts its own fields in place. A wrapper that reloads the page data itself
+  checks `saveHeld(form)` in its result handler before calling
+  autosaveSubmit's: while a save is queued it must not reload. The older
+  `.form-error`/`.form-saved` classes remain in some routes; do not spread
+  them further.
 - Do not hand-roll a text field. The codebase has 15+ one-off inputs that
   each re-declare the border and focus ring; that list is frozen.
 

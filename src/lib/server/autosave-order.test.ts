@@ -131,6 +131,26 @@ describe('inSaveOrder', () => {
 		expect(ran).toBe(false);
 	});
 
+	it('does not wait for the earlier save when the browser has already gone', async () => {
+		let finishFirst!: () => void;
+		const first = inSaveOrder('u:gone-early', 1, () => new Promise<void>((r) => (finishFirst = r)));
+		const browser = new AbortController();
+		browser.abort();
+		let ran = false;
+		const second = inSaveOrder('u:gone-early', 2, async () => (ran = true), {
+			signal: browser.signal,
+			waitMs: 60_000
+		});
+		const answer = await Promise.race([
+			second,
+			new Promise((resolve) => setTimeout(() => resolve('still waiting'), 50))
+		]);
+		expect(answer).toBeNull();
+		finishFirst();
+		await first;
+		expect(ran).toBe(false);
+	});
+
 	it('stops waiting after a while, and the next save still waits for the earlier one', async () => {
 		const ran: string[] = [];
 		let finishFirst!: () => void;

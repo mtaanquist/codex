@@ -188,6 +188,51 @@ describe('autosaveSubmit with a save in flight', () => {
 		expect(sent).toHaveLength(2);
 	});
 
+	// #1966: the earlier saves skipped their reload, and kit refreshes nothing
+	// for a failure, so the last answer owes it.
+	it.each([
+		['a refusal', { type: 'failure', status: 400, data: { message: 'Bad key' } }],
+		['an error', { type: 'error', error: new Error('offline') }]
+	])(
+		'reloads the page data when the last save is %s after one that skipped it',
+		async (_, last) => {
+			const el = form();
+			el.requestSubmit();
+			el.requestSubmit(press(el));
+			await settle();
+			await sent[0].callback({ result: { type: 'success' }, update: update() });
+			expect(refreshAll).not.toHaveBeenCalled();
+			await settle();
+			const order: string[] = [];
+			refreshAll.mockImplementationOnce(async () => void order.push('reload'));
+			const answer = vi.fn(async () => void order.push('answer'));
+			await sent[1].callback({ result: last, update: answer });
+			expect(refreshAll).toHaveBeenCalledTimes(1);
+			if (last.type === 'failure') expect(order).toEqual(['reload', 'answer']);
+		}
+	);
+
+	it('reloads the page data when a save is refused as out of date', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		const answer = update();
+		await sent[0].callback({
+			result: { type: 'failure', status: 409, data: { message: 'The provider changed.' } },
+			update: answer
+		});
+		expect(refreshAll).toHaveBeenCalledTimes(1);
+		expect(answer).toHaveBeenCalled();
+	});
+
+	it('does not reload for a refusal with nothing owed', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'failure', status: 400 }, update: update() });
+		expect(refreshAll).not.toHaveBeenCalled();
+	});
+
 	// #1941: the field being typed in when the earlier save lands is not
 	// posted half-typed.
 	it('posts a held save as the form was when the save was made', async () => {
