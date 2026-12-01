@@ -36,10 +36,7 @@ import {
 	accountLlmView,
 	scopeChosenModels,
 	ASSISTANT_ROLES,
-	EFFORT_LEVELS,
-	type EffortLevel,
 	type ExtraParams,
-	type RoleTuning,
 	type TuningMap,
 	saveAccountLlmConfig,
 	CACHE_TTLS,
@@ -71,7 +68,7 @@ import {
 	type ProviderId
 } from '#lib/server/llm/providers/presets';
 import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
-import { resolveRoleModel } from '#lib/assistant-tuning';
+import { patchRoleTuning, resolveRoleModel } from '#lib/assistant-tuning';
 import { EXTRA_PARAMS_MESSAGE } from '#lib/reserved-params';
 import { recentAssistantUsage } from '#lib/server/llm/usage';
 import { normalisePersona, PERSONAS } from '#lib/server/llm/prompts/persona';
@@ -303,9 +300,9 @@ function paramsField(raw: string): ExtraParams | 'invalid' {
 	return parsed as ExtraParams;
 }
 
-// The Assistant forms post only the fields the writer edited (see
-// data-edited-only in #lib/autosave-form), so each save writes what it posts
-// and leaves every other field as stored. A checkbox the writer edited is
+// The Assistant forms post only the fields the writer edited since the form
+// last loaded or saved (see AccountAssistant), so each save writes what it
+// posts and leaves every other field as stored. A checkbox the writer edited is
 // posted, empty when unchecked.
 function checkboxField(data: FormData, name: string): boolean | undefined {
 	return data.has(name) ? data.get(name) === 'on' : undefined;
@@ -315,8 +312,7 @@ function checkboxField(data: FormData, name: string): boolean | undefined {
 const TOKENS_PER_MILLION = 1_000_000;
 
 // Save the Endpoint form; null when it saved. Test connection submits the
-// same form and saves it first, so the test runs against what is on screen: a key typed just before
-// clicking Test would otherwise race the autosave its blur fires.
+// same form and saves it first, so the test runs against what is on screen.
 async function saveEndpointForm(userId: string, data: FormData) {
 	const profile = formText(data, 'toolProfile');
 	// An empty box clears the figure (null), rather than being left out, so the
@@ -722,28 +718,7 @@ export const actions: Actions = {
 					const pick = posted(role);
 					if (pick) models[role] = pick;
 					else if (pick !== undefined) delete models[role];
-					const own: RoleTuning = { ...stored.tuning[role] };
-					const thinking = posted(`${role}-thinking`);
-					if (thinking === 'on' || thinking === 'off') own.thinking = thinking === 'on';
-					else if (thinking !== undefined) delete own.thinking;
-					const effort = posted(`${role}-effort`);
-					if ((EFFORT_LEVELS as readonly (string | undefined)[]).includes(effort)) {
-						own.effort = effort as EffortLevel;
-					} else if (effort !== undefined) delete own.effort;
-					// The config clamps whatever number lands to its bounds.
-					const temperature = posted(`${role}-temperature`);
-					if (temperature && Number.isFinite(Number(temperature))) {
-						own.temperature = Number(temperature);
-					} else if (temperature !== undefined) delete own.temperature;
-					const maxTokens = posted(`${role}-maxTokens`);
-					if (maxTokens && Number(maxTokens) >= 1) own.maxTokens = Number(maxTokens);
-					else if (maxTokens !== undefined) delete own.maxTokens;
-					const extras = posted(`${role}-extraParams`);
-					if (extras !== undefined) {
-						const params = paramsField(extras) as ExtraParams;
-						if (Object.keys(params).length > 0) own.extraParams = params;
-						else delete own.extraParams;
-					}
+					const own = patchRoleTuning(stored.tuning[role], role, posted);
 					if (Object.keys(own).length > 0) tuning[role] = own;
 				}
 				// A context window per model (context-<model id>); a blank one drops
@@ -820,7 +795,7 @@ export const actions: Actions = {
 		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
 		if (refused) return refused;
 		const result = await testAccountConnection(db, locals.user!.id);
-		// The save landed even when the test failed (see autosaveSubmit).
+		// The save landed even when the test failed, so the page counts it saved.
 		if (!result.ok) {
 			return fail(400, { scope: 'assistant-test', message: result.reason, landed: true });
 		}

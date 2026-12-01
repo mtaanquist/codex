@@ -3,29 +3,42 @@
 Open your account page from the avatar menu at the top right of any page. Its
 sections are Profile, Security, Connected apps, Assistant, Display, Editor,
 Notifications, and Page setup, plus Invites once an admin has given you invites.
-Connected apps is missing when the person who runs your Codex has turned it off. Changes save on their own:
-a choice saves as soon as you make it, and a text field saves when you leave it.
-A "Saved." note confirms each save. If a save fails, for example because you lost your connection, a note says
-your change was not saved; what you typed stays in the field, and leaving a field again tries the save once more.
-If you follow a link while a change is still saving, or has failed, the link waits for the save (trying it
-again if it failed) and you stay on the page with your text if it does not go through.
-If you close the tab or reload first, your browser asks you to confirm.
-In the Assistant section, if the provider or base URL was changed meanwhile (in another tab, for
-example), your change is not saved. Once the page shows the new provider or base URL, however it learns of
-it (a save anywhere on the page is enough), the model picks, prices and extra request settings show what
-is saved, in place of anything you typed there that was not saved yet, so check them and make your change
-again. The same goes for the embeddings model and price when the embeddings provider or base URL changes.
-Other settings you changed, such as the spend cap, keep what you typed and are saved with your next change.
-If a role's Tune window is open then, it shows the saved settings again and says why. An API key you typed is never
-saved for a provider or base URL other than the one shown when you typed it: if the provider or base URL is
-now another one, the key is emptied from its box, so enter the key again if the new one needs it. A save in
-the Assistant section only saves the settings you changed on that page, so a page left open in another tab
-never puts back an older spend cap, model, price, or other setting you did not touch there. If you change the
-same setting in two tabs, the change saved last is kept. If a change is not saved for another reason (no
-connection, or a value Codex cannot use), the page says why, the box keeps what you typed, and your next
-change sends it again.
-A change of provider or base URL that would clear something saved in another tab since your page loaded is
-not made either; the page shows the current settings, and the next try asks about it first.
+Connected apps is missing when the person who runs your Codex has turned it off.
+
+Most settings save on their own: a choice saves as soon as you make it, and a
+text field saves when you leave it. A "Saved." note confirms each save. If a
+save fails, for example because you lost your connection, a note says your
+change was not saved; what you typed stays in the field, and leaving a field
+again tries the save once more. If you follow a link while a change is still
+saving, or has failed, the link waits for the save (trying it again if it
+failed) and you stay on the page with your text if it does not go through. If
+you close the tab or reload first, your browser asks you to confirm.
+
+The Assistant section is different: each part of it (Identity, Endpoint, Models
+per role, Embeddings) has its own Save button. Make your changes, then press
+Save. While it saves, that part waits and the button says "Saving...". A
+"Saved." note confirms it. Discard changes puts back what is saved. If you
+leave the page, or go to another section, with changes you have not saved, you
+are asked first.
+
+- If a save cannot be made, for example because a value is not something Codex
+  can use, a note says why and what you typed stays, so fix it and press Save
+  again.
+- If there is no answer, for example because you lost your connection, a note
+  says it was not saved. What you typed stays; press Save again.
+- Saving only sends the settings you changed, so a page left open in another
+  tab never puts back an older setting you did not touch there. If you change
+  the same setting in two tabs, the one saved last is kept.
+- If the provider or base URL was changed somewhere else (in another tab, for
+  example), your save is not made. The page then shows the settings as they
+  are saved now and says so; check them and make your change again. An API key
+  you typed is emptied from its box, so enter it again if the new provider
+  needs one. A key is only ever saved for the provider and base URL shown when
+  you typed it.
+- If the page learns of such a change some other way, for example when you
+  save another part of the page, unsaved model picks, prices and extra
+  settings (or, under Embeddings, the model and price) are put back to what is
+  saved, and a note says so. Other changes you have not saved stay.
 
 On a large window, the sidebar lists the parts of Security and Assistant under
 "On this page". Pick one to jump to it.
@@ -82,18 +95,18 @@ contacts a model on its own.
   models picked for each role, the models chosen for your universes and
   stories, any prices you typed, and any extra request settings (including
   those in a role's Tune window), and asks first when there is something to
-  clear. The rest of the section, and Models per role, wait until the change
-  is done. Then paste the new provider's key, select Discover models, and pick
-  again. For a custom endpoint, the new base URL is used once you leave the box
+  clear. Save or discard your other changes on Endpoint and Models per role
+  first; the page asks you to. The rest of the section, and Models per role,
+  wait until the change is done. Then paste the new provider's key, press
+  Save, select Discover models, and pick again. For a custom endpoint, the new base URL is used once you leave the box
   (or press Enter). Any change of address clears its key, even only a new port
   or a switch between http and https; the prices you typed are cleared only
   when the server's name changes. Either change asks first when there is
-  something to clear. A key that was still in
-  the box when you changed the provider or base URL is not saved. If you
+  something to clear. If you
   switch from a custom endpoint to a provider and back without leaving the
   page, the custom base URL you had is filled in again.
   Select Test connection to send a short message and see the model reply; it
-  saves what you typed first, and tests with the Rubber duck model.
+  saves your changes first, and tests with the Rubber duck model.
   - **Claude (Anthropic)**: create a key in the Anthropic console. A Claude.ai
     subscription (Pro or Max) is not an API key; API use is billed separately
     through the console, where you add credit first.
@@ -155,11 +168,12 @@ contacts a model on its own.
   publishes prices (OpenRouter does), each model shows what it costs per million
   tokens sent and received. Next to each role, Tune opens a window holding the
   rest of that role's settings, with the line beside the button saying what is
-  set. Select Done to save what you changed in the window. It stays open until
-  your changes are saved: if a box holds something that cannot be saved, such
-  as extra settings that are not a JSON object, it points at that box, and if
-  the save fails it says so there, so select Done again. Cancel, Escape, or
-  leaving the page asks before it discards changes you have not saved.
+  set. Select Done to keep what you changed in the window, then press Save
+  under Models per role to save it; until then the line beside the button
+  ends in "(not saved)". If a box holds something that cannot be saved, such
+  as extra settings that are not a JSON object, Done points at that box.
+  Cancel, Escape, or a click outside asks before it discards your changes in
+  the window.
 - **Prices**: each model a role runs on gets two price boxes under
   the role list, next to its context window: dollars per million tokens sent
   (in) and received (out). Most providers, Claude and ChatGPT among them, do
@@ -170,7 +184,8 @@ contacts a model on its own.
   to what the endpoint reports. Check the boxes again when your provider
   changes its prices. If you fill only one of a model's two boxes, the rest of
   the form still saves and a message asks you to finish that price or empty
-  both boxes. If you switch provider, or move a custom endpoint to another
+  both boxes. Press Save under Models per role to save prices, context windows
+  and model picks. If you switch provider, or move a custom endpoint to another
   server, the prices you typed are cleared, so enter them again.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
   text it was sent a short while ago, such as your story notes going out again
@@ -388,14 +403,15 @@ the Assistant off for is never sent.
    AI, paste an API key from that provider; the link under the picker takes you
    to the right page. For a model on your own machine, pick Custom endpoint and
    enter the server's base URL. The new base URL is used once you leave the box.
-   The rest of the form waits while the provider or base URL changes.
+   The rest of the form waits while the provider or base URL changes. Save or
+   discard your other changes under Embeddings first.
 2. Type the model's name exactly as your provider lists it.
 3. Enter its price in dollars per million tokens, from your provider's pricing
    page, or 0 for a model on your own machine. The spend cap needs a price to
    count these requests.
 4. Select Test embeddings. It saves what you typed, sends one short sentence,
    and tells you how many numbers each passage becomes.
-5. Turn on "Use embeddings".
+5. Turn on "Use embeddings" and press Save.
 
 Models that work well, as a place to start:
 

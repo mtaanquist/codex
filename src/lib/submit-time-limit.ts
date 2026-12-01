@@ -5,7 +5,7 @@ import type { ActionResult, SubmitFunction } from '$app/forms';
 // not call back for a request that is aborted. A submit function sets a limit
 // with limitTime; when it passes, the request is aborted and the form's
 // outermost result handler is called with TIMED_OUT, so a submit function
-// that wraps another (savingKey, AssistantPreferences) settles too. An answer
+// that wraps another (AssistantPreferences) settles too. An answer
 // that comes after that is ignored.
 const limits = new WeakMap<AbortController, number>();
 

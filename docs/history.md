@@ -10,6 +10,43 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 account page, Save buttons on the Assistant forms (2026-12-01,
+`feat/account-assistant-save-buttons`, #2031 #2032 #2033). Identity, Endpoint,
+Models per role (with Tune) and Embeddings saved on every change, and every
+review round from round 8 to round 18 found another timing bug in that: queued
+saves merged across a change of connection (#2031), a value refused with a 409
+that looked saved but was never sent (#2032), edit marks given the wrong age on
+a rebuild (#2033), and before those held values, resent edits and Tune windows
+that waited on their own save. Each fix added state (edit marks with ages,
+merged queued saves, `submitAndWait`, `data-drops-edits`, `data-saved-apart`,
+rebuild counters, held boxes), and each added state was a new place for the
+next race. The forms now save with a Save button instead, one save per form at
+a time with the form waiting meanwhile, so there is no queue to merge and no
+mark to age. A save still posts only the fields edited since the form last
+loaded or saved (`#lib/edited-fields`) plus the shown connection, and the
+server actions and their checks (the 409 for a shown connection that is no
+longer stored, `mayClear`, the key's typed-for connection) are unchanged. A 409
+builds the form again from what is stored and shows the server's message; any
+other refusal, or no answer, keeps what was typed. The connection-change event
+from round 17 stays, now dropping only unsaved edits of bound fields and saying
+so in the form's status line (the #2033 notice). Tune's Done hands its fields to
+the Models form as unsaved changes (hidden fields) and the role's line says
+"(not saved)"; the window is no longer inside the form. A change of provider or
+base URL is refused while those forms hold unsaved changes ("Save or discard
+your changes first") rather than carrying them across, which also removed the
+waits for saves and Test connection presses on their way and the "a change
+just before was not saved" notice. Leaving the page with unsaved changes asks.
+Decided: a Discard changes button beside Save, so "discard" in that message
+names something on the page; Test connection and Test embeddings still save
+the form's edits first, as their actions do. The Tune parsing moved to
+`patchRoleTuning` in `#lib/assistant-tuning`, shared by the server and the
+row summary. Removed from `#lib/autosave-form` as used only by these forms:
+`data-edited-only` marks, `mergeEdited`, `forgetEdits`, `editedFields`,
+`submitAndWait`, `pressHeld`, `savingKey`, `data-drops-edits`,
+`data-saved-apart`. The other autosaving forms are unchanged. Not tried:
+keeping autosave with a merge rule for queued saves (#2031's suggested fix),
+since each such rule so far needed another the round after.
+
 v4.1.0 account page, one "connection changed" event (2026-12-01,
 `fix/round17`, #2026 #2027 #2028 #2030). #2004 kept a key typed for one
 connection from being stored for another, and #2025 dropped the other edits only

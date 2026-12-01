@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeEffort, defaultMaxTokens, roleMayThink } from './assistant-tuning';
+import { claudeEffort, defaultMaxTokens, patchRoleTuning, roleMayThink } from './assistant-tuning';
 
 describe('defaultMaxTokens', () => {
 	it('keeps the plain defaults for a role that does not think', () => {
@@ -55,5 +55,43 @@ describe('claudeEffort', () => {
 		expect(claudeEffort('chat', 'claude-sonnet-4-5', undefined)).toBeUndefined();
 		expect(claudeEffort('chat', 'claude-opus-50', undefined)).toBeUndefined();
 		expect(claudeEffort('chat', 'my-proxy-model', undefined)).toBeUndefined();
+	});
+});
+
+describe('patchRoleTuning', () => {
+	const posted = (fields: Record<string, string>) => (name: string) => fields[name];
+	const stored = { thinking: false, temperature: 0.4, maxTokens: 900, extraParams: { top_k: 5 } };
+
+	it('keeps what is not posted and sets what is', () => {
+		expect(
+			patchRoleTuning(stored, 'chat', posted({ 'chat-temperature': '0.7', 'chat-thinking': 'on' }))
+		).toEqual({ thinking: true, temperature: 0.7, maxTokens: 900, extraParams: { top_k: 5 } });
+	});
+
+	it('drops what is posted blank', () => {
+		expect(
+			patchRoleTuning(
+				stored,
+				'chat',
+				posted({ 'chat-thinking': '', 'chat-maxTokens': '', 'chat-extraParams': ' ' })
+			)
+		).toEqual({ temperature: 0.4 });
+	});
+
+	it('reads only the fields of its own role', () => {
+		expect(patchRoleTuning(undefined, 'chat', posted({ 'reviewer-temperature': '1' }))).toEqual({});
+	});
+
+	it('takes an effort level only from the list, and extra settings only as an object', () => {
+		expect(
+			patchRoleTuning(
+				{ effort: 'low' },
+				'utility',
+				posted({ 'utility-effort': 'high', 'utility-extraParams': '{"top_p": 0.9}' })
+			)
+		).toEqual({ effort: 'high', extraParams: { top_p: 0.9 } });
+		expect(
+			patchRoleTuning(stored, 'chat', posted({ 'chat-effort': 'loud', 'chat-extraParams': '[1]' }))
+		).toEqual(stored);
 	});
 });

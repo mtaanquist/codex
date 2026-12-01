@@ -22,7 +22,6 @@ const {
 	failedSaves,
 	flushBeforeNavigate,
 	ownAction,
-	savingKey,
 	PRESS_TIME_LIMIT_MS,
 	SAVE_TIME_LIMIT_MS
 } = await import('./autosave-form');
@@ -759,52 +758,6 @@ describe('autosaveSubmit with a save in flight', () => {
 		expect(handled).toEqual(['error']);
 		await sent[0].callback({ result: { type: 'success' }, update: update() });
 		expect(handled).toEqual(['error']);
-	});
-
-	// A wrapping submit function reads what the save posts after calling
-	// autosaveSubmit, so a held save is read as it was made (#1944).
-	describe('savingKey', () => {
-		function keyForm() {
-			const box = new (globalThis.HTMLInputElement as unknown as new () => { value: string })();
-			const el = form(
-				savingKey('apiKey', (result) => result.type === 'success') as unknown as (
-					input: unknown
-				) => unknown,
-				{ apiKey: '' }
-			);
-			(el as unknown as { elements: unknown }).elements = { namedItem: () => box };
-			return { el, box };
-		}
-
-		it('empties the box once the save that carried its key lands', async () => {
-			const { el, box } = keyForm();
-			el.requestSubmit();
-			box.value = el.fields.apiKey = 'sk-new';
-			el.requestSubmit();
-			await settle();
-			await sent[0].callback({ result: { type: 'success' }, update: update() });
-			// The first save carried no key.
-			expect(box.value).toBe('sk-new');
-			await settle();
-			await sent[1].callback({ result: { type: 'success' }, update: update() });
-			expect(box.value).toBe('');
-		});
-
-		it('leaves a key typed after a held save was made', async () => {
-			const { el, box } = keyForm();
-			box.value = el.fields.apiKey = 'sk-old';
-			el.requestSubmit();
-			el.requestSubmit();
-			// The writer types a new key while the saves are queued; it saves on
-			// its own blur.
-			box.value = el.fields.apiKey = 'sk-typed';
-			await settle();
-			await sent[0].callback({ result: { type: 'success' }, update: update() });
-			await settle();
-			expect(sent[1].data.get('apiKey')).toBe('sk-old');
-			await sent[1].callback({ result: { type: 'success' }, update: update() });
-			expect(box.value).toBe('sk-typed');
-		});
 	});
 });
 

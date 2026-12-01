@@ -24,10 +24,10 @@
 
 	// The settings forms save on change instead of with a button; see
 	// #lib/autosave-form. One-shot actions (claim a handle, change the
-	// password, test the connection) keep their buttons. Flushing a focused
-	// field before navigation is page-level, across every section.
-	// An open Tune window with unsaved changes asks first, and holds the
-	// navigation until it is answered.
+	// password, test the connection) keep their buttons, and so do the
+	// Assistant section's forms, which ask before the writer leaves them with
+	// changes not saved. Flushing a focused field before navigation is
+	// page-level, across every section.
 	let assistant = $state<ReturnType<typeof AccountAssistant>>();
 	beforeNavigate((navigation) => {
 		if (assistant?.holdsLeaving(navigation)) return;
