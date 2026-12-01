@@ -12,19 +12,20 @@ version, date, branch or PR where it had one.
 
 v4.1.0 review round 15, embeddings and chapter counts (2026-12-01,
 `fix/round15-embeddings-chapters`, #2016). Emptying the custom embeddings base
-URL left a running index to stop at its next batch with a reason that named
-only turning embeddings or the Assistant off. A save of the Embeddings form now
-cancels the writer's index jobs whenever it leaves embeddings not ready (off,
-an empty base URL, no model), as the kill switch already did, and the reply
-says so; the stop reason names an incomplete setup too. Cancelling on every
-not-ready save, rather than only on a ready-to-not-ready change, needs no
-reading of the settings before the save, and a job could not run anyway. The
-home card and the book switcher hide a zero chapter count, as the public
-reader's byline does, and the home count is now tested through the page's
-`load`. `assistant.md` gained the server in `embed`'s result and the passage
-keep rule, what `embedding_indexes` holds and when search by meaning and
-`search_passages` are offered, and the switch action with its `mayClear`
-refusal in place of the old typed-price rule.
+URL left a running index to stop at its next batch with a reason that named only
+turning embeddings or the Assistant off. A save of the Embeddings form now
+cancels the writer's index jobs whenever it leaves embeddings not ready (off, an
+empty base URL, no model), as the kill switch already did, and the reply says
+so; the stop reason names an incomplete setup too. Cancelling on every not-ready
+save, rather than only on a ready-to-not-ready change, needs no reading of the
+settings before the save, and a job could not run anyway. A move that also
+leaves embeddings not ready gets the not-ready wording. The home card and the
+book switcher hide a zero chapter count, as the public reader's byline does, and
+the home count is now tested through the page's `load`. `assistant.md` gained
+the server in `embed`'s result and the passage keep rule, what
+`embedding_indexes` holds and when search by meaning and `search_passages` are
+offered, and the switch action with its `mayClear` refusal in place of the old
+typed-price rule.
 
 v4.1.0 connection step, round 14 (2026-12-01,
 `fix/account-connection-round14`, #2003 #2004 #2005 #2006 #2007 #2008, parts
