@@ -577,13 +577,14 @@ primitive's own class too, but do not copy the pattern.
   connection lands. A field that leaves before it was ever posted takes its
   edit with it. A change of connection that lands empties the fields it
   cleared on the server (picks, typed prices, extra settings, always all three
-  on a new provider; the embeddings model and price), with their
-  edits and typed text (`clearEdits`). Its actions write only the fields posted and never compare with what the
-  page showed, so per field the last edit to land wins and a stale tab never
-  writes a field it did not edit. The Models save lays its posted picks,
-  tuning, context windows and prices over the stored maps under the users-row
-  lock (`patch` in `SaveAccountInput`). A button without
-  `formaction` posts to the form's own action and counts as a plain save.
+  on a new provider; the embeddings model and price), with their edits and
+  typed text (`clearEdits`). Its actions write only the fields posted and
+  never compare with what the page showed, so per field the last edit to land
+  wins and a stale tab never writes a field it did not edit. The Models save
+  lays its posted picks, tuning, context windows and prices over the stored
+  maps under the users-row lock (`patch` in `SaveAccountInput`). A button
+  without `formaction` posts to the form's own action and counts as a plain
+  save.
   While more of a form's saves are queued, an answer skips its reload of the
   page data, and a later success with nothing queued reloads for all of them.
   A refusal or an error never reloads, since a reload would put the stored

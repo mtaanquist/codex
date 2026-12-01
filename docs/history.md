@@ -34,6 +34,16 @@ can hold a space), `data-drops-edits` lets a new embeddings model drop a
 price sent for the old one, also from a queued save it replaces, and a
 change of connection waiting for a Test press says so under the provider.
 
+v4.1.0 review round 16, docs and import chapter count (2026-12-01,
+`fix/docs-chapters-round16`, #2023). The import preview counted every chapter
+in the file, a prologue and an empty chapter included, while the story card
+counts only numbered chapters and hides a zero. The preview now counts with
+`chapterNumbers` from `chapter-role.ts` (the plan is in memory, so the SQL
+`numberedChapterCount` does not apply) and leaves the count out when it is
+zero. The docs part rewrapped a long line in `design-system.md`, wrote the last
+raw U+00A0 in a test as an escape, and marked two notes here superseded by
+#2018.
+
 v4.1.0 account page, edited fields (2026-12-01, `fix/account-edited-fields`,
 #2013 #2014 #2015). The shown-value rule from round 14 inferred whether the
 writer changed a field by comparing what a save posted with what the page
@@ -144,6 +154,9 @@ saving (10, 50, then 10) being left at 50: when a save lands with another
 queued behind it, the queued one gets the posted values as its shown values.
 Discovered models go when the page shows another connection, a refused-save note
 is told once, and a paste over the whole key box records the connection again.
+(Superseded by #2018: the shown-value rule, the `shownValues` wrapper and the
+`shown-<name>` fields went, and the page now posts only the fields the writer
+edited; see "v4.1.0 account page, edited fields".)
 
 v4.1.0 review round 14, chapter counts and docs (2026-12-01,
 `fix/chapter-counts-docs-round14`, #2009, part of #2010). The book switcher
@@ -186,6 +199,9 @@ port change is refused too. The embeddings rule that drops an unchanged
 price when the model changes stays, judged against the stored price. Not
 done: the switch does not wait for the form's saves already in flight, so
 the confirm's "saved key" check reads the page data as loaded.
+(Superseded by #2018: a change of connection now waits for the form's saves
+and Test connection presses on their way, and the reloads they bring; see
+"v4.1.0 account page, edited fields".)
 
 v4.1.0 review round 12, settings (2026-12-01, `fix/v4.1-review-12-settings`,
 #1989 #1990 #1991 #1992, parts of #1993 and #1994). A 409 on the Endpoint
