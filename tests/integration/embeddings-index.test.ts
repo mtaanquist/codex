@@ -734,6 +734,40 @@ describe('indexing a universe', () => {
 		expect((await chunksOf(sea)).length + (await chunksOf(fire)).length).toBe(1);
 	});
 
+	it('skips a story muted while its request is retried, without resending, and carries on (#1986)', async () => {
+		const embers = await makeStory(userId, universeId, 'Embers');
+		const sea = await makeScene(storyId, 'The sea.');
+		const fire = await makeScene(embers, 'The fire.');
+		await enableEmbeddingIndex(db, userId, universeId);
+		let attempts = 0;
+		let mutedScene: string | null = null;
+		const busy: EmbeddingsProvider = {
+			async embed(request) {
+				attempts += 1;
+				// The first request fails as a busy server, and its story is muted
+				// during the wait.
+				if (attempts === 1) {
+					const first = request.input[0] === 'The sea.';
+					mutedScene = first ? sea : fire;
+					await saveStoryLlmOverride(db, first ? storyId : embers, { enabled: false });
+					throw new Error('Endpoint returned 503: busy');
+				}
+				return provider.embed(request, { endpoint: '', apiKey: '' }, undefined as never);
+			}
+		};
+		const result = await indexScenes(db, {
+			userId,
+			scope: { universeId },
+			deps: { provider: busy, sleep: async () => {} }
+		});
+		expect(result).toMatchObject({ complete: true, scenes: 1 });
+		expect(result.disabled).toBeUndefined();
+		expect(attempts).toBe(2);
+		expect(inputs).toHaveLength(1);
+		expect(await chunksOf(mutedScene!)).toHaveLength(0);
+		expect(await chunksOf(mutedScene === sea ? fire : sea)).toHaveLength(1);
+	});
+
 	it('skips a story muted before it is embedded again at a new size, and carries on (#1976)', async () => {
 		const embers = await makeStory(userId, universeId, 'Embers');
 		const longOf = (word: string) =>

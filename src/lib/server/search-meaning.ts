@@ -28,7 +28,8 @@ export function passageSnippet(content: string): string {
 }
 
 // The caller checks passageSearchReady first. Throws what embed throws:
-// EmbeddingsDisabledError, EmbeddingsKeyError, or the endpoint's own error.
+// EmbeddingsDisabledError, EmbeddingsKeyError, ModelChangedError (the settings
+// moved while a request was retried), or the endpoint's own error.
 // No spend meter is passed, so no spend cap applies to the search.
 export async function searchByMeaning(
 	db: Database,
