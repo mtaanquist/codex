@@ -36,7 +36,7 @@ export const PASSAGES_FAILED =
 export const PASSAGES_CAPPED =
 	'Passage search was not run: it could take this run past your spend cap.';
 export const PASSAGES_MOVED =
-	'The embeddings settings changed during the search. Try the search again.';
+	'The embeddings settings changed during the search. The universe may need indexing again with the new settings before passage search works. Use search_text instead.';
 export const PASSAGES_BUSY = 'Too many calls at once. Try again.';
 
 // Thrown when the caller's stillAllowed says no: the call ends as refused.
@@ -47,8 +47,9 @@ export class PassageSearchRefused extends Error {
 	}
 }
 
-// Thrown when no read place came free for the final read, after the query was
-// embedded and paid for: the call ends as busy, but its budget is spent.
+// Thrown when no read place came free after a request for the query was sent
+// (for the final read, or a recheck before a retry): the call ends as busy,
+// but its budget is spent.
 export class PassageSearchBusy extends Error {
 	constructor() {
 		super(PASSAGES_BUSY);
@@ -144,8 +145,14 @@ export async function searchPassages(
 			return await work();
 		}, false);
 	// The usage row of a paid request is recorded whatever happened meanwhile.
-	const embedSlot = <T>(work: () => Promise<T>, paid: boolean) =>
-		paid ? slot(work, true) : read(work);
+	// embed's first read comes before any request; every later one is a
+	// recheck, which only follows a request already sent.
+	let embedReads = 0;
+	const embedSlot = <T>(work: () => Promise<T>, paid: boolean) => {
+		if (paid) return slot(work, true);
+		embedReads += 1;
+		return read(work);
+	};
 	if (!(await read(() => passageSearchReady(ctx.db, ctx.userId, ctx.universeId)))) {
 		return NO_PASSAGE_INDEX;
 	}
@@ -173,8 +180,9 @@ export async function searchPassages(
 		if (err instanceof EmbeddingsDisabledError) return PASSAGES_OFF;
 		if (err instanceof SpendCapError) return PASSAGES_CAPPED;
 		if (err instanceof ModelChangedError) return PASSAGES_MOVED;
-		// No place for embed's own reads: nothing was sent.
-		if (err instanceof GateBusyError) throw err;
+		// No place for embed's own reads. Before its first request nothing was
+		// sent; on a recheck before a retry one was, so the budget stays spent.
+		if (err instanceof GateBusyError) throw embedReads > 1 ? new PassageSearchBusy() : err;
 		// The key error's text is ours and tells the writer what to do. An
 		// endpoint's own reply is not passed on to the chat model, which may be
 		// another provider and could repeat it.

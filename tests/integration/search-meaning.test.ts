@@ -334,7 +334,8 @@ describe('searching by meaning', () => {
 		const answer = await refused(search({ universeId, query: 'sea' }));
 		expect(answer).toEqual({
 			status: 409,
-			message: 'Your embeddings settings changed during the search. Search again.'
+			message:
+				'Your embeddings settings changed during the search. This universe may need indexing again with the new settings, from your account Assistant page.'
 		});
 		expect(stub.attempts).toBe(1);
 	});
