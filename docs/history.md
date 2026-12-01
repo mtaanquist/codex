@@ -43,6 +43,17 @@ value the page loaded with, is not written by the second save, since that
 save was made before the reload updated the shown value; the page then shows
 the stored value.
 
+v4.1.0 review round 14, chapter counts and docs (2026-12-01,
+`fix/chapter-counts-docs-round14`, #2009, part of #2010). The book switcher
+and the home page counted every chapter row, so a dedication, a prologue
+and an empty chapter each added one, while the public reader's byline
+counted only numbered chapters. Both counts now use
+`numberedChapterCount` from `chapter-sql.ts`, which shares its rule (a
+regular chapter with a live scene) with `chapterOrdinal`, so the total is
+the last chapter's number. The docs part of #2010 fixed the `scene_chunks`
+schema line, raw white space in a test (U+00A0, U+2003, U+3000) written as escapes, and marked two older notes here
+as superseded.
+
 v4.1.0 connection step (2026-12-01, `fix/v4.1-connection-step`, #1997
 #1998 #1999 #2000 #2001). From review round 8 on, every round found another
 race in which an autosave of the Endpoint or Embeddings form changed,
@@ -644,6 +655,8 @@ fifteen copies of the "Chapter N" fallback, and the Assistant's attachment
 search does the same in SQL (the ordinal counts only chapters with no role).
 Numbering is still by place in the list being shown: the live outline counts
 empty chapters, a published edition (which drops them) does not, as before.
+(Superseded by #1898: numbering is now without gaps everywhere, see "v4.1.0
+remaining lows".)
 In EPUB the vocabulary has no term for an author's note, so it is marked
 `frontmatter` or `backmatter` by where it sits; front matter is the opening
 run of dedication, foreword, acknowledgements and author's note, and the body
@@ -680,7 +693,8 @@ what the reading page already shows. Candidates reuse
 one place, and the book mapping moved into a shared `toBooks` used by Browse
 too. The issue's log weight falls to zero for a tag on every listed story and is
 small on a tiny instance, so the minimum is 0.5 with genres at 0.15 each (three
-genres alone stay under it). The remembered adult choice lives in localStorage,
+genres alone stay under it; superseded by #1960, where the shared tags alone
+must pass 0.5 and genres only rank the matches). The remembered adult choice lives in localStorage,
 so the server renders without adult work and the page refetches from a small
 endpoint with `adult=show`; a confirmed adult story's page includes adult work
 from the server. Browse's only cache is the on/off setting, so nothing here
