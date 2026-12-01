@@ -99,6 +99,34 @@ async function stored() {
 	return await accountLlmView(db, userId);
 }
 
+// Runs `update` on the user's row in another connection's open transaction,
+// starts `save`, waits until the save is blocked on that transaction's row
+// lock, then commits, so the update lands while the save is running.
+async function whileRowLocked<T>(update: string, save: () => Promise<T>): Promise<T> {
+	const other = await pool.connect();
+	try {
+		await other.query('begin');
+		await other.query(update, [userId]);
+		const { rows } = await other.query('select pg_backend_pid() as pid');
+		const saving = save();
+		let blocked = false;
+		for (let i = 0; i < 200 && !blocked; i++) {
+			const waiting = await pool.query(
+				`select count(*)::int as n from pg_stat_activity
+				 where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
+				[rows[0].pid]
+			);
+			blocked = waiting.rows[0].n > 0;
+			if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		await other.query('commit');
+		expect(blocked).toBe(true);
+		return await saving;
+	} finally {
+		other.release();
+	}
+}
+
 describe('saveAssistantModels tuning', () => {
 	it('stores the three thinking states and a temperature per role', async () => {
 		await saveModels({
@@ -438,31 +466,62 @@ describe('which saves carry the provider', () => {
 	// #1967: a switch that commits while the Models save is running.
 	it('refuses picks when a switch commits between its check and its write', async () => {
 		await storeConfig({ models: { chat: 'old-model' } });
-		const other = await pool.connect();
-		try {
-			await other.query('begin');
-			await other.query(
-				`update users set llm_config = '{"provider":"anthropic","models":{}}'::jsonb where id = $1`,
-				[userId]
-			);
-			const saving = saveModels({ shownProvider: 'custom', chat: 'old-model-2' });
-			// Wait until the save is blocked on the switch's row lock.
-			for (let i = 0; i < 200; i++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'`
-				);
-				if (rows[0].n > 0) break;
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			}
-			await other.query('commit');
-			const result = (await saving) as { status?: number };
-			expect(result.status).toBe(409);
-		} finally {
-			other.release();
-		}
+		const result = (await whileRowLocked(
+			`update users set llm_config = '{"provider":"anthropic","models":{}}'::jsonb where id = $1`,
+			() => saveModels({ shownProvider: 'custom', chat: 'old-model-2' })
+		)) as { status?: number };
+		expect(result.status).toBe(409);
 		const view = await stored();
 		expect(view.provider).toBe('anthropic');
 		expect(view.models.chat).toBeUndefined();
+	});
+});
+
+// #1973: each form's save merges onto what is stored when it writes, so a
+// save that started before another form's landed does not write that form's
+// fields back as they were.
+describe('saves from different forms at once', () => {
+	const identity = new FormData();
+	identity.set('assistantName', 'Wren');
+	identity.set('persona', 'concise');
+
+	beforeEach(async () => {
+		await storeConfig({ enabled: true });
+	});
+
+	it.each([
+		['Identity', () => call('saveAssistantIdentity', identity)],
+		['Endpoint', () => saveEndpoint({ spendCapUsd: '5' })],
+		['Models', () => saveModels({ shownProvider: 'custom', chat: 'new-model' })]
+	])('keeps the kill switch engaged when it lands during the %s form save', async (_, save) => {
+		const result = (await whileRowLocked(
+			`update users set llm_config = llm_config || '{"enabled":false}'::jsonb where id = $1`,
+			save
+		)) as { status?: number };
+		expect(result.status).toBeUndefined();
+		expect((await stored()).enabled).toBe(false);
+	});
+
+	it('keeps model picks that land during a kill switch save', async () => {
+		const killSwitch = new FormData();
+		killSwitch.set('killSwitch', 'on');
+		await whileRowLocked(
+			`update users set llm_config = llm_config || '{"models":{"chat":"new-model"}}'::jsonb where id = $1`,
+			() => call('toggleAssistant', killSwitch)
+		);
+		const view = await stored();
+		expect(view.enabled).toBe(false);
+		expect(view.models.chat).toBe('new-model');
+	});
+
+	it('keeps model picks that land during an Endpoint save', async () => {
+		await whileRowLocked(
+			`update users set llm_config = llm_config || '{"models":{"chat":"new-model"}}'::jsonb where id = $1`,
+			() => saveEndpoint({ spendCapUsd: '5' })
+		);
+		const view = await stored();
+		expect(view.models.chat).toBe('new-model');
+		expect(view.spendCapUsd).toBe(5);
 	});
 });
 

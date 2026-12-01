@@ -46,7 +46,6 @@ import {
 	type ModelContextMap,
 	type ModelPricing,
 	type ModelMap,
-	type SaveResult,
 	MAX_TOOL_BUDGET,
 	TOOL_PROFILES,
 	type ToolProfile
@@ -60,11 +59,7 @@ import {
 } from '#lib/server/llm/embeddings';
 import { normaliseEmbeddingProviderId } from '#lib/server/llm/embeddings/presets';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
-import {
-	normaliseProviderId,
-	PROVIDER_PRESETS,
-	type ProviderId
-} from '#lib/server/llm/providers/presets';
+import { normaliseProviderId, PROVIDER_PRESETS } from '#lib/server/llm/providers/presets';
 import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
 import { resolveRoleModel } from '#lib/assistant-tuning';
 import { recentAssistantUsage } from '#lib/server/llm/usage';
@@ -301,61 +296,6 @@ function paramsField(raw: string): ExtraParams | 'invalid' {
 const TOKENS_PER_MILLION = 1_000_000;
 const PARAMS_MESSAGE = 'Extra settings must be a JSON object, like {"top_p": 0.9}.';
 
-// The Assistant section saves in pieces (identity, endpoint, models, the kill
-// switch), each its own button. saveAccountLlmConfig replaces the whole config
-// from its input, so a partial save first reads the current view and overlays
-// only the changed fields; a blank api key keeps the stored one. A provider
-// switch resets what belonged to the old one (see saveAccountLlmConfig).
-async function patchAssistant(
-	userId: string,
-	patch: Partial<{
-		enabled: boolean;
-		assistantName: string;
-		persona: string;
-		provider: ProviderId;
-		endpoint: string;
-		apiKey: string;
-		models: ModelMap;
-		tuning: TuningMap;
-		extraParams: ExtraParams;
-		webSearch: boolean;
-		toolProfile: ToolProfile;
-		toolCallBudget: number;
-		modelContextManual: ModelContextMap;
-		modelPricingManual: ModelPricing;
-		cacheTtl: CacheTtl;
-		spendCapUsd: number | null;
-		spendWarnUsd: number | null;
-		shownProvider: ProviderId;
-	}>
-): Promise<SaveResult> {
-	const current = await accountLlmView(db, userId);
-	return saveAccountLlmConfig(db, userId, {
-		enabled: patch.enabled ?? current.enabled,
-		assistantName: patch.assistantName ?? current.assistantName,
-		persona: normalisePersona(patch.persona ?? current.persona),
-		// Left out unless this save is the provider picker's, so a save from
-		// another form cannot undo a switch that landed after it read the config.
-		provider: patch.provider,
-		endpoint: patch.endpoint ?? current.endpoint,
-		apiKey: patch.apiKey ?? '',
-		models: patch.models ?? current.models,
-		tuning: patch.tuning ?? current.tuning,
-		extraParams: patch.extraParams,
-		webSearch: patch.webSearch,
-		toolCallBudget: patch.toolCallBudget,
-		toolProfile: patch.toolProfile ?? current.toolProfile,
-		modelContextManual: patch.modelContextManual,
-		modelPricingManual: patch.modelPricingManual,
-		cacheTtl: patch.cacheTtl,
-		spendCapUsd: patch.spendCapUsd,
-		spendWarnUsd: patch.spendWarnUsd,
-		supportsStreaming: current.supportsStreaming,
-		supportsTools: current.supportsTools,
-		shownProvider: patch.shownProvider
-	});
-}
-
 // Save the Endpoint form. Test connection submits the same form and saves it
 // first, so the test runs against what is on screen: a key typed just before
 // clicking Test would otherwise race the autosave its blur fires.
@@ -413,7 +353,7 @@ async function saveEndpointForm(userId: string, data: FormData) {
 	const cacheTtl = (CACHE_TTLS as readonly string[]).includes(cacheRaw)
 		? (cacheRaw as CacheTtl)
 		: undefined;
-	const result = await patchAssistant(userId, {
+	const result = await saveAccountLlmConfig(db, userId, {
 		provider: normaliseProviderId(data.get('provider')),
 		endpoint: formText(data, 'endpoint'),
 		apiKey: formText(data, 'apiKey'),
@@ -656,7 +596,7 @@ export const actions: Actions = {
 		const data = await request.formData();
 		// The kill switch: checked means engaged, which turns the Assistant off.
 		const enabled = data.get('killSwitch') !== 'on';
-		const result = await patchAssistant(locals.user!.id, { enabled });
+		const result = await saveAccountLlmConfig(db, locals.user!.id, { enabled });
 		if (!result.ok) return fail(400, { scope: 'assistant-kill', message: result.reason });
 		// A running index would only stop at its next request.
 		if (!enabled) await cancelEmbeddingsJobs(locals.user!.id);
@@ -664,9 +604,9 @@ export const actions: Actions = {
 	},
 	saveAssistantIdentity: async ({ request, locals }) => {
 		const data = await request.formData();
-		const result = await patchAssistant(locals.user!.id, {
+		const result = await saveAccountLlmConfig(db, locals.user!.id, {
 			assistantName: formText(data, 'assistantName'),
-			persona: formText(data, 'persona')
+			persona: normalisePersona(formText(data, 'persona'))
 		});
 		if (!result.ok) return fail(400, { scope: 'assistant-identity', message: result.reason });
 		return { scope: 'assistant-identity', saved: true };
@@ -790,7 +730,7 @@ export const actions: Actions = {
 				completion: completion / TOKENS_PER_MILLION
 			};
 		}
-		const result = await patchAssistant(locals.user!.id, {
+		const result = await saveAccountLlmConfig(db, locals.user!.id, {
 			models,
 			tuning,
 			modelContextManual,
