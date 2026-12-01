@@ -103,7 +103,7 @@
 	let targetWords = $state(800);
 	let pov = $state('');
 	let rows = $state<Row[]>([]);
-	let chapterTitle = $state<string | null>(null);
+	let chapterName = $state<string | null>(null);
 	let estimate = $state<ChapterDraftEstimate | null>(null);
 	let working = $state(false);
 	let error = $state('');
@@ -112,7 +112,7 @@
 	// The drafts could not be read back; the card keeps what it has and retries.
 	let unread = $state(false);
 
-	const label = $derived(chapterTitle ? `"${chapterTitle}"` : 'this chapter');
+	const label = $derived(chapterName ?? 'this chapter');
 	const writing = $derived(
 		run?.scenes.some((scene) => scene.status === 'pending' || scene.status === 'running') ?? false
 	);
@@ -178,7 +178,7 @@
 	function show(found: ChapterDraftView) {
 		opening += 1;
 		run = found;
-		chapterTitle = found.chapterTitle;
+		chapterName = found.chapterName;
 		error = '';
 		view = 'run';
 		if (found.jobId) {
@@ -246,7 +246,7 @@
 			error = response.message;
 			rows = [];
 		} else {
-			chapterTitle = response.chapterTitle;
+			chapterName = response.chapterName;
 			targetWords = open?.targetWords ?? response.targetWords;
 			rows = response.scenes.map((scene) => {
 				const was = open?.scenes[scene.sceneId];

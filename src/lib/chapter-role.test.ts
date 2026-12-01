@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	chapterInSentence,
 	chapterLabel,
 	chapterLabels,
 	chapterNumbers,
@@ -92,5 +93,23 @@ describe('chapterRoleOf', () => {
 		expect(chapterRoleOf('Prologue')).toBeNull();
 		expect(chapterRoleOf(undefined)).toBeNull();
 		expect(chapterRoleOf(3)).toBeNull();
+	});
+});
+
+describe('chapterInSentence', () => {
+	it('quotes a title or a role, and leaves "Chapter N" bare', () => {
+		expect(chapterInSentence({ title: ' The River ' }, 2)).toEqual({
+			name: '"The River"',
+			quoted: true
+		});
+		expect(chapterInSentence({ title: null, role: 'epilogue' }, null)).toEqual({
+			name: '"Epilogue"',
+			quoted: true
+		});
+		expect(chapterInSentence({ title: '  ' }, 3)).toEqual({ name: 'Chapter 3', quoted: false });
+	});
+
+	it('has no name for an untitled chapter with no number', () => {
+		expect(chapterInSentence({ title: null }, null)).toBeNull();
 	});
 });

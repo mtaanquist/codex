@@ -27,7 +27,8 @@ import { CANCEL_ON_MIGRATE_APP_NAME, SWEEP_LOCK_SQL } from './db/migrate.ts';
 // Deleting is in two phases. A run that finds an image unused marks it
 // (assets.unreferenced_since) and keeps it; a run that finds it in use again
 // clears the mark, and so does any write that stores its id in the meantime
-// (the clear_asset_marks trigger on every table, migration 0112), so one used
+// (the clear_asset_marks trigger, migration 0112, on every table but
+// scene_chunks since 0136, whose passages are copies of scene text), so one used
 // only between two runs starts over too. Only an image unused for
 // UNREFERENCED_DAYS since its mark is deleted, so one taken out of a field
 // with no history (a description, a bio) can still come back from an open
