@@ -86,7 +86,9 @@ export type EmbedOptions = {
 	// was paid for, so the slot must not give up on it.
 	slot?: <T>(work: () => Promise<T>, paid: boolean) => Promise<T>;
 	// What a run started on (see RunExpect). Settings saved since are refused
-	// with ModelChangedError before anything is sent.
+	// with ModelChangedError before anything is sent. Without it, the model and
+	// server of embed's own first read are expected, so a later request or a
+	// resend never goes to a server the writer has since moved away from.
 	expect?: RunExpect;
 };
 
@@ -186,8 +188,9 @@ async function embedBatch(
 
 // Embed texts with the writer's embeddings model. Throws EmbeddingsDisabledError
 // when embeddings may not run (or opts.storyId is muted) and ModelChangedError
-// when the settings are no longer opts.expect, both checked again before every
-// request after the first and before every retry; SpendCapError when the next
+// when the settings are no longer opts.expect (or, without it, the model and
+// server first read), both checked again before every request after the first
+// and before every retry; SpendCapError when the next
 // request could pass the meter's cap; and the endpoint's or the egress guard's
 // own error otherwise.
 // Requests already made stay recorded. Empty texts are refused: every server
@@ -211,6 +214,10 @@ export async function embed(
 	if (!config.ready) throw new EmbeddingsDisabledError();
 	const changed = opts.expect && expectChanged(opts.expect, config);
 	if (changed) throw new ModelChangedError(changed);
+	// The requests go to config's server with config's key: settings that
+	// moved to another one since stop them, whether or not the caller said
+	// what it expects.
+	const expect: RunExpect = opts.expect ?? { model: config.model, server: config.server };
 	if (texts.some((text) => !text.trim())) throw new Error('Cannot embed an empty text.');
 	const provider = deps.provider ?? openaiEmbeddings;
 	const sleep = deps.sleep ?? realSleep;
@@ -224,10 +231,16 @@ export async function embed(
 			return { settings, muted };
 		}, false);
 		if (!now.settings.ready || now.muted) throw new EmbeddingsDisabledError();
-		const moved = opts.expect && expectChanged(opts.expect, now.settings);
+		const moved = expectChanged(expect, now.settings);
 		if (moved) throw new ModelChangedError(moved);
 	};
 
+	// A run longer than one request that stops part way (a price change, say)
+	// throws away the vectors of the requests already made, though they were
+	// paid for. indexScenes groups whole scenes into one call of at most a
+	// batch, so only a single scene longer than a batch reaches here, and no
+	// scene is fully covered by the batches before the stop: there is nothing
+	// it could store.
 	const vectors: number[][] = [];
 	for (let start = 0; start < texts.length; start += EMBED_BATCH_SIZE) {
 		if (start > 0) await recheck();

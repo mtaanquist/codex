@@ -3,7 +3,12 @@ import type { Database } from '../../auth.ts';
 import { embeddingIndexes, universes } from '../../db/schema.ts';
 import { embeddingsView, EmbeddingsKeyError } from '../embeddings/config.ts';
 import { errorFields, logEvent } from '../../log.ts';
-import { embed, EmbeddingsDisabledError, type EmbedDeps } from '../embeddings/embed.ts';
+import {
+	embed,
+	EmbeddingsDisabledError,
+	ModelChangedError,
+	type EmbedDeps
+} from '../embeddings/embed.ts';
 import { nearestChunks, type IndexScope } from '../embeddings/scene-index.ts';
 import { SpendCapError, type SpendMeter } from '../spend.ts';
 import { GateBusyError } from '../../mcp/call-gate.ts';
@@ -30,6 +35,8 @@ export const PASSAGES_FAILED =
 	'the embeddings endpoint did not answer the search. Try search_text instead';
 export const PASSAGES_CAPPED =
 	'Passage search was not run: it could take this run past your spend cap.';
+export const PASSAGES_MOVED =
+	'The embeddings settings changed during the search. Try the search again.';
 export const PASSAGES_BUSY = 'Too many calls at once. Try again.';
 
 // Thrown when the caller's stillAllowed says no: the call ends as refused.
@@ -165,6 +172,7 @@ export async function searchPassages(
 		if (err instanceof PassageSearchRefused) throw err;
 		if (err instanceof EmbeddingsDisabledError) return PASSAGES_OFF;
 		if (err instanceof SpendCapError) return PASSAGES_CAPPED;
+		if (err instanceof ModelChangedError) return PASSAGES_MOVED;
 		// No place for embed's own reads: nothing was sent.
 		if (err instanceof GateBusyError) throw err;
 		// The key error's text is ours and tells the writer what to do. An

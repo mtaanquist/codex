@@ -1,7 +1,11 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
 import { readAssistantPayload } from '#lib/server/llm/assistant-route';
-import { EmbeddingsDisabledError, EmbeddingsKeyError } from '#lib/server/llm/embeddings';
+import {
+	EmbeddingsDisabledError,
+	EmbeddingsKeyError,
+	ModelChangedError
+} from '#lib/server/llm/embeddings';
 import { errorFields, logEvent } from '#lib/server/log';
 import { rateLimit } from '#lib/server/rate-limit';
 import { passageSearchReady } from '#lib/server/llm/tools/passages';
@@ -60,6 +64,11 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		}
 		// Trying again does not help: the writer enters the key again.
 		if (err instanceof EmbeddingsKeyError) error(409, err.message);
+		// The writer moved to another model or server while the request ran:
+		// nothing more was sent to the old one.
+		if (err instanceof ModelChangedError) {
+			error(409, 'Your embeddings settings changed during the search. Search again.');
+		}
 		// A palette closed or moved on: nothing failed.
 		if (!request.signal.aborted) {
 			logEvent('warn', 'search.meaning_failed', { userId, ...errorFields(err) });

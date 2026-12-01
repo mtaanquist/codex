@@ -523,6 +523,57 @@ describe('embed', () => {
 		expect(requests).toHaveLength(1);
 	});
 
+	it('does not resend to the old server after a switch, when the caller expects nothing (#1985)', async () => {
+		await assistantOn();
+		await setUp();
+		failNext = 1;
+		duringRequest = async () => {
+			await setUp({ endpoint: otherBase, apiKey: 'other-key' });
+		};
+		await expect(
+			embed(db, userId, ['the query'], {}, { http, sleep: noSleep })
+		).rejects.toBeInstanceOf(ModelChangedError);
+		expect(requests).toHaveLength(1);
+		expect(requests.some((r) => r.port === otherPort)).toBe(false);
+	});
+
+	it('sends no later batch to the old server after a switch, when the caller expects nothing (#1985)', async () => {
+		await assistantOn();
+		await setUp();
+		const texts = Array.from({ length: EMBED_BATCH_SIZE + 2 }, (_, i) => `text ${i}`);
+		duringRequest = async () => {
+			duringRequest = null;
+			await setUp({ endpoint: otherBase, apiKey: 'other-key' });
+		};
+		await expect(embed(db, userId, texts, {}, { http })).rejects.toBeInstanceOf(ModelChangedError);
+		expect(requests).toHaveLength(1);
+	});
+
+	it('does not resend once its story is muted during a failed request (#1986)', async () => {
+		await assistantOn();
+		await setUp();
+		const story = await pool.query<{ id: string }>(
+			`with u as (
+				insert into universes (owner_id, name, slug) values ($1, 'U', 'u') returning id
+			)
+			insert into stories (universe_id, owner_id, title, slug)
+			select u.id, $1, 'S', 's' from u returning id`,
+			[userId]
+		);
+		const storyId = story.rows[0].id;
+		failNext = 1;
+		duringRequest = async () => {
+			await pool.query(
+				`update stories set llm_config = '{"enabled": false}'::jsonb where id = $1`,
+				[storyId]
+			);
+		};
+		await expect(
+			embed(db, userId, ['a'], { storyId }, { http, sleep: noSleep })
+		).rejects.toBeInstanceOf(EmbeddingsDisabledError);
+		expect(requests).toHaveLength(1);
+	});
+
 	it('never sends a request again once it succeeded, even when recording it fails (#1888)', async () => {
 		await assistantOn();
 		await setUp({ pricePerToken: 0.001 });

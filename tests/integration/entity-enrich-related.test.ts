@@ -62,9 +62,19 @@ function vectorOf(text: string): number[] {
 // Every text sent to the embeddings model.
 let embedded: string[] = [];
 let embedFails: Error | null = null;
+// Run during the next request, which then fails as a busy server.
+let embedBusyOnce: (() => Promise<unknown>) | null = null;
+let embedAttempts = 0;
 const embeddingsProvider: EmbeddingsProvider = {
 	async embed(request) {
+		embedAttempts += 1;
 		if (embedFails) throw embedFails;
+		if (embedBusyOnce) {
+			const act = embedBusyOnce;
+			embedBusyOnce = null;
+			await act();
+			throw new Error('Endpoint returned 503: busy');
+		}
 		embedded.push(...request.input);
 		return {
 			vectors: request.input.map(vectorOf),
@@ -113,6 +123,8 @@ beforeEach(async () => {
 	prompts = [];
 	embedded = [];
 	embedFails = null;
+	embedBusyOnce = null;
+	embedAttempts = 0;
 	await pool.query(
 		'truncate table scene_chunks, embedding_indexes, assistant_usage, assistant_job_spend, entity_suggestions, entity_mentions, revisions, characters, scenes, stories, universes, app_settings, users cascade'
 	);
@@ -283,6 +295,25 @@ describe('Suggest details with an embeddings index', () => {
 		await read('scenes', { universeId });
 		expect(prompts[0]).toContain('UNNAMED');
 		expect(prompts[0]).not.toContain('MUTED');
+	});
+
+	it('leaves the passages out, resending nothing, once the writer moves to another server (#1985)', async () => {
+		await writeBook();
+		await indexUniverse();
+		embedAttempts = 0;
+		embedBusyOnce = () =>
+			saveEmbeddingsConfig(db, ownerId, {
+				enabled: true,
+				provider: 'custom',
+				endpoint: 'http://other-embeddings.test/v1',
+				apiKey: '',
+				model: 'fake-embed',
+				pricePerToken: 0.000001
+			});
+		await read();
+		expect(embedAttempts).toBe(1);
+		expect(prompts).toHaveLength(1);
+		expect(prompts[0]).not.toContain(RELATED_HEADING);
 	});
 
 	it('does not search when reading the whole book', async () => {

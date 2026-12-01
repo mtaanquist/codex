@@ -347,13 +347,13 @@ since they name the old provider's models.
 
 ### Embeddings
 
-An embeddings model turns a passage of your writing into a list of numbers
-that stands for what it means, so passages about the same thing end up close
-together even when they use different words. It is a separate model from the
-one that writes replies, with its own provider and key, so you can use it with
-any Assistant provider, Claude included. Embeddings are off until you turn
-them on. They stay off while the Assistant's kill switch is on, and a story you
-turned the Assistant off for is never sent.
+An embeddings model turns a passage of your writing into a list of numbers that
+stands for what it means, so passages about the same thing end up close together
+even when they use different words. It is a separate model from the one that
+writes replies, with its own provider and key, so you can use it with any
+Assistant provider, Claude included. Embeddings are off until you turn them on.
+They stay off while the Assistant's kill switch is on, and a story you turned
+the Assistant off for is never sent.
 
 1. Under Embeddings on the Assistant page, pick a provider. For OpenAI or Voyage
    AI, paste an API key from that provider; the link under the picker takes you
@@ -377,20 +377,18 @@ Models that work well, as a place to start:
   as Nomic Embed Text v1.5 in LM Studio, load it, and use the name LM Studio
   shows for it.
 
-Providers rename and replace their models, so check their own lists for a
-newer one of the same kind. Each request shows in the Usage list below with
-the role "embeddings". A saved key is only ever sent to the provider or server
-you saved it for. If you change the provider, or move a custom endpoint to
-another address, the key is not used there: enter that server's key if it
-needs one. Go back and the saved key works again, unless you entered a new
-one meanwhile. The same server under another address, such as `127.0.0.1` in
-place of `localhost`, counts as another server. A new provider also clears
-the model name, and Codex asks first. Changing the provider, the model or the
-server clears the price you typed unless you enter a new one in the same
-change. If you
-clear the base URL box, embeddings stop until you enter one again. Your key
-and your search index are kept.
-OpenAI and Voyage AI need a saved key before embeddings run.
+Providers rename and replace their models, so check their own lists for a newer
+one of the same kind. Each request shows in the Usage list below with the role
+"embeddings". A saved key is only ever sent to the provider or server you saved
+it for. If you change the provider, or move a custom endpoint to another
+address, the key is not used there: enter that server's key if it needs one. Go
+back and the saved key works again, unless you entered a new one meanwhile. The
+same server under another address, such as `127.0.0.1` in place of `localhost`,
+counts as another server. A new provider also clears the model name, and Codex
+asks first. Changing the provider, the model or the server clears the price you
+typed unless you enter a new one in the same change. If you clear the base URL
+box, embeddings stop until you enter one again. Your key and your search index
+are kept. OpenAI and Voyage AI need a saved key before embeddings run.
 
 ### Search index
 
@@ -400,57 +398,58 @@ universe you have stories in. Nothing is sent until you index a universe.
 1. Select Index next to a universe. For a large one you first see how many
    scenes it covers, roughly how many tokens that sends, and the cost when you
    entered a price. Select Index to go ahead or Cancel to stop. If you change
-   the embeddings model, server or price meanwhile, the question closes:
-   select Index again to see the new estimate.
+   the embeddings model, server or price meanwhile, the question closes: select
+   Index again to see the new estimate.
 2. Indexing runs in the background. "Background jobs" in the top bar shows it,
    with Stop to end it early. If you change the embeddings model, server or
    price while it runs, it stops: select Continue to see the new estimate and
    index the rest.
-3. When it finishes, the universe reads "Up to date". From then on, a scene
-   you change is indexed again within a few minutes, and usually only the
-   passages you changed are sent.
+3. When it finishes, the universe reads "Up to date". From then on, a scene you
+   change is indexed again within a few minutes, and usually only the passages
+   you changed are sent.
 
 Once a universe is up to date, you can search it by meaning: press Ctrl+K in
 that universe or one of its stories and select **Meaning** next to the search
 box. See [jumping around](/docs/getting-started#jumping-around).
 
-Once a universe is up to date, "Suggest details with the Assistant" on an
-entry there also reads passages that describe the entry without naming it.
-See Planning for how that works.
+Once a universe is up to date, "Suggest details with the Assistant" on an entry
+there also reads passages that describe the entry without naming it. See
+Planning for how that works.
 
 The index covers your own stories in the universe. Scenes in the trash, and
-stories you turned the Assistant off for, are left out. If indexing stops
-early, at your spend cap for background work or because the endpoint failed,
-the list shows how many scenes are done; select Continue to carry on from
-there. The same happens when a change would send as much as a large first
-index, such as a long story pasted or imported into the universe, or a find
-and replace that changes many scenes, so you see the estimate first. A universe that reads "Up to date" also stops this way
-when your embeddings endpoint refuses a change, for example after your key was
-revoked: check your embeddings settings and select Test embeddings, then
-select Continue. If your server is only busy or unreachable for a while, the
-change is tried again a few minutes later. If you change your embeddings
-model or server, each universe reads "Indexed with another embeddings model or
-server" and is not searched until you select Index again, since passages made
-with the old one cannot be searched with the new one. Changing the model or
-the server also stops any indexing that is running, and the save message says
-so. Changing the price stops indexing you started with Index or Continue, as
-in step 2. Turning the Assistant off with the kill switch stops all indexing
-at once. Nothing is deleted when you change: go back to the old model and server
-and the index is up to date again, as long as you did not start indexing that
-universe with the new one. If indexing again stops early too, the universe reads "Not
-finished" and you select Continue. Delete index stops any indexing that is running
-and deletes what was indexed for that universe. A universe you indexed stays
-in the list after you turn embeddings off, so you can still delete its index. Indexing never changes your writing, and the
-index is not part of an export: deleting a scene, story, universe or your
-account deletes its index too.
+stories you turned the Assistant off for, are left out. If indexing stops early,
+at your spend cap for background work or because the endpoint failed, the list
+shows how many scenes are done; select Continue to carry on from there. The same
+happens when a change would send as much as a large first index, such as a long
+story pasted or imported into the universe, or a find and replace that changes
+many scenes, so you see the estimate first. A universe that reads "Up to date"
+also stops this way when your embeddings endpoint refuses a change, for example
+after your key was revoked: check your embeddings settings and select Test
+embeddings, then select Continue. If your server is only busy or unreachable for
+a while, the change is tried again a few minutes later. If you change your
+embeddings model or server, each universe reads "Indexed with another embeddings
+model or server" and is not searched until you select Index again, since
+passages made with the old one cannot be searched with the new one. Changing the
+model or the server also stops any indexing that is running, and the save
+message says so. Changing the price stops indexing you started with Index or
+Continue, as in step 2. Turning the Assistant off with the kill switch stops all
+indexing at once. Nothing is deleted when you change: go back to the old model
+and server and the index is up to date again, as long as you did not start
+indexing that universe with the new one. If indexing again stops early too, the
+universe reads "Not finished" and you select Continue. Delete index stops any
+indexing that is running and deletes what was indexed for that universe. A
+universe you indexed stays in the list after you turn embeddings off, so you can
+still delete its index. Indexing never changes your writing, and the index is
+not part of an export: deleting a scene, story, universe or your account deletes
+its index too.
 
 While a universe reads "Up to date", the Assistant can look through it for
 passages by what they are about, not only by the words in them. Ask it, for
 example, "find the scenes where someone lies to protect a friend". Apps you
-connected can do the same (see [Connecting an app](/docs/connecting-apps)).
-Each search sends your question, not your writing, to your embeddings model,
-and shows in the Usage list with the role "embeddings". The Assistant only
-offers this in a universe that reads "Up to date".
+connected can do the same (see [Connecting an app](/docs/connecting-apps)). Each
+search sends your question, not your writing, to your embeddings model, and
+shows in the Usage list with the role "embeddings". The Assistant only offers
+this in a universe that reads "Up to date".
 
 ## Display
 
