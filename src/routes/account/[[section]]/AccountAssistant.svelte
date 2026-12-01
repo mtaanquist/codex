@@ -209,8 +209,8 @@
 			opts.key.empty(opts.keyBox);
 			opts.keyCleared();
 		}
-		// A save of the form refused just before keeps its text in the boxes,
-		// so the change's "Saved." must not read as covering it (#2008).
+		// A save of the form refused just before was not made, so the change's
+		// "Saved." must not read as covering it (#2008).
 		if (result.type === 'success' && opts.key.takeRefused()) {
 			const said = (result.data?.message as string | undefined) ?? 'Saved.';
 			result = { ...result, data: { ...result.data, message: `${said} ${REFUSED_BEFORE}` } };
@@ -362,16 +362,21 @@
 	}
 
 	// The role whose tuning modal is open, and the button that opened it, so
-	// focus goes back where it came from. Closing saves what the modal held
-	// back, but only when something in it was actually touched: opening a role
-	// to read what it is set to should not write the config.
+	// focus goes back where it came from. Done saves what the modal held back
+	// (see RoleTuningModal).
 	let tuningRole = $state<(typeof ROLE_META)[number] | null>(null);
 	let tuningOpener: HTMLButtonElement | null = null;
 	let modelsForm = $state<HTMLFormElement>();
 	function openTuning(role: (typeof ROLE_META)[number], event: MouseEvent) {
 		tuningOpener = event.currentTarget as HTMLButtonElement;
+		tuningNotice = null;
 		tuningRole = role;
 	}
+	// A refusal with status 409 (the page was out of date) opens the window
+	// again on the stored settings, with the server's message: the writer makes
+	// the change again.
+	let tuningNotice = $state<string | null>(null);
+	let tuningOpened = $state(0);
 	// The save posts only the tuning fields edited in the modal, and the modal
 	// stays open until it lands.
 	async function saveTuning(): Promise<string | null> {
@@ -379,10 +384,18 @@
 		const result = await submitAndWait(modelsForm);
 		if (result?.type === 'success') return null;
 		const message = result?.type === 'failure' ? result.data?.message : undefined;
-		return typeof message === 'string' && message ? message : TUNING_NOT_SAVED;
+		const said = typeof message === 'string' && message ? message : TUNING_NOT_SAVED;
+		if (result?.type === 'failure' && result.status === 409) {
+			tuningNotice = said;
+			tuningOpened += 1;
+		}
+		return said;
 	}
 	const TUNING_NOT_SAVED = 'Not saved. Check your connection and press Done again.';
 	function closeTuning() {
+		// The window's edits leave the form with it, saved or not.
+		const role = tuningRole;
+		if (role && modelsForm) forgetEdits(modelsForm, (name) => name.startsWith(`${role.id}-`));
 		tuningRole = null;
 		tuningOpener?.focus();
 		tuningOpener = null;
@@ -403,27 +416,6 @@
 			discoveredFor = form.connection as string;
 		}
 	});
-	// A Models save refused with a 409 reloads onto the stored settings. The
-	// role picks then show what is stored, and are not sent again: a pick made
-	// for the connection the page showed before means nothing on another.
-	function picksOnStale(submit: SubmitFunction): SubmitFunction {
-		return async (input) => {
-			const after = await submit(input);
-			if (typeof after !== 'function') return after;
-			return async (answer) => {
-				await after(answer);
-				const { result } = answer;
-				if (result.type !== 'failure' || result.status !== 409) return;
-				const roles = new Set<string>(ROLE_META.map((role) => role.id));
-				forgetEdits(input.formElement, (name) => roles.has(name));
-				await tick();
-				for (const role of ROLE_META) {
-					const select = input.formElement.elements.namedItem(role.id);
-					if (select instanceof HTMLSelectElement) select.value = savedModels[role.id] ?? '';
-				}
-			};
-		};
-	}
 	function dropStaleDiscovery(submit: SubmitFunction): SubmitFunction {
 		return async (input) => {
 			const after = await submit(input);
@@ -584,7 +576,7 @@
 		assistantKey.submit(endpointSaves.submit),
 		() => assistantChanging !== null
 	);
-	const modelsSaves = counted(dropStaleDiscovery(picksOnStale(autosaveSubmit)));
+	const modelsSaves = counted(dropStaleDiscovery(autosaveSubmit));
 	// A change of connection waits for the saves of the forms it clears on
 	// their way, so what it asks about is what they stored.
 	let assistantSettling = $state(false);
@@ -1618,7 +1610,7 @@
 					{#if tuningRole}
 						<!-- Rendered inside the form so its fields save with the table. Only
 					     the fields edited in it are posted. -->
-						{#key tuningRole.id}
+						{#key `${tuningRole.id} ${tuningOpened}`}
 							<RoleTuningModal
 								role={tuningRole}
 								suggestion={suggestionLine(tuningRole.id)}
@@ -1628,6 +1620,7 @@
 								contextWindow={savedModels[tuningRole.id]
 									? contextWindow(savedModels[tuningRole.id]!)
 									: undefined}
+								notice={tuningNotice}
 								onSave={saveTuning}
 								onClose={closeTuning}
 							/>

@@ -126,6 +126,8 @@ export const autosaveSubmit: SubmitFunction = ({
 		if (result.type === 'success' || (result.type === 'failure' && result.data?.landed === true)) {
 			markSaved(formElement, save);
 		}
+		const stale = result.type === 'failure' && result.status === 409;
+		if (stale) forgetStale(formElement);
 		if (result.type === 'error') markFailed(formElement);
 		else if (plain) {
 			// It answers for every field, whatever errored before it.
@@ -180,7 +182,6 @@ export const autosaveSubmit: SubmitFunction = ({
 			if (apply) await update({ reset: false, refreshAll: false });
 			return;
 		}
-		const stale = result.type === 'failure' && result.status === 409;
 		if (!apply) {
 			if (!moving()) await reloadKeepingTyped(refreshAll);
 		} else {
@@ -189,6 +190,7 @@ export const autosaveSubmit: SubmitFunction = ({
 				update({ reset: false, refreshAll: moving() ? false : undefined })
 			);
 		}
+		if (stale) showStored(formElement);
 		if (result.type !== 'success') leavingTo = null;
 		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
@@ -259,12 +261,19 @@ let awaiting: ((result: ActionResult | null) => void) | null = null;
 // page while it was queued). A save that a later plain save replaces in the
 // queue is answered by that one, which carries its fields. A window holding
 // fields of the form (Tune) uses it to stay open until its fields are saved.
+//
+// The browser's field checks are skipped: the caller checks its own fields,
+// and a box elsewhere on the form that the writer left invalid must not stop
+// this save (the server still refuses what it cannot store).
 export function submitAndWait(form: HTMLFormElement): Promise<ActionResult | null> {
 	return new Promise((resolve) => {
 		awaiting = resolve;
+		const noValidate = form.noValidate;
+		form.noValidate = true;
 		try {
 			form.requestSubmit();
 		} finally {
+			form.noValidate = noValidate;
 			if (awaiting === resolve) {
 				awaiting = null;
 				resolve(null);
@@ -433,6 +442,9 @@ function markLanded(form: HTMLFormElement, sentAt: number) {
 }
 
 if (browser) {
+	for (const type of ['focusin', 'pointerdown']) {
+		document.addEventListener(type, (event) => noteShown(event.target as Element | null), true);
+	}
 	document.addEventListener(
 		'change',
 		(event) => markEdited(event.target as Element | null, 'change'),
@@ -463,9 +475,17 @@ if (browser) {
 // value it did not touch, and per field the last edit to land wins. An edit
 // stays marked until a save that carried it lands: after a save that failed,
 // was refused, or whose answer was lost, the next save sends it again while
-// the field is still on the form. A field that leaves the form takes its edit
-// with it, saved or not: a window that holds fields (Tune) waits for its own
-// save to land before it closes (submitAndWait).
+// the field is still on the form. A mark never outlives the control that made
+// it: once that control or its field has left the form, the edit goes, saved
+// or not, even if a control of the same name comes back (a Tune window
+// reopened). A window that holds fields (Tune) waits for its own save to land
+// before it closes (submitAndWait).
+//
+// A refusal with status 409 says the page was out of date, and the writer
+// makes the change again: every edit of the form goes, and its fields show
+// the stored values the reload brings (forgetStale, showStored). A password
+// box (an API key) keeps its text and edit: its page decides what happens to
+// a key typed for a connection the page no longer shows.
 //
 // A control whose edit stands for other named fields (a slider beside its
 // number box, one box of a price pair) names them in data-edits: one name,
@@ -474,7 +494,7 @@ if (browser) {
 // new embeddings model, for a price sent for the old one) names that field in
 // data-drops-edits, and its mark goes when the control's change event fires,
 // which a text box fires only when its value really changed.
-type Mark = { at: number };
+type Mark = { at: number; control: Element };
 const edited = new WeakMap<HTMLFormElement, Map<string, Mark>>();
 
 function namesIn(attribute: string | undefined): string[] {
@@ -503,7 +523,8 @@ function markEdited(target: Element | null, type: string) {
 	if (!marks) edited.set(form, (marks = new Map()));
 	edits += 1;
 	if (type === 'change') for (const name of namesIn(field.dataset?.dropsEdits)) marks.delete(name);
-	for (const name of names) marks.set(name, { at: edits });
+	for (const [name, mark] of [...marks]) if (!mark.control.isConnected) marks.delete(name);
+	for (const name of names) marks.set(name, { at: edits, control: field as Element });
 }
 
 function keepEdited(form: HTMLFormElement, data: FormData) {
@@ -513,12 +534,15 @@ function keepEdited(form: HTMLFormElement, data: FormData) {
 		const hidden = field instanceof HTMLInputElement && field.type === 'hidden';
 		if (!hidden && !marks.has(name)) data.delete(name);
 	}
-	for (const name of [...marks.keys()]) {
-		if (data.has(name)) continue;
+	for (const [name, mark] of [...marks]) {
 		const field = form.elements.namedItem(name);
+		if (!field || !mark.control.isConnected) {
+			marks.delete(name);
+			data.delete(name);
+		}
 		// An unchecked box posts nothing.
-		if (field instanceof HTMLInputElement && field.type === 'checkbox') data.set(name, '');
-		else if (!field) marks.delete(name);
+		else if (!data.has(name) && field instanceof HTMLInputElement && field.type === 'checkbox')
+			data.set(name, '');
 	}
 }
 
@@ -540,7 +564,64 @@ function markSaved(form: HTMLFormElement, save: Save) {
 	const marks = edited.get(form);
 	if (!marks) return;
 	for (const name of save.data.keys()) {
-		if ((marks.get(name)?.at ?? Infinity) <= save.at) marks.delete(name);
+		if ((marks.get(name)?.at ?? Infinity) > save.at) continue;
+		marks.delete(name);
+		// What the field holds now is what is stored.
+		const field = form.elements.namedItem(name);
+		if (isControl(field)) rendered.set(field, snapshot(field));
+	}
+}
+
+// What each control of a data-edited-only form showed before the writer
+// edited it: the stored value as the page last rendered it, kept up to date
+// as saves land and reloads write new stored values in. Recorded when the
+// writer first reaches the control (focus or a press on it).
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+type Rendered = { value: string; checked: boolean };
+const rendered = new Map<Control, Rendered>();
+
+function isControl(el: unknown): el is Control {
+	return (
+		el instanceof HTMLInputElement ||
+		el instanceof HTMLTextAreaElement ||
+		(typeof HTMLSelectElement !== 'undefined' && el instanceof HTMLSelectElement)
+	);
+}
+
+function snapshot(field: Control): Rendered {
+	return { value: field.value, checked: 'checked' in field && field.checked };
+}
+
+function noteShown(target: Element | null) {
+	if (!isControl(target) || target.form?.dataset.editedOnly === undefined) return;
+	if (!rendered.has(target)) rendered.set(target, snapshot(target));
+}
+
+// A 409 on a data-edited-only form: its edits go, but for a password box's,
+// and typed text is left to the reload.
+function forgetStale(form: HTMLFormElement) {
+	if (form.dataset?.editedOnly === undefined) return;
+	forgetEdits(form, (name) => {
+		const field = form.elements.namedItem(name);
+		return !(field instanceof HTMLInputElement && field.type === 'password');
+	});
+	markLanded(form, edits);
+}
+
+// After the reload a 409 brings: each control the writer changed shows the
+// stored value again. A reload writes a control only when the stored value
+// itself changed, so one that still holds the writer's text is put back.
+function showStored(form: HTMLFormElement) {
+	if (form.dataset?.editedOnly === undefined) return;
+	for (const element of form.elements) {
+		if (!isControl(element) || element.type === 'password' || element.type === 'hidden') continue;
+		const stored = rendered.get(element);
+		if (!stored) continue;
+		if (element.value !== stored.value) element.value = stored.value;
+		if ('checked' in element && element.checked !== stored.checked)
+			element.checked = stored.checked;
+		if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
+			typed.delete(element);
 	}
 }
 
@@ -566,6 +647,7 @@ export function clearEdits(form: HTMLFormElement, drop: (name: string) => boolea
 
 function forgetGone() {
 	for (const field of typed.keys()) if (!field.isConnected) typed.delete(field);
+	for (const field of rendered.keys()) if (!field.isConnected) rendered.delete(field);
 }
 
 // Runs a reload of the page data (an enhance update, invalidateAll, a goto)
@@ -581,7 +663,13 @@ export async function reloadKeepingTyped<T>(
 	if (landed) markLanded(landed, edits);
 	forgetGone();
 	const before = new Map([...typed.keys()].map((field) => [field, field.value]));
+	const shownBefore = new Map([...rendered.keys()].map((field) => [field, snapshot(field)]));
 	const result = await reload();
+	// A control the reload wrote into shows the stored value now.
+	for (const [field, was] of shownBefore) {
+		const now = snapshot(field);
+		if (now.value !== was.value || now.checked !== was.checked) rendered.set(field, now);
+	}
 	for (const [field, last] of typed) {
 		if (!field.isConnected) {
 			typed.delete(field);
@@ -626,8 +714,15 @@ async function showNotSaved(form: HTMLFormElement, startedAt: string | null) {
 	form.querySelector('.fs-error')?.scrollIntoView({ block: 'nearest' });
 }
 
+// A blur inside a part of the form that saves its fields on its own (the Tune
+// window, marked data-saved-apart) does not retry the form's save: it would
+// send that part's edits before the writer is done with them.
 function retryOnBlur(event: FocusEvent) {
 	const form = event.currentTarget as HTMLFormElement;
+	if (event.target instanceof Element && event.target.closest('[data-saved-apart]')) {
+		form.addEventListener('focusout', retryOnBlur, { once: true });
+		return;
+	}
 	if (failedSaves.has(form) && event.target instanceof Element) {
 		saveUnlessRefocused(form, event.target);
 	}

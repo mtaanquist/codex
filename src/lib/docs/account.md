@@ -11,14 +11,15 @@ If you follow a link while a change is still saving, or has failed, the link wai
 again if it failed) and you stay on the page with your text if it does not go through.
 If you close the tab or reload first, your browser asks you to confirm.
 In the Assistant section, if the provider or base URL was changed meanwhile (in another tab, for
-example), your change is not saved. The page then shows the current provider and base URL, and what you typed
-stays in its box so you can check it and make the change again. An API key you typed is emptied from its box
-instead, and is never saved for a provider or base URL other than the one shown when you typed it, so check
-that the provider is the one you want and enter the key again. A save in the Assistant section only saves
-the settings you changed on that page, so a page left open in another tab never puts back an older spend cap,
-model, price, or other setting you did not touch there. If you change the same setting in two tabs, the change
-saved last is kept. If a change is not saved, the page says why and the box keeps what you typed; it is
-sent again with your next change until you fix it.
+example), your change is not saved. The page then shows the current settings, including the provider and
+base URL, in place of what you typed, so check them and make your change again. An API key you typed is never
+saved for a provider or base URL other than the one shown when you typed it: if the provider or base URL is
+now another one, the key is emptied from its box, so enter the key again if the new one needs it. A save in
+the Assistant section only saves the settings you changed on that page, so a page left open in another tab
+never puts back an older spend cap, model, price, or other setting you did not touch there. If you change the
+same setting in two tabs, the change saved last is kept. If a change is not saved for another reason (no
+connection, or a value Codex cannot use), the page says why, the box keeps what you typed, and your next
+change sends it again.
 A change of provider or base URL that would clear something saved in another tab since your page loaded is
 not made either; the page shows the current settings, and the next try asks about it first.
 

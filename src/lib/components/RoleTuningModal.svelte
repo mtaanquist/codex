@@ -39,6 +39,7 @@
 		anthropic,
 		model,
 		contextWindow,
+		notice,
 		onSave,
 		onClose
 	}: {
@@ -55,6 +56,9 @@
 		// The chosen model's context window, when the endpoint reported one or
 		// the writer typed one: it bounds the reply-length slider.
 		contextWindow: number | undefined;
+		// What to tell the writer as the window opens (a refusal that opened it
+		// again on the stored settings).
+		notice: string | null;
 		// Saves the form with the edits made here: null once it landed, or what
 		// to tell the writer.
 		onSave: () => Promise<string | null>;
@@ -103,7 +107,8 @@
 	// so Done stops and the browser points at the field instead. The server
 	// still owns the rules.
 	let saving = $state(false);
-	let problem = $state<string | null>(null);
+	// svelte-ignore state_referenced_locally
+	let problem = $state<string | null>(notice);
 	async function done() {
 		if (saving) return;
 		if (extraEl) extraEl.setCustomValidity(extraParamsProblem(extraEl.value));
@@ -156,6 +161,7 @@
 	<div
 		class="modal-panel modal-lg"
 		bind:this={panelEl}
+		data-saved-apart
 		tabindex="-1"
 		role="dialog"
 		aria-modal="true"

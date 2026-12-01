@@ -39,6 +39,21 @@ items: `data-edits` takes a JSON array (a model id can hold a space),
 extra settings, and a change waiting for a Test press, on its way or queued,
 says so under the provider.
 
+A second review of the rework found two gaps, both fixed with a general rule
+rather than per-field patches. A mark now never outlives the control that
+made it (a mark records its control), so a Tune edit cancelled and a window
+opened again under the same names posts nothing stale; closing the window
+also forgets its role's edits. And a 409 on any edited-only form now means
+"make your change again": every mark goes, typed text is not put back, and
+each control shows the stored value the reload brings. Svelte writes a field
+only when its stored value changes, so the page records what each control
+showed before the writer reached it (`rendered`), updates it as saves land
+and reloads write in, and puts it back. The key box keeps its own handling.
+A 409 on the Tune save opens the window again on the stored settings with
+the server's message. `submitAndWait` skips the browser's checks of other
+boxes, and a blur inside the Tune window no longer retries a failed save of
+the form (`data-saved-apart`).
+
 v4.1.0 review round 16, docs and import chapter count (2026-12-01,
 `fix/docs-chapters-round16`, #2023). The import preview counted every chapter
 in the file, a prologue and an empty chapter included, while the story card

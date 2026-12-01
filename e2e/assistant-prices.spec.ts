@@ -423,8 +423,8 @@ test('switching provider asks first when only universe choices and extra setting
 });
 
 // #2008: an Endpoint save refused because another tab changed the provider
-// keeps its text in the box, so the switch made after it does not just say
-// "Saved.".
+// was not made, so the switch made after it does not just say "Saved.".
+// The box shows the stored value again, to make the change again.
 test('a switch made after a refused Endpoint save says that save did not land', async ({
 	page
 }) => {
@@ -443,7 +443,7 @@ test('a switch made after a refused Endpoint save says that save did not land', 
 	await cap.blur();
 	await refused;
 	await expect(section.getByLabel('Provider', { exact: true })).toHaveValue('openai');
-	await expect(cap).toHaveValue('7');
+	await expect(cap).toHaveValue('');
 	const switched = page.waitForResponse(/\?\/switchAssistantConnection$/);
 	await section.getByLabel('Provider', { exact: true }).selectOption('deepseek');
 	await switched;
@@ -1517,7 +1517,10 @@ test('Tune stays open with the reason when its save is refused', async ({ page }
 	await expect(modal).toBeVisible();
 	await expect(modal.locator('.fs-error')).not.toBeEmpty();
 	await expect(modal.locator('.fs-error')).not.toContainText('Check your connection');
-	// Cancel asks before it discards the change.
+	// The window shows the stored settings again: the change is made again.
+	await expect(modal.getByRole('checkbox', { name: 'Use the endpoint default' })).toBeChecked();
+	// Cancel asks before it discards a change not yet saved.
+	await modal.getByLabel('Longest reply', { exact: true }).fill('900');
 	await modal.getByRole('button', { name: 'Cancel' }).click();
 	await confirmPrompt(page, 'Discard changes');
 	await expect(modal).toBeHidden();
@@ -1528,6 +1531,49 @@ test('Tune stays open with the reason when its save is refused', async ({ page }
 		)
 	);
 	expect(stored.rows[0].tuning ?? null).toBeNull();
+});
+
+// #2025 review M2: prices typed for one server and refused with a 409 after
+// another tab moved the endpoint are not put back, so the next change cannot
+// store them for the other server.
+test('prices refused because the endpoint moved are not sent again', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = llm_config || $2::jsonb where email = $1`, [
+			EMAIL,
+			JSON.stringify({ models: { chat: 'priced-model' } })
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-models');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"endpoint":"http://other-host.local/v1"}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const priceIn = section.getByLabel('priced-model price per million tokens sent, in dollars');
+	const priceOut = section.getByLabel('priced-model price per million tokens received, in dollars');
+	await priceIn.fill('2');
+	const refused = page.waitForResponse(/\?\/saveAssistantModels$/);
+	await priceOut.fill('10');
+	await priceOut.blur();
+	expect((await refused).status()).toBe(409);
+	await expect(priceIn).toHaveValue('');
+	await expect(priceOut).toHaveValue('');
+	const next = page.waitForResponse(/\?\/saveAssistantModels$/);
+	const context = section.getByLabel('priced-model context window in tokens');
+	await context.fill('32000');
+	await context.blur();
+	const body = (await next).request().postData() ?? '';
+	expect(body).not.toContain('price-');
+	const stored = await withDb((pool) =>
+		pool.query<{ prices: unknown }>(
+			`select llm_config->'modelPricingManual' as prices from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].prices ?? {}).toEqual({});
 });
 
 // #2015: a change of provider waits for a Test connection press on its way,

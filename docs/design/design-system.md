@@ -534,9 +534,9 @@ primitive's own class too, but do not copy the pattern.
   provider while a press, on its way or queued, holds it), then asks before
   posting if it would clear something (the select on change, the base URL
   box when it loses focus with a changed value), counting the page data and
-  what the forms hold; for an Assistant provider switch that is the key, the role picks, the universe and story
-  model choices, the extra request settings (account and per role), and the
-  typed prices. It posts what it counted (`mayClear`), and the server refuses
+  what the forms hold; for an Assistant provider switch that is the key, the
+  role picks, the universe and story model choices, the extra request settings
+  (account and per role), and the typed prices. It posts what it counted (`mayClear`), and the server refuses
   it with a 409 when it would clear anything else (saved in another tab
   meanwhile), so nothing goes without being asked about. The reply names
   everything it cleared. The rest of the form, and any form whose fields belong
@@ -568,18 +568,27 @@ primitive's own class too, but do not copy the pattern.
   new embeddings model drops a price sent for the old model). The fields are
   picked when the save is made, so a queued save posts the edits made by
   then, and a plain save that replaces a queued one also carries the edits
-  only the replaced one had. An edit stays marked after a failed, refused,
-  lost or timed-out answer, so the next save sends it again while its field
-  is on the form. A field that leaves the form takes its edit with it, saved
-  or not; nothing is held for it. So a window holding fields of the form
-  (Tune) saves them with `submitAndWait` when Done is pressed and stays open
-  until that save lands, showing a refusal or "Not saved. Check your
-  connection and press Done again." in the window; Cancel, Escape and a click
-  outside ask before discarding unsaved changes. An unsaved edit in the price
-  boxes of a model no longer picked goes with its row, since a price only
-  matters for a model in use. A Models save refused with a 409 puts the role
-  picks back to the stored ones and forgets their edits (`forgetEdits`); other
-  fields keep their text. A change of connection that lands empties the
+  only the replaced one had. An edit stays marked after a failed, lost or
+  timed-out answer, or a refusal other than a 409, so the next save sends it
+  again while its field is on the form. A mark never outlives the control
+  that made it: once that control or its field leaves the form, the edit
+  goes, saved or not, even if a control of the same name comes back, and
+  nothing is held for it. So a window holding fields of the form (Tune) saves
+  them with `submitAndWait` when Done is pressed (skipping the browser's
+  checks of other boxes) and stays open until that save lands, showing a
+  refusal or "Not saved. Check your connection and press Done again." in the
+  window; Cancel, Escape and a click outside ask before discarding unsaved
+  changes, and closing forgets the window's edits. A blur inside such a part
+  (`data-saved-apart`) does not retry a failed save of the form. An unsaved
+  edit in the price boxes of a model no longer picked goes with its row,
+  since a price only matters for a model in use. A 409 on a
+  `data-edited-only` form means the writer makes the change again: every
+  edit of the form goes and each control shows the stored value the reload
+  brings (`rendered`, recorded when the writer first reaches a control and
+  kept up to date as saves land and reloads write into it), except a password
+  box, whose page handles a key typed for another connection. A 409 on the
+  Tune save opens the window again on the stored settings with the server's
+  message. A change of connection that lands empties the
   fields it cleared on the server (picks, typed prices, extra settings, always
   all three on a new provider; the embeddings model and price), with their
   edits and typed text (`clearEdits`). Its actions write only the fields posted and
