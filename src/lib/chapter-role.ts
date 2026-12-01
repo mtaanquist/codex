@@ -86,6 +86,19 @@ export function chapterLabel(chapter: LabelledChapter, number: number | null): s
 	return number === null ? UNNUMBERED_CHAPTER_LABEL : `Chapter ${number}`;
 }
 
+// How a sentence names a chapter: a title or role is quoted, "Chapter N"
+// reads as a name already, and an untitled empty chapter has none (null), so
+// the sentence says "this chapter" or "your chapter" instead.
+export function chapterInSentence(
+	chapter: LabelledChapter,
+	number: number | null
+): { name: string; quoted: boolean } | null {
+	if (chapter.title?.trim() || chapterRoleOf(chapter.role)) {
+		return { name: `"${chapterLabel(chapter, null)}"`, quoted: true };
+	}
+	return number === null ? null : { name: `Chapter ${number}`, quoted: false };
+}
+
 // The shown name of every chapter in a story, in the order given.
 export function chapterLabels(
 	chapters: readonly LabelledChapter[],

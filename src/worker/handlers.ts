@@ -95,7 +95,7 @@ import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
 import { insertNotifications } from '../lib/server/notify-core.ts';
 import { storyIsLive } from '../lib/server/universe-scope.ts';
 import { chapterOrdinal, ordinalOf } from '../lib/server/chapter-sql.ts';
-import { chapterLabel, chapterRoleOf } from '../lib/chapter-role.ts';
+import { chapterInSentence } from '../lib/chapter-role.ts';
 import { shouldNotifyWriter, withJobRunSignal } from './job-guard.ts';
 import { capContinueAdvice, capStopPhrase } from '../lib/format.ts';
 
@@ -554,17 +554,10 @@ export function createHandlers(deps: WorkerDeps) {
 			.from(schema.chapters)
 			.innerJoin(schema.stories, eq(schema.chapters.storyId, schema.stories.id))
 			.where(and(eq(schema.chapters.id, chapterId), eq(schema.stories.ownerId, userId)));
-		// "Chapter 3" reads as a name already; a title or a type is quoted. An
-		// untitled chapter with no scenes left (all trashed mid-draft) has no
-		// number.
-		const number = chapter ? ordinalOf(chapter.ordinal) : null;
-		const name = !chapter
-			? 'your chapter'
-			: chapter.title?.trim() || chapterRoleOf(chapter.role)
-				? `the chapter "${chapterLabel(chapter, null)}"`
-				: number === null
-					? 'your chapter'
-					: chapterLabel(chapter, number);
+		// An untitled chapter with no scenes left (all trashed mid-draft) has no
+		// number, so no name.
+		const named = chapter ? chapterInSentence(chapter, ordinalOf(chapter.ordinal)) : null;
+		const name = !named ? 'your chapter' : named.quoted ? `the chapter ${named.name}` : named.name;
 		// A chapter deleted meanwhile leaves its scenes, and their drafts, in the
 		// story.
 		const href = chapter ? chapterDraftHref(storyId, chapterId) : `/stories/${storyId}`;

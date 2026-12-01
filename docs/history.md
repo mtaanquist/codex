@@ -10,6 +10,19 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 9, embeddings (2026-12-01, `fix/v4.1-review-9-embeddings`,
+#1965, part of #1969 and #1970). `embed()` now reads the settings again before
+every request after the first, not only for a run started from an estimate,
+and stops with `EmbeddingsDisabledError` once the kill switch is engaged,
+embeddings are off or the story was muted, before checking the expected model,
+server and price. The requests already sent stay recorded. Engaging the kill
+switch also cancels the writer's index jobs, as a move to another model or
+server already did, so a waiting one does not start. The chapter draft panel
+now names a chapter the way the worker's notice does, through one helper
+(`chapterInSentence`): a title or role quoted, "Chapter N" bare, and "this
+chapter" for an untitled chapter with no number. The response field is now
+`chapterName` (already in that form) instead of `chapterTitle`.
+
 v4.1.0 review round 8, autosave (2026-11-30, `fix/v4.1-review-8-autosave`,
 #1956 #1957 #1958 #1959, part of #1961). This round took machinery out
 rather than adding it. Presses (Test connection) no longer hold the server's

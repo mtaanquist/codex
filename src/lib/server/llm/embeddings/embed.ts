@@ -181,11 +181,12 @@ async function embedBatch(
 }
 
 // Embed texts with the writer's embeddings model. Throws EmbeddingsDisabledError
-// when embeddings may not run (or opts.storyId is muted), ModelChangedError
-// when the settings are no longer opts.expect, SpendCapError when the next
-// request could pass the meter's cap (requests already made stay recorded),
-// and the endpoint's or the egress guard's own error otherwise. Empty texts are refused: every
-// server rejects them.
+// when embeddings may not run (or opts.storyId is muted) and ModelChangedError
+// when the settings are no longer opts.expect, both checked again before every
+// request after the first; SpendCapError when the next request could pass the
+// meter's cap; and the endpoint's or the egress guard's own error otherwise.
+// Requests already made stay recorded. Empty texts are refused: every server
+// rejects them.
 export async function embed(
 	db: Database,
 	userId: string,
@@ -209,11 +210,16 @@ export async function embed(
 
 	const vectors: number[][] = [];
 	for (let start = 0; start < texts.length; start += EMBED_BATCH_SIZE) {
-		// A run started from an estimate stops at a price saved while earlier
-		// batches ran, rather than send the rest at the old one.
-		if (start > 0 && opts.expect?.price !== undefined) {
-			const now = await (opts.slot ?? noSlot)(() => embeddingsSettings(db, userId), false);
-			const moved = expectChanged(opts.expect, now);
+		// A long run stops at the kill switch, a story mute, or settings saved
+		// while earlier batches ran, rather than send the rest.
+		if (start > 0) {
+			const now = await (opts.slot ?? noSlot)(async () => {
+				const settings = await embeddingsSettings(db, userId);
+				const muted = settings.ready && opts.storyId ? await storyMuted(db, opts.storyId) : false;
+				return { settings, muted };
+			}, false);
+			if (!now.settings.ready || now.muted) throw new EmbeddingsDisabledError();
+			const moved = opts.expect && expectChanged(opts.expect, now.settings);
 			if (moved) throw new ModelChangedError(moved);
 		}
 		const batch = texts.slice(start, start + EMBED_BATCH_SIZE);
