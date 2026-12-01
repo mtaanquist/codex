@@ -394,7 +394,7 @@ describe('searchContext', () => {
 		const [blank, padded] = await db
 			.insert(chapters)
 			.values([
-				{ storyId, position: 2, title: '  ' },
+				{ storyId, position: 2, title: '\u00a0\u2003' },
 				{ storyId, position: 3, title: '\u3000Padded \n' }
 			])
 			.returning({ id: chapters.id });

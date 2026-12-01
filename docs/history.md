@@ -18,7 +18,7 @@ counted only numbered chapters. Both counts now use
 `numberedChapterCount` from `chapter-sql.ts`, which shares its rule (a
 regular chapter with a live scene) with `chapterOrdinal`, so the total is
 the last chapter's number. The docs part of #2010 fixed the `scene_chunks`
-schema line, an escaped U+3000 in a test, and marked two older notes here
+schema line, raw white space in a test (U+00A0, U+2003, U+3000) written as escapes, and marked two older notes here
 as superseded.
 
 v4.1.0 connection step (2026-12-01, `fix/v4.1-connection-step`, #1997

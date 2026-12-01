@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -14,6 +15,7 @@ import {
 } from '../../src/lib/server/db/schema';
 import { loadSceneMeta, loadStoryLive } from '../../src/lib/server/story-live';
 import { recordRevision } from '../../src/lib/server/revisions';
+import { numberedChapterCount } from '../../src/lib/server/chapter-sql';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -124,6 +126,11 @@ describe('loadStoryLive', () => {
 		const live = await loadStoryLive(db, { storyId, universeId, sceneId: null });
 		expect(live.storySiblings.find((s) => s.id === storyId)?.chapters).toBe(1);
 		expect(live.storySiblings.find((s) => s.id === otherStoryId)?.chapters).toBe(0);
+		// The home page reads the same helper.
+		const direct = await db.execute(
+			sql`select ${numberedChapterCount(sql`${storyId}::uuid`)} as n`
+		);
+		expect(direct.rows[0]).toEqual({ n: 1 });
 	});
 
 	it('leaves the scene parts empty without an open scene', async () => {
