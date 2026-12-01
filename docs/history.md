@@ -45,7 +45,15 @@ row summary. Removed from `#lib/autosave-form` as used only by these forms:
 `submitAndWait`, `pressHeld`, `savingKey`, `data-drops-edits`,
 `data-saved-apart`. The other autosaving forms are unchanged. Not tried:
 keeping autosave with a merge rule for queued saves (#2031's suggested fix),
-since each such rule so far needed another the round after.
+since each such rule so far needed another the round after. From review: a
+new embeddings model saved elsewhere now drops an unsaved embeddings price
+(as autosave used to) unless the model was edited too, and says so; Models
+per role prices and context windows are keyed by model id, so they have no
+such gap. Enter in a text box saves its form through a hidden first submit
+button, where it used to press Test connection, Discover models or Test
+embeddings. The model filter hides options instead of removing them, since
+removing an unsaved pick lost it and Save then cleared the stored one. The
+unused `data-no-autosave` press path went from `#lib/autosave-form`.
 
 v4.1.0 account page, one "connection changed" event (2026-12-01,
 `fix/round17`, #2026 #2027 #2028 #2030). #2004 kept a key typed for one

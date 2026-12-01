@@ -1,4 +1,4 @@
-import { applyAction, type ActionResult, type SubmitFunction } from '$app/forms';
+import { type ActionResult, type SubmitFunction } from '$app/forms';
 import type { BeforeNavigate } from '$app/navigation';
 import { browser } from '$app/env';
 import { goto, refreshAll } from '$app/navigation';
@@ -51,10 +51,7 @@ import { limitTime } from '#lib/submit-time-limit';
 // saves the form along with what it does (Test connection), so it is queued
 // like a save, but never merged into a plain save, and goes after the save
 // made before it. A press whose button is gone by the time it is sent goes as
-// a plain save. A press marked data-no-autosave saves nothing (Discover
-// models): it is sent at once, beside the form's saves, and nothing waits for
-// it (#1953). Its button names the scope its failure is shown under
-// (data-scope).
+// a plain save.
 //
 // Every answer is applied, except as showAnswer says. Only the reload of the
 // page data is skipped while more of the form's saves are queued: it would
@@ -85,10 +82,6 @@ export const autosaveSubmit: SubmitFunction = ({
 	} else {
 		const press = submitter && isPressOf(submitter, formElement) ? submitter : null;
 		save = { data: formData, submitter: press, at: edits, seq: ++made };
-		if (press && 'noAutosave' in press.dataset) {
-			if (controller) limitTime(controller, PRESS_TIME_LIMIT_MS);
-			return answerPress(formElement, save);
-		}
 		if (sending.has(formElement)) {
 			cancel();
 			queue(formElement, save);
@@ -185,31 +178,6 @@ export const autosaveSubmit: SubmitFunction = ({
 };
 
 type Update = (opts?: { reset?: boolean; refreshAll?: boolean }) => Promise<void>;
-
-// The answer to a press that saves nothing. It holds no save and no
-// navigation. While a save of the form is in flight or queued, that save's
-// own reload brings the page data; one now would put the stored values back
-// over the writer's changes on show.
-//
-// An error is shown as the press's own failure, under the scope its button
-// names (data-scope): applying it would replace the page with kit's error
-// page, and the form has nothing unsaved because of it (#1961).
-function answerPress(form: HTMLFormElement, press: Save) {
-	return async ({ result, update }: { result: ActionResult; update: Update }) => {
-		if (result.type === 'error') {
-			await applyAction({
-				type: 'failure',
-				status: result.status ?? 500,
-				location: result.location ?? page.url.href,
-				data: { scope: press.submitter?.dataset.scope, message: PRESS_FAILED }
-			});
-			return;
-		}
-		if (!showAnswer(form, press, result)) return;
-		const held = sending.has(form) || renamesInFlight > 0 || redirecting > 0;
-		await reloadKeepingTyped(() => update({ reset: false, refreshAll: held ? false : undefined }));
-	};
-}
 
 // How long a save may take before it is given up on. A press can wait on a
 // slow model (Test connection, Discover models), so it gets longer.
@@ -444,7 +412,6 @@ export const failedSaves = new SvelteSet<HTMLFormElement>();
 // is being tried again.
 const unsaved = new Set<HTMLFormElement>();
 export const NOT_SAVED = 'Your change was not saved. Check your connection and try again.';
-const PRESS_FAILED = 'Something went wrong. Check your connection and try again.';
 
 // The writer tried to leave and was held, so show them why: back on the
 // section the form sits on, if they have since moved off it, with the message
@@ -465,9 +432,7 @@ function retryOnBlur(event: FocusEvent) {
 	}
 }
 
-// Use as a form's onchange handler: any control change submits the form. A
-// control marked data-no-autosave only changes the view (a filter box), so its
-// changes do not save.
+// Use as a form's onchange handler: any control change submits the form.
 //
 // A typed field's change event also fires when another field's save lands and
 // kit's focus reset blurs it for a moment (keepEditorFocus puts it back). That
@@ -475,7 +440,6 @@ function retryOnBlur(event: FocusEvent) {
 // field is marked and saves on its next real blur instead.
 export function autosubmitForm(event: Event & { currentTarget: HTMLFormElement }) {
 	const control = event.target as HTMLElement | null;
-	if (control?.dataset && 'noAutosave' in control.dataset) return;
 	const form = event.currentTarget;
 	if (!isTypedField(control)) {
 		form.requestSubmit();

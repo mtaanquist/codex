@@ -75,6 +75,11 @@
 	let thinking = $state(saved.thinking);
 	// svelte-ignore state_referenced_locally
 	let effort = $state(saved.effort);
+	// svelte-ignore state_referenced_locally
+	const extraParams =
+		saved.extraParams && Object.keys(saved.extraParams).length > 0
+			? JSON.stringify(saved.extraParams, null, 2)
+			: '';
 
 	// Where a slider starts when you take the value off its default. Temperature
 	// begins at the midpoint, which is also what most endpoints use.
@@ -186,7 +191,7 @@
 					id="tune-thinking"
 					class="select"
 					name="{role.id}-thinking"
-					value={saved.thinking === true ? 'on' : saved.thinking === false ? 'off' : ''}
+					value={thinking === true ? 'on' : thinking === false ? 'off' : ''}
 					onchange={(event) => {
 						const value = event.currentTarget.value;
 						thinking = value === 'on' ? true : value === 'off' ? false : undefined;
@@ -209,7 +214,7 @@
 						id="tune-effort"
 						class="select"
 						name="{role.id}-effort"
-						value={saved.effort ?? ''}
+						value={effort ?? ''}
 						onchange={(event) =>
 							(effort = (event.currentTarget.value || undefined) as EffortLevel | undefined)}
 					>
@@ -335,9 +340,7 @@
 						spellcheck="false"
 						autocomplete="off"
 						placeholder={'{"top_p": 0.9}'}
-						value={saved.extraParams && Object.keys(saved.extraParams).length > 0
-							? JSON.stringify(saved.extraParams, null, 2)
-							: ''}></textarea>
+						value={extraParams}></textarea>
 					<p class="field-hint">
 						JSON sent with this role's requests only, laid over the settings on your endpoint. Use
 						it when one role needs something different, such as a switch that turns reasoning off

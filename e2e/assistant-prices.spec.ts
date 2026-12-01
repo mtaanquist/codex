@@ -1400,3 +1400,116 @@ test('leaving the page with unsaved changes asks first and saves nothing', async
 	);
 	expect(stored.rows[0].tuning ?? null).toBeNull();
 });
+
+// An action's answer as kit sends it: its data flattened the way devalue
+// writes it (plain objects, arrays, strings and numbers only).
+function actionAnswer(data: unknown) {
+	const out: unknown[] = [];
+	const add = (value: unknown): number => {
+		const at = out.length;
+		out.push(null);
+		if (Array.isArray(value)) out[at] = value.map(add);
+		else if (value && typeof value === 'object') {
+			out[at] = Object.fromEntries(Object.entries(value).map(([key, v]) => [key, add(v)]));
+		} else out[at] = value;
+		return at;
+	};
+	add(data);
+	return { type: 'success', status: 200, data: JSON.stringify(out) };
+}
+
+// Review of #2036: filtering the model list never drops a pick not saved yet.
+test('a pick hidden by the model filter stays picked and is saved', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = llm_config || $2::jsonb where email = $1`, [
+			EMAIL,
+			JSON.stringify({ models: { chat: 'stored-model' } })
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const models = page.locator('#assistant-models');
+	const ids = [
+		...Array.from({ length: 12 }, (_, i) => `claude-${i}`),
+		...Array.from({ length: 12 }, (_, i) => `gpt-${i}`)
+	];
+	await page.route(/\?\/discoverAssistantModels$/, (route) =>
+		route.fulfill({
+			json: actionAnswer({
+				scope: 'assistant-discover',
+				models: ids.map((id) => ({ id })),
+				connection: `custom ${ENDPOINT}`
+			})
+		})
+	);
+	await models.getByRole('button', { name: 'Discover models' }).click();
+	const filter = models.getByLabel('Filter models', { exact: true });
+	const pick = models.getByLabel('Rubber duck model', { exact: true });
+	await filter.fill('claude');
+	await pick.selectOption('claude-3');
+	await filter.fill('gpt');
+	await expect(pick).toHaveValue('claude-3');
+	await filter.fill('');
+	await expect(pick).toHaveValue('claude-3');
+	const saved = await save(page, '#assistant-models');
+	expect(new URLSearchParams(saved.request().postData() ?? '').get('chat')).toBe('claude-3');
+	const stored = await withDb((pool) =>
+		pool.query<{ chat: string }>(
+			`select llm_config->'models'->>'chat' as chat from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].chat).toBe('claude-3');
+});
+
+// Review of #2036: a price typed for one embeddings model is not saved for a
+// model another tab saved meanwhile.
+test('a new embeddings model saved elsewhere drops an unsaved price and says so', async ({
+	page
+}) => {
+	await seedEmbeddings();
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	const price = section.getByLabel('Embeddings price per million tokens (USD)', { exact: true });
+	await price.fill('0.02');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = jsonb_set(llm_config, '{embeddings,model}', '"mxbai-embed-large"') where email = $1`,
+			[EMAIL]
+		)
+	);
+	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	await name.fill('Reloads');
+	await save(page, '#assistant-identity');
+	await expect(section.getByLabel('Embeddings model', { exact: true })).toHaveValue(
+		'mxbai-embed-large'
+	);
+	await expect(price).toHaveValue('');
+	await expect(section.locator('.fs-error')).toContainText('price');
+	const sent = await save(page, '#assistant-embeddings');
+	expect(sent.request().postData() ?? '').not.toContain('embeddingsPrice');
+});
+
+// Review of #2036: Enter in a text box saves the form, never a test or a
+// discovery.
+test('Enter in a text box saves its form', async ({ page }) => {
+	await seedPicked();
+	await gotoReady(page, '/account/assistant');
+	const posts: string[] = [];
+	page.on('request', (request) => {
+		if (request.method() === 'POST') posts.push(new URL(request.url()).search);
+	});
+	for (const [section, label, value, action] of [
+		['#assistant-endpoint', 'Spend cap per background run (USD)', '3', 'saveAssistantEndpoint'],
+		['#assistant-models', 'priced-model context window in tokens', '32000', 'saveAssistantModels'],
+		['#assistant-embeddings', 'Embeddings model', 'nomic-embed-text', 'saveEmbeddings']
+	] as const) {
+		const box = page.locator(section).getByLabel(label, { exact: true });
+		await box.fill(value);
+		const answered = page.waitForResponse((response) => response.url().endsWith(`?/${action}`));
+		await box.press('Enter');
+		expect((await answered).status()).toBe(200);
+		await expect(page.locator(section).locator('.fs-ok')).toHaveText('Saved.');
+	}
+	expect(posts).toEqual(['?/saveAssistantEndpoint', '?/saveAssistantModels', '?/saveEmbeddings']);
+});

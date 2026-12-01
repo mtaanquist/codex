@@ -16,10 +16,10 @@ you close the tab or reload first, your browser asks you to confirm.
 
 The Assistant section is different: each part of it (Identity, Endpoint, Models
 per role, Embeddings) has its own Save button. Make your changes, then press
-Save. While it saves, that part waits and the button says "Saving...". A
-"Saved." note confirms it. Discard changes puts back what is saved. If you
-leave the page, or go to another section, with changes you have not saved, you
-are asked first.
+Save, or press Enter in a text box. While it saves, that part waits and the
+button says "Saving...". A "Saved." note confirms it. Discard changes puts
+back what is saved. If you leave the page, or go to another section, with
+changes you have not saved, you are asked first.
 
 - If a save cannot be made, for example because a value is not something Codex
   can use, a note says why and what you typed stays, so fix it and press Save

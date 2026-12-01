@@ -157,12 +157,33 @@
 		function restore() {
 			const el = opts.form();
 			if (!el) return;
+			prune(el);
 			for (const [name, kept] of left) {
 				const field = el.elements.namedItem(name);
 				if (field instanceof HTMLInputElement && field.type === 'checkbox') {
 					if (field.checked !== kept.checked) field.checked = kept.checked;
 				} else if (isControl(field) && field.value !== kept.value) field.value = kept.value;
 			}
+		}
+		// An edit whose control left the form (a model no longer listed) is
+		// gone with it. Tune's changes count: they are hidden fields.
+		function prune(el: HTMLFormElement) {
+			for (const name of [...edited]) {
+				if (el.elements.namedItem(name)) continue;
+				edited.delete(name);
+				left.delete(name);
+			}
+		}
+		function drop(names: string[], said: string): string[] {
+			const dropped = names.filter((name) => edited.has(name));
+			if (dropped.length === 0) return dropped;
+			for (const name of dropped) {
+				edited.delete(name);
+				left.delete(name);
+			}
+			note = { error: said };
+			void rebuild();
+			return dropped;
 		}
 		// Builds the form's fields again from the page data (a `{#key}` block),
 		// since a reload writes a control only when its stored value changed.
@@ -221,6 +242,11 @@
 			get saving() {
 				return saving;
 			},
+			// Saving, or its connection is changing: Save and the form's press wait.
+			get held() {
+				return saving || !!opts.busy?.();
+			},
+			edits: (name: string) => edited.has(name),
 			get note() {
 				return note;
 			},
@@ -245,6 +271,11 @@
 				if (!isControl(control)) return;
 				const names = editedNames(control);
 				for (const name of names) edited.add(name);
+				// A new pick can take other controls (its price boxes) away.
+				void tick().then(() => {
+					const el = opts.form();
+					if (el) prune(el);
+				});
 				if (control.name && names.includes(control.name)) {
 					const checked = control instanceof HTMLInputElement && control.checked;
 					left.set(control.name, { value: control.value, checked });
@@ -256,18 +287,13 @@
 				note = null;
 				void rebuild();
 			},
-			// Another stored connection came in: the edits of fields bound to it
-			// go, and the form says so.
+			// Edits made for stored settings that changed since: they go, and the
+			// form says so.
+			drop,
+			// Another stored connection came in: the edits of fields bound to it go.
 			dropBound(): string[] {
-				const names = [...edited].filter((name) => opts.bound?.names(name));
-				if (names.length === 0) return names;
-				for (const name of names) {
-					edited.delete(name);
-					left.delete(name);
-				}
-				note = { error: opts.bound!.note };
-				void rebuild();
-				return names;
+				if (!opts.bound) return [];
+				return drop([...edited].filter(opts.bound.names), opts.bound.note);
 			},
 			submit: (({ formElement, formData, submitter, cancel, controller }) => {
 				if (saving || opts.busy?.()) {
@@ -275,6 +301,7 @@
 					return;
 				}
 				note = null;
+				prune(formElement);
 				const unchecked = [...edited].filter((name) => {
 					const field = formElement.elements.namedItem(name);
 					return field instanceof HTMLInputElement && field.type === 'checkbox' && !field.checked;
@@ -551,20 +578,19 @@
 	let modelFilter = $state('');
 	const modelOptions = $derived.by(() => {
 		const filter = modelFilter.trim().toLowerCase();
-		const ids = discoveredModels
-			.map((m) => m.id)
-			.filter((id) => !filter || id.toLowerCase().includes(filter));
+		const saved = Object.values(savedModels).filter((m): m is string => !!m);
 		// A provider with verified ids offers them before any discovery.
 		const suggested = Object.values(data.modelGuide.providers[selectedProvider])
 			.map((tier) => tier.id)
-			.filter((id): id is string => !!id && (!filter || id.toLowerCase().includes(filter)));
-		return [
-			...new Set([
-				...ids,
-				...suggested,
-				...Object.values(savedModels).filter((m): m is string => !!m)
-			])
-		];
+			.filter((id): id is string => !!id);
+		// The filter hides options rather than removing them, so a pick not
+		// saved yet stays picked while the writer filters on.
+		return [...new Set([...discoveredModels.map((m) => m.id), ...suggested, ...saved])].map(
+			(id) => ({
+				id,
+				hidden: !!filter && !saved.includes(id) && !id.toLowerCase().includes(filter)
+			})
+		);
 	});
 	// Per-token prices: what the endpoint reported at the last discovery (or the
 	// one just run), with anything typed here laid over it.
@@ -906,6 +932,18 @@
 			embeddingsSave.dropBound();
 		}
 	);
+	// A price is for one model: a new model saved elsewhere drops a price typed
+	// for the old one, unless the model was changed here too.
+	onConnectionChange(
+		() => data.embeddings.model,
+		() => {
+			if (embeddingsSave.edits('embeddingsModel')) return;
+			embeddingsSave.drop(
+				['embeddingsPrice'],
+				'The embeddings model was changed somewhere else, such as in another tab. The price you typed was dropped. Enter the price for the model shown now.'
+			);
+		}
+	);
 	// A reload of the page data writes a control whose stored value changed
 	// (saved in another tab), over an edit not saved yet: the edit is put back.
 	$effect(() => {
@@ -1042,6 +1080,9 @@
 			[identitySave, endpointSave, modelsSave, embeddingsSave].some((saved) => saved.dirty) ||
 			(tuningRole !== null && !!tuningModal?.unsaved());
 		if (!unsaved) return false;
+		const saving = [identitySave, endpointSave, modelsSave, embeddingsSave].some(
+			(saved) => saved.saving
+		);
 		navigation.cancel();
 		const to = navigation.to?.url;
 		// Closing the tab: the browser asks.
@@ -1051,7 +1092,9 @@
 		setTimeout(async () => {
 			const go = await askConfirm({
 				title: 'Leave without saving?',
-				body: 'Some changes on this page are not saved. They are lost if you leave.',
+				body: saving
+					? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
+					: 'Some changes on this page are not saved. They are lost if you leave.',
 				confirmLabel: 'Leave without saving'
 			});
 			if (!go) return;
@@ -1353,12 +1396,17 @@
 
 <!-- Each form below saves with its Save button; see savedForm. -->
 {#snippet saveButtons(saved: SavedForm)}
-	{#if saved.dirty && !saved.saving}
+	{#if saved.dirty && !saved.held}
 		<button type="button" class="btn btn-ghost" onclick={saved.discard}>Discard changes</button>
 	{/if}
-	<button type="submit" class="btn btn-primary" aria-disabled={saved.saving}>
+	<button type="submit" class="btn btn-primary" aria-disabled={saved.held}>
 		{saved.saving ? 'Saving...' : 'Save'}
 	</button>
+{/snippet}
+<!-- First in its form, so Enter in a text box saves rather than pressing the
+     form's Test or Discover button. -->
+{#snippet enterSaves()}
+	<button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
 {/snippet}
 
 <div data-ai-gated class:off={assistantOff}>
@@ -1439,6 +1487,7 @@
 				oninput={endpointSave.onedit}
 				onchange={endpointSave.onedit}
 			>
+				{@render enterSaves()}
 				<!-- A save shown for another provider or base URL than the stored one is refused. -->
 				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
 				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
@@ -1666,7 +1715,7 @@
 						type="submit"
 						class="btn btn-ghost"
 						formaction={ownAction('testAssistant')}
-						aria-disabled={endpointSave.saving}
+						aria-disabled={endpointSave.held}
 					>
 						Test connection
 					</button>
@@ -1693,6 +1742,7 @@
 				oninput={modelsSave.onedit}
 				onchange={modelsSave.onedit}
 			>
+				{@render enterSaves()}
 				<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
 				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
 				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
@@ -1736,9 +1786,13 @@
 											<option value="" selected={!savedModels[role.id]}>
 												{unpickedLabel(role.id)}
 											</option>
-											{#each modelOptions as model (model)}
-												<option value={model} selected={savedModels[role.id] === model}>
-													{modelLabel(model)}
+											{#each modelOptions as model (model.id)}
+												<option
+													value={model.id}
+													hidden={model.hidden}
+													selected={savedModels[role.id] === model.id}
+												>
+													{modelLabel(model.id)}
 												</option>
 											{/each}
 										</select>
@@ -1909,6 +1963,7 @@
 				oninput={embeddingsSave.onedit}
 				onchange={embeddingsSave.onedit}
 			>
+				{@render enterSaves()}
 				<!-- As on the Endpoint form. -->
 				<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
 				<input type="hidden" name="embeddingsShownEndpoint" value={data.embeddings.endpoint} />
@@ -2087,7 +2142,7 @@
 						type="submit"
 						class="btn btn-ghost"
 						formaction={ownAction('testEmbeddings')}
-						aria-disabled={embeddingsSave.saving}
+						aria-disabled={embeddingsSave.held}
 					>
 						Test embeddings
 					</button>

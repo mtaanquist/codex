@@ -516,11 +516,8 @@ primitive's own class too, but do not copy the pattern.
   never merged with a save. A press waits on the saves before it on the
   server, but the saves after it do not wait for it (its `autosave-order` ends
   in `.press`). A press whose button is gone when its turn comes goes as a
-  plain save. A press that saves nothing carries
-  `data-no-autosave`: it is sent at once, beside the form's saves, and holds
-  no save and no navigation; it names the scope its failure shows under with
-  `data-scope`. A button without `formaction` posts to the form's own
-  action and counts as a plain save.
+  plain save. A button without `formaction` posts to the form's own action
+  and counts as a plain save.
 - The account Assistant forms (Identity, Endpoint, Models per role with its
   Tune window, Embeddings) are the exception: they save with a Save button
   (`savedForm` in `AccountAssistant.svelte`), because autosaving forms whose
@@ -534,7 +531,12 @@ primitive's own class too, but do not copy the pattern.
   while it is on its way the form's fields sit in an `inert` `.settings-wait`
   wrapper, the Save button (`.btn-primary`, last in `.settings-actions`) says
   "Saving..." with `aria-disabled`, and another press does nothing; nothing is
-  queued. Success clears the edits and reloads the page data; a 409 (the
+  queued. Save and the form's Test button are `aria-disabled` the same way
+  while the form's connection is changing. Each form with a Test or Discover
+  button starts with a `.visually-hidden` submit button (`enterSaves`), so
+  Enter in a text box saves rather than pressing the test. An edit whose
+  control has left the form (a price box of a model no longer picked) no
+  longer counts as unsaved. Success clears the edits and reloads the page data; a 409 (the
   stored connection is not the one shown) reloads, builds the form again from
   what is stored (a `{#key}` block), empties a typed key with its hint, and
   shows the server's message; any other refusal keeps the edits and shows the
@@ -567,7 +569,10 @@ primitive's own class too, but do not copy the pattern.
   embeddings model and price) go, the form is built again and its status line
   says so, a key typed for another connection empties with its hint, and an
   open Tune window holding changes opens again on the stored settings with a
-  notice. Other unsaved edits stay, and a reload that writes over one puts it
+  notice. A new embeddings model saved elsewhere drops an unsaved embeddings
+  price the same way, unless the model was also edited here. The model filter
+  hides options (`hidden`) rather than removing them, so a pick not saved yet
+  stays picked. Other unsaved edits stay, and a reload that writes over one puts it
   back. The actions write only the fields posted and check nothing against the
   page but the shown connection, so per field the last save wins. The Models
   save lays its posted picks, tuning (`patchRoleTuning`), context windows and
