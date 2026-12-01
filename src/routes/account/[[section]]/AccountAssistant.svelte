@@ -330,7 +330,7 @@
 					lost = false;
 					saving = true;
 					try {
-						await reloadWithin(invalidateAll);
+						await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 					} finally {
 						saving = false;
 					}
@@ -444,17 +444,26 @@
 	// A change of connection clears what belonged to the old one, so it waits
 	// until the forms it clears hold no unsaved changes and no save is on its
 	// way; the form it was made on says so.
-	const SAVE_FIRST = 'Save or discard your changes first.';
-	function heldBy(forms: { saved: SavedForm; title: string }[], on: SavedForm): boolean {
+	// `typed` is a base URL turned down: the box goes back to the stored one,
+	// so the note names it for the writer to enter again.
+	function heldBy(
+		forms: { saved: SavedForm; title: string }[],
+		on: SavedForm,
+		typed?: string
+	): boolean {
 		const held = forms.find(({ saved }) => saved.dirty || saved.saving);
 		if (!held) return false;
-		on.say({
-			error: held.saved.saving
-				? 'Wait for the save to finish, then try again.'
-				: held.saved === on
-					? SAVE_FIRST
-					: `Save or discard your changes under ${held.title} first.`
-		});
+		const first = held.saved.saving
+			? 'Wait for the save to finish'
+			: held.saved === on
+				? 'Save or discard your changes first'
+				: `Save or discard your changes under ${held.title} first`;
+		const then = typed
+			? `, then enter ${typed} again.`
+			: held.saved.saving
+				? ', then try again.'
+				: '.';
+		on.say({ error: first + then });
 		return true;
 	}
 
@@ -475,14 +484,7 @@
 	// blurs it for a moment while another save lands; that is not the writer
 	// leaving the box, so the change waits for the real blur.
 	const heldBoxes = new WeakSet<HTMLInputElement>();
-	// A new address turned down for unsaved changes stays in the box, and is
-	// tried again when the writer next leaves the box, typed in again or not
-	// (no change event fires then).
-	const retries = new WeakMap<HTMLInputElement, () => void>();
-	const changedBoxes = new WeakSet<HTMLInputElement>();
 	function onRealChange(box: HTMLInputElement, run: () => void) {
-		changedBoxes.add(box);
-		retries.delete(box);
 		// A real change event covers a blur the box was waiting for.
 		heldBoxes.delete(box);
 		queueMicrotask(() => {
@@ -494,14 +496,6 @@
 			heldBoxes.add(box);
 			box.addEventListener('blur', () => heldBoxes.delete(box) && run(), { once: true });
 		});
-	}
-	function retryOnBlur(event: FocusEvent & { currentTarget: HTMLInputElement }) {
-		const box = event.currentTarget;
-		if (changedBoxes.delete(box)) return;
-		const run = retries.get(box);
-		if (!run || heldBoxes.has(box) || focusIsBeingRestored(box)) return;
-		retries.delete(box);
-		run();
 	}
 
 	function hasParams(params: Record<string, unknown> | undefined): boolean {
@@ -904,11 +898,11 @@
 	// clears the saved key and the typed prices, so it asks first.
 	function changeEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
-		const apply = async () => {
+		onRealChange(box, async () => {
 			const endpoint = box.value.trim();
 			if (endpoint === data.assistant.endpoint || assistantChanging) return;
-			if (heldBy(assistantForms, endpointSave)) {
-				retries.set(box, apply);
+			if (heldBy(assistantForms, endpointSave, endpoint)) {
+				box.value = data.assistant.endpoint;
 				return;
 			}
 			const shown = { provider: data.assistant.provider, endpoint: data.assistant.endpoint };
@@ -935,8 +929,7 @@
 				return;
 			}
 			await changeAssistantConnection('custom', endpoint, shown, cleared);
-		};
-		onRealChange(box, apply);
+		});
 	}
 	// The guide follows the live select, like the provider-specific controls.
 	function suggestion(role: AssistantRole) {
@@ -1105,11 +1098,11 @@
 	// on the server (see realServer in embeddings/config.ts).
 	function changeEmbeddingsEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
-		const apply = async () => {
+		onRealChange(box, async () => {
 			const endpoint = box.value.trim();
 			if (endpoint === data.embeddings.endpoint || embeddingsChanging) return;
-			if (heldBy(embeddingsForms, embeddingsSave)) {
-				retries.set(box, apply);
+			if (heldBy(embeddingsForms, embeddingsSave, endpoint)) {
+				box.value = data.embeddings.endpoint;
 				return;
 			}
 			const shown = { provider: data.embeddings.provider, endpoint: data.embeddings.endpoint };
@@ -1130,8 +1123,7 @@
 				return;
 			}
 			await changeEmbeddingsConnection('custom', endpoint, shown, cleared);
-		};
-		onRealChange(box, apply);
+		});
 	}
 	// Why embeddings are not running yet, once the writer has switched them on.
 	const embeddingsWaiting = $derived.by(() => {
@@ -1618,7 +1610,6 @@
 							disabled={assistantChanging !== null || endpointSave.saving}
 							placeholder="http://ollama.local:11434/v1"
 							onchange={changeEndpoint}
-							onblur={retryOnBlur}
 							onkeydown={(event) => {
 								if (event.key === 'Enter') {
 									event.preventDefault();
@@ -2125,7 +2116,6 @@
 							disabled={embeddingsChanging !== null || embeddingsSave.saving}
 							placeholder="http://localhost:11434/v1"
 							onchange={changeEmbeddingsEndpoint}
-							onblur={retryOnBlur}
 							onkeydown={(event) => {
 								if (event.key === 'Enter') {
 									event.preventDefault();

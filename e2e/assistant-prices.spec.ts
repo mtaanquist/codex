@@ -1669,9 +1669,37 @@ test('a price left half typed stays marked unsaved after the rest saves', async 
 	await expect(models.locator('.fs-ok')).toHaveText('Saved.');
 });
 
-// #2037: a new base URL turned down for unsaved changes stays in the box,
-// and applies once the box is left after they are saved or discarded.
-test('a base URL turned down for unsaved changes stays in the box', async ({ page }) => {
+// #2037: a base URL turned down for unsaved changes goes back to the stored
+// one, and the note names what was typed so it can be entered again.
+test('a base URL turned down for unsaved changes is named in the note', async ({ page }) => {
+	await seedEmbeddings();
+	await gotoReady(page, '/account/assistant');
+	const endpoint = page.locator('#assistant-endpoint');
+	const url = endpoint.getByLabel('Base URL', { exact: true });
+	await endpoint.getByLabel('Spend cap per background run (USD)', { exact: true }).fill('4');
+	await url.fill('http://ollama.local:11435/v1');
+	await url.blur();
+	await expect(endpoint.locator('.fs-error')).toHaveText(
+		'Save or discard your changes first, then enter http://ollama.local:11435/v1 again.'
+	);
+	await expect(url).toHaveValue(ENDPOINT);
+
+	const embeddings = page.locator('#assistant-embeddings');
+	const embeddingsUrl = embeddings.getByLabel('Embeddings base URL', { exact: true });
+	await embeddings.getByLabel('Embeddings model', { exact: true }).fill('other-embed');
+	await embeddingsUrl.fill('http://localhost:11435/v1');
+	await embeddingsUrl.blur();
+	await expect(embeddings.locator('.fs-error')).toHaveText(
+		'Save or discard your changes first, then enter http://localhost:11435/v1 again.'
+	);
+	await expect(embeddingsUrl).toHaveValue('http://localhost:11434/v1');
+});
+
+// #2037: a key saved after a base URL was turned down goes with the stored
+// connection, which is the one the form shows.
+test('a key saved after a base URL was turned down is stored for the stored URL', async ({
+	page
+}) => {
 	await seed();
 	await gotoReady(page, '/account/assistant');
 	const endpoint = page.locator('#assistant-endpoint');
@@ -1679,15 +1707,18 @@ test('a base URL turned down for unsaved changes stays in the box', async ({ pag
 	await endpoint.getByLabel('Spend cap per background run (USD)', { exact: true }).fill('4');
 	await url.fill('http://ollama.local:11435/v1');
 	await url.blur();
-	await expect(endpoint.locator('.fs-error')).toHaveText('Save or discard your changes first.');
-	await expect(url).toHaveValue('http://ollama.local:11435/v1');
-	await endpoint.getByRole('button', { name: 'Discard changes' }).click();
-	const done = page.waitForResponse(/\?\/switchAssistantConnection$/);
-	await url.focus();
-	await url.blur();
-	await done;
-	await expect(endpoint.locator('input[name="shownEndpoint"]')).toHaveValue(
-		'http://ollama.local:11435/v1'
+	await expect(endpoint.locator('.fs-error')).toContainText('then enter');
+	await endpoint.getByLabel('API key', { exact: true }).fill('sk-typed');
+	const sent = await save(page, '#assistant-endpoint');
+	expect(new URLSearchParams(sent.request().postData() ?? '').get('shownEndpoint')).toBe(ENDPOINT);
+	await expect(endpoint.locator('.fs-ok')).toHaveText('Saved.');
+	await expect(url).toHaveValue(ENDPOINT);
+	const stored = await withDb((pool) =>
+		pool.query<{ endpoint: string; key: string | null }>(
+			`select llm_config->>'endpoint' as endpoint, llm_config->>'apiKeyEnc' as key from users where email = $1`,
+			[EMAIL]
+		)
 	);
-	await expect(url).toHaveValue('http://ollama.local:11435/v1');
+	expect(stored.rows[0].endpoint).toBe(ENDPOINT);
+	expect(stored.rows[0].key).not.toBeNull();
 });

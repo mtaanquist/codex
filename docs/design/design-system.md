@@ -562,10 +562,12 @@ primitive's own class too, but do not copy the pattern.
   question), and the server refuses it with a 409 if those are no longer
   stored. It is turned down while the forms it clears (Endpoint and Models;
   Embeddings) hold unsaved changes or a save ("Save or discard your changes
-  first."); a base URL turned down this way stays in its box and is tried
-  again when the box is next left (`retryOnBlur`). It asks before posting if it would clear something, counting the
-  page data, posts what it counted (`mayClear`), and the server refuses it
-  with a 409 when it would clear anything else. The reply names everything it
+  first."); a base URL turned down this way is not kept in the box, which goes
+  back to the stored URL, and the note names the typed one ("..., then enter
+  <url> again."), so every form still posts the connection the page shows. It
+  asks before posting if it would clear something, counting the page data,
+  posts what it counted (`mayClear`), and the server refuses it with a 409
+  when it would clear anything else. The reply names everything it
   cleared. The forms it clears wait in their `inert` wrappers while it posts;
   the post and the reload after each have the save time limit, and the server
   writes nothing once the request is aborted. A Discover models answer names

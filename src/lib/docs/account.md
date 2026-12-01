@@ -104,8 +104,9 @@ contacts a model on its own.
   wait until the change is done. Then paste the new provider's key, press
   Save, select Discover models, and pick again. For a custom endpoint, the new
   base URL is used once you leave the box (or press Enter). If the page asks
-  you to save or discard other changes first, the address you typed stays in
-  the box and is used the next time you leave it. Any change of address clears
+  you to save or discard other changes first, the box goes back to the saved
+  address and the message shows the one you typed, so you can copy it and
+  enter it again once you have saved or discarded. Any change of address clears
   its key, even only a new port or a switch between http and https; the prices
   you typed are cleared only when the server's name changes. Either change
   asks first when there is something to clear. If you switch from a custom

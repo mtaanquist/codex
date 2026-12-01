@@ -65,8 +65,13 @@ saved", since it may have landed, and Discard after one reloads the page data
 before building the form again. The usage list's Newer and Older links (only
 the query changes) no longer ask about leaving. A save that leaves a price half
 typed returns `unfinished`, and those price boxes stay marked unsaved. A custom
-base URL turned down for unsaved changes stays in its box and is tried again
-when the box is next left, with or without a change event (`retryOnBlur`).
+base URL turned down for unsaved changes goes back to the stored one, and the
+note names the typed URL so the writer can enter it again. Tried first and
+dropped in review: keeping the typed URL in the box and retrying it on the next
+blur (`retryOnBlur`). The box then showed a connection that was not stored, so
+a key pasted and saved meanwhile was stored under the old connection while the
+screen showed the new one. Discard after a lost save keeps other forms' typed
+text through its reload, as a change of connection does.
 
 v4.1.0 account page, one "connection changed" event (2026-12-01,
 `fix/round17`, #2026 #2027 #2028 #2030). #2004 kept a key typed for one
