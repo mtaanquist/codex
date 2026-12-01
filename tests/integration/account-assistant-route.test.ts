@@ -1340,10 +1340,13 @@ describe('saveEmbeddings', () => {
 		expect((await embeddingsView(db, userId)).model).toBe('saved-in-another-tab');
 	});
 
-	it('drops an unchanged price when the model changes', async () => {
+	it('drops the price when the model changes without one, and keeps one posted with it', async () => {
+		await storeEmbeddings({ model: 'nomic-embed-text', pricePerToken: 0.00000002 });
+		await saveEmbeddings({ embeddingsModel: 'mxbai' });
+		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
 		await storeEmbeddings({ model: 'nomic-embed-text', pricePerToken: 0.00000002 });
 		await saveEmbeddings({ embeddingsModel: 'mxbai', embeddingsPrice: '0.02' });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
+		expect((await embeddingsView(db, userId)).pricePerToken).toBeCloseTo(0.00000002, 12);
 	});
 
 	// #1984: the save reads and writes under one lock, so a key another tab

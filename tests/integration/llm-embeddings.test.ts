@@ -163,8 +163,7 @@ describe('the embeddings setting', () => {
 			enabled: true,
 			endpoint: otherBase,
 			apiKey: '',
-			model: 'nomic-embed-text',
-			pricePerToken: 0.0000001
+			model: 'nomic-embed-text'
 		});
 		// Another port is another server, so the carried-over price goes too.
 		expect(moved).toEqual({ ok: true, priceCleared: true, moved: true });
@@ -179,7 +178,9 @@ describe('the embeddings setting', () => {
 		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
 		expect(requests.at(-1)?.authorization).toBe('Bearer local-key');
 		// A price carried over to another host is dropped.
-		expect(await setUp({ endpoint: 'http://other.example/v1', apiKey: '' })).toEqual({
+		expect(
+			await setUp({ endpoint: 'http://other.example/v1', apiKey: '', pricePerToken: undefined })
+		).toEqual({
 			ok: true,
 			priceCleared: true,
 			moved: true
@@ -195,6 +196,14 @@ describe('the embeddings setting', () => {
 			pricePerToken: 0.0000003
 		});
 		expect(retyped).toEqual({ ok: true, moved: true });
+		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000003);
+		// A price sent again unchanged with a new model was typed, so it stays.
+		const same = await saveEmbeddingsConfig(db, userId, {
+			endpoint: 'http://other.example/v1',
+			model: 'nomic-embed-text',
+			pricePerToken: 0.0000003
+		});
+		expect(same).toEqual({ ok: true, moved: true });
 		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000003);
 	});
 
@@ -218,10 +227,12 @@ describe('the embeddings setting', () => {
 		await assistantOn();
 		await setUp();
 		// Emptying the box keeps the price and is not a move.
-		expect(await setUp({ endpoint: '', apiKey: '' })).toEqual({ ok: true });
+		expect(await setUp({ endpoint: '', apiKey: '', pricePerToken: undefined })).toEqual({
+			ok: true
+		});
 		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000001);
 		// Another server next: the carried-over price goes, and it is a move.
-		expect(await setUp({ endpoint: otherBase, apiKey: '' })).toEqual({
+		expect(await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: undefined })).toEqual({
 			ok: true,
 			priceCleared: true,
 			moved: true
@@ -229,10 +240,10 @@ describe('the embeddings setting', () => {
 		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
 		// Emptied again and back to the same server: nothing changed.
 		await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: 0.0000002 });
-		expect(await setUp({ endpoint: '', apiKey: '', pricePerToken: 0.0000002 })).toEqual({
+		expect(await setUp({ endpoint: '', apiKey: '', pricePerToken: undefined })).toEqual({
 			ok: true
 		});
-		expect(await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: 0.0000002 })).toEqual({
+		expect(await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: undefined })).toEqual({
 			ok: true
 		});
 		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000002);
@@ -247,7 +258,7 @@ describe('the embeddings setting', () => {
 			endpoint: '',
 			apiKey: '',
 			model: '',
-			pricePerToken: 0
+			pricePerToken: undefined
 		});
 		expect(switched).toMatchObject({ ok: true, priceCleared: true });
 		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
@@ -276,13 +287,13 @@ describe('the embeddings setting', () => {
 			endpoint: otherBase,
 			apiKey: '',
 			model: 'nomic-embed-text',
-			pricePerToken: 0.0000004
+			pricePerToken: undefined
 		});
 		expect(entered).not.toHaveProperty('priceCleared');
 		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000004);
 		// It is that server's price now: another one entered later does not take it.
-		await setUp({ endpoint: '', apiKey: '', pricePerToken: 0.0000004 });
-		expect(await setUp({ endpoint: base, apiKey: '', pricePerToken: 0.0000004 })).toMatchObject({
+		await setUp({ endpoint: '', apiKey: '', pricePerToken: undefined });
+		expect(await setUp({ endpoint: base, apiKey: '', pricePerToken: undefined })).toMatchObject({
 			priceCleared: true
 		});
 		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();

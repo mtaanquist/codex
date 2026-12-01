@@ -556,12 +556,21 @@ primitive's own class too, but do not copy the pattern.
   typed under. A form marked `data-edited-only` (the Assistant's Identity,
   Endpoint, Models and Embeddings forms) posts only the fields the writer
   edited (an `input` or `change` event) since a save carrying them answered
-  success, plus its hidden fields; an edited checkbox posts an empty value
-  when unchecked, and a control that sets a named field from code (a Tune
-  slider) names it in `data-edits`. The fields are picked when the save is
-  made, so a queued save posts the edits made by then. An edit stays marked
-  after a failed, lost or timed-out answer, so the next save sends it again.
-  Its actions write only the fields posted and never compare with what the
+  success (or a press's failure marked `landed`, when its save step stored
+  them), plus its hidden fields; an edited checkbox posts an empty value
+  when unchecked. A control whose edit stands for other named fields lists
+  them, space separated, in `data-edits`: a Tune slider names its number box,
+  and each box of a price pair names both, so a pair is always posted whole.
+  The fields are picked when the save is made, so a queued save posts the
+  edits made by then, and a plain save that replaces a queued one also
+  carries the fields only the replaced one had. An edit stays marked after a
+  failed, lost or timed-out answer, so the next save sends it again. Each
+  mark holds the value its field last posted, so an edit whose field has
+  since left the form (a closed Tune window) is still sent; a field that
+  leaves before it was ever posted takes its edit with it. A change of
+  connection that lands empties the fields it cleared on the server (picks,
+  typed prices, extra settings; the embeddings model and price), with their
+  edits and typed text (`clearEdits`). Its actions write only the fields posted and never compare with what the
   page showed, so per field the last edit to land wins and a stale tab never
   writes a field it did not edit. The Models save lays its posted picks,
   tuning, context windows and prices over the stored maps under the users-row

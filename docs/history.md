@@ -30,9 +30,22 @@ and `shown-<name>` fields, `fieldChanged`, `checkboxChanged`, the
 boxes name the number box they set (`data-edits`). The Models save used to
 read the stored tuning, picks and prices outside the users-row lock and write
 whole maps back; it now lays the posted fields over the stored maps under
-the lock (`patch`). A known limit: a Tune edit whose save failed is lost once
-the window has closed, since its fields are gone; the form says it was not
-saved.
+the lock (`patch`).
+
+An independent review then found two holes. A price pair whose halves
+landed in different saves could never be finished or cleared, since each
+save posted one half and the server kept the stored other: each box of a
+pair now marks both (`data-edits` takes a list). And a Tune edit was lost
+when its field left the form before a save carrying it landed (a failed
+save, or a queued save replaced by a later one): each mark now holds the
+value its field last posted and resends it, which also fixes #2019, and a
+plain save that replaces a queued one carries the fields only the replaced
+one had. A change of connection that lands now empties the fields it cleared,
+with their edits, so nothing typed for the old connection is posted under
+the new one. A Test connection whose test failed after its save landed says
+so (`landed`), so its edits are not sent again. The embeddings rule that
+dropped a price posted equal to the stored one with a new model went: a
+posted price is always a typed one now.
 
 Round 15's connection step items (#2015) stayed within the #2002 design. A
 change of connection waits for a Test connection press on its way as well

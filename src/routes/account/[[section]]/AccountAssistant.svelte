@@ -10,6 +10,7 @@
 	import {
 		autosaveSubmit,
 		autosubmitForm,
+		clearEdits,
 		NOT_SAVED,
 		ownAction,
 		reloadKeepingTyped,
@@ -167,6 +168,8 @@
 		// What the question counted (or that there was nothing to ask about):
 		// the server refuses a change that would clear anything else.
 		mayClear: string[];
+		// Empties the fields the change cleared, before the reload.
+		onChanged: () => void;
 	}): Promise<'changed' | 'stale' | 'failed'> {
 		const body = new FormData();
 		for (const [name, value] of Object.entries(opts.fields)) body.set(name, value);
@@ -198,6 +201,7 @@
 				: result.type === 'failure' && result.status === 409
 					? 'stale'
 					: 'failed';
+		if (outcome === 'changed') opts.onChanged();
 		if (outcome === 'changed' && (opts.keyBox?.value || opts.keyLost)) {
 			opts.key.empty(opts.keyBox);
 			opts.keyCleared();
@@ -436,6 +440,8 @@
 	// The form saves on every change, and half a price cannot be stored, so a
 	// pair with one box filled waits for the other before it saves. A change
 	// elsewhere on the form still saves, and the reply names the unfinished pair.
+	// An edit of either box marks both (data-edits), so a pair is always
+	// posted whole.
 	function holdHalfPrice(event: Event & { currentTarget: HTMLElement }) {
 		const filled = [...event.currentTarget.querySelectorAll('input')].filter(
 			(box) => box.value.trim() !== ''
@@ -569,7 +575,16 @@
 				key: assistantKey,
 				keyLost,
 				keyCleared: () => (apiKeyCleared = true),
-				mayClear
+				mayClear,
+				onChanged: () => {
+					const roles = new Set<string>(ROLE_META.map((role) => role.id));
+					const cleared = (name: string) =>
+						(mayClear.includes('picks') && roles.has(name)) ||
+						(mayClear.includes('prices') && name.startsWith('price-')) ||
+						(mayClear.includes('extraParams') &&
+							(name === 'extraParams' || name.endsWith('-extraParams')));
+					for (const form of [endpointForm, modelsForm]) if (form) clearEdits(form, cleared);
+				}
 			});
 		} finally {
 			assistantChanging = null;
@@ -763,7 +778,16 @@
 				key: embeddingsKey,
 				keyLost,
 				keyCleared: () => (embeddingKeyCleared = true),
-				mayClear
+				mayClear,
+				onChanged: () => {
+					if (!embeddingsForm) return;
+					clearEdits(
+						embeddingsForm,
+						(name) =>
+							(mayClear.includes('model') && name === 'embeddingsModel') ||
+							(mayClear.includes('price') && name === 'embeddingsPrice')
+					);
+				}
 			});
 		} finally {
 			embeddingsChanging = null;
@@ -1592,6 +1616,7 @@
 												min="0"
 												step="any"
 												name="price-in-{model}"
+												data-edits="price-in-{model} price-out-{model}"
 												aria-label="{model} price per million tokens sent, in dollars"
 												value={perMillionValue(manualPricing[model]?.prompt)}
 												placeholder={discoveredPricing[model]
@@ -1604,6 +1629,7 @@
 												min="0"
 												step="any"
 												name="price-out-{model}"
+												data-edits="price-in-{model} price-out-{model}"
 												aria-label="{model} price per million tokens received, in dollars"
 												value={perMillionValue(manualPricing[model]?.completion)}
 												placeholder={discoveredPricing[model]

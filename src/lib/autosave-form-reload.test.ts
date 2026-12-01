@@ -42,7 +42,7 @@ const doc = vi.hoisted(() => {
 	return doc;
 });
 
-const { autosaveSubmit, reloadKeepingTyped } = await import('./autosave-form');
+const { autosaveSubmit, clearEdits, reloadKeepingTyped } = await import('./autosave-form');
 
 type FakeField = HTMLTextAreaElement & { isConnected: boolean };
 
@@ -249,7 +249,10 @@ describe('a form that posts only edited fields', () => {
 			...fakeForm(),
 			dataset: { editedOnly: '' },
 			controls,
-			elements: { namedItem: (name: string) => controls.find((c) => c.name === name) ?? null }
+			elements: {
+				namedItem: (name: string) => controls.find((c) => c.name === name) ?? null,
+				[Symbol.iterator]: () => controls[Symbol.iterator]()
+			}
 		} as unknown as EditedForm;
 	}
 
@@ -344,8 +347,72 @@ describe('a form that posts only edited fields', () => {
 		slider.dataset.edits = 'chat-temperature';
 		edit(slider, '1.2');
 		temperature.value = '1.2';
+		const gone = control(form, 'chat-maxTokens', '');
+		edit(gone, '900');
+		form.controls.splice(form.controls.indexOf(gone), 1);
 		expect(post(form).posted).toEqual({ 'chat-temperature': '1.2' });
-		form.controls.splice(0, 2);
+	});
+
+	it('posts both boxes of a price pair when either is edited, across separate saves', async () => {
+		const form = editedForm();
+		const priceIn = control(form, 'price-in-m', '3');
+		const priceOut = control(form, 'price-out-m', '15');
+		const pick = control(form, 'chat', 'm');
+		priceIn.dataset.edits = priceOut.dataset.edits = 'price-in-m price-out-m';
+		edit(priceIn, '');
+		edit(pick, 'n');
+		const first = post(form);
+		expect(first.posted).toEqual({ 'price-in-m': '', 'price-out-m': '15', chat: 'n' });
+		// Half a price is a saved answer too; the next box finishes the pair.
+		await first.callback!({ result: { type: 'success' }, update: noUpdate });
+		edit(priceOut, '');
+		expect(post(form).posted).toEqual({ 'price-in-m': '', 'price-out-m': '' });
+	});
+
+	// #2019: a Tune window posts its fields on closing and takes them away.
+	it('sends the value an edit last posted once its field has left the form', async () => {
+		const form = editedForm();
+		const temperature = control(form, 'chat-temperature', '');
+		const pick = control(form, 'chat', 'm');
+		edit(temperature, '0.4');
+		const closing = post(form);
+		form.controls.splice(form.controls.indexOf(temperature), 1);
+		await closing.callback!({ result: { type: 'error' }, update: noUpdate });
+		edit(pick, 'n');
+		const next = post(form);
+		expect(next.posted).toEqual({ 'chat-temperature': '0.4', chat: 'n' });
+		await next.callback!({ result: { type: 'success' }, update: noUpdate });
 		expect(post(form).posted).toEqual({});
+	});
+
+	it('keeps a Tune edit queued behind a save when a later save replaces it', async () => {
+		const form = editedForm();
+		const cap = control(form, 'cap', '1');
+		const temperature = control(form, 'chat-temperature', '');
+		const pick = control(form, 'chat', 'm');
+		let resent: ReturnType<typeof post> | null = null;
+		form.requestSubmit = vi.fn(() => {
+			resent = post(form);
+		});
+		edit(cap, '2');
+		const first = post(form).callback!;
+		edit(temperature, '0.4');
+		expect(post(form).callback).toBeNull();
+		form.controls.splice(form.controls.indexOf(temperature), 1);
+		edit(pick, 'n');
+		expect(post(form).callback).toBeNull();
+		await first({ result: { type: 'success' }, update: noUpdate });
+		expect(resent!.posted).toEqual({ cap: '2', 'chat-temperature': '0.4', chat: 'n' });
+	});
+
+	it('empties the fields a change of connection cleared, with their edits', () => {
+		const form = editedForm();
+		const price = control(form, 'price-in-m', '');
+		const cap = control(form, 'cap', '1');
+		edit(price, '3');
+		edit(cap, '2');
+		clearEdits(form, (name) => name.startsWith('price-'));
+		expect(price.value).toBe('');
+		expect(post(form).posted).toEqual({ cap: '2' });
 	});
 });

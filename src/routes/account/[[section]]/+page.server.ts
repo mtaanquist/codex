@@ -820,7 +820,10 @@ export const actions: Actions = {
 		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
 		if (refused) return refused;
 		const result = await testAccountConnection(db, locals.user!.id);
-		if (!result.ok) return fail(400, { scope: 'assistant-test', message: result.reason });
+		// The save landed even when the test failed (see autosaveSubmit).
+		if (!result.ok) {
+			return fail(400, { scope: 'assistant-test', message: result.reason, landed: true });
+		}
 		return { scope: 'assistant-test', reply: result.reply };
 	},
 	saveEmbeddings: async ({ request, locals }) => {

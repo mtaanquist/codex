@@ -382,9 +382,9 @@ async function writeEmbeddingsConfig(
 		input.pricePerToken === undefined
 			? existing.pricePerToken
 			: (normalisePrice(input.pricePerToken) ?? undefined);
-	// A price is new when it differs from the stored one; the form posts the
-	// box on every save, so an unchanged box is the old model's price.
-	const typed = sent !== existing.pricePerToken;
+	// A price sent is one the writer typed (the form posts only what was
+	// edited), so it stays with a new model or server.
+	const typed = input.pricePerToken !== undefined;
 	// A price typed while the custom base URL was empty is kept when the first
 	// base URL is entered.
 	const keptForServer =
