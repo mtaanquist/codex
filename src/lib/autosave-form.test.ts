@@ -188,29 +188,29 @@ describe('autosaveSubmit with a save in flight', () => {
 		expect(sent).toHaveLength(2);
 	});
 
-	// #1966: the earlier saves skipped their reload, and kit refreshes nothing
-	// for a failure, so the last answer owes it.
+	// A reload on a failing answer would put the stored values back over the
+	// writer's changes that did not land (a box they unchecked), and with the
+	// connection gone kit may navigate the page away (#1974, #1975). The
+	// earlier saves' skipped reload waits for the next success, which kit
+	// reloads on.
 	it.each([
 		['a refusal', { type: 'failure', status: 400, data: { message: 'Bad key' } }],
 		['an error', { type: 'error', error: new Error('offline') }]
-	])(
-		'reloads the page data when the last save is %s after one that skipped it',
-		async (_, last) => {
-			const el = form();
-			el.requestSubmit();
-			el.requestSubmit(press(el));
-			await settle();
-			await sent[0].callback({ result: { type: 'success' }, update: update() });
-			expect(refreshAll).not.toHaveBeenCalled();
-			await settle();
-			const order: string[] = [];
-			refreshAll.mockImplementationOnce(async () => void order.push('reload'));
-			const answer = vi.fn(async () => void order.push('answer'));
-			await sent[1].callback({ result: last, update: answer });
-			expect(refreshAll).toHaveBeenCalledTimes(1);
-			if (last.type === 'failure') expect(order).toEqual(['reload', 'answer']);
-		}
-	);
+	])('does not reload when the last save is %s after one that skipped it', async (_, last) => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit(press(el));
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		await sent[1].callback({ result: last, update: update() });
+		expect(refreshAll).not.toHaveBeenCalled();
+		el.requestSubmit();
+		await settle();
+		const next = update();
+		await sent[2].callback({ result: { type: 'success' }, update: next });
+		expect(next).toHaveBeenCalledWith({ reset: false, refreshAll: undefined });
+	});
 
 	it('reloads the page data when a save is refused as out of date', async () => {
 		const el = form();

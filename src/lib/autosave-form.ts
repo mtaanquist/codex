@@ -58,11 +58,14 @@ import { limitTime } from '#lib/submit-time-limit';
 //
 // Every answer is applied, except as showAnswer says. Only the reload of the
 // page data is skipped while more of the form's saves are queued: it would
-// put this save's values back over the newer ones on show. The last answer
-// owes it: kit reloads only for a success, so a refusal or an error reloads
-// first (#1966). A refusal with status 409 says the page data is out of date
-// and reloads too. A rename's redirect is still followed first: the next
-// save's reload needs the new address.
+// put this save's values back over the newer ones on show. A later success
+// with nothing queued reloads it. A refusal or an error does not reload: it
+// would put the stored values back over the changes that did not land (a box
+// the writer unchecked), and with no connection kit may leave the page
+// (#1974, #1975). Only a
+// refusal with status 409, which says the page data is out of date, reloads
+// first (#1966). A rename's redirect is still followed first: the next save's
+// reload needs the new address.
 //
 // A save that has not answered within a time limit is given up on and
 // reported as not saved, so it does not hold the form's later saves (#1937).
@@ -127,8 +130,6 @@ export const autosaveSubmit: SubmitFunction = ({
 		if (result.type !== 'redirect') sendNext(formElement);
 		const moving = () => renamesInFlight > 0 || redirecting > 0;
 		if (result.type === 'error') {
-			if (!more && reloadOwed.delete(formElement) && !moving())
-				await reloadKeepingTyped(refreshAll);
 			// A plain save sent after it posts every field again, which clears the
 			// failure, and decides whether a held navigation goes on.
 			if (!failedSaves.has(formElement)) return;
@@ -166,17 +167,15 @@ export const autosaveSubmit: SubmitFunction = ({
 		}
 		const apply = showAnswer(formElement, save, result);
 		if (more) {
-			reloadOwed.add(formElement);
 			// The queued save decides whether a held navigation goes on.
 			if (apply) await update({ reset: false, refreshAll: false });
 			return;
 		}
-		const stale =
-			reloadOwed.delete(formElement) || (result.type === 'failure' && result.status === 409);
+		const stale = result.type === 'failure' && result.status === 409;
 		if (!apply) {
 			if (!moving()) await reloadKeepingTyped(refreshAll);
 		} else {
-			if (stale && result.type !== 'success' && !moving()) await reloadKeepingTyped(refreshAll);
+			if (stale && !moving()) await reloadKeepingTyped(refreshAll);
 			await reloadKeepingTyped(() =>
 				update({ reset: false, refreshAll: moving() ? false : undefined })
 			);
@@ -232,8 +231,6 @@ let made = 0;
 // Forms with a save in flight, and the saves queued behind it.
 const sending = new WeakSet<HTMLFormElement>();
 const queues = new WeakMap<HTMLFormElement, Save[]>();
-// Forms whose answers skipped the reload because more saves were queued.
-const reloadOwed = new WeakSet<HTMLFormElement>();
 // The queued save being sent, for autosaveSubmit to post in place of what the
 // form holds now.
 let resending: { form: HTMLFormElement; save: Save } | null = null;
