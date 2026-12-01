@@ -1057,6 +1057,10 @@ a.nav-item {
 	opacity: 0.5;
 	pointer-events: none;
 }
+/* The rest of a settings form while its provider or base URL changes */
+.settings-wait[inert] {
+	opacity: 0.5;
+}
 
 /* ===== two-factor (TOTP) ===== */
 .tfa-status {

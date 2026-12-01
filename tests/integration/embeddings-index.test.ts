@@ -578,14 +578,8 @@ describe('indexing a universe', () => {
 		expect(await allChunks()).toHaveLength(0);
 	});
 
-	it('says when a provider switch cleared the model name it carried over (#1903)', async () => {
-		const result = await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			provider: 'openai',
-			endpoint: '',
-			apiKey: 'sk-new',
-			model: 'fake-embed'
-		});
+	it('says when a provider switch cleared the model name (#1903)', async () => {
+		const result = await saveEmbeddingsConfig(db, userId, { provider: 'openai', endpoint: '' });
 		expect(result).toMatchObject({ ok: true, modelCleared: true });
 		// A name typed for the new provider in the same save is kept.
 		const typed = await saveEmbeddingsConfig(db, userId, {

@@ -55,18 +55,12 @@ import {
 	EMBEDDING_PRESETS,
 	embeddingsView,
 	saveEmbeddingsConfig,
-	testEmbeddings
+	testEmbeddings,
+	type SaveEmbeddingsResult
 } from '#lib/server/llm/embeddings';
-import {
-	EMBEDDING_PROVIDER_IDS,
-	normaliseEmbeddingProviderId
-} from '#lib/server/llm/embeddings/presets';
+import { normaliseEmbeddingProviderId } from '#lib/server/llm/embeddings/presets';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
-import {
-	normaliseProviderId,
-	PROVIDER_IDS,
-	PROVIDER_PRESETS
-} from '#lib/server/llm/providers/presets';
+import { normaliseProviderId, PROVIDER_PRESETS } from '#lib/server/llm/providers/presets';
 import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
 import { resolveRoleModel } from '#lib/assistant-tuning';
 import { recentAssistantUsage } from '#lib/server/llm/usage';
@@ -286,13 +280,6 @@ async function userInviteAllowance(dbc: typeof db, userId: string): Promise<numb
 // An extra-parameters box holds a JSON object, or nothing at all: a blank box
 // clears what is stored, and anything unreadable is refused rather than saved
 // as a setting that would never take effect.
-// A comma-separated list of ids; anything not among them is left out.
-function idsField<T extends string>(data: FormData, key: string, ids: readonly T[]): T[] {
-	return formText(data, key)
-		.split(',')
-		.filter((id): id is T => ids.includes(id as T));
-}
-
 function paramsField(raw: string): ExtraParams | 'invalid' {
 	const text = raw.trim();
 	if (!text) return {};
@@ -310,8 +297,8 @@ function paramsField(raw: string): ExtraParams | 'invalid' {
 const TOKENS_PER_MILLION = 1_000_000;
 const PARAMS_MESSAGE = 'Extra settings must be a JSON object, like {"top_p": 0.9}.';
 
-// Save the Endpoint form. Test connection submits the same form and saves it
-// first, so the test runs against what is on screen: a key typed just before
+// Save the Endpoint form; null when it saved. Test connection submits the
+// same form and saves it first, so the test runs against what is on screen: a key typed just before
 // clicking Test would otherwise race the autosave its blur fires.
 async function saveEndpointForm(userId: string, data: FormData) {
 	const profile = formText(data, 'toolProfile');
@@ -368,8 +355,6 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		? (cacheRaw as CacheTtl)
 		: undefined;
 	const result = await saveAccountLlmConfig(db, userId, {
-		provider: normaliseProviderId(data.get('provider')),
-		endpoint: formText(data, 'endpoint'),
 		apiKey: formText(data, 'apiKey'),
 		extraParams,
 		webSearch,
@@ -380,62 +365,39 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		toolProfile: (TOOL_PROFILES as readonly string[]).includes(profile)
 			? (profile as ToolProfile)
 			: undefined,
-		// A save shown before a switch landed, posting the old provider back,
-		// would undo the switch (#1982). The 409 reloads the page data.
-		shownProvider: data.has('shownProvider')
-			? normaliseProviderId(data.get('shownProvider'))
-			: undefined,
-		pickedProviders: idsField(data, 'pickedProviders', PROVIDER_IDS)
+		// This form never changes the connection (see switchAssistantConnection),
+		// and saves nothing when it was shown for another one. The 409 reloads
+		// the page data.
+		...shownAssistantConnection(data)
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'assistant-endpoint', message: result.reason });
 	}
-	// A new host drops the typed prices (see saveAccountLlmConfig), and without
-	// them the spend cap cannot be applied, so the reply says which went.
-	const cleared = result.clearedPrices ?? [];
+	return null;
+}
+
+function shownAssistantConnection(data: FormData) {
 	return {
-		notice:
-			cleared.length > 0
-				? `The prices you typed for ${cleared.join(', ')} were cleared because the endpoint changed. Enter them again under Models, or your spend cap cannot be applied.`
-				: undefined
+		shownProvider: data.has('shownProvider')
+			? normaliseProviderId(data.get('shownProvider'))
+			: undefined,
+		shownEndpoint: data.has('shownEndpoint') ? formText(data, 'shownEndpoint') : undefined
 	};
 }
 
-// Save the Embeddings form. Its Test connection submits the same form, so the
-// test runs against what is on screen.
-async function saveEmbeddingsForm(userId: string, data: FormData) {
-	const priceRaw = formText(data, 'embeddingsPrice').trim();
-	const price = priceRaw ? Number(priceRaw) : null;
-	if (price !== null && (!Number.isFinite(price) || price < 0)) {
-		return fail(400, {
-			scope: 'embeddings',
-			message: 'Enter the price in dollars per million tokens, or leave it blank.'
-		});
-	}
-	// What the form showed, so the server alone decides what a provider switch
-	// clears (see saveEmbeddingsConfig).
-	const shownPrice = Number(formText(data, 'embeddingsShownPrice').trim() || NaN);
-	const shown = data.has('embeddingsShownProvider')
-		? {
-				provider: normaliseEmbeddingProviderId(data.get('embeddingsShownProvider')),
-				endpoint: formText(data, 'embeddingsShownEndpoint'),
-				model: formText(data, 'embeddingsShownModel'),
-				pricePerToken: Number.isFinite(shownPrice) ? shownPrice / TOKENS_PER_MILLION : null
-			}
-		: undefined;
-	const result = await saveEmbeddingsConfig(db, userId, {
-		enabled: data.get('embeddingsEnabled') === 'on',
-		provider: normaliseEmbeddingProviderId(data.get('embeddingsProvider')),
-		endpoint: formText(data, 'embeddingsEndpoint'),
-		apiKey: formText(data, 'embeddingsApiKey'),
-		model: formText(data, 'embeddingsModel'),
-		pricePerToken: price === null ? null : price / TOKENS_PER_MILLION,
-		shown,
-		picked: idsField(data, 'embeddingsPickedProviders', EMBEDDING_PROVIDER_IDS)
-	});
-	if (!result.ok) {
-		return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
-	}
+function shownEmbeddingsConnection(data: FormData) {
+	return {
+		shownProvider: data.has('embeddingsShownProvider')
+			? normaliseEmbeddingProviderId(data.get('embeddingsShownProvider'))
+			: undefined,
+		shownEndpoint: data.has('embeddingsShownEndpoint')
+			? formText(data, 'embeddingsShownEndpoint')
+			: undefined
+	};
+}
+
+// What a change of embeddings model or server stopped or left out of date.
+async function embeddingsNotices(userId: string, result: SaveEmbeddingsResult & { ok: true }) {
 	// A run under the old model or server would only stop at its next request.
 	const stopped = result.moved ? await cancelEmbeddingsJobs(userId) : 0;
 	const notices = [
@@ -452,7 +414,32 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 			? 'Indexing that was running has stopped. Index your universes again under Search index to use the new model or server.'
 			: ''
 	].filter(Boolean);
-	return { notice: notices.length > 0 ? notices.join(' ') : undefined };
+	return notices.length > 0 ? notices.join(' ') : undefined;
+}
+
+// Save the Embeddings form. Its Test connection submits the same form, so the
+// test runs against what is on screen.
+async function saveEmbeddingsForm(userId: string, data: FormData) {
+	const priceRaw = formText(data, 'embeddingsPrice').trim();
+	const price = priceRaw ? Number(priceRaw) : null;
+	if (price !== null && (!Number.isFinite(price) || price < 0)) {
+		return fail(400, {
+			scope: 'embeddings',
+			message: 'Enter the price in dollars per million tokens, or leave it blank.'
+		});
+	}
+	const result = await saveEmbeddingsConfig(db, userId, {
+		enabled: data.get('embeddingsEnabled') === 'on',
+		apiKey: formText(data, 'embeddingsApiKey'),
+		model: formText(data, 'embeddingsModel'),
+		pricePerToken: price === null ? null : price / TOKENS_PER_MILLION,
+		// As on the Endpoint form.
+		...shownEmbeddingsConnection(data)
+	});
+	if (!result.ok) {
+		return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
+	}
+	return { notice: await embeddingsNotices(userId, result) };
 }
 
 export const actions: Actions = {
@@ -637,12 +624,36 @@ export const actions: Actions = {
 		return { scope: 'assistant-identity', saved: true };
 	},
 	saveAssistantEndpoint: async ({ request, locals }) => {
-		const saved = await saveEndpointForm(locals.user!.id, await request.formData());
-		if (!('notice' in saved)) return saved;
+		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
+		return refused ?? { scope: 'assistant-endpoint', saved: true };
+	},
+	// A change of provider or base URL, on its own: nothing else on the form
+	// rides with it. It applies only over the connection the page showed, and
+	// clears what belonged to the old one (see saveAccountLlmConfig).
+	switchAssistantConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await saveAccountLlmConfig(db, locals.user!.id, {
+			provider: normaliseProviderId(data.get('provider')),
+			endpoint: formText(data, 'endpoint'),
+			...shownAssistantConnection(data)
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, {
+				scope: 'assistant-endpoint',
+				message: result.reason
+			});
+		}
+		// Without the typed prices the spend cap cannot be applied, so the reply
+		// says which went.
+		const cleared = result.clearedPrices ?? [];
 		return {
 			scope: 'assistant-endpoint',
 			saved: true,
-			...(saved.notice ? { message: `Saved. ${saved.notice}` } : {})
+			...(cleared.length > 0
+				? {
+						message: `Saved. The prices you typed for ${cleared.join(', ')} were cleared because the endpoint changed. Enter them again under Models, or your spend cap cannot be applied.`
+					}
+				: {})
 		};
 	},
 	saveAssistantModels: async ({ request, locals }) => {
@@ -795,25 +806,31 @@ export const actions: Actions = {
 		return { scope: 'assistant-models', saved: true };
 	},
 	testAssistant: async ({ request, locals }) => {
-		const saved = await saveEndpointForm(locals.user!.id, await request.formData());
-		if (!('notice' in saved)) return saved;
+		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
+		if (refused) return refused;
 		const result = await testAccountConnection(db, locals.user!.id);
-		if (!result.ok) {
-			return fail(400, {
-				scope: 'assistant-test',
-				message: saved.notice ? `${result.reason} ${saved.notice}` : result.reason
-			});
-		}
-		return {
-			scope: 'assistant-test',
-			reply: result.reply,
-			...(saved.notice ? { message: saved.notice } : {})
-		};
+		if (!result.ok) return fail(400, { scope: 'assistant-test', message: result.reason });
+		return { scope: 'assistant-test', reply: result.reply };
 	},
 	saveEmbeddings: async ({ request, locals }) => {
 		const saved = await saveEmbeddingsForm(locals.user!.id, await request.formData());
 		if (!('notice' in saved)) return saved;
 		return { scope: 'embeddings', saved: true, ...(saved.notice ? { message: saved.notice } : {}) };
+	},
+	// As switchAssistantConnection, for the Embeddings form.
+	switchEmbeddingsConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const userId = locals.user!.id;
+		const result = await saveEmbeddingsConfig(db, userId, {
+			provider: normaliseEmbeddingProviderId(data.get('embeddingsProvider')),
+			endpoint: formText(data, 'embeddingsEndpoint'),
+			...shownEmbeddingsConnection(data)
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
+		}
+		const notice = await embeddingsNotices(userId, result);
+		return { scope: 'embeddings', saved: true, ...(notice ? { message: notice } : {}) };
 	},
 	testEmbeddings: async ({ request, locals }) => {
 		const saved = await saveEmbeddingsForm(locals.user!.id, await request.formData());

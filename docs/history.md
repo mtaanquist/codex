@@ -10,6 +10,37 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 connection step (2026-12-01, `fix/v4.1-connection-step`, #1997
+#1998 #1999 #2000 #2001). From review round 8 on, every round found another
+race in which an autosave of the Endpoint or Embeddings form changed,
+reverted or undid the provider or base URL, or carried a key, model, price
+or extra settings across to another provider. Each fix (shown values, the
+picked-providers list, `setEndpointBox`, the carried-value rules, more
+409s) added state and the next round found a new hole, because the
+provider and base URL rode along with every save of the form. They are now
+their own step. The select and the custom base URL box have no `name` and
+are not autosaved; a change posts only the new provider and base URL, with
+the ones the page showed, to `?/switchAssistantConnection` or
+`?/switchEmbeddingsConnection`, and the page data reloads after. The base
+URL applies when its box loses focus (or on Enter), with the same confirm
+as a provider switch when it would clear something; a button was the other
+option, but leaving the box is how every other text field on the page
+saves. Every other save of those forms (and of Models) posts the shown
+connection and is refused with a 409 when the stored one differs, so a key
+is only stored for the connection it was typed under; that 409 empties the
+key box. While a change posts, the rest of the form sits in an `inert`
+wrapper (`.settings-wait`) rather than a disabled fieldset: disabled fields
+are left out of a post, and a retry-on-blur submit during the change would
+then have cleared the spend fields. The server side lost `carried()`, the
+picked lists and the shown model and price: a call that changes the
+connection clears what belonged to the old one unless it sends a new value
+for it (the route never sends one; test fixtures do). The shown-endpoint
+check is now an exact match rather than by host, so a Models save after a
+port change is refused too. The embeddings rule that drops an unchanged
+price when the model changes stays, judged against the stored price. Not
+done: the switch does not wait for the form's saves already in flight, so
+the confirm's "saved key" check reads the page data as loaded.
+
 v4.1.0 review round 12, settings (2026-12-01, `fix/v4.1-review-12-settings`,
 #1989 #1990 #1991 #1992, parts of #1993 and #1994). A 409 on the Endpoint
 or Embeddings form now empties the key box (a small wrapper around

@@ -12,6 +12,8 @@ again if it failed) and you stay on the page with your text if it does not go th
 If you close the tab or reload first, your browser asks you to confirm.
 In the Assistant section, if the provider or base URL was changed meanwhile (in another tab, for
 example), your change is not saved and the page shows the current settings instead; make the change again.
+An API key you typed is then emptied from its box, so check that the provider is the one you want and enter
+the key again.
 
 On a large window, the sidebar lists the parts of Security and Assistant under
 "On this page". Pick one to jump to it.
@@ -65,12 +67,15 @@ contacts a model on its own.
   provider's website; the link under the picker takes you to the right page to
   create one. The base URL fills in by itself for these. Leave the key blank to
   keep the one already saved. Changing the provider clears the saved key, the
-  models picked for each role, and any extra request settings, and asks first
-  when there is something to clear. Paste the new provider's key, then select
-  Discover models and pick again. Moving a custom endpoint to a different
-  server clears its key too. Select Test connection to send a short message
-  and see the model reply; it saves what you typed first, and tests with the
-  Rubber duck model.
+  models picked for each role, any prices you typed, and any extra request
+  settings, and asks first when there is something to clear. The rest of the
+  section waits until the change is done. Then paste the new provider's key,
+  select Discover models, and pick again. For a custom endpoint, the new base
+  URL is used once you leave the box (or press Enter). Moving it to a different
+  server clears its key and any prices you typed, and asks first. A key that
+  was still in the box when you changed the provider or base URL is not saved.
+  Select Test connection to send a short message and see the model reply; it
+  saves what you typed first, and tests with the Rubber duck model.
   - **Claude (Anthropic)**: create a key in the Anthropic console. A Claude.ai
     subscription (Pro or Max) is not an API key; API use is billed separately
     through the console, where you add credit first.
@@ -360,7 +365,8 @@ the Assistant off for is never sent.
 1. Under Embeddings on the Assistant page, pick a provider. For OpenAI or Voyage
    AI, paste an API key from that provider; the link under the picker takes you
    to the right page. For a model on your own machine, pick Custom endpoint and
-   enter the server's base URL.
+   enter the server's base URL. The new base URL is used once you leave the box.
+   The rest of the form waits while the provider or base URL changes.
 2. Type the model's name exactly as your provider lists it.
 3. Enter its price in dollars per million tokens, from your provider's pricing
    page, or 0 for a model on your own machine. The spend cap needs a price to
@@ -387,8 +393,8 @@ address, the key is not used there: enter that server's key if it needs one. Go
 back and the saved key works again, unless you entered a new one meanwhile. The
 same server under another address, such as `127.0.0.1` in place of `localhost`,
 counts as another server. A new provider also clears the model name, and Codex
-asks first. Changing the provider, the model or the server clears the price you
-typed unless you enter a new one in the same change. If you clear the base URL
+asks first. Changing the provider or the server clears the price you typed, and
+changing the model clears it unless you enter a new one in the same change. If you clear the base URL
 box, embeddings stop until you enter one again. Your key and your search index
 are kept. OpenAI and Voyage AI need a saved key before embeddings run.
 
