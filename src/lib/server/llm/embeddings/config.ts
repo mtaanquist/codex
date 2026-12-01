@@ -272,6 +272,9 @@ export type SaveEmbeddingsInput = {
 		model: string;
 		pricePerToken: number | null;
 	};
+	// The providers the form has switched to since it was shown (see
+	// SaveAccountInput.pickedProviders, #1989).
+	picked?: EmbeddingProviderId[];
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -350,7 +353,14 @@ async function writeEmbeddingsConfig(
 		: existing;
 	// A form shown before a switch landed, posting the provider it showed
 	// back, would undo the switch with the old provider's fields (#1982).
-	if (shown.provider !== existing.provider && provider === shown.provider) {
+	// Posting the provider now stored, it would save them over that one's as
+	// a switch from the shown one (#1992). A switch this form made itself is
+	// not another tab's.
+	if (
+		shown.provider !== existing.provider &&
+		!input.picked?.includes(existing.provider) &&
+		(provider === shown.provider || provider === existing.provider)
+	) {
 		return {
 			ok: false,
 			reason:

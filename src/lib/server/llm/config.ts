@@ -234,8 +234,9 @@ export function effectivePricing(config: {
 	return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-// Snapshot the prices a model discovery reported, replacing the previous
-// snapshot (so switching endpoints does not leave stale prices behind).
+// Test-only: seeds the discovered price snapshot directly, without the row
+// lock or the provider check. The app stores snapshots with
+// saveDiscoverySnapshots.
 export async function saveModelPricing(
 	db: Database,
 	userId: string,
@@ -259,9 +260,8 @@ function normaliseContext(raw: unknown): ModelContextMap | undefined {
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
-// Snapshot the context windows a model discovery reported, replacing the
-// previous snapshot. The writer's own entries live in a separate map and are
-// not touched here, so a rediscovery never overwrites them.
+// Test-only, like saveModelPricing: seeds the discovered context windows.
+// The writer's own entries live in a separate map and are not touched.
 export async function saveModelContext(
 	db: Database,
 	userId: string,
@@ -779,9 +779,15 @@ export type SaveAccountInput = {
 	// The provider the form was shown for. When it is no longer the stored
 	// one, nothing is saved: a switch that landed after the form was shown
 	// cleared what the form would put back (#1956). A form that posts a
-	// provider (Endpoint) may still switch away from the one it showed; one
-	// that posts the shown provider back would undo the switch (#1982).
+	// provider (Endpoint) may still switch away from the one it showed to a
+	// third; one that posts the shown provider back would undo the switch
+	// (#1982), and one that posts the stored provider would save the shown
+	// provider's fields over it (#1992).
 	shownProvider?: ProviderId;
+	// The providers the form has switched to since it was shown. A stored
+	// provider among them is the form's own switch landing, not another tab's,
+	// so a switch back (or a save made before the reload) is not refused (#1989).
+	pickedProviders?: ProviderId[];
 	// The base URL the form was shown with. When the stored one is now on
 	// another host, nothing is saved: that move cleared the typed prices the
 	// form would put back (#1978). Empty is no server yet, so not checked.
@@ -861,7 +867,10 @@ async function writeAccountLlmConfig(
 	if (
 		input.shownProvider !== undefined &&
 		existing.provider !== input.shownProvider &&
-		(input.provider === undefined || provider === input.shownProvider)
+		!input.pickedProviders?.includes(existing.provider) &&
+		(input.provider === undefined ||
+			provider === input.shownProvider ||
+			provider === existing.provider)
 	) {
 		return {
 			ok: false,
@@ -880,7 +889,7 @@ async function writeAccountLlmConfig(
 		return {
 			ok: false,
 			reason:
-				'Not saved, because the base URL changed. Check the prices and make your change again.',
+				'Not saved, because the base URL changed. Check the models and prices and make your change again.',
 			stale: true
 		};
 	}
