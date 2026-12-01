@@ -385,8 +385,9 @@ another address, the key is not used there: enter that server's key if it
 needs one. Go back and the saved key works again, unless you entered a new
 one meanwhile. The same server under another address, such as `127.0.0.1` in
 place of `localhost`, counts as another server. A new provider also clears
-the model name, and Codex asks first. Changing the model or the server clears
-the price you typed unless you enter a new one in the same change. If you
+the model name, and Codex asks first. Changing the provider, the model or the
+server clears the price you typed unless you enter a new one in the same
+change. If you
 clear the base URL box, embeddings stop until you enter one again. Your key
 and your search index are kept.
 OpenAI and Voyage AI need a saved key before embeddings run.

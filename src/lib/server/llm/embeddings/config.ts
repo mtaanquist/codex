@@ -260,6 +260,11 @@ export type SaveEmbeddingsInput = {
 	model: string;
 	// USD per token. Absent keeps the stored price; null clears it.
 	pricePerToken?: number | null;
+	// What the form showed when the save was made. A model or price equal to
+	// it was carried over, not typed. A form shown before a provider switch
+	// landed still holds the old provider's, and a switch that failed leaves
+	// them in place (#1951, #1958). Absent: judged against the stored config.
+	shown?: { provider: EmbeddingProviderId; model: string; pricePerToken: number | null };
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -305,10 +310,18 @@ export async function saveEmbeddingsConfig(
 		}
 	}
 	const typedModel = input.model.trim();
-	// On a provider switch the model box still holds the old provider's model,
-	// which the new one does not serve.
+	const shown = input.shown
+		? {
+				provider: normaliseEmbeddingProviderId(input.shown.provider),
+				model: input.shown.model.trim(),
+				pricePerToken: normalisePrice(input.shown.pricePerToken)
+			}
+		: existing;
 	const providerChanged = provider !== existing.provider;
-	const modelCleared = providerChanged && !!typedModel && typedModel === existing.model;
+	// On a switch from the provider the form showed, its model box still holds
+	// that provider's model, which the new one does not serve.
+	const switched = provider !== shown.provider;
+	const modelCleared = switched && !!typedModel && typedModel === shown.model;
 	const model = modelCleared ? '' : typedModel;
 
 	// A typed price belongs to the server and the model it was looked up for.
@@ -343,13 +356,14 @@ export async function saveEmbeddingsConfig(
 		input.pricePerToken === undefined
 			? existing.pricePerToken
 			: (normalisePrice(input.pricePerToken) ?? undefined);
-	const carried = existing.pricePerToken !== undefined && sent === existing.pricePerToken;
-	// A price the form only carried over (unchanged) is dropped on a switch; one
-	// typed in the same save is kept, as is one typed while the custom base URL
-	// was empty when the first base URL is entered.
+	const carried = shown.pricePerToken !== undefined && sent === shown.pricePerToken;
+	// A price the form only carried over (unchanged) is dropped on a switch of
+	// provider, server or model; one typed in the same save is kept, as is one
+	// typed while the custom base URL was empty when the first base URL is
+	// entered.
 	const keptForServer =
 		existing.priceForNextServer === true && !preset && !!endpoint && !modelChanged;
-	const dropPrice = (serverChanged || modelChanged) && carried && !keptForServer;
+	const dropPrice = (switched || serverChanged || modelChanged) && carried && !keptForServer;
 	const pricePerToken = dropPrice ? undefined : sent;
 	const priceForNextServer =
 		server === NO_CUSTOM_SERVER &&

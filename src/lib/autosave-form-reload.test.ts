@@ -10,6 +10,7 @@ vi.mock('$app/navigation', () => ({
 	goto: vi.fn(async () => {}),
 	refreshAll: vi.fn(async () => {})
 }));
+vi.mock('$app/forms', () => ({ applyAction: async () => {} }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/') } }));
 vi.mock('#lib/enhance', () => ({ focusIsBeingRestored: () => false }));
 

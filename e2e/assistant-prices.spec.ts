@@ -534,6 +534,59 @@ test('a save made while an embeddings provider switch is on its way keeps the mo
 	expect(stored.rows[0].embeddings.pricePerToken).toBeUndefined();
 });
 
+// The server does the clearing, so a switch whose save fails leaves the
+// model and price in their boxes, and a save back on the old provider keeps
+// them (#1958).
+test('a failed embeddings provider switch leaves the model and price as they were', async ({
+	page
+}) => {
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = $2 where email = $1`, [
+			EMAIL,
+			JSON.stringify({
+				enabled: true,
+				provider: 'custom',
+				endpoint: ENDPOINT,
+				embeddings: {
+					enabled: false,
+					provider: 'custom',
+					endpoint: 'http://localhost:11434/v1',
+					model: 'nomic-embed-text',
+					pricePerToken: 0.00000002
+				}
+			})
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	await page.route(/\?\/saveEmbeddings$/, (route) => route.fulfill({ status: 502, body: '' }), {
+		times: 1
+	});
+	const failed = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await section.getByLabel('Embeddings provider').selectOption('openai');
+	await confirmPrompt(page, 'Switch provider');
+	await failed;
+	await expect(section.locator('.fs-error')).toBeVisible();
+	await expect(section.getByLabel('Embeddings model', { exact: true })).toHaveValue(
+		'nomic-embed-text'
+	);
+	await expect(section.getByLabel(/Embeddings price/)).toHaveValue('0.02');
+	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await section.getByLabel('Embeddings provider').selectOption('custom');
+	await saved;
+	const stored = await withDb((pool) =>
+		pool.query<{ embeddings: Record<string, unknown> }>(
+			`select llm_config->'embeddings' as embeddings from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].embeddings).toMatchObject({
+		provider: 'custom',
+		model: 'nomic-embed-text',
+		pricePerToken: 0.00000002
+	});
+});
+
 test('the index question closes when the embeddings settings change, and a stale start asks again (#1942)', async ({
 	page
 }) => {

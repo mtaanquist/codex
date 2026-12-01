@@ -513,7 +513,10 @@ primitive's own class too, but do not copy the pattern.
   merged with a save. A press whose button is gone when its turn comes goes as
   a plain save. A press that saves nothing (Discover models) carries
   `data-no-autosave`: it is sent at once, beside the form's saves, and holds
-  no save and no navigation. A button without `formaction` posts to the form's
+  no save and no navigation; it names the scope its failure shows under with
+  `data-scope`. A form that clears fields on a switch (a provider) posts what
+  it was shown with in hidden fields and leaves the clearing to the server,
+  so a failed save leaves the fields as they were. A button without `formaction` posts to the form's
   own action and counts as a plain save. Every answer is shown, except that a
   plain "Saved." from a save made before a press's answer or a save's notice
   was shown does not replace it, and a save's notice replaced by the answer

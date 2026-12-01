@@ -30,8 +30,14 @@ function request(
 	{
 		method = 'GET',
 		isDataRequest = false,
-		headers = {}
-	}: { method?: string; isDataRequest?: boolean; headers?: Record<string, string> } = {}
+		headers = {},
+		body
+	}: {
+		method?: string;
+		isDataRequest?: boolean;
+		headers?: Record<string, string>;
+		body?: string;
+	} = {}
 ) {
 	const resolve = vi.fn(async () => new Response('ok'));
 	const cookies = {
@@ -43,7 +49,7 @@ function request(
 	const url = new URL(`${origin}${path}`);
 	const event = {
 		url,
-		request: new Request(url, { method, headers }),
+		request: new Request(url, { method, headers, body }),
 		isDataRequest,
 		isRemoteRequest: false,
 		cookies,
@@ -198,6 +204,57 @@ describe('handle with a session', () => {
 		await expect(handle({ event, resolve } as never)).rejects.toSatisfy(
 			(err) => isRedirect(err) && err.location === '/'
 		);
+	});
+});
+
+// #1946, #1961: autosaves of one form run in the order they were made.
+describe('autosave order', () => {
+	beforeEach(() => {
+		vi.mocked(validateSession).mockImplementation(
+			async (_db, token) => ({ user: { id: token }, session: {} }) as never
+		);
+	});
+	afterEach(() => {
+		vi.mocked(validateSession).mockReset();
+		vi.mocked(validateSession).mockResolvedValue(null);
+	});
+
+	function autosave(user: string, body: string) {
+		return request('/account/assistant?/saveEmbeddings', user, undefined, {
+			method: 'POST',
+			headers: {
+				'content-type': 'application/x-www-form-urlencoded',
+				'x-sveltekit-action': 'true'
+			},
+			body
+		});
+	}
+	async function send(user: string, body: string) {
+		const { event, resolve } = autosave(user, body);
+		const response: Response = await handle({ event, resolve } as never);
+		return { response, resolve };
+	}
+
+	it('refuses an older save with a 409 that carries the security headers', async () => {
+		expect((await send('writer-a', 'autosave-order=hookform.5')).resolve).toHaveBeenCalled();
+		const { response, resolve } = await send('writer-a', 'autosave-order=hookform.4');
+		expect(resolve).not.toHaveBeenCalled();
+		expect(response.status).toBe(409);
+		expect(response.headers.get('x-frame-options')).toBe('DENY');
+		expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+	});
+
+	it("keeps each writer's forms apart", async () => {
+		await send('writer-a', 'autosave-order=shared.5');
+		expect((await send('writer-b', 'autosave-order=shared.1')).resolve).toHaveBeenCalled();
+	});
+
+	it('passes posts without the field, and leaves the body for the action', async () => {
+		const { event, resolve } = autosave('writer-a', 'model=m');
+		resolve.mockImplementation(async () => new Response(await event.request.text()));
+		const response: Response = await handle({ event, resolve } as never);
+		expect(await response.text()).toBe('model=m');
+		expect(response.headers.get('x-frame-options')).toBe('DENY');
 	});
 });
 
