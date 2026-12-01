@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	listPhrase,
 	pluralSuffix,
 	formatNumber,
 	compactCount,
@@ -86,6 +87,20 @@ describe('pluralSuffix', () => {
 		expect(pluralSuffix(0)).toBe('s');
 		expect(pluralSuffix(2)).toBe('s');
 		expect(pluralSuffix(42)).toBe('s');
+	});
+});
+
+describe('listPhrase', () => {
+	it('joins two plain items with and, and more with commas', () => {
+		expect(listPhrase(['a'])).toBe('a');
+		expect(listPhrase(['a', 'b'])).toBe('a and b');
+		expect(listPhrase(['a', 'b', 'c'])).toBe('a, b, and c');
+	});
+
+	it('uses a comma when an item has an and of its own', () => {
+		expect(listPhrase(['the universes and stories', 'the settings'])).toBe(
+			'the universes and stories, and the settings'
+		);
 	});
 });
 

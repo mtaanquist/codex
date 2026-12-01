@@ -783,7 +783,15 @@ export type SaveAccountInput = {
 	// too, so it only applies over the connection the writer saw.
 	shownProvider?: ProviderId;
 	shownEndpoint?: string;
+	// What a change of connection may clear: what the page counted when it
+	// asked first, or knew there was nothing to ask about. A change that would
+	// clear anything else (saved meanwhile in another tab) is refused as
+	// stale, so the page reloads and asks again. Absent skips the check.
+	mayClear?: ConnectionClear[];
 };
+
+import type { ConnectionClear } from '../../assistant-connection.ts';
+export { CONNECTION_CLEARS, type ConnectionClear } from '../../assistant-connection.ts';
 
 export function originOf(endpoint: string): string {
 	try {
@@ -811,12 +819,15 @@ function withoutExtraParams(tuning: TuningMap): TuningMap {
 	return out;
 }
 
-// clearedPrices names the models whose typed prices this save dropped because
-// the provider or the endpoint's host changed, so the caller can say so.
-// stale says the form was shown for another provider or endpoint than the
-// stored one (see shownProvider), so the page should load the stored settings.
+// cleared lists what a change of connection cleared, and clearedPrices names
+// the models whose typed prices it dropped because the provider or the
+// endpoint's host changed, so the caller can say so. stale says the form was
+// shown for another provider or endpoint than the stored one (see
+// shownProvider), or the change would clear something it was not asked about
+// (see mayClear), so the page should load the stored settings.
 export type SaveResult =
-	{ ok: true; clearedPrices?: string[] } | { ok: false; reason: string; stale?: true };
+	| { ok: true; clearedPrices?: string[]; cleared?: ConnectionClear[] }
+	| { ok: false; reason: string; stale?: true };
 
 export async function saveAccountLlmConfig(
 	db: Database,
@@ -961,6 +972,47 @@ async function writeAccountLlmConfig(
 		input.modelPricingManual === undefined && serverChanged
 			? Object.keys(existing.modelPricingManual ?? {})
 			: [];
+	const hasParams = (params: ExtraParams | undefined) => !!params && Object.keys(params).length > 0;
+	const scopeModelsCleared =
+		providerChanged &&
+		(
+			await tx.execute(
+				sql`select 1 from ${universes} where ${universes.ownerId} = ${userId} and ${universes.llmConfig} ? 'models'
+					union all
+					select 1 from ${stories} where ${stories.ownerId} = ${userId} and ${stories.llmConfig} ? 'models'
+					limit 1`
+			)
+		).rows.length > 0;
+	const cleared = (
+		[
+			['key', connectionChanged && !!existing.apiKeyEnc && !input.apiKey],
+			[
+				'picks',
+				providerChanged &&
+					input.models === undefined &&
+					Object.values(existing.models).some(Boolean)
+			],
+			['scopeModels', scopeModelsCleared],
+			[
+				'extraParams',
+				providerChanged &&
+					((input.extraParams === undefined && hasParams(existing.extraParams)) ||
+						(input.tuning === undefined &&
+							ASSISTANT_ROLES.some((role) => hasParams(existing.tuning[role]?.extraParams))))
+			],
+			['prices', clearedPrices.length > 0]
+		] as [ConnectionClear, boolean][]
+	)
+		.filter(([, clears]) => clears)
+		.map(([kind]) => kind);
+	if (input.mayClear && cleared.some((kind) => !input.mayClear!.includes(kind))) {
+		return {
+			ok: false,
+			stale: true,
+			reason:
+				'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
+		};
+	}
 	const value: StoredAccountConfig = {
 		enabled: input.enabled ?? existing.enabled,
 		assistantName: normaliseAssistantName(input.assistantName ?? existing.assistantName),
@@ -1030,7 +1082,11 @@ async function writeAccountLlmConfig(
 			})
 			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
 	}
-	return clearedPrices.length > 0 ? { ok: true, clearedPrices } : { ok: true };
+	return {
+		ok: true,
+		...(clearedPrices.length > 0 ? { clearedPrices } : {}),
+		...(cleared.length > 0 ? { cleared } : {})
+	};
 }
 
 // Replaces the models chosen for a universe; an empty map clears them, so the

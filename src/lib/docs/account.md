@@ -11,9 +11,13 @@ If you follow a link while a change is still saving, or has failed, the link wai
 again if it failed) and you stay on the page with your text if it does not go through.
 If you close the tab or reload first, your browser asks you to confirm.
 In the Assistant section, if the provider or base URL was changed meanwhile (in another tab, for
-example), your change is not saved and the page shows the current settings instead; make the change again.
-An API key you typed is then emptied from its box, so check that the provider is the one you want and enter
-the key again.
+example), your change is not saved. The page then shows the current provider and base URL, and what you typed
+stays in its box so you can check it and make the change again. An API key you typed is emptied from its box
+instead, and is never saved for a provider or base URL other than the one shown when you typed it, so check
+that the provider is the one you want and enter the key again. Settings you did not change are left as they
+are, so a page left open in another tab does not put back an older spend cap, model, price, or model choice.
+A change of provider or base URL that would clear something saved in another tab since your page loaded is
+not made either; the page shows the current settings, and the next try asks about it first.
 
 On a large window, the sidebar lists the parts of Security and Assistant under
 "On this page". Pick one to jump to it.
@@ -67,13 +71,19 @@ contacts a model on its own.
   provider's website; the link under the picker takes you to the right page to
   create one. The base URL fills in by itself for these. Leave the key blank to
   keep the one already saved. Changing the provider clears the saved key, the
-  models picked for each role, any prices you typed, and any extra request
-  settings, and asks first when there is something to clear. The rest of the
-  section waits until the change is done. Then paste the new provider's key,
-  select Discover models, and pick again. For a custom endpoint, the new base
-  URL is used once you leave the box (or press Enter). Moving it to a different
-  server clears its key and any prices you typed, and asks first. A key that
-  was still in the box when you changed the provider or base URL is not saved.
+  models picked for each role, the models chosen for your universes and
+  stories, any prices you typed, and any extra request settings (including
+  those in a role's Tune window), and asks first when there is something to
+  clear. The rest of the section, and Models per role, wait until the change
+  is done. Then paste the new provider's key, select Discover models, and pick
+  again. For a custom endpoint, the new base URL is used once you leave the box
+  (or press Enter). Any change of address clears its key, even only a new port
+  or a switch between http and https; the prices you typed are cleared only
+  when the server's name changes. Either change asks first when there is
+  something to clear. A key that was still in
+  the box when you changed the provider or base URL is not saved. If you
+  switch from a custom endpoint to a provider and back without leaving the
+  page, the custom base URL you had is filled in again.
   Select Test connection to send a short message and see the model reply; it
   saves what you typed first, and tests with the Rubber duck model.
   - **Claude (Anthropic)**: create a key in the Anthropic console. A Claude.ai
@@ -393,7 +403,10 @@ address, the key is not used there: enter that server's key if it needs one. Go
 back and the saved key works again, unless you entered a new one meanwhile. The
 same server under another address, such as `127.0.0.1` in place of `localhost`,
 counts as another server. A new provider also clears the model name, and Codex
-asks first. Changing the provider or the server clears the price you typed, and
+asks first. If a key you just typed is still in its box when you change the
+provider or base URL, the question says the key is for the settings shown, not
+for the new ones. Switching from Custom endpoint to a provider and back on the
+same page fills in the custom base URL you had. Changing the provider or the server clears the price you typed, and
 changing the model clears it unless you enter a new one in the same change. If you clear the base URL
 box, embeddings stop until you enter one again. Your key and your search index
 are kept. OpenAI and Voyage AI need a saved key before embeddings run.

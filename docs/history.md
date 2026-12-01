@@ -10,6 +10,48 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 connection step, round 14 (2026-12-01,
+`fix/account-connection-round14`, #2003 #2004 #2005 #2006 #2007 #2008, parts
+of #2010). The key box keeps its text across a reload of the page data, so a
+key typed under one connection could be posted with the shown fields of
+another that a reload brought in meanwhile. Of the two fixes the issue
+offered, recording the connection when the box is first typed into and
+posting that one for any save that carries the key won over emptying the box
+when the reloaded connection differs: the check then happens on the server
+under the users-row lock, whatever order the reload, the effect and
+`reloadKeepingTyped` putting the text back run in, and it also covers a
+switch whose reply was lost. The record resets once the box is empty. A
+change of connection now captures the shown provider and base URL before
+its question and posts those (`changeConnection` takes them), has the save
+time limit, and holds the Models form too. The provider switch also counts
+universe and story model choices and account and role extra settings, so
+those alone make it ask, and the reply names them, since the page does not
+show them as gone. It waits for the forms' saves on their way through a
+wrapper in the page (`shownValues`) that counts them, with `saveHeld` for
+the queued ones, so nothing was added to `autosave-form.ts`. The embeddings base
+URL check compares against `previousServer` (the server set before the box
+was emptied) from `embeddingsView`, as the save does. Every Endpoint field
+that rides every save now posts its shown value and is written only when it
+differs, as the lookup limit already did; `webSearchShown` carries `on` or
+`off` for that. A switch made right after a refused save says that save did
+not land. Switching from a custom endpoint to a provider and back on the
+same page puts the custom base URL back; the confirm-and-help alternative
+would have left the writer retyping it.
+
+An independent review of the branch then found that a switch could
+still clear what another tab saved after the page loaded, since the confirm
+counts only what this page knows. The switch now posts what it counted
+(`mayClear`) and the server refuses it with a 409 under the row lock when it
+would clear anything else; the reply names everything cleared, the key and
+picks included. That review also extended the shown-value rule to the
+Embeddings form (a stale model would also have read as a move and stopped the
+other tab's indexing) and the Models form (`shown-<name>`, since a model id
+can end in anything), and fixed a value put back while its first change was
+saving (10, 50, then 10) being left at 50: when a save lands with another
+queued behind it, the queued one gets the posted values as its shown values. Discovered models go when the page shows another
+connection, a refused-save note is told once, and a paste over the whole key
+box records the connection again.
+
 v4.1.0 review round 14, chapter counts and docs (2026-12-01,
 `fix/chapter-counts-docs-round14`, #2009, part of #2010). The book switcher
 and the home page counted every chapter row, so a dedication, a prologue

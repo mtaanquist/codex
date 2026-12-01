@@ -6,15 +6,18 @@
 	import { resolve } from '$app/paths';
 	import { enhance, focusIsBeingRestored } from '#lib/enhance';
 	import { applyAction, deserialize, type ActionResult, type SubmitFunction } from '$app/forms';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import {
 		autosaveSubmit,
 		autosubmitForm,
 		NOT_SAVED,
 		ownAction,
 		reloadKeepingTyped,
+		SAVE_TIME_LIMIT_MS,
+		saveHeld,
 		savingKey
 	} from '#lib/autosave-form';
+	import { CONNECTION_CLEAR_PHRASE, type ConnectionClear } from '#lib/assistant-connection';
 	import {
 		usageRowCostUsd,
 		usageTotalPhrase,
@@ -26,6 +29,7 @@
 		apiErrorMessage,
 		formatDateTime,
 		formatNumber,
+		listPhrase,
 		pluralSuffix,
 		spentPhrase
 	} from '#lib/format';
@@ -50,46 +54,115 @@
 	);
 	// The embeddings test answers a failed test as a success: the save landed.
 	const saveEmbeddings = savingKey('embeddingsApiKey', (result) => result.type === 'success');
-	// A save refused because the provider or base URL changed meanwhile
-	// reloads the page onto the stored ones, and a key typed for the ones the
-	// form showed must not be saved for those by the next change (#1990).
-	function clearingKeyWhenStale(
-		submit: SubmitFunction,
-		field: () => HTMLInputElement | undefined,
-		cleared: () => void
-	): SubmitFunction {
-		return async (input) => {
-			const after = await submit(input);
-			if (typeof after !== 'function') return after;
-			return async (opts) => {
-				await after(opts);
-				const box = field();
-				if (opts.result.type === 'failure' && opts.result.status === 409 && box?.value) {
-					box.value = '';
-					cleared();
-				}
-			};
+	type Connection = { provider: string; endpoint: string };
+
+	// The key box of a form whose fields belong to a connection. A key is for
+	// the connection the page showed when the box was first typed into, and
+	// every save that carries it posts that connection as the shown one. The
+	// box keeps its text across a reload of the page data, which can bring in
+	// a change made in another tab meanwhile, so posting what the page shows
+	// by then could store the key for, and send it to, a server it was not
+	// typed for (#2004). The server refuses such a save with a 409, which
+	// reloads the page onto the stored connection and empties the box (#1990).
+	function keyBox(opts: {
+		name: string;
+		shownFields: [provider: string, endpoint: string];
+		shown: () => Connection;
+		// A typed key was emptied or will not be used: show the hint.
+		cleared: () => void;
+		typed: () => void;
+	}) {
+		let typedFor: Connection | null = null;
+		// A save of the form was refused with a 409 and none has landed since,
+		// so what it held is still not saved (#2008).
+		let refused = false;
+		const field = (form: HTMLFormElement) => {
+			const box = form.elements.namedItem(opts.name);
+			return box instanceof HTMLInputElement ? box : undefined;
+		};
+		return {
+			// Typing over the whole box (a paste over a selected key) starts a
+			// new key, for the connection shown now.
+			onbeforeinput(event: Event & { currentTarget: HTMLInputElement }) {
+				const box = event.currentTarget;
+				if (box.selectionStart === 0 && box.selectionEnd === box.value.length) typedFor = null;
+			},
+			oninput(event: Event & { currentTarget: HTMLInputElement }) {
+				typedFor = event.currentTarget.value ? (typedFor ?? opts.shown()) : null;
+				opts.typed();
+			},
+			empty(box: HTMLInputElement | undefined) {
+				if (box) box.value = '';
+				typedFor = null;
+			},
+			// Whether a refused save is still unsaved; told once.
+			takeRefused() {
+				const was = refused;
+				refused = false;
+				return was;
+			},
+			submit(submit: SubmitFunction): SubmitFunction {
+				return async (input) => {
+					// A queued save replaces these with the fields it was made with.
+					if (typedFor && input.formData.get(opts.name)) {
+						input.formData.set(opts.shownFields[0], typedFor.provider);
+						input.formData.set(opts.shownFields[1], typedFor.endpoint);
+					}
+					const after = await submit(input);
+					if (typeof after !== 'function') return after;
+					return async (answer) => {
+						await after(answer);
+						const { result } = answer;
+						const stale = result.type === 'failure' && result.status === 409;
+						if (stale) refused = true;
+						else if (result.type === 'success') refused = false;
+						const box = field(input.formElement);
+						if (stale && box?.value) {
+							box.value = '';
+							opts.cleared();
+						}
+						if (box && !box.value) typedFor = null;
+					};
+				};
+			}
 		};
 	}
+	type KeyBox = ReturnType<typeof keyBox>;
 
 	// A form's connection (its provider and base URL) changes on its own, never
 	// with an autosave: the change posts only the new provider and base URL,
-	// with the ones the page showed, and the server refuses it if those are no
-	// longer stored. The rest of the form waits meanwhile, so nothing is typed
-	// against the old connection, and the page data reloads after. A key still
-	// in the box was typed for the connection the page showed, so it is emptied
-	// once the change lands, or once a refusal shows another connection.
+	// with the ones the page showed when the writer made the change (`shown`,
+	// read before any question is asked, so a reload while the question is
+	// open cannot have it apply to a connection it was not asked about), and
+	// the server refuses it if those are no longer stored. The rest of the
+	// form waits meanwhile, so nothing is typed against the old connection,
+	// and the page data reloads after. A key still in the box was typed for
+	// the connection the page showed, so it is emptied once the change lands,
+	// or once a refusal shows another connection. keyLost says a key typed
+	// just before (whose save may have landed already) is not used on the new
+	// connection, so the hint says so. A change with no answer in time counts
+	// as not known: the page reloads to show what is stored.
 	// Returns 'changed', 'stale' (refused, the page now shows the stored
-	// connection) or 'failed' (nothing changed, the page shows the same).
+	// connection) or 'failed' (not known to have changed).
 	async function changeConnection(opts: {
 		action: string;
 		scope: string;
 		fields: Record<string, string>;
+		shown: Connection;
+		shownFields: [provider: string, endpoint: string];
 		keyBox: HTMLInputElement | undefined;
+		key: KeyBox;
+		keyLost: boolean;
 		keyCleared: () => void;
+		// What the question counted (or that there was nothing to ask about):
+		// the server refuses a change that would clear anything else.
+		mayClear: string[];
 	}): Promise<'changed' | 'stale' | 'failed'> {
 		const body = new FormData();
 		for (const [name, value] of Object.entries(opts.fields)) body.set(name, value);
+		body.set(opts.shownFields[0], opts.shown.provider);
+		body.set(opts.shownFields[1], opts.shown.endpoint);
+		body.set('mayClear', opts.mayClear.join(','));
 		const notSaved: ActionResult = {
 			type: 'failure',
 			status: 500,
@@ -101,7 +174,8 @@
 			const response = await fetch(ownAction(opts.action), {
 				method: 'POST',
 				headers: { accept: 'application/json', 'x-sveltekit-action': 'true' },
-				body
+				body,
+				signal: AbortSignal.timeout(SAVE_TIME_LIMIT_MS)
 			});
 			result = deserialize(await response.text());
 		} catch {
@@ -114,9 +188,15 @@
 				: result.type === 'failure' && result.status === 409
 					? 'stale'
 					: 'failed';
-		if (outcome !== 'failed' && opts.keyBox?.value) {
-			opts.keyBox.value = '';
+		if (outcome !== 'failed' && (opts.keyBox?.value || (outcome === 'changed' && opts.keyLost))) {
+			opts.key.empty(opts.keyBox);
 			opts.keyCleared();
+		}
+		// A save of the form refused just before keeps its text in the boxes,
+		// so the change's "Saved." must not read as covering it (#2008).
+		if (result.type === 'success' && opts.key.takeRefused()) {
+			const said = (result.data?.message as string | undefined) ?? 'Saved.';
+			result = { ...result, data: { ...result.data, message: `${said} ${REFUSED_BEFORE}` } };
 		}
 		await applyAction(result);
 		await reloadKeepingTyped(invalidateAll);
@@ -152,6 +232,78 @@
 			heldBoxes.add(box);
 			box.addEventListener('blur', () => heldBoxes.delete(box) && run(), { once: true });
 		});
+	}
+
+	const REFUSED_BEFORE =
+		'A change you made on this form just before was not saved, because the provider or base URL had changed somewhere else. Check the settings below and make it again.';
+
+	// Whether a field of the form matching `name` holds something: what is
+	// saved, and a change still on its way, which the page data does not show
+	// yet (#2003).
+	function filled(form: HTMLFormElement | undefined, name: (field: string) => boolean): boolean {
+		if (!form) return false;
+		return [...new FormData(form).entries()].some(
+			([field, value]) => name(field) && String(value).trim() !== ''
+		);
+	}
+	function hasParams(params: Record<string, unknown> | undefined): boolean {
+		return !!params && Object.keys(params).length > 0;
+	}
+
+	// An autosaving form whose fields carry the values the page showed (a
+	// hidden `<name>Shown` or `shown-<name>` field; the server writes a field
+	// only when it differs). A save queued behind one in flight was made before
+	// that one's reload, so its shown values are the older ones: when the save
+	// ahead lands, the queued one gets the values it stored as its shown ones,
+	// or putting a field back (10, 50, then 10) would read as no change. It
+	// also counts the form's saves on their way, so a change of connection
+	// can wait for them (`settled`).
+	function shownValues(submit: SubmitFunction) {
+		let form: HTMLFormElement | undefined;
+		let sending = 0;
+		let carried: [string, string][] | null = null;
+		const shownPairs = (data: FormData): [string, string][] =>
+			[...data.keys()].flatMap((name) => {
+				const field = name.startsWith('shown-')
+					? name.slice('shown-'.length)
+					: name.endsWith('Shown')
+						? name.slice(0, -'Shown'.length)
+						: null;
+				if (field === null) return [];
+				// A checkbox posts nothing when unchecked.
+				const value = data.get(field);
+				return [[name, value === null ? 'off' : String(value)] as [string, string]];
+			});
+		return {
+			submit: (async (input) => {
+				form = input.formElement;
+				const plain = !input.submitter?.hasAttribute('formaction');
+				const after = await submit(input);
+				if (typeof after !== 'function' || !plain) return after;
+				if (carried) {
+					for (const [name, value] of carried) {
+						if (input.formData.has(name)) input.formData.set(name, value);
+					}
+					carried = null;
+				}
+				const posted = shownPairs(input.formData);
+				sending += 1;
+				return async (answer) => {
+					// Before the answer is applied, which sends the queued save.
+					if (answer.result.type === 'success' && saveHeld(input.formElement)) carried = posted;
+					try {
+						await after(answer);
+					} finally {
+						sending -= 1;
+					}
+				};
+			}) satisfies SubmitFunction,
+			async settled() {
+				while (sending > 0 || (form && saveHeld(form))) {
+					await new Promise((resolve) => setTimeout(resolve, 50));
+				}
+			}
+		};
 	}
 
 	// The origin and host of a URL; both empty for no URL, null for text that
@@ -225,10 +377,21 @@
 	// A discovery result must outlive the action data that carried it: with
 	// role picks saving on change, the next save would otherwise wipe the list
 	// after the first pick.
+	// It belongs to the connection it ran on, and goes once the page shows
+	// another, however that came in (a reload, a reply that was lost).
 	let discoveredModels = $state<DiscoveredModel[]>([]);
+	let discoveredFor: string | null = null;
+	const connectionShown = $derived(`${data.assistant.provider} ${data.assistant.endpoint}`);
 	$effect(() => {
 		if (form?.scope === 'assistant-discover' && 'models' in form) {
 			discoveredModels = form.models as DiscoveredModel[];
+			discoveredFor = untrack(() => connectionShown);
+		}
+	});
+	$effect(() => {
+		if (discoveredFor !== null && discoveredFor !== connectionShown) {
+			discoveredModels = [];
+			discoveredFor = null;
 		}
 	});
 	// A save's notice that came before the discovery answer is added to it (see
@@ -352,31 +515,61 @@
 	const extraParamsShown = $derived(!anthropicShown);
 	let apiKeyField = $state<HTMLInputElement>();
 	let endpointBox = $state<HTMLInputElement>();
+	let endpointForm = $state<HTMLFormElement>();
 	// A change of connection, or a refusal, emptied a key the writer had typed (#1980).
 	let apiKeyCleared = $state(false);
+	const assistantKey = keyBox({
+		name: 'apiKey',
+		shownFields: ['shownProvider', 'shownEndpoint'],
+		shown: () => ({ provider: data.assistant.provider, endpoint: data.assistant.endpoint }),
+		cleared: () => (apiKeyCleared = true),
+		typed: () => (apiKeyCleared = false)
+	});
+	const endpointSaves = shownValues(saveAssistantEndpoint);
 	const saveEndpointForm = unlessChanging(
-		clearingKeyWhenStale(
-			saveAssistantEndpoint,
-			() => apiKeyField,
-			() => (apiKeyCleared = true)
-		),
+		assistantKey.submit(endpointSaves.submit),
 		() => assistantChanging !== null
 	);
-	async function changeAssistantConnection(provider: string, endpoint: string) {
+	const modelsSaves = shownValues(autosaveSubmit);
+	// A change of connection waits for the saves of the forms it clears on
+	// their way, so what it asks about is what they stored.
+	let assistantSettling = $state(false);
+	async function assistantSettled() {
+		assistantSettling = true;
+		try {
+			await Promise.all([endpointSaves.settled(), modelsSaves.settled()]);
+		} finally {
+			assistantSettling = false;
+		}
+	}
+	// The custom base URL a switch to a preset left, put back by a switch to
+	// Custom endpoint on this page.
+	let lastCustomEndpoint = '';
+	async function changeAssistantConnection(
+		provider: string,
+		endpoint: string,
+		shown: Connection,
+		keyLost: boolean,
+		mayClear: ConnectionClear[]
+	) {
 		assistantChanging = { provider: provider as PageData['assistant']['provider'], endpoint };
 		const outcome = await changeConnection({
 			action: 'switchAssistantConnection',
 			scope: 'assistant-endpoint',
-			fields: {
-				provider,
-				endpoint,
-				shownProvider: data.assistant.provider,
-				shownEndpoint: data.assistant.endpoint
-			},
+			fields: { provider, endpoint },
+			shown,
+			shownFields: ['shownProvider', 'shownEndpoint'],
 			keyBox: apiKeyField,
-			keyCleared: () => (apiKeyCleared = true)
+			key: assistantKey,
+			keyLost,
+			keyCleared: () => (apiKeyCleared = true),
+			mayClear
 		});
-		if (outcome === 'changed') discoveredModels = [];
+		// What the last discovery found belongs to the connection it ran on.
+		if (outcome !== 'failed') discoveredModels = [];
+		if (outcome === 'changed' && shown.provider === 'custom' && provider !== 'custom') {
+			lastCustomEndpoint = shown.endpoint;
+		}
 		assistantChanging = null;
 		// The box shows the stored URL, or what was typed when it was refused
 		// as it stands (not a URL), so it can be corrected.
@@ -385,28 +578,61 @@
 			endpointBox.value = outcome === 'failed' ? endpoint : data.assistant.endpoint;
 		}
 	}
-	// A switch clears the saved key and the model picks on the server, so it
-	// asks first when there is something to lose.
+	const typedPrices = () =>
+		Object.keys(manualPricing).length > 0 ||
+		filled(modelsForm, (name) => name.startsWith('price-'));
+	// What a switch of provider clears on the server: what the page data shows,
+	// once the forms' saves have landed, and what the forms still hold (a key
+	// in its box). The switch posts this list, and the server refuses it if
+	// it would clear anything else (saved in another tab meanwhile).
+	function providerSwitchClears(keyTyped: boolean): ConnectionClear[] {
+		const roles = new Set<string>(ROLE_META.map((role) => role.id));
+		const clears: [ConnectionClear, boolean][] = [
+			['key', data.assistant.hasKey || keyTyped],
+			[
+				'picks',
+				Object.values(savedModels).some(Boolean) || filled(modelsForm, (name) => roles.has(name))
+			],
+			['scopeModels', data.scopeModels.length > 0],
+			[
+				'extraParams',
+				hasParams(data.assistant.extraParams) ||
+					ROLE_META.some((role) => hasParams(savedTuning[role.id]?.extraParams)) ||
+					filled(modelsForm, (name) => name.endsWith('-extraParams')) ||
+					filled(endpointForm, (name) => name === 'extraParams')
+			],
+			['prices', typedPrices()]
+		];
+		return clears.filter(([, clears]) => clears).map(([kind]) => kind);
+	}
+	function clearsPhrase(kinds: ConnectionClear[]): string {
+		return `This clears ${listPhrase(kinds.map((kind) => CONNECTION_CLEAR_PHRASE[kind]))}.`;
+	}
+	// A switch clears the saved key, the model choices and the extra settings
+	// on the server, so it asks first when there is something to lose.
 	async function switchProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		const provider = select.value;
-		if (provider === data.assistant.provider || assistantChanging) return;
-		const hasPicks = Object.values(savedModels).some(Boolean);
-		// A key still in the box may be saving, and lands before the switch.
-		const hasKey = data.assistant.hasKey || !!apiKeyField?.value;
-		const ask = hasKey || hasPicks || Object.keys(manualPricing).length > 0;
+		if (provider === data.assistant.provider || assistantChanging || assistantSettling) return;
+		await assistantSettled();
+		const shown = { provider: data.assistant.provider, endpoint: data.assistant.endpoint };
+		if (provider === shown.provider) return;
+		// A key still in the box has not been saved, and would be saved first.
+		const keyTyped = !!apiKeyField?.value;
+		const cleared = providerSwitchClears(keyTyped);
 		const go =
-			!ask ||
+			cleared.length === 0 ||
 			(await askConfirm({
 				title: 'Switch provider?',
-				body: 'Your saved API key, the models picked for each role, and any prices you typed are cleared.',
+				body: clearsPhrase(cleared),
 				confirmLabel: 'Switch provider'
 			}));
 		if (!go) {
 			select.value = data.assistant.provider;
 			return;
 		}
-		await changeAssistantConnection(provider, '');
+		const endpoint = provider === 'custom' ? lastCustomEndpoint : '';
+		await changeAssistantConnection(provider, endpoint, shown, keyTyped, cleared);
 	}
 	// A new custom base URL applies when the box loses focus. Another server
 	// clears the saved key and the typed prices, so it asks first.
@@ -414,33 +640,34 @@
 		const box = event.currentTarget;
 		onRealChange(box, async () => {
 			const endpoint = box.value.trim();
-			const stored = data.assistant.endpoint;
-			if (endpoint === stored || assistantChanging) return;
+			if (endpoint === data.assistant.endpoint || assistantChanging || assistantSettling) return;
+			await assistantSettled();
+			const shown = { provider: data.assistant.provider, endpoint: data.assistant.endpoint };
+			const stored = shown.endpoint;
+			if (endpoint === stored) return;
 			const from = urlParts(stored);
 			const to = urlParts(endpoint);
-			const cleared =
-				stored && from && to
-					? [
-							(data.assistant.hasKey || !!apiKeyField?.value) && from.origin !== to.origin
-								? 'your saved API key'
-								: '',
-							Object.keys(manualPricing).length > 0 && from.host !== to.host
-								? 'the prices you typed'
-								: ''
-						].filter(Boolean)
-					: [];
+			// The key goes on any change of address (a port or http and https
+			// included), the typed prices only on another host.
+			const keyGoes = !!stored && !!from && !!to && from.origin !== to.origin;
+			const keyTyped = keyGoes && !!apiKeyField?.value;
+			const clears: [ConnectionClear, boolean][] = [
+				['key', keyGoes && (data.assistant.hasKey || keyTyped)],
+				['prices', !!stored && !!from && !!to && from.host !== to.host && typedPrices()]
+			];
+			const cleared = clears.filter(([, clears]) => clears).map(([kind]) => kind);
 			const go =
 				cleared.length === 0 ||
 				(await askConfirm({
 					title: 'Change base URL?',
-					body: `This clears ${cleared.join(' and ')}.`,
+					body: clearsPhrase(cleared),
 					confirmLabel: 'Change base URL'
 				}));
 			if (!go) {
-				box.value = stored;
+				box.value = data.assistant.endpoint;
 				return;
 			}
-			await changeAssistantConnection('custom', endpoint);
+			await changeAssistantConnection('custom', endpoint, shown, keyTyped, cleared);
 		});
 	}
 	// The guide follows the live select, like the provider-specific controls.
@@ -484,35 +711,76 @@
 	const embeddingPreset = $derived(data.embeddingProviders.find((p) => p.id === embeddingProvider));
 	let embeddingKeyField = $state<HTMLInputElement>();
 	let embeddingsEndpointBox = $state<HTMLInputElement>();
+	let embeddingsForm = $state<HTMLFormElement>();
 	let embeddingKeyCleared = $state(false);
+	const embeddingsKey = keyBox({
+		name: 'embeddingsApiKey',
+		shownFields: ['embeddingsShownProvider', 'embeddingsShownEndpoint'],
+		shown: () => ({ provider: data.embeddings.provider, endpoint: data.embeddings.endpoint }),
+		cleared: () => (embeddingKeyCleared = true),
+		typed: () => (embeddingKeyCleared = false)
+	});
+	const embeddingsSaves = shownValues(saveEmbeddings);
 	const saveEmbeddingsForm = unlessChanging(
-		clearingKeyWhenStale(
-			saveEmbeddings,
-			() => embeddingKeyField,
-			() => (embeddingKeyCleared = true)
-		),
+		embeddingsKey.submit(embeddingsSaves.submit),
 		() => embeddingsChanging !== null
 	);
-	async function changeEmbeddingsConnection(provider: string, endpoint: string) {
+	let embeddingsSettling = $state(false);
+	async function embeddingsSettled() {
+		embeddingsSettling = true;
+		try {
+			await embeddingsSaves.settled();
+		} finally {
+			embeddingsSettling = false;
+		}
+	}
+	let lastCustomEmbeddingsEndpoint = '';
+	async function changeEmbeddingsConnection(
+		provider: string,
+		endpoint: string,
+		shown: Connection,
+		keyLost: boolean,
+		mayClear: ('model' | 'price')[]
+	) {
 		embeddingsChanging = { provider: provider as PageData['embeddings']['provider'], endpoint };
 		const outcome = await changeConnection({
 			action: 'switchEmbeddingsConnection',
 			scope: 'embeddings',
-			fields: {
-				embeddingsProvider: provider,
-				embeddingsEndpoint: endpoint,
-				embeddingsShownProvider: data.embeddings.provider,
-				embeddingsShownEndpoint: data.embeddings.endpoint
-			},
+			fields: { embeddingsProvider: provider, embeddingsEndpoint: endpoint },
+			shown,
+			shownFields: ['embeddingsShownProvider', 'embeddingsShownEndpoint'],
 			keyBox: embeddingKeyField,
-			keyCleared: () => (embeddingKeyCleared = true)
+			key: embeddingsKey,
+			keyLost,
+			keyCleared: () => (embeddingKeyCleared = true),
+			mayClear
 		});
+		if (outcome === 'changed' && shown.provider === 'custom' && provider !== 'custom') {
+			lastCustomEmbeddingsEndpoint = shown.endpoint;
+		}
 		embeddingsChanging = null;
 		await tick();
 		if (embeddingsEndpointBox && !embeddingsEndpointBox.readOnly) {
 			embeddingsEndpointBox.value = outcome === 'failed' ? endpoint : data.embeddings.endpoint;
 		}
 	}
+	// The question for a change of embeddings provider or server: what it
+	// clears, and a key just typed, which stays with the server it was typed
+	// for (its save lands first) and is not used on the new one.
+	function embeddingsChangeBody(kinds: ('price' | 'model')[], keyTyped: boolean): string {
+		const cleared = kinds.map((kind) =>
+			kind === 'price' ? 'the price you typed' : 'the model name'
+		);
+		return [
+			cleared.length > 0 ? `This clears ${listPhrase(cleared)}.` : '',
+			keyTyped ? 'The API key you typed is for the settings shown now, not for the new ones.' : ''
+		]
+			.filter(Boolean)
+			.join(' ');
+	}
+	const embeddingsPriceSet = () =>
+		data.embeddings.pricePerToken !== undefined ||
+		filled(embeddingsForm, (name) => name === 'embeddingsPrice');
 	// A switch clears a typed price and the model name on the server, so it
 	// asks first when there is either to lose. The saved key stays with the
 	// provider it was saved for, and the search index with the server it was
@@ -520,52 +788,60 @@
 	async function switchEmbeddingProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		const provider = select.value;
-		if (provider === data.embeddings.provider || embeddingsChanging) return;
-		const cleared = [
-			data.embeddings.pricePerToken !== undefined ? 'the price you typed' : '',
-			data.embeddings.model ? 'the model name' : ''
-		].filter(Boolean);
+		if (provider === data.embeddings.provider || embeddingsChanging || embeddingsSettling) return;
+		await embeddingsSettled();
+		const shown = { provider: data.embeddings.provider, endpoint: data.embeddings.endpoint };
+		if (provider === shown.provider) return;
+		const keyTyped = !!embeddingKeyField?.value;
+		const kinds: ('price' | 'model')[] = [];
+		if (embeddingsPriceSet()) kinds.push('price');
+		if (data.embeddings.model || filled(embeddingsForm, (name) => name === 'embeddingsModel')) {
+			kinds.push('model');
+		}
 		const go =
-			cleared.length === 0 ||
+			(kinds.length === 0 && !keyTyped) ||
 			(await askConfirm({
 				title: 'Switch embeddings provider?',
-				body: `This clears ${cleared.join(' and ')}.`,
+				body: embeddingsChangeBody(kinds, keyTyped),
 				confirmLabel: 'Switch provider'
 			}));
 		if (!go) {
 			select.value = data.embeddings.provider;
 			return;
 		}
-		await changeEmbeddingsConnection(provider, '');
+		const endpoint = provider === 'custom' ? lastCustomEmbeddingsEndpoint : '';
+		await changeEmbeddingsConnection(provider, endpoint, shown, keyTyped, kinds);
 	}
-	// As changeEndpoint. Another server clears the typed price.
+	// As changeEndpoint. Another server clears the typed price. With the box
+	// emptied, the server set before it was emptied is the one compared, as
+	// on the server (see realServer in embeddings/config.ts).
 	function changeEmbeddingsEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
 		onRealChange(box, async () => {
 			const endpoint = box.value.trim();
-			const stored = data.embeddings.endpoint;
-			if (endpoint === stored || embeddingsChanging) return;
-			const from = urlParts(stored);
+			if (endpoint === data.embeddings.endpoint || embeddingsChanging || embeddingsSettling) return;
+			await embeddingsSettled();
+			const shown = { provider: data.embeddings.provider, endpoint: data.embeddings.endpoint };
+			if (endpoint === shown.endpoint) return;
 			const to = urlParts(endpoint);
-			const ask =
-				!!stored &&
-				!!endpoint &&
-				!!from &&
-				!!to &&
-				data.embeddings.pricePerToken !== undefined &&
-				from.origin !== to.origin;
+			const previous = data.embeddings.previousServer;
+			const moves = !!endpoint && !!to && !!previous && `custom ${to.origin}` !== previous;
+			const cleared: 'price'[] =
+				moves && embeddingsPriceSet() && !data.embeddings.priceForNextServer ? ['price'] : [];
+			// A key typed while the box was empty is for the first base URL entered.
+			const keyTyped = moves && !!shown.endpoint && !!embeddingKeyField?.value;
 			const go =
-				!ask ||
+				(cleared.length === 0 && !keyTyped) ||
 				(await askConfirm({
 					title: 'Change embeddings base URL?',
-					body: 'This clears the price you typed.',
+					body: embeddingsChangeBody(cleared, keyTyped),
 					confirmLabel: 'Change base URL'
 				}));
 			if (!go) {
-				box.value = stored;
+				box.value = data.embeddings.endpoint;
 				return;
 			}
-			await changeEmbeddingsConnection('custom', endpoint);
+			await changeEmbeddingsConnection('custom', endpoint, shown, keyTyped, cleared);
 		});
 	}
 	// Why embeddings are not running yet, once the writer has switched them on.
@@ -928,6 +1204,7 @@
 			<form
 				method="POST"
 				action={ownAction('saveAssistantEndpoint')}
+				bind:this={endpointForm}
 				use:enhance={saveEndpointForm}
 				onchange={autosubmitForm}
 			>
@@ -942,7 +1219,7 @@
 						class="select"
 						data-no-autosave
 						value={selectedProvider}
-						disabled={assistantChanging !== null}
+						disabled={assistantChanging !== null || assistantSettling}
 						onchange={switchProvider}
 					>
 						{#each data.providers as preset (preset.id)}
@@ -1014,12 +1291,13 @@
 							placeholder={data.assistant.hasKey
 								? 'Saved. Leave blank to keep it.'
 								: (activePreset?.keyHint ?? '')}
-							oninput={() => (apiKeyCleared = false)}
+							onbeforeinput={assistantKey.onbeforeinput}
+							oninput={assistantKey.oninput}
 						/>
 						<p class="field-hint">
 							{#if apiKeyCleared}
-								The key you typed was not saved, because the provider or base URL changed. Enter the
-								key for the provider and base URL shown above if they need one.
+								The key you typed is not used here, because the provider or base URL changed. Enter
+								the key for the provider and base URL shown above if they need one.
 							{:else}
 								Leave blank to keep your saved key. Not every endpoint needs one.
 							{/if}
@@ -1028,8 +1306,12 @@
 					{#if anthropicShown}
 						<div class="field">
 							<!-- An unchecked box sends nothing, which is indistinguishable from a
-						     save that never showed it; this marker says the box was on the form. -->
-							<input type="hidden" name="webSearchShown" value="1" />
+						     save that never showed it; this marker says the box was on the form, and what it showed. -->
+							<input
+								type="hidden"
+								name="webSearchShown"
+								value={data.assistant.webSearch ? 'on' : 'off'}
+							/>
 							<label class="check-row">
 								<input type="checkbox" name="webSearch" checked={data.assistant.webSearch} />
 								Let the assistant search the web
@@ -1043,6 +1325,11 @@
 						</div>
 						<div class="field">
 							<label for="cache_ttl">Keep repeated text ready for</label>
+							<input
+								type="hidden"
+								name="cacheTtlShown"
+								value={data.assistant.cacheTtl === '1h' ? '1h' : '5m'}
+							/>
 							<select id="cache_ttl" name="cacheTtl" class="select">
 								<option value="5m" selected={data.assistant.cacheTtl !== '1h'}>5 minutes</option>
 								<option value="1h" selected={data.assistant.cacheTtl === '1h'}>1 hour</option>
@@ -1068,6 +1355,11 @@
 								value={paramsText(data.assistant.extraParams)}
 								placeholder={'{"top_p": 0.9}'}
 							/>
+							<input
+								type="hidden"
+								name="extraParamsShown"
+								value={paramsText(data.assistant.extraParams)}
+							/>
 							<p class="field-hint">
 								Anything else your endpoint expects, written as JSON and sent with every request.
 								Use this for settings Codex has no box for, such as a switch your server needs to
@@ -1078,6 +1370,11 @@
 					{/if}
 					<div class="field">
 						<label for="tool_profile">Tools offered</label>
+						<input
+							type="hidden"
+							name="toolProfileShown"
+							value={data.assistant.toolProfile === 'minimal' ? 'minimal' : 'full'}
+						/>
 						<select id="tool_profile" name="toolProfile" class="select">
 							<option value="full" selected={data.assistant.toolProfile !== 'minimal'}>
 								All tools
@@ -1125,6 +1422,7 @@
 							value={data.assistant.spendCapUsd ?? ''}
 							placeholder="No cap"
 						/>
+						<input type="hidden" name="spendCapUsdShown" value={data.assistant.spendCapUsd ?? ''} />
 						<p class="field-hint">
 							A background run stops once it has spent about this much. Leave it empty for no cap.
 							<a href={resolve('/docs/[topic]', { topic: 'account' })}>How the cap works</a>
@@ -1141,6 +1439,11 @@
 							step="0.01"
 							value={data.assistant.spendWarnUsd ?? ''}
 							placeholder="2.00"
+						/>
+						<input
+							type="hidden"
+							name="spendWarnUsdShown"
+							value={data.assistant.spendWarnUsd ?? ''}
 						/>
 						<p class="field-hint">
 							Before a chapter or whole-story review starts, you are shown what it will send. Above
@@ -1184,182 +1487,206 @@
 				method="POST"
 				action={ownAction('saveAssistantModels')}
 				bind:this={modelsForm}
-				use:enhance={autosaveSubmit}
+				use:enhance={modelsSaves.submit}
 				onchange={autosubmitForm}
 			>
-				<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
-				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
-				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
-				{#if discoveredModels.length > 20}
-					<div class="field">
-						<label for="model_filter">Filter models</label>
-						<input
-							id="model_filter"
-							type="search"
-							class="input"
-							data-no-autosave
-							bind:value={modelFilter}
-							placeholder="Type part of a model name"
-						/>
-						<p class="field-hint">
-							Narrows the lists below. Models you already picked always stay listed.
-						</p>
-					</div>
-				{/if}
-				<div class="role-table">
-					{#each ROLE_META as role (role.id)}
-						<div class="role-row">
-							<div class="role-row-label">
-								<div class="role-row-name">{role.name}</div>
-								<div class="role-row-hint">{role.hint}</div>
-								<div class="role-row-hint">Suggested: {suggestionLine(role.id)}.</div>
-							</div>
-							<div class="role-row-controls">
-								<select class="select" name={role.id}>
-									<option value="" selected={!savedModels[role.id]}>
-										{unpickedLabel(role.id)}
-									</option>
-									{#each modelOptions as model (model)}
-										<option value={model} selected={savedModels[role.id] === model}>
-											{modelLabel(model)}
-										</option>
-									{/each}
-								</select>
-								<div class="role-row-tune">
-									<span class="role-row-summary" title={tuningSummary(role.id)}>
-										{tuningSummary(role.id)}
-									</span>
-									<button
-										type="button"
-										class="btn btn-ghost btn-sm"
-										aria-label="Tune {role.name}"
-										onclick={(event) => openTuning(role, event)}
-									>
-										Tune
-									</button>
-								</div>
-							</div>
+				<!-- Held while the provider or base URL changes, as on the Endpoint form. -->
+				<div
+					class="settings-wait"
+					inert={assistantChanging !== null}
+					aria-busy={assistantChanging !== null}
+				>
+					<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
+					<input type="hidden" name="shownProvider" value={data.assistant.provider} />
+					<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
+					{#if discoveredModels.length > 20}
+						<div class="field">
+							<label for="model_filter">Filter models</label>
+							<input
+								id="model_filter"
+								type="search"
+								class="input"
+								data-no-autosave
+								bind:value={modelFilter}
+								placeholder="Type part of a model name"
+							/>
+							<p class="field-hint">
+								Narrows the lists below. Models you already picked always stay listed.
+							</p>
 						</div>
-					{/each}
-				</div>
-				<p class="field-hint">
-					Pick a model for each role; the suggestion under each name is a good place to start for
-					the provider you picked. Tune opens that role's thinking, temperature, and reply length.
-				</p>
-				{#if tuningRole}
-					<!-- Rendered inside the form so its fields save with the table. Only the
-					     open role's fields are on the form, so the others keep what is stored. -->
-					{#key tuningRole.id}
-						<RoleTuningModal
-							role={tuningRole}
-							suggestion={suggestionLine(tuningRole.id)}
-							saved={savedTuning[tuningRole.id] ?? {}}
-							anthropic={anthropicShown}
-							model={runningModel(tuningRole.id)}
-							contextWindow={savedModels[tuningRole.id]
-								? contextWindow(savedModels[tuningRole.id]!)
-								: undefined}
-							onClose={closeTuning}
-						/>
-					{/key}
-				{/if}
-				{#if chosenModels.length > 0}
+					{/if}
 					<div class="role-table">
-						{#each chosenModels as model (model)}
+						{#each ROLE_META as role (role.id)}
 							<div class="role-row">
 								<div class="role-row-label">
-									<div class="role-row-name">{model}</div>
-									<div class="role-row-hint">
-										{#if discoveredContext[model]}
-											Your endpoint reports {formatNumber(discoveredContext[model])} tokens.
-										{:else}
-											Your endpoint does not report a context window.
-										{/if}
-									</div>
+									<div class="role-row-name">{role.name}</div>
+									<div class="role-row-hint">{role.hint}</div>
+									<div class="role-row-hint">Suggested: {suggestionLine(role.id)}.</div>
 								</div>
 								<div class="role-row-controls">
-									<input
-										class="input"
-										type="number"
-										min="1"
-										step="1"
-										name="context-{model}"
-										aria-label="{model} context window in tokens"
-										value={manualContext[model] ?? ''}
-										placeholder={discoveredContext[model]
-											? String(discoveredContext[model])
-											: 'Context window in tokens'}
-									/>
-									<div class="price-pair" onchange={holdHalfPrice}>
-										<input
-											class="input"
-											type="number"
-											min="0"
-											step="any"
-											name="price-in-{model}"
-											aria-label="{model} price per million tokens sent, in dollars"
-											value={perMillionValue(manualPricing[model]?.prompt)}
-											placeholder={discoveredPricing[model]
-												? perMillionValue(discoveredPricing[model].prompt)
-												: 'Price in'}
-										/>
-										<input
-											class="input"
-											type="number"
-											min="0"
-											step="any"
-											name="price-out-{model}"
-											aria-label="{model} price per million tokens received, in dollars"
-											value={perMillionValue(manualPricing[model]?.completion)}
-											placeholder={discoveredPricing[model]
-												? perMillionValue(discoveredPricing[model].completion)
-												: 'Price out'}
-										/>
+									<input type="hidden" name="shown-{role.id}" value={savedModels[role.id] ?? ''} />
+									<select class="select" name={role.id}>
+										<option value="" selected={!savedModels[role.id]}>
+											{unpickedLabel(role.id)}
+										</option>
+										{#each modelOptions as model (model)}
+											<option value={model} selected={savedModels[role.id] === model}>
+												{modelLabel(model)}
+											</option>
+										{/each}
+									</select>
+									<div class="role-row-tune">
+										<span class="role-row-summary" title={tuningSummary(role.id)}>
+											{tuningSummary(role.id)}
+										</span>
+										<button
+											type="button"
+											class="btn btn-ghost btn-sm"
+											aria-label="Tune {role.name}"
+											onclick={(event) => openTuning(role, event)}
+										>
+											Tune
+										</button>
 									</div>
 								</div>
 							</div>
 						{/each}
 					</div>
 					<p class="field-hint">
-						The context window is how much text a model can take in one request, counted in tokens.
-						Type a number to set it yourself; what you type is kept when you discover models again.
-						Leave a box empty to use what your endpoint reports. If you run the model yourself,
-						enter the size you started the server with, which is often smaller than the model can
-						handle.
+						Pick a model for each role; the suggestion under each name is a good place to start for
+						the provider you picked. Tune opens that role's thinking, temperature, and reply length.
 					</p>
-					<p class="field-hint">
-						Prices are in dollars per million tokens: what you send (in) and what the model writes
-						back (out). If your endpoint does not report prices, look them up on your provider's
-						pricing page and type both in. Cost estimates and the spend cap need them. What you type
-						is kept when you discover models again; leave both boxes empty to use what your endpoint
-						reports. If you switch provider or move a custom endpoint to another server, the prices
-						you typed are cleared, so enter them again.
-					</p>
-				{/if}
-				<div class="settings-actions">
-					{#if form?.scope === 'assistant-discover' && 'models' in form}
-						<FormStatus
-							success={`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.${discoverNotice(form) ? ` ${discoverNotice(form)}` : ''}`}
-						/>
-					{:else}
-						<FormStatus
-							error={(form?.scope === 'assistant-discover' || form?.scope === 'assistant-models') &&
-							form.message
-								? form.message
-								: null}
-							success={form?.scope === 'assistant-models' && form.saved ? 'Saved.' : null}
-						/>
+					{#if tuningRole}
+						<!-- Rendered inside the form so its fields save with the table. Only the
+					     open role's fields are on the form, so the others keep what is stored. -->
+						{#key tuningRole.id}
+							<RoleTuningModal
+								role={tuningRole}
+								suggestion={suggestionLine(tuningRole.id)}
+								saved={savedTuning[tuningRole.id] ?? {}}
+								anthropic={anthropicShown}
+								model={runningModel(tuningRole.id)}
+								contextWindow={savedModels[tuningRole.id]
+									? contextWindow(savedModels[tuningRole.id]!)
+									: undefined}
+								onClose={closeTuning}
+							/>
+						{/key}
 					{/if}
-					<!-- Saves nothing, so it goes at once, beside the form's saves. -->
-					<button
-						type="submit"
-						class="btn btn-ghost"
-						formaction={ownAction('discoverAssistantModels')}
-						data-no-autosave
-						data-scope="assistant-discover"
-					>
-						Discover models
-					</button>
+					{#if chosenModels.length > 0}
+						<div class="role-table">
+							{#each chosenModels as model (model)}
+								<div class="role-row">
+									<div class="role-row-label">
+										<div class="role-row-name">{model}</div>
+										<div class="role-row-hint">
+											{#if discoveredContext[model]}
+												Your endpoint reports {formatNumber(discoveredContext[model])} tokens.
+											{:else}
+												Your endpoint does not report a context window.
+											{/if}
+										</div>
+									</div>
+									<div class="role-row-controls">
+										<input
+											type="hidden"
+											name="shown-context-{model}"
+											value={manualContext[model] ?? ''}
+										/>
+										<input
+											class="input"
+											type="number"
+											min="1"
+											step="1"
+											name="context-{model}"
+											aria-label="{model} context window in tokens"
+											value={manualContext[model] ?? ''}
+											placeholder={discoveredContext[model]
+												? String(discoveredContext[model])
+												: 'Context window in tokens'}
+										/>
+										<input
+											type="hidden"
+											name="shown-price-in-{model}"
+											value={perMillionValue(manualPricing[model]?.prompt)}
+										/>
+										<input
+											type="hidden"
+											name="shown-price-out-{model}"
+											value={perMillionValue(manualPricing[model]?.completion)}
+										/>
+										<div class="price-pair" onchange={holdHalfPrice}>
+											<input
+												class="input"
+												type="number"
+												min="0"
+												step="any"
+												name="price-in-{model}"
+												aria-label="{model} price per million tokens sent, in dollars"
+												value={perMillionValue(manualPricing[model]?.prompt)}
+												placeholder={discoveredPricing[model]
+													? perMillionValue(discoveredPricing[model].prompt)
+													: 'Price in'}
+											/>
+											<input
+												class="input"
+												type="number"
+												min="0"
+												step="any"
+												name="price-out-{model}"
+												aria-label="{model} price per million tokens received, in dollars"
+												value={perMillionValue(manualPricing[model]?.completion)}
+												placeholder={discoveredPricing[model]
+													? perMillionValue(discoveredPricing[model].completion)
+													: 'Price out'}
+											/>
+										</div>
+									</div>
+								</div>
+							{/each}
+						</div>
+						<p class="field-hint">
+							The context window is how much text a model can take in one request, counted in
+							tokens. Type a number to set it yourself; what you type is kept when you discover
+							models again. Leave a box empty to use what your endpoint reports. If you run the
+							model yourself, enter the size you started the server with, which is often smaller
+							than the model can handle.
+						</p>
+						<p class="field-hint">
+							Prices are in dollars per million tokens: what you send (in) and what the model writes
+							back (out). If your endpoint does not report prices, look them up on your provider's
+							pricing page and type both in. Cost estimates and the spend cap need them. What you
+							type is kept when you discover models again; leave both boxes empty to use what your
+							endpoint reports. If you switch provider or move a custom endpoint to another server,
+							the prices you typed are cleared, so enter them again.
+						</p>
+					{/if}
+					<div class="settings-actions">
+						{#if form?.scope === 'assistant-discover' && 'models' in form}
+							<FormStatus
+								success={`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.${discoverNotice(form) ? ` ${discoverNotice(form)}` : ''}`}
+							/>
+						{:else}
+							<FormStatus
+								error={(form?.scope === 'assistant-discover' ||
+									form?.scope === 'assistant-models') &&
+								form.message
+									? form.message
+									: null}
+								success={form?.scope === 'assistant-models' && form.saved ? 'Saved.' : null}
+							/>
+						{/if}
+						<!-- Saves nothing, so it goes at once, beside the form's saves. -->
+						<button
+							type="submit"
+							class="btn btn-ghost"
+							formaction={ownAction('discoverAssistantModels')}
+							data-no-autosave
+							data-scope="assistant-discover"
+						>
+							Discover models
+						</button>
+					</div>
 				</div>
 			</form>
 		</div>
@@ -1380,6 +1707,7 @@
 			<form
 				method="POST"
 				action={ownAction('saveEmbeddings')}
+				bind:this={embeddingsForm}
 				use:enhance={saveEmbeddingsForm}
 				onchange={autosubmitForm}
 			>
@@ -1392,6 +1720,11 @@
 					aria-busy={embeddingsChanging !== null}
 				>
 					<div class="field">
+						<input
+							type="hidden"
+							name="embeddingsEnabledShown"
+							value={data.embeddings.enabled ? 'on' : 'off'}
+						/>
 						<label class="check-row">
 							<input type="checkbox" name="embeddingsEnabled" checked={data.embeddings.enabled} />
 							Use embeddings
@@ -1408,7 +1741,7 @@
 						class="select"
 						data-no-autosave
 						value={embeddingProvider}
-						disabled={embeddingsChanging !== null}
+						disabled={embeddingsChanging !== null || embeddingsSettling}
 						onchange={switchEmbeddingProvider}
 					>
 						{#each data.embeddingProviders as preset (preset.id)}
@@ -1488,12 +1821,13 @@
 							placeholder={data.embeddings.hasKey
 								? 'Saved. Leave blank to keep it.'
 								: (embeddingPreset?.keyHint ?? '')}
-							oninput={() => (embeddingKeyCleared = false)}
+							onbeforeinput={embeddingsKey.onbeforeinput}
+							oninput={embeddingsKey.oninput}
 						/>
 						<p class="field-hint">
 							{#if embeddingKeyCleared}
-								The key you typed was not saved, because the provider or base URL changed. Enter the
-								key for the provider and base URL shown above if they need one.
+								The key you typed is not used here, because the provider or base URL changed. Enter
+								the key for the provider and base URL shown above if they need one.
 							{:else}
 								Leave blank to keep your saved key. A server on your own machine usually needs none.
 							{/if}
@@ -1511,6 +1845,7 @@
 							value={data.embeddings.model}
 							placeholder={embeddingPreset?.suggestedModel ?? 'nomic-embed-text'}
 						/>
+						<input type="hidden" name="embeddingsModelShown" value={data.embeddings.model} />
 						<p class="field-hint">
 							The embeddings model's name exactly as your provider lists it.
 							{#if data.embeddings.dimensions}
@@ -1529,6 +1864,11 @@
 							step="any"
 							value={perMillionValue(data.embeddings.pricePerToken)}
 							placeholder="No price"
+						/>
+						<input
+							type="hidden"
+							name="embeddingsPriceShown"
+							value={perMillionValue(data.embeddings.pricePerToken)}
 						/>
 						<p class="field-hint">
 							Look it up on your provider's pricing page. Enter 0 for a model on your own machine.

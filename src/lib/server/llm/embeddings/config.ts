@@ -35,8 +35,9 @@ export type StoredEmbeddingsConfig = {
 	// before this was recorded, which belongs to the server stored with it.
 	keyServer?: string;
 	// While a custom base URL is empty: the server set before it was emptied,
-	// if any. The price, a move and a stale index are judged against it, so
-	// emptying the box and entering a URL again reads as one change.
+	// or the provider switched from, if any. The price, a move and a stale
+	// index are judged against it, so emptying the box and entering a URL
+	// again reads as one change.
 	lastServer?: string;
 	// The price was typed while a custom base URL was empty: like the key, it
 	// is for the first base URL entered.
@@ -133,7 +134,9 @@ export async function storyMuted(db: Database, storyId: string): Promise<boolean
 }
 
 // A key-free view for the account page. hasKey says whether a key is saved
-// for the server the settings name now.
+// for the server the settings name now. previousServer is the server a new
+// base URL is judged against (see realServer), so the page can tell whether
+// it would clear the price.
 export type EmbeddingsView = Omit<
 	StoredEmbeddingsConfig,
 	'apiKeyEnc' | 'keyServer' | 'lastServer'
@@ -141,6 +144,7 @@ export type EmbeddingsView = Omit<
 	hasKey: boolean;
 	ready: boolean;
 	server: string;
+	previousServer?: string;
 };
 
 export async function embeddingsView(db: Database, userId: string): Promise<EmbeddingsView> {
@@ -154,7 +158,9 @@ export async function embeddingsView(db: Database, userId: string): Promise<Embe
 		dimensions: config.dimensions,
 		hasKey: usableKeyEnc(config) !== null,
 		ready: embeddingsReady(assistantEnabled, config),
-		server: embeddingsServer(config)
+		server: embeddingsServer(config),
+		previousServer: realServer(config),
+		priceForNextServer: config.priceForNextServer
 	};
 }
 
@@ -264,6 +270,8 @@ export type SaveEmbeddingsInput = {
 	// The connection the form was shown with (see SaveAccountInput.shownProvider).
 	shownProvider?: EmbeddingProviderId;
 	shownEndpoint?: string;
+	// What a change of connection may clear (see SaveAccountInput.mayClear).
+	mayClear?: ('model' | 'price')[];
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -348,6 +356,8 @@ async function writeEmbeddingsConfig(
 	// ever set: a price typed for a custom server is not the new provider's.
 	const serverChanged =
 		server !== NO_CUSTOM_SERVER && server !== previous && (!!previous || providerChanged);
+	// Also set on a switch from a preset to a custom server with no base URL
+	// yet: the preset is then the server set before.
 	const lastServer = server === NO_CUSTOM_SERVER ? previous : undefined;
 	const modelChanged = !!existing.model && model !== existing.model;
 	const moved = serverChanged || modelChanged;
@@ -382,6 +392,18 @@ async function writeEmbeddingsConfig(
 		!typed &&
 		existing.pricePerToken !== undefined &&
 		!keptForServer;
+	if (
+		input.mayClear &&
+		((modelCleared && !input.mayClear.includes('model')) ||
+			(dropPrice && !input.mayClear.includes('price')))
+	) {
+		return {
+			ok: false,
+			stale: true,
+			reason:
+				'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
+		};
+	}
 	const pricePerToken = dropPrice ? undefined : sent;
 	const priceForNextServer =
 		server === NO_CUSTOM_SERVER &&

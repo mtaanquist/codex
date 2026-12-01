@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { users } from '../../src/lib/server/db/schema';
+import { embeddingIndexes, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 
@@ -34,6 +34,13 @@ vi.mock('#lib/server/llm/models', () => ({
 	})
 }));
 
+// A move of the embeddings model or server stops the writer's index jobs.
+const cancelEmbeddingsJobs = vi.fn<(userId: string) => Promise<number>>(async () => 0);
+vi.mock('#lib/server/jobs', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/server/jobs')>()),
+	cancelEmbeddingsJobs
+}));
+
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
@@ -63,6 +70,7 @@ beforeEach(async () => {
 		})
 		.returning({ id: users.id });
 	userId = user.id;
+	cancelEmbeddingsJobs.mockClear();
 });
 
 afterAll(async () => {
@@ -411,6 +419,120 @@ describe('saveAssistantEndpoint spend fields', () => {
 	});
 });
 
+// #2007: every field rides every save, so a tab loaded before another tab's
+// change must not put the old value back with an unrelated save.
+describe('saveAssistantEndpoint fields shown unchanged', () => {
+	const SHOWN_AS_LOADED = {
+		spendCapUsd: '10',
+		spendCapUsdShown: '10',
+		spendWarnUsd: '3',
+		spendWarnUsdShown: '3',
+		toolProfile: 'full',
+		toolProfileShown: 'full',
+		cacheTtl: '5m',
+		cacheTtlShown: '5m',
+		extraParams: '{"top_p":0.9}',
+		extraParamsShown: '{"top_p":0.9}',
+		webSearchShown: 'off'
+	};
+
+	it('leaves what another tab changed when they are posted as the page loaded them', async () => {
+		await storeConfig({
+			spendCapUsd: 2,
+			spendWarnUsd: 1,
+			toolProfile: 'minimal',
+			cacheTtl: '1h',
+			extraParams: { min_p: 0.1 },
+			webSearch: true
+		});
+		const result = await saveEndpoint({ ...SHOWN_AS_LOADED, apiKey: 'sk-local' });
+		expect(result).toEqual({ scope: 'assistant-endpoint', saved: true });
+		expect(await stored()).toMatchObject({
+			hasKey: true,
+			spendCapUsd: 2,
+			spendWarnUsd: 1,
+			toolProfile: 'minimal',
+			cacheTtl: '1h',
+			extraParams: { min_p: 0.1 },
+			webSearch: true
+		});
+	});
+
+	it('writes each field the writer changed from what the page showed', async () => {
+		await storeConfig({ spendCapUsd: 10, spendWarnUsd: 3, extraParams: { top_p: 0.9 } });
+		await saveEndpoint({
+			...SHOWN_AS_LOADED,
+			spendCapUsd: '',
+			spendWarnUsd: '4',
+			toolProfile: 'minimal',
+			cacheTtl: '1h',
+			extraParams: '',
+			webSearch: 'on'
+		});
+		const view = await stored();
+		expect(view).toMatchObject({
+			spendWarnUsd: 4,
+			toolProfile: 'minimal',
+			cacheTtl: '1h',
+			webSearch: true
+		});
+		expect(view.spendCapUsd).toBeUndefined();
+		expect(view.extraParams ?? {}).toEqual({});
+	});
+
+	it('turns web search off only when the box was shown on', async () => {
+		await storeConfig({ webSearch: true });
+		await saveEndpoint({ webSearchShown: 'off' });
+		expect((await stored()).webSearch).toBe(true);
+		await saveEndpoint({ webSearchShown: 'on' });
+		expect((await stored()).webSearch).toBe(false);
+	});
+});
+
+// Round 14 review M2: the Models form's picks, context windows and prices.
+describe('saveAssistantModels fields shown unchanged', () => {
+	it('keeps what another tab changed when posted as the page loaded them', async () => {
+		await storeConfig({
+			models: { chat: 'newer-model' },
+			modelContextManual: { m: 64000 },
+			modelPricingManual: { m: { prompt: 0.000003, completion: 0.00001 } }
+		});
+		await saveModels({
+			shownProvider: 'custom',
+			shownEndpoint: 'http://local/v1',
+			chat: 'older-model',
+			'shown-chat': 'older-model',
+			'context-m': '32000',
+			'shown-context-m': '32000',
+			'price-in-m': '1',
+			'shown-price-in-m': '1',
+			'price-out-m': '2',
+			'shown-price-out-m': '2'
+		});
+		const view = await stored();
+		expect(view.models).toEqual({ chat: 'newer-model' });
+		expect(view.modelContextManual).toEqual({ m: 64000 });
+		expect(view.modelPricingManual?.m?.prompt).toBeCloseTo(0.000003, 12);
+	});
+
+	it('writes what the writer changed, and clears a pick emptied', async () => {
+		await storeConfig({ models: { chat: 'a', reviewer: 'b' } });
+		await saveModels({
+			chat: '',
+			'shown-chat': 'a',
+			reviewer: 'b',
+			'shown-reviewer': 'b',
+			'price-in-m': '1',
+			'shown-price-in-m': '',
+			'price-out-m': '2',
+			'shown-price-out-m': ''
+		});
+		const view = await stored();
+		expect(view.models).toEqual({ reviewer: 'b' });
+		expect(view.modelPricingManual?.m?.completion).toBeCloseTo(0.000002, 12);
+	});
+});
+
 describe('saveAssistantEndpoint lookups per reply', () => {
 	async function storedLimit() {
 		const [row] = await db
@@ -475,6 +597,97 @@ describe('switchAssistantConnection', () => {
 		expect(view.modelPricing ?? {}).toEqual({});
 		expect(view.modelContext ?? {}).toEqual({});
 		expect(view.extraParams ?? {}).toEqual({});
+	});
+
+	// #2006: what a switch clears that the page does not show as gone.
+	it('names the universe and story model choices and the extra settings it cleared', async () => {
+		await storeConfig({ tuning: { chat: { extraParams: { top_k: 20 } } } });
+		const [universe] = await db
+			.insert(universes)
+			.values({
+				ownerId: userId,
+				name: 'Tides',
+				slug: 'tides',
+				llmConfig: { models: { chat: 'local-model' } }
+			})
+			.returning({ id: universes.id });
+		await db.insert(stories).values({
+			universeId: universe.id,
+			ownerId: userId,
+			title: 'Ebb',
+			slug: 'ebb',
+			llmConfig: { enabled: false, models: { review: 'local-model' } }
+		});
+		const result = (await switchConnection({ provider: 'openai' })) as { message: string };
+		expect(result.message).toBe(
+			'Saved. The models chosen for your universes and stories, and your extra request settings were cleared because the provider or base URL changed.'
+		);
+		const [story] = await db.select({ llmConfig: stories.llmConfig }).from(stories);
+		expect(story.llmConfig).toEqual({ enabled: false });
+		expect((await stored()).tuning.chat?.extraParams).toBeUndefined();
+	});
+
+	it('says nothing more when the switch had nothing else to clear', async () => {
+		expect(await switchConnection({ provider: 'openai' })).toEqual({
+			scope: 'assistant-endpoint',
+			saved: true
+		});
+	});
+
+	it('names account extra settings alone', async () => {
+		await storeConfig({ extraParams: { min_p: 0.05 } });
+		const result = (await switchConnection({ provider: 'openai' })) as { message: string };
+		expect(result.message).toBe(
+			'Saved. Your extra request settings were cleared because the provider or base URL changed.'
+		);
+	});
+
+	it('names the key and the picks it cleared', async () => {
+		await storeConfig({ apiKeyEnc: encryptSecret('sk-local'), models: { chat: 'local-model' } });
+		const result = (await switchConnection({ provider: 'openai' })) as { message: string };
+		expect(result.message).toBe(
+			'Saved. Your API key and the models picked for each role were cleared because the provider or base URL changed.'
+		);
+	});
+
+	// Round 14 review M1: a switch applies only when it clears nothing beyond
+	// what the page asked about; another tab may have saved more meanwhile.
+	it('refuses with 409 a switch that would clear something it did not ask about', async () => {
+		await storeConfig({ apiKeyEnc: encryptSecret('sk-other-tab'), models: { chat: 'm' } });
+		const result = (await switchConnection({ provider: 'openai', mayClear: 'key' })) as Refusal;
+		expect(result.status).toBe(409);
+		expect(result.data?.message).toMatch(/saved somewhere else meanwhile/);
+		expect(await stored()).toMatchObject({
+			provider: 'custom',
+			hasKey: true,
+			models: { chat: 'm' }
+		});
+		const asked = await switchConnection({ provider: 'openai', mayClear: 'key,picks' });
+		expect(asked).toMatchObject({ saved: true });
+		expect((await stored()).provider).toBe('openai');
+	});
+
+	it('refuses a switch that asked about nothing when a universe choice was saved meanwhile', async () => {
+		await db.insert(universes).values({
+			ownerId: userId,
+			name: 'Tides',
+			slug: 'tides',
+			llmConfig: { models: { chat: 'x' } }
+		});
+		const result = (await switchConnection({ provider: 'openai', mayClear: '' })) as Refusal;
+		expect(result.status).toBe(409);
+		const [universe] = await db.select({ llmConfig: universes.llmConfig }).from(universes);
+		expect(universe.llmConfig).toEqual({ models: { chat: 'x' } });
+	});
+
+	it('refuses a base URL change that would clear a key saved meanwhile', async () => {
+		await storeConfig({ apiKeyEnc: encryptSecret('sk-other-tab') });
+		const result = (await switchConnection({
+			endpoint: 'http://elsewhere/v1',
+			mayClear: ''
+		})) as Refusal;
+		expect(result.status).toBe(409);
+		expect((await stored()).hasKey).toBe(true);
 	});
 
 	it('moves a custom endpoint to another server, which clears the key', async () => {
@@ -907,6 +1120,60 @@ describe('saveEmbeddings', () => {
 			});
 		});
 
+		// #2008: a move stops the index jobs running under the old settings and
+		// says so, and says a finished index needs indexing again.
+		it('stops running index jobs on a move and says what is out of date', async () => {
+			await storeEmbeddings({ model: 'nomic-embed-text' });
+			const [universe] = await db
+				.insert(universes)
+				.values({ ownerId: userId, name: 'Tides', slug: 'tides' })
+				.returning({ id: universes.id });
+			await db.insert(embeddingIndexes).values({
+				userId,
+				universeId: universe.id,
+				model: 'nomic-embed-text',
+				server: 'custom http://localhost:11434',
+				completedAt: new Date()
+			});
+			cancelEmbeddingsJobs.mockResolvedValueOnce(1);
+			const result = (await switchEmbeddings({
+				embeddingsEndpoint: 'http://other-server/v1'
+			})) as { message: string };
+			expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+			expect(result.message).toMatch(
+				/Your search index was made with the previous model or server/
+			);
+			expect(result.message).toMatch(/Indexing that was running has stopped/);
+		});
+
+		it('stops nothing when the server stays the same', async () => {
+			await storeEmbeddings({ model: 'nomic-embed-text' });
+			const result = await switchEmbeddings({ embeddingsEndpoint: 'http://localhost:11434/v2' });
+			expect(result).toEqual({ scope: 'embeddings', saved: true });
+			expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
+		});
+
+		// #2003: the page judges a new base URL against the server set before
+		// the box was emptied, as the save does.
+		it('shows the server a new base URL is judged against while the box is empty', async () => {
+			await storeEmbeddings({ pricePerToken: 0.00000002 });
+			expect((await embeddingsView(db, userId)).previousServer).toBe(
+				'custom http://localhost:11434'
+			);
+			await switchEmbeddings({ embeddingsEndpoint: '' });
+			const emptied = await embeddingsView(db, userId);
+			expect(emptied).toMatchObject({
+				endpoint: '',
+				previousServer: 'custom http://localhost:11434'
+			});
+			expect(emptied.pricePerToken).toBeCloseTo(0.00000002, 12);
+			await switchEmbeddings({
+				embeddingsShownEndpoint: '',
+				embeddingsEndpoint: 'http://other-server/v1'
+			});
+			expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
+		});
+
 		it('refuses with 409 when the provider shown is no longer stored', async () => {
 			await storeEmbeddings({ provider: 'openai', endpoint: 'https://api.openai.com/v1' });
 			const result = (await switchEmbeddings({ embeddingsProvider: 'voyage' })) as Refusal;
@@ -959,6 +1226,52 @@ describe('saveEmbeddings', () => {
 		const view = await embeddingsView(db, userId);
 		expect(view.endpoint).toBe('http://other-tab/v1');
 		expect(view.pricePerToken).toBeCloseTo(0.00000003, 12);
+	});
+
+	// Round 14 review M2: a tab loaded earlier puts nothing back.
+	it('keeps what another tab saved when posted as the page loaded it', async () => {
+		await storeEmbeddings({
+			enabled: true,
+			model: 'mxbai-embed-large',
+			pricePerToken: 0.00000005
+		});
+		const result = await saveEmbeddings({
+			embeddingsModel: 'nomic-embed-text',
+			embeddingsModelShown: 'nomic-embed-text',
+			embeddingsPrice: '0.02',
+			embeddingsPriceShown: '0.02',
+			embeddingsEnabledShown: 'off',
+			embeddingsApiKey: 'sk-local'
+		});
+		expect(result).toEqual({ scope: 'embeddings', saved: true });
+		expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
+		const view = await embeddingsView(db, userId);
+		expect(view).toMatchObject({ enabled: true, model: 'mxbai-embed-large', hasKey: true });
+		expect(view.pricePerToken).toBeCloseTo(0.00000005, 12);
+	});
+
+	it('writes the fields the writer changed from what the page showed', async () => {
+		await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
+		await saveEmbeddings({
+			embeddingsModel: 'mxbai',
+			embeddingsModelShown: 'nomic-embed-text',
+			embeddingsPrice: '0.02',
+			embeddingsPriceShown: '',
+			embeddingsEnabledShown: 'on'
+		});
+		const view = await embeddingsView(db, userId);
+		expect(view).toMatchObject({ enabled: false, model: 'mxbai' });
+		expect(view.pricePerToken).toBeCloseTo(0.00000002, 12);
+	});
+
+	it('refuses a switch that would clear a model saved meanwhile', async () => {
+		await storeEmbeddings({ model: 'saved-in-another-tab' });
+		const result = (await switchEmbeddings({
+			embeddingsProvider: 'openai',
+			mayClear: ''
+		})) as Refusal;
+		expect(result.status).toBe(409);
+		expect((await embeddingsView(db, userId)).model).toBe('saved-in-another-tab');
 	});
 
 	it('drops an unchanged price when the model changes', async () => {
