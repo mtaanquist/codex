@@ -14,8 +14,10 @@ In the Assistant section, if the provider or base URL was changed meanwhile (in 
 example), your change is not saved. The page then shows the current provider and base URL, and what you typed
 stays in its box so you can check it and make the change again. An API key you typed is emptied from its box
 instead, and is never saved for a provider or base URL other than the one shown when you typed it, so check
-that the provider is the one you want and enter the key again. Settings you did not change are left as they
-are, so a page left open in another tab does not put back an older spend cap, model, price, or model choice.
+that the provider is the one you want and enter the key again. A save in the Assistant section only saves
+the settings you changed on that page, so a page left open in another tab never puts back an older spend cap,
+model, price, or other setting you did not touch there. If you change the same setting in two tabs, the change
+saved last is kept. A change that did not save is sent again with your next change.
 A change of provider or base URL that would clear something saved in another tab since your page loaded is
 not made either; the page shows the current settings, and the next try asks about it first.
 

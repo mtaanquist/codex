@@ -3,7 +3,7 @@ import type { Database } from '../../auth.ts';
 import { embeddingIndexes, stories, users } from '../../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
-import { originOf, staleConnection } from '../config.ts';
+import { NOT_CHANGED, originOf, staleConnection } from '../config.ts';
 import {
 	embeddingPreset,
 	normaliseEmbeddingProviderId,
@@ -272,6 +272,8 @@ export type SaveEmbeddingsInput = {
 	shownEndpoint?: string;
 	// What a change of connection may clear (see SaveAccountInput.mayClear).
 	mayClear?: ('model' | 'price')[];
+	// See SaveAccountInput.signal.
+	signal?: AbortSignal;
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -380,9 +382,9 @@ async function writeEmbeddingsConfig(
 		input.pricePerToken === undefined
 			? existing.pricePerToken
 			: (normalisePrice(input.pricePerToken) ?? undefined);
-	// A price is new when it differs from the stored one; the form posts the
-	// box on every save, so an unchanged box is the old model's price.
-	const typed = sent !== existing.pricePerToken;
+	// A price sent is one the writer typed (the form posts only what was
+	// edited), so it stays with a new model or server.
+	const typed = input.pricePerToken !== undefined;
 	// A price typed while the custom base URL was empty is kept when the first
 	// base URL is entered.
 	const keptForServer =
@@ -404,6 +406,7 @@ async function writeEmbeddingsConfig(
 				'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
 		};
 	}
+	if (input.signal?.aborted) return { ok: false, reason: NOT_CHANGED };
 	const pricePerToken = dropPrice ? undefined : sent;
 	const priceForNextServer =
 		server === NO_CUSTOM_SERVER &&

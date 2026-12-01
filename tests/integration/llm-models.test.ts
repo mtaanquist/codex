@@ -72,7 +72,12 @@ describe('discoverModels', () => {
 	it('lists the endpoint models, even before the master toggle is on', async () => {
 		await configure('https://api.example.com/v1', {});
 		const result = await discoverModels(db, userId, { provider: stub, http: noHttp });
-		expect(result).toEqual({ ok: true, models: [{ id: 'gemma2' }, { id: 'llama3.1:8b' }] });
+		expect(result).toEqual({
+			ok: true,
+			models: [{ id: 'gemma2' }, { id: 'llama3.1:8b' }],
+			provider: 'custom',
+			endpoint: 'https://api.example.com/v1'
+		});
 	});
 
 	it('snapshots reported prices and clears them when a discovery has none', async () => {

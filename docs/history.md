@@ -10,6 +10,58 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 account page, edited fields (2026-12-01, `fix/account-edited-fields`,
+#2013 #2014 #2015). The shown-value rule from round 14 inferred whether the
+writer changed a field by comparing what a save posted with what the page
+had shown, and the save queue rewrites what a queued save carries, so after a
+lost reply a value put back (10, 50, then 10) still read as unchanged and
+was left at 50 while the page said Saved. The Identity form and the Tune
+window never had the rule at all. The page now records which fields the
+writer edited instead: a form marked `data-edited-only` posts only the fields
+with an `input` or `change` event since a save carrying them answered
+success, plus its hidden fields, and the server writes exactly what is
+posted. A mark stays after a failed, lost or timed-out answer, so the next
+save sends the edit again; the fields are picked when the save is made, so a
+queued save carries the edits made by then. It lives in `autosave-form.ts`
+beside the save queue, which already knows each save's edit count and when
+it answers, rather than in a wrapper in the page. Removed: the `<name>Shown`
+and `shown-<name>` fields, `fieldChanged`, `checkboxChanged`, the
+`shownValues` wrapper and its `carried` values. Tune's sliders and default
+boxes name the number box they set (`data-edits`). The Models save used to
+read the stored tuning, picks and prices outside the users-row lock and write
+whole maps back; it now lays the posted fields over the stored maps under
+the lock (`patch`).
+
+An independent review then found two holes. A price pair whose halves
+landed in different saves could never be finished or cleared, since each
+save posted one half and the server kept the stored other: each box of a
+pair now marks both (`data-edits` takes a list). And a Tune edit was lost
+when its field left the form before a save carrying it landed (a failed
+save, or a queued save replaced by a later one): each mark now holds the
+value its field last posted and resends it, which also fixes #2019, and a
+plain save that replaces a queued one carries the fields only the replaced
+one had. A change of connection that lands now empties the fields it cleared,
+with their edits, so nothing typed for the old connection is posted under
+the new one. A Test connection whose test failed after its save landed says
+so (`landed`), so its edits are not sent again. The embeddings rule that
+dropped a price posted equal to the stored one with a new model went: a
+posted price is always a typed one now.
+
+Round 15's connection step items (#2015) stayed within the #2002 design. A
+change of connection waits for a Test connection press on its way as well
+as the saves, and for the reloads their answers bring, rather than marking
+presses as superseded, which would have needed the queue to skip an answer
+it still has to count. Discover models returns the connection it ran on and
+the page drops a list for another one before it is shown. The server now
+counts universe and story choices with `scopeChosenModels`, as the page
+does, so a `models` key that holds nothing no longer refuses every switch. A
+change has `try`/`finally` around it and a time limit on its reload, the
+server writes nothing once its request is aborted, and the base URL boxes
+wait while the forms settle, so a second change cannot slip in. On a 409 the
+key box empties only when the key was typed for another connection than the
+one the reload shows, so a switch refused because something else was saved
+meanwhile keeps it, and the hint about a changed connection shows only then.
+
 v4.1.0 review round 15, embeddings and chapter counts (2026-12-01,
 `fix/round15-embeddings-chapters`, #2016). Emptying the custom embeddings base
 URL left a running index to stop at its next batch with a reason that named only
