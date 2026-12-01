@@ -275,6 +275,37 @@ export async function saveModelContext(
 		.where(eq(users.id, userId));
 }
 
+// Store both snapshots of a model discovery, only if the provider and the
+// endpoint's origin are still the ones it asked: a discovery can take minutes,
+// and a switch or a move meanwhile emptied the snapshots for the new server
+// (#1983). Returns whether they were stored.
+export async function saveDiscoverySnapshots(
+	db: Database,
+	userId: string,
+	asked: { provider: ProviderId; endpoint: string },
+	snapshots: { pricing: ModelPricing; context: ModelContextMap }
+): Promise<boolean> {
+	return db.transaction(async (tx) => {
+		const [row] = await tx
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId))
+			.for('no key update');
+		const stored = normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>);
+		if (
+			stored.provider !== asked.provider ||
+			originOf(stored.endpoint) !== originOf(asked.endpoint)
+		)
+			return false;
+		const value = { modelPricing: snapshots.pricing, modelContext: snapshots.context };
+		await tx
+			.update(users)
+			.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(value)}::jsonb` })
+			.where(eq(users.id, userId));
+		return true;
+	});
+}
+
 // Stored in stories.llm_config: a mute and/or a model selection, nothing else.
 export type StoredStoryOverride = {
 	enabled?: false;
@@ -747,8 +778,14 @@ export type SaveAccountInput = {
 	supportsTools?: boolean;
 	// The provider the form was shown for. When it is no longer the stored
 	// one, nothing is saved: a switch that landed after the form was shown
-	// cleared what the form would put back (#1956).
+	// cleared what the form would put back (#1956). A form that posts a
+	// provider (Endpoint) may still switch away from the one it showed; one
+	// that posts the shown provider back would undo the switch (#1982).
 	shownProvider?: ProviderId;
+	// The base URL the form was shown with. When the stored one is now on
+	// another host, nothing is saved: that move cleared the typed prices the
+	// form would put back (#1978). Empty is no server yet, so not checked.
+	shownEndpoint?: string;
 };
 
 // On a switch, only what the caller carried over from the stored config is
@@ -785,9 +822,10 @@ function withoutExtraParams(tuning: TuningMap): TuningMap {
 
 // clearedPrices names the models whose typed prices this save dropped because
 // the provider or the endpoint's host changed, so the caller can say so.
-// providerChanged says shownProvider was refused.
+// stale says the form was shown for another provider or endpoint than the
+// stored one (see shownProvider), so the page should load the stored settings.
 export type SaveResult =
-	{ ok: true; clearedPrices?: string[] } | { ok: false; reason: string; providerChanged?: true };
+	{ ok: true; clearedPrices?: string[] } | { ok: false; reason: string; stale?: true };
 
 export async function saveAccountLlmConfig(
 	db: Database,
@@ -799,7 +837,7 @@ export async function saveAccountLlmConfig(
 			.select({ llmConfig: users.llmConfig })
 			.from(users)
 			.where(eq(users.id, userId))
-			.for('update');
+			.for('no key update');
 		return writeAccountLlmConfig(
 			tx,
 			userId,
@@ -822,12 +860,28 @@ async function writeAccountLlmConfig(
 		input.provider === undefined ? existing.provider : normaliseProviderId(input.provider);
 	if (
 		input.shownProvider !== undefined &&
-		(existing.provider !== input.shownProvider || provider !== existing.provider)
+		existing.provider !== input.shownProvider &&
+		(input.provider === undefined || provider === input.shownProvider)
 	) {
 		return {
 			ok: false,
-			reason: 'Not saved, because the provider changed. Pick the models for the new provider.',
-			providerChanged: true
+			reason:
+				input.provider === undefined
+					? 'Not saved, because the provider changed. Pick the models for the new provider.'
+					: 'Not saved, because the provider changed. Check the settings and make your change again.',
+			stale: true
+		};
+	}
+	if (
+		input.shownEndpoint &&
+		input.endpoint === undefined &&
+		hostOf(input.shownEndpoint.trim()) !== hostOf(existing.endpoint)
+	) {
+		return {
+			ok: false,
+			reason:
+				'Not saved, because the base URL changed. Check the prices and make your change again.',
+			stale: true
 		};
 	}
 	// A preset owns its endpoint: the stored URL comes from the preset table, not

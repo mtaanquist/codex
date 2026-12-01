@@ -365,9 +365,16 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		toolCallBudget,
 		toolProfile: (TOOL_PROFILES as readonly string[]).includes(profile)
 			? (profile as ToolProfile)
+			: undefined,
+		// A save shown before a switch landed, posting the old provider back,
+		// would undo the switch (#1982). The 409 reloads the page data.
+		shownProvider: data.has('shownProvider')
+			? normaliseProviderId(data.get('shownProvider'))
 			: undefined
 	});
-	if (!result.ok) return fail(400, { scope: 'assistant-endpoint', message: result.reason });
+	if (!result.ok) {
+		return fail(result.stale ? 409 : 400, { scope: 'assistant-endpoint', message: result.reason });
+	}
 	// A new host drops the typed prices (see saveAccountLlmConfig), and without
 	// them the spend cap cannot be applied, so the reply says which went.
 	const cleared = result.clearedPrices ?? [];
@@ -410,7 +417,9 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 		pricePerToken: price === null ? null : price / TOKENS_PER_MILLION,
 		shown
 	});
-	if (!result.ok) return fail(400, { scope: 'embeddings', message: result.reason });
+	if (!result.ok) {
+		return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
+	}
 	// A run under the old model or server would only stop at its next request.
 	const stopped = result.moved ? await cancelEmbeddingsJobs(userId) : 0;
 	const notices = [
@@ -741,10 +750,12 @@ export const actions: Actions = {
 			// form shows the new provider.
 			shownProvider: data.has('shownProvider')
 				? normaliseProviderId(data.get('shownProvider'))
-				: undefined
+				: undefined,
+			// Likewise a move to another host, which cleared the typed prices (#1978).
+			shownEndpoint: data.has('shownEndpoint') ? formText(data, 'shownEndpoint') : undefined
 		});
 		if (!result.ok) {
-			return fail(result.providerChanged ? 409 : 400, {
+			return fail(result.stale ? 409 : 400, {
 				scope: 'assistant-models',
 				message: result.reason
 			});

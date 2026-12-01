@@ -671,6 +671,27 @@ describe('account config round-trip', () => {
 	});
 });
 
+// #1986: the save locks the users row FOR NO KEY UPDATE, which does not wait
+// on a row that only references the user (a foreign key takes KEY SHARE).
+describe('account config save lock', () => {
+	it('does not wait on a transaction holding a key share lock on the user', async () => {
+		const other = await pool.connect();
+		try {
+			await other.query('begin');
+			await other.query('select id from users where id = $1 for key share', [userId]);
+			await other.query("set local lock_timeout = '2s'");
+			const result = await Promise.race([
+				saveAccountLlmConfig(db, userId, { assistantName: 'Wren' }),
+				new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 1000))
+			]);
+			expect(result).toEqual({ ok: true });
+		} finally {
+			await other.query('rollback');
+			other.release();
+		}
+	});
+});
+
 describe('story override merge', () => {
 	beforeEach(async () => {
 		await saveAccountLlmConfig(db, userId, {

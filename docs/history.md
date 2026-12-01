@@ -10,6 +10,31 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 11, settings (2026-12-01, `fix/v4.1-review-11-settings`,
+#1978 #1980 #1982 #1983 #1984, parts of #1986). Every fix is on the server
+and keyed on what the form showed, with nothing added to the autosave
+queue. The Endpoint form now posts the provider it was shown for, and a save
+that posts that provider back while another is stored gets a 409, which
+reloads the page; before, a refused save after a switch reset the select to
+the stale provider, and the next save switched back, clearing the key, the
+picks and the prices (#1982). A switch away from the shown provider still
+saves, so a save made before a switch reloaded goes through. The cost: a
+switch to a preset and straight back before the reload is refused once, and
+the page then shows the stored provider. `saveEmbeddingsConfig` has the same
+rule, and now reads and writes under one `for('no key update')` lock, so a
+key another tab saved meanwhile is kept (#1984). The Models form posts the
+base URL it was shown with, and a save shown for another host is refused, as
+that move cleared the typed prices the form would put back (#1978). Merging
+a per-model patch under the lock was considered and dropped: the form's
+price boxes still hold the old host's prices, so the patch would write them
+back too. Discover models stores its two snapshots in one locked
+transaction, only if the provider and the endpoint's origin are still the
+ones it asked, and otherwise asks to discover again (#1983). For #1980 the
+key box now says when a switch cleared a key the writer had typed; keeping
+the key in the queued save would need more queue machinery.
+`saveAccountLlmConfig` locks with `for('no key update')` rather than
+`for('update')`, so a row that only references the user does not wait.
+
 v4.1.0 review round 11, embeddings (2026-12-01, `fix/v4.1-review-11-embeddings`,
 #1985, parts of #1986). `embed()` now always rechecks the model and server
 before a later batch or a resend: without `opts.expect` it expects those of

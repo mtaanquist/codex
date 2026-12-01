@@ -288,19 +288,42 @@ export type SaveEmbeddingsResult =
 			moved?: true;
 			indexStale?: true;
 	  }
-	| { ok: false; reason: string };
+	// stale: the form was shown for another provider than the stored one, so
+	// the page should load the stored settings.
+	| { ok: false; reason: string; stale?: true };
 
 // Nothing indexed is deleted here: passages and indexes record the model and
 // server they were made with, so on another model or server they read as made
 // with another one until the writer indexes again, and going back makes them
 // current again. An empty base URL is a server not set up yet, not another
 // server: the key and the index stay as they are.
+//
+// The row is read and written under one lock, so a save from another tab that
+// lands meanwhile (a new key) is not written back as it was (#1984).
 export async function saveEmbeddingsConfig(
 	db: Database,
 	userId: string,
 	input: SaveEmbeddingsInput
 ): Promise<SaveEmbeddingsResult> {
-	const { config: existing } = await readRow(db, userId);
+	return db.transaction(async (tx) => {
+		const [row] = await tx
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId))
+			.for('no key update');
+		const raw = (row?.llmConfig ?? {}) as { embeddings?: unknown };
+		return writeEmbeddingsConfig(tx, userId, normaliseEmbeddings(raw.embeddings), input);
+	});
+}
+
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+async function writeEmbeddingsConfig(
+	tx: Tx,
+	userId: string,
+	existing: StoredEmbeddingsConfig,
+	input: SaveEmbeddingsInput
+): Promise<SaveEmbeddingsResult> {
 	const provider =
 		input.provider === undefined ? existing.provider : normaliseEmbeddingProviderId(input.provider);
 	const preset = embeddingPreset(provider);
@@ -325,6 +348,16 @@ export async function saveEmbeddingsConfig(
 				pricePerToken: normalisePrice(input.shown.pricePerToken)
 			}
 		: existing;
+	// A form shown before a switch landed, posting the provider it showed
+	// back, would undo the switch with the old provider's fields (#1982).
+	if (shown.provider !== existing.provider && provider === shown.provider) {
+		return {
+			ok: false,
+			reason:
+				'Not saved, because the provider changed. Check the settings and make your change again.',
+			stale: true
+		};
+	}
 	const providerChanged = provider !== existing.provider;
 	// On a switch from the provider the form showed, its model box still holds
 	// that provider's model, which the new one does not serve.
@@ -404,7 +437,7 @@ export async function saveEmbeddingsConfig(
 	};
 	// The whole embeddings object is replaced; the Assistant's keys beside it
 	// are left alone by the merge.
-	await db
+	await tx
 		.update(users)
 		.set({
 			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ embeddings: value })}::jsonb`
@@ -413,7 +446,7 @@ export async function saveEmbeddingsConfig(
 	const stale =
 		moved &&
 		previous &&
-		(await db
+		(await tx
 			.select({ universeId: embeddingIndexes.universeId })
 			.from(embeddingIndexes)
 			.where(
