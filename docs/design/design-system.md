@@ -534,16 +534,22 @@ primitive's own class too, but do not copy the pattern.
   queued. Save and the form's Test button are `aria-disabled` the same way
   while the form's connection is changing. Each form with a Test or Discover
   button starts with a `.visually-hidden` submit button (`enterSaves`), so
-  Enter in a text box saves rather than pressing the test. An edit whose
-  control has left the form (a price box of a model no longer picked) no
-  longer counts as unsaved. Success clears the edits and reloads the page data; a 409 (the
+  Enter in a text box saves rather than pressing the test; a text box that
+  is not a setting (the model filter) stops Enter. An edit whose control has
+  left the form (a price box of a model no longer picked), or a select pick
+  whose option went, no longer counts as unsaved, and the status line says it
+  was dropped. A role select keeps listing a pick not saved yet. Success
+  clears the edits and reloads the page data, except the edits the answer
+  names as unfinished (`unfinished`: a price pair left half typed). A 409 (the
   stored connection is not the one shown) reloads, builds the form again from
   what is stored (a `{#key}` block), empties a typed key with its hint, and
   shows the server's message; any other refusal keeps the edits and shows the
-  message; no answer keeps them and says "Not saved. Check your connection and
-  press Save again." Discard changes (shown only with unsaved changes) builds
-  the form again. Leaving the page or the section with unsaved changes asks
-  first (`holdsLeaving`, called before the page's autosave flush). A save
+  message; no answer keeps them and says "May not have been saved. Check your
+  connection and press Save again." Discard changes (shown only with unsaved
+  changes) builds the form again, after reloading the page data when the last
+  save had no answer. Leaving the page or the section with unsaved changes
+  asks first (`holdsLeaving`, called before the page's autosave flush); a
+  link that changes only the query (the usage list's pages) does not. A save
   carrying a key posts the connection shown when the key box was first typed
   into (`keyBox`), so a key is only stored for the connection it was typed
   under. Tune's Done hands the fields edited in the window to the Models form
@@ -556,9 +562,12 @@ primitive's own class too, but do not copy the pattern.
   question), and the server refuses it with a 409 if those are no longer
   stored. It is turned down while the forms it clears (Endpoint and Models;
   Embeddings) hold unsaved changes or a save ("Save or discard your changes
-  first."). It asks before posting if it would clear something, counting the
-  page data, posts what it counted (`mayClear`), and the server refuses it
-  with a 409 when it would clear anything else. The reply names everything it
+  first."); a base URL turned down this way is not kept in the box, which goes
+  back to the stored URL, and the note names the typed one ("..., then enter
+  <url> again."), so every form still posts the connection the page shows. It
+  asks before posting if it would clear something, counting the page data,
+  posts what it counted (`mayClear`), and the server refuses it with a 409
+  when it would clear anything else. The reply names everything it
   cleared. The forms it clears wait in their `inert` wrappers while it posts;
   the post and the reload after each have the save time limit, and the server
   writes nothing once the request is aborted. A Discover models answer names

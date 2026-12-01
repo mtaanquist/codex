@@ -273,7 +273,9 @@ describe('saveAssistantModels prices', () => {
 			});
 			expect(result).toMatchObject({
 				saved: true,
-				message: expect.stringMatching(/except the price for big-model\. Enter both prices/)
+				message: expect.stringMatching(/except the price for big-model\. Enter both prices/),
+				// The page keeps these price edits unsaved (#2037).
+				unfinished: ['big-model']
 			});
 			const view = await stored();
 			expect(view.models.reviewer).toBe('big-model');
