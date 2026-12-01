@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
+	chapters,
 	characters,
 	entityMentions,
 	scenes,
@@ -98,6 +99,31 @@ describe('loadStoryLive', () => {
 		expect(live.inScene).toEqual([
 			expect.objectContaining({ name: 'Alice', kind: 'character', count: 1 })
 		]);
+	});
+
+	it('counts only the numbered chapters in the book switcher', async () => {
+		// A dedication, a prologue, an empty chapter, one whose only scene is
+		// trashed, and one real chapter: the switcher says "1 chapter", as the
+		// public reader's byline does.
+		const rows = await db
+			.insert(chapters)
+			.values([
+				{ storyId, position: 1, role: 'dedication' },
+				{ storyId, position: 2, role: 'prologue' },
+				{ storyId, position: 3 },
+				{ storyId, position: 4 },
+				{ storyId, position: 5 }
+			])
+			.returning();
+		await db.insert(scenes).values([
+			{ storyId, chapterId: rows[0].id, globalPosition: 2, bodyMd: 'For R.' },
+			{ storyId, chapterId: rows[1].id, globalPosition: 3, bodyMd: 'Before.' },
+			{ storyId, chapterId: rows[3].id, globalPosition: 4, bodyMd: 'Gone.', deletedAt: new Date() },
+			{ storyId, chapterId: rows[4].id, globalPosition: 5, bodyMd: 'Now.' }
+		]);
+		const live = await loadStoryLive(db, { storyId, universeId, sceneId: null });
+		expect(live.storySiblings.find((s) => s.id === storyId)?.chapters).toBe(1);
+		expect(live.storySiblings.find((s) => s.id === otherStoryId)?.chapters).toBe(0);
 	});
 
 	it('leaves the scene parts empty without an open scene', async () => {

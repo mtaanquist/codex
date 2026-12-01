@@ -767,7 +767,7 @@ scene_chunks (
   content           text,        -- the passage as embedded
   content_hash      text,        -- sha256 of content
   model             text,
-  server            text,        -- the server that made the vector (0137, not null from 0138)
+  server            text not null, -- the server that made the vector (0137; not null from 0138)
   dimensions        int,
   embedding         vector,      -- no fixed size; models differ
   scene_updated_at  timestamptz, -- the scene's updated_at when it was read
