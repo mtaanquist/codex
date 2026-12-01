@@ -130,6 +130,39 @@ test('Test connection pressed while a save is on its way still tests', async ({ 
 	expect(posts).toEqual(['?/saveAssistantEndpoint', '?/testAssistant']);
 });
 
+// #1968: a switch to a preset and back before the page data reloads keeps the
+// base URL the writer just typed, rather than the one the page loaded with.
+test('a quick switch to a preset and back keeps a base URL typed just before', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const held: (() => void)[] = [];
+	await page.route(/\?\/saveAssistantEndpoint$/, async (route) => {
+		await new Promise<void>((resolve) => held.push(resolve));
+		await route.continue();
+	});
+	const typed = 'http://typed.local:11434/v1';
+	await page.getByLabel('Base URL', { exact: true }).fill(typed);
+	await page.getByLabel('Base URL', { exact: true }).blur();
+	await expect.poll(() => held.length).toBe(1);
+	const provider = page.getByLabel('Provider', { exact: true });
+	await provider.selectOption('openai');
+	await provider.selectOption('custom');
+	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(typed);
+	held.shift()!();
+	await expect.poll(() => held.length).toBe(1);
+	const last = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
+	held.shift()!();
+	await last;
+	const stored = await withDb((pool) =>
+		pool.query<{ provider: string; endpoint: string }>(
+			`select llm_config->>'provider' as provider, llm_config->>'endpoint' as endpoint from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0]).toEqual({ provider: 'custom', endpoint: typed });
+	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(typed);
+});
+
 // Discover models saves nothing, so it goes at once, beside the form's saves
 // (#1953), prices typed before the press are saved on their own (#1939), and
 // its answer stays on show when a save made while it was on its way lands

@@ -741,6 +741,11 @@ export type SaveAccountInput = {
 	spendWarnUsd?: number | null;
 	supportsStreaming?: boolean;
 	supportsTools?: boolean;
+	// The provider the form was shown for. When it is no longer the stored
+	// one, nothing is saved: a switch that landed after the form was shown
+	// cleared what the form would put back (#1956). Checked under a lock, so a
+	// switch cannot land between the check and the write (#1967).
+	shownProvider?: ProviderId;
 };
 
 // On a switch, only what the caller carried over from the stored config is
@@ -777,7 +782,9 @@ function withoutExtraParams(tuning: TuningMap): TuningMap {
 
 // clearedPrices names the models whose typed prices this save dropped because
 // the provider or the endpoint's host changed, so the caller can say so.
-export type SaveResult = { ok: true; clearedPrices?: string[] } | { ok: false; reason: string };
+// providerChanged says shownProvider was refused.
+export type SaveResult =
+	{ ok: true; clearedPrices?: string[] } | { ok: false; reason: string; providerChanged?: true };
 
 export async function saveAccountLlmConfig(
 	db: Database,
@@ -921,7 +928,17 @@ export async function saveAccountLlmConfig(
 	const { toolCallBudget, ...rest } = value;
 	const limit = input.toolCallBudget === undefined ? {} : { toolCallLimit: toolCallBudget };
 	const stored: Record<string, unknown> = { ...rest, ...limit, ...spend, ...snapshots };
-	await db.transaction(async (tx) => {
+	const saved = await db.transaction(async (tx) => {
+		if (input.shownProvider !== undefined) {
+			const [row] = await tx
+				.select({ llmConfig: users.llmConfig })
+				.from(users)
+				.where(eq(users.id, userId))
+				.for('update');
+			const now = normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>);
+			// Nor the one this save read, which it writes back.
+			if (now.provider !== input.shownProvider || now.provider !== provider) return false;
+		}
 		await tx
 			.update(users)
 			.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(stored)}::jsonb` })
@@ -944,7 +961,15 @@ export async function saveAccountLlmConfig(
 				})
 				.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
 		}
+		return true;
 	});
+	if (!saved) {
+		return {
+			ok: false,
+			reason: 'Not saved, because the provider changed. Pick the models for the new provider.',
+			providerChanged: true
+		};
+	}
 	return clearedPrices.length > 0 ? { ok: true, clearedPrices } : { ok: true };
 }
 

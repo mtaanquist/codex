@@ -20,7 +20,9 @@ const users = new Map<string, UserForms>();
 const FORGET_AFTER_MS = 15 * 60_000;
 // Bounds on what one user, and everyone together, can make the server keep
 // (#1959). A page load has a few forms; dropping an old one only loses the
-// order of a page the writer has long left.
+// order of a page the writer has long left. A form dropped while its save
+// still runs would let its next save run beside it, but that takes
+// FORMS_PER_USER newer forms of the same user within one save.
 export const FORMS_PER_USER = 50;
 export const USERS_KEPT = 10_000;
 // How long a save waits for an earlier one before it is refused. Below the
@@ -88,6 +90,7 @@ export async function inSaveOrder<T>(
 // Whether the earlier save settled within the wait while the browser still
 // wants the answer.
 function waitFor(earlier: Promise<unknown>, ms: number, signal?: AbortSignal): Promise<boolean> {
+	if (signal?.aborted) return Promise.resolve(false);
 	return new Promise((resolve) => {
 		const done = (settled: boolean) => {
 			clearTimeout(timer);

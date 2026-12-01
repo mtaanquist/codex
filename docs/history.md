@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 9, autosave (2026-12-01, `fix/v4.1-review-9-autosave`,
+#1964 #1966 #1967 #1968, parts of #1969 and #1970). Small changes, no new
+machinery. An answer that skipped its reload because more saves were queued
+now leaves the reload owed, and the last answer pays it even when it is a
+refusal or an error (kit reloads only for a success), so a failed Test
+connection after a provider switch no longer leaves the Models form on the
+old provider (#1966). A `fail(409)` from an action also reloads, so a switch
+made in another tab recovers. The Models form's provider check moved into
+the config save, under a row lock in the same transaction as the write, so
+a switch cannot commit between the check and the write (#1967); the test
+holds the switch's uncommitted update open while the save runs. The
+embeddings form also posts the base URL it was shown with, and a carried
+price is dropped when the server or model differs from what the form
+showed, not only from what is stored (#1964). A shown custom server with no
+base URL counts as no server, as it does against the stored config. The
+custom base URL box now takes what the writer left in it when they switch to
+a preset, and shows that again on a switch back, instead of the stored URL
+from page data that may not have reloaded yet (#1968); it follows the stored
+URL again on the next reload (a writable `$derived`). On the server,
+`waitFor` returns at once for a browser already gone, and dropping a busy
+form from the order map was documented rather than guarded: it needs 50
+newer forms of one user within a single save.
+
 v4.1.0 review round 8, autosave (2026-11-30, `fix/v4.1-review-8-autosave`,
 #1956 #1957 #1958 #1959, part of #1961). This round took machinery out
 rather than adding it. Presses (Test connection) no longer hold the server's

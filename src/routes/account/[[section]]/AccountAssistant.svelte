@@ -237,7 +237,7 @@
 	let apiKeyField = $state<HTMLInputElement>();
 	async function switchProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
-		setEndpointBox(select, 'endpoint', data.assistant);
+		customEndpoint = setEndpointBox(select, 'endpoint', customEndpoint);
 		if (select.value === data.assistant.provider) return;
 		const hasPicks = Object.values(savedModels).some(Boolean);
 		const ask = data.assistant.hasKey || hasPicks || Object.keys(manualPricing).length > 0;
@@ -258,18 +258,27 @@
 		discoveredModels = [];
 		if (ask) select.form?.requestSubmit();
 	}
+	// What the custom base URL box shows: the stored URL, or what the writer
+	// left in the box when they switched to a preset since the page data last
+	// loaded. A switch back before the reload must not put the stored URL back
+	// over one still saving (#1968).
+	let customEndpoint = $derived(
+		data.assistant.provider === 'custom' ? data.assistant.endpoint : ''
+	);
+	let customEmbeddingsEndpoint = $derived(
+		data.embeddings.provider === 'custom' ? data.embeddings.endpoint : ''
+	);
 	// The base URL box still shows the old provider's URL when a switch's save
 	// reads the form; it is set to what the new provider's box shows. A
 	// preset's URL is the server's own, whatever is posted. Runs before any
-	// prompt, while the old box is still on the page.
-	function setEndpointBox(
-		select: HTMLSelectElement,
-		name: string,
-		saved: { provider: string; endpoint: string }
-	) {
+	// prompt, while the old box is still on the page. Returns what the custom
+	// box holds, taken from the box when the switch leaves it.
+	function setEndpointBox(select: HTMLSelectElement, name: string, custom: string): string {
 		const field = select.form?.elements.namedItem(name);
-		if (!(field instanceof HTMLInputElement)) return;
-		field.value = select.value === 'custom' && saved.provider === 'custom' ? saved.endpoint : '';
+		if (!(field instanceof HTMLInputElement)) return custom;
+		if (!field.readOnly) custom = field.value;
+		field.value = select.value === 'custom' ? custom : '';
+		return custom;
 	}
 	// A refused save leaves the stored provider in place; show it again.
 	$effect(() => {
@@ -323,7 +332,11 @@
 	// emptied so a key typed for the old provider is not saved for the new one.
 	async function switchEmbeddingProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
-		setEndpointBox(select, 'embeddingsEndpoint', data.embeddings);
+		customEmbeddingsEndpoint = setEndpointBox(
+			select,
+			'embeddingsEndpoint',
+			customEmbeddingsEndpoint
+		);
 		if (select.value === data.embeddings.provider) return;
 		const cleared = [
 			data.embeddings.pricePerToken !== undefined ? 'the price you typed' : '',
@@ -759,7 +772,7 @@
 							name="endpoint"
 							type="url"
 							class="input"
-							value={data.assistant.provider === 'custom' ? data.assistant.endpoint : ''}
+							value={customEndpoint}
 							placeholder="http://ollama.local:11434/v1"
 						/>
 						<p class="field-hint">
@@ -1145,6 +1158,7 @@
 				onchange={autosubmitForm}
 			>
 				<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
+				<input type="hidden" name="embeddingsShownEndpoint" value={data.embeddings.endpoint} />
 				<input type="hidden" name="embeddingsShownModel" value={data.embeddings.model} />
 				<input
 					type="hidden"
@@ -1206,7 +1220,7 @@
 							name="embeddingsEndpoint"
 							type="url"
 							class="input"
-							value={data.embeddings.provider === 'custom' ? data.embeddings.endpoint : ''}
+							value={customEmbeddingsEndpoint}
 							placeholder="http://localhost:11434/v1"
 						/>
 						<p class="field-hint">

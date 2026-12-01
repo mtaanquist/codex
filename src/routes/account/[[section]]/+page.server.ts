@@ -326,6 +326,7 @@ async function patchAssistant(
 		cacheTtl: CacheTtl;
 		spendCapUsd: number | null;
 		spendWarnUsd: number | null;
+		shownProvider: ProviderId;
 	}>
 ): Promise<SaveResult> {
 	const current = await accountLlmView(db, userId);
@@ -350,7 +351,8 @@ async function patchAssistant(
 		spendCapUsd: patch.spendCapUsd,
 		spendWarnUsd: patch.spendWarnUsd,
 		supportsStreaming: current.supportsStreaming,
-		supportsTools: current.supportsTools
+		supportsTools: current.supportsTools,
+		shownProvider: patch.shownProvider
 	});
 }
 
@@ -454,6 +456,7 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 	const shown = data.has('embeddingsShownProvider')
 		? {
 				provider: normaliseEmbeddingProviderId(data.get('embeddingsShownProvider')),
+				endpoint: formText(data, 'embeddingsShownEndpoint'),
 				model: formText(data, 'embeddingsShownModel'),
 				pricePerToken: Number.isFinite(shownPrice) ? shownPrice / TOKENS_PER_MILLION : null
 			}
@@ -684,15 +687,6 @@ export const actions: Actions = {
 		// show is not part of this save, so its stored value is carried through
 		// instead of being wiped (the blank-api-key pattern).
 		const storedView = await accountLlmView(db, locals.user!.id);
-		// A provider switch that landed after the form was shown cleared the
-		// picks, prices and context windows; this save would put the old
-		// provider's back (#1956).
-		if (data.has('shownProvider') && formText(data, 'shownProvider') !== storedView.provider) {
-			return fail(409, {
-				scope: 'assistant-models',
-				message: 'Not saved, because the provider changed. Pick the models for the new provider.'
-			});
-		}
 		const stored = storedView.tuning;
 		for (const role of ASSISTANT_ROLES) {
 			const value = formText(data, role).trim();
@@ -798,9 +792,21 @@ export const actions: Actions = {
 			models,
 			tuning,
 			modelContextManual,
-			modelPricingManual
+			modelPricingManual,
+			// A provider switch that landed after the form was shown cleared the
+			// picks, prices and context windows; this save would put the old
+			// provider's back (#1956). The 409 reloads the page data, so the
+			// form shows the new provider.
+			shownProvider: data.has('shownProvider')
+				? normaliseProviderId(data.get('shownProvider'))
+				: undefined
 		});
-		if (!result.ok) return fail(400, { scope: 'assistant-models', message: result.reason });
+		if (!result.ok) {
+			return fail(result.providerChanged ? 409 : 400, {
+				scope: 'assistant-models',
+				message: result.reason
+			});
+		}
 		// A model this save took off its last role has no price boxes after the
 		// reload, so its unfinished pair is dropped without a word.
 		const shown = new Set([
