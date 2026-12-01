@@ -321,9 +321,10 @@ describe('the embeddings setting', () => {
 		expect((await embeddingsView(db, userId)).hasKey).toBe(true);
 	});
 
-	it('clears a model carried over from the old provider on a switch', async () => {
+	it("clears the old provider's model on a switch", async () => {
 		await setUp();
-		await setUp({ provider: 'openai', apiKey: '', model: 'nomic-embed-text' });
+		const result = await saveEmbeddingsConfig(db, userId, { provider: 'openai', endpoint: '' });
+		expect(result).toMatchObject({ ok: true, modelCleared: true });
 		expect((await embeddingsView(db, userId)).model).toBe('');
 		// A model typed with the switch is kept.
 		await setUp({ provider: 'voyage', apiKey: '', model: 'voyage-3.5' });

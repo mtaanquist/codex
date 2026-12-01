@@ -81,12 +81,12 @@ test('moving the endpoint to another server clears typed prices and says so', as
 
 	const urlField = page.getByLabel('Base URL', { exact: true });
 	await expect(urlField).toHaveValue(ENDPOINT);
-	const saved = page.waitForResponse(
-		(response) =>
-			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
-	);
 	await urlField.fill('http://other.local:11434/v1');
 	await urlField.blur();
+	const prompt = page.getByRole('alertdialog');
+	await expect(prompt).toContainText('This clears the prices you typed.');
+	const saved = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await confirmPrompt(page, 'Change base URL');
 	await saved;
 	await expect(
 		page.getByText(
@@ -124,51 +124,88 @@ test('Test connection pressed while a save is on its way still tests', async ({ 
 	const tested = page.waitForResponse(
 		(response) => response.url().includes('testAssistant') && response.request().method() === 'POST'
 	);
-	await page.getByLabel('Base URL', { exact: true }).fill('http://tested.local:11434/v1');
+	await page.getByLabel('Spend cap per background run (USD)', { exact: true }).fill('3');
 	await page.getByRole('button', { name: 'Test connection' }).click();
 	await tested;
 	expect(posts).toEqual(['?/saveAssistantEndpoint', '?/testAssistant']);
 });
 
-// #1968: a switch to a preset and back before the page data reloads keeps the
-// base URL the writer just typed, rather than the one the page loaded with.
-test('a quick switch to a preset and back keeps a base URL typed just before', async ({ page }) => {
+// The provider and base URL change on their own, never with a save of the
+// rest of the form, which waits while the change is on its way.
+test('a provider switch posts only the connection, and the form waits for it', async ({ page }) => {
 	await seed();
 	await gotoReady(page, '/account/assistant');
-	const held: (() => void)[] = [];
-	await page.route(/\?\/saveAssistantEndpoint$/, async (route) => {
-		await new Promise<void>((resolve) => held.push(resolve));
+	const section = page.locator('#assistant-endpoint');
+	const provider = section.getByLabel('Provider', { exact: true });
+	let release: () => void = () => {};
+	await page.route(/\?\/switchAssistantConnection$/, async (route) => {
+		await new Promise<void>((resolve) => (release = resolve));
 		await route.continue();
 	});
-	const typed = 'http://typed.local:11434/v1';
-	await page.getByLabel('Base URL', { exact: true }).fill(typed);
-	await page.getByLabel('Base URL', { exact: true }).blur();
-	await expect.poll(() => held.length).toBe(1);
-	const provider = page.getByLabel('Provider', { exact: true });
+	const posted = page.waitForRequest(/\?\/switchAssistantConnection$/);
 	await provider.selectOption('openai');
-	await provider.selectOption('custom');
-	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(typed);
-	held.shift()!();
-	await expect.poll(() => held.length).toBe(1);
-	const last = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
-	held.shift()!();
-	await last;
+	const body = (await posted).postData() ?? '';
+	expect(body).toContain('openai');
+	expect(body).not.toContain('spendCapUsd');
+	expect(body).not.toContain('apiKey');
+	// The rest of the form cannot be changed meanwhile.
+	await expect(section.locator('.settings-wait')).toHaveAttribute('inert', '');
+	await expect(provider).toBeDisabled();
+	const answered = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	release();
+	await answered;
+	await expect(section.locator('.settings-wait')).not.toHaveAttribute('inert', '');
+	await expect(provider).toHaveValue('openai');
+	await expect(section.getByLabel('Base URL', { exact: true })).toHaveValue(
+		'https://api.openai.com/v1'
+	);
 	const stored = await withDb((pool) =>
-		pool.query<{ provider: string; endpoint: string }>(
-			`select llm_config->>'provider' as provider, llm_config->>'endpoint' as endpoint from users where email = $1`,
+		pool.query<{ provider: string }>(
+			`select llm_config->>'provider' as provider from users where email = $1`,
 			[EMAIL]
 		)
 	);
-	expect(stored.rows[0]).toEqual({ provider: 'custom', endpoint: typed });
-	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(typed);
+	expect(stored.rows[0].provider).toBe('openai');
 });
 
-// #1968 on the embeddings form: a switch to a preset and back while a save is
-// held keeps the typed base URL, and the key saved for the old server stays
-// with that server rather than following the new base URL.
-test('a quick embeddings switch to a preset and back keeps the typed base URL, and the key stays with its server (#1976)', async ({
+test('a new base URL applies when the box is left, and Cancel puts the old one back', async ({
 	page
 }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || jsonb_build_object('apiKeyEnc', 'x') where email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	const url = page.getByLabel('Base URL', { exact: true });
+	const prompt = page.getByRole('alertdialog');
+	// Another server would get no key, so it asks first.
+	await url.fill('http://moved.local:11434/v1');
+	await url.press('Enter');
+	await expect(prompt).toContainText('This clears your saved API key.');
+	await prompt.getByRole('button', { name: 'Cancel' }).click();
+	await expect(url).toHaveValue(ENDPOINT);
+	// The same server on another path keeps the key, so it does not ask.
+	const saved = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await url.fill('http://ollama.local:11434/v2');
+	await url.blur();
+	await saved;
+	await expect(prompt).toHaveCount(0);
+	await expect(url).toHaveValue('http://ollama.local:11434/v2');
+	const stored = await withDb((pool) =>
+		pool.query<{ endpoint: string; key: string | null }>(
+			`select llm_config->>'endpoint' as endpoint, llm_config->>'apiKeyEnc' as key from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0]).toEqual({ endpoint: 'http://ollama.local:11434/v2', key: 'x' });
+});
+
+// The key saved for one embeddings server stays with it: another provider
+// does not get it, and it is in use again back on its server.
+test('an embeddings key stays with the server it was saved for (#1976)', async ({ page }) => {
 	await withDb((pool) =>
 		pool.query(`update users set llm_config = $2 where email = $1`, [
 			EMAIL,
@@ -182,64 +219,30 @@ test('a quick embeddings switch to a preset and back keeps the typed base URL, a
 	);
 	await gotoReady(page, '/account/assistant');
 	const section = page.locator('#assistant-embeddings');
-	const url = section.getByLabel('Embeddings base URL', { exact: true });
 	const key = section.getByLabel('Embeddings API key', { exact: true });
 	const provider = section.getByLabel('Embeddings provider', { exact: true });
 	const saved = 'Saved. Leave blank to keep it.';
-	// A key saved for the server the page loaded with.
 	const keySaved = page.waitForResponse(/\?\/saveEmbeddings$/);
 	await key.fill('sk-local');
 	await key.blur();
 	await keySaved;
 	await expect(key).toHaveAttribute('placeholder', saved);
 
-	// From here every save waits until the test lets them all go.
-	let release = false;
-	const held: (() => void)[] = [];
-	await page.route(/\?\/saveEmbeddings$/, async (route) => {
-		if (!release) await new Promise<void>((resolve) => held.push(resolve));
-		await route.continue();
-	});
-	const typed = 'http://typed.local:11434/v1';
-	await url.fill(typed);
-	await url.blur();
-	await expect.poll(() => held.length).toBe(1);
+	const switched = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
 	await provider.selectOption('openai');
-	await expect(url).toHaveValue('https://api.openai.com/v1');
-	await provider.selectOption('custom');
-	await expect(url).toHaveValue(typed);
-
-	release = true;
-	const stored = () =>
-		withDb(async (pool) => {
-			const { rows } = await pool.query<{ embeddings: Record<string, unknown> }>(
-				`select llm_config->'embeddings' as embeddings from users where email = $1`,
-				[EMAIL]
-			);
-			const e = rows[0].embeddings;
-			return {
-				provider: e.provider,
-				endpoint: e.endpoint,
-				keyServer: e.keyServer,
-				hasKey: !!e.apiKeyEnc
-			};
-		});
-	await expect
-		.poll(async () => {
-			while (held.length > 0) held.shift()!();
-			return await stored();
-		})
-		.toEqual({
-			provider: 'custom',
-			endpoint: typed,
-			keyServer: 'custom http://localhost:11434',
-			hasKey: true
-		});
-	await expect(url).toHaveValue(typed);
-	await page.reload();
-	await expect(url).toHaveValue(typed);
-	// The key is not offered for the new server.
+	await switched;
 	await expect(key).not.toHaveAttribute('placeholder', saved);
+	const back = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
+	await provider.selectOption('custom');
+	await back;
+	// Back to custom with no base URL; the key is for the server it was saved on.
+	const url = section.getByLabel('Embeddings base URL', { exact: true });
+	await expect(url).toHaveValue('');
+	const moved = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
+	await url.fill('http://localhost:11434/v1');
+	await url.blur();
+	await moved;
+	await expect(key).toHaveAttribute('placeholder', saved);
 });
 
 // Discover models saves nothing, so it goes at once, beside the form's saves
@@ -323,10 +326,7 @@ test('switching provider asks first when only typed prices would be lost', async
 	await expect(prompt).toBeHidden();
 	await expect(provider).toHaveValue('custom');
 
-	const saved = page.waitForResponse(
-		(response) =>
-			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
-	);
+	const saved = page.waitForResponse(/\?\/switchAssistantConnection$/);
 	await provider.selectOption('anthropic');
 	await confirmPrompt(page, 'Switch provider');
 	await saved;
@@ -397,8 +397,12 @@ test('the embeddings form saves on its own and leaves the Assistant endpoint alo
 	const model = section.getByLabel('Embeddings model', { exact: true });
 	const price = section.getByLabel('Embeddings price per million tokens (USD)', { exact: true });
 	const enabled = section.getByLabel('Use embeddings');
+	const moved = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
+	await url.fill('http://localhost:11434/v1');
+	await url.blur();
+	await moved;
+	await expect(section.locator('.settings-wait').first()).not.toHaveAttribute('inert', '');
 	for (const [field, value] of [
-		[url, 'http://localhost:11434/v1'],
 		[model, 'nomic-embed-text'],
 		[price, '0']
 	] as const) {
@@ -423,7 +427,7 @@ test('keys typed at once while another field saves all stay in the field (#1896)
 	page
 }) => {
 	const section = page.locator('#assistant-embeddings');
-	const url = section.getByLabel('Embeddings base URL', { exact: true });
+	const price = section.getByLabel('Embeddings price per million tokens (USD)', { exact: true });
 	const model = section.getByLabel('Embeddings model', { exact: true });
 	// The save lands while the keys are still coming.
 	await page.route(/\?\/saveEmbeddings$/, async (route) => {
@@ -434,8 +438,8 @@ test('keys typed at once while another field saves all stay in the field (#1896)
 		await seed();
 		await gotoReady(page, '/account/assistant');
 		const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
-		await url.fill(`http://localhost:${11000 + run}/v1`);
-		await url.blur();
+		await price.fill(`0.0${run + 1}`);
+		await price.blur();
 		await model.click();
 		await model.pressSequentially('nomic-embed-text-v1.5-long-name', { delay: 0 });
 		await saved;
@@ -571,7 +575,7 @@ test('moving embeddings to another server keeps the search index and says it nee
 
 	// The same machine under another name is another server. It saves without
 	// asking, and the index reads as made with another server.
-	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
+	const saved = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
 	await url.fill('http://127.0.0.1:11434/v1');
 	await url.blur();
 	await saved;
@@ -582,7 +586,7 @@ test('moving embeddings to another server keeps the search index and says it nee
 	await expect(row.locator('.list-sub')).toContainText('another embeddings model or server');
 
 	// Back on the old server it is current again.
-	const back = page.waitForResponse(/\?\/saveEmbeddings$/);
+	const back = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
 	await url.fill('http://localhost:11434/v1');
 	await url.blur();
 	await back;
@@ -591,16 +595,16 @@ test('moving embeddings to another server keeps the search index and says it nee
 	// A provider switch asks only about the model name it clears.
 	await section.getByLabel('Embeddings provider').selectOption('openai');
 	await expect(prompt).toContainText('This clears the model name.');
-	const switched = page.waitForResponse(/\?\/saveEmbeddings$/);
+	const switched = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
 	await confirmPrompt(page, 'Switch provider');
 	await switched;
 	await expect(section.locator('.fs-ok')).toContainText('The model name was cleared');
 	await expect(row.locator('.list-sub')).toContainText('another embeddings model or server');
 });
 
-// The provider switch's save clears the model and the price on the server; a
-// save made before its reload must not send them back (#1951).
-test('a save made while an embeddings provider switch is on its way keeps the model and price cleared', async ({
+// The switch clears the model and the price on the server, and nothing else
+// on the form can be changed while it is on its way (#1951).
+test('the embeddings form waits while a provider switch is on its way, and the switch clears the model and price', async ({
 	page
 }) => {
 	await withDb((pool) =>
@@ -622,34 +626,37 @@ test('a save made while an embeddings provider switch is on its way keeps the mo
 	);
 	await gotoReady(page, '/account/assistant');
 	const section = page.locator('#assistant-embeddings');
-	const held: (() => void)[] = [];
-	await page.route(/\?\/saveEmbeddings$/, async (route) => {
-		await new Promise<void>((resolve) => held.push(resolve));
+	let release: () => void = () => {};
+	await page.route(/\?\/switchEmbeddingsConnection$/, async (route) => {
+		await new Promise<void>((resolve) => (release = resolve));
 		await route.continue();
 	});
+	const posted = page.waitForRequest(/\?\/switchEmbeddingsConnection$/);
 	await section.getByLabel('Embeddings provider').selectOption('openai');
 	await confirmPrompt(page, 'Switch provider');
-	await expect.poll(() => held.length).toBe(1);
-	await section.getByLabel('Use embeddings').check();
-	held.shift()!();
-	await expect.poll(() => held.length).toBe(1);
-	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
-	held.shift()!();
-	await saved;
+	await posted;
+	const waiting = section.locator('.settings-wait');
+	await expect(waiting.first()).toHaveAttribute('inert', '');
+	await expect(waiting.last()).toHaveAttribute('inert', '');
+	const answered = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
+	release();
+	await answered;
+	await expect(waiting.last()).not.toHaveAttribute('inert', '');
+	await expect(section.getByLabel('Embeddings model', { exact: true })).toHaveValue('');
+	await expect(section.getByLabel(/Embeddings price/)).toHaveValue('');
 	const stored = await withDb((pool) =>
 		pool.query<{ embeddings: Record<string, unknown> }>(
 			`select llm_config->'embeddings' as embeddings from users where email = $1`,
 			[EMAIL]
 		)
 	);
-	expect(stored.rows[0].embeddings).toMatchObject({ provider: 'openai', model: '', enabled: true });
+	expect(stored.rows[0].embeddings).toMatchObject({ provider: 'openai', model: '' });
 	expect(stored.rows[0].embeddings.pricePerToken).toBeUndefined();
 });
 
-// The server does the clearing, so a switch whose save fails leaves the
-// model and price in their boxes, and a save back on the old provider keeps
-// them (#1958).
-test('a failed embeddings provider switch leaves the model and price as they were', async ({
+// A switch that fails changes nothing: the form shows the stored provider,
+// model and price again (#1958).
+test('a failed embeddings provider switch leaves the provider, model and price as they were', async ({
 	page
 }) => {
 	await withDb((pool) =>
@@ -671,21 +678,21 @@ test('a failed embeddings provider switch leaves the model and price as they wer
 	);
 	await gotoReady(page, '/account/assistant');
 	const section = page.locator('#assistant-embeddings');
-	await page.route(/\?\/saveEmbeddings$/, (route) => route.fulfill({ status: 502, body: '' }), {
-		times: 1
-	});
-	const failed = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await page.route(
+		/\?\/switchEmbeddingsConnection$/,
+		(route) => route.fulfill({ status: 502, body: '' }),
+		{ times: 1 }
+	);
+	const failed = page.waitForResponse(/\?\/switchEmbeddingsConnection$/);
 	await section.getByLabel('Embeddings provider').selectOption('openai');
 	await confirmPrompt(page, 'Switch provider');
 	await failed;
 	await expect(section.locator('.fs-error')).toBeVisible();
+	await expect(section.getByLabel('Embeddings provider')).toHaveValue('custom');
 	await expect(section.getByLabel('Embeddings model', { exact: true })).toHaveValue(
 		'nomic-embed-text'
 	);
 	await expect(section.getByLabel(/Embeddings price/)).toHaveValue('0.02');
-	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
-	await section.getByLabel('Embeddings provider').selectOption('custom');
-	await saved;
 	const stored = await withDb((pool) =>
 		pool.query<{ embeddings: Record<string, unknown> }>(
 			`select llm_config->'embeddings' as embeddings from users where email = $1`,
@@ -797,7 +804,7 @@ for (const form of [
 		name: 'Assistant',
 		action: /\?\/saveAssistantEndpoint$/,
 		key: 'API key',
-		other: 'Base URL',
+		other: 'Spend cap per background run (USD)',
 		section: '#assistant-endpoint'
 	},
 	{
@@ -827,7 +834,7 @@ for (const form of [
 		// A: an edit elsewhere saves, the key is typed meanwhile, and the
 		// earlier save lands. The key stays in the box.
 		const first = response();
-		await other.fill(form.name === 'Assistant' ? 'http://ollama.local:11435/v1' : 'mxbai-embed');
+		await other.fill(form.name === 'Assistant' ? '5' : 'mxbai-embed');
 		await key.click();
 		await expect.poll(() => held.length).toBe(1);
 		await key.fill('sk-typed-later');
@@ -866,7 +873,7 @@ for (const form of [
 			await new Promise<void>((resolve) => held.push(resolve));
 			await route.continue();
 		});
-		await other.fill(form.name === 'Assistant' ? 'http://ollama.local:11436/v1' : 'mxbai-embed');
+		await other.fill(form.name === 'Assistant' ? '6' : 'mxbai-embed');
 		await key.click();
 		await expect.poll(() => held.length).toBe(1);
 		await key.fill('sk-unsaved');
@@ -887,6 +894,7 @@ for (const form of [
 	{
 		name: 'Assistant',
 		action: /\?\/saveAssistantEndpoint$/,
+		switchAction: /\?\/switchAssistantConnection$/,
 		key: 'API key',
 		provider: 'Provider',
 		section: '#assistant-endpoint',
@@ -897,6 +905,7 @@ for (const form of [
 	{
 		name: 'embeddings',
 		action: /\?\/saveEmbeddings$/,
+		switchAction: /\?\/switchEmbeddingsConnection$/,
 		key: 'Embeddings API key',
 		provider: 'Embeddings provider',
 		section: '#assistant-embeddings',
@@ -935,30 +944,47 @@ for (const form of [
 		expect(await storedNow()).toEqual({ provider: 'openai', hasKey: false });
 	});
 
-	// #1989: a switch away and straight back, the second save made before the
-	// first one's reload, saves the switch back instead of being refused.
-	test(`a quick ${form.name} switch to a preset and back is saved (#1989)`, async ({ page }) => {
+	// A second tab showing the old provider cannot switch from it (#1997).
+	test(`a ${form.name} switch from a stale second tab is refused`, async ({ page }) => {
 		await seed();
 		await gotoReady(page, '/account/assistant');
 		const section = page.locator(form.section);
 		const provider = section.getByLabel(form.provider, { exact: true });
-		const held: (() => void)[] = [];
-		await page.route(form.action, async (route) => {
-			await new Promise<void>((resolve) => held.push(resolve));
-			await route.continue();
-		});
-		const answers: string[] = [];
-		page.on('response', async (response) => {
-			if (form.action.test(response.url())) answers.push((await response.json()).type);
-		});
+		await withDb((pool) => pool.query(form.switchElsewhere, [EMAIL]));
+		const refused = page.waitForResponse(form.switchAction);
+		await provider.selectOption(form.name === 'Assistant' ? 'anthropic' : 'voyage');
+		expect((await refused).status()).toBe(409);
+		await expect(section.locator('.fs-error')).toContainText('changed somewhere else');
+		await expect(provider).toHaveValue('openai');
+		expect((await storedNow()).provider).toBe('openai');
+	});
+
+	// A key typed for one provider is saved for that one, and a switch after it
+	// never carries it to the next (#1998).
+	test(`a ${form.name} key typed just before a switch is never saved for the new provider`, async ({
+		page
+	}) => {
+		await seed();
+		await gotoReady(page, '/account/assistant');
+		const section = page.locator(form.section);
+		const key = section.getByLabel(form.key, { exact: true });
+		const provider = section.getByLabel(form.provider, { exact: true });
+		const keySaved = page.waitForResponse(form.action);
+		await key.fill('sk-for-custom');
+		await key.blur();
+		await keySaved;
+		const posted = page.waitForRequest(form.switchAction);
 		await provider.selectOption('openai');
-		await expect.poll(() => held.length).toBe(1);
-		await provider.selectOption('custom');
-		held.shift()!();
-		await expect.poll(() => held.length).toBe(1);
-		held.shift()!();
-		await expect.poll(() => answers).toEqual(['success', 'success']);
-		expect((await storedNow()).provider).toBe('custom');
-		await expect(provider).toHaveValue('custom');
+		// A saved key makes the Assistant switch ask first; the embeddings key
+		// stays with its own server, so that one does not.
+		if (form.name === 'Assistant') await confirmPrompt(page, 'Switch provider');
+		expect((await posted).postData()).not.toContain('sk-for-custom');
+		await expect(provider).toHaveValue('openai');
+		await expect(key).toHaveValue('');
+		await expect(key).not.toHaveAttribute('placeholder', 'Saved. Leave blank to keep it.');
+		expect(await storedNow()).toEqual({
+			provider: 'openai',
+			hasKey: form.name === 'embeddings'
+		});
 	});
 }

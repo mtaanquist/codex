@@ -776,29 +776,14 @@ export type SaveAccountInput = {
 	spendWarnUsd?: number | null;
 	supportsStreaming?: boolean;
 	supportsTools?: boolean;
-	// The provider the form was shown for. When it is no longer the stored
-	// one, nothing is saved: a switch that landed after the form was shown
-	// cleared what the form would put back (#1956). A form that posts a
-	// provider (Endpoint) may still switch away from the one it showed to a
-	// third; one that posts the shown provider back would undo the switch
-	// (#1982), and one that posts the stored provider would save the shown
-	// provider's fields over it (#1992).
+	// The connection (provider and base URL) the form was shown with. When the
+	// stored one differs, nothing is saved: the form's fields were for another
+	// connection, and a key typed there would go to the wrong server. The
+	// account page's forms always send both; a change of connection sends them
+	// too, so it only applies over the connection the writer saw.
 	shownProvider?: ProviderId;
-	// The providers the form has switched to since it was shown. A stored
-	// provider among them is the form's own switch landing, not another tab's,
-	// so a switch back (or a save made before the reload) is not refused (#1989).
-	pickedProviders?: ProviderId[];
-	// The base URL the form was shown with. When the stored one is now on
-	// another host, nothing is saved: that move cleared the typed prices the
-	// form would put back (#1978). Empty is no server yet, so not checked.
 	shownEndpoint?: string;
 };
-
-// On a switch, only what the caller carried over from the stored config is
-// reset; a value it sent deliberately for the new provider is kept.
-function carried(sent: unknown, stored: unknown): boolean {
-	return JSON.stringify(sent) === JSON.stringify(stored);
-}
 
 export function originOf(endpoint: string): string {
 	try {
@@ -855,44 +840,36 @@ export async function saveAccountLlmConfig(
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
+// Why a save is refused because the stored connection is not the one the form
+// was shown with, or null when it is (or the caller sent none).
+export function staleConnection(
+	stored: { provider: string; endpoint: string },
+	shown: { provider?: unknown; endpoint?: unknown; shownProvider?: string; shownEndpoint?: string }
+): string | null {
+	const providerMoved =
+		shown.shownProvider !== undefined && shown.shownProvider !== stored.provider;
+	const endpointMoved =
+		shown.shownEndpoint !== undefined && shown.shownEndpoint.trim() !== stored.endpoint;
+	if (!providerMoved && !endpointMoved) return null;
+	if (shown.provider !== undefined || shown.endpoint !== undefined) {
+		return 'Not changed, because the provider or base URL was changed somewhere else, such as in another tab. Check the settings and try again.';
+	}
+	return providerMoved
+		? 'Not saved, because the provider changed. Check the settings and make your change again.'
+		: 'Not saved, because the base URL changed. Check the settings and make your change again.';
+}
+
 async function writeAccountLlmConfig(
 	tx: Tx,
 	userId: string,
 	existing: StoredAccountConfig,
 	input: SaveAccountInput
 ): Promise<SaveResult> {
+	const refusal = staleConnection(existing, input);
+	if (refusal) return { ok: false, reason: refusal, stale: true };
 	// Absent keeps the stored provider (the partial-save pattern).
 	const provider =
 		input.provider === undefined ? existing.provider : normaliseProviderId(input.provider);
-	if (
-		input.shownProvider !== undefined &&
-		existing.provider !== input.shownProvider &&
-		!input.pickedProviders?.includes(existing.provider) &&
-		(input.provider === undefined ||
-			provider === input.shownProvider ||
-			provider === existing.provider)
-	) {
-		return {
-			ok: false,
-			reason:
-				input.provider === undefined
-					? 'Not saved, because the provider changed. Pick the models for the new provider.'
-					: 'Not saved, because the provider changed. Check the settings and make your change again.',
-			stale: true
-		};
-	}
-	if (
-		input.shownEndpoint &&
-		input.endpoint === undefined &&
-		hostOf(input.shownEndpoint.trim()) !== hostOf(existing.endpoint)
-	) {
-		return {
-			ok: false,
-			reason:
-				'Not saved, because the base URL changed. Check the models and prices and make your change again.',
-			stale: true
-		};
-	}
 	// A preset owns its endpoint: the stored URL comes from the preset table, not
 	// the form, so a stale or tampered field cannot point a preset elsewhere.
 	const preset = providerPreset(provider);
@@ -926,12 +903,14 @@ async function writeAccountLlmConfig(
 		};
 	}
 
-	// A key belongs to the provider and endpoint it was saved for, so a switch
-	// never carries it over: it would be sent somewhere new. The discovered
-	// snapshots describe the old endpoint too. A preset's URL is fixed, so only a
-	// custom endpoint is compared, by host, and a first URL typed after the key
-	// is not a switch. A provider switch also starts the model picks and the extra request
-	// settings over, since they name the old provider's models and parameters.
+	// A change of connection clears what belonged to the old one, unless this
+	// call sends a new value for it. A key belongs to the provider and endpoint
+	// it was saved for: it would be sent somewhere new. The discovered snapshots
+	// describe the old endpoint too. A preset's URL is fixed, so only a custom
+	// endpoint is compared, by origin, and a first URL typed after the key is
+	// not a change. A provider switch also starts the model picks and the extra
+	// request settings over, since they name the old provider's models and
+	// parameters.
 	const providerChanged = provider !== existing.provider;
 	const connectionChanged =
 		providerChanged ||
@@ -954,18 +933,34 @@ async function writeAccountLlmConfig(
 	// carries a manual opt-out that would disable surfaces.
 	const supportsStreaming = preset?.adapter === 'anthropic' ? true : input.supportsStreaming;
 	const supportsTools = preset?.adapter === 'anthropic' ? true : input.supportsTools;
-	const tuning = input.tuning === undefined ? existing.tuning : normaliseTuning(input.tuning);
-	const models = input.models === undefined ? existing.models : normaliseModels(input.models);
+	const tuning =
+		input.tuning !== undefined
+			? normaliseTuning(input.tuning)
+			: providerChanged
+				? withoutExtraParams(existing.tuning)
+				: existing.tuning;
+	const models =
+		input.models !== undefined
+			? normaliseModels(input.models)
+			: providerChanged
+				? {}
+				: existing.models;
 	const extraParams =
-		input.extraParams === undefined ? undefined : (normaliseExtraParams(input.extraParams) ?? {});
+		input.extraParams !== undefined
+			? (normaliseExtraParams(input.extraParams) ?? {})
+			: providerChanged
+				? {}
+				: undefined;
 	const pricingManual =
-		input.modelPricingManual === undefined
-			? undefined
-			: (normalisePricing(input.modelPricingManual) ?? {});
-	const dropPrices =
-		serverChanged &&
-		(pricingManual === undefined || carried(pricingManual, existing.modelPricingManual ?? {}));
-	const clearedPrices = dropPrices ? Object.keys(existing.modelPricingManual ?? {}) : [];
+		input.modelPricingManual !== undefined
+			? (normalisePricing(input.modelPricingManual) ?? {})
+			: serverChanged
+				? {}
+				: undefined;
+	const clearedPrices =
+		input.modelPricingManual === undefined && serverChanged
+			? Object.keys(existing.modelPricingManual ?? {})
+			: [];
 	const value: StoredAccountConfig = {
 		enabled: input.enabled ?? existing.enabled,
 		assistantName: normaliseAssistantName(input.assistantName ?? existing.assistantName),
@@ -973,17 +968,9 @@ async function writeAccountLlmConfig(
 		provider,
 		endpoint,
 		apiKeyEnc,
-		models: providerChanged && carried(models, existing.models) ? {} : models,
-		// Absent means "not part of this form", keeping the stored map (the
-		// blank-api-key pattern); pass {} to clear it.
-		tuning:
-			providerChanged && carried(tuning, existing.tuning) ? withoutExtraParams(tuning) : tuning,
-		...(providerChanged &&
-		(extraParams === undefined || carried(extraParams, existing.extraParams ?? {}))
-			? { extraParams: {} }
-			: extraParams === undefined
-				? {}
-				: { extraParams }),
+		models,
+		tuning,
+		...(extraParams === undefined ? {} : { extraParams }),
 		webSearch: input.webSearch === undefined ? existing.webSearch : input.webSearch === true,
 		toolCallBudget:
 			input.toolCallBudget === undefined
@@ -996,16 +983,11 @@ async function writeAccountLlmConfig(
 		...(input.modelContextManual === undefined
 			? {}
 			: { modelContextManual: normaliseContext(input.modelContextManual) ?? {} }),
-		// A typed price belongs to the endpoint it was looked up for: another
-		// one can serve the same model id at another price, and the spend cap
-		// would meter at the old one. So a connection change drops the typed
-		// prices unless this save sent new ones, and the cap then reports the
-		// model as unpriced until the writer enters them again.
-		...(dropPrices
-			? { modelPricingManual: {} }
-			: pricingManual === undefined
-				? {}
-				: { modelPricingManual: pricingManual }),
+		// A typed price belongs to the server it was looked up for: another one
+		// can serve the same model id at another price, and the spend cap would
+		// meter at the old one. The cap then reports the model as unpriced until
+		// the writer enters the prices again.
+		...(pricingManual === undefined ? {} : { modelPricingManual: pricingManual }),
 		cacheTtl: input.cacheTtl === undefined ? existing.cacheTtl : normaliseCacheTtl(input.cacheTtl),
 		...(supportsStreaming !== undefined ? { supportsStreaming } : {}),
 		...(supportsTools !== undefined ? { supportsTools } : {})

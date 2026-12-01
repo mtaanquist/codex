@@ -3,7 +3,7 @@ import type { Database } from '../../auth.ts';
 import { embeddingIndexes, stories, users } from '../../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
-import { originOf } from '../config.ts';
+import { originOf, staleConnection } from '../config.ts';
 import {
 	embeddingPreset,
 	normaliseEmbeddingProviderId,
@@ -250,31 +250,20 @@ export async function resolveEmbeddings(db: Database, userId: string): Promise<R
 	return { ...settingsOf(assistantEnabled, config), apiKey };
 }
 
+// A field left out keeps what is stored. A change of provider or base URL
+// clears what belonged to the old ones unless the call sends a new value.
 export type SaveEmbeddingsInput = {
-	enabled: boolean;
-	// Absent keeps the stored provider.
+	enabled?: boolean;
 	provider?: EmbeddingProviderId;
-	endpoint: string;
+	endpoint?: string;
 	// Blank keeps the stored key.
-	apiKey: string;
-	model: string;
-	// USD per token. Absent keeps the stored price; null clears it.
+	apiKey?: string;
+	model?: string;
+	// USD per token. Null clears it.
 	pricePerToken?: number | null;
-	// What the form showed when the save was made. A model or price equal to
-	// it was carried over, not typed. A form shown before a provider switch
-	// landed still holds the old provider's, and a switch that failed leaves
-	// them in place (#1951, #1958). A form shown before a base URL or model
-	// change landed holds the old server's price (#1964). Absent: judged
-	// against the stored config.
-	shown?: {
-		provider: EmbeddingProviderId;
-		endpoint: string;
-		model: string;
-		pricePerToken: number | null;
-	};
-	// The providers the form has switched to since it was shown (see
-	// SaveAccountInput.pickedProviders, #1989).
-	picked?: EmbeddingProviderId[];
+	// The connection the form was shown with (see SaveAccountInput.shownProvider).
+	shownProvider?: EmbeddingProviderId;
+	shownEndpoint?: string;
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -327,10 +316,12 @@ async function writeEmbeddingsConfig(
 	existing: StoredEmbeddingsConfig,
 	input: SaveEmbeddingsInput
 ): Promise<SaveEmbeddingsResult> {
+	const refusal = staleConnection(existing, input);
+	if (refusal) return { ok: false, reason: refusal, stale: true };
 	const provider =
 		input.provider === undefined ? existing.provider : normaliseEmbeddingProviderId(input.provider);
 	const preset = embeddingPreset(provider);
-	const endpoint = preset ? preset.baseUrl : input.endpoint.trim();
+	const endpoint = preset ? preset.baseUrl : (input.endpoint ?? existing.endpoint).trim();
 	if (endpoint) {
 		let url: URL;
 		try {
@@ -342,38 +333,10 @@ async function writeEmbeddingsConfig(
 			return { ok: false, reason: 'The endpoint must be an http or https URL.' };
 		}
 	}
-	const typedModel = input.model.trim();
-	const shown = input.shown
-		? {
-				provider: normaliseEmbeddingProviderId(input.shown.provider),
-				endpoint: input.shown.endpoint.trim(),
-				model: input.shown.model.trim(),
-				pricePerToken: normalisePrice(input.shown.pricePerToken)
-			}
-		: existing;
-	// A form shown before a switch landed, posting the provider it showed
-	// back, would undo the switch with the old provider's fields (#1982).
-	// Posting the provider now stored, it would save them over that one's as
-	// a switch from the shown one (#1992). A switch this form made itself is
-	// not another tab's.
-	if (
-		shown.provider !== existing.provider &&
-		!input.picked?.includes(existing.provider) &&
-		(provider === shown.provider || provider === existing.provider)
-	) {
-		return {
-			ok: false,
-			reason:
-				'Not saved, because the provider changed. Check the settings and make your change again.',
-			stale: true
-		};
-	}
 	const providerChanged = provider !== existing.provider;
-	// On a switch from the provider the form showed, its model box still holds
-	// that provider's model, which the new one does not serve.
-	const switched = provider !== shown.provider;
-	const modelCleared = switched && !!typedModel && typedModel === shown.model;
-	const model = modelCleared ? '' : typedModel;
+	// The old provider's model name means nothing to the new one.
+	const modelCleared = input.model === undefined && providerChanged && !!existing.model;
+	const model = input.model !== undefined ? input.model.trim() : modelCleared ? '' : existing.model;
 
 	// A typed price belongs to the server and the model it was looked up for.
 	// An emptied base URL is no server yet, not another one: what changed is
@@ -407,34 +370,30 @@ async function writeEmbeddingsConfig(
 		input.pricePerToken === undefined
 			? existing.pricePerToken
 			: (normalisePrice(input.pricePerToken) ?? undefined);
-	const carried = shown.pricePerToken !== undefined && sent === shown.pricePerToken;
-	// A price the form only carried over (unchanged) is dropped on a switch of
-	// provider, server or model; one typed in the same save is kept, as is one
-	// typed while the custom base URL was empty when the first base URL is
-	// entered.
+	// A price is new when it differs from the stored one; the form posts the
+	// box on every save, so an unchanged box is the old model's price.
+	const typed = sent !== existing.pricePerToken;
+	// A price typed while the custom base URL was empty is kept when the first
+	// base URL is entered.
 	const keptForServer =
 		existing.priceForNextServer === true && !preset && !!endpoint && !modelChanged;
-	// Against what the form showed too: a save made before a base URL or model
-	// change reloaded still carries the old price. A shown custom server with
-	// no base URL is no server yet, as above.
-	const shownServer = embeddingsServer(shown);
-	const movedFromShown =
-		(shownServer !== NO_CUSTOM_SERVER && server !== NO_CUSTOM_SERVER && server !== shownServer) ||
-		(!!shown.model && model !== shown.model);
 	const dropPrice =
-		(switched || serverChanged || modelChanged || movedFromShown) && carried && !keptForServer;
+		(providerChanged || serverChanged || modelChanged) &&
+		!typed &&
+		existing.pricePerToken !== undefined &&
+		!keptForServer;
 	const pricePerToken = dropPrice ? undefined : sent;
 	const priceForNextServer =
 		server === NO_CUSTOM_SERVER &&
 		pricePerToken !== undefined &&
-		(!carried || existing.priceForNextServer === true);
+		(typed || existing.priceForNextServer === true);
 	const dimensions =
 		providerChanged || endpoint !== existing.endpoint || model !== existing.model
 			? undefined
 			: existing.dimensions;
 
 	const value: StoredEmbeddingsConfig = {
-		enabled: input.enabled,
+		enabled: input.enabled ?? existing.enabled,
 		provider,
 		endpoint,
 		apiKeyEnc,

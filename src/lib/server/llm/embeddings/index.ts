@@ -21,7 +21,8 @@ export {
 	type EmbeddingsSettings,
 	type EmbeddingsView,
 	type ResolvedEmbeddings,
-	type SaveEmbeddingsInput
+	type SaveEmbeddingsInput,
+	type SaveEmbeddingsResult
 } from './config.ts';
 export { EMBEDDING_PRESETS, type EmbeddingProviderId } from './presets.ts';
 export type { EmbeddingsProvider, EmbeddingRequest, EmbeddingResponse } from './openai.ts';

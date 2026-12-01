@@ -519,19 +519,22 @@ primitive's own class too, but do not copy the pattern.
   plain save. A press that saves nothing (Discover models) carries
   `data-no-autosave`: it is sent at once, beside the form's saves, and holds
   no save and no navigation; it names the scope its failure shows under with
-  `data-scope`. A form that clears fields on a switch (a provider) posts what
-  it was shown with in hidden fields and leaves the clearing to the server, so
-  a failed save leaves the fields as they were. A form whose fields belong to
-  a provider or server also posts the one it was shown for, and the server
-  refuses with a 409 a save that would put back what a switch since then
-  cleared: on the Models form, any save shown for another provider or another
-  host; on the Endpoint and Embeddings forms, which can switch, a save that
-  posts back the provider it was shown for, or posts the stored one, while
-  another than the shown one is stored. Those two forms also post the
-  providers picked on them since the page data last loaded, so a
-  switch of their own landing (a switch away and straight back) is not
-  refused, and a 409 there empties the key box, so a key typed for the
-  provider the form showed is not saved for the stored one. A button without
+  `data-scope`. A form whose fields belong to a connection (a provider and base URL:
+  the Assistant's Endpoint and Embeddings forms) never changes that connection
+  in an autosave. The provider select and the custom base URL box carry
+  `data-no-autosave` and no `name`; a change of either is its own step
+  (`changeConnection` in `AccountAssistant.svelte`), posted to its own action
+  (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only the new
+  provider and base URL and the ones the page showed, and the server refuses it
+  with a 409 if those are no longer stored. It asks first when it would clear
+  something (the select on change, the base URL box when it loses focus with a
+  changed value), the rest of the form waits in a `.settings-wait` wrapper
+  made `inert` while it posts, and the page data reloads after. Every save of
+  such a form, and of any form whose fields belong to the connection (Models),
+  posts the connection it was shown with in hidden fields (`shownProvider`,
+  `shownEndpoint`), and the server refuses it with a 409 when the stored
+  connection differs. On that 409 the key box empties, so a key is only stored
+  for the connection it was typed under. A button without
   `formaction` posts to the form's own action and counts as a plain save.
   While more of a form's saves are queued, an answer skips its reload of the
   page data, and a later success with nothing queued reloads for all of them.

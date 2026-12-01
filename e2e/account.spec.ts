@@ -222,13 +222,13 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 	await expect(keyField).toHaveValue('');
 	const switchSaved = page.waitForResponse(
 		(response) =>
-			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
+			response.url().includes('switchAssistantConnection') && response.request().method() === 'POST'
 	);
 
-	// Back to a custom endpoint: switching the provider saves at once (with an
-	// empty URL), then typing the URL and leaving the field saves again. The
-	// reload below must not race that second save, so wait for its response.
-	// A key is saved, so this switch always asks.
+	// Back to a custom endpoint: switching the provider changes it at once
+	// (with an empty URL), then typing the URL and leaving the field changes
+	// it again. The reload below must not race that second change, so wait for
+	// its response. A key is saved, so this switch always asks.
 	await page.removeLocatorHandler(page.getByRole('alertdialog'));
 	await page.getByLabel('Provider', { exact: true }).selectOption('custom');
 	await confirmPrompt(page, 'Switch provider');
@@ -237,7 +237,7 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 	await urlField.fill('http://ollama.local:11434/v1');
 	const endpointSaved = page.waitForResponse(
 		(response) =>
-			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
+			response.url().includes('switchAssistantConnection') && response.request().method() === 'POST'
 	);
 	await urlField.blur();
 	await endpointSaved;
@@ -285,8 +285,12 @@ test('assistant role tuning: the modal holds its changes until it closes', async
 
 	// Temperature and extra settings are the OpenAI-compatible controls; the
 	// Claude provider shows effort in their place.
+	// The test before leaves it on custom; a change is only posted when it is not.
+	await acceptPrompts(page);
 	await page.getByLabel('Provider', { exact: true }).selectOption('custom');
-	await expect(page.getByRole('status')).toContainText('Saved');
+	await expect(page.getByLabel('Provider', { exact: true })).toHaveValue('custom');
+	await expect(page.locator('#assistant-endpoint .settings-wait')).not.toHaveAttribute('inert', '');
+	await page.removeLocatorHandler(page.getByRole('alertdialog'));
 
 	// The row says what the role is tuned to without opening anything.
 	const row = page.locator('.role-row').filter({ hasText: 'Rubber duck' });
