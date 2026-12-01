@@ -67,7 +67,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		// The writer moved to another model or server while the request ran:
 		// nothing more was sent to the old one.
 		if (err instanceof ModelChangedError) {
-			error(409, 'Your embeddings settings changed during the search. Search again.');
+			error(
+				409,
+				'Your embeddings settings changed during the search. This universe may need indexing again with the new settings, from your account Assistant page.'
+			);
 		}
 		// A palette closed or moved on: nothing failed.
 		if (!request.signal.aborted) {

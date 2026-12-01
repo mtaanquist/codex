@@ -10,6 +10,8 @@ your change was not saved; what you typed stays in the field, and leaving a fiel
 If you follow a link while a change is still saving, or has failed, the link waits for the save (trying it
 again if it failed) and you stay on the page with your text if it does not go through.
 If you close the tab or reload first, your browser asks you to confirm.
+In the Assistant section, if the provider or base URL was changed meanwhile (in another tab, for
+example), your change is not saved and the page shows the current settings instead; make the change again.
 
 On a large window, the sidebar lists the parts of Security and Assistant under
 "On this page". Pick one to jump to it.

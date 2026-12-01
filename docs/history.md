@@ -33,6 +33,17 @@ base URL that also dropped the key). The Models form's base URL refusal now
 names models as well as prices. `saveModelPricing` and `saveModelContext`
 are marked test-only; moving them would touch fifteen test files.
 
+v4.1.0 review round 12, embeddings (2026-12-01,
+`fix/v4.1-review-12-embeddings`, parts of #1993 and #1994). A passage search
+whose recheck before a retry finds the reading line full is now busy but
+paid, so the MCP endpoint no longer refunds a call that already sent a
+request. `search_passages` counts embed's unpaid reads: the first comes
+before any request, and every later one is a recheck, which only follows a
+sent request. That keeps `embed` free of any knowledge of the call gate. The
+"settings changed during the search" answers (meaning search and the tool)
+no longer say to search again, since the index belongs to the old model or
+server; they point at indexing again instead.
+
 v4.1.0 review round 11, settings (2026-12-01, `fix/v4.1-review-11-settings`,
 #1978 #1980 #1982 #1983 #1984, parts of #1986). Every fix is on the server
 and keyed on what the form showed, with nothing added to the autosave

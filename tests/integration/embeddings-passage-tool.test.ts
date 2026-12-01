@@ -936,6 +936,70 @@ describe('search_passages on the MCP endpoint', () => {
 		);
 	});
 
+	it('keeps its budget spent when the recheck before a retry finds the reading line full (#1993)', async () => {
+		await indexMain(alice);
+		const busy = busyMeanwhile(async () => {});
+		let reads = 0;
+		const outcome = await dispatchToolCall(
+			{
+				db,
+				userId: alice.userId,
+				universeId: alice.universeId,
+				embedDeps: busy.deps,
+				external: {
+					...external(() => {}),
+					readSlot: async <T>(work: () => Promise<T>, paid: boolean) => {
+						reads += 1;
+						// The index check and embed's first read pass; the recheck
+						// after the failed request finds the line full.
+						if (!paid && reads === 3) throw new GateBusyError();
+						return await work();
+					}
+				}
+			},
+			{ id: 'x', ...searchCall }
+		);
+		expect(busy.sent()).toBe(1);
+		expect(outcome).toEqual({ result: PASSAGES_BUSY, staged: false, busy: true, paid: true });
+	});
+
+	it('is refunded when embed finds the reading line full before any request (#1993)', async () => {
+		await indexMain(alice);
+		let sent = 0;
+		let reads = 0;
+		const outcome = await dispatchToolCall(
+			{
+				db,
+				userId: alice.userId,
+				universeId: alice.universeId,
+				embedDeps: {
+					...embedDeps,
+					provider: {
+						async embed(request: { input: string[] }) {
+							sent += 1;
+							return {
+								vectors: request.input.map(vectorOf),
+								usage: { promptTokens: 1, completionTokens: 0 }
+							};
+						}
+					}
+				},
+				external: {
+					...external(() => {}),
+					readSlot: async <T>(work: () => Promise<T>) => {
+						reads += 1;
+						if (reads === 2) throw new GateBusyError();
+						return await work();
+					}
+				}
+			},
+			{ id: 'x', ...searchCall }
+		);
+		expect(sent).toBe(0);
+		expect(outcome).toMatchObject({ busy: true });
+		expect(outcome.paid).toBeUndefined();
+	});
+
 	it('answers a paid search that found the reading line full as busy, keeping its budget spent (#1933)', async () => {
 		await indexMain(alice);
 		const identity = await identityOf(alice);
