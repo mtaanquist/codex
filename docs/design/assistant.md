@@ -242,23 +242,33 @@ endpoint, encrypted key, model, a per-token price the writer types, and the
 vector size the last Test connection found. It has its own endpoint and key
 because the Assistant's provider may have none (Claude does not); a writer on
 Claude picks a second provider here. It runs only while the Assistant's kill
-switch is off, since the switch promises nothing reaches a model. The key and
-price follow the Assistant's switch rules (a key never follows a switch of
-provider or custom server; a typed price is dropped on a new model or server
-unless retyped in the same save).
+switch is off, since the switch promises nothing reaches a model. A change
+of provider or base URL is its own action (`switchEmbeddingsConnection`), sent
+as soon as the writer picks a provider or leaves the base URL box; Save sends
+the rest and cannot move the connection. The key never follows a switch of
+provider or custom server. A typed price is dropped when the model or server
+changes, unless a new one comes in the same save (a price typed while a custom
+base URL is still empty is kept for the first base URL entered); a provider
+switch also clears the model name. The page asks first when a switch would
+clear the model or price, and posts what it counted as `mayClear`; a switch
+that would clear something not on that list (another tab changed the settings
+meanwhile) is refused, as is a save whose shown provider or base URL is no
+longer the stored one.
 
 One adapter (`#lib/server/llm/embeddings/openai.ts`) speaks the OpenAI
-`/v1/embeddings` shape, which OpenAI, Voyage AI, Ollama, LM Studio and
-LocalAI all serve. It sends only `model` and `input`, and reads usage from
+`/v1/embeddings` shape, which OpenAI, Voyage AI, Ollama, LM Studio and LocalAI
+all serve. It sends only `model` and `input`, and reads usage from
 `prompt_tokens`, or `total_tokens` where that is all the server reports
 (Voyage). `embed(db, userId, texts, { meter, storyId, signal })` in
 `#lib/server/llm/embeddings` is the one entry point: it refuses with
-`EmbeddingsDisabledError` unless ready or when `storyId` names a muted story, batches 64 texts a request through
-the egress guard, retries with the gateway's rule (`retry.ts`), logs one
-usage row per request (role `embeddings`, price stored), and checks and
-records a passed `SpendMeter` the way the gateway does, so a background job
-counts against the account's spend cap. It returns `{ model, dimensions,
-vectors }`; vectors from another model or size are not comparable.
+`EmbeddingsDisabledError` unless ready or when `storyId` names a muted story,
+batches 64 texts a request through the egress guard, retries with the gateway's
+rule (`retry.ts`), logs one usage row per request (role `embeddings`, price
+stored), and checks and records a passed `SpendMeter` the way the gateway does,
+so a background job counts against the account's spend cap. It returns `{ model,
+server, dimensions, vectors }`, where `server` is the provider and endpoint
+origin (`embeddingsServer`); vectors from another model, server or size are not
+comparable.
 
 ### Search index (#1785)
 
@@ -270,77 +280,82 @@ cost; the page asks before indexing above `EMBED_CONFIRM_TOKENS`, 50,000).
 into passages of up to 1,500 characters at paragraph and then sentence
 breaks (`chunks.ts`; a passage of at least 750 characters also ends after
 any paragraph whose own hash picks it, about one in four, so an edit moves
-only the cuts near it rather than every later one), keeps the vector of any passage whose sha256 and model
-are unchanged, embeds the rest about 64 at a time across one story's scenes,
+only the cuts near it rather than every later one), keeps the vector of any
+passage whose sha256, model and server are all unchanged, embeds the rest
+about 64 at a time across one story's scenes,
 and replaces the scene's rows in one transaction that refuses to overwrite
 rows read from a later save. It only reads scenes. Trashed scenes lose their
 rows; muted stories and other writers' stories are never read.
 
 Jobs run on `embeddings-index` (exclusive, one per writer at a time, the
-Assistant's expiry and heartbeat). The universe job the writer starts shows
-in Background jobs (kind `embeddings`) and, when it reaches the end, records
-the model in `embedding_indexes`. From then on a scene save queues the story's
-upkeep a minute later (`queueStoryEmbeddings`), and `reconcile-embeddings`
-every five minutes queues any story that has fallen behind. A model change
-stops the upkeep until the writer indexes the universe again, since a full
-re-embed is a cost they should see first. A move to another server (a new
-provider or endpoint origin, see `embeddingsServer`) is the same as a model
-change, since another server may give other vectors under the same model name:
-`scene_chunks.server` and `embedding_indexes.server` record the server beside
-the model, every reader compares both, and nothing is deleted on a save, so
-going back to the old model and server makes the index current again and a
-full index on the new one replaces the rows. An empty custom base URL is "not
-set up", not a server change. The saved key is bound to the server it was
-saved for (`keyServer`) and is never sent to another; it comes back into use
-on a return. A run passes its model and server to `embed` (`expect`), which
-refuses to send once the settings moved, and a save that moves the model or
-server cancels the writer's running and queued index jobs. Each write of a
-scene's rows, and the record of a finished index, also reads the users row
-`FOR SHARE` and checks the model and server against the run's, so a run that
-finds them changed mid-way stops. The account page asks before a provider
-switch only for what it clears (a typed price, the model name), and the save's
-reply says when a finished index was made with the old model or server. Starting
-a full index clears `completed_at`, so one that stops early reads as not
-finished. Upkeep that would send more than
-`EMBED_CONFIRM_TOKENS` (a long story pasted or imported) or that reaches the
-spend cap clears `completed_at` instead, handing the universe back to the
-writer with an estimate, so the sweep cannot spend a cap's worth every five
-minutes. Delete index (on the account page, also while a run is going)
-cancels the universe's jobs, and the index row is held
-`FOR SHARE` while a scene's rows go in, so no rows outlive it. A run stops at the job's spend cap
-(through `jobSpendMeter`), when embeddings or the Assistant go off, or on an
-endpoint that keeps failing; the job then settles as failed and the list says
-how far it got. Upkeep jobs show nowhere and notify nobody.
+Assistant's expiry and heartbeat). The universe job the writer starts shows in
+Background jobs (kind `embeddings`) and, when it reaches the end, records the
+model and server in `embedding_indexes`. That row (one per writer and universe)
+is the opt-in: it holds the model and server of the last full index and
+`completed_at`, which is empty while a full index runs or after upkeep hands the
+universe back. Search by meaning and `search_passages` are offered only for a
+universe whose row is complete on the current model and server
+(`passageSearchReady`). From then on a scene save queues the story's upkeep a
+minute later (`queueStoryEmbeddings`), and `reconcile-embeddings` every five
+minutes queues any story that has fallen behind. A model change stops the upkeep
+until the writer indexes the universe again, since a full re-embed is a cost
+they should see first. A move to another server (a new provider or endpoint
+origin, see `embeddingsServer`) is the same as a model change, since another
+server may give other vectors under the same model name: `scene_chunks.server`
+and `embedding_indexes.server` record the server beside the model, every reader
+compares both, and nothing is deleted on a save, so going back to the old model
+and server makes the index current again and a full index on the new one
+replaces the rows. An empty custom base URL is "not set up", not a server
+change. The saved key is bound to the server it was saved for (`keyServer`) and
+is never sent to another; it comes back into use on a return. A run passes its
+model and server to `embed` (`expect`), which refuses to send once the settings
+moved, and a save that moves the model or server cancels the writer's running
+and queued index jobs, as does a save that leaves embeddings not ready (turned
+off, or the custom base URL emptied), and the reply says so. Each write of a
+scene's rows, and the record of a finished index, also reads the users row `FOR
+SHARE` and checks the model and server against the run's, so a run that finds
+them changed mid-way stops. The account page asks before a provider switch only
+for what it clears (a typed price, the model name), and the save's reply says
+when a finished index was made with the old model or server. Starting a full
+index clears `completed_at`, so one that stops early reads as not finished.
+Upkeep that would send more than `EMBED_CONFIRM_TOKENS` (a long story pasted or
+imported) or that reaches the spend cap clears `completed_at` instead, handing
+the universe back to the writer with an estimate, so the sweep cannot spend a
+cap's worth every five minutes. Delete index (on the account page, also while a
+run is going) cancels the universe's jobs, and the index row is held `FOR SHARE`
+while a scene's rows go in, so no rows outlive it. A run stops at the job's
+spend cap (through `jobSpendMeter`), when embeddings or the Assistant go off, or
+on an endpoint that keeps failing; the job then settles as failed and the list
+says how far it got. Upkeep jobs show nowhere and notify nobody.
 
-`nearestChunks(db, userId, { universeId } | { storyId }, { model, server,
-vector }, limit)` is the query the search features build on: exact cosine
-distance over the writer's own live, unmuted stories in a universe they
-indexed, comparing only passages of the query's model, server and vector
-size. It returns the
-passage text with its scene, story, titles and distance. The query vector
-comes from `embed(db, userId, [text])` with no `storyId`, since a query is
-not story text.
+`nearestChunks(db, userId, { universeId } | { storyId }, { model, server, vector
+}, limit)` is the query the search features build on: exact cosine distance over
+the writer's own live, unmuted stories in a universe they indexed, comparing
+only passages of the query's model, server and vector size. It returns the
+passage text with its scene, story, titles and distance. The query vector comes
+from `embed(db, userId, [text])` with no `storyId`, since a query is not story
+text.
 
 ### Search by meaning (#1787)
 
 The command palette searches by meaning inside a universe the writer has
 indexed. Opened on a story or universe page, it asks `GET
 /api/search/meaning?story=` (or `?universe=`) whether that universe is ready:
-embeddings ready and a finished index on the current model and server (a
-partial index or one on another model or server does not count; `passageSearchReady`, shared with
-the passage search tool). Only then does it show a Words /
-Meaning `.seg` beside the search box, and it opens on Words every time. In
-Meaning mode typing sends nothing; Enter posts `{ universeId, query }` (at
-most 500 characters) to the same path, under the Assistant's rate limit. The
-endpoint embeds the query once (`embed` with no `storyId`, so the usage row
-has no story), reads the 40 nearest passages with `nearestChunks`, keeps the
-best one per scene, and returns up to 10 scenes with the passage
-(`searchByMeaning` in `#lib/server/search-meaning.ts`), each linking to the
-scene. Embeddings switched off, a key that can no longer be read and a
-failed endpoint each come back as a plain message in the palette. No spend
-meter is passed, so no spend cap applies to this search; the Assistant's rate
-limit bounds it instead. The embeddings request ends when the palette's
-request closes, and at the latest after 30 seconds (`PASSAGE_EMBED_TIMEOUT_MS`). Only the writer's own live, unmuted
+embeddings ready and a finished index on the current model and server (a partial
+index or one on another model or server does not count; `passageSearchReady`,
+shared with the passage search tool). Only then does it show a Words / Meaning
+`.seg` beside the search box, and it opens on Words every time. In Meaning mode
+typing sends nothing; Enter posts `{ universeId, query }` (at most 500
+characters) to the same path, under the Assistant's rate limit. The endpoint
+embeds the query once (`embed` with no `storyId`, so the usage row has no
+story), reads the 40 nearest passages with `nearestChunks`, keeps the best one
+per scene, and returns up to 10 scenes with the passage (`searchByMeaning` in
+`#lib/server/search-meaning.ts`), each linking to the scene. Embeddings switched
+off, a key that can no longer be read and a failed endpoint each come back as a
+plain message in the palette. No spend meter is passed, so no spend cap applies
+to this search; the Assistant's rate limit bounds it instead. The embeddings
+request ends when the palette's request closes, and at the latest after 30
+seconds (`PASSAGE_EMBED_TIMEOUT_MS`). Only the writer's own live, unmuted
 stories are searched, as `nearestChunks` guarantees.
 
 ### Passage search tool (#1788)
@@ -348,42 +363,41 @@ stories are searched, as `nearestChunks` guarantees.
 `search_passages` (`llm/tools/passages.ts`) is a read tool in the shared
 toolbox: it embeds the query with `embed` (no `storyId`) and returns
 `nearestChunks` for the call's universe, or the focus story under
-`toolScope.storyOnly`. Its registry entry carries `needsIndex`, so it is
-offered only where `passageSearchReady` holds: embeddings ready and a
-completed index on the current model in that universe (the gateway asks for
-the turn's universe; the MCP endpoint asks once per request for any of the
-writer's universes, since an app names its universe per call). The handler
-checks the call's universe again and answers with a plain refusal when there
-is no index, so a stale tool list cannot reach a universe without one. The
-embedding request is logged as usage (role `embeddings`) and, on a background
-run, recorded on the run's `SpendMeter` (the gateway hands `req.meter` to the
-tool context); `EmbeddingsDisabledError` and `SpendCapError` come back as the
-tool's answer, and a cap hold stops the run at its next request as any cap
-does. Output is bounded: `limit` 1 to 20 (default 8), each passage at most
-1,500 characters, the query at most 1,000. Passages are the text as last
-indexed, so the description tells the model to read the scene before quoting
-or editing. The `minimal` tool profile leaves it out. An endpoint's failure
-reaches the chat model as a fixed message (the detail is logged), since its
-text may say more than the writer meant to send another provider; the
-EmbeddingsKeyError text, which is ours, comes back as the tool's answer on
-both surfaces. On the MCP endpoint it has a
+`toolScope.storyOnly`. Its registry entry carries `needsIndex`, so it is offered
+only where `passageSearchReady` holds: embeddings ready and a completed index on
+the current model and server in that universe (the gateway asks for the turn's
+universe; the MCP endpoint asks once per request for any of the writer's
+universes, since an app names its universe per call). The handler checks the
+call's universe again and answers with a plain refusal when there is no index,
+so a stale tool list cannot reach a universe without one. The embedding request
+is logged as usage (role `embeddings`) and, on a background run, recorded on the
+run's `SpendMeter` (the gateway hands `req.meter` to the tool context);
+`EmbeddingsDisabledError` and `SpendCapError` come back as the tool's answer,
+and a cap hold stops the run at its next request as any cap does. Output is
+bounded: `limit` 1 to 20 (default 8), each passage at most 1,500 characters, the
+query at most 1,000. Passages are the text as last indexed, so the description
+tells the model to read the scene before quoting or editing. The `minimal` tool
+profile leaves it out. An endpoint's failure reaches the chat model as a fixed
+message (the detail is logged), since its text may say more than the writer
+meant to send another provider; the EmbeddingsKeyError text, which is ours,
+comes back as the tool's answer on both surfaces. On the MCP endpoint it has a
 budget of its own (`PASSAGE_CALLS_PER_MINUTE`, 30 a grant and 60 a writer, as
-tight as search by meaning in the app) and its own call gate (`passageGate`,
-one at a time per writer, many in the process), so a slow embeddings endpoint
-never holds the places of the writer's other reads or another writer's
-searches. All of its database work takes a place on the reading gate, so
-outside apps keep to their share of the pool however many searches wait on
-their endpoints: the access checks and the index check, `embed`'s settings
-reads (its `slot` option), the usage row, and the `nearestChunks` read. The
-embeddings request itself holds no place and has a 30 second deadline
-(`PASSAGE_EMBED_TIMEOUT_MS`). Each of the search's own reads checks again that
-the app is still connected with read access, access for outside apps is
-still on and the universe is the writer's (a refusal reads as an unknown
-universe), and the final read also checks that embeddings are still ready
-(`PASSAGES_OFF` if not). The usage row of a request already paid for waits for its place as long as it takes (a
-patient call on the gate), and once the query is paid for, a full reading line
-answers "Too many calls at once" without giving back the call's budget, so
-paid requests never exceed `PASSAGE_CALLS_PER_MINUTE`.
+tight as search by meaning in the app) and its own call gate (`passageGate`, one
+at a time per writer, many in the process), so a slow embeddings endpoint never
+holds the places of the writer's other reads or another writer's searches. All
+of its database work takes a place on the reading gate, so outside apps keep to
+their share of the pool however many searches wait on their endpoints: the
+access checks and the index check, `embed`'s settings reads (its `slot` option),
+the usage row, and the `nearestChunks` read. The embeddings request itself holds
+no place and has a 30 second deadline (`PASSAGE_EMBED_TIMEOUT_MS`). Each of the
+search's own reads checks again that the app is still connected with read
+access, access for outside apps is still on and the universe is the writer's (a
+refusal reads as an unknown universe), and the final read also checks that
+embeddings are still ready (`PASSAGES_OFF` if not). The usage row of a request
+already paid for waits for its place as long as it takes (a patient call on the
+gate), and once the query is paid for, a full reading line answers "Too many
+calls at once" without giving back the call's budget, so paid requests never
+exceed `PASSAGE_CALLS_PER_MINUTE`.
 
 ### Unnamed passages in Suggest details (#1786)
 

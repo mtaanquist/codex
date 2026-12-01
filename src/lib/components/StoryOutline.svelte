@@ -309,9 +309,10 @@
 						>
 							<span class="sm-title">{sibling.title}</span>
 							<span class="sm-sub">
-								{sibling.chapters} chapter{pluralSuffix(sibling.chapters)} · {compactCount(
-									sibling.words
-								) || '0'} words
+								{#if sibling.chapters > 0}
+									{sibling.chapters} chapter{pluralSuffix(sibling.chapters)} ·
+								{/if}
+								{compactCount(sibling.words) || '0'} words
 							</span>
 						</button>
 					{/each}

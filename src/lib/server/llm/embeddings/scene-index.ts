@@ -228,7 +228,9 @@ export function indexStopReason(result: IndexResult): string {
 	if (result.capped) {
 		return 'It reached your spend cap for background work. Raise the cap on the Assistant page, then select Continue.';
 	}
-	if (result.disabled) return 'Embeddings were turned off, or the Assistant was switched off.';
+	if (result.disabled) {
+		return 'Embeddings were turned off or are not fully set up (for example, the base URL is empty), or the Assistant was switched off. To keep searching by meaning, finish the Embeddings settings on the Assistant page and select Continue.';
+	}
 	return result.error ?? 'It stopped before it finished. Select Continue to carry on.';
 }
 

@@ -1047,6 +1047,7 @@ describe('saveEmbeddings', () => {
 			.update(users)
 			.set({
 				llmConfig: {
+					enabled: true,
 					provider: 'custom',
 					endpoint: 'http://local/v1',
 					embeddings: { provider: 'custom', endpoint: 'http://localhost:11434/v1', ...config }
@@ -1155,7 +1156,7 @@ describe('saveEmbeddings', () => {
 		// #2008: a move stops the index jobs running under the old settings and
 		// says so, and says a finished index needs indexing again.
 		it('stops running index jobs on a move and says what is out of date', async () => {
-			await storeEmbeddings({ model: 'nomic-embed-text' });
+			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
 			const [universe] = await db
 				.insert(universes)
 				.values({ ownerId: userId, name: 'Tides', slug: 'tides' })
@@ -1175,14 +1176,44 @@ describe('saveEmbeddings', () => {
 			expect(result.message).toMatch(
 				/Your search index was made with the previous model or server/
 			);
-			expect(result.message).toMatch(/Indexing that was running has stopped/);
+			expect(result.message).toMatch(
+				/Indexing that was running has stopped. Index your universes again under Search index to use the new model or server/
+			);
 		});
 
 		it('stops nothing when the server stays the same', async () => {
-			await storeEmbeddings({ model: 'nomic-embed-text' });
+			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
 			const result = await switchEmbeddings({ embeddingsEndpoint: 'http://localhost:11434/v2' });
 			expect(result).toEqual({ scope: 'embeddings', saved: true });
 			expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
+		});
+
+		// #2016: an emptied base URL leaves embeddings not ready, so a running
+		// index stops now rather than at its next batch, and the page says so.
+		it('stops running index jobs when the base URL is emptied', async () => {
+			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
+			cancelEmbeddingsJobs.mockResolvedValueOnce(1);
+			const result = (await switchEmbeddings({ embeddingsEndpoint: '' })) as {
+				message: string;
+			};
+			expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+			expect(result.message).toMatch(
+				/Indexing that was running has stopped, because embeddings are now turned off or not fully set up/
+			);
+			expect(result.message).not.toMatch(/previous model or server/);
+		});
+
+		// A move that also leaves embeddings not ready (a provider with no key
+		// yet) says why it stopped, not that the new model or server needs an index.
+		it('words a move that leaves embeddings not ready as not set up', async () => {
+			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
+			cancelEmbeddingsJobs.mockResolvedValueOnce(1);
+			const result = (await switchEmbeddings({ embeddingsProvider: 'openai' })) as {
+				message: string;
+			};
+			expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+			expect(result.message).toMatch(/not fully set up/);
+			expect(result.message).not.toMatch(/to use the new model or server/);
 		});
 
 		// #2003: the page judges a new base URL against the server set before

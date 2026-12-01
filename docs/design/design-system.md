@@ -519,18 +519,18 @@ primitive's own class too, but do not copy the pattern.
   plain save. A press that saves nothing (Discover models) carries
   `data-no-autosave`: it is sent at once, beside the form's saves, and holds
   no save and no navigation; it names the scope its failure shows under with
-  `data-scope`. A form whose fields belong to a connection (a provider and base URL:
-  the Assistant's Endpoint and Embeddings forms) never changes that connection
-  in an autosave. The provider select and the custom base URL box carry
-  `data-no-autosave` and no `name`; a change of either is its own step
+  `data-scope`. A form whose fields belong to a connection (a provider and base
+  URL: the Assistant's Endpoint and Embeddings forms) never changes that
+  connection in an autosave. The provider select and the custom base URL box
+  carry `data-no-autosave` and no `name`; a change of either is its own step
   (`changeConnection` in `AccountAssistant.svelte`), posted to its own action
   (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only the new
   provider and base URL and the ones the page showed when the writer made the
   change (read before any question, so a reload while it is open cannot
   retarget it), and the server refuses it with a 409 if those are no longer
-  stored. It first waits for the saves and presses (Test connection) of the forms
-  it clears that are on their way or queued, and the reloads their answers
-  bring, then asks first when it would clear something (the
+  stored. It first waits for the saves and presses (Test connection) of the
+  forms it clears that are on their way or queued, and the reloads their
+  answers bring, then asks before posting if it would clear something (the
   select on change, the base URL box when it loses focus with a changed
   value), counting the page data and what the forms hold; for an Assistant
   provider switch that is the key, the role picks, the universe and story
@@ -538,8 +538,8 @@ primitive's own class too, but do not copy the pattern.
   typed prices. It posts what it counted (`mayClear`), and the server refuses
   it with a 409 when it would clear anything else (saved in another tab
   meanwhile), so nothing goes without being asked about. The reply names
-  everything it cleared. The rest of the form, and any form whose fields belong to
-  the connection (Models), waits in a `.settings-wait` wrapper made `inert`
+  everything it cleared. The rest of the form, and any form whose fields belong
+  to the connection (Models), waits in a `.settings-wait` wrapper made `inert`
   while it posts, and the page data reloads after. The post and the reload
   each have the save time limit; no answer in time counts as not known. The
   server writes nothing once the post's request is aborted. A Discover models
