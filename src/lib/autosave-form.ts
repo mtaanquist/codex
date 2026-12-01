@@ -486,8 +486,12 @@ if (browser) {
 // new embeddings model, for a price sent for the old one) names that field in
 // data-drops-edits: when the control's change event fires (a text box fires
 // it only when its value really changed), that field's unsaved edit goes and
-// the field is emptied, as the server drops what it held.
-type Mark = { at: number; control: Element };
+// the field shows its stored value again (its data-stored, or empty), which
+// the reload then brings up to date.
+// A mark made on the field itself also holds what the writer left in it,
+// since a reload of the page data can write a box or a list back to the
+// stored value while its edit is unsaved.
+type Mark = { at: number; control: Element; value?: string; checked?: boolean };
 const edited = new WeakMap<HTMLFormElement, Map<string, Mark>>();
 
 function namesIn(attribute: string | undefined): string[] {
@@ -517,11 +521,18 @@ function markEdited(target: Element | null, type: string) {
 	edits += 1;
 	if (type === 'change') {
 		for (const name of namesIn(field.dataset?.dropsEdits)) {
-			if (marks.delete(name)) emptyField(form, name);
+			if (marks.delete(name)) showStored(form, name);
 		}
 	}
 	for (const [name, mark] of [...marks]) if (!mark.control.isConnected) marks.delete(name);
-	for (const name of names) marks.set(name, { at: edits, control: field as Element });
+	for (const name of names) {
+		const own = field.name === name;
+		marks.set(name, {
+			at: edits,
+			control: field as Element,
+			...(own ? { value: field.value, checked: field.checked } : {})
+		});
+	}
 }
 
 function keepEdited(form: HTMLFormElement, data: FormData) {
@@ -572,11 +583,24 @@ export function forgetEdits(form: HTMLFormElement, drop: (name: string) => boole
 	for (const name of [...(marks?.keys() ?? [])]) if (drop(name)) marks!.delete(name);
 }
 
-// Empties a field with its typed text, so the reload cannot put that text back.
-function emptyField(form: HTMLFormElement, name: string) {
+// The fields of the form whose edits are still marked, with what the writer
+// left in them when it is known, for a page that builds the form again and
+// keeps what they hold.
+export function editedFields(
+	form: HTMLFormElement
+): { name: string; value?: string; checked?: boolean }[] {
+	const marks = edited.get(form);
+	return [...(marks?.entries() ?? [])]
+		.filter(([, mark]) => mark.control.isConnected)
+		.map(([name, mark]) => ({ name, value: mark.value, checked: mark.checked }));
+}
+
+// Puts a field back to its stored value and forgets its typed text, so the
+// reload cannot put that text back.
+function showStored(form: HTMLFormElement, name: string) {
 	const field = form.elements.namedItem(name);
 	if (!(field instanceof HTMLInputElement)) return;
-	field.value = '';
+	field.value = field.dataset.stored ?? '';
 	typed.delete(field);
 }
 

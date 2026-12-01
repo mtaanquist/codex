@@ -44,7 +44,7 @@ const doc = vi.hoisted(() => {
 	return doc;
 });
 
-const { autosaveSubmit, forgetEdits, reloadKeepingTyped, submitAndWait } =
+const { autosaveSubmit, editedFields, forgetEdits, reloadKeepingTyped, submitAndWait } =
 	await import('./autosave-form');
 
 type FakeField = HTMLTextAreaElement & { isConnected: boolean };
@@ -491,6 +491,20 @@ describe('a form that posts only edited fields', () => {
 		expect(price.value).toBe('');
 	});
 
+	// #2030: the model may change back to the stored one, which keeps the price.
+	it('shows the stored value of a field whose edit a data-drops-edits control dropped', async () => {
+		const form = editedForm();
+		const model = control(form, 'embeddingsModel', 'a');
+		const price = control(form, 'embeddingsPrice', '0.01');
+		model.dataset.dropsEdits = 'embeddingsPrice';
+		price.dataset.stored = '0.01';
+		edit(price, '0.02');
+		await post(form).callback!({ result: { type: 'error' }, update: noUpdate });
+		edit(model, 'a');
+		changed(model);
+		expect(price.value).toBe('0.01');
+	});
+
 	it('leaves a field whose edit has landed when a data-drops-edits control changes', async () => {
 		const form = editedForm();
 		const model = control(form, 'embeddingsModel', 'a');
@@ -535,6 +549,19 @@ describe('a form that posts only edited fields', () => {
 		forgetEdits(form, (name) => name === 'chat');
 		expect(pick.value).toBe('n');
 		expect(post(form).posted).toEqual({ cap: '2' });
+	});
+
+	// #2026: a page that builds the form again keeps what an unsaved edit
+	// left, even after a reload wrote the box back to the stored value.
+	it('lists the edited fields with what the writer left in them', () => {
+		const form = editedForm();
+		const box = control(form, 'embeddingsEnabled', 'on', 'checkbox');
+		box.checked = true;
+		edit(box, false);
+		box.checked = true;
+		expect(editedFields(form)).toEqual([
+			{ name: 'embeddingsEnabled', value: 'on', checked: false }
+		]);
 	});
 
 	describe('submitAndWait', () => {

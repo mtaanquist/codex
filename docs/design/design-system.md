@@ -565,8 +565,10 @@ primitive's own class too, but do not copy the pattern.
   of a price pair names both, so a pair is always posted whole. A control
   whose change makes an earlier edit meaningless names that field in
   `data-drops-edits`: on the control's `change` event that field's unsaved
-  edit goes and the field is emptied (a new embeddings model drops a price
-  typed for the old model, which the server clears). The fields are
+  edit goes and the field shows its stored value again (its `data-stored`,
+  or empty), which the reload then brings up to date (a new embeddings model
+  drops a price typed for the old model, which the server clears; a model
+  changed back to the stored one keeps the stored price). The fields are
   picked when the save is made, so a queued save posts the edits made by
   then, and a plain save that replaces a queued one also carries the edits
   only the replaced one had. An edit stays marked after a failed, lost or
@@ -589,18 +591,24 @@ primitive's own class too, but do not copy the pattern.
   base URL, and the embeddings ones, in its data, and whatever reload
   brings a new one (another form's save, a save refused with a 409, a change
   of connection that landed, was refused or got no answer, the reload after
-  indexing), every edit on the forms bound to that connection (Endpoint and
-  Models; Embeddings) goes except the key box's, and their bodies are built
-  again from the reloaded data (a `{#key}` block per form), since a reload
-  writes a control only when its stored value changed. The key box keeps
-  its text across the rebuild, or empties with a hint when the key was
-  typed for another connection than the one now stored, so a key is only
-  stored for the connection it was typed under. Focus goes back to the
-  control it was on (by id, or by its place in the form). An open Tune
-  window is not rebuilt: it opens again on the stored settings with a
-  notice, unless its own save is on its way (a 409 on it reopens it with
-  the server's message once the reload has come), and the table is built
-  again when it closes. The actions write only the fields posted and check
+  indexing), the edits of the fields bound to that connection go: the role
+  picks, typed prices and extra settings (account and per role) for the
+  Assistant, the model and price for embeddings. The forms (Endpoint and
+  Models; Embeddings) are built again from the reloaded data (a `{#key}`
+  block per form), since a reload writes a control only when its stored
+  value changed. Fields whose edits stay (a spend cap, a context window,
+  Use embeddings, a key typed for the connection now stored) keep what they
+  hold across the rebuild and go with the next save; a key typed for
+  another connection than the one now stored empties with a hint, so a key
+  is only stored for the connection it was typed under. Focus goes back to
+  the control it was on, found by its id, its name or its Tune button's
+  role, and is otherwise left alone. An open Tune window is not rebuilt: it
+  opens again on the stored settings with a notice, and the table is built
+  again when it closes. When its own save is on its way, the save's answer
+  decides: success closes it, anything else opens it again with the notice
+  (a 409 with the server's message once the reload has come). A new
+  embeddings model saved elsewhere also drops an unsaved embeddings price
+  edit and rebuilds the form. The actions write only the fields posted and check
   nothing against the page but the shown connection, so per field the last
   edit to land wins and a stale tab never writes a field it did not edit. The Models save
   lays its posted picks, tuning, context windows and prices over the stored

@@ -12,9 +12,11 @@ again if it failed) and you stay on the page with your text if it does not go th
 If you close the tab or reload first, your browser asks you to confirm.
 In the Assistant section, if the provider or base URL was changed meanwhile (in another tab, for
 example), your change is not saved. Once the page shows the new provider or base URL, however it learns of
-it (a save anywhere on the page is enough), the Endpoint, Models per role and Embeddings settings show what
+it (a save anywhere on the page is enough), the model picks, prices and extra request settings show what
 is saved, in place of anything you typed there that was not saved yet, so check them and make your change
-again. If a role's Tune window is open then, it shows the saved settings again and says why. An API key you typed is never
+again. The same goes for the embeddings model and price when the embeddings provider or base URL changes.
+Other settings you changed, such as the spend cap, keep what you typed and are saved with your next change.
+If a role's Tune window is open then, it shows the saved settings again and says why. An API key you typed is never
 saved for a provider or base URL other than the one shown when you typed it: if the provider or base URL is
 now another one, the key is emptied from its box, so enter the key again if the new one needs it. A save in
 the Assistant section only saves the settings you changed on that page, so a page left open in another tab

@@ -10,6 +10,7 @@
 	import {
 		autosaveSubmit,
 		autosubmitForm,
+		editedFields,
 		forgetEdits,
 		pressHeld,
 		submitAndWait,
@@ -268,22 +269,24 @@
 	// The stored connection changed, however the page learnt of it: the reload
 	// after another form's save, after a save refused with a 409, after a
 	// change of connection made here (landed, refused or unanswered), or
-	// after indexing ended. The forms whose fields belong to that connection
-	// may hold edits made for the old one, and a save would post them with the
-	// new connection as the shown one, so every edit on them goes but the key
-	// box's, and their bodies are built again from the reloaded data (a
-	// `{#key}` block per form), since a reload writes a control only when its
-	// stored value changed. The key box keeps its text across the rebuild
-	// unless it was typed for another connection (see keyBox), and focus goes
-	// back to the control it was on. An open Tune window stays: it shows the
-	// stored settings again with a notice, unless its own save is on its way,
-	// which answers for itself (saveTuning), and the table is built again once
+	// after indexing ended. The fields bound to that connection (`bound`:
+	// model picks, typed prices, extra settings; the embeddings model and
+	// price) may hold edits made for the old one, and a save would post them
+	// with the new connection as the shown one, so their edits go, and the
+	// forms are built again from the reloaded data, so they show what is
+	// stored. Other unsaved edits (a spend cap, a key typed for the connection
+	// now stored) are not tied to a server: they stay, with what their fields
+	// hold, and go with the next save. A key typed for another connection is
+	// emptied (see keyBox). An open Tune window stays: it shows the stored
+	// settings again with a notice, unless its own save is on its way, which
+	// then reopens it itself (saveTuning), and the table is built again once
 	// the window closes.
 	const rebuilt = $state({ endpoint: 0, models: 0, embeddings: 0 });
+	type Body = { form: () => HTMLFormElement | undefined; body: keyof typeof rebuilt };
 	function rebuildOnConnectionChange(opts: {
 		connection: () => string;
-		forms: () => (HTMLFormElement | undefined)[];
-		bodies: (keyof typeof rebuilt)[];
+		bodies: Body[];
+		bound: (name: string) => boolean;
 		keyName: string;
 		key: KeyBox;
 	}) {
@@ -292,53 +295,81 @@
 			const now = opts.connection();
 			if (now === last) return;
 			last = now;
-			untrack(() => void rebuildForConnection(opts.forms(), opts.bodies, opts.keyName, opts.key));
+			untrack(() => rebuildForConnection(opts));
 		});
 	}
-	async function rebuildForConnection(
-		forms: (HTMLFormElement | undefined)[],
-		bodies: (keyof typeof rebuilt)[],
-		keyName: string,
-		key: KeyBox
-	) {
-		const keyBoxOf = (form: HTMLFormElement | undefined) => {
-			const box = form?.elements.namedItem(keyName);
-			return box instanceof HTMLInputElement ? box : undefined;
-		};
-		key.emptyIfMoved(keyBoxOf(forms[0]));
-		const keyText = keyBoxOf(forms[0])?.value ?? '';
-		// The control the writer is in, by its id, or by its place in its form
-		// (a link or a price box has no id), which the rebuild keeps.
+	function rebuildForConnection(opts: {
+		bodies: Body[];
+		bound: (name: string) => boolean;
+		keyName: string;
+		key: KeyBox;
+	}) {
+		const forms = opts.bodies.map((part) => part.form());
+		const box = forms[0]?.elements.namedItem(opts.keyName);
+		const keyBox = box instanceof HTMLInputElement ? box : undefined;
+		opts.key.emptyIfMoved(keyBox);
+		for (const form of forms) {
+			if (!form) continue;
+			forgetEdits(form, (name) => opts.bound(name) || (name === opts.keyName && !keyBox?.value));
+		}
+		const tuneOpen = opts.bodies.some((part) => part.body === 'models') && tuningRole !== null;
+		if (tuneOpen) {
+			modelsRebuildDue = true;
+			if (tuningSaving) tuningMovedWhileSaving = true;
+			else {
+				tuningNotice ??= TUNING_MOVED;
+				tuningOpened += 1;
+			}
+		}
+		void rebuild(opts.bodies.filter((part) => !(tuneOpen && part.body === 'models')));
+	}
+	// Builds form bodies again from the page data (a `{#key}` block per form),
+	// since a reload writes a control only when its stored value changed.
+	// Fields whose edits are still marked keep what they hold, and their
+	// marks. Focus goes back to the control it was on, found by its id, its
+	// name or the role of its Tune button; otherwise it is left alone.
+	async function rebuild(parts: Body[]) {
+		type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+		const isControl = (el: unknown): el is Control =>
+			el instanceof HTMLInputElement ||
+			el instanceof HTMLSelectElement ||
+			el instanceof HTMLTextAreaElement;
+		const forms = parts.map((part) => part.form()).filter((form) => form !== undefined);
+		const kept = forms.flatMap((form) =>
+			editedFields(form).flatMap((edit) => {
+				const field = form.elements.namedItem(edit.name);
+				if (!isControl(field)) return [];
+				const value = edit.value ?? field.value;
+				const checked = edit.checked ?? ('checked' in field && field.checked);
+				return [{ form, name: edit.name, value, checked }];
+			})
+		);
 		const active = document.activeElement;
 		const focusForm =
 			active instanceof HTMLElement && !active.closest('[data-saved-apart]')
-				? forms.find((form) => form?.contains(active))
+				? forms.find((form) => form.contains(active))
 				: undefined;
-		const focusables = (form: HTMLFormElement) => [
-			...form.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea')
-		];
-		const focusAt = focusForm ? focusables(focusForm).indexOf(active as HTMLElement) : -1;
-		for (const form of forms) if (form) forgetEdits(form, (name) => name !== keyName);
-		for (const body of bodies) {
-			if (body === 'models' && tuningRole) {
-				modelsRebuildDue = true;
-				if (!tuningSaving) {
-					tuningNotice ??= TUNING_MOVED;
-					tuningOpened += 1;
-				}
-			} else rebuilt[body] += 1;
-		}
+		const focus =
+			focusForm && active instanceof HTMLElement
+				? { id: active.id, name: active.getAttribute('name'), tune: active.dataset.tune }
+				: null;
+		if (parts.length === 0) return;
+		for (const part of parts) rebuilt[part.body] += 1;
 		await tick();
-		const box = keyBoxOf(forms[0]);
-		if (keyText && box) {
-			box.value = keyText;
-			box.dispatchEvent(new Event('input', { bubbles: true }));
+		for (const { form, name, value, checked } of kept) {
+			const field = form.elements.namedItem(name);
+			if (!isControl(field)) continue;
+			if (field instanceof HTMLInputElement && field.type === 'checkbox') field.checked = checked;
+			else field.value = value;
+			// Marks the field again, as the writer's edit.
+			field.dispatchEvent(new Event('input', { bubbles: true }));
 		}
-		// The rebuild took focus from the control the writer was in.
-		if (focusForm && focusAt >= 0 && !(active as HTMLElement).isConnected) {
-			const id = (active as HTMLElement).id;
-			const again = (id && document.getElementById(id)) || focusables(focusForm)[focusAt];
-			again?.focus();
+		if (focusForm && focus && !(active as HTMLElement).isConnected) {
+			const again =
+				(focus.id && document.getElementById(focus.id)) ||
+				(focus.name && focusForm.elements.namedItem(focus.name)) ||
+				(focus.tune && focusForm.querySelector(`[data-tune="${focus.tune}"]`));
+			if (again instanceof HTMLElement) again.focus();
 		}
 	}
 
@@ -449,6 +480,8 @@
 	let tuningNotice = $state<string | null>(null);
 	let tuningOpened = $state(0);
 	let tuningSaving = false;
+	// The stored connection changed while the window's save was on its way.
+	let tuningMovedWhileSaving = false;
 	// The table waits for the window to close before it is built again.
 	let modelsRebuildDue = false;
 	// The save posts only the tuning fields edited in the modal, and the modal
@@ -456,18 +489,26 @@
 	async function saveTuning(): Promise<string | null> {
 		if (!modelsForm) return TUNING_NOT_SAVED;
 		tuningSaving = true;
+		tuningMovedWhileSaving = false;
 		let result: ActionResult | null;
 		try {
 			result = await submitAndWait(modelsForm);
 		} finally {
 			tuningSaving = false;
 		}
+		const moved = tuningMovedWhileSaving;
+		tuningMovedWhileSaving = false;
 		if (result?.type === 'success') return null;
 		const message = result?.type === 'failure' ? result.data?.message : undefined;
 		const said = typeof message === 'string' && message ? message : TUNING_NOT_SAVED;
-		if (result?.type === 'failure' && result.status === 409) {
-			tuningNotice = said;
-			if (!saveHeld(modelsForm)) tuningOpened += 1;
+		const stale = result?.type === 'failure' && result.status === 409;
+		// Its edits went with the old connection, so Done again would post
+		// nothing: the window opens again on the stored settings. The page data
+		// is already new after a move; after a 409 with another save queued
+		// behind, the reload comes later and opens it then.
+		if (moved || stale) {
+			tuningNotice = stale ? said : TUNING_MOVED;
+			if (moved || !saveHeld(modelsForm)) tuningOpened += 1;
 		}
 		return said;
 	}
@@ -481,7 +522,7 @@
 		tuningRole = null;
 		if (modelsRebuildDue) {
 			modelsRebuildDue = false;
-			rebuilt.models += 1;
+			void rebuild([{ form: () => modelsForm, body: 'models' }]);
 		}
 		// Back to the role's Tune button, which a rebuild may have replaced.
 		void tick().then(() => {
@@ -503,6 +544,7 @@
 		setTimeout(async () => {
 			if (!(await tuningModal?.cancel())) return;
 			if (delta) history.go(delta);
+			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
 			else await goto(to);
 		});
@@ -685,10 +727,18 @@
 		() => assistantChanging !== null
 	);
 	const modelsSaves = counted(dropStaleDiscovery(autosaveSubmit));
+	const roleIds = new Set<string>(ROLE_META.map((role) => role.id));
 	rebuildOnConnectionChange({
 		connection: () => `${data.assistant.provider} ${data.assistant.endpoint}`,
-		forms: () => [endpointForm, modelsForm],
-		bodies: ['endpoint', 'models'],
+		bodies: [
+			{ form: () => endpointForm, body: 'endpoint' },
+			{ form: () => modelsForm, body: 'models' }
+		],
+		bound: (name) =>
+			roleIds.has(name) ||
+			name.startsWith('price-') ||
+			name === 'extraParams' ||
+			name.endsWith('-extraParams'),
 		keyName: 'apiKey',
 		key: assistantKey
 	});
@@ -888,10 +938,28 @@
 	const embeddingsSaves = counted(saveEmbeddings);
 	rebuildOnConnectionChange({
 		connection: () => `${data.embeddings.provider} ${data.embeddings.endpoint}`,
-		forms: () => [embeddingsForm],
-		bodies: ['embeddings'],
+		bodies: [{ form: () => embeddingsForm, body: 'embeddings' }],
+		bound: (name) => name === 'embeddingsModel' || name === 'embeddingsPrice',
 		keyName: 'embeddingsApiKey',
 		key: embeddingsKey
+	});
+	// A price typed for one embeddings model means nothing for another. A new
+	// model saved elsewhere (another tab) drops an unsaved price edit, and the
+	// form shows the stored price; one changed on this page drops it at once
+	// (data-drops-edits on the model box).
+	let modelChangedHere: string | null = null;
+	let storedModel = untrack(() => data.embeddings.model);
+	$effect(() => {
+		const now = data.embeddings.model;
+		if (now === storedModel) return;
+		storedModel = now;
+		if (now === modelChangedHere) return;
+		untrack(() => {
+			const form = embeddingsForm;
+			if (!form || !editedFields(form).some((edit) => edit.name === 'embeddingsPrice')) return;
+			forgetEdits(form, (name) => name === 'embeddingsPrice');
+			void rebuild([{ form: () => embeddingsForm, body: 'embeddings' }]);
+		});
 	});
 	const saveEmbeddingsForm = unlessChanging(
 		embeddingsKey.submit(embeddingsSaves.submit),
@@ -1997,6 +2065,7 @@
 								id="embeddings_model"
 								name="embeddingsModel"
 								data-drops-edits="embeddingsPrice"
+								onchange={(event) => (modelChangedHere = event.currentTarget.value.trim())}
 								type="text"
 								class="input"
 								spellcheck="false"
@@ -2016,6 +2085,7 @@
 							<input
 								id="embeddings_price"
 								name="embeddingsPrice"
+								data-stored={perMillionValue(data.embeddings.pricePerToken)}
 								type="number"
 								class="input"
 								min="0"
