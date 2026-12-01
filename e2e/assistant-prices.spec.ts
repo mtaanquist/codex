@@ -1062,9 +1062,9 @@ for (const form of [
 		expect(await storedNow()).toEqual({ provider: 'openai', hasKey: false });
 	});
 
-	// #2004: the key box keeps its text across a reload of the page data, which
-	// can bring in another tab's switch while the writer is still typing. The
-	// key is for the provider shown when it was typed, so it is refused.
+	// #2004: a reload of the page data can bring in another tab's switch while
+	// the writer is still typing. The key is for the provider shown when it
+	// was typed, so the box empties and says so (#2026).
 	test(`a ${form.name} key typed before a reload brought in another tab's switch is not saved for it (#2004)`, async ({
 		page
 	}) => {
@@ -1083,10 +1083,6 @@ for (const form of [
 		);
 		await reloaded;
 		await expect(section.getByLabel(form.provider, { exact: true })).toHaveValue('openai');
-		await expect(key).toHaveValue('sk-for-custom');
-		const refused = page.waitForResponse(form.action);
-		await key.blur();
-		expect((await (await refused).json()).type).toBe('failure');
 		await expect(key).toHaveValue('');
 		await expect(section.getByText('The key you typed is not used here')).toBeVisible();
 		expect(await storedNow()).toEqual({ provider: 'openai', hasKey: false });
@@ -1210,8 +1206,9 @@ test('an embeddings key typed just before a provider switch is named in the ques
 });
 
 // #2004 path 2: the switch lands but its reply is lost, so the page cannot
-// tell, keeps the key in its box and reloads onto the new provider. The key
-// is still for the provider it was typed under, so its save is refused.
+// tell and reloads onto the new provider. The key is still for the provider
+// it was typed under, so the box empties once the reload shows the new one
+// (#2026).
 test('a key left in its box by a switch whose reply was lost is not saved for the new provider', async ({
 	page
 }) => {
@@ -1235,14 +1232,14 @@ test('a key left in its box by a switch whose reply was lost is not saved for th
 	await section.getByLabel('Provider', { exact: true }).selectOption('openai');
 	await confirmPrompt(page, 'Switch provider');
 	await expect(section.getByLabel('Provider', { exact: true })).toHaveValue('openai');
-	await expect(key).toHaveValue('sk-for-custom');
-	// Another change on the form saves it, key and all.
-	const refused = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
+	await expect(key).toHaveValue('');
+	await expect(section.getByText('The key you typed is not used here')).toBeVisible();
+	// Another change on the form saves without it.
+	const saved = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
 	const cap = section.getByLabel('Spend cap per background run (USD)', { exact: true });
 	await cap.fill('3');
 	await cap.blur();
-	expect((await (await refused).json()).type).toBe('failure');
-	await expect(key).toHaveValue('');
+	expect((await saved).request().postData() ?? '').not.toContain('sk-for-custom');
 	const stored = await withDb((pool) =>
 		pool.query<{ provider: string; key: string | null }>(
 			`select llm_config->>'provider' as provider, llm_config->>'apiKeyEnc' as key from users where email = $1`,
@@ -1524,6 +1521,8 @@ test('Tune stays open with the reason when its save is refused', async ({ page }
 	await modal.getByRole('button', { name: 'Cancel' }).click();
 	await confirmPrompt(page, 'Discard changes');
 	await expect(modal).toBeHidden();
+	// #2027: focus goes back to the role's Tune button, built again with the table.
+	await expect(page.getByRole('button', { name: 'Tune Rubber duck' })).toBeFocused();
 	const stored = await withDb((pool) =>
 		pool.query<{ tuning: unknown }>(
 			`select llm_config->'tuning'->'chat' as tuning from users where email = $1`,
@@ -1746,4 +1745,219 @@ test('a key typed for the connection shown stays after a switch refused for anot
 	await expect(section.locator('.fs-error')).toContainText('saved somewhere else meanwhile');
 	await expect(key).toHaveValue('sk-for-custom');
 	await expect(section.getByText('The key you typed is not used here')).toBeHidden();
+});
+
+// #2026: edits on the forms that belong to a connection go once the page
+// shows another stored connection, however it learnt of it, so a later save
+// cannot post them under the new one.
+async function seedPicked() {
+	await seed();
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = llm_config || $2::jsonb where email = $1`, [
+			EMAIL,
+			JSON.stringify({ models: { chat: 'priced-model' } })
+		])
+	);
+}
+
+test('a failed price save is not sent after another form reloads a moved endpoint', async ({
+	page
+}) => {
+	await seedPicked();
+	await gotoReady(page, '/account/assistant');
+	const models = page.locator('#assistant-models');
+	const priceIn = models.getByLabel('priced-model price per million tokens sent, in dollars');
+	const priceOut = models.getByLabel('priced-model price per million tokens received, in dollars');
+	await page.route(/\?\/saveAssistantModels$/, (route) => route.abort(), { times: 1 });
+	await priceIn.fill('2');
+	await priceOut.fill('10');
+	await priceOut.blur();
+	await expect(models.locator('.fs-error')).toBeVisible();
+	// Another tab moves the base URL, which clears the typed prices.
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"endpoint":"http://other-host.local/v1","modelPricingManual":{}}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const reloaded = page.waitForResponse(/\?\/saveAssistantIdentity$/);
+	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	await name.fill('Moved');
+	await name.blur();
+	expect((await reloaded).status()).toBe(200);
+	await expect(models.locator('input[name="shownEndpoint"]')).toHaveValue(
+		'http://other-host.local/v1'
+	);
+	await expect(priceIn).toHaveValue('');
+	await expect(priceOut).toHaveValue('');
+	const next = page.waitForResponse(/\?\/saveAssistantModels$/);
+	const context = models.getByLabel('priced-model context window in tokens');
+	await context.fill('32000');
+	await context.blur();
+	const sent = await next;
+	expect(sent.status()).toBe(200);
+	expect(sent.request().postData() ?? '').not.toContain('price-');
+	const stored = await withDb((pool) =>
+		pool.query<{ prices: unknown }>(
+			`select llm_config->'modelPricingManual' as prices from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].prices ?? {}).toEqual({});
+});
+
+test('a failed price save is not sent after a base URL change refused for a stale page', async ({
+	page
+}) => {
+	await seedPicked();
+	await gotoReady(page, '/account/assistant');
+	const models = page.locator('#assistant-models');
+	const priceIn = models.getByLabel('priced-model price per million tokens sent, in dollars');
+	const priceOut = models.getByLabel('priced-model price per million tokens received, in dollars');
+	await page.route(/\?\/saveAssistantModels$/, (route) => route.abort(), { times: 1 });
+	await priceIn.fill('2');
+	await priceOut.fill('10');
+	await priceOut.blur();
+	await expect(models.locator('.fs-error')).toBeVisible();
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"endpoint":"http://other-host.local/v1"}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const url = page.getByLabel('Base URL', { exact: true });
+	await url.fill('http://third.local/v1');
+	const refused = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await url.blur();
+	await confirmPrompt(page, 'Change base URL');
+	expect((await refused).status()).toBe(409);
+	await expect(url).toHaveValue('http://other-host.local/v1');
+	await expect(priceIn).toHaveValue('');
+	const next = page.waitForResponse(/\?\/saveAssistantModels$/);
+	const context = models.getByLabel('priced-model context window in tokens');
+	await context.fill('32000');
+	await context.blur();
+	const sent = await next;
+	expect(sent.status()).toBe(200);
+	expect(sent.request().postData() ?? '').not.toContain('price-');
+});
+
+// #2027: a refused save shows the stored value again, and focus stays where
+// the writer moved it.
+test('an Endpoint save refused with a 409 shows the stored spend cap and keeps focus', async ({
+	page
+}) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"spendCapUsd":3}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-endpoint');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"endpoint":"http://other-host.local/v1"}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const cap = section.getByLabel('Spend cap per background run (USD)', { exact: true });
+	await expect(cap).toHaveValue('3');
+	const refused = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
+	await cap.fill('7');
+	const warn = section.getByLabel('Warn above (USD)', { exact: true });
+	await warn.click();
+	expect((await refused).status()).toBe(409);
+	await expect(cap).toHaveValue('3');
+	await expect(warn).toBeFocused();
+});
+
+async function seedEmbeddings() {
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = $2 where email = $1`, [
+			EMAIL,
+			JSON.stringify({
+				enabled: true,
+				provider: 'custom',
+				endpoint: ENDPOINT,
+				embeddings: {
+					enabled: true,
+					provider: 'custom',
+					endpoint: 'http://localhost:11434/v1',
+					model: 'nomic-embed-text'
+				}
+			})
+		])
+	);
+}
+
+test('an Embeddings save refused with a 409 shows the stored model', async ({ page }) => {
+	await seedEmbeddings();
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = jsonb_set(llm_config, '{embeddings,endpoint}', '"http://other-tab.local/v1"') where email = $1`,
+			[EMAIL]
+		)
+	);
+	const model = section.getByLabel('Embeddings model', { exact: true });
+	const refused = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await model.fill('mxbai-embed-large');
+	await model.blur();
+	expect((await refused).status()).toBe(409);
+	await expect(model).toHaveValue('nomic-embed-text');
+	await expect(section.getByLabel('Embeddings base URL', { exact: true })).toHaveValue(
+		'http://other-tab.local/v1'
+	);
+});
+
+// #2027: a price whose edit a new embeddings model made meaningless leaves
+// the box, rather than staying on show beside "Saved.".
+test('a new embeddings model empties a price that was not saved', async ({ page }) => {
+	await seedEmbeddings();
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	const price = section.getByLabel('Embeddings price per million tokens (USD)', { exact: true });
+	await page.route(/\?\/saveEmbeddings$/, (route) => route.abort(), { times: 1 });
+	await price.fill('0.02');
+	await price.blur();
+	await expect(section.locator('.fs-error')).toBeVisible();
+	const model = section.getByLabel('Embeddings model', { exact: true });
+	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await model.fill('mxbai-embed-large');
+	await model.blur();
+	expect((await saved).request().postData() ?? '').not.toContain('embeddingsPrice');
+	await expect(price).toHaveValue('');
+});
+
+// #2027: leaving the page with unsaved changes in a Tune window asks first.
+test('leaving the page with unsaved Tune changes asks first and saves nothing', async ({
+	page
+}) => {
+	await seed();
+	await gotoReady(page, '/account');
+	// In the app, so Back is the app's own navigation.
+	await page.locator('.admin-nav').getByRole('link', { name: 'Assistant' }).click();
+	await expect(page).toHaveURL(/\/account\/assistant$/);
+	let posted = false;
+	page.on('request', (request) => {
+		if (/\?\/saveAssistantModels$/.test(request.url())) posted = true;
+	});
+	await page.getByRole('button', { name: 'Tune Rubber duck' }).click();
+	const modal = page.getByRole('dialog', { name: 'Tune Rubber duck' });
+	await modal.getByRole('checkbox', { name: 'Use the endpoint default' }).uncheck();
+	await modal.getByLabel('Temperature', { exact: true }).fill('0.4');
+	await page.evaluate(() => history.back());
+	await confirmPrompt(page, 'Discard changes');
+	await expect(page).toHaveURL(/\/account$/);
+	expect(posted).toBe(false);
+	const stored = await withDb((pool) =>
+		pool.query<{ tuning: unknown }>(
+			`select llm_config->'tuning'->'chat' as tuning from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].tuning ?? null).toBeNull();
 });

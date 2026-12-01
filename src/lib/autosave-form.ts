@@ -127,7 +127,6 @@ export const autosaveSubmit: SubmitFunction = ({
 			markSaved(formElement, save);
 		}
 		const stale = result.type === 'failure' && result.status === 409;
-		if (stale) forgetStale(formElement);
 		if (result.type === 'error') markFailed(formElement);
 		else if (plain) {
 			// It answers for every field, whatever errored before it.
@@ -475,22 +474,19 @@ if (browser) {
 // it: once that control or its field has left the form, the edit goes, saved
 // or not, even if a control of the same name comes back (a Tune window
 // reopened). A window that holds fields (Tune) waits for its own save to land
-// before it closes (submitAndWait).
-//
-// A refusal with status 409 says the page was out of date, and the writer
-// makes the change again: every edit of the form goes (forgetStale), and the
-// page builds the form again from the reloaded data, since a reload writes a
-// control only when its stored value changed. A password box (an API key)
-// keeps its edit: its page keeps its text across the rebuild and decides
-// what happens to a key typed for a connection the page no longer shows.
+// before it closes (submitAndWait). A refusal with status 409 keeps the
+// edits like any refusal; the page decides what the reload it brings means
+// for them (on the account page, edits made for a connection that is no
+// longer stored go).
 //
 // A control whose edit stands for other named fields (a slider beside its
 // number box, one box of a price pair) names them in data-edits: one name,
 // or a JSON array of names when a name may hold a space (a model id). A
 // control whose change makes an earlier edit of another field meaningless (a
 // new embeddings model, for a price sent for the old one) names that field in
-// data-drops-edits, and its mark goes when the control's change event fires,
-// which a text box fires only when its value really changed.
+// data-drops-edits: when the control's change event fires (a text box fires
+// it only when its value really changed), that field's unsaved edit goes and
+// the field is emptied, as the server drops what it held.
 type Mark = { at: number; control: Element };
 const edited = new WeakMap<HTMLFormElement, Map<string, Mark>>();
 
@@ -519,7 +515,11 @@ function markEdited(target: Element | null, type: string) {
 	let marks = edited.get(form);
 	if (!marks) edited.set(form, (marks = new Map()));
 	edits += 1;
-	if (type === 'change') for (const name of namesIn(field.dataset?.dropsEdits)) marks.delete(name);
+	if (type === 'change') {
+		for (const name of namesIn(field.dataset?.dropsEdits)) {
+			if (marks.delete(name)) emptyField(form, name);
+		}
+	}
 	for (const [name, mark] of [...marks]) if (!mark.control.isConnected) marks.delete(name);
 	for (const name of names) marks.set(name, { at: edits, control: field as Element });
 }
@@ -565,35 +565,19 @@ function markSaved(form: HTMLFormElement, save: Save) {
 	}
 }
 
-// A 409 on a data-edited-only form: its edits go, but for a password box's,
-// and typed text is left to the reload and the rebuild after it.
-function forgetStale(form: HTMLFormElement) {
-	if (form.dataset?.editedOnly === undefined) return;
-	forgetEdits(form, (name) => {
-		const field = form.elements.namedItem(name);
-		return !(field instanceof HTMLInputElement && field.type === 'password');
-	});
-	markLanded(form, edits);
-}
-
 // Forgets the edits of the fields `drop` names, leaving the fields as they
-// are (a closed Tune window's).
+// are (a closed Tune window's, or a form the page builds again).
 export function forgetEdits(form: HTMLFormElement, drop: (name: string) => boolean) {
 	const marks = edited.get(form);
 	for (const name of [...(marks?.keys() ?? [])]) if (drop(name)) marks!.delete(name);
 }
 
-// Empties the fields `drop` names, with their edits and typed text, once
-// the server has cleared what they hold (a change of connection), so nothing
-// typed for the old one is posted under the new one.
-export function clearEdits(form: HTMLFormElement, drop: (name: string) => boolean) {
-	forgetEdits(form, drop);
-	for (const element of form.elements) {
-		const field = element as HTMLInputElement;
-		if (!field.name || field.type === 'hidden' || !drop(field.name)) continue;
-		field.value = '';
-		typed.delete(field);
-	}
+// Empties a field with its typed text, so the reload cannot put that text back.
+function emptyField(form: HTMLFormElement, name: string) {
+	const field = form.elements.namedItem(name);
+	if (!(field instanceof HTMLInputElement)) return;
+	field.value = '';
+	typed.delete(field);
 }
 
 function forgetGone() {

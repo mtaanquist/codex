@@ -540,8 +540,9 @@ primitive's own class too, but do not copy the pattern.
   (`mayClear`), and the server refuses it with a 409 when it would clear
   anything else (saved in another tab meanwhile), so nothing goes without
   being asked about. The reply names everything it cleared. The rest of the
-  form, and any form whose fields belong to the connection (Models), waits in a `.settings-wait` wrapper made `inert`
-  while it posts, and the page data reloads after. The post and the reload
+  form, and any form whose fields belong to the connection (Models), waits
+  in a `.settings-wait` wrapper made `inert` while it posts, and the page
+  data reloads after. The post and the reload
   each have the save time limit; no answer in time counts as not known. The
   server writes nothing once the post's request is aborted. A Discover models
   answer names the connection it ran on, and the page drops one for a
@@ -551,10 +552,9 @@ primitive's own class too, but do not copy the pattern.
   `shownEndpoint`), and the server refuses it with a 409 when the stored
   connection differs. A save carrying a key posts instead the connection shown
   when the key box was first typed into (`keyBox` in `AccountAssistant.svelte`),
-  since the box keeps its text across a reload of the page data. On a 409
-  the key box empties when the key was typed for another connection than the
-  one the reload shows, so a key is only stored for the connection it was
-  typed under. A form marked `data-edited-only` (the Assistant's Identity,
+  since the box keeps its text across a reload of the page data, and the
+  server refuses a save shown for another connection with a 409, which
+  reloads the page data. A form marked `data-edited-only` (the Assistant's Identity,
   Endpoint, Models and Embeddings forms) posts only the fields the writer
   edited (an `input` or `change` event) since a save carrying them answered
   success (or a press's failure marked `landed`, when its save step stored
@@ -564,38 +564,45 @@ primitive's own class too, but do not copy the pattern.
   space, as a model id can): a Tune slider names its number box, and each box
   of a price pair names both, so a pair is always posted whole. A control
   whose change makes an earlier edit meaningless names that field in
-  `data-drops-edits`, and the mark goes on the control's `change` event (a
-  new embeddings model drops a price sent for the old model). The fields are
+  `data-drops-edits`: on the control's `change` event that field's unsaved
+  edit goes and the field is emptied (a new embeddings model drops a price
+  typed for the old model, which the server clears). The fields are
   picked when the save is made, so a queued save posts the edits made by
   then, and a plain save that replaces a queued one also carries the edits
   only the replaced one had. An edit stays marked after a failed, lost or
-  timed-out answer, or a refusal other than a 409, so the next save sends it
-  again while its field is on the form. A mark never outlives the control
+  timed-out answer, or a refusal (a 409 included), so the next save sends
+  it again while its field is on the form. A mark never outlives the control
   that made it: once that control or its field leaves the form, the edit
   goes, saved or not, even if a control of the same name comes back, and
   nothing is held for it. So a window holding fields of the form (Tune) saves
   them with `submitAndWait` when Done is pressed (skipping the browser's
   checks of other boxes) and stays open until that save lands, showing a
   refusal or "Not saved. Check your connection and press Done again." in the
-  window; Cancel, Escape and a click outside ask before discarding unsaved
-  changes, and closing forgets the window's edits. A blur inside such a part
+  window; Cancel, Escape, a click outside and leaving the page ask before
+  discarding unsaved changes (the page asks the window, `holdsLeaving`,
+  before its autosave flush), and closing forgets the window's edits. A blur inside such a part
   (`data-saved-apart`) does not retry a failed save of the form. An unsaved
   edit in the price boxes of a model no longer picked goes with its row,
-  since a price only matters for a model in use. A 409 on a
-  `data-edited-only` form means the writer makes the change again: every
-  edit of the form goes except a password box's, and the page builds the
-  form's body again from the reloaded data (a `{#key}` block counted by
-  `rebuildOnStale` in `AccountAssistant.svelte`), since a reload writes a
-  control only when its stored value changed. The key box's text is read
-  before the rebuild and written back after, and `keyBox` then empties it if
-  it was typed for another connection. A 409 on the Tune save opens the
-  window again on the stored settings with the server's message. A change of
-  connection that lands empties the fields it cleared on the server (picks,
-  typed prices, extra settings, always all three on a new provider; the
-  embeddings model and price), with their edits and typed text
-  (`clearEdits`). Its actions write only the fields posted and never compare
-  with what the page showed, so per field the last edit to land
-  wins and a stale tab never writes a field it did not edit. The Models save
+  since a price only matters for a model in use. "The stored connection
+  changed" is one event on the page (`rebuildForConnection` in
+  `AccountAssistant.svelte`): the page watches the Assistant's provider and
+  base URL, and the embeddings ones, in its data, and whatever reload
+  brings a new one (another form's save, a save refused with a 409, a change
+  of connection that landed, was refused or got no answer, the reload after
+  indexing), every edit on the forms bound to that connection (Endpoint and
+  Models; Embeddings) goes except the key box's, and their bodies are built
+  again from the reloaded data (a `{#key}` block per form), since a reload
+  writes a control only when its stored value changed. The key box keeps
+  its text across the rebuild, or empties with a hint when the key was
+  typed for another connection than the one now stored, so a key is only
+  stored for the connection it was typed under. Focus goes back to the
+  control it was on (by id, or by its place in the form). An open Tune
+  window is not rebuilt: it opens again on the stored settings with a
+  notice, unless its own save is on its way (a 409 on it reopens it with
+  the server's message once the reload has come), and the table is built
+  again when it closes. The actions write only the fields posted and check
+  nothing against the page but the shown connection, so per field the last
+  edit to land wins and a stale tab never writes a field it did not edit. The Models save
   lays its posted picks, tuning, context windows and prices over the stored
   maps under the users-row lock (`patch` in `SaveAccountInput`). A button
   without `formaction` posts to the form's own action and counts as a plain

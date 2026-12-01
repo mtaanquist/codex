@@ -44,7 +44,7 @@ const doc = vi.hoisted(() => {
 	return doc;
 });
 
-const { autosaveSubmit, clearEdits, forgetEdits, reloadKeepingTyped, submitAndWait } =
+const { autosaveSubmit, forgetEdits, reloadKeepingTyped, submitAndWait } =
 	await import('./autosave-form');
 
 type FakeField = HTMLTextAreaElement & { isConnected: boolean };
@@ -428,18 +428,16 @@ describe('a form that posts only edited fields', () => {
 		expect(post(form).posted).toEqual({ 'chat-maxTokens': '900' });
 	});
 
-	// #2025 review M2: a 409 means the page was out of date; the writer makes
-	// the change again, on a form the page builds again from the reload.
-	it("forgets every edit but the key box's on a 409", async () => {
+	// #2026: a 409 keeps the edits like any refusal; the page drops them once
+	// the reload shows that the connection they were made for has changed.
+	it('keeps the edits a save refused with a 409 carried', async () => {
 		const form = editedForm();
 		const price = control(form, 'price-in-m', '3');
-		const key = control(form, 'apiKey', '', 'password');
 		const pick = control(form, 'chat', 'm');
 		edit(price, '5');
-		edit(key, 'sk-typed');
 		await post(form).callback!({ result: { type: 'failure', status: 409 }, update: noUpdate });
 		edit(pick, 'n');
-		expect(post(form).posted).toEqual({ apiKey: 'sk-typed', chat: 'n' });
+		expect(post(form).posted).toEqual({ 'price-in-m': '5', chat: 'n' });
 	});
 
 	it('keeps a Tune edit queued behind a save when a later save replaces it', async () => {
@@ -489,6 +487,20 @@ describe('a form that posts only edited fields', () => {
 		edit(model, 'b');
 		changed(model);
 		expect(post(form).posted).toEqual({ embeddingsModel: 'b' });
+		// #2027: the box no longer shows a price that is not being saved.
+		expect(price.value).toBe('');
+	});
+
+	it('leaves a field whose edit has landed when a data-drops-edits control changes', async () => {
+		const form = editedForm();
+		const model = control(form, 'embeddingsModel', 'a');
+		const price = control(form, 'embeddingsPrice', '');
+		model.dataset.dropsEdits = 'embeddingsPrice';
+		edit(price, '0.02');
+		await post(form).callback!({ result: { type: 'success' }, update: noUpdate });
+		edit(model, 'b');
+		changed(model);
+		expect(price.value).toBe('0.02');
 	});
 
 	it('does not carry a dropped edit from a queued save into the one replacing it', async () => {
@@ -566,16 +578,5 @@ describe('a form that posts only edited fields', () => {
 			form.requestSubmit = vi.fn();
 			expect(await submitAndWait(form)).toBeNull();
 		});
-	});
-
-	it('empties the fields a change of connection cleared, with their edits', () => {
-		const form = editedForm();
-		const price = control(form, 'price-in-m', '');
-		const cap = control(form, 'cap', '1');
-		edit(price, '3');
-		edit(cap, '2');
-		clearEdits(form, (name) => name.startsWith('price-'));
-		expect(price.value).toBe('');
-		expect(post(form).posted).toEqual({ cap: '2' });
 	});
 });

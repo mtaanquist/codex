@@ -6,11 +6,10 @@
 	import { resolve } from '$app/paths';
 	import { enhance, focusIsBeingRestored } from '#lib/enhance';
 	import { applyAction, deserialize, type ActionResult, type SubmitFunction } from '$app/forms';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import {
 		autosaveSubmit,
 		autosubmitForm,
-		clearEdits,
 		forgetEdits,
 		pressHeld,
 		submitAndWait,
@@ -37,7 +36,7 @@
 		pluralSuffix,
 		spentPhrase
 	} from '#lib/format';
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 	import { trackedJobs } from '#lib/activity.svelte';
 	import { startEmbeddingsIndex } from '#lib/assistant-actions';
 	import { resolveRoleModel, type AssistantRole } from '#lib/assistant-tuning';
@@ -68,9 +67,10 @@
 	// box keeps its text across a reload of the page data, which can bring in
 	// a change made in another tab meanwhile, so posting what the page shows
 	// by then could store the key for, and send it to, a server it was not
-	// typed for (#2004). The server refuses such a save with a 409, which
-	// reloads the page onto the stored connection and empties the box (#1990)
-	// when the key was typed for another connection than that one (#2015).
+	// typed for (#2004). The server refuses such a save with a 409. Once the
+	// page shows another stored connection, by any route, the box empties
+	// (#1990) if the key was typed for another connection than that one
+	// (#2015, see rebuildForConnection).
 	function keyBox(opts: {
 		name: string;
 		shownFields: [provider: string, endpoint: string];
@@ -91,12 +91,12 @@
 			if (box) box.value = '';
 			typedFor = null;
 		};
-		// After a refusal and its reload: empties a key typed for another
-		// connection than the one shown now. Whether it did.
-		const emptyIfMoved = (box: HTMLInputElement | undefined): boolean => {
-			if (!box?.value || (typedFor && sameConnection(typedFor, opts.shown()))) return false;
+		// Empties a key typed for another connection than the one shown now,
+		// and shows the hint.
+		const emptyIfMoved = (box: HTMLInputElement | undefined) => {
+			if (!box?.value || (typedFor && sameConnection(typedFor, opts.shown()))) return;
 			empty(box);
-			return true;
+			opts.cleared();
 		};
 		return {
 			// Typing over the whole box (a paste over a selected key) starts a
@@ -129,11 +129,9 @@
 					return async (answer) => {
 						await after(answer);
 						const { result } = answer;
-						const stale = result.type === 'failure' && result.status === 409;
-						if (stale) refused = true;
+						if (result.type === 'failure' && result.status === 409) refused = true;
 						else if (result.type === 'success') refused = false;
 						const box = field(input.formElement);
-						if (stale && emptyIfMoved(box)) opts.cleared();
 						if (box && !box.value) typedFor = null;
 					};
 				};
@@ -150,8 +148,8 @@
 	// the server refuses it if those are no longer stored. The rest of the
 	// form waits meanwhile, so nothing is typed against the old connection,
 	// and the page data reloads after. A key still in the box was typed for
-	// the connection the page showed, so it is emptied once the change lands,
-	// or once a refusal shows another connection. keyLost says a key typed
+	// the connection the page showed, so it is emptied once the change lands
+	// (or, after a refusal, by rebuildForConnection). keyLost says a key typed
 	// just before (whose save may have landed already) is not used on the new
 	// connection, so the hint says so. A change with no answer in time counts
 	// as not known: the page reloads to show what is stored. The reload has
@@ -171,8 +169,6 @@
 		// What the question counted (or that there was nothing to ask about):
 		// the server refuses a change that would clear anything else.
 		mayClear: string[];
-		// Empties the fields the change cleared, before the reload.
-		onChanged: () => void;
 	}): Promise<'changed' | 'stale' | 'failed'> {
 		const body = new FormData();
 		for (const [name, value] of Object.entries(opts.fields)) body.set(name, value);
@@ -204,7 +200,6 @@
 				: result.type === 'failure' && result.status === 409
 					? 'stale'
 					: 'failed';
-		if (outcome === 'changed') opts.onChanged();
 		if (outcome === 'changed' && (opts.keyBox?.value || opts.keyLost)) {
 			opts.key.empty(opts.keyBox);
 			opts.keyCleared();
@@ -220,7 +215,6 @@
 			reloadKeepingTyped(invalidateAll),
 			new Promise((resolve) => setTimeout(resolve, SAVE_TIME_LIMIT_MS))
 		]);
-		if (outcome === 'stale' && opts.key.emptyIfMoved(opts.keyBox)) opts.keyCleared();
 		return outcome;
 	}
 
@@ -271,6 +265,83 @@
 		return !!params && Object.keys(params).length > 0;
 	}
 
+	// The stored connection changed, however the page learnt of it: the reload
+	// after another form's save, after a save refused with a 409, after a
+	// change of connection made here (landed, refused or unanswered), or
+	// after indexing ended. The forms whose fields belong to that connection
+	// may hold edits made for the old one, and a save would post them with the
+	// new connection as the shown one, so every edit on them goes but the key
+	// box's, and their bodies are built again from the reloaded data (a
+	// `{#key}` block per form), since a reload writes a control only when its
+	// stored value changed. The key box keeps its text across the rebuild
+	// unless it was typed for another connection (see keyBox), and focus goes
+	// back to the control it was on. An open Tune window stays: it shows the
+	// stored settings again with a notice, unless its own save is on its way,
+	// which answers for itself (saveTuning), and the table is built again once
+	// the window closes.
+	const rebuilt = $state({ endpoint: 0, models: 0, embeddings: 0 });
+	function rebuildOnConnectionChange(opts: {
+		connection: () => string;
+		forms: () => (HTMLFormElement | undefined)[];
+		bodies: (keyof typeof rebuilt)[];
+		keyName: string;
+		key: KeyBox;
+	}) {
+		let last = opts.connection();
+		$effect(() => {
+			const now = opts.connection();
+			if (now === last) return;
+			last = now;
+			untrack(() => void rebuildForConnection(opts.forms(), opts.bodies, opts.keyName, opts.key));
+		});
+	}
+	async function rebuildForConnection(
+		forms: (HTMLFormElement | undefined)[],
+		bodies: (keyof typeof rebuilt)[],
+		keyName: string,
+		key: KeyBox
+	) {
+		const keyBoxOf = (form: HTMLFormElement | undefined) => {
+			const box = form?.elements.namedItem(keyName);
+			return box instanceof HTMLInputElement ? box : undefined;
+		};
+		key.emptyIfMoved(keyBoxOf(forms[0]));
+		const keyText = keyBoxOf(forms[0])?.value ?? '';
+		// The control the writer is in, by its id, or by its place in its form
+		// (a link or a price box has no id), which the rebuild keeps.
+		const active = document.activeElement;
+		const focusForm =
+			active instanceof HTMLElement && !active.closest('[data-saved-apart]')
+				? forms.find((form) => form?.contains(active))
+				: undefined;
+		const focusables = (form: HTMLFormElement) => [
+			...form.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea')
+		];
+		const focusAt = focusForm ? focusables(focusForm).indexOf(active as HTMLElement) : -1;
+		for (const form of forms) if (form) forgetEdits(form, (name) => name !== keyName);
+		for (const body of bodies) {
+			if (body === 'models' && tuningRole) {
+				modelsRebuildDue = true;
+				if (!tuningSaving) {
+					tuningNotice ??= TUNING_MOVED;
+					tuningOpened += 1;
+				}
+			} else rebuilt[body] += 1;
+		}
+		await tick();
+		const box = keyBoxOf(forms[0]);
+		if (keyText && box) {
+			box.value = keyText;
+			box.dispatchEvent(new Event('input', { bubbles: true }));
+		}
+		// The rebuild took focus from the control the writer was in.
+		if (focusForm && focusAt >= 0 && !(active as HTMLElement).isConnected) {
+			const id = (active as HTMLElement).id;
+			const again = (id && document.getElementById(id)) || focusables(focusForm)[focusAt];
+			again?.focus();
+		}
+	}
+
 	// Counts a form's saves and presses on their way, so a change of
 	// connection can wait for them, and for the reload each answer brings,
 	// before it counts what it clears. Test connection is waited for too, or
@@ -278,39 +349,6 @@
 	// said (#2015). Discover models saves nothing and is not waited for.
 	// `testing` says a Test connection press is on its way or queued, so a change
 	// waiting for it can say so.
-	// A refusal with status 409 says the page was out of date: autosaveSubmit
-	// forgets the form's edits, and the form's body is built again from the
-	// reloaded data, so every control shows what is stored (a reload alone
-	// writes a control only when its stored value changed). A key still in the
-	// key box is kept, and marked edited again: keyBox decides what happens to
-	// it once the reload shows the stored connection.
-	const rebuilt = $state({ endpoint: 0, models: 0, embeddings: 0 });
-	function rebuildOnStale(
-		submit: SubmitFunction,
-		body: keyof typeof rebuilt,
-		keyName?: string
-	): SubmitFunction {
-		return async (input) => {
-			const after = await submit(input);
-			if (typeof after !== 'function') return after;
-			return async (answer) => {
-				await after(answer);
-				const { result } = answer;
-				if (result.type !== 'failure' || result.status !== 409) return;
-				const form = input.formElement;
-				const keyBefore = keyName ? form.elements.namedItem(keyName) : null;
-				const key = keyBefore instanceof HTMLInputElement ? keyBefore.value : '';
-				rebuilt[body] += 1;
-				await tick();
-				const box = keyName ? form.elements.namedItem(keyName) : null;
-				if (key && box instanceof HTMLInputElement) {
-					box.value = key;
-					box.dispatchEvent(new Event('input', { bubbles: true }));
-				}
-			};
-		};
-	}
-
 	function counted(submit: SubmitFunction) {
 		let form: HTMLFormElement | undefined;
 		let sending = 0;
@@ -394,44 +432,81 @@
 		return parts.length > 0 ? parts.join(', ') : 'Defaults';
 	}
 
-	// The role whose tuning modal is open, and the button that opened it, so
-	// focus goes back where it came from. Done saves what the modal held back
+	// The role whose tuning modal is open. Done saves what the modal held back
 	// (see RoleTuningModal).
 	let tuningRole = $state<(typeof ROLE_META)[number] | null>(null);
-	let tuningOpener: HTMLButtonElement | null = null;
+	let tuningModal = $state<ReturnType<typeof RoleTuningModal>>();
 	let modelsForm = $state<HTMLFormElement>();
-	function openTuning(role: (typeof ROLE_META)[number], event: MouseEvent) {
-		tuningOpener = event.currentTarget as HTMLButtonElement;
+	function openTuning(role: (typeof ROLE_META)[number]) {
 		tuningNotice = null;
 		tuningRole = role;
 	}
-	// A refusal with status 409 (the page was out of date) opens the window
-	// again on the stored settings, with the server's message: the writer makes
-	// the change again.
+	// A refusal with status 409 (the page was out of date), or another stored
+	// connection while the window is open, opens it again on the stored
+	// settings with a notice: the writer makes the change again. With another
+	// save of the form queued behind, the reload comes with that save's answer,
+	// and rebuildForConnection opens it again then.
 	let tuningNotice = $state<string | null>(null);
 	let tuningOpened = $state(0);
+	let tuningSaving = false;
+	// The table waits for the window to close before it is built again.
+	let modelsRebuildDue = false;
 	// The save posts only the tuning fields edited in the modal, and the modal
 	// stays open until it lands.
 	async function saveTuning(): Promise<string | null> {
 		if (!modelsForm) return TUNING_NOT_SAVED;
-		const result = await submitAndWait(modelsForm);
+		tuningSaving = true;
+		let result: ActionResult | null;
+		try {
+			result = await submitAndWait(modelsForm);
+		} finally {
+			tuningSaving = false;
+		}
 		if (result?.type === 'success') return null;
 		const message = result?.type === 'failure' ? result.data?.message : undefined;
 		const said = typeof message === 'string' && message ? message : TUNING_NOT_SAVED;
 		if (result?.type === 'failure' && result.status === 409) {
 			tuningNotice = said;
-			tuningOpened += 1;
+			if (!saveHeld(modelsForm)) tuningOpened += 1;
 		}
 		return said;
 	}
 	const TUNING_NOT_SAVED = 'Not saved. Check your connection and press Done again.';
+	const TUNING_MOVED =
+		'The provider or base URL was changed somewhere else, such as in another tab. Check these settings and make your change again.';
 	function closeTuning() {
 		// The window's edits leave the form with it, saved or not.
 		const role = tuningRole;
 		if (role && modelsForm) forgetEdits(modelsForm, (name) => name.startsWith(`${role.id}-`));
 		tuningRole = null;
-		tuningOpener?.focus();
-		tuningOpener = null;
+		if (modelsRebuildDue) {
+			modelsRebuildDue = false;
+			rebuilt.models += 1;
+		}
+		// Back to the role's Tune button, which a rebuild may have replaced.
+		void tick().then(() => {
+			if (role) modelsForm?.querySelector<HTMLElement>(`[data-tune="${role.id}"]`)?.focus();
+		});
+	}
+	// Leaving the page with unsaved changes in the window asks first, as
+	// Cancel does, so they are neither lost unasked nor saved by the retry of
+	// a failed save on the way out. The page calls it before its autosave
+	// flush; true when the window holds the navigation.
+	export function holdsLeaving(navigation: BeforeNavigate): boolean {
+		if (!tuningRole || !tuningModal?.unsaved()) return false;
+		navigation.cancel();
+		const to = navigation.to?.url;
+		// Closing the tab: the browser asks.
+		if (navigation.type === 'leave' || !to) return true;
+		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
+		// After the navigation's other handlers, which answer any open question.
+		setTimeout(async () => {
+			if (!(await tuningModal?.cancel())) return;
+			if (delta) history.go(delta);
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
+			else await goto(to);
+		});
+		return true;
 	}
 	// A discovery result must outlive the action data that carried it: with
 	// role picks saving on change, the next save would otherwise wipe the list
@@ -604,12 +679,19 @@
 		cleared: () => (apiKeyCleared = true),
 		typed: () => (apiKeyCleared = false)
 	});
-	const endpointSaves = counted(rebuildOnStale(saveAssistantEndpoint, 'endpoint', 'apiKey'));
+	const endpointSaves = counted(saveAssistantEndpoint);
 	const saveEndpointForm = unlessChanging(
 		assistantKey.submit(endpointSaves.submit),
 		() => assistantChanging !== null
 	);
-	const modelsSaves = counted(rebuildOnStale(dropStaleDiscovery(autosaveSubmit), 'models'));
+	const modelsSaves = counted(dropStaleDiscovery(autosaveSubmit));
+	rebuildOnConnectionChange({
+		connection: () => `${data.assistant.provider} ${data.assistant.endpoint}`,
+		forms: () => [endpointForm, modelsForm],
+		bodies: ['endpoint', 'models'],
+		keyName: 'apiKey',
+		key: assistantKey
+	});
 	// A change of connection waits for the saves of the forms it clears on
 	// their way, so what it asks about is what they stored.
 	let assistantSettling = $state(false);
@@ -644,19 +726,7 @@
 				key: assistantKey,
 				keyLost,
 				keyCleared: () => (apiKeyCleared = true),
-				mayClear,
-				onChanged: () => {
-					// A new provider always starts the picks, typed prices and extra
-					// settings afresh, whatever was there to ask about (#2021).
-					const switched = provider !== shown.provider;
-					const clears = (kind: ConnectionClear) => switched || mayClear.includes(kind);
-					const roles = new Set<string>(ROLE_META.map((role) => role.id));
-					const cleared = (name: string) =>
-						(clears('picks') && roles.has(name)) ||
-						(clears('prices') && name.startsWith('price-')) ||
-						(clears('extraParams') && (name === 'extraParams' || name.endsWith('-extraParams')));
-					for (const form of [endpointForm, modelsForm]) if (form) clearEdits(form, cleared);
-				}
+				mayClear
 			});
 		} finally {
 			assistantChanging = null;
@@ -815,7 +885,14 @@
 		cleared: () => (embeddingKeyCleared = true),
 		typed: () => (embeddingKeyCleared = false)
 	});
-	const embeddingsSaves = counted(rebuildOnStale(saveEmbeddings, 'embeddings', 'embeddingsApiKey'));
+	const embeddingsSaves = counted(saveEmbeddings);
+	rebuildOnConnectionChange({
+		connection: () => `${data.embeddings.provider} ${data.embeddings.endpoint}`,
+		forms: () => [embeddingsForm],
+		bodies: ['embeddings'],
+		keyName: 'embeddingsApiKey',
+		key: embeddingsKey
+	});
 	const saveEmbeddingsForm = unlessChanging(
 		embeddingsKey.submit(embeddingsSaves.submit),
 		() => embeddingsChanging !== null
@@ -850,16 +927,7 @@
 				key: embeddingsKey,
 				keyLost,
 				keyCleared: () => (embeddingKeyCleared = true),
-				mayClear,
-				onChanged: () => {
-					if (!embeddingsForm) return;
-					clearEdits(
-						embeddingsForm,
-						(name) =>
-							(mayClear.includes('model') && name === 'embeddingsModel') ||
-							(mayClear.includes('price') && name === 'embeddingsPrice')
-					);
-				}
+				mayClear
 			});
 		} finally {
 			embeddingsChanging = null;
@@ -1318,7 +1386,7 @@
 				use:enhance={saveEndpointForm}
 				onchange={autosubmitForm}
 			>
-				<!-- Built again from the stored settings after a 409 (rebuildOnStale). -->
+				<!-- Built again when the stored connection changes (rebuildForConnection). -->
 				{#key rebuilt.endpoint}
 					<!-- A save shown for another provider or base URL than the stored one is refused. -->
 					<input type="hidden" name="shownProvider" value={data.assistant.provider} />
@@ -1580,7 +1648,7 @@
 				use:enhance={modelsSaves.submit}
 				onchange={autosubmitForm}
 			>
-				<!-- Built again from the stored settings after a 409 (rebuildOnStale). -->
+				<!-- Built again when the stored connection changes (rebuildForConnection). -->
 				{#key rebuilt.models}
 					<!-- Held while the provider or base URL changes, as on the Endpoint form. -->
 					<div
@@ -1634,7 +1702,8 @@
 												type="button"
 												class="btn btn-ghost btn-sm"
 												aria-label="Tune {role.name}"
-												onclick={(event) => openTuning(role, event)}
+												data-tune={role.id}
+												onclick={() => openTuning(role)}
 											>
 												Tune
 											</button>
@@ -1653,6 +1722,7 @@
 					     the fields edited in it are posted. -->
 							{#key `${tuningRole.id} ${tuningOpened}`}
 								<RoleTuningModal
+									bind:this={tuningModal}
 									role={tuningRole}
 									suggestion={suggestionLine(tuningRole.id)}
 									saved={savedTuning[tuningRole.id] ?? {}}
@@ -1794,7 +1864,7 @@
 				use:enhance={saveEmbeddingsForm}
 				onchange={autosubmitForm}
 			>
-				<!-- Built again from the stored settings after a 409 (rebuildOnStale). -->
+				<!-- Built again when the stored connection changes (rebuildForConnection). -->
 				{#key rebuilt.embeddings}
 					<!-- As on the Endpoint form. -->
 					<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
