@@ -187,8 +187,9 @@ async function embedBatch(
 // Embed texts with the writer's embeddings model. Throws EmbeddingsDisabledError
 // when embeddings may not run (or opts.storyId is muted) and ModelChangedError
 // when the settings are no longer opts.expect, both checked again before every
-// request after the first and before every retry; SpendCapError when the next request could pass the
-// meter's cap; and the endpoint's or the egress guard's own error otherwise.
+// request after the first and before every retry; SpendCapError when the next
+// request could pass the meter's cap; and the endpoint's or the egress guard's
+// own error otherwise.
 // Requests already made stay recorded. Empty texts are refused: every server
 // rejects them.
 export async function embed(
