@@ -21,7 +21,7 @@ the same key again (#1991). For #1989 the review suggested posting the last
 switched-to provider as the shown one; that breaks when the queue merges a
 switch's save with a later plain save, which would then post a shown
 provider that was never stored. Instead each form posts the providers
-picked on it since the page data last changed provider, and the server does
+picked on it since the page data last loaded, and the server does
 not refuse when the stored provider is among them. `switchProvider` compares
 against the last pick, so a flip back is a switch that empties the key box;
 a flip back to the provider the page shows does not ask, since nothing of

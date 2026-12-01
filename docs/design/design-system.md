@@ -528,7 +528,7 @@ primitive's own class too, but do not copy the pattern.
   host; on the Endpoint and Embeddings forms, which can switch, a save that
   posts back the provider it was shown for, or posts the stored one, while
   another than the shown one is stored. Those two forms also post the
-  providers picked on them since the page data last changed provider, so a
+  providers picked on them since the page data last loaded, so a
   switch of their own landing (a switch away and straight back) is not
   refused, and a 409 there empties the key box, so a key typed for the
   provider the form showed is not saved for the stored one. A button without

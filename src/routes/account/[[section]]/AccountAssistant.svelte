@@ -259,13 +259,14 @@
 	let apiKeyField = $state<HTMLInputElement>();
 	// A switch, or a refusal, emptied a key the writer had typed (#1980).
 	let apiKeyCleared = $state(false);
-	// The providers picked here since the page data last changed provider,
-	// posted so the server tells this form's own switch landing from another
-	// tab's (#1989). The last one is what the boxes are for now.
+	// The providers picked here since the page data last loaded, posted so
+	// the server tells this form's own switch landing from another tab's
+	// (#1989). The last one is what the boxes are for now. Any reload starts
+	// the list over: one left from a switch that has since loaded would let a
+	// stale save undo another tab's switch to that provider.
 	let pickedProviders = $state<PageData['assistant']['provider'][]>([]);
-	const storedProvider = $derived(data.assistant.provider);
 	$effect(() => {
-		void storedProvider;
+		void data.assistant;
 		pickedProviders = [];
 	});
 	const saveEndpointForm = clearingKeyWhenStale(
@@ -371,9 +372,8 @@
 	let embeddingKeyCleared = $state(false);
 	// As pickedProviders, for this form.
 	let embeddingPicked = $state<PageData['embeddings']['provider'][]>([]);
-	const storedEmbeddingProvider = $derived(data.embeddings.provider);
 	$effect(() => {
-		void storedEmbeddingProvider;
+		void data.embeddings;
 		embeddingPicked = [];
 	});
 	// A switch clears a typed price and the model name on the server, so it
