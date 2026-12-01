@@ -786,7 +786,9 @@ export const actions: Actions = {
 			return {
 				scope: 'assistant-models',
 				saved: true,
-				message: `Saved, except the price for ${unfinished.join(', ')}. Enter both prices as dollar amounts, or leave both empty.`
+				message: `Saved, except the price for ${unfinished.join(', ')}. Enter both prices as dollar amounts, or leave both empty.`,
+				// The page keeps these models' price edits unsaved.
+				unfinished
 			};
 		}
 		return { scope: 'assistant-models', saved: true };

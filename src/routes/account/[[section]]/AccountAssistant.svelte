@@ -7,7 +7,7 @@
 	import { enhance, focusIsBeingRestored } from '#lib/enhance';
 	import { applyAction, deserialize, type ActionResult, type SubmitFunction } from '$app/forms';
 	import { tick, untrack } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import {
 		NOT_SAVED,
 		ownAction,
@@ -108,7 +108,19 @@
 		el instanceof HTMLSelectElement ||
 		el instanceof HTMLTextAreaElement;
 
-	const SAVE_LOST = 'Not saved. Check your connection and press Save again.';
+	// A reload of the page data, given up on after the save time limit so a
+	// form never stays held.
+	async function reloadWithin(reload: () => Promise<unknown>) {
+		await Promise.race([
+			reload(),
+			new Promise((resolve) => setTimeout(resolve, SAVE_TIME_LIMIT_MS))
+		]);
+	}
+
+	// A save with no answer may have landed all the same.
+	const SAVE_LOST = 'May not have been saved. Check your connection and press Save again.';
+	const FIELDS_GONE =
+		'Some unsaved changes were dropped because their settings are no longer on this form. Make them again if you still need them.';
 
 	// A form saved with its Save button (#2031, #2032, #2033: these forms saved
 	// on every change once, and each round of timing fixes found another way
@@ -123,7 +135,8 @@
 	//   again from what is stored, a key in its box is emptied with the hint,
 	//   and the server's message says to make the change again.
 	// - Refused otherwise: the edits stay, with the server's message.
-	// - No answer: the edits stay, and the form says to press Save again.
+	// - No answer: the edits stay, and the form says to press Save again. It
+	//   may have landed, so Discard reloads the page data before it rebuilds.
 	// `left` holds what the writer left in each edited control, put back when
 	// the form is built again or a reload of the page data writes over it.
 	type Note = { error?: string; success?: string };
@@ -138,14 +151,18 @@
 		busy?: () => boolean;
 		// The edits are done with: anything the page holds for them goes too.
 		onCleared?: () => void;
+		// Names of edits a landed save left unsaved (a price left half typed).
+		unfinished?: (data: Record<string, unknown> | undefined) => string[];
 	}) {
 		const edited = new SvelteSet<string>();
-		// Read only when the form is built again or reloaded, never rendered.
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
-		const left = new Map<string, { value: string; checked: boolean }>();
+		// Read by the model lists (an unsaved pick stays listed), and when the
+		// form is built again or reloaded.
+		const left = new SvelteMap<string, { value: string; checked: boolean }>();
 		let saving = $state(false);
 		let note = $state<Note | null>(null);
 		let rebuilt = $state(0);
+		// The last save had no answer.
+		let lost = false;
 		// The edits are done with. A key in the box goes with them: it was
 		// stored, or the form is built again without it.
 		function clear() {
@@ -158,21 +175,33 @@
 			const el = opts.form();
 			if (!el) return;
 			prune(el);
+			// A select whose option went cannot show the pick: it goes too.
+			const taken: string[] = [];
 			for (const [name, kept] of left) {
 				const field = el.elements.namedItem(name);
 				if (field instanceof HTMLInputElement && field.type === 'checkbox') {
 					if (field.checked !== kept.checked) field.checked = kept.checked;
-				} else if (isControl(field) && field.value !== kept.value) field.value = kept.value;
+				} else if (isControl(field) && field.value !== kept.value) {
+					field.value = kept.value;
+					if (field instanceof HTMLSelectElement && field.value !== kept.value) taken.push(name);
+				}
 			}
+			gone(taken);
 		}
-		// An edit whose control left the form (a model no longer listed) is
-		// gone with it. Tune's changes count: they are hidden fields.
+		// An edit whose control left the form (a model no longer on any role, a
+		// field the provider shown now does not have) is gone with it, and the
+		// form says so. Tune's changes count: they are hidden fields.
 		function prune(el: HTMLFormElement) {
-			for (const name of [...edited]) {
-				if (el.elements.namedItem(name)) continue;
+			gone([...edited].filter((name) => !el.elements.namedItem(name)));
+		}
+		function gone(names: string[]) {
+			if (names.length === 0) return;
+			for (const name of names) {
 				edited.delete(name);
 				left.delete(name);
 			}
+			// A note that already says why (another stored connection) stays.
+			if (!note?.error) note = { error: FIELDS_GONE };
 		}
 		function drop(names: string[], said: string): string[] {
 			const dropped = names.filter((name) => edited.has(name));
@@ -210,7 +239,8 @@
 			result: ActionResult,
 			update: (opts?: { reset?: boolean }) => Promise<void>
 		) {
-			if (result.type === 'error') {
+			lost = result.type === 'error';
+			if (lost) {
 				note = { error: SAVE_LOST };
 				return;
 			}
@@ -229,7 +259,16 @@
 				result.type === 'success' || (result.type === 'failure' && result.data?.landed === true);
 			// A refusal stored nothing, so the edits stay for the next Save.
 			if (!landed) return update({ reset: false });
+			const unfinished = (result.type === 'success' && opts.unfinished?.(result.data)) || [];
+			const kept = unfinished.flatMap((name) => {
+				const value = left.get(name);
+				return edited.has(name) ? [[name, value] as const] : [];
+			});
 			clear();
+			for (const [name, value] of kept) {
+				edited.add(name);
+				if (value) left.set(name, value);
+			}
 			await reloadKeepingTyped(async () => {
 				if (result.type !== 'success') await invalidateAll();
 				await update({ reset: false });
@@ -247,6 +286,8 @@
 				return saving || !!opts.busy?.();
 			},
 			edits: (name: string) => edited.has(name),
+			// The value the writer left in an edited control.
+			pending: (name: string) => left.get(name)?.value,
 			get note() {
 				return note;
 			},
@@ -281,10 +322,19 @@
 					left.set(control.name, { value: control.value, checked });
 				}
 			},
-			discard() {
+			async discard() {
 				if (saving) return;
 				clear();
 				note = null;
+				if (lost) {
+					lost = false;
+					saving = true;
+					try {
+						await reloadWithin(invalidateAll);
+					} finally {
+						saving = false;
+					}
+				}
 				void rebuild();
 			},
 			// Edits made for stored settings that changed since: they go, and the
@@ -329,6 +379,7 @@
 	// answer. "Saved." is not shown beside changes made since; a press's
 	// answer (Test connection, Discover models) is.
 	type Said = string | null | false | 0 | undefined;
+
 	function statusOf(saved: SavedForm, error: Said, success: Said, answer: Said = null) {
 		if (saved.note) return { error: saved.note.error ?? null, success: saved.note.success ?? null };
 		return { error: error || null, success: answer || (saved.dirty ? null : success) || null };
@@ -386,10 +437,7 @@
 					? 'stale'
 					: 'failed';
 		await applyAction(result);
-		await Promise.race([
-			reloadKeepingTyped(invalidateAll),
-			new Promise((resolve) => setTimeout(resolve, SAVE_TIME_LIMIT_MS))
-		]);
+		await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 		return outcome;
 	}
 
@@ -427,7 +475,14 @@
 	// blurs it for a moment while another save lands; that is not the writer
 	// leaving the box, so the change waits for the real blur.
 	const heldBoxes = new WeakSet<HTMLInputElement>();
+	// A new address turned down for unsaved changes stays in the box, and is
+	// tried again when the writer next leaves the box, typed in again or not
+	// (no change event fires then).
+	const retries = new WeakMap<HTMLInputElement, () => void>();
+	const changedBoxes = new WeakSet<HTMLInputElement>();
 	function onRealChange(box: HTMLInputElement, run: () => void) {
+		changedBoxes.add(box);
+		retries.delete(box);
 		// A real change event covers a blur the box was waiting for.
 		heldBoxes.delete(box);
 		queueMicrotask(() => {
@@ -439,6 +494,14 @@
 			heldBoxes.add(box);
 			box.addEventListener('blur', () => heldBoxes.delete(box) && run(), { once: true });
 		});
+	}
+	function retryOnBlur(event: FocusEvent & { currentTarget: HTMLInputElement }) {
+		const box = event.currentTarget;
+		if (changedBoxes.delete(box)) return;
+		const run = retries.get(box);
+		if (!run || heldBoxes.has(box) || focusIsBeingRestored(box)) return;
+		retries.delete(box);
+		run();
 	}
 
 	function hasParams(params: Record<string, unknown> | undefined): boolean {
@@ -578,7 +641,12 @@
 	let modelFilter = $state('');
 	const modelOptions = $derived.by(() => {
 		const filter = modelFilter.trim().toLowerCase();
-		const saved = Object.values(savedModels).filter((m): m is string => !!m);
+		// A pick not saved yet stays listed, though the stored pick it was
+		// listed for changed meanwhile.
+		const saved = [
+			...Object.values(savedModels),
+			...ROLE_META.map((role) => modelsSave.pending(role.id))
+		].filter((m): m is string => !!m);
 		// A provider with verified ids offers them before any discovery.
 		const suggested = Object.values(data.modelGuide.providers[selectedProvider])
 			.map((tier) => tier.id)
@@ -713,7 +781,13 @@
 			note: ASSISTANT_MOVED
 		},
 		busy: () => assistantChanging !== null,
-		onCleared: () => (tuneEdits = {})
+		onCleared: () => (tuneEdits = {}),
+		// The models whose price a save left unfinished keep their price edits.
+		unfinished: (data) =>
+			(Array.isArray(data?.unfinished) ? (data.unfinished as string[]) : []).flatMap((model) => [
+				`price-in-${model}`,
+				`price-out-${model}`
+			])
 	});
 	const assistantForms = [
 		{ saved: endpointSave, title: 'Endpoint' },
@@ -830,11 +904,11 @@
 	// clears the saved key and the typed prices, so it asks first.
 	function changeEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
-		onRealChange(box, async () => {
+		const apply = async () => {
 			const endpoint = box.value.trim();
 			if (endpoint === data.assistant.endpoint || assistantChanging) return;
 			if (heldBy(assistantForms, endpointSave)) {
-				box.value = data.assistant.endpoint;
+				retries.set(box, apply);
 				return;
 			}
 			const shown = { provider: data.assistant.provider, endpoint: data.assistant.endpoint };
@@ -861,7 +935,8 @@
 				return;
 			}
 			await changeAssistantConnection('custom', endpoint, shown, cleared);
-		});
+		};
+		onRealChange(box, apply);
 	}
 	// The guide follows the live select, like the provider-specific controls.
 	function suggestion(role: AssistantRole) {
@@ -1030,11 +1105,11 @@
 	// on the server (see realServer in embeddings/config.ts).
 	function changeEmbeddingsEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
-		onRealChange(box, async () => {
+		const apply = async () => {
 			const endpoint = box.value.trim();
 			if (endpoint === data.embeddings.endpoint || embeddingsChanging) return;
 			if (heldBy(embeddingsForms, embeddingsSave)) {
-				box.value = data.embeddings.endpoint;
+				retries.set(box, apply);
 				return;
 			}
 			const shown = { provider: data.embeddings.provider, endpoint: data.embeddings.endpoint };
@@ -1055,7 +1130,8 @@
 				return;
 			}
 			await changeEmbeddingsConnection('custom', endpoint, shown, cleared);
-		});
+		};
+		onRealChange(box, apply);
 	}
 	// Why embeddings are not running yet, once the writer has switched them on.
 	const embeddingsWaiting = $derived.by(() => {
@@ -1080,6 +1156,18 @@
 			[identitySave, endpointSave, modelsSave, embeddingsSave].some((saved) => saved.dirty) ||
 			(tuningRole !== null && !!tuningModal?.unsaved());
 		if (!unsaved) return false;
+		// The usage list's pages stay on this page, and the edits with them.
+		// (On Back, location already shows where the browser is going.)
+		const next = navigation.to?.url;
+		if (
+			next &&
+			navigation.type !== 'leave' &&
+			!navigation.willUnload &&
+			next.origin === page.url.origin &&
+			next.pathname === page.url.pathname
+		) {
+			return false;
+		}
 		const saving = [identitySave, endpointSave, modelsSave, embeddingsSave].some(
 			(saved) => saved.saving
 		);
@@ -1530,6 +1618,7 @@
 							disabled={assistantChanging !== null || endpointSave.saving}
 							placeholder="http://ollama.local:11434/v1"
 							onchange={changeEndpoint}
+							onblur={retryOnBlur}
 							onkeydown={(event) => {
 								if (event.key === 'Enter') {
 									event.preventDefault();
@@ -1765,6 +1854,9 @@
 								class="input"
 								bind:value={modelFilter}
 								placeholder="Type part of a model name"
+								onkeydown={(event) => {
+									if (event.key === 'Enter') event.preventDefault();
+								}}
 							/>
 							<p class="field-hint">
 								Narrows the lists below. Models you already picked always stay listed.
@@ -2033,6 +2125,7 @@
 							disabled={embeddingsChanging !== null || embeddingsSave.saving}
 							placeholder="http://localhost:11434/v1"
 							onchange={changeEmbeddingsEndpoint}
+							onblur={retryOnBlur}
 							onkeydown={(event) => {
 								if (event.key === 'Enter') {
 									event.preventDefault();

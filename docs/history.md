@@ -54,6 +54,19 @@ button, where it used to press Test connection, Discover models or Test
 embeddings. The model filter hides options instead of removing them, since
 removing an unsaved pick lost it and Save then cleared the stored one. The
 unused `data-no-autosave` press path went from `#lib/autosave-form`.
+Review round 19 (`fix/round19`, #2037): an unsaved role pick stays listed when
+the stored pick it was listed for changes elsewhere (the reload left a select
+with no matching option, which then posted nothing and said "Saved."), and a
+select whose option goes all the same drops its edit with a note. An edit whose
+control leaves the form (a model taken off every role, a field the provider
+shown now lacks) goes with a note too, instead of silently. Enter in the model
+filter no longer saves. A save with no answer says it "may not have been
+saved", since it may have landed, and Discard after one reloads the page data
+before building the form again. The usage list's Newer and Older links (only
+the query changes) no longer ask about leaving. A save that leaves a price half
+typed returns `unfinished`, and those price boxes stay marked unsaved. A custom
+base URL turned down for unsaved changes stays in its box and is tried again
+when the box is next left, with or without a change event (`retryOnBlur`).
 
 v4.1.0 account page, one "connection changed" event (2026-12-01,
 `fix/round17`, #2026 #2027 #2028 #2030). #2004 kept a key typed for one
@@ -104,6 +117,9 @@ saved elsewhere drops an unsaved price edit too, and a dropped price shows
 the stored one (`data-stored`), so a model changed back keeps its price
 (#2030). Leaving with Tune open goes on with a full page load when the
 target is outside the app.
+(Superseded by #2036: the Assistant forms save with a Save button; edit marks,
+held values and `submitAndWait` went. See "v4.1.0 account page, Save buttons on
+the Assistant forms".)
 
 v4.1.0 account page, held values removed (2026-12-01,
 `fix/account-held-values-round16`, #2020 #2021 #2022). #2018 made each edit
@@ -156,6 +172,9 @@ the form (`data-saved-apart`). (Superseded by #2026: the 409 rebuild and
 `rebuildOnStale` went; a new stored connection, by any route, drops the
 marks and rebuilds the forms. See "v4.1.0 account page, one "connection
 changed" event".)
+(Superseded by #2036: the Assistant forms save with a Save button; edit marks,
+held values and `submitAndWait` went. See "v4.1.0 account page, Save buttons on
+the Assistant forms".)
 
 v4.1.0 review round 16, docs and import chapter count (2026-12-01,
 `fix/docs-chapters-round16`, #2023). The import preview counted every chapter
@@ -222,6 +241,9 @@ meanwhile keeps it, and the hint about a changed connection shows only then.
 leaves the form, and the Tune window stays open until its save lands. The
 `clearEdits` step after a landed change went with #2026. See "v4.1.0 account
 page, held values removed".)
+(Superseded by #2036: the Assistant forms save with a Save button; edit marks,
+held values and `submitAndWait` went. See "v4.1.0 account page, Save buttons on
+the Assistant forms".)
 
 v4.1.0 review round 15, embeddings and chapter counts (2026-12-01,
 `fix/round15-embeddings-chapters`, #2016). Emptying the custom embeddings base

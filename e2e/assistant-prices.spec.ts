@@ -1305,7 +1305,7 @@ test('a refused or lost Endpoint save keeps what was typed', async ({ page }) =>
 	await page.route(/\?\/saveAssistantEndpoint$/, (route) => route.abort(), { times: 1 });
 	await section.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(section.locator('.fs-error')).toHaveText(
-		'Not saved. Check your connection and press Save again.'
+		'May not have been saved. Check your connection and press Save again.'
 	);
 	await expect(extra).toHaveValue('{"top_p": 0.9}');
 	await expect(cap).toHaveValue('6');
@@ -1512,4 +1512,182 @@ test('Enter in a text box saves its form', async ({ page }) => {
 		await expect(page.locator(section).locator('.fs-ok')).toHaveText('Saved.');
 	}
 	expect(posts).toEqual(['?/saveAssistantEndpoint', '?/saveAssistantModels', '?/saveEmbeddings']);
+});
+
+// Review round 19 (#2037): an unsaved pick stays listed and picked when a
+// reload takes away the stored pick it was listed for.
+test('an unsaved pick stays picked when another tab changes the role it was listed for', async ({
+	page
+}) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = llm_config || $2::jsonb where email = $1`, [
+			EMAIL,
+			JSON.stringify({ models: { reviewer: 'model-s' } })
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const models = page.locator('#assistant-models');
+	const chat = models.getByLabel('Rubber duck model', { exact: true });
+	await chat.selectOption('model-s');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = jsonb_set(llm_config, '{models,reviewer}', '"model-t"') where email = $1`,
+			[EMAIL]
+		)
+	);
+	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	await name.fill('Reloads');
+	await save(page, '#assistant-identity');
+	await expect(models.locator('option[value="model-t"]').first()).toBeAttached();
+	await expect(chat).toHaveValue('model-s');
+	await expect(models.getByRole('button', { name: 'Discard changes' })).toBeVisible();
+	const sent = await save(page, '#assistant-models');
+	expect(new URLSearchParams(sent.request().postData() ?? '').get('chat')).toBe('model-s');
+	await expect(models.locator('.fs-ok')).toHaveText('Saved.');
+});
+
+// #2037: an edit whose control leaves the form goes with a note.
+test('an unsaved price for a model taken off every role elsewhere goes with a note', async ({
+	page
+}) => {
+	await seedPicked();
+	await gotoReady(page, '/account/assistant');
+	const models = page.locator('#assistant-models');
+	await models.getByLabel('priced-model price per million tokens sent, in dollars').fill('2');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = jsonb_set(llm_config, '{models,chat}', '"other-model"') where email = $1`,
+			[EMAIL]
+		)
+	);
+	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	await name.fill('Reloads');
+	await save(page, '#assistant-identity');
+	await expect(models.getByLabel('other-model context window in tokens')).toBeVisible();
+	await expect(models.locator('.fs-error')).toContainText('were dropped');
+	await expect(models.getByRole('button', { name: 'Discard changes' })).toHaveCount(0);
+});
+
+// #2037: Enter in the model filter narrows the list and saves nothing.
+test('Enter in the model filter does not save the form', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const models = page.locator('#assistant-models');
+	await page.route(/\?\/discoverAssistantModels$/, (route) =>
+		route.fulfill({
+			json: actionAnswer({
+				scope: 'assistant-discover',
+				models: Array.from({ length: 24 }, (_, i) => ({ id: `model-${i}` })),
+				connection: `custom ${ENDPOINT}`
+			})
+		})
+	);
+	let saved = false;
+	page.on('request', (request) => {
+		if (/\?\/saveAssistantModels$/.test(request.url())) saved = true;
+	});
+	await models.getByRole('button', { name: 'Discover models' }).click();
+	const filter = models.getByLabel('Filter models', { exact: true });
+	await filter.fill('model-1');
+	await filter.press('Enter');
+	await expect(filter).toHaveValue('model-1');
+	await expect(models.locator('.fs-ok')).toHaveText('Found 24 models.');
+	expect(saved).toBe(false);
+});
+
+// #2037: a save with no answer may have landed, so Discard shows what is
+// stored now.
+test('Discard after a save with no answer shows what is stored', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-endpoint');
+	const cap = section.getByLabel('Spend cap per background run (USD)', { exact: true });
+	await cap.fill('7');
+	// The save reaches the server, and its answer is lost.
+	await page.route(
+		/\?\/saveAssistantEndpoint$/,
+		async (route) => {
+			await route.fetch();
+			await route.abort();
+		},
+		{ times: 1 }
+	);
+	await section.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(section.locator('.fs-error')).toHaveText(
+		'May not have been saved. Check your connection and press Save again.'
+	);
+	await section.getByRole('button', { name: 'Discard changes' }).click();
+	await expect(section.getByRole('button', { name: 'Discard changes' })).toHaveCount(0);
+	await expect(cap).toHaveValue('7');
+});
+
+// #2037: the usage list's own pages are not leaving the page.
+test('paging the usage list keeps unsaved changes without asking', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into assistant_usage (user_id, role, model, prompt_tokens, completion_tokens, created_at)
+			 select u.id, 'chat', 'paged-model', 10, 10, now() - (n || ' minutes')::interval
+			 from users u, generate_series(1, 51) n where u.email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	await name.fill('Unsaved');
+	await page.locator('#assistant-usage').getByRole('link', { name: 'Older' }).click();
+	await expect(page).toHaveURL(/\/account\/assistant\?usage=1$/);
+	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+	await expect(name).toHaveValue('Unsaved');
+	await page.locator('#assistant-usage').getByRole('link', { name: 'Newer' }).click();
+	await expect(page).toHaveURL(/\/account\/assistant$/);
+	await expect(name).toHaveValue('Unsaved');
+});
+
+// #2037: a save that leaves a price unfinished keeps that price unsaved.
+test('a price left half typed stays marked unsaved after the rest saves', async ({ page }) => {
+	await seedPicked();
+	await gotoReady(page, '/account/assistant');
+	const models = page.locator('#assistant-models');
+	const priceIn = models.getByLabel('priced-model price per million tokens sent, in dollars');
+	const priceOut = models.getByLabel('priced-model price per million tokens received, in dollars');
+	await priceIn.fill('3');
+	await models.getByLabel('priced-model context window in tokens').fill('32000');
+	expect((await save(page, '#assistant-models')).status()).toBe(200);
+	await expect(models.locator('.fs-error')).toContainText(
+		'Saved, except the price for priced-model'
+	);
+	await expect(priceIn).toHaveValue('3');
+	await expect(models.getByRole('button', { name: 'Discard changes' })).toBeVisible();
+	await priceOut.fill('15');
+	const sent = await save(page, '#assistant-models');
+	const body = new URLSearchParams(sent.request().postData() ?? '');
+	expect(body.get('price-in-priced-model')).toBe('3');
+	expect(body.get('price-out-priced-model')).toBe('15');
+	expect(body.has('context-priced-model')).toBe(false);
+	await expect(models.locator('.fs-ok')).toHaveText('Saved.');
+});
+
+// #2037: a new base URL turned down for unsaved changes stays in the box,
+// and applies once the box is left after they are saved or discarded.
+test('a base URL turned down for unsaved changes stays in the box', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const endpoint = page.locator('#assistant-endpoint');
+	const url = endpoint.getByLabel('Base URL', { exact: true });
+	await endpoint.getByLabel('Spend cap per background run (USD)', { exact: true }).fill('4');
+	await url.fill('http://ollama.local:11435/v1');
+	await url.blur();
+	await expect(endpoint.locator('.fs-error')).toHaveText('Save or discard your changes first.');
+	await expect(url).toHaveValue('http://ollama.local:11435/v1');
+	await endpoint.getByRole('button', { name: 'Discard changes' }).click();
+	const done = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await url.focus();
+	await url.blur();
+	await done;
+	await expect(endpoint.locator('input[name="shownEndpoint"]')).toHaveValue(
+		'http://ollama.local:11435/v1'
+	);
+	await expect(url).toHaveValue('http://ollama.local:11435/v1');
 });

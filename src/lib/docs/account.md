@@ -25,7 +25,8 @@ changes you have not saved, you are asked first.
   can use, a note says why and what you typed stays, so fix it and press Save
   again.
 - If there is no answer, for example because you lost your connection, a note
-  says it was not saved. What you typed stays; press Save again.
+  says it may not have been saved. What you typed stays; press Save again. If
+  you select Discard changes instead, the page shows what is saved now.
 - Saving only sends the settings you changed, so a page left open in another
   tab never puts back an older setting you did not touch there. If you change
   the same setting in two tabs, the one saved last is kept.
@@ -39,6 +40,9 @@ changes you have not saved, you are asked first.
   save another part of the page, unsaved model picks, prices and extra
   settings (or, under Embeddings, the model and price) are put back to what is
   saved, and a note says so. Other changes you have not saved stay.
+- If a setting you changed is no longer on the page, for example the price of
+  a model that another tab took off every role, your change to it is dropped
+  and a note says so.
 
 On a large window, the sidebar lists the parts of Security and Assistant under
 "On this page". Pick one to jump to it.
@@ -98,13 +102,15 @@ contacts a model on its own.
   clear. Save or discard your other changes on Endpoint and Models per role
   first; the page asks you to. The rest of the section, and Models per role,
   wait until the change is done. Then paste the new provider's key, press
-  Save, select Discover models, and pick again. For a custom endpoint, the new base URL is used once you leave the box
-  (or press Enter). Any change of address clears its key, even only a new port
-  or a switch between http and https; the prices you typed are cleared only
-  when the server's name changes. Either change asks first when there is
-  something to clear. If you
-  switch from a custom endpoint to a provider and back without leaving the
-  page, the custom base URL you had is filled in again.
+  Save, select Discover models, and pick again. For a custom endpoint, the new
+  base URL is used once you leave the box (or press Enter). If the page asks
+  you to save or discard other changes first, the address you typed stays in
+  the box and is used the next time you leave it. Any change of address clears
+  its key, even only a new port or a switch between http and https; the prices
+  you typed are cleared only when the server's name changes. Either change
+  asks first when there is something to clear. If you switch from a custom
+  endpoint to a provider and back without leaving the page, the custom base
+  URL you had is filled in again.
   Select Test connection to send a short message and see the model reply; it
   saves your changes first, and tests with the Rubber duck model.
   - **Claude (Anthropic)**: create a key in the Anthropic console. A Claude.ai
@@ -184,9 +190,10 @@ contacts a model on its own.
   to what the endpoint reports. Check the boxes again when your provider
   changes its prices. If you fill only one of a model's two boxes, the rest of
   the form still saves and a message asks you to finish that price or empty
-  both boxes. Press Save under Models per role to save prices, context windows
-  and model picks. If you switch provider, or move a custom endpoint to another
-  server, the prices you typed are cleared, so enter them again.
+  both boxes. That price stays as you typed it, not saved yet. Press Save
+  under Models per role to save prices, context windows and model picks. If
+  you switch provider, or move a custom endpoint to another server, the prices
+  you typed are cleared, so enter them again.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
   text it was sent a short while ago, such as your story notes going out again
   with each message. Normally it remembers that text for 5 minutes. Choose 1
