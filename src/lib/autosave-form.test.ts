@@ -22,7 +22,6 @@ const {
 	failedSaves,
 	flushBeforeNavigate,
 	ownAction,
-	savingKey,
 	PRESS_TIME_LIMIT_MS,
 	SAVE_TIME_LIMIT_MS
 } = await import('./autosave-form');
@@ -494,110 +493,6 @@ describe('autosaveSubmit with a save in flight', () => {
 		expect(failedSaves.has(el)).toBe(false);
 	});
 
-	// #1953: Discover models saves nothing, so nothing waits for it.
-	describe('a press that saves nothing', () => {
-		function discover(el: HTMLFormElement) {
-			return Object.assign(press(el), {
-				formaction: '?/discoverAssistantModels',
-				dataset: { noAutosave: '' }
-			});
-		}
-
-		it('goes at once beside a save, and a save made after it does not wait', async () => {
-			const el = form();
-			el.requestSubmit();
-			el.requestSubmit(discover(el));
-			await settle();
-			expect(sent).toHaveLength(2);
-			expect(sent[1].data.has('autosave-order')).toBe(false);
-			// The save made while Discover is on its way is held only by the first.
-			el.requestSubmit();
-			await sent[0].callback({ result: { type: 'success' }, update: update() });
-			await settle();
-			expect(sent).toHaveLength(3);
-			await sent[2].callback({ result: { type: 'success' }, update: update() });
-			// Its answer still shows, with a reload now that no save is pending.
-			const answer = update();
-			await sent[1].callback({
-				result: { type: 'success', data: { models: [] } },
-				update: answer
-			});
-			expect(answer).toHaveBeenCalledWith({ reset: false, refreshAll: undefined });
-		});
-
-		it('leaves the reload to a save in flight when it answers first', async () => {
-			const el = form();
-			el.requestSubmit();
-			el.requestSubmit(discover(el));
-			await settle();
-			const answer = update();
-			await sent[1].callback({
-				result: { type: 'success', data: { models: [] } },
-				update: answer
-			});
-			expect(answer).toHaveBeenCalledWith({ reset: false, refreshAll: false });
-			// The save made before the answer showed does not replace it.
-			const saved = update();
-			await sent[0].callback({ result: { type: 'success' }, update: saved });
-			expect(saved).not.toHaveBeenCalled();
-		});
-
-		// #1961: a failed Discover is not a change left unsaved.
-		it('shows an error as its own failure, and holds no navigation', async () => {
-			env.browser = true;
-			vi.stubGlobal('document', { activeElement: null });
-			applyAction.mockClear();
-			try {
-				const el = form();
-				el.requestSubmit(
-					Object.assign(discover(el), {
-						dataset: { noAutosave: '', scope: 'assistant-discover' }
-					})
-				);
-				await settle();
-				const answer = update();
-				await sent[0].callback({ result: { type: 'error', status: 502 }, update: answer });
-				expect(answer).not.toHaveBeenCalled();
-				expect(failedSaves.has(el)).toBe(false);
-				expect(applyAction).toHaveBeenCalledWith(
-					expect.objectContaining({
-						type: 'failure',
-						status: 502,
-						data: { scope: 'assistant-discover', message: expect.any(String) }
-					})
-				);
-				const nav = {
-					type: 'link',
-					to: { url: new URL('http://localhost/elsewhere') },
-					cancel: vi.fn()
-				} as unknown as BeforeNavigate & { cancel: ReturnType<typeof vi.fn> };
-				flushBeforeNavigate(nav);
-				expect(nav.cancel).not.toHaveBeenCalled();
-			} finally {
-				env.browser = false;
-			}
-		});
-
-		it('holds no navigation', async () => {
-			env.browser = true;
-			vi.stubGlobal('document', { activeElement: null });
-			try {
-				const el = form();
-				el.requestSubmit(discover(el));
-				await settle();
-				const nav = {
-					type: 'link',
-					to: { url: new URL('http://localhost/elsewhere') },
-					cancel: vi.fn()
-				} as unknown as BeforeNavigate & { cancel: ReturnType<typeof vi.fn> };
-				flushBeforeNavigate(nav);
-				expect(nav.cancel).not.toHaveBeenCalled();
-			} finally {
-				env.browser = false;
-			}
-		});
-	});
-
 	// #1946: the server keeps a form's saves in this order.
 	it('posts each save with its form and a number that grows', async () => {
 		const el = form();
@@ -759,52 +654,6 @@ describe('autosaveSubmit with a save in flight', () => {
 		expect(handled).toEqual(['error']);
 		await sent[0].callback({ result: { type: 'success' }, update: update() });
 		expect(handled).toEqual(['error']);
-	});
-
-	// A wrapping submit function reads what the save posts after calling
-	// autosaveSubmit, so a held save is read as it was made (#1944).
-	describe('savingKey', () => {
-		function keyForm() {
-			const box = new (globalThis.HTMLInputElement as unknown as new () => { value: string })();
-			const el = form(
-				savingKey('apiKey', (result) => result.type === 'success') as unknown as (
-					input: unknown
-				) => unknown,
-				{ apiKey: '' }
-			);
-			(el as unknown as { elements: unknown }).elements = { namedItem: () => box };
-			return { el, box };
-		}
-
-		it('empties the box once the save that carried its key lands', async () => {
-			const { el, box } = keyForm();
-			el.requestSubmit();
-			box.value = el.fields.apiKey = 'sk-new';
-			el.requestSubmit();
-			await settle();
-			await sent[0].callback({ result: { type: 'success' }, update: update() });
-			// The first save carried no key.
-			expect(box.value).toBe('sk-new');
-			await settle();
-			await sent[1].callback({ result: { type: 'success' }, update: update() });
-			expect(box.value).toBe('');
-		});
-
-		it('leaves a key typed after a held save was made', async () => {
-			const { el, box } = keyForm();
-			box.value = el.fields.apiKey = 'sk-old';
-			el.requestSubmit();
-			el.requestSubmit();
-			// The writer types a new key while the saves are queued; it saves on
-			// its own blur.
-			box.value = el.fields.apiKey = 'sk-typed';
-			await settle();
-			await sent[0].callback({ result: { type: 'success' }, update: update() });
-			await settle();
-			expect(sent[1].data.get('apiKey')).toBe('sk-old');
-			await sent[1].callback({ result: { type: 'success' }, update: update() });
-			expect(box.value).toBe('sk-typed');
-		});
 	});
 });
 

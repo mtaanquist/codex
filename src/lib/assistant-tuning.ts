@@ -133,3 +133,47 @@ export function resolveRoleModel(
 ): string {
 	return models[role] || models.chat || suggested || Object.values(models).find(Boolean) || '';
 }
+
+// A role's tuning with the posted Tune fields (<role>-thinking, -effort,
+// -temperature, -maxTokens, -extraParams) laid over it. A field not posted
+// keeps the stored value; a blank one drops it. The server stores what this
+// gives, and the account page shows a role's unsaved Tune changes with it.
+// Extra settings are checked before this runs; text that is not a JSON object
+// leaves them as they were.
+export function patchRoleTuning(
+	stored: RoleTuning | undefined,
+	role: AssistantRole,
+	posted: (name: string) => string | undefined
+): RoleTuning {
+	const field = (name: string) => posted(`${role}-${name}`)?.trim();
+	const own: RoleTuning = { ...stored };
+	const thinking = field('thinking');
+	if (thinking === 'on' || thinking === 'off') own.thinking = thinking === 'on';
+	else if (thinking !== undefined) delete own.thinking;
+	const effort = field('effort');
+	if ((EFFORT_LEVELS as readonly (string | undefined)[]).includes(effort)) {
+		own.effort = effort as EffortLevel;
+	} else if (effort !== undefined) delete own.effort;
+	// The config clamps whatever number lands to its bounds.
+	const temperature = field('temperature');
+	if (temperature && Number.isFinite(Number(temperature))) own.temperature = Number(temperature);
+	else if (temperature !== undefined) delete own.temperature;
+	const maxTokens = field('maxTokens');
+	if (maxTokens && Number(maxTokens) >= 1) own.maxTokens = Number(maxTokens);
+	else if (maxTokens !== undefined) delete own.maxTokens;
+	const extras = field('extraParams');
+	if (extras === '') delete own.extraParams;
+	else if (extras !== undefined) {
+		let params: unknown;
+		try {
+			params = JSON.parse(extras);
+		} catch {
+			params = null;
+		}
+		if (params && typeof params === 'object' && !Array.isArray(params)) {
+			if (Object.keys(params).length > 0) own.extraParams = params as ExtraParams;
+			else delete own.extraParams;
+		}
+	}
+	return own;
+}

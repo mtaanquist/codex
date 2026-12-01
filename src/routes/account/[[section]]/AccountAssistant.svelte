@@ -7,20 +7,16 @@
 	import { enhance, focusIsBeingRestored } from '#lib/enhance';
 	import { applyAction, deserialize, type ActionResult, type SubmitFunction } from '$app/forms';
 	import { tick, untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import {
-		autosaveSubmit,
-		autosubmitForm,
-		editedFields,
-		forgetEdits,
-		pressHeld,
-		submitAndWait,
 		NOT_SAVED,
 		ownAction,
+		PRESS_TIME_LIMIT_MS,
 		reloadKeepingTyped,
-		SAVE_TIME_LIMIT_MS,
-		saveHeld,
-		savingKey
+		SAVE_TIME_LIMIT_MS
 	} from '#lib/autosave-form';
+	import { editedNames, keepEdited } from '#lib/edited-fields';
+	import { limitTime } from '#lib/submit-time-limit';
 	import { CONNECTION_CLEAR_PHRASE, type ConnectionClear } from '#lib/assistant-connection';
 	import {
 		usageRowCostUsd,
@@ -40,7 +36,12 @@
 	import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 	import { trackedJobs } from '#lib/activity.svelte';
 	import { startEmbeddingsIndex } from '#lib/assistant-actions';
-	import { resolveRoleModel, type AssistantRole } from '#lib/assistant-tuning';
+	import {
+		patchRoleTuning,
+		resolveRoleModel,
+		type AssistantRole,
+		type RoleTuning
+	} from '#lib/assistant-tuning';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
 	import RoleTuningModal from '#lib/components/RoleTuningModal.svelte';
@@ -48,58 +49,28 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	// The Assistant's test saves first, so a test that failed still stored
-	// the key; a refused save is the endpoint form's own failure.
-	const saveAssistantEndpoint = savingKey(
-		'apiKey',
-		(result) =>
-			result.type === 'success' ||
-			(result.type === 'failure' && result.data?.scope === 'assistant-test')
-	);
-	// The embeddings test answers a failed test as a success: the save landed.
-	const saveEmbeddings = savingKey('embeddingsApiKey', (result) => result.type === 'success');
 	type Connection = { provider: string; endpoint: string };
 	const sameConnection = (a: Connection, b: Connection) =>
 		a.provider === b.provider && a.endpoint === b.endpoint;
 
 	// The key box of a form whose fields belong to a connection. A key is for
-	// the connection the page showed when the box was first typed into, and
-	// every save that carries it posts that connection as the shown one. The
-	// box keeps its text across a reload of the page data, which can bring in
-	// a change made in another tab meanwhile, so posting what the page shows
-	// by then could store the key for, and send it to, a server it was not
-	// typed for (#2004). The server refuses such a save with a 409. Once the
-	// page shows another stored connection, by any route, the box empties
-	// (#1990) if the key was typed for another connection than that one
-	// (#2015, see rebuildForConnection).
+	// the connection the page showed when the box was first typed into, and a
+	// save that carries it posts that connection as the shown one (#2004), so
+	// the server refuses it with a 409 if another is stored by then. Once the
+	// page shows another stored connection, by any route, a key typed for
+	// another one is emptied and the hint says so (#1990).
 	function keyBox(opts: {
 		name: string;
 		shownFields: [provider: string, endpoint: string];
 		shown: () => Connection;
-		// A typed key was emptied or will not be used: show the hint.
-		cleared: () => void;
-		typed: () => void;
 	}) {
 		let typedFor: Connection | null = null;
-		// A save of the form was refused with a 409 and none has landed since,
-		// so what it held is still not saved (#2008).
-		let refused = false;
-		const field = (form: HTMLFormElement) => {
-			const box = form.elements.namedItem(opts.name);
-			return box instanceof HTMLInputElement ? box : undefined;
-		};
-		const empty = (box: HTMLInputElement | undefined) => {
-			if (box) box.value = '';
-			typedFor = null;
-		};
-		// Empties a key typed for another connection than the one shown now,
-		// and shows the hint.
-		const emptyIfMoved = (box: HTMLInputElement | undefined) => {
-			if (!box?.value || (typedFor && sameConnection(typedFor, opts.shown()))) return;
-			empty(box);
-			opts.cleared();
-		};
+		// A key the writer typed was emptied: show the hint.
+		let cleared = $state(false);
 		return {
+			get cleared() {
+				return cleared;
+			},
 			// Typing over the whole box (a paste over a selected key) starts a
 			// new key, for the connection shown now.
 			onbeforeinput(event: Event & { currentTarget: HTMLInputElement }) {
@@ -108,53 +79,270 @@
 			},
 			oninput(event: Event & { currentTarget: HTMLInputElement }) {
 				typedFor = event.currentTarget.value ? (typedFor ?? opts.shown()) : null;
-				opts.typed();
+				cleared = false;
 			},
-			empty,
-			emptyIfMoved,
-			// Whether a refused save is still unsaved; told once.
-			takeRefused() {
-				const was = refused;
-				refused = false;
-				return was;
+			// A save carrying the key posts the connection it was typed for.
+			stamp(data: FormData) {
+				if (!typedFor || !data.get(opts.name)) return;
+				data.set(opts.shownFields[0], typedFor.provider);
+				data.set(opts.shownFields[1], typedFor.endpoint);
 			},
-			submit(submit: SubmitFunction): SubmitFunction {
-				return async (input) => {
-					// A queued save replaces these with the fields it was made with.
-					if (typedFor && input.formData.get(opts.name)) {
-						input.formData.set(opts.shownFields[0], typedFor.provider);
-						input.formData.set(opts.shownFields[1], typedFor.endpoint);
-					}
-					const after = await submit(input);
-					if (typeof after !== 'function') return after;
-					return async (answer) => {
-						await after(answer);
-						const { result } = answer;
-						if (result.type === 'failure' && result.status === 409) refused = true;
-						else if (result.type === 'success') refused = false;
-						const box = field(input.formElement);
-						if (box && !box.value) typedFor = null;
-					};
-				};
+			// Whether the box holds a key typed for another connection than the
+			// one shown now.
+			moved(box: HTMLInputElement | undefined): boolean {
+				return !!box?.value && !(typedFor && sameConnection(typedFor, opts.shown()));
+			},
+			// Empties the box; `hint` says the key typed there is not used.
+			empty(box: HTMLInputElement | undefined, hint: boolean) {
+				if (box) box.value = '';
+				typedFor = null;
+				if (hint) cleared = true;
 			}
 		};
 	}
 	type KeyBox = ReturnType<typeof keyBox>;
 
+	type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+	const isControl = (el: unknown): el is Control =>
+		el instanceof HTMLInputElement ||
+		el instanceof HTMLSelectElement ||
+		el instanceof HTMLTextAreaElement;
+
+	const SAVE_LOST = 'Not saved. Check your connection and press Save again.';
+
+	// A form saved with its Save button (#2031, #2032, #2033: these forms saved
+	// on every change once, and each round of timing fixes found another way
+	// for a change to land under the wrong provider). It posts only the fields
+	// the writer edited since it last loaded or saved, plus the hidden fields
+	// in `always`, the connection it was shown with (see #lib/edited-fields).
+	// One save at a time: the form waits while it is on its way, and nothing is
+	// queued.
+	// - Saved (or a press whose save landed before its own step failed): the
+	//   edits are done with, and the page data reloads.
+	// - Refused with a 409 (the stored connection changed): the form is built
+	//   again from what is stored, a key in its box is emptied with the hint,
+	//   and the server's message says to make the change again.
+	// - Refused otherwise: the edits stay, with the server's message.
+	// - No answer: the edits stay, and the form says to press Save again.
+	// `left` holds what the writer left in each edited control, put back when
+	// the form is built again or a reload of the page data writes over it.
+	type Note = { error?: string; success?: string };
+	function savedForm(opts: {
+		form: () => HTMLFormElement | undefined;
+		always?: string[];
+		key?: { box: KeyBox; field: () => HTMLInputElement | undefined };
+		// The fields whose value belongs to the stored connection, and what the
+		// form says when another one came in and their edits went.
+		bound?: { names: (name: string) => boolean; note: string };
+		// While true the form takes no save (its connection is changing).
+		busy?: () => boolean;
+		// The edits are done with: anything the page holds for them goes too.
+		onCleared?: () => void;
+	}) {
+		const edited = new SvelteSet<string>();
+		// Read only when the form is built again or reloaded, never rendered.
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const left = new Map<string, { value: string; checked: boolean }>();
+		let saving = $state(false);
+		let note = $state<Note | null>(null);
+		let rebuilt = $state(0);
+		// The edits are done with. A key in the box goes with them: it was
+		// stored, or the form is built again without it.
+		function clear() {
+			edited.clear();
+			left.clear();
+			opts.key?.box.empty(opts.key.field(), false);
+			opts.onCleared?.();
+		}
+		function restore() {
+			const el = opts.form();
+			if (!el) return;
+			prune(el);
+			for (const [name, kept] of left) {
+				const field = el.elements.namedItem(name);
+				if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+					if (field.checked !== kept.checked) field.checked = kept.checked;
+				} else if (isControl(field) && field.value !== kept.value) field.value = kept.value;
+			}
+		}
+		// An edit whose control left the form (a model no longer listed) is
+		// gone with it. Tune's changes count: they are hidden fields.
+		function prune(el: HTMLFormElement) {
+			for (const name of [...edited]) {
+				if (el.elements.namedItem(name)) continue;
+				edited.delete(name);
+				left.delete(name);
+			}
+		}
+		function drop(names: string[], said: string): string[] {
+			const dropped = names.filter((name) => edited.has(name));
+			if (dropped.length === 0) return dropped;
+			for (const name of dropped) {
+				edited.delete(name);
+				left.delete(name);
+			}
+			note = { error: said };
+			void rebuild();
+			return dropped;
+		}
+		// Builds the form's fields again from the page data (a `{#key}` block),
+		// since a reload writes a control only when its stored value changed.
+		// Focus goes back to the control it was on, found by its id or name.
+		async function rebuild() {
+			const el = opts.form();
+			const active = document.activeElement;
+			const focus =
+				el && active instanceof HTMLElement && el.contains(active)
+					? { id: active.id, name: active.getAttribute('name') }
+					: null;
+			rebuilt += 1;
+			await tick();
+			restore();
+			if (focus && !(active as HTMLElement).isConnected) {
+				const again =
+					(focus.id && document.getElementById(focus.id)) ||
+					(focus.name && el?.elements.namedItem(focus.name));
+				if (again instanceof HTMLElement) again.focus();
+			}
+		}
+		async function answer(
+			el: HTMLFormElement,
+			result: ActionResult,
+			update: (opts?: { reset?: boolean }) => Promise<void>
+		) {
+			if (result.type === 'error') {
+				note = { error: SAVE_LOST };
+				return;
+			}
+			if (result.type === 'redirect') return update();
+			if (result.type === 'failure' && result.status === 409) {
+				const typed = !!opts.key?.field()?.value;
+				clear();
+				// The key was typed for the connection the page showed before.
+				if (typed) opts.key!.box.empty(undefined, true);
+				await invalidateAll();
+				await update({ reset: false });
+				await rebuild();
+				return;
+			}
+			const landed =
+				result.type === 'success' || (result.type === 'failure' && result.data?.landed === true);
+			// A refusal stored nothing, so the edits stay for the next Save.
+			if (!landed) return update({ reset: false });
+			clear();
+			await reloadKeepingTyped(async () => {
+				if (result.type !== 'success') await invalidateAll();
+				await update({ reset: false });
+			}, el);
+		}
+		return {
+			get dirty() {
+				return edited.size > 0;
+			},
+			get saving() {
+				return saving;
+			},
+			// Saving, or its connection is changing: Save and the form's press wait.
+			get held() {
+				return saving || !!opts.busy?.();
+			},
+			edits: (name: string) => edited.has(name),
+			get note() {
+				return note;
+			},
+			get rebuilt() {
+				return rebuilt;
+			},
+			say(said: Note | null) {
+				note = said;
+			},
+			restore,
+			rebuild: () => void rebuild(),
+			// Marks fields as edited (the Tune window's, which it hands over).
+			mark(names: string[]) {
+				for (const name of names) edited.add(name);
+			},
+			forget(name: string) {
+				edited.delete(name);
+				left.delete(name);
+			},
+			onedit(event: Event) {
+				const control = event.target;
+				if (!isControl(control)) return;
+				const names = editedNames(control);
+				for (const name of names) edited.add(name);
+				// A new pick can take other controls (its price boxes) away.
+				void tick().then(() => {
+					const el = opts.form();
+					if (el) prune(el);
+				});
+				if (control.name && names.includes(control.name)) {
+					const checked = control instanceof HTMLInputElement && control.checked;
+					left.set(control.name, { value: control.value, checked });
+				}
+			},
+			discard() {
+				if (saving) return;
+				clear();
+				note = null;
+				void rebuild();
+			},
+			// Edits made for stored settings that changed since: they go, and the
+			// form says so.
+			drop,
+			// Another stored connection came in: the edits of fields bound to it go.
+			dropBound(): string[] {
+				if (!opts.bound) return [];
+				return drop([...edited].filter(opts.bound.names), opts.bound.note);
+			},
+			submit: (({ formElement, formData, submitter, cancel, controller }) => {
+				if (saving || opts.busy?.()) {
+					cancel();
+					return;
+				}
+				note = null;
+				prune(formElement);
+				const unchecked = [...edited].filter((name) => {
+					const field = formElement.elements.namedItem(name);
+					return field instanceof HTMLInputElement && field.type === 'checkbox' && !field.checked;
+				});
+				keepEdited(formData, edited, opts.always ?? [], unchecked);
+				opts.key?.box.stamp(formData);
+				// A press (Test connection) can wait on a slow model.
+				const press = submitter?.hasAttribute('formaction') === true;
+				limitTime(controller, press ? PRESS_TIME_LIMIT_MS : SAVE_TIME_LIMIT_MS);
+				saving = true;
+				return async ({ result, update }) => {
+					try {
+						await answer(formElement, result, update);
+					} finally {
+						saving = false;
+					}
+				};
+			}) satisfies SubmitFunction
+		};
+	}
+	type SavedForm = ReturnType<typeof savedForm>;
+
+	// What a form's status line shows: the form's own note (a save with no
+	// answer, a change it turned down, edits that went) over the action's
+	// answer. "Saved." is not shown beside changes made since; a press's
+	// answer (Test connection, Discover models) is.
+	type Said = string | null | false | 0 | undefined;
+	function statusOf(saved: SavedForm, error: Said, success: Said, answer: Said = null) {
+		if (saved.note) return { error: saved.note.error ?? null, success: saved.note.success ?? null };
+		return { error: error || null, success: answer || (saved.dirty ? null : success) || null };
+	}
+
 	// A form's connection (its provider and base URL) changes on its own, never
-	// with an autosave: the change posts only the new provider and base URL,
-	// with the ones the page showed when the writer made the change (`shown`,
-	// read before any question is asked, so a reload while the question is
-	// open cannot have it apply to a connection it was not asked about), and
-	// the server refuses it if those are no longer stored. The rest of the
-	// form waits meanwhile, so nothing is typed against the old connection,
-	// and the page data reloads after. A key still in the box was typed for
-	// the connection the page showed, so it is emptied once the change lands
-	// (or, after a refusal, by rebuildForConnection). keyLost says a key typed
-	// just before (whose save may have landed already) is not used on the new
-	// connection, so the hint says so. A change with no answer in time counts
-	// as not known: the page reloads to show what is stored. The reload has
-	// the same time limit, so the form never stays held.
+	// with a save: the change posts only the new provider and base URL, with
+	// the ones the page showed when the writer made the change (`shown`, read
+	// before any question is asked, so a reload while the question is open
+	// cannot have it apply to a connection it was not asked about), and the
+	// server refuses it if those are no longer stored. The rest of the form
+	// waits meanwhile, and the page data reloads after. A change with no
+	// answer in time counts as not known: the page reloads to show what is
+	// stored. The reload has the same time limit, so the form never stays held.
 	// Returns 'changed', 'stale' (refused, the page now shows the stored
 	// connection) or 'failed' (not known to have changed).
 	async function changeConnection(opts: {
@@ -163,10 +351,6 @@
 		fields: Record<string, string>;
 		shown: Connection;
 		shownFields: [provider: string, endpoint: string];
-		keyBox: HTMLInputElement | undefined;
-		key: KeyBox;
-		keyLost: boolean;
-		keyCleared: () => void;
 		// What the question counted (or that there was nothing to ask about):
 		// the server refuses a change that would clear anything else.
 		mayClear: string[];
@@ -201,16 +385,6 @@
 				: result.type === 'failure' && result.status === 409
 					? 'stale'
 					: 'failed';
-		if (outcome === 'changed' && (opts.keyBox?.value || opts.keyLost)) {
-			opts.key.empty(opts.keyBox);
-			opts.keyCleared();
-		}
-		// A save of the form refused just before was not made, so the change's
-		// "Saved." must not read as covering it (#2008).
-		if (result.type === 'success' && opts.key.takeRefused()) {
-			const said = (result.data?.message as string | undefined) ?? 'Saved.';
-			result = { ...result, data: { ...result.data, message: `${said} ${REFUSED_BEFORE}` } };
-		}
 		await applyAction(result);
 		await Promise.race([
 			reloadKeepingTyped(invalidateAll),
@@ -219,17 +393,34 @@
 		return outcome;
 	}
 
-	// A press (Test connection) made while the form's connection is changing is
-	// dropped: it would test the connection the page showed before. The rest of
-	// the form is inert then, so this only catches a click that got through.
-	function unlessChanging(submit: SubmitFunction, changing: () => boolean): SubmitFunction {
-		return (input) => {
-			if (changing() && input.submitter?.hasAttribute('formaction')) {
-				input.cancel();
-				return;
-			}
-			return submit(input);
-		};
+	// A change of connection clears what belonged to the old one, so it waits
+	// until the forms it clears hold no unsaved changes and no save is on its
+	// way; the form it was made on says so.
+	const SAVE_FIRST = 'Save or discard your changes first.';
+	function heldBy(forms: { saved: SavedForm; title: string }[], on: SavedForm): boolean {
+		const held = forms.find(({ saved }) => saved.dirty || saved.saving);
+		if (!held) return false;
+		on.say({
+			error: held.saved.saving
+				? 'Wait for the save to finish, then try again.'
+				: held.saved === on
+					? SAVE_FIRST
+					: `Save or discard your changes under ${held.title} first.`
+		});
+		return true;
+	}
+
+	// "The stored connection changed" is one event on the page, however the
+	// page learnt of it: another form's save, a 409 and its reload, a change
+	// made here, the reload after indexing.
+	function onConnectionChange(connection: () => string, run: () => void) {
+		let last = untrack(connection);
+		$effect(() => {
+			const now = connection();
+			if (now === last) return;
+			last = now;
+			untrack(run);
+		});
 	}
 
 	// A custom base URL box's change event also fires when kit's focus reset
@@ -250,168 +441,8 @@
 		});
 	}
 
-	const REFUSED_BEFORE =
-		'A change you made on this form just before was not saved, because the provider or base URL had changed somewhere else. Check the settings below and make it again.';
-
-	// Whether a field of the form matching `name` holds something: what is
-	// saved, and a change still on its way, which the page data does not show
-	// yet (#2003).
-	function filled(form: HTMLFormElement | undefined, name: (field: string) => boolean): boolean {
-		if (!form) return false;
-		return [...new FormData(form).entries()].some(
-			([field, value]) => name(field) && String(value).trim() !== ''
-		);
-	}
 	function hasParams(params: Record<string, unknown> | undefined): boolean {
 		return !!params && Object.keys(params).length > 0;
-	}
-
-	// The stored connection changed, however the page learnt of it: the reload
-	// after another form's save, after a save refused with a 409, after a
-	// change of connection made here (landed, refused or unanswered), or
-	// after indexing ended. The fields bound to that connection (`bound`:
-	// model picks, typed prices, extra settings; the embeddings model and
-	// price) may hold edits made for the old one, and a save would post them
-	// with the new connection as the shown one, so their edits go, and the
-	// forms are built again from the reloaded data, so they show what is
-	// stored. Other unsaved edits (a spend cap, a key typed for the connection
-	// now stored) are not tied to a server: they stay, with what their fields
-	// hold, and go with the next save. A key typed for another connection is
-	// emptied (see keyBox). An open Tune window stays: it shows the stored
-	// settings again with a notice, unless its own save is on its way, which
-	// then reopens it itself (saveTuning), and the table is built again once
-	// the window closes.
-	const rebuilt = $state({ endpoint: 0, models: 0, embeddings: 0 });
-	type Body = { form: () => HTMLFormElement | undefined; body: keyof typeof rebuilt };
-	function rebuildOnConnectionChange(opts: {
-		connection: () => string;
-		bodies: Body[];
-		bound: (name: string) => boolean;
-		keyName: string;
-		key: KeyBox;
-	}) {
-		let last = opts.connection();
-		$effect(() => {
-			const now = opts.connection();
-			if (now === last) return;
-			last = now;
-			untrack(() => rebuildForConnection(opts));
-		});
-	}
-	function rebuildForConnection(opts: {
-		bodies: Body[];
-		bound: (name: string) => boolean;
-		keyName: string;
-		key: KeyBox;
-	}) {
-		const forms = opts.bodies.map((part) => part.form());
-		const box = forms[0]?.elements.namedItem(opts.keyName);
-		const keyBox = box instanceof HTMLInputElement ? box : undefined;
-		opts.key.emptyIfMoved(keyBox);
-		for (const form of forms) {
-			if (!form) continue;
-			forgetEdits(form, (name) => opts.bound(name) || (name === opts.keyName && !keyBox?.value));
-		}
-		const tuneOpen = opts.bodies.some((part) => part.body === 'models') && tuningRole !== null;
-		if (tuneOpen) {
-			modelsRebuildDue = true;
-			if (tuningSaving) tuningMovedWhileSaving = true;
-			else {
-				tuningNotice ??= TUNING_MOVED;
-				tuningOpened += 1;
-			}
-		}
-		void rebuild(opts.bodies.filter((part) => !(tuneOpen && part.body === 'models')));
-	}
-	// Builds form bodies again from the page data (a `{#key}` block per form),
-	// since a reload writes a control only when its stored value changed.
-	// Fields whose edits are still marked keep what they hold, and their
-	// marks. Focus goes back to the control it was on, found by its id, its
-	// name or the role of its Tune button; otherwise it is left alone.
-	async function rebuild(parts: Body[]) {
-		type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-		const isControl = (el: unknown): el is Control =>
-			el instanceof HTMLInputElement ||
-			el instanceof HTMLSelectElement ||
-			el instanceof HTMLTextAreaElement;
-		const forms = parts.map((part) => part.form()).filter((form) => form !== undefined);
-		const kept = forms.flatMap((form) =>
-			editedFields(form).flatMap((edit) => {
-				const field = form.elements.namedItem(edit.name);
-				if (!isControl(field)) return [];
-				const value = edit.value ?? field.value;
-				const checked = edit.checked ?? ('checked' in field && field.checked);
-				return [{ form, name: edit.name, value, checked }];
-			})
-		);
-		const active = document.activeElement;
-		const focusForm =
-			active instanceof HTMLElement && !active.closest('[data-saved-apart]')
-				? forms.find((form) => form.contains(active))
-				: undefined;
-		const focus =
-			focusForm && active instanceof HTMLElement
-				? { id: active.id, name: active.getAttribute('name'), tune: active.dataset.tune }
-				: null;
-		if (parts.length === 0) return;
-		for (const part of parts) rebuilt[part.body] += 1;
-		await tick();
-		for (const { form, name, value, checked } of kept) {
-			const field = form.elements.namedItem(name);
-			if (!isControl(field)) continue;
-			if (field instanceof HTMLInputElement && field.type === 'checkbox') field.checked = checked;
-			else field.value = value;
-			// Marks the field again, as the writer's edit.
-			field.dispatchEvent(new Event('input', { bubbles: true }));
-		}
-		if (focusForm && focus && !(active as HTMLElement).isConnected) {
-			const again =
-				(focus.id && document.getElementById(focus.id)) ||
-				(focus.name && focusForm.elements.namedItem(focus.name)) ||
-				(focus.tune && focusForm.querySelector(`[data-tune="${focus.tune}"]`));
-			if (again instanceof HTMLElement) again.focus();
-		}
-	}
-
-	// Counts a form's saves and presses on their way, so a change of
-	// connection can wait for them, and for the reload each answer brings,
-	// before it counts what it clears. Test connection is waited for too, or
-	// its answer would land after the change and replace what the change
-	// said (#2015). Discover models saves nothing and is not waited for.
-	// `testing` says a Test connection press is on its way or queued, so a change
-	// waiting for it can say so.
-	function counted(submit: SubmitFunction) {
-		let form: HTMLFormElement | undefined;
-		let sending = 0;
-		let presses = $state(0);
-		return {
-			submit: (async (input) => {
-				form = input.formElement;
-				const after = await submit(input);
-				if (typeof after !== 'function' || input.submitter?.dataset.noAutosave !== undefined) {
-					return after;
-				}
-				const press = input.submitter?.hasAttribute('formaction') === true;
-				sending += 1;
-				if (press) presses += 1;
-				return async (answer) => {
-					try {
-						await after(answer);
-					} finally {
-						sending -= 1;
-						if (press) presses -= 1;
-					}
-				};
-			}) satisfies SubmitFunction,
-			get testing() {
-				return presses > 0 || (form !== undefined && pressHeld(form));
-			},
-			async settled() {
-				while (sending > 0 || (form && saveHeld(form))) {
-					await new Promise((resolve) => setTimeout(resolve, 50));
-				}
-			}
-		};
 	}
 
 	// The origin and host of a URL; both empty for no URL, null for text that
@@ -444,12 +475,17 @@
 	// Tune button opens; the row carries a summary so the table still says what
 	// each role is set to without opening anything.
 	const savedTuning = $derived(data.assistant.tuning);
+	// Tune changes Done handed over, by field name: unsaved changes of the
+	// Models form, posted with its Save from hidden fields.
+	let tuneEdits = $state<Record<string, string>>({});
+	function tuningOf(role: AssistantRole): RoleTuning {
+		return patchRoleTuning(savedTuning[role], role, (name) => tuneEdits[name]);
+	}
 	// What the row shows next to its Tune button: only the settings this
 	// provider reads, so it matches what the modal offers. Values stored for the
 	// other provider stay untouched and unlisted.
 	function tuningSummary(role: AssistantRole): string {
-		const tuning = savedTuning[role];
-		if (!tuning) return 'Defaults';
+		const tuning = tuningOf(role);
 		const parts: string[] = [];
 		if (tuning.thinking === true) parts.push('Thinking on');
 		if (tuning.thinking === false) parts.push('Thinking off');
@@ -460,99 +496,41 @@
 		}
 		if (tuning.maxTokens) parts.push(`${formatNumber(tuning.maxTokens)} tokens`);
 		if (extraParamsShown && tuning.extraParams) parts.push('Extra settings');
-		return parts.length > 0 ? parts.join(', ') : 'Defaults';
+		const summary = parts.length > 0 ? parts.join(', ') : 'Defaults';
+		const unsaved = Object.keys(tuneEdits).some((name) => name.startsWith(`${role}-`));
+		return unsaved ? `${summary} (not saved)` : summary;
 	}
 
-	// The role whose tuning modal is open. Done saves what the modal held back
-	// (see RoleTuningModal).
+	// The role whose tuning modal is open. Done hands the fields edited there
+	// to the Models form as unsaved changes; Save posts them.
 	let tuningRole = $state<(typeof ROLE_META)[number] | null>(null);
 	let tuningModal = $state<ReturnType<typeof RoleTuningModal>>();
 	let modelsForm = $state<HTMLFormElement>();
+	// Another stored connection while the window holds changes opens it again
+	// on the stored settings with a notice: the writer makes the change again.
+	let tuningNotice = $state<string | null>(null);
+	let tuningOpened = $state(0);
+	const TUNING_MOVED =
+		'The provider or base URL was changed somewhere else, such as in another tab. Check these settings and make your change again.';
 	function openTuning(role: (typeof ROLE_META)[number]) {
 		tuningNotice = null;
 		tuningRole = role;
 	}
-	// A refusal with status 409 (the page was out of date), or another stored
-	// connection while the window is open, opens it again on the stored
-	// settings with a notice: the writer makes the change again. With another
-	// save of the form queued behind, the reload comes with that save's answer,
-	// and rebuildForConnection opens it again then.
-	let tuningNotice = $state<string | null>(null);
-	let tuningOpened = $state(0);
-	let tuningSaving = false;
-	// The stored connection changed while the window's save was on its way.
-	let tuningMovedWhileSaving = false;
-	// The table waits for the window to close before it is built again.
-	let modelsRebuildDue = false;
-	// The save posts only the tuning fields edited in the modal, and the modal
-	// stays open until it lands.
-	async function saveTuning(): Promise<string | null> {
-		if (!modelsForm) return TUNING_NOT_SAVED;
-		tuningSaving = true;
-		tuningMovedWhileSaving = false;
-		let result: ActionResult | null;
-		try {
-			result = await submitAndWait(modelsForm);
-		} finally {
-			tuningSaving = false;
-		}
-		const moved = tuningMovedWhileSaving;
-		tuningMovedWhileSaving = false;
-		if (result?.type === 'success') return null;
-		const message = result?.type === 'failure' ? result.data?.message : undefined;
-		const said = typeof message === 'string' && message ? message : TUNING_NOT_SAVED;
-		const stale = result?.type === 'failure' && result.status === 409;
-		// Its edits went with the old connection, so Done again would post
-		// nothing: the window opens again on the stored settings. The page data
-		// is already new after a move; after a 409 with another save queued
-		// behind, the reload comes later and opens it then.
-		if (moved || stale) {
-			tuningNotice = stale ? said : TUNING_MOVED;
-			if (moved || !saveHeld(modelsForm)) tuningOpened += 1;
-		}
-		return said;
+	function applyTuning(edits: Record<string, string>) {
+		tuneEdits = { ...tuneEdits, ...edits };
+		modelsSave.mark(Object.keys(edits));
 	}
-	const TUNING_NOT_SAVED = 'Not saved. Check your connection and press Done again.';
-	const TUNING_MOVED =
-		'The provider or base URL was changed somewhere else, such as in another tab. Check these settings and make your change again.';
 	function closeTuning() {
-		// The window's edits leave the form with it, saved or not.
 		const role = tuningRole;
-		if (role && modelsForm) forgetEdits(modelsForm, (name) => name.startsWith(`${role.id}-`));
 		tuningRole = null;
-		if (modelsRebuildDue) {
-			modelsRebuildDue = false;
-			void rebuild([{ form: () => modelsForm, body: 'models' }]);
-		}
 		// Back to the role's Tune button, which a rebuild may have replaced.
 		void tick().then(() => {
 			if (role) modelsForm?.querySelector<HTMLElement>(`[data-tune="${role.id}"]`)?.focus();
 		});
 	}
-	// Leaving the page with unsaved changes in the window asks first, as
-	// Cancel does, so they are neither lost unasked nor saved by the retry of
-	// a failed save on the way out. The page calls it before its autosave
-	// flush; true when the window holds the navigation.
-	export function holdsLeaving(navigation: BeforeNavigate): boolean {
-		if (!tuningRole || !tuningModal?.unsaved()) return false;
-		navigation.cancel();
-		const to = navigation.to?.url;
-		// Closing the tab: the browser asks.
-		if (navigation.type === 'leave' || !to) return true;
-		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
-		// After the navigation's other handlers, which answer any open question.
-		setTimeout(async () => {
-			if (!(await tuningModal?.cancel())) return;
-			if (delta) history.go(delta);
-			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
-			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
-			else await goto(to);
-		});
-		return true;
-	}
-	// A discovery result must outlive the action data that carried it: with
-	// role picks saving on change, the next save would otherwise wipe the list
-	// after the first pick.
+
+	// A discovery result must outlive the action data that carried it: the
+	// next save would otherwise wipe the list after the first pick.
 	// It belongs to the connection it ran on, which its answer names, and goes
 	// once the page shows another, however that came in (a reload, a reply
 	// that was lost). An answer for a connection the page no longer shows is
@@ -566,47 +544,53 @@
 			discoveredFor = form.connection as string;
 		}
 	});
-	function dropStaleDiscovery(submit: SubmitFunction): SubmitFunction {
-		return async (input) => {
-			const after = await submit(input);
-			if (typeof after !== 'function' || input.submitter?.dataset.scope !== 'assistant-discover') {
-				return after;
-			}
-			return async (answer) => {
-				const { result } = answer;
-				if (result.type === 'success' && result.data?.connection !== connectionShown) return;
-				await after(answer);
-			};
-		};
-	}
 	$effect(() => {
 		if (discoveredFor !== null && discoveredFor !== connectionShown) {
 			discoveredModels = [];
 			discoveredFor = null;
 		}
 	});
-	// A save's notice that came before the discovery answer is added to it (see
-	// showAnswer in autosave-form).
-	function discoverNotice(answer: object): string | undefined {
-		return (answer as { message?: string }).message;
+	// Discover models saves nothing, so it goes whatever the form holds and
+	// leaves its edits alone. It is not a save: no answer is said as its own
+	// failure.
+	function withDiscover(submit: SubmitFunction): SubmitFunction {
+		return (input) => {
+			if (input.submitter?.dataset.scope !== 'assistant-discover') return submit(input);
+			limitTime(input.controller, PRESS_TIME_LIMIT_MS);
+			return async ({ result, update }) => {
+				if (result.type === 'error') {
+					await applyAction({
+						type: 'failure',
+						status: 500,
+						location: page.url.href,
+						data: {
+							scope: 'assistant-discover',
+							message: 'Something went wrong. Check your connection and try again.'
+						}
+					});
+					return;
+				}
+				if (result.type === 'success' && result.data?.connection !== connectionShown) return;
+				await update({ reset: false });
+			};
+		};
 	}
 	let modelFilter = $state('');
 	const modelOptions = $derived.by(() => {
 		const filter = modelFilter.trim().toLowerCase();
-		const ids = discoveredModels
-			.map((m) => m.id)
-			.filter((id) => !filter || id.toLowerCase().includes(filter));
+		const saved = Object.values(savedModels).filter((m): m is string => !!m);
 		// A provider with verified ids offers them before any discovery.
 		const suggested = Object.values(data.modelGuide.providers[selectedProvider])
 			.map((tier) => tier.id)
-			.filter((id): id is string => !!id && (!filter || id.toLowerCase().includes(filter)));
-		return [
-			...new Set([
-				...ids,
-				...suggested,
-				...Object.values(savedModels).filter((m): m is string => !!m)
-			])
-		];
+			.filter((id): id is string => !!id);
+		// The filter hides options rather than removing them, so a pick not
+		// saved yet stays picked while the writer filters on.
+		return [...new Set([...discoveredModels.map((m) => m.id), ...suggested, ...saved])].map(
+			(id) => ({
+				id,
+				hidden: !!filter && !saved.includes(id) && !id.toLowerCase().includes(filter)
+			})
+		);
 	});
 	// Per-token prices: what the endpoint reported at the last discovery (or the
 	// one just run), with anything typed here laid over it.
@@ -618,22 +602,13 @@
 		(data.assistant.modelPricingManual ?? {}) as Record<string, TokenPrice>
 	);
 	const modelPricing = $derived({ ...discoveredPricing, ...manualPricing });
-	// A stored per-token price back as the dollars per million tokens that were
-	// typed, without the rounding noise of the division.
-	// The form saves on every change, and half a price cannot be stored, so a
-	// pair with one box filled waits for the other before it saves. A change
-	// elsewhere on the form still saves, and the reply names the unfinished pair.
-	// An edit of either box marks both (data-edits), so a pair is always
+	// An edit of either price box marks both (data-edits), so a pair is always
 	// posted whole. A model id may hold a space, so the names go as a list.
 	function priceEdits(model: string): string {
 		return JSON.stringify([`price-in-${model}`, `price-out-${model}`]);
 	}
-	function holdHalfPrice(event: Event & { currentTarget: HTMLElement }) {
-		const filled = [...event.currentTarget.querySelectorAll('input')].filter(
-			(box) => box.value.trim() !== ''
-		);
-		if (filled.length === 1) event.stopPropagation();
-	}
+	// A stored per-token price back as the dollars per million tokens that were
+	// typed, without the rounding noise of the division.
 	function perMillionValue(perToken: number | undefined): string {
 		return perToken === undefined ? '' : String(Number((perToken * 1_000_000).toPrecision(12)));
 	}
@@ -709,50 +684,64 @@
 	// Extra request settings only reach an OpenAI-compatible endpoint; the Claude
 	// provider has its own controls and ignores them, so the boxes stay hidden.
 	const extraParamsShown = $derived(!anthropicShown);
+	let identityForm = $state<HTMLFormElement>();
 	let apiKeyField = $state<HTMLInputElement>();
 	let endpointBox = $state<HTMLInputElement>();
 	let endpointForm = $state<HTMLFormElement>();
-	// A change of connection, or a refusal, emptied a key the writer had typed (#1980).
-	let apiKeyCleared = $state(false);
 	const assistantKey = keyBox({
 		name: 'apiKey',
 		shownFields: ['shownProvider', 'shownEndpoint'],
-		shown: () => ({ provider: data.assistant.provider, endpoint: data.assistant.endpoint }),
-		cleared: () => (apiKeyCleared = true),
-		typed: () => (apiKeyCleared = false)
+		shown: () => ({ provider: data.assistant.provider, endpoint: data.assistant.endpoint })
 	});
-	const endpointSaves = counted(saveAssistantEndpoint);
-	const saveEndpointForm = unlessChanging(
-		assistantKey.submit(endpointSaves.submit),
-		() => assistantChanging !== null
-	);
-	const modelsSaves = counted(dropStaleDiscovery(autosaveSubmit));
+	const ASSISTANT_MOVED =
+		'The provider or base URL was changed somewhere else, such as in another tab. Your unsaved changes to models, prices and extra settings were dropped. Make them again for the settings shown now.';
+	const identitySave = savedForm({ form: () => identityForm });
+	const endpointSave = savedForm({
+		form: () => endpointForm,
+		always: ['shownProvider', 'shownEndpoint'],
+		key: { box: assistantKey, field: () => apiKeyField },
+		bound: { names: (name) => name === 'extraParams', note: ASSISTANT_MOVED },
+		busy: () => assistantChanging !== null
+	});
 	const roleIds = new Set<string>(ROLE_META.map((role) => role.id));
-	rebuildOnConnectionChange({
-		connection: () => `${data.assistant.provider} ${data.assistant.endpoint}`,
-		bodies: [
-			{ form: () => endpointForm, body: 'endpoint' },
-			{ form: () => modelsForm, body: 'models' }
-		],
-		bound: (name) =>
-			roleIds.has(name) ||
-			name.startsWith('price-') ||
-			name === 'extraParams' ||
-			name.endsWith('-extraParams'),
-		keyName: 'apiKey',
-		key: assistantKey
+	const modelsSave = savedForm({
+		form: () => modelsForm,
+		always: ['shownProvider', 'shownEndpoint'],
+		bound: {
+			names: (name) =>
+				roleIds.has(name) || name.startsWith('price-') || name.endsWith('-extraParams'),
+			note: ASSISTANT_MOVED
+		},
+		busy: () => assistantChanging !== null,
+		onCleared: () => (tuneEdits = {})
 	});
-	// A change of connection waits for the saves of the forms it clears on
-	// their way, so what it asks about is what they stored.
-	let assistantSettling = $state(false);
-	async function assistantSettled() {
-		assistantSettling = true;
-		try {
-			await Promise.all([endpointSaves.settled(), modelsSaves.settled()]);
-		} finally {
-			assistantSettling = false;
+	const assistantForms = [
+		{ saved: endpointSave, title: 'Endpoint' },
+		{ saved: modelsSave, title: 'Models per role' }
+	];
+	onConnectionChange(
+		() => `${data.assistant.provider} ${data.assistant.endpoint}`,
+		() => {
+			// The box is built again rather than emptied in place, so a reload
+			// keeping typed text (reloadKeepingTyped) cannot put the key back.
+			if (assistantKey.moved(apiKeyField)) {
+				assistantKey.empty(apiKeyField, true);
+				endpointSave.forget('apiKey');
+				endpointSave.rebuild();
+			}
+			endpointSave.dropBound();
+			const dropped = modelsSave.dropBound();
+			if (dropped.length > 0) {
+				tuneEdits = Object.fromEntries(
+					Object.entries(tuneEdits).filter(([name]) => !dropped.includes(name))
+				);
+			}
+			if (tuningRole && tuningModal?.unsaved()) {
+				tuningNotice = TUNING_MOVED;
+				tuningOpened += 1;
+			}
 		}
-	}
+	);
 	// The custom base URL a switch to a preset left, put back by a switch to
 	// Custom endpoint on this page.
 	let lastCustomEndpoint = '';
@@ -760,10 +749,10 @@
 		provider: string,
 		endpoint: string,
 		shown: Connection,
-		keyLost: boolean,
 		mayClear: ConnectionClear[]
 	) {
 		assistantChanging = { provider: provider as PageData['assistant']['provider'], endpoint };
+		endpointSave.say(null);
 		let outcome: Awaited<ReturnType<typeof changeConnection>>;
 		try {
 			outcome = await changeConnection({
@@ -772,10 +761,6 @@
 				fields: { provider, endpoint },
 				shown,
 				shownFields: ['shownProvider', 'shownEndpoint'],
-				keyBox: apiKeyField,
-				key: assistantKey,
-				keyLost,
-				keyCleared: () => (apiKeyCleared = true),
 				mayClear
 			});
 		} finally {
@@ -793,28 +778,20 @@
 			endpointBox.value = outcome === 'failed' ? endpoint : data.assistant.endpoint;
 		}
 	}
-	const typedPrices = () =>
-		Object.keys(manualPricing).length > 0 ||
-		filled(modelsForm, (name) => name.startsWith('price-'));
-	// What a switch of provider clears on the server: what the page data shows,
-	// once the forms' saves have landed, and what the forms still hold (a key
-	// in its box). The switch posts this list, and the server refuses it if
-	// it would clear anything else (saved in another tab meanwhile).
-	function providerSwitchClears(keyTyped: boolean): ConnectionClear[] {
-		const roles = new Set<string>(ROLE_META.map((role) => role.id));
+	const typedPrices = () => Object.keys(manualPricing).length > 0;
+	// What a switch of provider clears on the server, from the page data: the
+	// forms hold no unsaved changes by then. The switch posts this list, and
+	// the server refuses it if it would clear anything else (saved in another
+	// tab meanwhile).
+	function providerSwitchClears(): ConnectionClear[] {
 		const clears: [ConnectionClear, boolean][] = [
-			['key', data.assistant.hasKey || keyTyped],
-			[
-				'picks',
-				Object.values(savedModels).some(Boolean) || filled(modelsForm, (name) => roles.has(name))
-			],
+			['key', data.assistant.hasKey],
+			['picks', Object.values(savedModels).some(Boolean)],
 			['scopeModels', data.scopeModels.length > 0],
 			[
 				'extraParams',
 				hasParams(data.assistant.extraParams) ||
-					ROLE_META.some((role) => hasParams(savedTuning[role.id]?.extraParams)) ||
-					filled(modelsForm, (name) => name.endsWith('-extraParams')) ||
-					filled(endpointForm, (name) => name === 'extraParams')
+					ROLE_META.some((role) => hasParams(savedTuning[role.id]?.extraParams))
 			],
 			['prices', typedPrices()]
 		];
@@ -828,13 +805,13 @@
 	async function switchProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		const provider = select.value;
-		if (provider === data.assistant.provider || assistantChanging || assistantSettling) return;
-		await assistantSettled();
+		if (provider === data.assistant.provider || assistantChanging) return;
+		if (heldBy(assistantForms, endpointSave)) {
+			select.value = data.assistant.provider;
+			return;
+		}
 		const shown = { provider: data.assistant.provider, endpoint: data.assistant.endpoint };
-		if (provider === shown.provider) return;
-		// A key still in the box has not been saved, and would be saved first.
-		const keyTyped = !!apiKeyField?.value;
-		const cleared = providerSwitchClears(keyTyped);
+		const cleared = providerSwitchClears();
 		const go =
 			cleared.length === 0 ||
 			(await askConfirm({
@@ -847,7 +824,7 @@
 			return;
 		}
 		const endpoint = provider === 'custom' ? lastCustomEndpoint : '';
-		await changeAssistantConnection(provider, endpoint, shown, keyTyped, cleared);
+		await changeAssistantConnection(provider, endpoint, shown, cleared);
 	}
 	// A new custom base URL applies when the box loses focus. Another server
 	// clears the saved key and the typed prices, so it asks first.
@@ -855,19 +832,20 @@
 		const box = event.currentTarget;
 		onRealChange(box, async () => {
 			const endpoint = box.value.trim();
-			if (endpoint === data.assistant.endpoint || assistantChanging || assistantSettling) return;
-			await assistantSettled();
+			if (endpoint === data.assistant.endpoint || assistantChanging) return;
+			if (heldBy(assistantForms, endpointSave)) {
+				box.value = data.assistant.endpoint;
+				return;
+			}
 			const shown = { provider: data.assistant.provider, endpoint: data.assistant.endpoint };
 			const stored = shown.endpoint;
-			if (endpoint === stored) return;
 			const from = urlParts(stored);
 			const to = urlParts(endpoint);
 			// The key goes on any change of address (a port or http and https
 			// included), the typed prices only on another host.
 			const keyGoes = !!stored && !!from && !!to && from.origin !== to.origin;
-			const keyTyped = keyGoes && !!apiKeyField?.value;
 			const clears: [ConnectionClear, boolean][] = [
-				['key', keyGoes && (data.assistant.hasKey || keyTyped)],
+				['key', keyGoes && data.assistant.hasKey],
 				['prices', !!stored && !!from && !!to && from.host !== to.host && typedPrices()]
 			];
 			const cleared = clears.filter(([, clears]) => clears).map(([kind]) => kind);
@@ -882,7 +860,7 @@
 				box.value = data.assistant.endpoint;
 				return;
 			}
-			await changeAssistantConnection('custom', endpoint, shown, keyTyped, cleared);
+			await changeAssistantConnection('custom', endpoint, shown, cleared);
 		});
 	}
 	// The guide follows the live select, like the provider-specific controls.
@@ -927,62 +905,66 @@
 	let embeddingKeyField = $state<HTMLInputElement>();
 	let embeddingsEndpointBox = $state<HTMLInputElement>();
 	let embeddingsForm = $state<HTMLFormElement>();
-	let embeddingKeyCleared = $state(false);
 	const embeddingsKey = keyBox({
 		name: 'embeddingsApiKey',
 		shownFields: ['embeddingsShownProvider', 'embeddingsShownEndpoint'],
-		shown: () => ({ provider: data.embeddings.provider, endpoint: data.embeddings.endpoint }),
-		cleared: () => (embeddingKeyCleared = true),
-		typed: () => (embeddingKeyCleared = false)
+		shown: () => ({ provider: data.embeddings.provider, endpoint: data.embeddings.endpoint })
 	});
-	const embeddingsSaves = counted(saveEmbeddings);
-	rebuildOnConnectionChange({
-		connection: () => `${data.embeddings.provider} ${data.embeddings.endpoint}`,
-		bodies: [{ form: () => embeddingsForm, body: 'embeddings' }],
-		bound: (name) => name === 'embeddingsModel' || name === 'embeddingsPrice',
-		keyName: 'embeddingsApiKey',
-		key: embeddingsKey
+	const embeddingsSave = savedForm({
+		form: () => embeddingsForm,
+		always: ['embeddingsShownProvider', 'embeddingsShownEndpoint'],
+		key: { box: embeddingsKey, field: () => embeddingKeyField },
+		bound: {
+			names: (name) => name === 'embeddingsModel' || name === 'embeddingsPrice',
+			note: 'The embeddings provider or base URL was changed somewhere else, such as in another tab. Your unsaved changes to the model and price were dropped. Enter them again for the settings shown now.'
+		},
+		busy: () => embeddingsChanging !== null
 	});
-	// A price typed for one embeddings model means nothing for another. A new
-	// model saved elsewhere (another tab) drops an unsaved price edit, and the
-	// form shows the stored price; one changed on this page drops it at once
-	// (data-drops-edits on the model box).
-	let modelChangedHere: string | null = null;
-	let storedModel = untrack(() => data.embeddings.model);
+	const embeddingsForms = [{ saved: embeddingsSave, title: 'Embeddings' }];
+	onConnectionChange(
+		() => `${data.embeddings.provider} ${data.embeddings.endpoint}`,
+		() => {
+			if (embeddingsKey.moved(embeddingKeyField)) {
+				embeddingsKey.empty(embeddingKeyField, true);
+				embeddingsSave.forget('embeddingsApiKey');
+				embeddingsSave.rebuild();
+			}
+			embeddingsSave.dropBound();
+		}
+	);
+	// A price is for one model: a new model saved elsewhere drops a price typed
+	// for the old one, unless the model was changed here too.
+	onConnectionChange(
+		() => data.embeddings.model,
+		() => {
+			if (embeddingsSave.edits('embeddingsModel')) return;
+			embeddingsSave.drop(
+				['embeddingsPrice'],
+				'The embeddings model was changed somewhere else, such as in another tab. The price you typed was dropped. Enter the price for the model shown now.'
+			);
+		}
+	);
+	// A reload of the page data writes a control whose stored value changed
+	// (saved in another tab), over an edit not saved yet: the edit is put back.
 	$effect(() => {
-		const now = data.embeddings.model;
-		if (now === storedModel) return;
-		storedModel = now;
-		if (now === modelChangedHere) return;
+		void data;
 		untrack(() => {
-			const form = embeddingsForm;
-			if (!form || !editedFields(form).some((edit) => edit.name === 'embeddingsPrice')) return;
-			forgetEdits(form, (name) => name === 'embeddingsPrice');
-			void rebuild([{ form: () => embeddingsForm, body: 'embeddings' }]);
+			void tick().then(() => {
+				for (const saved of [identitySave, endpointSave, modelsSave, embeddingsSave]) {
+					saved.restore();
+				}
+			});
 		});
 	});
-	const saveEmbeddingsForm = unlessChanging(
-		embeddingsKey.submit(embeddingsSaves.submit),
-		() => embeddingsChanging !== null
-	);
-	let embeddingsSettling = $state(false);
-	async function embeddingsSettled() {
-		embeddingsSettling = true;
-		try {
-			await embeddingsSaves.settled();
-		} finally {
-			embeddingsSettling = false;
-		}
-	}
 	let lastCustomEmbeddingsEndpoint = '';
 	async function changeEmbeddingsConnection(
 		provider: string,
 		endpoint: string,
 		shown: Connection,
-		keyLost: boolean,
 		mayClear: ('model' | 'price')[]
 	) {
 		embeddingsChanging = { provider: provider as PageData['embeddings']['provider'], endpoint };
+		embeddingsSave.say(null);
 		let outcome: Awaited<ReturnType<typeof changeConnection>>;
 		try {
 			outcome = await changeConnection({
@@ -991,10 +973,6 @@
 				fields: { embeddingsProvider: provider, embeddingsEndpoint: endpoint },
 				shown,
 				shownFields: ['embeddingsShownProvider', 'embeddingsShownEndpoint'],
-				keyBox: embeddingKeyField,
-				key: embeddingsKey,
-				keyLost,
-				keyCleared: () => (embeddingKeyCleared = true),
 				mayClear
 			});
 		} finally {
@@ -1009,22 +987,14 @@
 		}
 	}
 	// The question for a change of embeddings provider or server: what it
-	// clears, and a key just typed, which stays with the server it was typed
-	// for (its save lands first) and is not used on the new one.
-	function embeddingsChangeBody(kinds: ('price' | 'model')[], keyTyped: boolean): string {
+	// clears.
+	function embeddingsChangeBody(kinds: ('price' | 'model')[]): string {
 		const cleared = kinds.map((kind) =>
 			kind === 'price' ? 'the price you typed' : 'the model name'
 		);
-		return [
-			cleared.length > 0 ? `This clears ${listPhrase(cleared)}.` : '',
-			keyTyped ? 'The API key you typed is for the settings shown now, not for the new ones.' : ''
-		]
-			.filter(Boolean)
-			.join(' ');
+		return `This clears ${listPhrase(cleared)}.`;
 	}
-	const embeddingsPriceSet = () =>
-		data.embeddings.pricePerToken !== undefined ||
-		filled(embeddingsForm, (name) => name === 'embeddingsPrice');
+	const embeddingsPriceSet = () => data.embeddings.pricePerToken !== undefined;
 	// A switch clears a typed price and the model name on the server, so it
 	// asks first when there is either to lose. The saved key stays with the
 	// provider it was saved for, and the search index with the server it was
@@ -1032,21 +1002,20 @@
 	async function switchEmbeddingProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		const provider = select.value;
-		if (provider === data.embeddings.provider || embeddingsChanging || embeddingsSettling) return;
-		await embeddingsSettled();
+		if (provider === data.embeddings.provider || embeddingsChanging) return;
+		if (heldBy(embeddingsForms, embeddingsSave)) {
+			select.value = data.embeddings.provider;
+			return;
+		}
 		const shown = { provider: data.embeddings.provider, endpoint: data.embeddings.endpoint };
-		if (provider === shown.provider) return;
-		const keyTyped = !!embeddingKeyField?.value;
 		const kinds: ('price' | 'model')[] = [];
 		if (embeddingsPriceSet()) kinds.push('price');
-		if (data.embeddings.model || filled(embeddingsForm, (name) => name === 'embeddingsModel')) {
-			kinds.push('model');
-		}
+		if (data.embeddings.model) kinds.push('model');
 		const go =
-			(kinds.length === 0 && !keyTyped) ||
+			kinds.length === 0 ||
 			(await askConfirm({
 				title: 'Switch embeddings provider?',
-				body: embeddingsChangeBody(kinds, keyTyped),
+				body: embeddingsChangeBody(kinds),
 				confirmLabel: 'Switch provider'
 			}));
 		if (!go) {
@@ -1054,7 +1023,7 @@
 			return;
 		}
 		const endpoint = provider === 'custom' ? lastCustomEmbeddingsEndpoint : '';
-		await changeEmbeddingsConnection(provider, endpoint, shown, keyTyped, kinds);
+		await changeEmbeddingsConnection(provider, endpoint, shown, kinds);
 	}
 	// As changeEndpoint. Another server clears the typed price. With the box
 	// emptied, the server set before it was emptied is the one compared, as
@@ -1063,29 +1032,29 @@
 		const box = event.currentTarget;
 		onRealChange(box, async () => {
 			const endpoint = box.value.trim();
-			if (endpoint === data.embeddings.endpoint || embeddingsChanging || embeddingsSettling) return;
-			await embeddingsSettled();
+			if (endpoint === data.embeddings.endpoint || embeddingsChanging) return;
+			if (heldBy(embeddingsForms, embeddingsSave)) {
+				box.value = data.embeddings.endpoint;
+				return;
+			}
 			const shown = { provider: data.embeddings.provider, endpoint: data.embeddings.endpoint };
-			if (endpoint === shown.endpoint) return;
 			const to = urlParts(endpoint);
 			const previous = data.embeddings.previousServer;
 			const moves = !!endpoint && !!to && !!previous && `custom ${to.origin}` !== previous;
 			const cleared: 'price'[] =
 				moves && embeddingsPriceSet() && !data.embeddings.priceForNextServer ? ['price'] : [];
-			// A key typed while the box was empty is for the first base URL entered.
-			const keyTyped = moves && !!shown.endpoint && !!embeddingKeyField?.value;
 			const go =
-				(cleared.length === 0 && !keyTyped) ||
+				cleared.length === 0 ||
 				(await askConfirm({
 					title: 'Change embeddings base URL?',
-					body: embeddingsChangeBody(cleared, keyTyped),
+					body: embeddingsChangeBody(cleared),
 					confirmLabel: 'Change base URL'
 				}));
 			if (!go) {
 				box.value = data.embeddings.endpoint;
 				return;
 			}
-			await changeEmbeddingsConnection('custom', endpoint, shown, keyTyped, cleared);
+			await changeEmbeddingsConnection('custom', endpoint, shown, cleared);
 		});
 	}
 	// Why embeddings are not running yet, once the writer has switched them on.
@@ -1097,6 +1066,46 @@
 		if (!e.model) return 'Enter a model name to start using embeddings.';
 		return 'Enter your API key to start using embeddings.';
 	});
+
+	// Leaving the page, or moving to another section, with changes not saved
+	// asks first (a Tune window's changes included). The page calls it from
+	// beforeNavigate before anything else; true when it holds the navigation.
+	let leaveConfirmed = false;
+	export function holdsLeaving(navigation: BeforeNavigate): boolean {
+		if (leaveConfirmed) {
+			leaveConfirmed = false;
+			return false;
+		}
+		const unsaved =
+			[identitySave, endpointSave, modelsSave, embeddingsSave].some((saved) => saved.dirty) ||
+			(tuningRole !== null && !!tuningModal?.unsaved());
+		if (!unsaved) return false;
+		const saving = [identitySave, endpointSave, modelsSave, embeddingsSave].some(
+			(saved) => saved.saving
+		);
+		navigation.cancel();
+		const to = navigation.to?.url;
+		// Closing the tab: the browser asks.
+		if (navigation.type === 'leave' || !to) return true;
+		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
+		// After the navigation's other handlers, which answer any open question.
+		setTimeout(async () => {
+			const go = await askConfirm({
+				title: 'Leave without saving?',
+				body: saving
+					? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
+					: 'Some changes on this page are not saved. They are lost if you leave.',
+				confirmLabel: 'Leave without saving'
+			});
+			if (!go) return;
+			leaveConfirmed = true;
+			if (delta) history.go(delta);
+			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
+			else await goto(to);
+		});
+		return true;
+	}
 
 	// The search index of each universe. Indexing runs in the background and
 	// shows in Background jobs; the list reloads when it ends.
@@ -1385,6 +1394,21 @@
 	</div>
 </div>
 
+<!-- Each form below saves with its Save button; see savedForm. -->
+{#snippet saveButtons(saved: SavedForm)}
+	{#if saved.dirty && !saved.held}
+		<button type="button" class="btn btn-ghost" onclick={saved.discard}>Discard changes</button>
+	{/if}
+	<button type="submit" class="btn btn-primary" aria-disabled={saved.held}>
+		{saved.saving ? 'Saving...' : 'Save'}
+	</button>
+{/snippet}
+<!-- First in its form, so Enter in a text box saves rather than pressing the
+     form's Test or Discover button. -->
+{#snippet enterSaves()}
+	<button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
+{/snippet}
+
 <div data-ai-gated class:off={assistantOff}>
 	<div class="admin-block" id="assistant-identity">
 		<div class="settings-group">
@@ -1398,41 +1422,50 @@
 			<form
 				method="POST"
 				action={ownAction('saveAssistantIdentity')}
-				data-edited-only
-				use:enhance={autosaveSubmit}
-				onchange={autosubmitForm}
+				bind:this={identityForm}
+				use:enhance={identitySave.submit}
+				oninput={identitySave.onedit}
+				onchange={identitySave.onedit}
 			>
-				<div class="field">
-					<label for="assistant_name">Name</label>
-					<input
-						id="assistant_name"
-						name="assistantName"
-						type="text"
-						class="input"
-						maxlength="60"
-						value={data.assistant.assistantName}
-						placeholder="What should your assistant be called?"
-					/>
-					<p class="field-hint">Shown in the side-panel header and on any notes it leaves.</p>
-				</div>
-				<div class="field">
-					<label for="assistant_style">Style</label>
-					<select id="assistant_style" name="persona" class="select">
-						{#each data.personas as preset (preset.id)}
-							<option value={preset.id} selected={data.assistant.persona === preset.id}>
-								{preset.label} - {preset.description}
-							</option>
-						{/each}
-					</select>
-					<p class="field-hint">
-						Sets the assistant's default tone. Individual stories can override it.
-					</p>
+				<div class="settings-wait" inert={identitySave.saving} aria-busy={identitySave.saving}>
+					{#key identitySave.rebuilt}
+						<div class="field">
+							<label for="assistant_name">Name</label>
+							<input
+								id="assistant_name"
+								name="assistantName"
+								type="text"
+								class="input"
+								maxlength="60"
+								value={data.assistant.assistantName}
+								placeholder="What should your assistant be called?"
+							/>
+							<p class="field-hint">Shown in the side-panel header and on any notes it leaves.</p>
+						</div>
+						<div class="field">
+							<label for="assistant_style">Style</label>
+							<select id="assistant_style" name="persona" class="select">
+								{#each data.personas as preset (preset.id)}
+									<option value={preset.id} selected={data.assistant.persona === preset.id}>
+										{preset.label} - {preset.description}
+									</option>
+								{/each}
+							</select>
+							<p class="field-hint">
+								Sets the assistant's default tone. Individual stories can override it.
+							</p>
+						</div>
+					{/key}
 				</div>
 				<div class="settings-actions">
 					<FormStatus
-						error={form?.scope === 'assistant-identity' && form.message ? form.message : null}
-						success={form?.scope === 'assistant-identity' && form.saved ? 'Saved.' : null}
+						{...statusOf(
+							identitySave,
+							form?.scope === 'assistant-identity' && form.message,
+							form?.scope === 'assistant-identity' && form.saved && 'Saved.'
+						)}
 					/>
+					{@render saveButtons(identitySave)}
 				</div>
 			</form>
 		</div>
@@ -1449,87 +1482,76 @@
 			<form
 				method="POST"
 				action={ownAction('saveAssistantEndpoint')}
-				data-edited-only
 				bind:this={endpointForm}
-				use:enhance={saveEndpointForm}
-				onchange={autosubmitForm}
+				use:enhance={endpointSave.submit}
+				oninput={endpointSave.onedit}
+				onchange={endpointSave.onedit}
 			>
-				<!-- Built again when the stored connection changes (rebuildForConnection). -->
-				{#key rebuilt.endpoint}
-					<!-- A save shown for another provider or base URL than the stored one is refused. -->
-					<input type="hidden" name="shownProvider" value={data.assistant.provider} />
-					<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
-					<!-- The provider and base URL change on their own (changeConnection), not with a save. -->
-					<div class="field">
-						<label for="assistant_provider">Provider</label>
-						<select
-							id="assistant_provider"
-							class="select"
-							data-no-autosave
-							value={selectedProvider}
-							disabled={assistantChanging !== null || assistantSettling}
-							onchange={switchProvider}
-						>
-							{#each data.providers as preset (preset.id)}
-								<option value={preset.id}>{preset.label}</option>
-							{/each}
-							<option value="custom">Custom endpoint</option>
-						</select>
-						{#if assistantSettling && endpointSaves.testing}
-							<p class="field-hint" role="status">Waiting for Test connection to finish...</p>
-						{/if}
-						{#if activePreset}
-							<p class="field-hint">
-								<a href={activePreset.docsUrl} target="_blank" rel="external noopener noreferrer">
-									Get an API key
-								</a>
-								from {activePreset.label}.
-							</p>
-						{/if}
-					</div>
-					<div class="field">
-						<label for="endpoint">Base URL</label>
-						{#if activePreset}
-							<input
-								id="endpoint"
-								type="url"
-								class="input"
-								data-no-autosave
-								value={activePreset.baseUrl}
-								readonly
-							/>
-							<p class="field-hint">Set by the provider you picked.</p>
-						{:else}
-							<input
-								bind:this={endpointBox}
-								id="endpoint"
-								type="url"
-								class="input"
-								data-no-autosave
-								value={assistantChanging?.endpoint ?? data.assistant.endpoint}
-								disabled={assistantChanging !== null || assistantSettling}
-								placeholder="http://ollama.local:11434/v1"
-								onchange={changeEndpoint}
-								onkeydown={(event) => {
-									if (event.key === 'Enter') {
-										event.preventDefault();
-										event.currentTarget.blur();
-									}
-								}}
-							/>
-							<p class="field-hint">
-								Example: <code style="font-family: var(--font-mono); font-size: 12px;">
-									http://ollama.local:11434/v1
-								</code> for Ollama, or any other OpenAI-compatible endpoint. The new address is used once
-								you leave the box.
-							</p>
-						{/if}
-					</div>
-					<div
-						class="settings-wait"
-						inert={assistantChanging !== null}
-						aria-busy={assistantChanging !== null}
+				{@render enterSaves()}
+				<!-- A save shown for another provider or base URL than the stored one is refused. -->
+				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
+				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
+				<!-- The provider and base URL change on their own (changeConnection), not with a save. -->
+				<div class="field">
+					<label for="assistant_provider">Provider</label>
+					<select
+						id="assistant_provider"
+						class="select"
+						value={selectedProvider}
+						disabled={assistantChanging !== null || endpointSave.saving}
+						onchange={switchProvider}
 					>
+						{#each data.providers as preset (preset.id)}
+							<option value={preset.id}>{preset.label}</option>
+						{/each}
+						<option value="custom">Custom endpoint</option>
+					</select>
+					{#if activePreset}
+						<p class="field-hint">
+							<a href={activePreset.docsUrl} target="_blank" rel="external noopener noreferrer">
+								Get an API key
+							</a>
+							from {activePreset.label}.
+						</p>
+					{/if}
+				</div>
+				<div class="field">
+					<label for="endpoint">Base URL</label>
+					{#if activePreset}
+						<input id="endpoint" type="url" class="input" value={activePreset.baseUrl} readonly />
+						<p class="field-hint">Set by the provider you picked.</p>
+					{:else}
+						<input
+							bind:this={endpointBox}
+							id="endpoint"
+							type="url"
+							class="input"
+							value={assistantChanging?.endpoint ?? data.assistant.endpoint}
+							disabled={assistantChanging !== null || endpointSave.saving}
+							placeholder="http://ollama.local:11434/v1"
+							onchange={changeEndpoint}
+							onkeydown={(event) => {
+								if (event.key === 'Enter') {
+									event.preventDefault();
+									event.currentTarget.blur();
+								}
+							}}
+						/>
+						<p class="field-hint">
+							Example: <code style="font-family: var(--font-mono); font-size: 12px;">
+								http://ollama.local:11434/v1
+							</code> for Ollama, or any other OpenAI-compatible endpoint. The new address is used once
+							you leave the box.
+						</p>
+					{/if}
+				</div>
+				<div
+					class="settings-wait"
+					inert={assistantChanging !== null || endpointSave.saving}
+					aria-busy={assistantChanging !== null || endpointSave.saving}
+				>
+					<!-- Built again when the stored connection changes or a save is refused with a 409. -->
+					{#key endpointSave.rebuilt}
 						<div class="field">
 							<label for="api_key">API key</label>
 							<input
@@ -1546,7 +1568,7 @@
 								oninput={assistantKey.oninput}
 							/>
 							<p class="field-hint">
-								{#if apiKeyCleared}
+								{#if assistantKey.cleared}
 									The key you typed is not used here, because the provider or base URL changed.
 									Enter the key for the provider and base URL shown above if they need one.
 								{:else}
@@ -1673,28 +1695,32 @@
 								Above this figure the window asks you to confirm again.
 							</p>
 						</div>
-						<div class="settings-actions">
-							{#if form?.scope === 'assistant-test' && 'reply' in form && form.reply}
-								<FormStatus success={`Reply: ${form.reply}`} />
-							{:else}
-								<FormStatus
-									error={(form?.scope === 'assistant-test' ||
-										form?.scope === 'assistant-endpoint') &&
-									form.message &&
-									!('saved' in form && form.saved)
-										? form.message
-										: null}
-									success={form?.scope === 'assistant-endpoint' && form.saved
-										? (form.message ?? 'Saved.')
-										: null}
-								/>
-							{/if}
-							<button type="submit" class="btn btn-ghost" formaction={ownAction('testAssistant')}>
-								Test connection
-							</button>
-						</div>
-					</div>
-				{/key}
+					{/key}
+				</div>
+				<div class="settings-actions">
+					<FormStatus
+						{...statusOf(
+							endpointSave,
+							(form?.scope === 'assistant-test' || form?.scope === 'assistant-endpoint') &&
+								!('saved' in form && form.saved) &&
+								form.message,
+							form?.scope === 'assistant-endpoint' && form.saved && (form.message ?? 'Saved.'),
+							form?.scope === 'assistant-test' &&
+								'reply' in form &&
+								form.reply &&
+								`Reply: ${form.reply}`
+						)}
+					/>
+					<button
+						type="submit"
+						class="btn btn-ghost"
+						formaction={ownAction('testAssistant')}
+						aria-disabled={endpointSave.held}
+					>
+						Test connection
+					</button>
+					{@render saveButtons(endpointSave)}
+				</div>
 			</form>
 		</div>
 	</div>
@@ -1711,38 +1737,42 @@
 			<form
 				method="POST"
 				action={ownAction('saveAssistantModels')}
-				data-edited-only
 				bind:this={modelsForm}
-				use:enhance={modelsSaves.submit}
-				onchange={autosubmitForm}
+				use:enhance={withDiscover(modelsSave.submit)}
+				oninput={modelsSave.onedit}
+				onchange={modelsSave.onedit}
 			>
-				<!-- Built again when the stored connection changes (rebuildForConnection). -->
-				{#key rebuilt.models}
-					<!-- Held while the provider or base URL changes, as on the Endpoint form. -->
-					<div
-						class="settings-wait"
-						inert={assistantChanging !== null}
-						aria-busy={assistantChanging !== null}
-					>
-						<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
-						<input type="hidden" name="shownProvider" value={data.assistant.provider} />
-						<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
-						{#if discoveredModels.length > 20}
-							<div class="field">
-								<label for="model_filter">Filter models</label>
-								<input
-									id="model_filter"
-									type="search"
-									class="input"
-									data-no-autosave
-									bind:value={modelFilter}
-									placeholder="Type part of a model name"
-								/>
-								<p class="field-hint">
-									Narrows the lists below. Models you already picked always stay listed.
-								</p>
-							</div>
-						{/if}
+				{@render enterSaves()}
+				<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
+				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
+				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
+				<!-- Tune changes not saved yet (applyTuning). -->
+				{#each Object.entries(tuneEdits) as [name, value] (name)}
+					<input type="hidden" {name} {value} />
+				{/each}
+				<!-- Held while the provider or base URL changes, as on the Endpoint form. -->
+				<div
+					class="settings-wait"
+					inert={assistantChanging !== null || modelsSave.saving}
+					aria-busy={assistantChanging !== null || modelsSave.saving}
+				>
+					{#if discoveredModels.length > 20}
+						<div class="field">
+							<label for="model_filter">Filter models</label>
+							<input
+								id="model_filter"
+								type="search"
+								class="input"
+								bind:value={modelFilter}
+								placeholder="Type part of a model name"
+							/>
+							<p class="field-hint">
+								Narrows the lists below. Models you already picked always stay listed.
+							</p>
+						</div>
+					{/if}
+					<!-- Built again when the stored connection changes or a save is refused with a 409. -->
+					{#key modelsSave.rebuilt}
 						<div class="role-table">
 							{#each ROLE_META as role (role.id)}
 								<div class="role-row">
@@ -1752,13 +1782,17 @@
 										<div class="role-row-hint">Suggested: {suggestionLine(role.id)}.</div>
 									</div>
 									<div class="role-row-controls">
-										<select class="select" name={role.id}>
+										<select class="select" name={role.id} aria-label="{role.name} model">
 											<option value="" selected={!savedModels[role.id]}>
 												{unpickedLabel(role.id)}
 											</option>
-											{#each modelOptions as model (model)}
-												<option value={model} selected={savedModels[role.id] === model}>
-													{modelLabel(model)}
+											{#each modelOptions as model (model.id)}
+												<option
+													value={model.id}
+													hidden={model.hidden}
+													selected={savedModels[role.id] === model.id}
+												>
+													{modelLabel(model.id)}
 												</option>
 											{/each}
 										</select>
@@ -1785,26 +1819,6 @@
 							for the provider you picked. Tune opens that role's thinking, temperature, and reply
 							length.
 						</p>
-						{#if tuningRole}
-							<!-- Rendered inside the form so its fields save with the table. Only
-					     the fields edited in it are posted. -->
-							{#key `${tuningRole.id} ${tuningOpened}`}
-								<RoleTuningModal
-									bind:this={tuningModal}
-									role={tuningRole}
-									suggestion={suggestionLine(tuningRole.id)}
-									saved={savedTuning[tuningRole.id] ?? {}}
-									anthropic={anthropicShown}
-									model={runningModel(tuningRole.id)}
-									contextWindow={savedModels[tuningRole.id]
-										? contextWindow(savedModels[tuningRole.id]!)
-										: undefined}
-									notice={tuningNotice}
-									onSave={saveTuning}
-									onClose={closeTuning}
-								/>
-							{/key}
-						{/if}
 						{#if chosenModels.length > 0}
 							<div class="role-table">
 								{#each chosenModels as model (model)}
@@ -1832,7 +1846,7 @@
 													? String(discoveredContext[model])
 													: 'Context window in tokens'}
 											/>
-											<div class="price-pair" onchange={holdHalfPrice}>
+											<div class="price-pair">
 												<input
 													class="input"
 													type="number"
@@ -1880,35 +1894,52 @@
 								to another server, the prices you typed are cleared, so enter them again.
 							</p>
 						{/if}
-						<div class="settings-actions">
-							{#if form?.scope === 'assistant-discover' && 'models' in form}
-								<FormStatus
-									success={`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.${discoverNotice(form) ? ` ${discoverNotice(form)}` : ''}`}
-								/>
-							{:else}
-								<FormStatus
-									error={(form?.scope === 'assistant-discover' ||
-										form?.scope === 'assistant-models') &&
-									form.message
-										? form.message
-										: null}
-									success={form?.scope === 'assistant-models' && form.saved ? 'Saved.' : null}
-								/>
-							{/if}
-							<!-- Saves nothing, so it goes at once, beside the form's saves. -->
-							<button
-								type="submit"
-								class="btn btn-ghost"
-								formaction={ownAction('discoverAssistantModels')}
-								data-no-autosave
-								data-scope="assistant-discover"
-							>
-								Discover models
-							</button>
-						</div>
-					</div>
-				{/key}
+					{/key}
+				</div>
+				<div class="settings-actions">
+					<FormStatus
+						{...statusOf(
+							modelsSave,
+							(form?.scope === 'assistant-discover' || form?.scope === 'assistant-models') &&
+								!(form.scope === 'assistant-discover' && 'models' in form) &&
+								form.message,
+							form?.scope === 'assistant-models' && form.saved && 'Saved.',
+							form?.scope === 'assistant-discover' &&
+								'models' in form &&
+								`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.`
+						)}
+					/>
+					<!-- Saves nothing, so it goes whatever the form holds (withDiscover). -->
+					<button
+						type="submit"
+						class="btn btn-ghost"
+						formaction={ownAction('discoverAssistantModels')}
+						data-scope="assistant-discover"
+					>
+						Discover models
+					</button>
+					{@render saveButtons(modelsSave)}
+				</div>
 			</form>
+			{#if tuningRole}
+				<!-- Done hands the window's changes to the form above (applyTuning). -->
+				{#key `${tuningRole.id} ${tuningOpened}`}
+					<RoleTuningModal
+						bind:this={tuningModal}
+						role={tuningRole}
+						suggestion={suggestionLine(tuningRole.id)}
+						saved={tuningOf(tuningRole.id)}
+						anthropic={anthropicShown}
+						model={runningModel(tuningRole.id)}
+						contextWindow={savedModels[tuningRole.id]
+							? contextWindow(savedModels[tuningRole.id]!)
+							: undefined}
+						notice={tuningNotice}
+						onDone={applyTuning}
+						onClose={closeTuning}
+					/>
+				{/key}
+			{/if}
 		</div>
 	</div>
 
@@ -1927,21 +1958,21 @@
 			<form
 				method="POST"
 				action={ownAction('saveEmbeddings')}
-				data-edited-only
 				bind:this={embeddingsForm}
-				use:enhance={saveEmbeddingsForm}
-				onchange={autosubmitForm}
+				use:enhance={embeddingsSave.submit}
+				oninput={embeddingsSave.onedit}
+				onchange={embeddingsSave.onedit}
 			>
-				<!-- Built again when the stored connection changes (rebuildForConnection). -->
-				{#key rebuilt.embeddings}
-					<!-- As on the Endpoint form. -->
-					<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
-					<input type="hidden" name="embeddingsShownEndpoint" value={data.embeddings.endpoint} />
-					<div
-						class="settings-wait"
-						inert={embeddingsChanging !== null}
-						aria-busy={embeddingsChanging !== null}
-					>
+				{@render enterSaves()}
+				<!-- As on the Endpoint form. -->
+				<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
+				<input type="hidden" name="embeddingsShownEndpoint" value={data.embeddings.endpoint} />
+				<div
+					class="settings-wait"
+					inert={embeddingsChanging !== null || embeddingsSave.saving}
+					aria-busy={embeddingsChanging !== null || embeddingsSave.saving}
+				>
+					{#key embeddingsSave.rebuilt}
 						<div class="field">
 							<label class="check-row">
 								<input type="checkbox" name="embeddingsEnabled" checked={data.embeddings.enabled} />
@@ -1951,89 +1982,81 @@
 								<p class="field-hint">{embeddingsWaiting}</p>
 							{/if}
 						</div>
-					</div>
-					<div class="field">
-						<label for="embeddings_provider">Embeddings provider</label>
-						<select
-							id="embeddings_provider"
-							class="select"
-							data-no-autosave
-							value={embeddingProvider}
-							disabled={embeddingsChanging !== null || embeddingsSettling}
-							onchange={switchEmbeddingProvider}
-						>
-							{#each data.embeddingProviders as preset (preset.id)}
-								<option value={preset.id}>{preset.label}</option>
-							{/each}
-							<option value="custom">Custom endpoint</option>
-						</select>
-						{#if embeddingsSettling && embeddingsSaves.testing}
-							<p class="field-hint" role="status">Waiting for Test embeddings to finish...</p>
-						{/if}
-						{#if embeddingPreset}
-							<p class="field-hint">
-								<a
-									href={embeddingPreset.docsUrl}
-									target="_blank"
-									rel="external noopener noreferrer"
-								>
-									Get an API key
-								</a>
-								from {embeddingPreset.label}.
-							</p>
-						{:else}
-							<p class="field-hint">
-								Any server with an OpenAI-compatible embeddings endpoint, such as Ollama or LM
-								Studio on your own machine.
-							</p>
-						{/if}
-					</div>
-					<div class="field">
-						<label for="embeddings_endpoint">Embeddings base URL</label>
-						{#if embeddingPreset}
-							<input
-								id="embeddings_endpoint"
-								type="url"
-								class="input"
-								data-no-autosave
-								value={embeddingPreset.baseUrl}
-								readonly
-							/>
-							<p class="field-hint">Set by the provider you picked.</p>
-						{:else}
-							<input
-								bind:this={embeddingsEndpointBox}
-								id="embeddings_endpoint"
-								type="url"
-								class="input"
-								data-no-autosave
-								value={embeddingsChanging?.endpoint ?? data.embeddings.endpoint}
-								disabled={embeddingsChanging !== null || embeddingsSettling}
-								placeholder="http://localhost:11434/v1"
-								onchange={changeEmbeddingsEndpoint}
-								onkeydown={(event) => {
-									if (event.key === 'Enter') {
-										event.preventDefault();
-										event.currentTarget.blur();
-									}
-								}}
-							/>
-							<p class="field-hint">
-								Example: <code style="font-family: var(--font-mono); font-size: 12px;">
-									http://localhost:11434/v1
-								</code>
-								for Ollama, or
-								<code style="font-family: var(--font-mono); font-size: 12px;">
-									http://localhost:1234/v1
-								</code> for LM Studio. The new address is used once you leave the box.
-							</p>
-						{/if}
-					</div>
-					<div
-						class="settings-wait"
-						inert={embeddingsChanging !== null}
-						aria-busy={embeddingsChanging !== null}
+					{/key}
+				</div>
+				<div class="field">
+					<label for="embeddings_provider">Embeddings provider</label>
+					<select
+						id="embeddings_provider"
+						class="select"
+						value={embeddingProvider}
+						disabled={embeddingsChanging !== null || embeddingsSave.saving}
+						onchange={switchEmbeddingProvider}
 					>
+						{#each data.embeddingProviders as preset (preset.id)}
+							<option value={preset.id}>{preset.label}</option>
+						{/each}
+						<option value="custom">Custom endpoint</option>
+					</select>
+					{#if embeddingPreset}
+						<p class="field-hint">
+							<a href={embeddingPreset.docsUrl} target="_blank" rel="external noopener noreferrer">
+								Get an API key
+							</a>
+							from {embeddingPreset.label}.
+						</p>
+					{:else}
+						<p class="field-hint">
+							Any server with an OpenAI-compatible embeddings endpoint, such as Ollama or LM Studio
+							on your own machine.
+						</p>
+					{/if}
+				</div>
+				<div class="field">
+					<label for="embeddings_endpoint">Embeddings base URL</label>
+					{#if embeddingPreset}
+						<input
+							id="embeddings_endpoint"
+							type="url"
+							class="input"
+							value={embeddingPreset.baseUrl}
+							readonly
+						/>
+						<p class="field-hint">Set by the provider you picked.</p>
+					{:else}
+						<input
+							bind:this={embeddingsEndpointBox}
+							id="embeddings_endpoint"
+							type="url"
+							class="input"
+							value={embeddingsChanging?.endpoint ?? data.embeddings.endpoint}
+							disabled={embeddingsChanging !== null || embeddingsSave.saving}
+							placeholder="http://localhost:11434/v1"
+							onchange={changeEmbeddingsEndpoint}
+							onkeydown={(event) => {
+								if (event.key === 'Enter') {
+									event.preventDefault();
+									event.currentTarget.blur();
+								}
+							}}
+						/>
+						<p class="field-hint">
+							Example: <code style="font-family: var(--font-mono); font-size: 12px;">
+								http://localhost:11434/v1
+							</code>
+							for Ollama, or
+							<code style="font-family: var(--font-mono); font-size: 12px;">
+								http://localhost:1234/v1
+							</code> for LM Studio. The new address is used once you leave the box.
+						</p>
+					{/if}
+				</div>
+				<div
+					class="settings-wait"
+					inert={embeddingsChanging !== null || embeddingsSave.saving}
+					aria-busy={embeddingsChanging !== null || embeddingsSave.saving}
+				>
+					{#key embeddingsSave.rebuilt}
 						<div class="field">
 							<label for="embeddings_api_key">Embeddings API key</label>
 							<input
@@ -2050,7 +2073,7 @@
 								oninput={embeddingsKey.oninput}
 							/>
 							<p class="field-hint">
-								{#if embeddingKeyCleared}
+								{#if embeddingsKey.cleared}
 									The key you typed is not used here, because the provider or base URL changed.
 									Enter the key for the provider and base URL shown above if they need one.
 								{:else}
@@ -2064,8 +2087,6 @@
 							<input
 								id="embeddings_model"
 								name="embeddingsModel"
-								data-drops-edits="embeddingsPrice"
-								onchange={(event) => (modelChangedHere = event.currentTarget.value.trim())}
 								type="text"
 								class="input"
 								spellcheck="false"
@@ -2085,7 +2106,6 @@
 							<input
 								id="embeddings_price"
 								name="embeddingsPrice"
-								data-stored={perMillionValue(data.embeddings.pricePerToken)}
 								type="number"
 								class="input"
 								min="0"
@@ -2098,29 +2118,36 @@
 								The spend cap above needs a price to count these requests.
 							</p>
 						</div>
-						<div class="settings-actions">
-							{#if form?.scope === 'embeddings-test' && 'dimensions' in form && form.dimensions}
-								<FormStatus
-									success={`Connected. Each passage becomes ${formatNumber(form.dimensions)} numbers.${form.message ? ` ${form.message}` : ''}`}
-								/>
-							{:else}
-								<FormStatus
-									error={(form?.scope === 'embeddings' || form?.scope === 'embeddings-test') &&
-									form.message &&
-									!('saved' in form)
-										? form.message
-										: null}
-									success={form?.scope === 'embeddings' && 'saved' in form && form.saved
-										? (form.message ?? 'Saved.')
-										: null}
-								/>
-							{/if}
-							<button type="submit" class="btn btn-ghost" formaction={ownAction('testEmbeddings')}>
-								Test embeddings
-							</button>
-						</div>
-					</div>
-				{/key}
+					{/key}
+				</div>
+				<div class="settings-actions">
+					<FormStatus
+						{...statusOf(
+							embeddingsSave,
+							(form?.scope === 'embeddings' || form?.scope === 'embeddings-test') &&
+								!('saved' in form) &&
+								!('dimensions' in form && form.dimensions) &&
+								form.message,
+							form?.scope === 'embeddings' &&
+								'saved' in form &&
+								form.saved &&
+								(form.message ?? 'Saved.'),
+							form?.scope === 'embeddings-test' &&
+								'dimensions' in form &&
+								form.dimensions &&
+								`Connected. Each passage becomes ${formatNumber(form.dimensions)} numbers.${form.message ? ` ${form.message}` : ''}`
+						)}
+					/>
+					<button
+						type="submit"
+						class="btn btn-ghost"
+						formaction={ownAction('testEmbeddings')}
+						aria-disabled={embeddingsSave.held}
+					>
+						Test embeddings
+					</button>
+					{@render saveButtons(embeddingsSave)}
+				</div>
 			</form>
 		</div>
 	</div>

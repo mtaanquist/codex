@@ -511,111 +511,74 @@ primitive's own class too, but do not copy the pattern.
   a save older than one already seen, one that has waited 25 seconds, or one
   whose browser has gone is refused with an empty 409, which the form shows as
   not saved. This order holds within one server process only. A button that
-  posts to another action (`formaction`, such as Test connection) is a press:
+  posts to another action (`formaction`) is a press:
   its action must save the form's fields too, and it is queued on its own,
   never merged with a save. A press waits on the saves before it on the
   server, but the saves after it do not wait for it (its `autosave-order` ends
   in `.press`). A press whose button is gone when its turn comes goes as a
-  plain save. A press that saves nothing (Discover models) carries
-  `data-no-autosave`: it is sent at once, beside the form's saves, and holds
-  no save and no navigation; it names the scope its failure shows under with
-  `data-scope`. A form whose fields belong to a connection (a provider and base
-  URL: the Assistant's Endpoint and Embeddings forms) never changes that
-  connection in an autosave. The provider select and the custom base URL box
-  carry `data-no-autosave` and no `name`; a change of either is its own step
-  (`changeConnection` in `AccountAssistant.svelte`), posted to its own action
-  (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only the new
-  provider and base URL and the ones the page showed when the writer made the
-  change (read before any question, so a reload while it is open cannot
-  retarget it), and the server refuses it with a 409 if those are no longer
-  stored. It first waits for the saves and presses (Test connection) of the
-  forms it clears that are on their way or queued, and the reloads their
-  answers bring (saying "Waiting for Test connection to finish..." under the
-  provider while a press, on its way or queued, holds it), then asks before
-  posting if it would clear something (the select on change, the base URL
-  box when it loses focus with a changed value), counting the page data and
-  what the forms hold; for an Assistant provider switch that is the key, the
-  role picks, the universe and story model choices, the extra request settings
-  (account and per role), and the typed prices. It posts what it counted
-  (`mayClear`), and the server refuses it with a 409 when it would clear
-  anything else (saved in another tab meanwhile), so nothing goes without
-  being asked about. The reply names everything it cleared. The rest of the
-  form, and any form whose fields belong to the connection (Models), waits
-  in a `.settings-wait` wrapper made `inert` while it posts, and the page
-  data reloads after. The post and the reload
-  each have the save time limit; no answer in time counts as not known. The
-  server writes nothing once the post's request is aborted. A Discover models
-  answer names the connection it ran on, and the page drops one for a
-  connection it no longer shows. Every save of such a form,
-  and of any form whose fields belong to the connection (Models), posts the
-  connection it was shown with in hidden fields (`shownProvider`,
-  `shownEndpoint`), and the server refuses it with a 409 when the stored
-  connection differs. A save carrying a key posts instead the connection shown
-  when the key box was first typed into (`keyBox` in `AccountAssistant.svelte`),
-  since the box keeps its text across a reload of the page data, and the
-  server refuses a save shown for another connection with a 409, which
-  reloads the page data. A form marked `data-edited-only` (the Assistant's
-  Identity, Endpoint, Models and Embeddings forms) posts only the fields the
-  writer edited (an `input` or `change` event) since a save carrying them
-  answered success (or a press's failure marked `landed`, when its save step
-  stored them), plus its hidden fields; an edited checkbox posts an empty value
-  when unchecked. A control whose edit stands for other named fields names
-  them in `data-edits` (one name, or a JSON array when a name can hold a
-  space, as a model id can): a Tune slider names its number box, and each box
-  of a price pair names both, so a pair is always posted whole. A control
-  whose change makes an earlier edit meaningless names that field in
-  `data-drops-edits`: on the control's `change` event that field's unsaved
-  edit goes and the field shows its stored value again (its `data-stored`,
-  or empty), which the reload then brings up to date (a new embeddings model
-  drops a price typed for the old model, which the server clears; a model
-  changed back to the stored one keeps the stored price). The fields are
-  picked when the save is made, so a queued save posts the edits made by
-  then, and a plain save that replaces a queued one also carries the edits
-  only the replaced one had. An edit stays marked after a failed, lost or
-  timed-out answer, or a refusal (a 409 included), so the next save sends
-  it again while its field is on the form. A mark never outlives the control
-  that made it: once that control or its field leaves the form, the edit
-  goes, saved or not, even if a control of the same name comes back, and
-  nothing is held for it. So a window holding fields of the form (Tune) saves
-  them with `submitAndWait` when Done is pressed (skipping the browser's
-  checks of other boxes) and stays open until that save lands, showing a
-  refusal or "Not saved. Check your connection and press Done again." in the
-  window; Cancel, Escape, a click outside and leaving the page ask before
-  discarding unsaved changes (the page asks the window, `holdsLeaving`,
-  before its autosave flush), and closing forgets the window's edits. A blur
-  inside such a part (`data-saved-apart`) does not retry a failed save of the
-  form. An unsaved edit in the price boxes of a model no longer picked goes with
-  its row, since a price only matters for a model in use. "The stored connection
-  changed" is one event on the page (`rebuildForConnection` in
-  `AccountAssistant.svelte`): the page watches the Assistant's provider and
-  base URL, and the embeddings ones, in its data, and whatever reload
-  brings a new one (another form's save, a save refused with a 409, a change
-  of connection that landed, was refused or got no answer, the reload after
-  indexing), the edits of the fields bound to that connection go: the role
-  picks, typed prices and extra settings (account and per role) for the
-  Assistant, the model and price for embeddings. The forms (Endpoint and
-  Models; Embeddings) are built again from the reloaded data (a `{#key}`
-  block per form), since a reload writes a control only when its stored
-  value changed. Fields whose edits stay (a spend cap, a context window,
-  Use embeddings, a key typed for the connection now stored) keep what they
-  hold across the rebuild and go with the next save; a key typed for
-  another connection than the one now stored empties with a hint, so a key
-  is only stored for the connection it was typed under. Focus goes back to
-  the control it was on, found by its id, its name or its Tune button's
-  role, and is otherwise left alone. An open Tune window is not rebuilt: it
-  opens again on the stored settings with a notice, and the table is built
-  again when it closes. When its own save is on its way, the save's answer
-  decides: success closes it, anything else opens it again with the notice
-  (a 409 with the server's message once the reload has come). A new
-  embeddings model saved elsewhere also drops an unsaved embeddings price
-  edit and rebuilds the form. The actions write only the fields posted and check
-  nothing against the page but the shown connection, so per field the last
-  edit to land wins and a stale tab never writes a field it did not edit. The
-  Models save lays its posted picks, tuning, context windows and prices over the
-  stored maps under the users-row lock (`patch` in `SaveAccountInput`). A button
-  without `formaction` posts to the form's own action and counts as a plain
-  save.
-  While more of a form's saves are queued, an answer skips its reload of the
+  plain save. A button without `formaction` posts to the form's own action
+  and counts as a plain save.
+- The account Assistant forms (Identity, Endpoint, Models per role with its
+  Tune window, Embeddings) are the exception: they save with a Save button
+  (`savedForm` in `AccountAssistant.svelte`), because autosaving forms whose
+  fields belong to a provider and base URL kept losing edits to timing races.
+  A save posts only the fields edited (an `input` or `change` event) since the
+  form last loaded or saved, plus the connection it was shown with in hidden
+  fields (`shownProvider`, `shownEndpoint`; `#lib/edited-fields`). A control
+  whose edit stands for other named fields names them in `data-edits` (one
+  name, or a JSON array when a name can hold a space): each box of a price pair
+  names both, so a pair is always posted whole. One save per form at a time:
+  while it is on its way the form's fields sit in an `inert` `.settings-wait`
+  wrapper, the Save button (`.btn-primary`, last in `.settings-actions`) says
+  "Saving..." with `aria-disabled`, and another press does nothing; nothing is
+  queued. Save and the form's Test button are `aria-disabled` the same way
+  while the form's connection is changing. Each form with a Test or Discover
+  button starts with a `.visually-hidden` submit button (`enterSaves`), so
+  Enter in a text box saves rather than pressing the test. An edit whose
+  control has left the form (a price box of a model no longer picked) no
+  longer counts as unsaved. Success clears the edits and reloads the page data; a 409 (the
+  stored connection is not the one shown) reloads, builds the form again from
+  what is stored (a `{#key}` block), empties a typed key with its hint, and
+  shows the server's message; any other refusal keeps the edits and shows the
+  message; no answer keeps them and says "Not saved. Check your connection and
+  press Save again." Discard changes (shown only with unsaved changes) builds
+  the form again. Leaving the page or the section with unsaved changes asks
+  first (`holdsLeaving`, called before the page's autosave flush). A save
+  carrying a key posts the connection shown when the key box was first typed
+  into (`keyBox`), so a key is only stored for the connection it was typed
+  under. Tune's Done hands the fields edited in the window to the Models form
+  as unsaved changes (hidden fields, and "(not saved)" on the role's line);
+  Cancel, Escape and a click outside ask before discarding the window's
+  changes. The provider select and the custom base URL box have no `name`: a
+  change of either is its own step (`changeConnection`), posted to its own
+  action (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only
+  the new provider and base URL and the ones the page showed (read before any
+  question), and the server refuses it with a 409 if those are no longer
+  stored. It is turned down while the forms it clears (Endpoint and Models;
+  Embeddings) hold unsaved changes or a save ("Save or discard your changes
+  first."). It asks before posting if it would clear something, counting the
+  page data, posts what it counted (`mayClear`), and the server refuses it
+  with a 409 when it would clear anything else. The reply names everything it
+  cleared. The forms it clears wait in their `inert` wrappers while it posts;
+  the post and the reload after each have the save time limit, and the server
+  writes nothing once the request is aborted. A Discover models answer names
+  the connection it ran on, and the page drops one for a connection it no
+  longer shows. "The stored connection changed" is one event on the page
+  (`onConnectionChange`): whatever reload brings a new one, unsaved edits of
+  the fields bound to it (role picks, typed prices and extra settings; the
+  embeddings model and price) go, the form is built again and its status line
+  says so, a key typed for another connection empties with its hint, and an
+  open Tune window holding changes opens again on the stored settings with a
+  notice. A new embeddings model saved elsewhere drops an unsaved embeddings
+  price the same way, unless the model was also edited here. The model filter
+  hides options (`hidden`) rather than removing them, so a pick not saved yet
+  stays picked. Other unsaved edits stay, and a reload that writes over one puts it
+  back. The actions write only the fields posted and check nothing against the
+  page but the shown connection, so per field the last save wins. The Models
+  save lays its posted picks, tuning (`patchRoleTuning`), context windows and
+  prices over the stored maps under the users-row lock (`patch` in
+  `SaveAccountInput`).
+- In an autosaving form, while more of its saves are queued, an answer skips its reload of the
   page data, and a later success with nothing queued reloads for all of them.
   A refusal or an error never reloads, since a reload would put the stored
   values back over the failing form's changes (a box the writer unchecked) and
@@ -629,7 +592,7 @@ primitive's own class too, but do not copy the pattern.
   (`limitTime` in `#lib/submit-time-limit`, wired into `enhance`): the request
   is aborted and the form's outermost result handler gets an error, so a
   wrapper's handler runs too, and a late answer is ignored. A submit function
-  that wraps `autosaveSubmit` (`savingKey`, `AssistantPreferences`) calls it
+  that wraps `autosaveSubmit` (`AssistantPreferences`) calls it
   before any await of its own, and reads what the save posts from `formData`
   after calling it, since a queued save puts its own fields in place. A
   wrapper that reloads the page data itself checks `saveHeld(form)` in its

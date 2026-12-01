@@ -2,6 +2,8 @@
 	import { modal } from '#lib/modal';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { extraParamsProblem } from '#lib/reserved-params';
+	import { editedNames } from '#lib/edited-fields';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { formatNumber } from '#lib/format';
 	import {
 		EFFORT_LEVELS,
@@ -17,20 +19,14 @@
 	} from '#lib/assistant-tuning';
 
 	// Everything one Assistant role can be tuned to, with room for each control
-	// to carry its own explanation. The account page renders this inside the
-	// form that saves the role table, so the fields below submit with it; the
-	// controls are named exactly as they were when they sat in the table row.
+	// to carry its own explanation. The controls are named as the fields the
+	// Models form posts for the role.
 	//
-	// The page saves on change, but this modal does not: a slider passes through
-	// dozens of values on the way to the one you want, and each would be a save.
-	// Changes inside the panel are held back (the handlers on the panel stop
-	// them reaching the form) and the form is saved once, by the page, when
-	// Done is pressed. It posts only the fields edited here: the sliders and
-	// their default boxes name the number box they set (data-edits). The window
-	// stays open until that save lands, since its fields, and the edits in
-	// them, leave the form when it closes (#2019): a refusal or no answer is
-	// shown here, and Done tries again. Escape, a click outside, Cancel and
-	// leaving the page ask before they discard unsaved changes.
+	// Done hands the fields edited here to the page (onDone), which holds them
+	// as unsaved changes of the Models form until its Save is pressed; the
+	// sliders and their default boxes name the number box they set
+	// (data-edits). Escape, a click outside and Cancel ask before they discard
+	// changes made here.
 
 	let {
 		role,
@@ -40,7 +36,7 @@
 		model,
 		contextWindow,
 		notice,
-		onSave,
+		onDone,
 		onClose
 	}: {
 		role: { id: AssistantRole; name: string; hint: string; tip: string };
@@ -56,12 +52,11 @@
 		// The chosen model's context window, when the endpoint reported one or
 		// the writer typed one: it bounds the reply-length slider.
 		contextWindow: number | undefined;
-		// What to tell the writer as the window opens (a refusal that opened it
-		// again on the stored settings).
+		// What to tell the writer as the window opens (the provider changed
+		// while it was open, so it opened again).
 		notice: string | null;
-		// Saves the form with the edits made here: null once it landed, or what
-		// to tell the writer.
-		onSave: () => Promise<string | null>;
+		// The fields edited here, by name, with what they hold.
+		onDone: (edits: Record<string, string>) => void;
 		onClose: () => void;
 	} = $props();
 
@@ -80,6 +75,11 @@
 	let thinking = $state(saved.thinking);
 	// svelte-ignore state_referenced_locally
 	let effort = $state(saved.effort);
+	// svelte-ignore state_referenced_locally
+	const extraParams =
+		saved.extraParams && Object.keys(saved.extraParams).length > 0
+			? JSON.stringify(saved.extraParams, null, 2)
+			: '';
 
 	// Where a slider starts when you take the value off its default. Temperature
 	// begins at the midpoint, which is also what most endpoints use.
@@ -99,60 +99,57 @@
 	// and Escape works before anything inside has been touched.
 	let panelEl = $state<HTMLDivElement>();
 
-	let changed = $state(false);
+	// The fields edited here.
+	const edited = new SvelteSet<string>();
+	const changed = $derived(edited.size > 0);
 	let extraEl = $state<HTMLTextAreaElement>();
+	function onEdit(event: Event) {
+		for (const name of editedNames(event.target as HTMLInputElement)) edited.add(name);
+	}
 
 	// A number outside its bounds, or extra settings the server refuses (not a
 	// JSON object, or a field Codex sets itself), would be refused by the save,
 	// so Done stops and the browser points at the field instead. The server
 	// still owns the rules.
-	let saving = $state(false);
-	// svelte-ignore state_referenced_locally
-	let problem = $state<string | null>(notice);
-	async function done() {
-		if (saving) return;
+	function done() {
 		if (extraEl) extraEl.setCustomValidity(extraParamsProblem(extraEl.value));
 		const invalid = panelEl?.querySelector<HTMLInputElement | HTMLTextAreaElement>(':invalid');
 		if (invalid) {
 			invalid.reportValidity();
 			return;
 		}
-		// Opening a role to read what it is set to writes nothing.
-		if (!changed) {
-			onClose();
-			return;
+		// Opening a role to read what it is set to changes nothing.
+		if (changed) {
+			const edits: Record<string, string> = {};
+			for (const name of edited) {
+				const field = panelEl?.querySelector<HTMLInputElement>(`[name="${CSS.escape(name)}"]`);
+				if (field) edits[name] = field.value;
+			}
+			onDone(edits);
 		}
-		saving = true;
-		problem = null;
-		try {
-			problem = await onSave();
-		} finally {
-			saving = false;
-		}
-		if (problem === null) onClose();
+		onClose();
 	}
 
-	// Changes made here that are not saved, and no save of them on its way.
+	// Changes made here that Done has not handed to the page.
 	export function unsaved(): boolean {
-		return changed && !saving;
+		return changed;
 	}
 
-	// Closes the window, asking first when it holds unsaved changes. Whether
-	// it closed. The page also calls it when the writer leaves the page.
+	// Closes the window, asking first when it holds changes Done has not
+	// handed on.
 	let asking = false;
-	export async function cancel(): Promise<boolean> {
-		if (saving || asking) return false;
+	async function cancel() {
+		if (asking) return;
 		asking = true;
 		try {
 			const discard =
 				!changed ||
 				(await askConfirm({
 					title: 'Discard changes?',
-					body: `Your changes to ${role.name} are not saved.`,
+					body: `Your changes to ${role.name} will be lost.`,
 					confirmLabel: 'Discard changes'
 				}));
 			if (discard) onClose();
-			return discard;
 		} finally {
 			asking = false;
 		}
@@ -169,17 +166,13 @@
 	<div
 		class="modal-panel modal-lg"
 		bind:this={panelEl}
-		data-saved-apart
 		tabindex="-1"
 		role="dialog"
 		aria-modal="true"
 		aria-label="Tune {role.name}"
 		use:modal={{ close: () => void cancel() }}
-		onchange={(event) => {
-			event.stopPropagation();
-			changed = true;
-		}}
-		oninput={() => (changed = true)}
+		onchange={onEdit}
+		oninput={onEdit}
 	>
 		<div class="modal-head">
 			<div class="modal-head-main">
@@ -191,14 +184,14 @@
 			</div>
 		</div>
 
-		<div class="modal-body" inert={saving}>
+		<div class="modal-body">
 			<div class="field">
 				<label for="tune-thinking">Thinking</label>
 				<select
 					id="tune-thinking"
 					class="select"
 					name="{role.id}-thinking"
-					value={saved.thinking === true ? 'on' : saved.thinking === false ? 'off' : ''}
+					value={thinking === true ? 'on' : thinking === false ? 'off' : ''}
 					onchange={(event) => {
 						const value = event.currentTarget.value;
 						thinking = value === 'on' ? true : value === 'off' ? false : undefined;
@@ -221,7 +214,7 @@
 						id="tune-effort"
 						class="select"
 						name="{role.id}-effort"
-						value={saved.effort ?? ''}
+						value={effort ?? ''}
 						onchange={(event) =>
 							(effort = (event.currentTarget.value || undefined) as EffortLevel | undefined)}
 					>
@@ -347,9 +340,7 @@
 						spellcheck="false"
 						autocomplete="off"
 						placeholder={'{"top_p": 0.9}'}
-						value={saved.extraParams && Object.keys(saved.extraParams).length > 0
-							? JSON.stringify(saved.extraParams, null, 2)
-							: ''}></textarea>
+						value={extraParams}></textarea>
 					<p class="field-hint">
 						JSON sent with this role's requests only, laid over the settings on your endpoint. Use
 						it when one role needs something different, such as a switch that turns reasoning off
@@ -362,18 +353,14 @@
 
 		<div class="modal-foot">
 			<div class="modal-foot-note">
-				{#if problem}
-					<p class="field-hint fs-error" role="alert">{problem}</p>
+				{#if notice}
+					<p class="field-hint fs-error" role="alert">{notice}</p>
 				{:else}
-					{saving ? 'Saving...' : 'Saved when you press Done.'}
+					Press Done, then Save under Models per role.
 				{/if}
 			</div>
-			<button class="btn btn-sm btn-ghost" type="button" disabled={saving} onclick={cancel}>
-				Cancel
-			</button>
-			<button class="btn btn-sm btn-primary" type="button" disabled={saving} onclick={done}>
-				Done
-			</button>
+			<button class="btn btn-sm btn-ghost" type="button" onclick={cancel}>Cancel</button>
+			<button class="btn btn-sm btn-primary" type="button" onclick={done}> Done </button>
 		</div>
 	</div>
 </div>

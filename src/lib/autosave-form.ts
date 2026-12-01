@@ -1,4 +1,4 @@
-import { applyAction, type ActionResult, type SubmitFunction } from '$app/forms';
+import { type ActionResult, type SubmitFunction } from '$app/forms';
 import type { BeforeNavigate } from '$app/navigation';
 import { browser } from '$app/env';
 import { goto, refreshAll } from '$app/navigation';
@@ -51,10 +51,7 @@ import { limitTime } from '#lib/submit-time-limit';
 // saves the form along with what it does (Test connection), so it is queued
 // like a save, but never merged into a plain save, and goes after the save
 // made before it. A press whose button is gone by the time it is sent goes as
-// a plain save. A press marked data-no-autosave saves nothing (Discover
-// models): it is sent at once, beside the form's saves, and nothing waits for
-// it (#1953). Its button names the scope its failure is shown under
-// (data-scope).
+// a plain save.
 //
 // Every answer is applied, except as showAnswer says. Only the reload of the
 // page data is skipped while more of the form's saves are queued: it would
@@ -84,16 +81,7 @@ export const autosaveSubmit: SubmitFunction = ({
 		for (const [key, value] of save.data) formData.append(key, value);
 	} else {
 		const press = submitter && isPressOf(submitter, formElement) ? submitter : null;
-		if (formElement.dataset?.editedOnly !== undefined) keepEdited(formElement, formData);
-		save = { data: formData, submitter: press, at: edits, seq: ++made, waiting: [] };
-		if (awaiting && !press) {
-			save.waiting.push(awaiting);
-			awaiting = null;
-		}
-		if (press && 'noAutosave' in press.dataset) {
-			if (controller) limitTime(controller, PRESS_TIME_LIMIT_MS);
-			return answerPress(formElement, save);
-		}
+		save = { data: formData, submitter: press, at: edits, seq: ++made };
 		if (sending.has(formElement)) {
 			cancel();
 			queue(formElement, save);
@@ -120,12 +108,6 @@ export const autosaveSubmit: SubmitFunction = ({
 		savesInFlight -= 1;
 		const queued = queues.get(formElement) ?? [];
 		const more = queued.length > 0;
-		// A press is not counted as a save of what the writer typed: its action
-		// can answer with a failure after the save landed (a failed test).
-		// A press whose own step failed after its save landed says so (landed).
-		if (result.type === 'success' || (result.type === 'failure' && result.data?.landed === true)) {
-			markSaved(formElement, save);
-		}
 		const stale = result.type === 'failure' && result.status === 409;
 		if (result.type === 'error') markFailed(formElement);
 		else if (plain) {
@@ -192,41 +174,10 @@ export const autosaveSubmit: SubmitFunction = ({
 		if (result.type !== 'success') leavingTo = null;
 		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
-	return async (opts) => {
-		try {
-			await answer(opts);
-		} finally {
-			answered(save, opts.result);
-		}
-	};
+	return answer;
 };
 
 type Update = (opts?: { reset?: boolean; refreshAll?: boolean }) => Promise<void>;
-
-// The answer to a press that saves nothing. It holds no save and no
-// navigation. While a save of the form is in flight or queued, that save's
-// own reload brings the page data; one now would put the stored values back
-// over the writer's changes on show.
-//
-// An error is shown as the press's own failure, under the scope its button
-// names (data-scope): applying it would replace the page with kit's error
-// page, and the form has nothing unsaved because of it (#1961).
-function answerPress(form: HTMLFormElement, press: Save) {
-	return async ({ result, update }: { result: ActionResult; update: Update }) => {
-		if (result.type === 'error') {
-			await applyAction({
-				type: 'failure',
-				status: result.status ?? 500,
-				location: result.location ?? page.url.href,
-				data: { scope: press.submitter?.dataset.scope, message: PRESS_FAILED }
-			});
-			return;
-		}
-		if (!showAnswer(form, press, result)) return;
-		const held = sending.has(form) || renamesInFlight > 0 || redirecting > 0;
-		await reloadKeepingTyped(() => update({ reset: false, refreshAll: held ? false : undefined }));
-	};
-}
 
 // How long a save may take before it is given up on. A press can wait on a
 // slow model (Test connection, Discover models), so it gets longer.
@@ -241,44 +192,8 @@ type Save = {
 	submitter: HTMLElement | null;
 	at: number;
 	seq: number;
-	// submitAndWait calls waiting for this save's answer.
-	waiting: ((result: ActionResult | null) => void)[];
 };
 
-// The answer to a save, for the submitAndWait calls waiting on it; null when
-// it was never sent.
-function answered(save: Save, result: ActionResult | null) {
-	for (const resolve of save.waiting.splice(0)) resolve(result);
-}
-
-let awaiting: ((result: ActionResult | null) => void) | null = null;
-
-// Saves the form as a plain save and resolves with that save's answer: the
-// action's result, an error for no answer in time, or null when the save was
-// never sent (the browser's field checks stopped it, or the form left the
-// page while it was queued). A save that a later plain save replaces in the
-// queue is answered by that one, which carries its fields. A window holding
-// fields of the form (Tune) uses it to stay open until its fields are saved.
-//
-// The browser's field checks are skipped: the caller checks its own fields,
-// and a box elsewhere on the form that the writer left invalid must not stop
-// this save (the server still refuses what it cannot store).
-export function submitAndWait(form: HTMLFormElement): Promise<ActionResult | null> {
-	return new Promise((resolve) => {
-		awaiting = resolve;
-		const noValidate = form.noValidate;
-		form.noValidate = true;
-		try {
-			form.requestSubmit();
-		} finally {
-			form.noValidate = noValidate;
-			if (awaiting === resolve) {
-				awaiting = null;
-				resolve(null);
-			}
-		}
-	});
-}
 // Saves and presses made so far, on any form.
 let made = 0;
 // Forms with a save in flight, and the saves queued behind it.
@@ -333,8 +248,6 @@ function queue(form: HTMLFormElement, save: Save) {
 	if (!queued) queues.set(form, (queued = []));
 	const last = queued.at(-1);
 	if (save.submitter === null && last?.submitter === null) {
-		mergeEdited(form, last, save);
-		save.waiting.push(...last.waiting);
 		queued[queued.length - 1] = save;
 		return;
 	}
@@ -366,12 +279,6 @@ export function saveHeld(form: HTMLFormElement): boolean {
 	return (queues.get(form)?.length ?? 0) > 0;
 }
 
-// Whether a press (Test connection) of the form is queued behind the save in
-// flight.
-export function pressHeld(form: HTMLFormElement): boolean {
-	return queues.get(form)?.some((save) => save.submitter !== null) ?? false;
-}
-
 function sendNext(form: HTMLFormElement) {
 	sending.delete(form);
 	const queued = queues.get(form);
@@ -394,7 +301,6 @@ function sendNext(form: HTMLFormElement) {
 	savesInFlight -= 1;
 	if (!sending.has(form)) {
 		savesInFlight -= queued.length;
-		for (const dropped of [next, ...queued]) answered(dropped, null);
 		queued.length = 0;
 		// A form no longer on the page has nothing left to save. One still on it
 		// says its change was not saved, and the next blur tries again.
@@ -441,15 +347,9 @@ function markLanded(form: HTMLFormElement, sentAt: number) {
 
 if (browser) {
 	document.addEventListener(
-		'change',
-		(event) => markEdited(event.target as Element | null, 'change'),
-		true
-	);
-	document.addEventListener(
 		'input',
 		(event) => {
 			const field = event.target as Element | null;
-			markEdited(field, 'input');
 			if (!isTypedField(field)) return;
 			edits += 1;
 			if (!typed.has(field)) forgetGone();
@@ -462,146 +362,6 @@ if (browser) {
 		},
 		true
 	);
-}
-
-// A form marked data-edited-only posts only the fields the writer edited
-// since a save carrying them landed, and its hidden fields, and its server
-// writes only what is posted. A tab loaded earlier then never puts back a
-// value it did not touch, and per field the last edit to land wins. An edit
-// stays marked until a save that carried it lands: after a save that failed,
-// was refused, or whose answer was lost, the next save sends it again while
-// the field is still on the form. A mark never outlives the control that made
-// it: once that control or its field has left the form, the edit goes, saved
-// or not, even if a control of the same name comes back (a Tune window
-// reopened). A window that holds fields (Tune) waits for its own save to land
-// before it closes (submitAndWait). A refusal with status 409 keeps the
-// edits like any refusal; the page decides what the reload it brings means
-// for them (on the account page, edits made for a connection that is no
-// longer stored go).
-//
-// A control whose edit stands for other named fields (a slider beside its
-// number box, one box of a price pair) names them in data-edits: one name,
-// or a JSON array of names when a name may hold a space (a model id). A
-// control whose change makes an earlier edit of another field meaningless (a
-// new embeddings model, for a price sent for the old one) names that field in
-// data-drops-edits: when the control's change event fires (a text box fires
-// it only when its value really changed), that field's unsaved edit goes and
-// the field shows its stored value again (its data-stored, or empty), which
-// the reload then brings up to date.
-// A mark made on the field itself also holds what the writer left in it,
-// since a reload of the page data can write a box or a list back to the
-// stored value while its edit is unsaved.
-type Mark = { at: number; control: Element; value?: string; checked?: boolean };
-const edited = new WeakMap<HTMLFormElement, Map<string, Mark>>();
-
-function namesIn(attribute: string | undefined): string[] {
-	if (!attribute?.startsWith('[')) return attribute ? [attribute] : [];
-	try {
-		const names: unknown = JSON.parse(attribute);
-		if (Array.isArray(names)) return names.filter((name) => typeof name === 'string' && name);
-	} catch {
-		// Not a list: no names.
-	}
-	return [];
-}
-
-function markEdited(target: Element | null, type: string) {
-	// A form control: an input, a select or a textarea.
-	const field = target as Partial<HTMLInputElement> | null;
-	const form = field?.form;
-	if (!form || form.dataset?.editedOnly === undefined) return;
-	const names = field.dataset?.edits
-		? namesIn(field.dataset.edits)
-		: field.name
-			? [field.name]
-			: [];
-	if (names.length === 0) return;
-	let marks = edited.get(form);
-	if (!marks) edited.set(form, (marks = new Map()));
-	edits += 1;
-	if (type === 'change') {
-		for (const name of namesIn(field.dataset?.dropsEdits)) {
-			if (marks.delete(name)) showStored(form, name);
-		}
-	}
-	for (const [name, mark] of [...marks]) if (!mark.control.isConnected) marks.delete(name);
-	for (const name of names) {
-		const own = field.name === name;
-		marks.set(name, {
-			at: edits,
-			control: field as Element,
-			...(own ? { value: field.value, checked: field.checked } : {})
-		});
-	}
-}
-
-function keepEdited(form: HTMLFormElement, data: FormData) {
-	const marks = edited.get(form) ?? new Map<string, Mark>();
-	for (const name of new Set(data.keys())) {
-		const field = form.elements.namedItem(name);
-		const hidden = field instanceof HTMLInputElement && field.type === 'hidden';
-		if (!hidden && !marks.has(name)) data.delete(name);
-	}
-	for (const [name, mark] of [...marks]) {
-		const field = form.elements.namedItem(name);
-		if (!field || !mark.control.isConnected) {
-			marks.delete(name);
-			data.delete(name);
-		}
-		// An unchecked box posts nothing.
-		else if (!data.has(name) && field instanceof HTMLInputElement && field.type === 'checkbox')
-			data.set(name, '');
-	}
-}
-
-// A plain save that replaces a queued one also carries the edits only the
-// replaced one had, unless an edit since made one meaningless
-// (data-drops-edits).
-function mergeEdited(form: HTMLFormElement, replaced: Save, save: Save) {
-	if (form.dataset?.editedOnly === undefined) return;
-	const marks = edited.get(form);
-	for (const name of new Set(replaced.data.keys())) {
-		if (save.data.has(name)) continue;
-		if (form.elements.namedItem(name) && !marks?.has(name)) continue;
-		for (const value of replaced.data.getAll(name)) save.data.append(name, value);
-	}
-}
-
-// The marks of the edits a landed save carried; an edit made since stays.
-function markSaved(form: HTMLFormElement, save: Save) {
-	const marks = edited.get(form);
-	if (!marks) return;
-	for (const name of save.data.keys()) {
-		if ((marks.get(name)?.at ?? Infinity) <= save.at) marks.delete(name);
-	}
-}
-
-// Forgets the edits of the fields `drop` names, leaving the fields as they
-// are (a closed Tune window's, or a form the page builds again).
-export function forgetEdits(form: HTMLFormElement, drop: (name: string) => boolean) {
-	const marks = edited.get(form);
-	for (const name of [...(marks?.keys() ?? [])]) if (drop(name)) marks!.delete(name);
-}
-
-// The fields of the form whose edits are still marked, with what the writer
-// left in them when it is known, for a page that builds the form again and
-// keeps what they hold.
-export function editedFields(
-	form: HTMLFormElement
-): { name: string; value?: string; checked?: boolean }[] {
-	const marks = edited.get(form);
-	return [...(marks?.entries() ?? [])]
-		.filter(([, mark]) => mark.control.isConnected)
-		.map(([name, mark]) => ({ name, value: mark.value, checked: mark.checked }));
-}
-
-// Puts a field back to its stored value and forgets its typed text, so the
-// reload cannot put that text back.
-function showStored(form: HTMLFormElement, name: string) {
-	const field = form.elements.namedItem(name);
-	if (!(field instanceof HTMLInputElement)) return;
-	field.value = field.dataset.stored ?? '';
-	typed.delete(field);
 }
 
 function forgetGone() {
@@ -652,7 +412,6 @@ export const failedSaves = new SvelteSet<HTMLFormElement>();
 // is being tried again.
 const unsaved = new Set<HTMLFormElement>();
 export const NOT_SAVED = 'Your change was not saved. Check your connection and try again.';
-const PRESS_FAILED = 'Something went wrong. Check your connection and try again.';
 
 // The writer tried to leave and was held, so show them why: back on the
 // section the form sits on, if they have since moved off it, with the message
@@ -666,23 +425,14 @@ async function showNotSaved(form: HTMLFormElement, startedAt: string | null) {
 	form.querySelector('.fs-error')?.scrollIntoView({ block: 'nearest' });
 }
 
-// A blur inside a part of the form that saves its fields on its own (the Tune
-// window, marked data-saved-apart) does not retry the form's save: it would
-// send that part's edits before the writer is done with them.
 function retryOnBlur(event: FocusEvent) {
 	const form = event.currentTarget as HTMLFormElement;
-	if (event.target instanceof Element && event.target.closest('[data-saved-apart]')) {
-		form.addEventListener('focusout', retryOnBlur, { once: true });
-		return;
-	}
 	if (failedSaves.has(form) && event.target instanceof Element) {
 		saveUnlessRefocused(form, event.target);
 	}
 }
 
-// Use as a form's onchange handler: any control change submits the form. A
-// control marked data-no-autosave only changes the view (a filter box), so its
-// changes do not save.
+// Use as a form's onchange handler: any control change submits the form.
 //
 // A typed field's change event also fires when another field's save lands and
 // kit's focus reset blurs it for a moment (keepEditorFocus puts it back). That
@@ -690,7 +440,6 @@ function retryOnBlur(event: FocusEvent) {
 // field is marked and saves on its next real blur instead.
 export function autosubmitForm(event: Event & { currentTarget: HTMLFormElement }) {
 	const control = event.target as HTMLElement | null;
-	if (control?.dataset && 'noAutosave' in control.dataset) return;
 	const form = event.currentTarget;
 	if (!isTypedField(control)) {
 		form.requestSubmit();
@@ -881,33 +630,4 @@ export function flushBeforeNavigate(navigation: BeforeNavigate) {
 			if (savesInFlight === 0 && savesStarting === 0) continueLeaving();
 		})
 	);
-}
-
-// autosaveSubmit for a form with a key box. Once a key is stored the box
-// empties, so it is never sent again with a later save; the placeholder then
-// says a key is saved. Only the save that carried the key empties it, and only
-// while the box still holds that key: an earlier save that lands late must not
-// empty a key typed after it was sent. `stored` says whether a result stored
-// the key.
-export function savingKey(name: string, stored: (result: ActionResult) => boolean): SubmitFunction {
-	return async (input) => {
-		const after = await autosaveSubmit(input);
-		// Queued behind the save in flight.
-		if (typeof after !== 'function') return;
-		// Read after autosaveSubmit, which puts a queued save's fields in place.
-		const sent = input.formData.get(name);
-		return async (opts) => {
-			await after(opts);
-			const field = input.formElement.elements.namedItem(name);
-			if (
-				typeof sent === 'string' &&
-				sent !== '' &&
-				field instanceof HTMLInputElement &&
-				field.value === sent &&
-				stored(opts.result)
-			) {
-				field.value = '';
-			}
-		};
-	};
 }
