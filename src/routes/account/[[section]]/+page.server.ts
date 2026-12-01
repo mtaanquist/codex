@@ -655,6 +655,8 @@ export const actions: Actions = {
 		const enabled = data.get('killSwitch') !== 'on';
 		const result = await patchAssistant(locals.user!.id, { enabled });
 		if (!result.ok) return fail(400, { scope: 'assistant-kill', message: result.reason });
+		// A running index would only stop at its next request.
+		if (!enabled) await cancelEmbeddingsJobs(locals.user!.id);
 		return { scope: 'assistant-kill', saved: true };
 	},
 	saveAssistantIdentity: async ({ request, locals }) => {

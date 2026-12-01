@@ -34,6 +34,8 @@ let otherBase: string;
 let otherPort: number;
 let requests: { input: string[]; authorization?: string; port?: number }[] = [];
 let failNext = 0;
+// Runs while a request is in flight, before the server replies.
+let duringRequest: (() => Promise<void>) | null = null;
 
 const http = egressHttpRequest({ policy: 'open', allowlist: [] });
 const noSleep = async () => {};
@@ -46,8 +48,9 @@ beforeAll(async () => {
 	const handler: Parameters<typeof createServer>[1] = (req, res) => {
 		let raw = '';
 		req.on('data', (chunk) => (raw += chunk));
-		req.on('end', () => {
+		req.on('end', async () => {
 			const { input } = JSON.parse(raw) as { input: string[] };
+			if (duringRequest) await duringRequest();
 			requests.push({
 				input,
 				authorization: req.headers.authorization,
@@ -86,6 +89,7 @@ beforeEach(async () => {
 	userId = user.id;
 	requests = [];
 	failNext = 0;
+	duringRequest = null;
 });
 
 afterAll(async () => {
@@ -439,6 +443,44 @@ describe('embed', () => {
 		expect(rows.every((row) => row.role === 'embeddings' && row.provider === 'custom')).toBe(true);
 		expect(rows.map((row) => row.promptTokens).sort()).toEqual([20, EMBED_BATCH_SIZE * 10]);
 		expect(rows[0].price).toEqual({ prompt: 0.0000001, completion: 0 });
+	});
+
+	it('stops a long run when the kill switch is engaged during a request (#1965)', async () => {
+		await assistantOn();
+		await setUp();
+		const texts = Array.from({ length: EMBED_BATCH_SIZE + 2 }, (_, i) => `text ${i}`);
+		duringRequest = () => assistantOn(false);
+		await expect(embed(db, userId, texts, {}, { http })).rejects.toBeInstanceOf(
+			EmbeddingsDisabledError
+		);
+		expect(requests).toHaveLength(1);
+		// The request that was sent is still recorded.
+		expect(await db.select().from(assistantUsage)).toHaveLength(1);
+	});
+
+	it('stops a long run when its story is muted during a request (#1965)', async () => {
+		await assistantOn();
+		await setUp();
+		const story = await pool.query<{ id: string }>(
+			`with u as (
+				insert into universes (owner_id, name, slug) values ($1, 'U', 'u') returning id
+			)
+			insert into stories (universe_id, owner_id, title, slug)
+			select u.id, $1, 'S', 's' from u returning id`,
+			[userId]
+		);
+		const storyId = story.rows[0].id;
+		const texts = Array.from({ length: EMBED_BATCH_SIZE + 2 }, (_, i) => `text ${i}`);
+		duringRequest = async () => {
+			await pool.query(
+				`update stories set llm_config = '{"enabled": false}'::jsonb where id = $1`,
+				[storyId]
+			);
+		};
+		await expect(embed(db, userId, texts, { storyId }, { http })).rejects.toBeInstanceOf(
+			EmbeddingsDisabledError
+		);
+		expect(requests).toHaveLength(1);
 	});
 
 	it('retries a server that is busy for a moment', async () => {
