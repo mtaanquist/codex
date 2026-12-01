@@ -472,8 +472,8 @@ need, such as turning them off or clearing the base URL, the model name, or a
 key the provider needs, also stops indexing, and the save message says so.
 Nothing is deleted when you change: go back to the old model and server and the
 index is up to date again, as long as you did not start indexing that universe
-with the new one. If indexing again
-stops early too, the universe reads "Not finished" and you select Continue.
+with the new one. If indexing stops before the end, the universe reads "Not
+finished": select Continue.
 Delete index stops any indexing that is running and deletes what was indexed for
 that universe. A universe you indexed stays in the list after you turn
 embeddings off, so you can still delete its index. Indexing never changes your

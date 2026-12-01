@@ -11,9 +11,9 @@ version, date, branch or PR where it had one.
 ## Notes from the Open list
 
 v4.1.0 account page, one "connection changed" event (2026-12-01,
-`fix/round17`, #2026 #2027 #2028 #2030). #2004 kept a key typed for one connection
-from being stored for another, and #2025 dropped the other edits only on
-the form's own 409 and on a change of connection made on the page. Every
+`fix/round17`, #2026 #2027 #2028 #2030). #2004 kept a key typed for one
+connection from being stored for another, and #2025 dropped the other edits only
+on the form's own 409 and on a change of connection made on the page. Every
 other way the page learns of a new stored connection (another form's save,
 the reload after indexing, a change refused or left unanswered) rewrote the
 shown connection the forms post while their unsaved edits stayed marked, so
@@ -24,23 +24,22 @@ event (`rebuildForConnection`): every mark on the forms bound to that
 connection goes but the key box's, the forms are built again from the
 reloaded data with the `{#key}` counters, the key box keeps its text unless
 it was typed for another connection (then it empties with the hint), and
-focus goes back to the control it was on, by id or by its place in the
-form. This replaced three paths: the `rebuildOnStale` submit wrapper, the
-`forgetStale` step in `autosave-form` (a 409 now keeps marks like any
-refusal and the reload it brings triggers the event), and `clearEdits` after
-a landed change (the rebuild shows what the server cleared). A key typed for
-the old connection now empties as soon as the reload shows the new one,
-rather than at the next save's 409. An open Tune window is not rebuilt
-under the writer: it opens again on the stored settings with a notice
-(unless its own save is on its way, which answers for itself, and never
-while another save of the form is queued, so it does not reopen on old
-data), and the table is rebuilt when it closes, with focus back on that
-role's Tune button. Leaving the page with unsaved Tune changes now asks, as
-Cancel does, instead of discarding them or saving them through the retry of
-a failed save; the page asks the window before its autosave flush. A price
-whose edit a new embeddings model drops (`data-drops-edits`) is emptied too,
-rather than left on show beside "Saved.". A rebuild can still drop an edit
-the writer made for the new connection in the moment before the reload
+focus goes back to the control it was on, by id, name or Tune role. This
+replaced three paths: the `rebuildOnStale` submit wrapper, the `forgetStale`
+step in `autosave-form` (a 409 now keeps marks like any refusal and the reload
+it brings triggers the event), and `clearEdits` after a landed change (the
+rebuild shows what the server cleared). A key typed for the old connection now
+empties as soon as the reload shows the new one, rather than at the next
+save's 409. An open Tune window is not rebuilt under the writer: it opens again
+on the stored settings with a notice (unless its own save is on its way, which
+answers for itself, and never while another save of the form is queued, so it
+does not reopen on old data), and the table is rebuilt when it closes, with
+focus back on that role's Tune button. Leaving the page with unsaved Tune
+changes now asks, as Cancel does, instead of discarding them or saving them
+through the retry of a failed save; the page asks the window before its autosave
+flush. A price whose edit a new embeddings model drops (`data-drops-edits`) is
+emptied too, rather than left on show beside "Saved.". A rebuild can still drop
+an edit the writer made for the new connection in the moment before the reload
 landed; the server would have refused it anyway, and the form shows the
 stored values.
 
