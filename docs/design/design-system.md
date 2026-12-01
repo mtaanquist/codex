@@ -554,11 +554,11 @@ primitive's own class too, but do not copy the pattern.
   when the key box was first typed into (`keyBox` in `AccountAssistant.svelte`),
   since the box keeps its text across a reload of the page data, and the
   server refuses a save shown for another connection with a 409, which
-  reloads the page data. A form marked `data-edited-only` (the Assistant's Identity,
-  Endpoint, Models and Embeddings forms) posts only the fields the writer
-  edited (an `input` or `change` event) since a save carrying them answered
-  success (or a press's failure marked `landed`, when its save step stored
-  them), plus its hidden fields; an edited checkbox posts an empty value
+  reloads the page data. A form marked `data-edited-only` (the Assistant's
+  Identity, Endpoint, Models and Embeddings forms) posts only the fields the
+  writer edited (an `input` or `change` event) since a save carrying them
+  answered success (or a press's failure marked `landed`, when its save step
+  stored them), plus its hidden fields; an edited checkbox posts an empty value
   when unchecked. A control whose edit stands for other named fields names
   them in `data-edits` (one name, or a JSON array when a name can hold a
   space, as a model id can): a Tune slider names its number box, and each box
@@ -582,10 +582,10 @@ primitive's own class too, but do not copy the pattern.
   refusal or "Not saved. Check your connection and press Done again." in the
   window; Cancel, Escape, a click outside and leaving the page ask before
   discarding unsaved changes (the page asks the window, `holdsLeaving`,
-  before its autosave flush), and closing forgets the window's edits. A blur inside such a part
-  (`data-saved-apart`) does not retry a failed save of the form. An unsaved
-  edit in the price boxes of a model no longer picked goes with its row,
-  since a price only matters for a model in use. "The stored connection
+  before its autosave flush), and closing forgets the window's edits. A blur
+  inside such a part (`data-saved-apart`) does not retry a failed save of the
+  form. An unsaved edit in the price boxes of a model no longer picked goes with
+  its row, since a price only matters for a model in use. "The stored connection
   changed" is one event on the page (`rebuildForConnection` in
   `AccountAssistant.svelte`): the page watches the Assistant's provider and
   base URL, and the embeddings ones, in its data, and whatever reload
@@ -610,9 +610,9 @@ primitive's own class too, but do not copy the pattern.
   embeddings model saved elsewhere also drops an unsaved embeddings price
   edit and rebuilds the form. The actions write only the fields posted and check
   nothing against the page but the shown connection, so per field the last
-  edit to land wins and a stale tab never writes a field it did not edit. The Models save
-  lays its posted picks, tuning, context windows and prices over the stored
-  maps under the users-row lock (`patch` in `SaveAccountInput`). A button
+  edit to land wins and a stale tab never writes a field it did not edit. The
+  Models save lays its posted picks, tuning, context windows and prices over the
+  stored maps under the users-row lock (`patch` in `SaveAccountInput`). A button
   without `formaction` posts to the form's own action and counts as a plain
   save.
   While more of a form's saves are queued, an answer skips its reload of the
