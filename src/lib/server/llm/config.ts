@@ -706,18 +706,22 @@ export async function accountLlmView(db: Database, userId: string): Promise<Acco
 	};
 }
 
+// A field left out keeps what is stored when the save is written (the
+// partial-save pattern): the stored config is read under a row lock in the
+// write's transaction, so a save from one form never writes back another
+// form's field as it was before that form's save landed (#1973).
 export type SaveAccountInput = {
-	enabled: boolean;
-	assistantName: string;
-	persona: Persona;
+	enabled?: boolean;
+	assistantName?: string;
+	persona?: Persona;
 	// Absent keeps the stored provider, which is 'custom' (a bring-your-own
 	// endpoint) for an account that has never picked one.
 	provider?: ProviderId;
-	endpoint: string;
+	endpoint?: string;
 	// Blank keeps the stored key, so the writer can edit other fields without
 	// re-entering it (the SMTP/S3 pattern).
-	apiKey: string;
-	models: ModelMap;
+	apiKey?: string;
+	models?: ModelMap;
 	tuning?: TuningMap;
 	// Account-wide extra request fields; absent keeps what is stored, {} clears
 	// it (the modelContextManual pattern).
@@ -743,8 +747,7 @@ export type SaveAccountInput = {
 	supportsTools?: boolean;
 	// The provider the form was shown for. When it is no longer the stored
 	// one, nothing is saved: a switch that landed after the form was shown
-	// cleared what the form would put back (#1956). Checked under a lock, so a
-	// switch cannot land between the check and the write (#1967).
+	// cleared what the form would put back (#1956).
 	shownProvider?: ProviderId;
 };
 
@@ -791,14 +794,46 @@ export async function saveAccountLlmConfig(
 	userId: string,
 	input: SaveAccountInput
 ): Promise<SaveResult> {
-	const existing = await accountLlmConfig(db, userId);
+	return db.transaction(async (tx) => {
+		const [row] = await tx
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId))
+			.for('update');
+		return writeAccountLlmConfig(
+			tx,
+			userId,
+			normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>),
+			input
+		);
+	});
+}
+
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+async function writeAccountLlmConfig(
+	tx: Tx,
+	userId: string,
+	existing: StoredAccountConfig,
+	input: SaveAccountInput
+): Promise<SaveResult> {
 	// Absent keeps the stored provider (the partial-save pattern).
 	const provider =
 		input.provider === undefined ? existing.provider : normaliseProviderId(input.provider);
+	if (
+		input.shownProvider !== undefined &&
+		(existing.provider !== input.shownProvider || provider !== existing.provider)
+	) {
+		return {
+			ok: false,
+			reason: 'Not saved, because the provider changed. Pick the models for the new provider.',
+			providerChanged: true
+		};
+	}
 	// A preset owns its endpoint: the stored URL comes from the preset table, not
 	// the form, so a stale or tampered field cannot point a preset elsewhere.
 	const preset = providerPreset(provider);
-	const endpoint = preset ? preset.baseUrl : input.endpoint.trim();
+	const endpoint = preset ? preset.baseUrl : (input.endpoint ?? existing.endpoint).trim();
 	if (endpoint) {
 		let url: URL;
 		try {
@@ -857,7 +892,7 @@ export async function saveAccountLlmConfig(
 	const supportsStreaming = preset?.adapter === 'anthropic' ? true : input.supportsStreaming;
 	const supportsTools = preset?.adapter === 'anthropic' ? true : input.supportsTools;
 	const tuning = input.tuning === undefined ? existing.tuning : normaliseTuning(input.tuning);
-	const models = normaliseModels(input.models);
+	const models = input.models === undefined ? existing.models : normaliseModels(input.models);
 	const extraParams =
 		input.extraParams === undefined ? undefined : (normaliseExtraParams(input.extraParams) ?? {});
 	const pricingManual =
@@ -869,9 +904,9 @@ export async function saveAccountLlmConfig(
 		(pricingManual === undefined || carried(pricingManual, existing.modelPricingManual ?? {}));
 	const clearedPrices = dropPrices ? Object.keys(existing.modelPricingManual ?? {}) : [];
 	const value: StoredAccountConfig = {
-		enabled: input.enabled,
-		assistantName: normaliseAssistantName(input.assistantName),
-		persona: normalisePersona(input.persona),
+		enabled: input.enabled ?? existing.enabled,
+		assistantName: normaliseAssistantName(input.assistantName ?? existing.assistantName),
+		persona: normalisePersona(input.persona ?? existing.persona),
 		provider,
 		endpoint,
 		apiKeyEnc,
@@ -928,47 +963,27 @@ export async function saveAccountLlmConfig(
 	const { toolCallBudget, ...rest } = value;
 	const limit = input.toolCallBudget === undefined ? {} : { toolCallLimit: toolCallBudget };
 	const stored: Record<string, unknown> = { ...rest, ...limit, ...spend, ...snapshots };
-	const saved = await db.transaction(async (tx) => {
-		if (input.shownProvider !== undefined) {
-			const [row] = await tx
-				.select({ llmConfig: users.llmConfig })
-				.from(users)
-				.where(eq(users.id, userId))
-				.for('update');
-			const now = normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>);
-			// Nor the one this save read, which it writes back.
-			if (now.provider !== input.shownProvider || now.provider !== provider) return false;
-		}
+	await tx
+		.update(users)
+		.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(stored)}::jsonb` })
+		.where(eq(users.id, userId));
+	if (providerChanged) {
+		// The picks on universes and stories name the old provider's models
+		// too, and would be sent to the new one. A story's mute stays.
 		await tx
-			.update(users)
-			.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(stored)}::jsonb` })
-			.where(eq(users.id, userId));
-		if (providerChanged) {
-			// The picks on universes and stories name the old provider's models
-			// too, and would be sent to the new one. A story's mute stays.
-			await tx
-				.update(universes)
-				.set({
-					llmConfig: sql`${universes.llmConfig} - 'models'`,
-					updatedAt: sql`${universes.updatedAt}`
-				})
-				.where(and(eq(universes.ownerId, userId), sql`${universes.llmConfig} ? 'models'`));
-			await tx
-				.update(stories)
-				.set({
-					llmConfig: sql`${stories.llmConfig} - 'models'`,
-					updatedAt: sql`${stories.updatedAt}`
-				})
-				.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
-		}
-		return true;
-	});
-	if (!saved) {
-		return {
-			ok: false,
-			reason: 'Not saved, because the provider changed. Pick the models for the new provider.',
-			providerChanged: true
-		};
+			.update(universes)
+			.set({
+				llmConfig: sql`${universes.llmConfig} - 'models'`,
+				updatedAt: sql`${universes.updatedAt}`
+			})
+			.where(and(eq(universes.ownerId, userId), sql`${universes.llmConfig} ? 'models'`));
+		await tx
+			.update(stories)
+			.set({
+				llmConfig: sql`${stories.llmConfig} - 'models'`,
+				updatedAt: sql`${stories.updatedAt}`
+			})
+			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
 	}
 	return clearedPrices.length > 0 ? { ok: true, clearedPrices } : { ok: true };
 }

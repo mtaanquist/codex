@@ -10,6 +10,28 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 10, autosave (2026-12-01, `fix/v4.1-review-10-autosave`,
+#1973 #1974 #1975, part of #1977). The owed reload from round 9 was taken
+out again. Paid on an error, it ran when the connection was gone, and kit
+then fell back to its error page or a full page load, losing what the
+writer had typed (#1974); paid on a refusal, it put the stored values back
+over the failing form's checkboxes and selects, which Svelte does not keep
+the way the typed-text guard does, so the retry saved the old values
+(#1975). A refusal or an error now never reloads, except a `fail(409)`,
+which says the page data is out of date; any other skipped reload waits for
+the next success, which kit reloads on. #1966's case (a failed Test
+connection after a provider switch) now costs one refused Models save, whose
+409 reloads the page. Snapshotting the non-text controls around the reload
+was considered and left out as more machinery for the queue. The Assistant
+config save now reads the stored config under a row lock in its write's
+transaction, and each field a save leaves out keeps what is stored then, so
+a save from one form no longer writes back another form's fields as it read
+them, including `enabled` after the kill switch (#1973). The partial-save
+wrapper on the account page was removed: the forms call
+`saveAccountLlmConfig` with only their own fields. The race tests hold
+another transaction's update open and wait for the save to be blocked by
+that backend's pid, failing if it never is.
+
 v4.1.0 review round 9, autosave (2026-12-01, `fix/v4.1-review-9-autosave`,
 #1964 #1966 #1967 #1968, parts of #1969 and #1970). Small changes, no new
 machinery. An answer that skipped its reload because more saves were queued

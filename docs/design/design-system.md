@@ -526,9 +526,12 @@ primitive's own class too, but do not copy the pattern.
   a provider that is no longer stored is refused with a 409. A button
   without `formaction` posts to the form's own action and counts as a plain
   save. While more of a form's saves are queued, an answer skips its reload
-  of the page data; the last answer reloads for all of them, also when it
-  is a refusal or an error, and an action's `fail(409)` (the page data is
-  out of date) reloads it too. Every
+  of the page data, and a later success with nothing queued reloads for all
+  of them. A refusal
+  or an error never reloads, since a reload would put the stored values back
+  over the failing form's changes (a box the writer unchecked) and kit may
+  leave the page when the connection is gone; only an action's `fail(409)`
+  (the page data is out of date) reloads first. Every
   answer is shown, except that a plain "Saved." from a save made before a
   press's answer or a save's notice was shown does not replace it, and a
   save's notice replaced by the answer to something made before the notice
