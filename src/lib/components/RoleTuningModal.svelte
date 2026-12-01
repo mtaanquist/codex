@@ -99,7 +99,6 @@
 	// would reject after the panel had gone.
 	function requestClose() {
 		if (extraEl) extraEl.setCustomValidity(extraParamsProblem(extraEl.value));
-
 		const invalid = panelEl?.querySelector<HTMLInputElement | HTMLTextAreaElement>(':invalid');
 		if (invalid) {
 			invalid.reportValidity();

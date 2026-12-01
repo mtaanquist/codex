@@ -1445,6 +1445,32 @@ test('Tune saves only the setting changed in it', async ({ page }) => {
 	expect(stored.rows[0].tuning).toEqual({ maxTokens: 900, thinking: false, temperature: 0.4 });
 });
 
+// #2020: extra settings the server would refuse keep the Tune window open, so
+// the value is still there to fix.
+test('Tune stays open on extra settings the server would refuse', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	await page.getByRole('button', { name: 'Tune Rubber duck' }).click();
+	const modal = page.getByRole('dialog', { name: 'Tune Rubber duck' });
+	const extra = modal.getByLabel('Extra settings', { exact: true });
+	let posted = false;
+	page.on('request', (request) => {
+		if (/\?\/saveAssistantModels$/.test(request.url())) posted = true;
+	});
+	for (const text of ['{"max_tokens": 500}', '[1]']) {
+		await extra.fill(text);
+		await modal.getByRole('button', { name: 'Done' }).click();
+		await expect(modal).toBeVisible();
+		expect(await extra.evaluate((box: HTMLTextAreaElement) => box.validity.valid)).toBe(false);
+	}
+	expect(posted).toBe(false);
+	await extra.fill('{"top_p": 0.9}');
+	const saved = page.waitForResponse(/\?\/saveAssistantModels$/);
+	await modal.getByRole('button', { name: 'Done' }).click();
+	expect((await saved).status()).toBe(200);
+	await expect(modal).toBeHidden();
+});
+
 // #2015: a change of provider waits for a Test connection press on its way,
 // so the press's answer cannot replace what the change said.
 test('a provider switch waits for a Test connection press on its way', async ({ page }) => {
@@ -1469,6 +1495,8 @@ test('a provider switch waits for a Test connection press on its way', async ({ 
 	await section.getByLabel('Provider', { exact: true }).selectOption('openai');
 	await page.waitForTimeout(500);
 	expect(switched).toBe(false);
+	// #2022: the page says what the change is waiting for.
+	await expect(section.getByText('Waiting for Test connection to finish...')).toBeVisible();
 	const change = page.waitForResponse(/\?\/switchAssistantConnection$/);
 	release!();
 	expect((await change).status()).toBe(200);
