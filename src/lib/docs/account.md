@@ -454,15 +454,16 @@ passages made with the old one cannot be searched with the new one. Changing the
 model or the server also stops any indexing that is running, and the save
 message says so. Changing the price stops indexing you started with Index or
 Continue, as in step 2. Turning the Assistant off with the kill switch stops all
-indexing at once. Nothing is deleted when you change: go back to the old model
-and server and the index is up to date again, as long as you did not start
-indexing that universe with the new one. If indexing again stops early too, the
-universe reads "Not finished" and you select Continue. Delete index stops any
-indexing that is running and deletes what was indexed for that universe. A
-universe you indexed stays in the list after you turn embeddings off, so you can
-still delete its index. Indexing never changes your writing, and the index is
-not part of an export: deleting a scene, story, universe or your account deletes
-its index too.
+indexing at once. Turning embeddings off or clearing the base URL box also stops
+indexing, and the save message says so. Nothing is deleted when you change: go
+back to the old model and server and the index is up to date again, as long as
+you did not start indexing that universe with the new one. If indexing again
+stops early too, the universe reads "Not finished" and you select Continue.
+Delete index stops any indexing that is running and deletes what was indexed for
+that universe. A universe you indexed stays in the list after you turn
+embeddings off, so you can still delete its index. Indexing never changes your
+writing, and the index is not part of an export: deleting a scene, story,
+universe or your account deletes its index too.
 
 While a universe reads "Up to date", the Assistant can look through it for
 passages by what they are about, not only by the words in them. Ask it, for

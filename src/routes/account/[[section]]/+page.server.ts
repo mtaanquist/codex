@@ -56,6 +56,7 @@ import { listPhrase } from '#lib/format';
 import { discoverModels, testAccountConnection } from '#lib/server/llm/models';
 import {
 	EMBEDDING_PRESETS,
+	embeddingsSettings,
 	embeddingsView,
 	saveEmbeddingsConfig,
 	testEmbeddings,
@@ -425,8 +426,10 @@ function mayClear<T extends string>(data: FormData, kinds: readonly T[]): T[] | 
 
 // What a change of embeddings model or server stopped or left out of date.
 async function embeddingsNotices(userId: string, result: SaveEmbeddingsResult & { ok: true }) {
-	// A run under the old model or server would only stop at its next request.
-	const stopped = result.moved ? await cancelEmbeddingsJobs(userId) : 0;
+	// A run under the old model or server, or with embeddings no longer ready
+	// (turned off, or the base URL emptied), would only stop at its next request.
+	const { ready } = await embeddingsSettings(db, userId);
+	const stopped = result.moved || !ready ? await cancelEmbeddingsJobs(userId) : 0;
 	const notices = [
 		result.modelCleared
 			? 'The model name was cleared because the provider changed. Enter the model the new provider serves.'
@@ -437,8 +440,12 @@ async function embeddingsNotices(userId: string, result: SaveEmbeddingsResult & 
 		result.indexStale
 			? 'Your search index was made with the previous model or server. Index your universes again to search them by meaning.'
 			: '',
-		stopped > 0
+		// Not ready says more than a move: the new model or server cannot run yet.
+		stopped > 0 && ready
 			? 'Indexing that was running has stopped. Index your universes again under Search index to use the new model or server.'
+			: '',
+		stopped > 0 && !ready
+			? 'Indexing that was running has stopped, because embeddings are now turned off or not fully set up. To keep searching by meaning, finish the settings above and index your universes again under Search index.'
 			: ''
 	].filter(Boolean);
 	return notices.length > 0 ? notices.join(' ') : undefined;

@@ -503,7 +503,9 @@ export async function queueEmbeddingsIndex(input: {
 // Cancels the writer's unsettled index jobs for a universe and its stories,
 // for Delete index, so a run does not keep paying for passages that are then
 // thrown away. With no universe, every one of theirs, for a move to another
-// embeddings model or server: a run would only stop at its next request.
+// embeddings model or server, or a save that leaves embeddings not ready
+// (turned off, or the base URL emptied): a run would only stop at its next
+// request.
 // Returns how many of those it stopped were full indexes or running: a
 // story's upkeep that was only waiting to start is not something the writer
 // started or saw.
