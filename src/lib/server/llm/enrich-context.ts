@@ -16,6 +16,7 @@ import {
 	embed,
 	EmbeddingsDisabledError,
 	embeddingsSettings,
+	ModelChangedError,
 	type EmbedDeps
 } from './embeddings/index.ts';
 import { embeddingIndexFor, nearestChunks } from './embeddings/scene-index.ts';
@@ -441,7 +442,11 @@ export async function relatedPassages(
 		);
 		return pickRelated(chunks, opts.exclude, opts.budgetTokens);
 	} catch (err) {
-		if (!(err instanceof EmbeddingsDisabledError || err instanceof SpendCapError)) {
+		const expected =
+			err instanceof EmbeddingsDisabledError ||
+			err instanceof SpendCapError ||
+			err instanceof ModelChangedError;
+		if (!expected) {
 			logEvent('warn', 'assistant.enrich_related_failed', {
 				userId: opts.userId,
 				...errorFields(err)

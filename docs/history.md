@@ -35,6 +35,24 @@ the key in the queued save would need more queue machinery.
 `saveAccountLlmConfig` locks with `for('no key update')` rather than
 `for('update')`, so a row that only references the user does not wait.
 
+v4.1.0 review round 11, embeddings (2026-12-01, `fix/v4.1-review-11-embeddings`,
+#1985, parts of #1986). `embed()` now always rechecks the model and server
+before a later batch or a resend: without `opts.expect` it expects those of
+its own first read. Meaning search, `search_passages` and Suggest details
+pass none, so a switch to another server during a retry's backoff used to
+resend the query (or an entry's summary) to the server the writer had just
+left. The meaning route answers the stop with a 409 asking to search again,
+the tool with `PASSAGES_MOVED`, and Suggest details leaves the passages out
+without logging a failure. A price change part way through one long
+`embed()` call still throws away the batches already paid for: indexing
+only passes more than a batch for a single scene, so no scene is fully
+covered when it stops and there is nothing to store; a comment says so
+instead of returning partial vectors. Tests added for the second read's
+`ready`, a story mute and an MCP disconnect during a retry's backoff, and
+the index skipping a story muted then. The Embeddings and Search index
+sections of `account.md` are rewrapped. The users row lock and the
+design-system 409 wording from #1986 went in `fix/v4.1-review-11-settings`.
+
 v4.1.0 review round 10, embeddings (2026-12-01, `fix/v4.1-review-10-embeddings`,
 #1976, parts of #1977). `embed()` now runs the same check before a retry of
 a failed request as before each later batch (kill switch, embeddings off,

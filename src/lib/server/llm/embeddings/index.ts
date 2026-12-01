@@ -4,6 +4,7 @@ export {
 	embed,
 	testEmbeddings,
 	EmbeddingsDisabledError,
+	ModelChangedError,
 	EMBED_BATCH_SIZE,
 	type EmbedOptions,
 	type EmbedResult,

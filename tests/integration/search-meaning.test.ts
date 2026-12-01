@@ -22,6 +22,9 @@ function vectorOf(text: string): number[] {
 const stub = vi.hoisted(() => ({
 	inputs: [] as string[][],
 	failWith: null as Error | null,
+	// Run during the next request, which then fails as a busy server.
+	busyOnce: null as (() => Promise<unknown>) | null,
+	attempts: 0,
 	// Answers only by giving up when the request is stopped.
 	hang: false,
 	entered: () => {},
@@ -41,7 +44,14 @@ vi.mock('../../src/lib/server/llm/embeddings/openai.ts', () => ({
 	openaiEmbeddings: {
 		async embed(request: { input: string[] }, _c: unknown, _h: unknown, signal?: AbortSignal) {
 			stub.signal = signal;
+			stub.attempts += 1;
 			if (stub.failWith) throw stub.failWith;
+			if (stub.busyOnce) {
+				const act = stub.busyOnce;
+				stub.busyOnce = null;
+				await act();
+				throw new Error('Endpoint returned 503: busy');
+			}
 			if (stub.hang) {
 				stub.entered();
 				return new Promise((_resolve, reject) =>
@@ -182,6 +192,8 @@ beforeEach(async () => {
 	resetRateLimits();
 	stub.inputs = [];
 	stub.failWith = null;
+	stub.busyOnce = null;
+	stub.attempts = 0;
 	stub.hang = false;
 	userId = await makeUser('w@example.com');
 	universeId = await makeUniverse(userId, 'Saltmarsh');
@@ -304,6 +316,27 @@ describe('searching by meaning', () => {
 		} finally {
 			logged.mockRestore();
 		}
+	});
+
+	it('does not resend to the old server once the writer moves while it waits (#1985)', async () => {
+		await makeScene(storyId, 'Harbour', 'The sea.');
+		await indexUniverse(userId, universeId);
+		stub.attempts = 0;
+		stub.busyOnce = () =>
+			saveEmbeddingsConfig(db, userId, {
+				enabled: true,
+				provider: 'custom',
+				endpoint: 'http://other-embeddings.test/v1',
+				apiKey: '',
+				model: 'fake-embed',
+				pricePerToken: 0.000001
+			});
+		const answer = await refused(search({ universeId, query: 'sea' }));
+		expect(answer).toEqual({
+			status: 409,
+			message: 'Your embeddings settings changed during the search. Search again.'
+		});
+		expect(stub.attempts).toBe(1);
 	});
 
 	it('stops waiting on the endpoint once the request is closed', async () => {

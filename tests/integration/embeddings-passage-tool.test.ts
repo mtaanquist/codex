@@ -48,6 +48,7 @@ const {
 	PASSAGES_BUSY,
 	PASSAGES_CAPPED,
 	PASSAGES_FAILED,
+	PASSAGES_MOVED,
 	PASSAGES_OFF,
 	passageSearchReady
 } = await import('#lib/server/llm/tools/passages');
@@ -736,6 +737,73 @@ describe('search_passages on the MCP endpoint', () => {
 			}
 		);
 		expect(result.text).toBe(PASSAGES_OFF);
+	});
+
+	// An embeddings request that fails as a busy server the first time, after
+	// doing what the writer might do during it, and answers after that.
+	const busyMeanwhile = (act: () => Promise<unknown>) => {
+		let sent = 0;
+		return {
+			sent: () => sent,
+			deps: {
+				...embedDeps,
+				provider: {
+					async embed(request: { input: string[] }) {
+						sent += 1;
+						if (sent === 1) {
+							await act();
+							throw new Error('Endpoint returned 503: busy');
+						}
+						return {
+							vectors: request.input.map(vectorOf),
+							usage: { promptTokens: 1, completionTokens: 0 }
+						};
+					}
+				}
+			}
+		};
+	};
+
+	it('does not resend once the app is disconnected while the query waits to be retried (#1986)', async () => {
+		await indexMain(alice);
+		const identity = await identityOf(alice);
+		const busy = busyMeanwhile(() =>
+			pool.query('update api_tokens set revoked_at = now() where id = $1', [identity.tokenId])
+		);
+		const result = await callMcpTool(
+			db,
+			identity,
+			'search_passages',
+			{ universeId: alice.universeId, query: 'sea' },
+			ORIGIN,
+			{ embeddings: busy.deps }
+		);
+		expect(result).toEqual({ text: 'No universe with that id.', isError: true });
+		expect(busy.sent()).toBe(1);
+	});
+
+	it('does not resend to the old server once the writer moves while the query waits (#1985)', async () => {
+		await indexMain(alice);
+		const busy = busyMeanwhile(() =>
+			saveEmbeddingsConfig(db, alice.userId, {
+				enabled: true,
+				provider: 'custom',
+				endpoint: 'http://other-embeddings.test/v1',
+				apiKey: '',
+				model: 'fake-embed',
+				pricePerToken: 0.000001
+			})
+		);
+		const result = await callMcpTool(
+			db,
+			await identityOf(alice),
+			'search_passages',
+			{ universeId: alice.universeId, query: 'sea' },
+			ORIGIN,
+			{ embeddings: busy.deps }
+		);
+		expect(result.text).toBe(PASSAGES_MOVED);
+		expect(busy.sent()).toBe(1);
 	});
 
 	// The reading place an outside app's search is given, recorded: each piece
