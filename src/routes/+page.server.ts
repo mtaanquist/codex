@@ -24,6 +24,7 @@ import { formText } from '#lib/server/validation';
 import { setUniverseFandom } from '#lib/server/tags';
 import { draftsByStory } from '#lib/server/story-drafts';
 import { countProposals } from '#lib/server/proposals';
+import { numberedChapterCount } from '#lib/server/chapter-sql';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	// Signed-out visitors get the landing page. The page checks the layout's
@@ -59,7 +60,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const result = await db.execute(sql`
 		select st.id, st.slug, st.title, st.brief, st.universe_id,
 			st.cover_asset_id, st.cover_color, st.position_in_series, st.created_at,
-			(select count(*)::int from chapters c where c.story_id = st.id) as chapters,
+			${numberedChapterCount(sql`st.id`)} as chapters,
 			count(s.id)::int as scene_count,
 			coalesce(sum(s.word_count), 0)::int as words,
 			count(s.id) filter (where s.status = 'outline')::int as outline,

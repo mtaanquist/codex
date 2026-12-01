@@ -1,14 +1,26 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { CHAPTER_ROLES, CHAPTER_ROLE_LABELS, UNNUMBERED_CHAPTER_LABEL } from '../chapter-role.ts';
 import { chapters } from './db/schema.ts';
 import { WHITE_SPACE_CLASS } from './white-space.ts';
 
-// A chapter's place among the story's regular chapters with live scenes
-// (chapterNumbers in SQL), null for a role chapter or an empty one. Read it
-// with ordinalOf.
+// Whether the chapter row under `alias` gets a number: a regular chapter (no
+// role) with a live scene. Front and back matter and empty chapters do not.
+function numbered(alias: string) {
+	const c = sql.identifier(alias);
+	return sql`${c}.role is null and exists (select 1 from scenes s where s.chapter_id = ${c}.id and s.deleted_at is null)`;
+}
+
+// A chapter's place among the story's numbered chapters (chapterNumbers in
+// SQL), null for a role chapter or an empty one. Read it with ordinalOf.
 export const chapterOrdinal = sql<
 	number | null
->`(case when ${chapters.role} is null and exists (select 1 from scenes s1 where s1.chapter_id = ${chapters.id} and s1.deleted_at is null) then (select count(*) from ${chapters} c2 where c2.story_id = ${chapters.storyId} and c2.position <= ${chapters.position} and c2.role is null and exists (select 1 from scenes s2 where s2.chapter_id = c2.id and s2.deleted_at is null)) end)`;
+>`(case when ${numbered('chapters')} then (select count(*) from ${chapters} c2 where c2.story_id = ${chapters.storyId} and c2.position <= ${chapters.position} and ${numbered('c2')}) end)`;
+
+// How many numbered chapters a story has, as a whole number: the count the
+// story's chapter totals show, matching the last chapterOrdinal.
+export function numberedChapterCount(storyId: SQL) {
+	return sql<number>`(select count(*)::int from chapters nc where nc.story_id = ${storyId} and ${numbered('nc')})`;
+}
 
 // chapterOrdinal as chapterLabel takes it (a count comes back as a string).
 export function ordinalOf(value: unknown): number | null {
