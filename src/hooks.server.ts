@@ -205,10 +205,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	const order = event.locals.user ? await readSaveOrder(event.request) : null;
 	const response = order
-		? await inSaveOrder(`${event.locals.user!.id}:${order.form}`, order.seq, () => resolve(event))
+		? await inSaveOrder(event.locals.user!.id, order, () => resolve(event), {
+				signal: event.request.signal
+			})
 		: await resolve(event);
 	if (!response) {
-		// An autosave the browser gave up on, arriving after a later one.
+		// An autosave out of order, or one that waited too long (see inSaveOrder).
 		const headers = new Headers();
 		setSecurityHeaders(headers, event.url);
 		return new Response(null, { status: 409, headers });

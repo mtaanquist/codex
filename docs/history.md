@@ -10,6 +10,37 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 8, autosave (2026-11-30, `fix/v4.1-review-8-autosave`,
+#1956 #1957 #1958 #1959, part of #1961). This round took machinery out
+rather than adding it. Presses (Test connection) no longer hold the server's
+save order: the order field carries `.press`, a press still waits for the
+saves before it, but the saves after it do not wait for its model call, which
+the browser only sends after the press answered or was given up on. Giving
+test calls a deadline was set aside, since it needs a signal through the
+model and embeddings providers and a slow local model can need minutes. A
+save now waits at most 25 seconds (below the browser's 30) for an earlier
+one, and is dropped if the browser has gone by its turn, so a page's held
+saves can no longer run minutes later over newer settings. The order map
+keeps each user's forms and the users in last-used order, sweeps old entries
+from the front, and caps forms per user and users in all (#1959). A body over
+the size limit is left to kit's own 413. The embeddings form no longer
+empties its model and price boxes on a provider switch: it posts the
+provider, model and price it was shown with (hidden fields), and the server
+clears a model or price equal to what was shown when the provider posted
+differs. A failed switch leaves the boxes as they were (#1958), a save made
+before the switch's reload is cleared again (#1951), and a model typed for
+the new provider is kept, which is what set the hidden-field approach aside
+last round. A switch also now clears a carried price on its own, so the
+confirm's "clears the price" holds for a custom server with no base URL yet.
+Writing the e2e test for #1958 showed that switching back to a stored custom
+provider posted the old preset's URL as the custom base URL (the box had not
+re-rendered yet); both provider pickers now set the box to what the new
+provider shows before the save reads the form.
+The Models form posts the provider it was shown for, and a save for a
+provider the account has since left is refused with a message (#1956). A
+failed Discover press is shown as its own failure through `applyAction`
+under its button's `data-scope`, instead of marking the form not saved.
+
 v4.1.0 review round 7, autosave queue (2026-11-30,
 `fix/v4.1-review-7-autosave`, #1946 #1948 #1949 #1950 #1951, part of #1953).
 Each round 6 rule had grown its own edge cases, so this round removed rules

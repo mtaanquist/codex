@@ -237,6 +237,7 @@
 	let apiKeyField = $state<HTMLInputElement>();
 	async function switchProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
+		setEndpointBox(select, 'endpoint', data.assistant);
 		if (select.value === data.assistant.provider) return;
 		const hasPicks = Object.values(savedModels).some(Boolean);
 		const ask = data.assistant.hasKey || hasPicks || Object.keys(manualPricing).length > 0;
@@ -255,15 +256,20 @@
 		}
 		if (apiKeyField) apiKeyField.value = '';
 		discoveredModels = [];
-		if (ask) {
-			select.form?.requestSubmit();
-			return;
-		}
-		// The old preset's URL is still in the box; a custom endpoint starts
-		// empty. After a prompt the box has already re-rendered for the new
-		// provider, so clearing it then would wipe the new preset's URL.
-		const endpointField = select.form?.elements.namedItem('endpoint');
-		if (endpointField instanceof HTMLInputElement) endpointField.value = '';
+		if (ask) select.form?.requestSubmit();
+	}
+	// The base URL box still shows the old provider's URL when a switch's save
+	// reads the form; it is set to what the new provider's box shows. A
+	// preset's URL is the server's own, whatever is posted. Runs before any
+	// prompt, while the old box is still on the page.
+	function setEndpointBox(
+		select: HTMLSelectElement,
+		name: string,
+		saved: { provider: string; endpoint: string }
+	) {
+		const field = select.form?.elements.namedItem(name);
+		if (!(field instanceof HTMLInputElement)) return;
+		field.value = select.value === 'custom' && saved.provider === 'custom' ? saved.endpoint : '';
 	}
 	// A refused save leaves the stored provider in place; show it again.
 	$effect(() => {
@@ -309,12 +315,15 @@
 	const embeddingPreset = $derived(data.embeddingProviders.find((p) => p.id === embeddingProvider));
 	let embeddingKeyField = $state<HTMLInputElement>();
 	// A switch clears a typed price and the model name on the server, so it
-	// asks first when there is either to lose. The saved key stays with the
-	// provider it was saved for, and the search index with the server it was
-	// made on, so neither is lost. The key box is emptied so a key typed for
-	// the old provider is not saved for the new one.
+	// asks first when there is either to lose. The server does the clearing,
+	// from the provider, model and price the form was shown with (hidden
+	// fields), so a switch that fails leaves the boxes as they were (#1958).
+	// The saved key stays with the provider it was saved for, and the search
+	// index with the server it was made on, so neither is lost. The key box is
+	// emptied so a key typed for the old provider is not saved for the new one.
 	async function switchEmbeddingProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
+		setEndpointBox(select, 'embeddingsEndpoint', data.embeddings);
 		if (select.value === data.embeddings.provider) return;
 		const cleared = [
 			data.embeddings.pricePerToken !== undefined ? 'the price you typed' : '',
@@ -334,22 +343,7 @@
 			return;
 		}
 		if (embeddingKeyField) embeddingKeyField.value = '';
-		if (ask) {
-			select.form?.requestSubmit();
-			// The save has taken the old model and price, which the server clears
-			// and says so. Until its reload, a save made in the meantime must not
-			// send them again with the new provider (#1951).
-			for (const name of ['embeddingsModel', 'embeddingsPrice']) {
-				const field = select.form?.elements.namedItem(name);
-				if (field instanceof HTMLInputElement) field.value = '';
-			}
-			return;
-		}
-		// The old preset's URL is still in the box when the autosave reads the
-		// form; a custom endpoint starts empty. After a prompt the box has already
-		// re-rendered for the new provider.
-		const endpointField = select.form?.elements.namedItem('embeddingsEndpoint');
-		if (endpointField instanceof HTMLInputElement) endpointField.value = '';
+		if (ask) select.form?.requestSubmit();
 	}
 	// A refused save leaves the stored provider in place; show it again. Acts
 	// once per form result, not on every reload of the page data.
@@ -955,6 +949,8 @@
 				use:enhance={autosaveSubmit}
 				onchange={autosubmitForm}
 			>
+				<!-- Picks and prices made for another provider are refused (#1956). -->
+				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
 				{#if discoveredModels.length > 20}
 					<div class="field">
 						<label for="model_filter">Filter models</label>
@@ -1121,6 +1117,7 @@
 						class="btn btn-ghost"
 						formaction={ownAction('discoverAssistantModels')}
 						data-no-autosave
+						data-scope="assistant-discover"
 					>
 						Discover models
 					</button>
@@ -1147,6 +1144,13 @@
 				use:enhance={saveEmbeddings}
 				onchange={autosubmitForm}
 			>
+				<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
+				<input type="hidden" name="embeddingsShownModel" value={data.embeddings.model} />
+				<input
+					type="hidden"
+					name="embeddingsShownPrice"
+					value={perMillionValue(data.embeddings.pricePerToken)}
+				/>
 				<div class="field">
 					<label class="check-row">
 						<input type="checkbox" name="embeddingsEnabled" checked={data.embeddings.enabled} />

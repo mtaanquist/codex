@@ -10,6 +10,8 @@ vi.mock('$app/env', () => ({
 	}
 }));
 vi.mock('$app/navigation', () => ({ goto, refreshAll }));
+const applyAction = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('$app/forms', () => ({ applyAction }));
 const state = vi.hoisted(() => ({ page: { url: new URL('http://localhost/') } }));
 vi.mock('$app/state', () => state);
 vi.mock('#lib/enhance', () => ({ focusIsBeingRestored: () => false }));
@@ -495,6 +497,42 @@ describe('autosaveSubmit with a save in flight', () => {
 			expect(saved).not.toHaveBeenCalled();
 		});
 
+		// #1961: a failed Discover is not a change left unsaved.
+		it('shows an error as its own failure, and holds no navigation', async () => {
+			env.browser = true;
+			vi.stubGlobal('document', { activeElement: null });
+			applyAction.mockClear();
+			try {
+				const el = form();
+				el.requestSubmit(
+					Object.assign(discover(el), {
+						dataset: { noAutosave: '', scope: 'assistant-discover' }
+					})
+				);
+				await settle();
+				const answer = update();
+				await sent[0].callback({ result: { type: 'error', status: 502 }, update: answer });
+				expect(answer).not.toHaveBeenCalled();
+				expect(failedSaves.has(el)).toBe(false);
+				expect(applyAction).toHaveBeenCalledWith(
+					expect.objectContaining({
+						type: 'failure',
+						status: 502,
+						data: { scope: 'assistant-discover', message: expect.any(String) }
+					})
+				);
+				const nav = {
+					type: 'link',
+					to: { url: new URL('http://localhost/elsewhere') },
+					cancel: vi.fn()
+				} as unknown as BeforeNavigate & { cancel: ReturnType<typeof vi.fn> };
+				flushBeforeNavigate(nav);
+				expect(nav.cancel).not.toHaveBeenCalled();
+			} finally {
+				env.browser = false;
+			}
+		});
+
 		it('holds no navigation', async () => {
 			env.browser = true;
 			vi.stubGlobal('document', { activeElement: null });
@@ -528,6 +566,15 @@ describe('autosaveSubmit with a save in flight', () => {
 		expect(formB).toBe(formA);
 		expect(Number(second)).toBeGreaterThan(Number(first));
 		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	// #1957: the server does not hold later saves behind a press.
+	it('marks a press in its order field', async () => {
+		const el = form();
+		el.requestSubmit(press(el));
+		await settle();
+		expect(String(sent[0].data.get('autosave-order'))).toMatch(/^[\w-]+\.\d+\.press$/);
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
 	});
 
 	it('does not count a press as a save of what the writer typed', async () => {

@@ -416,6 +416,24 @@ describe('which saves carry the provider', () => {
 		await saveModels({ chat: 'some-model' });
 		expect((await stored()).provider).toBe('anthropic');
 	});
+
+	// #1956: a Models save made before a switch's reload landed.
+	it('refuses picks and prices shown for a provider the account has since left', async () => {
+		await storeConfig({ provider: 'anthropic' });
+		const result = (await saveModels({
+			shownProvider: 'custom',
+			chat: 'old-model',
+			'price-in-old-model': '3',
+			'price-out-old-model': '15'
+		})) as { status: number; data: { scope: string; message: string } };
+		expect(result.status).toBe(409);
+		expect(result.data.scope).toBe('assistant-models');
+		expect((await stored()).models.chat).toBeUndefined();
+		expect((await stored()).modelPricingManual ?? {}).toEqual({});
+		// Shown for the stored provider, it saves.
+		await saveModels({ shownProvider: 'anthropic', chat: 'claude-x' });
+		expect((await stored()).models.chat).toBe('claude-x');
+	});
 });
 
 describe('testAssistant', () => {
@@ -476,6 +494,97 @@ describe('saveEmbeddings', () => {
 		};
 		expect(result.status).toBe(400);
 		expect(result.data.scope).toBe('embeddings');
+	});
+
+	// The form posts what it was shown with; the server alone clears what a
+	// provider switch leaves behind (#1951, #1958).
+	describe('on a provider switch', () => {
+		const shownCustom = {
+			embeddingsShownProvider: 'custom',
+			embeddingsShownModel: 'nomic-embed-text',
+			embeddingsShownPrice: '0.02'
+		};
+		async function setUpCustom() {
+			await saveEmbeddings({ embeddingsPrice: '0.02' });
+			expect(await embeddingsView(db, userId)).toMatchObject({
+				provider: 'custom',
+				model: 'nomic-embed-text'
+			});
+		}
+
+		it('clears the model and price the form carried over', async () => {
+			await setUpCustom();
+			const result = (await saveEmbeddings({
+				...shownCustom,
+				embeddingsProvider: 'openai',
+				embeddingsPrice: '0.02'
+			})) as { message: string };
+			expect(result.message).toMatch(/model name was cleared/);
+			const view = await embeddingsView(db, userId);
+			expect(view).toMatchObject({ provider: 'openai', model: '' });
+			expect(view.pricePerToken).toBeUndefined();
+		});
+
+		it('clears them again from a save made before the switch reloaded the form', async () => {
+			await setUpCustom();
+			await saveEmbeddings({
+				...shownCustom,
+				embeddingsProvider: 'openai',
+				embeddingsPrice: '0.02'
+			});
+			await saveEmbeddings({
+				...shownCustom,
+				embeddingsProvider: 'openai',
+				embeddingsPrice: '0.02',
+				embeddingsEnabled: 'on'
+			});
+			const view = await embeddingsView(db, userId);
+			expect(view).toMatchObject({ provider: 'openai', model: '', enabled: true });
+			expect(view.pricePerToken).toBeUndefined();
+		});
+
+		it('keeps a model and price typed for the new provider', async () => {
+			await setUpCustom();
+			await saveEmbeddings({
+				...shownCustom,
+				embeddingsProvider: 'openai',
+				embeddingsModel: 'text-embedding-3-small',
+				embeddingsPrice: '0.03'
+			});
+			const view = await embeddingsView(db, userId);
+			expect(view.model).toBe('text-embedding-3-small');
+			expect(view.pricePerToken).toBeCloseTo(0.00000003, 12);
+		});
+
+		// #1958: the switch's save failed, so the form still shows the old
+		// provider with its model and price, and the next save keeps them.
+		it('keeps them on a save back on the provider shown', async () => {
+			await setUpCustom();
+			await saveEmbeddings({ ...shownCustom, embeddingsPrice: '0.02', embeddingsEnabled: 'on' });
+			const view = await embeddingsView(db, userId);
+			expect(view.model).toBe('nomic-embed-text');
+			expect(view.pricePerToken).toBeCloseTo(0.00000002, 12);
+		});
+
+		// #1961: the confirm says the price is cleared on a switch to a custom
+		// server with no base URL yet, so it is.
+		it('clears a carried price on a switch to a custom server with no base URL', async () => {
+			await saveEmbeddings({
+				embeddingsProvider: 'openai',
+				embeddingsModel: '',
+				embeddingsPrice: '0.02'
+			});
+			await saveEmbeddings({
+				embeddingsShownProvider: 'openai',
+				embeddingsShownModel: '',
+				embeddingsShownPrice: '0.02',
+				embeddingsProvider: 'custom',
+				embeddingsEndpoint: '',
+				embeddingsModel: '',
+				embeddingsPrice: '0.02'
+			});
+			expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
+		});
 	});
 
 	it('saves before it tests, and reports a failed test under its own scope', async () => {

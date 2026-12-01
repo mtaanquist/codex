@@ -1,4 +1,4 @@
-import type { ActionResult, SubmitFunction } from '$app/forms';
+import { applyAction, type ActionResult, type SubmitFunction } from '$app/forms';
 import type { BeforeNavigate } from '$app/navigation';
 import { browser } from '$app/env';
 import { goto, refreshAll } from '$app/navigation';
@@ -53,7 +53,8 @@ import { limitTime } from '#lib/submit-time-limit';
 // made before it. A press whose button is gone by the time it is sent goes as
 // a plain save. A press marked data-no-autosave saves nothing (Discover
 // models): it is sent at once, beside the form's saves, and nothing waits for
-// it (#1953).
+// it (#1953). Its button names the scope its failure is shown under
+// (data-scope).
 //
 // Every answer is applied, except as showAnswer says. Only the reload of the
 // page data is skipped while more of the form's saves are queued: it would
@@ -89,9 +90,11 @@ export const autosaveSubmit: SubmitFunction = ({
 			return;
 		}
 	}
-	formData.set(SAVE_ORDER_FIELD, `${formId(formElement)}.${save.seq}`);
-	sending.add(formElement);
 	const plain = save.submitter === null;
+	// The server does not hold the form's later saves for a press (see
+	// #lib/server/autosave-order).
+	formData.set(SAVE_ORDER_FIELD, `${formId(formElement)}.${save.seq}${plain ? '' : '.press'}`);
+	sending.add(formElement);
 	if (controller) limitTime(controller, plain ? SAVE_TIME_LIMIT_MS : PRESS_TIME_LIMIT_MS);
 	const startedAt = browser ? window.location.href : null;
 	if (plain) {
@@ -181,11 +184,19 @@ type Update = (opts?: { reset?: boolean; refreshAll?: boolean }) => Promise<void
 // navigation. While a save of the form is in flight or queued, that save's
 // own reload brings the page data; one now would put the stored values back
 // over the writer's changes on show.
+//
+// An error is shown as the press's own failure, under the scope its button
+// names (data-scope): applying it would replace the page with kit's error
+// page, and the form has nothing unsaved because of it (#1961).
 function answerPress(form: HTMLFormElement, press: Save) {
 	return async ({ result, update }: { result: ActionResult; update: Update }) => {
 		if (result.type === 'error') {
-			// Applying it would replace the page with kit's error page.
-			markFailed(form);
+			await applyAction({
+				type: 'failure',
+				status: result.status ?? 500,
+				location: result.location ?? page.url.href,
+				data: { scope: press.submitter?.dataset.scope, message: PRESS_FAILED }
+			});
 			return;
 		}
 		if (!showAnswer(form, press, result)) return;
@@ -426,6 +437,7 @@ export const failedSaves = new SvelteSet<HTMLFormElement>();
 // is being tried again.
 const unsaved = new Set<HTMLFormElement>();
 export const NOT_SAVED = 'Your change was not saved. Check your connection and try again.';
+const PRESS_FAILED = 'Something went wrong. Check your connection and try again.';
 
 // The writer tried to leave and was held, so show them why: back on the
 // section the form sits on, if they have since moved off it, with the message

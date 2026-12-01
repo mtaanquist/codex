@@ -448,13 +448,24 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 			message: 'Enter the price in dollars per million tokens, or leave it blank.'
 		});
 	}
+	// What the form showed, so the server alone decides what a provider switch
+	// clears (see saveEmbeddingsConfig).
+	const shownPrice = Number(formText(data, 'embeddingsShownPrice').trim() || NaN);
+	const shown = data.has('embeddingsShownProvider')
+		? {
+				provider: normaliseEmbeddingProviderId(data.get('embeddingsShownProvider')),
+				model: formText(data, 'embeddingsShownModel'),
+				pricePerToken: Number.isFinite(shownPrice) ? shownPrice / TOKENS_PER_MILLION : null
+			}
+		: undefined;
 	const result = await saveEmbeddingsConfig(db, userId, {
 		enabled: data.get('embeddingsEnabled') === 'on',
 		provider: normaliseEmbeddingProviderId(data.get('embeddingsProvider')),
 		endpoint: formText(data, 'embeddingsEndpoint'),
 		apiKey: formText(data, 'embeddingsApiKey'),
 		model: formText(data, 'embeddingsModel'),
-		pricePerToken: price === null ? null : price / TOKENS_PER_MILLION
+		pricePerToken: price === null ? null : price / TOKENS_PER_MILLION,
+		shown
 	});
 	if (!result.ok) return fail(400, { scope: 'embeddings', message: result.reason });
 	// A run under the old model or server would only stop at its next request.
@@ -673,6 +684,15 @@ export const actions: Actions = {
 		// show is not part of this save, so its stored value is carried through
 		// instead of being wiped (the blank-api-key pattern).
 		const storedView = await accountLlmView(db, locals.user!.id);
+		// A provider switch that landed after the form was shown cleared the
+		// picks, prices and context windows; this save would put the old
+		// provider's back (#1956).
+		if (data.has('shownProvider') && formText(data, 'shownProvider') !== storedView.provider) {
+			return fail(409, {
+				scope: 'assistant-models',
+				message: 'Not saved, because the provider changed. Pick the models for the new provider.'
+			});
+		}
 		const stored = storedView.tuning;
 		for (const role of ASSISTANT_ROLES) {
 			const value = formText(data, role).trim();
