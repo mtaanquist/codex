@@ -407,13 +407,13 @@ test('switching provider asks first when only universe choices and extra setting
 	const provider = page.getByLabel('Provider', { exact: true });
 	await provider.selectOption('openai');
 	await expect(page.getByRole('alertdialog')).toContainText(
-		'This clears the models chosen for your universes and stories and your extra request settings.'
+		'This clears the models chosen for your universes and stories, and your extra request settings.'
 	);
 	const saved = page.waitForResponse(/\?\/switchAssistantConnection$/);
 	await confirmPrompt(page, 'Switch provider');
 	await saved;
 	await expect(page.locator('#assistant-endpoint .fs-ok')).toContainText(
-		'The models chosen for your universes and stories and your extra request settings were cleared'
+		'The models chosen for your universes and stories, and your extra request settings were cleared'
 	);
 	await withDb((pool) =>
 		pool.query(`delete from universes where owner_id = (select id from users where email = $1)`, [
@@ -1207,4 +1207,166 @@ test('an embeddings key typed just before a provider switch is named in the ques
 		return rows[0].server;
 	});
 	expect(keyServer).not.toBe('openai');
+});
+
+// #2004 path 2: the switch lands but its reply is lost, so the page cannot
+// tell, keeps the key in its box and reloads onto the new provider. The key
+// is still for the provider it was typed under, so its save is refused.
+test('a key left in its box by a switch whose reply was lost is not saved for the new provider', async ({
+	page
+}) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-endpoint');
+	const key = section.getByLabel('API key', { exact: true });
+	// Typed without the box keeping focus, so nothing saves it on the way.
+	await key.evaluate((box: HTMLInputElement) => {
+		box.value = 'sk-for-custom';
+		box.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+	await page.route(
+		/\?\/switchAssistantConnection$/,
+		async (route) => {
+			await route.fetch();
+			await route.abort();
+		},
+		{ times: 1 }
+	);
+	await section.getByLabel('Provider', { exact: true }).selectOption('openai');
+	await confirmPrompt(page, 'Switch provider');
+	await expect(section.getByLabel('Provider', { exact: true })).toHaveValue('openai');
+	await expect(key).toHaveValue('sk-for-custom');
+	// Another change on the form saves it, key and all.
+	const refused = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
+	const cap = section.getByLabel('Spend cap per background run (USD)', { exact: true });
+	await cap.fill('3');
+	await cap.blur();
+	expect((await (await refused).json()).type).toBe('failure');
+	await expect(key).toHaveValue('');
+	const stored = await withDb((pool) =>
+		pool.query<{ provider: string; key: string | null }>(
+			`select llm_config->>'provider' as provider, llm_config->>'apiKeyEnc' as key from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0]).toEqual({ provider: 'openai', key: null });
+});
+
+// #2008: Custom endpoint, a provider, and back puts the custom base URL back.
+test('switching from a custom endpoint to a provider and back puts the base URL back', async ({
+	page
+}) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const provider = page.getByLabel('Provider', { exact: true });
+	const away = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await provider.selectOption('openai');
+	await away;
+	const back = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await provider.selectOption('custom');
+	await back;
+	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(ENDPOINT);
+	const stored = await withDb((pool) =>
+		pool.query<{ endpoint: string }>(
+			`select llm_config->>'endpoint' as endpoint from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].endpoint).toBe(ENDPOINT);
+});
+
+// Round 14 review M1: a switch asks about what the page shows; a key saved in
+// another tab since is not cleared without asking.
+test('a switch is refused when another tab saved something it would clear', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"apiKeyEnc":"x"}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	const section = page.locator('#assistant-endpoint');
+	const refused = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	await section.getByLabel('Provider', { exact: true }).selectOption('openai');
+	expect((await refused).status()).toBe(409);
+	await expect(section.locator('.fs-error')).toContainText('saved somewhere else meanwhile');
+	await expect(section.getByLabel('Provider', { exact: true })).toHaveValue('custom');
+	// Asked again, it names the key.
+	await section.getByLabel('Provider', { exact: true }).selectOption('openai');
+	await expect(page.getByRole('alertdialog')).toContainText('This clears your API key.');
+});
+
+// Round 14 review L1: a save queued behind one in flight was made before that
+// one's reload; putting a value back (10, 50, then 10) is still saved.
+test('a spend cap put back while its first change was saving is saved', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = llm_config || '{"spendCapUsd":10}'::jsonb where email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	const held: (() => void)[] = [];
+	await page.route(/\?\/saveAssistantEndpoint$/, async (route) => {
+		await new Promise<void>((resolve) => held.push(resolve));
+		await route.continue();
+	});
+	const cap = page.getByLabel('Spend cap per background run (USD)', { exact: true });
+	await cap.fill('50');
+	await cap.blur();
+	await expect.poll(() => held.length).toBe(1);
+	await cap.fill('10');
+	await cap.blur();
+	held.shift()!();
+	await expect.poll(() => held.length).toBe(1);
+	const last = page.waitForResponse(/\?\/saveAssistantEndpoint$/);
+	held.shift()!();
+	await last;
+	const stored = await withDb((pool) =>
+		pool.query<{ cap: number }>(
+			`select (llm_config->>'spendCapUsd')::float as cap from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	expect(stored.rows[0].cap).toBe(10);
+});
+
+// Round 14 review M2: a tab loaded before another tab's change does not put
+// the old model back with an unrelated save.
+test('an embeddings save from a tab loaded earlier keeps the model another tab saved', async ({
+	page
+}) => {
+	await withDb((pool) =>
+		pool.query(`update users set llm_config = $2 where email = $1`, [
+			EMAIL,
+			JSON.stringify({
+				enabled: true,
+				provider: 'custom',
+				endpoint: ENDPOINT,
+				embeddings: {
+					enabled: false,
+					provider: 'custom',
+					endpoint: 'http://localhost:11434/v1',
+					model: 'nomic-embed-text'
+				}
+			})
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	await withDb((pool) =>
+		pool.query(
+			`update users set llm_config = jsonb_set(llm_config, '{embeddings,model}', '"mxbai-embed-large"') where email = $1`,
+			[EMAIL]
+		)
+	);
+	const section = page.locator('#assistant-embeddings');
+	const saved = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await section.getByLabel(/Embeddings price/).fill('0.02');
+	await section.getByLabel(/Embeddings price/).blur();
+	await saved;
+	await expect(section.getByLabel('Embeddings model', { exact: true })).toHaveValue(
+		'mxbai-embed-large'
+	);
 });

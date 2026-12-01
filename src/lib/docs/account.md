@@ -15,7 +15,9 @@ example), your change is not saved. The page then shows the current provider and
 stays in its box so you can check it and make the change again. An API key you typed is emptied from its box
 instead, and is never saved for a provider or base URL other than the one shown when you typed it, so check
 that the provider is the one you want and enter the key again. Settings you did not change are left as they
-are, so a page left open in another tab does not put back an older spend cap.
+are, so a page left open in another tab does not put back an older spend cap, model, price, or model choice.
+A change of provider or base URL that would clear something saved in another tab since your page loaded is
+not made either; the page shows the current settings, and the next try asks about it first.
 
 On a large window, the sidebar lists the parts of Security and Assistant under
 "On this page". Pick one to jump to it.
@@ -77,7 +79,8 @@ contacts a model on its own.
   again. For a custom endpoint, the new base URL is used once you leave the box
   (or press Enter). Any change of address clears its key, even only a new port
   or a switch between http and https; the prices you typed are cleared only
-  when the server's name changes. Either asks first. A key that was still in
+  when the server's name changes. Either change asks first when there is
+  something to clear. A key that was still in
   the box when you changed the provider or base URL is not saved. If you
   switch from a custom endpoint to a provider and back without leaving the
   page, the custom base URL you had is filled in again.

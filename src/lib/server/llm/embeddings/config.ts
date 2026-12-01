@@ -270,6 +270,8 @@ export type SaveEmbeddingsInput = {
 	// The connection the form was shown with (see SaveAccountInput.shownProvider).
 	shownProvider?: EmbeddingProviderId;
 	shownEndpoint?: string;
+	// What a change of connection may clear (see SaveAccountInput.mayClear).
+	mayClear?: ('model' | 'price')[];
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -390,6 +392,18 @@ async function writeEmbeddingsConfig(
 		!typed &&
 		existing.pricePerToken !== undefined &&
 		!keptForServer;
+	if (
+		input.mayClear &&
+		((modelCleared && !input.mayClear.includes('model')) ||
+			(dropPrice && !input.mayClear.includes('price')))
+	) {
+		return {
+			ok: false,
+			stale: true,
+			reason:
+				'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
+		};
+	}
 	const pricePerToken = dropPrice ? undefined : sent;
 	const priceForNextServer =
 		server === NO_CUSTOM_SERVER &&
