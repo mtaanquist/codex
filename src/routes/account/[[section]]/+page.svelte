@@ -26,7 +26,13 @@
 	// #lib/autosave-form. One-shot actions (claim a handle, change the
 	// password, test the connection) keep their buttons. Flushing a focused
 	// field before navigation is page-level, across every section.
-	beforeNavigate(flushBeforeNavigate);
+	// An open Tune window with unsaved changes asks first, and holds the
+	// navigation until it is answered.
+	let assistant = $state<ReturnType<typeof AccountAssistant>>();
+	beforeNavigate((navigation) => {
+		if (assistant?.holdsLeaving(navigation)) return;
+		flushBeforeNavigate(navigation);
+	});
 
 	type Section =
 		| 'profile'
@@ -350,7 +356,7 @@
 
 	<!-- ========== ASSISTANT ========== -->
 	<section class="admin-section" class:active={active === 'assistant'}>
-		<AccountAssistant {data} {form} />
+		<AccountAssistant bind:this={assistant} {data} {form} />
 	</section>
 
 	<!-- ========== DISPLAY ========== -->

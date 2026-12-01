@@ -10,6 +10,57 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 account page, one "connection changed" event (2026-12-01,
+`fix/round17`, #2026 #2027 #2028 #2030). #2004 kept a key typed for one connection
+from being stored for another, and #2025 dropped the other edits only on
+the form's own 409 and on a change of connection made on the page. Every
+other way the page learns of a new stored connection (another form's save,
+the reload after indexing, a change refused or left unanswered) rewrote the
+shown connection the forms post while their unsaved edits stayed marked, so
+a price typed for one host, whose save had failed, could be stored for
+another once a later save went. The page now watches the stored Assistant
+and embeddings connection in its data, and a change by any route is one
+event (`rebuildForConnection`): every mark on the forms bound to that
+connection goes but the key box's, the forms are built again from the
+reloaded data with the `{#key}` counters, the key box keeps its text unless
+it was typed for another connection (then it empties with the hint), and
+focus goes back to the control it was on, by id or by its place in the
+form. This replaced three paths: the `rebuildOnStale` submit wrapper, the
+`forgetStale` step in `autosave-form` (a 409 now keeps marks like any
+refusal and the reload it brings triggers the event), and `clearEdits` after
+a landed change (the rebuild shows what the server cleared). A key typed for
+the old connection now empties as soon as the reload shows the new one,
+rather than at the next save's 409. An open Tune window is not rebuilt
+under the writer: it opens again on the stored settings with a notice
+(unless its own save is on its way, which answers for itself, and never
+while another save of the form is queued, so it does not reopen on old
+data), and the table is rebuilt when it closes, with focus back on that
+role's Tune button. Leaving the page with unsaved Tune changes now asks, as
+Cancel does, instead of discarding them or saving them through the retry of
+a failed save; the page asks the window before its autosave flush. A price
+whose edit a new embeddings model drops (`data-drops-edits`) is emptied too,
+rather than left on show beside "Saved.". A rebuild can still drop an edit
+the writer made for the new connection in the moment before the reload
+landed; the server would have refused it anyway, and the form shows the
+stored values.
+
+Review of that change narrowed it. Only the fields bound to a server lose
+their edits (role picks, typed prices, extra settings; the embeddings model
+and price); a spend cap, a context window or Use embeddings keeps what was
+typed across the rebuild and goes with the next save, so the rebuild carries
+every still-marked field, the key box among them, rather than the key box
+alone; a mark made on the field itself now holds what the writer left there,
+since a reload writes a checkbox or list back to the stored value. Focus is
+found again by id, name or Tune role only: a first version
+fell back to the control's place in the form, which landed on the wrong box
+when the model filter came and went. A connection change during the Tune
+save is now remembered, so a failed or refused save reopens the window
+instead of offering a Done that would post nothing. A new embeddings model
+saved elsewhere drops an unsaved price edit too, and a dropped price shows
+the stored one (`data-stored`), so a model changed back keeps its price
+(#2030). Leaving with Tune open goes on with a full page load when the
+target is outside the app.
+
 v4.1.0 account page, held values removed (2026-12-01,
 `fix/account-held-values-round16`, #2020 #2021 #2022). #2018 made each edit
 mark hold the value its field last posted and resend it once the field had
@@ -57,7 +108,10 @@ stored one; building the form again has no such record to keep. A 409 on
 the Tune save opens the window again on the stored settings with the
 server's message. `submitAndWait` skips the browser's checks of other
 boxes, and a blur inside the Tune window no longer retries a failed save of
-the form (`data-saved-apart`).
+the form (`data-saved-apart`). (Superseded by #2026: the 409 rebuild and
+`rebuildOnStale` went; a new stored connection, by any route, drops the
+marks and rebuilds the forms. See "v4.1.0 account page, one "connection
+changed" event".)
 
 v4.1.0 review round 16, docs and import chapter count (2026-12-01,
 `fix/docs-chapters-round16`, #2023). The import preview counted every chapter
@@ -120,6 +174,10 @@ wait while the forms settle, so a second change cannot slip in. On a 409 the
 key box empties only when the key was typed for another connection than the
 one the reload shows, so a switch refused because something else was saved
 meanwhile keeps it, and the hint about a changed connection shows only then.
+(Superseded by #2025: held values were removed, a mark goes when its control
+leaves the form, and the Tune window stays open until its save lands. The
+`clearEdits` step after a landed change went with #2026. See "v4.1.0 account
+page, held values removed".)
 
 v4.1.0 review round 15, embeddings and chapter counts (2026-12-01,
 `fix/round15-embeddings-chapters`, #2016). Emptying the custom embeddings base

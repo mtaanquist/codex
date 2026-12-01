@@ -29,8 +29,8 @@
 	// their default boxes name the number box they set (data-edits). The window
 	// stays open until that save lands, since its fields, and the edits in
 	// them, leave the form when it closes (#2019): a refusal or no answer is
-	// shown here, and Done tries again. Escape, a click outside and Cancel ask
-	// before they discard unsaved changes.
+	// shown here, and Done tries again. Escape, a click outside, Cancel and
+	// leaving the page ask before they discard unsaved changes.
 
 	let {
 		role,
@@ -132,9 +132,16 @@
 		if (problem === null) onClose();
 	}
 
+	// Changes made here that are not saved, and no save of them on its way.
+	export function unsaved(): boolean {
+		return changed && !saving;
+	}
+
+	// Closes the window, asking first when it holds unsaved changes. Whether
+	// it closed. The page also calls it when the writer leaves the page.
 	let asking = false;
-	async function cancel() {
-		if (saving || asking) return;
+	export async function cancel(): Promise<boolean> {
+		if (saving || asking) return false;
 		asking = true;
 		try {
 			const discard =
@@ -145,6 +152,7 @@
 					confirmLabel: 'Discard changes'
 				}));
 			if (discard) onClose();
+			return discard;
 		} finally {
 			asking = false;
 		}

@@ -348,8 +348,8 @@ shared with the passage search tool). Only then does it show a Words / Meaning
 typing sends nothing; Enter posts `{ universeId, query }` (at most 500
 characters) to the same path, under the Assistant's rate limit. The endpoint
 embeds the query once (`embed` with no `storyId`, so the usage row has no
-story), reads the 40 nearest passages with `nearestChunks`, keeps the best one
-per scene, and returns up to 10 scenes with the passage (`searchByMeaning` in
+story), asks `nearestChunks` for each scene's nearest passage (`onePerScene`),
+and returns up to 10 scenes with the passage (`searchByMeaning` in
 `#lib/server/search-meaning.ts`), each linking to the scene. Embeddings switched
 off, a key that can no longer be read and a failed endpoint each come back as a
 plain message in the palette. No spend meter is passed, so no spend cap applies
