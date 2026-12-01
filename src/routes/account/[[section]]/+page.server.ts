@@ -57,9 +57,16 @@ import {
 	saveEmbeddingsConfig,
 	testEmbeddings
 } from '#lib/server/llm/embeddings';
-import { normaliseEmbeddingProviderId } from '#lib/server/llm/embeddings/presets';
+import {
+	EMBEDDING_PROVIDER_IDS,
+	normaliseEmbeddingProviderId
+} from '#lib/server/llm/embeddings/presets';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
-import { normaliseProviderId, PROVIDER_PRESETS } from '#lib/server/llm/providers/presets';
+import {
+	normaliseProviderId,
+	PROVIDER_IDS,
+	PROVIDER_PRESETS
+} from '#lib/server/llm/providers/presets';
 import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
 import { resolveRoleModel } from '#lib/assistant-tuning';
 import { recentAssistantUsage } from '#lib/server/llm/usage';
@@ -279,6 +286,13 @@ async function userInviteAllowance(dbc: typeof db, userId: string): Promise<numb
 // An extra-parameters box holds a JSON object, or nothing at all: a blank box
 // clears what is stored, and anything unreadable is refused rather than saved
 // as a setting that would never take effect.
+// A comma-separated list of ids; anything not among them is left out.
+function idsField<T extends string>(data: FormData, key: string, ids: readonly T[]): T[] {
+	return formText(data, key)
+		.split(',')
+		.filter((id): id is T => ids.includes(id as T));
+}
+
 function paramsField(raw: string): ExtraParams | 'invalid' {
 	const text = raw.trim();
 	if (!text) return {};
@@ -370,7 +384,8 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		// would undo the switch (#1982). The 409 reloads the page data.
 		shownProvider: data.has('shownProvider')
 			? normaliseProviderId(data.get('shownProvider'))
-			: undefined
+			: undefined,
+		pickedProviders: idsField(data, 'pickedProviders', PROVIDER_IDS)
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'assistant-endpoint', message: result.reason });
@@ -415,7 +430,8 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 		apiKey: formText(data, 'embeddingsApiKey'),
 		model: formText(data, 'embeddingsModel'),
 		pricePerToken: price === null ? null : price / TOKENS_PER_MILLION,
-		shown
+		shown,
+		picked: idsField(data, 'embeddingsPickedProviders', EMBEDDING_PROVIDER_IDS)
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });

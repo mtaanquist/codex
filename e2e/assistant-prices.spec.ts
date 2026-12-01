@@ -882,3 +882,83 @@ for (const form of [
 		await expect(key).toHaveValue('sk-unsaved');
 	});
 }
+
+for (const form of [
+	{
+		name: 'Assistant',
+		action: /\?\/saveAssistantEndpoint$/,
+		key: 'API key',
+		provider: 'Provider',
+		section: '#assistant-endpoint',
+		// Another tab's switch to OpenAI.
+		switchElsewhere: `update users set llm_config = llm_config || '{"provider":"openai","endpoint":"https://api.openai.com/v1"}'::jsonb where email = $1`,
+		stored: `select llm_config->>'provider' as provider, llm_config->>'apiKeyEnc' as key from users where email = $1`
+	},
+	{
+		name: 'embeddings',
+		action: /\?\/saveEmbeddings$/,
+		key: 'Embeddings API key',
+		provider: 'Embeddings provider',
+		section: '#assistant-embeddings',
+		switchElsewhere: `update users set llm_config = jsonb_set(llm_config, '{embeddings}', '{"enabled":false,"provider":"openai","endpoint":"https://api.openai.com/v1"}'::jsonb) where email = $1`,
+		stored: `select llm_config->'embeddings'->>'provider' as provider, llm_config->'embeddings'->>'apiKeyEnc' as key from users where email = $1`
+	}
+]) {
+	const storedNow = () =>
+		withDb(async (pool) => {
+			const { rows } = await pool.query<{ provider: string | null; key: string | null }>(
+				form.stored,
+				[EMAIL]
+			);
+			return { provider: rows[0].provider ?? 'custom', hasKey: !!rows[0].key };
+		});
+
+	// #1990: a key typed for the provider the page shows, after another tab
+	// switched provider, is refused, and must not stay in the box for the
+	// next save to store for the new provider. #1991: the hint does not ask
+	// for the same key again.
+	test(`a ${form.name} key typed after another tab switched provider leaves the box (#1990)`, async ({
+		page
+	}) => {
+		await seed();
+		await gotoReady(page, '/account/assistant');
+		const section = page.locator(form.section);
+		const key = section.getByLabel(form.key, { exact: true });
+		await withDb((pool) => pool.query(form.switchElsewhere, [EMAIL]));
+		const refused = page.waitForResponse(form.action);
+		await key.fill('sk-for-custom');
+		await key.blur();
+		expect((await (await refused).json()).type).toBe('failure');
+		await expect(section.getByLabel(form.provider, { exact: true })).toHaveValue('openai');
+		await expect(key).toHaveValue('');
+		await expect(section.getByText('The key you typed was not saved')).toBeVisible();
+		expect(await storedNow()).toEqual({ provider: 'openai', hasKey: false });
+	});
+
+	// #1989: a switch away and straight back, the second save made before the
+	// first one's reload, saves the switch back instead of being refused.
+	test(`a quick ${form.name} switch to a preset and back is saved (#1989)`, async ({ page }) => {
+		await seed();
+		await gotoReady(page, '/account/assistant');
+		const section = page.locator(form.section);
+		const provider = section.getByLabel(form.provider, { exact: true });
+		const held: (() => void)[] = [];
+		await page.route(form.action, async (route) => {
+			await new Promise<void>((resolve) => held.push(resolve));
+			await route.continue();
+		});
+		const answers: string[] = [];
+		page.on('response', async (response) => {
+			if (form.action.test(response.url())) answers.push((await response.json()).type);
+		});
+		await provider.selectOption('openai');
+		await expect.poll(() => held.length).toBe(1);
+		await provider.selectOption('custom');
+		held.shift()!();
+		await expect.poll(() => held.length).toBe(1);
+		held.shift()!();
+		await expect.poll(() => answers).toEqual(['success', 'success']);
+		expect((await storedNow()).provider).toBe('custom');
+		await expect(provider).toHaveValue('custom');
+	});
+}

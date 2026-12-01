@@ -5,6 +5,7 @@
 	import { withQuery } from '#lib/href';
 	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
+	import type { SubmitFunction } from '$app/forms';
 	import {
 		autosaveSubmit,
 		autosubmitForm,
@@ -47,6 +48,27 @@
 	);
 	// The embeddings test answers a failed test as a success: the save landed.
 	const saveEmbeddings = savingKey('embeddingsApiKey', (result) => result.type === 'success');
+	// A refusal because the provider changed meanwhile reloads the page onto
+	// the stored provider, and a key typed for the one the form showed must
+	// not be saved for that one by the next change (#1990).
+	function clearingKeyWhenStale(
+		submit: SubmitFunction,
+		field: () => HTMLInputElement | undefined,
+		cleared: () => void
+	): SubmitFunction {
+		return async (input) => {
+			const after = await submit(input);
+			if (typeof after !== 'function') return after;
+			return async (opts) => {
+				await after(opts);
+				const box = field();
+				if (opts.result.type === 'failure' && opts.result.status === 409 && box?.value) {
+					box.value = '';
+					cleared();
+				}
+			};
+		};
+	}
 
 	// The Assistant's kill switch reads inverted: engaged (checked) means off.
 	const assistantOff = $derived(!data.assistant.enabled);
@@ -235,15 +257,33 @@
 	// the form saves: a key typed for the old provider must not be saved as the
 	// new one's.
 	let apiKeyField = $state<HTMLInputElement>();
-	// A switch emptied a key the writer had typed. Its save may not have been
-	// sent before the switch's (#1980), so the hint asks for it again.
+	// A switch, or a refusal, emptied a key the writer had typed (#1980).
 	let apiKeyCleared = $state(false);
+	// The providers picked here since the page data last loaded, posted so
+	// the server tells this form's own switch landing from another tab's
+	// (#1989). The last one is what the boxes are for now. Any reload starts
+	// the list over: one left from a switch that has since loaded would let a
+	// stale save undo another tab's switch to that provider.
+	let pickedProviders = $state<PageData['assistant']['provider'][]>([]);
+	$effect(() => {
+		void data.assistant;
+		pickedProviders = [];
+	});
+	const saveEndpointForm = clearingKeyWhenStale(
+		saveAssistantEndpoint,
+		() => apiKeyField,
+		() => (apiKeyCleared = true)
+	);
 	async function switchProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		customEndpoint = setEndpointBox(select, 'endpoint', customEndpoint);
-		if (select.value === data.assistant.provider) return;
+		if (select.value === (pickedProviders.at(-1) ?? data.assistant.provider)) return;
+		// Back to the provider the page shows clears none of its settings: a
+		// switch away that landed already did. The key box is still emptied.
+		const back = select.value === data.assistant.provider;
 		const hasPicks = Object.values(savedModels).some(Boolean);
-		const ask = data.assistant.hasKey || hasPicks || Object.keys(manualPricing).length > 0;
+		const ask =
+			!back && (data.assistant.hasKey || hasPicks || Object.keys(manualPricing).length > 0);
 		// Hold the form's autosave until the answer; a yes saves it below.
 		if (ask) event.stopPropagation();
 		const go =
@@ -254,12 +294,13 @@
 				confirmLabel: 'Switch provider'
 			}));
 		if (!go) {
-			selectedProvider = data.assistant.provider;
+			selectedProvider = pickedProviders.at(-1) ?? data.assistant.provider;
 			return;
 		}
 		if (apiKeyField?.value) apiKeyCleared = true;
 		if (apiKeyField) apiKeyField.value = '';
 		discoveredModels = [];
+		pickedProviders = [...pickedProviders, select.value as typeof selectedProvider];
 		if (ask) select.form?.requestSubmit();
 	}
 	// What the custom base URL box shows: the stored URL, or what the writer
@@ -288,6 +329,7 @@
 	$effect(() => {
 		if (form?.scope === 'assistant-endpoint' && form.message) {
 			selectedProvider = data.assistant.provider;
+			pickedProviders = [];
 		}
 	});
 	// The guide follows the live select, like the provider-specific controls.
@@ -328,6 +370,12 @@
 	const embeddingPreset = $derived(data.embeddingProviders.find((p) => p.id === embeddingProvider));
 	let embeddingKeyField = $state<HTMLInputElement>();
 	let embeddingKeyCleared = $state(false);
+	// As pickedProviders, for this form.
+	let embeddingPicked = $state<PageData['embeddings']['provider'][]>([]);
+	$effect(() => {
+		void data.embeddings;
+		embeddingPicked = [];
+	});
 	// A switch clears a typed price and the model name on the server, so it
 	// asks first when there is either to lose. The server does the clearing,
 	// from the provider, model and price the form was shown with (hidden
@@ -335,6 +383,11 @@
 	// The saved key stays with the provider it was saved for, and the search
 	// index with the server it was made on, so neither is lost. The key box is
 	// emptied so a key typed for the old provider is not saved for the new one.
+	const saveEmbeddingsForm = clearingKeyWhenStale(
+		saveEmbeddings,
+		() => embeddingKeyField,
+		() => (embeddingKeyCleared = true)
+	);
 	async function switchEmbeddingProvider(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		customEmbeddingsEndpoint = setEndpointBox(
@@ -342,12 +395,13 @@
 			'embeddingsEndpoint',
 			customEmbeddingsEndpoint
 		);
-		if (select.value === data.embeddings.provider) return;
+		if (select.value === (embeddingPicked.at(-1) ?? data.embeddings.provider)) return;
 		const cleared = [
 			data.embeddings.pricePerToken !== undefined ? 'the price you typed' : '',
 			data.embeddings.model ? 'the model name' : ''
 		].filter(Boolean);
-		const ask = cleared.length > 0;
+		// As in switchProvider.
+		const ask = select.value !== data.embeddings.provider && cleared.length > 0;
 		if (ask) event.stopPropagation();
 		const go =
 			!ask ||
@@ -357,11 +411,12 @@
 				confirmLabel: 'Switch provider'
 			}));
 		if (!go) {
-			embeddingProvider = data.embeddings.provider;
+			embeddingProvider = embeddingPicked.at(-1) ?? data.embeddings.provider;
 			return;
 		}
 		if (embeddingKeyField?.value) embeddingKeyCleared = true;
 		if (embeddingKeyField) embeddingKeyField.value = '';
+		embeddingPicked = [...embeddingPicked, select.value as typeof embeddingProvider];
 		if (ask) select.form?.requestSubmit();
 	}
 	// A refused save leaves the stored provider in place; show it again. Acts
@@ -372,6 +427,7 @@
 		handledEmbeddingsForm = form;
 		if (form?.scope === 'embeddings' || form?.scope === 'embeddings-test') {
 			embeddingProvider = data.embeddings.provider;
+			embeddingPicked = [];
 		}
 	});
 	// Why embeddings are not running yet, once the writer has switched them on.
@@ -734,11 +790,12 @@
 			<form
 				method="POST"
 				action={ownAction('saveAssistantEndpoint')}
-				use:enhance={saveAssistantEndpoint}
+				use:enhance={saveEndpointForm}
 				onchange={autosubmitForm}
 			>
 				<!-- A save posting back a provider the account has since left is refused (#1982). -->
 				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
+				<input type="hidden" name="pickedProviders" value={pickedProviders.join(',')} />
 				<div class="field">
 					<label for="assistant_provider">Provider</label>
 					<select
@@ -806,8 +863,9 @@
 					/>
 					<p class="field-hint">
 						{#if apiKeyCleared}
-							Switching provider cleared the key you typed. If the box does not say a key is saved,
-							enter it again.
+							The key you typed was not saved, because the provider changed. Enter the key for the
+							provider shown above if it needs one. To save the other key, switch back to its
+							provider first.
 						{:else}
 							Leave blank to keep your saved key. Not every endpoint needs one.
 						{/if}
@@ -1169,9 +1227,10 @@
 			<form
 				method="POST"
 				action={ownAction('saveEmbeddings')}
-				use:enhance={saveEmbeddings}
+				use:enhance={saveEmbeddingsForm}
 				onchange={autosubmitForm}
 			>
+				<input type="hidden" name="embeddingsPickedProviders" value={embeddingPicked.join(',')} />
 				<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
 				<input type="hidden" name="embeddingsShownEndpoint" value={data.embeddings.endpoint} />
 				<input type="hidden" name="embeddingsShownModel" value={data.embeddings.model} />
@@ -1265,8 +1324,9 @@
 					/>
 					<p class="field-hint">
 						{#if embeddingKeyCleared}
-							Switching provider cleared the key you typed. If the box does not say a key is saved,
-							enter it again.
+							The key you typed was not saved, because the provider changed. Enter the key for the
+							provider shown above if it needs one. To save the other key, switch back to its
+							provider first.
 						{:else}
 							Leave blank to keep your saved key. A server on your own machine usually needs none.
 						{/if}

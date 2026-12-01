@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.1.0 review round 12, settings (2026-12-01, `fix/v4.1-review-12-settings`,
+#1989 #1990 #1991 #1992, parts of #1993 and #1994). A 409 on the Endpoint
+or Embeddings form now empties the key box (a small wrapper around
+`savingKey` in `AccountAssistant.svelte`, nothing in `autosave-form.ts`):
+the reload moves the select to the stored provider, and the key typed for
+the one the form showed would otherwise be saved for it, and sent to its
+server, by the next change (#1990). The cleared-key hint no longer asks for
+the same key again (#1991). For #1989 the review suggested posting the last
+switched-to provider as the shown one; that breaks when the queue merges a
+switch's save with a later plain save, which would then post a shown
+provider that was never stored. Instead each form posts the providers
+picked on it since the page data last loaded, and the server does
+not refuse when the stored provider is among them. `switchProvider` compares
+against the last pick, so a flip back is a switch that empties the key box;
+a flip back to the provider the page shows does not ask, since nothing of
+that provider is left to lose. #1992 (a stale form picking the provider
+another tab already switched to) is refused like #1982 rather than merged
+field by field: the reload shows the provider the writer picked with its
+own settings, and the Endpoint form had the same hole (an empty custom
+base URL that also dropped the key). The Models form's base URL refusal now
+names models as well as prices. `saveModelPricing` and `saveModelContext`
+are marked test-only; moving them would touch fifteen test files.
+
 v4.1.0 review round 12, embeddings (2026-12-01,
 `fix/v4.1-review-12-embeddings`, parts of #1993 and #1994). A passage search
 whose recheck before a retry finds the reading line full is now busy but

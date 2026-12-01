@@ -516,10 +516,56 @@ describe('Endpoint saves shown for a provider the account has since left', () =>
 
 	it('saves a save made before the switch reloaded, which still posts the new provider', async () => {
 		await storeConfig({ provider: 'anthropic' });
-		await saveEndpoint({ shownProvider: 'custom', provider: 'anthropic', spendCapUsd: '5' });
+		await saveEndpoint({
+			shownProvider: 'custom',
+			pickedProviders: 'anthropic',
+			provider: 'anthropic',
+			spendCapUsd: '5'
+		});
 		const view = await stored();
 		expect(view.provider).toBe('anthropic');
 		expect(view.spendCapUsd).toBe(5);
+	});
+
+	// #1989: a switch to a preset and straight back, the second save made
+	// before the first one's reload, is the form's own switch, not another tab's.
+	it('saves a switch back to the shown provider after a switch this form made', async () => {
+		await storeConfig({ provider: 'anthropic', apiKeyEnc: encryptSecret('sk-ant') });
+		await saveEndpoint({
+			shownProvider: 'custom',
+			pickedProviders: 'anthropic,custom',
+			endpoint: 'http://back/v1'
+		});
+		const view = await stored();
+		expect(view.provider).toBe('custom');
+		expect(view.endpoint).toBe('http://back/v1');
+		expect(view.hasKey).toBe(false);
+	});
+
+	it('refuses a switch back when the provider was changed elsewhere', async () => {
+		await storeConfig({ provider: 'anthropic' });
+		const result = (await saveEndpoint({
+			shownProvider: 'custom',
+			pickedProviders: 'openai,custom'
+		})) as { status?: number };
+		expect(result.status).toBe(409);
+		expect((await stored()).provider).toBe('anthropic');
+	});
+
+	// #1992: a form shown for one provider picking the one another tab already
+	// switched to would save its stale fields over that provider's: an empty
+	// custom base URL, which also drops the key.
+	it('refuses a pick of the provider already stored, made from a form shown for another', async () => {
+		await storeConfig({ endpoint: 'http://other-tab/v1', apiKeyEnc: encryptSecret('sk-x') });
+		const result = (await saveEndpoint({
+			shownProvider: 'anthropic',
+			provider: 'custom',
+			endpoint: ''
+		})) as { status?: number };
+		expect(result.status).toBe(409);
+		const view = await stored();
+		expect(view.endpoint).toBe('http://other-tab/v1');
+		expect(view.hasKey).toBe(true);
 	});
 
 	it('refuses when a switch commits while the save is running', async () => {
@@ -726,6 +772,7 @@ describe('saveEmbeddings', () => {
 			});
 			await saveEmbeddings({
 				...shownCustom,
+				embeddingsPickedProviders: 'openai',
 				embeddingsProvider: 'openai',
 				embeddingsPrice: '0.02',
 				embeddingsEnabled: 'on'
@@ -840,6 +887,58 @@ describe('saveEmbeddings', () => {
 			enabled: false
 		});
 		expect(view.pricePerToken).toBeCloseTo(0.00000003, 12);
+	});
+
+	// #1992: a form shown for the provider before another tab's switch,
+	// picking the provider that tab switched to, would clear its model and
+	// price as if it were switching from the shown one.
+	it('refuses a pick of the provider already stored, made from a form shown for another', async () => {
+		await saveEmbeddings({
+			embeddingsProvider: 'openai',
+			embeddingsModel: 'text-embedding-3-small',
+			embeddingsPrice: '0.03'
+		});
+		const result = (await saveEmbeddings({
+			embeddingsShownProvider: 'custom',
+			embeddingsShownEndpoint: 'http://localhost:11434/v1',
+			embeddingsShownModel: 'nomic-embed-text',
+			embeddingsShownPrice: '0.02',
+			embeddingsProvider: 'openai',
+			embeddingsModel: 'nomic-embed-text',
+			embeddingsPrice: '0.02'
+		})) as { status?: number };
+		expect(result.status).toBe(409);
+		const view = await embeddingsView(db, userId);
+		expect(view).toMatchObject({ provider: 'openai', model: 'text-embedding-3-small' });
+		expect(view.pricePerToken).toBeCloseTo(0.00000003, 12);
+	});
+
+	// #1989: a switch away and straight back, the second save made before the
+	// first one's reload.
+	it('saves a switch back to the shown provider after a switch this form made', async () => {
+		await saveEmbeddings({ embeddingsProvider: 'openai', embeddingsModel: '' });
+		const result = (await saveEmbeddings({
+			embeddingsShownProvider: 'custom',
+			embeddingsShownEndpoint: 'http://localhost:11434/v1',
+			embeddingsShownModel: 'nomic-embed-text',
+			embeddingsShownPrice: '',
+			embeddingsPickedProviders: 'openai,custom'
+		})) as { status?: number };
+		expect(result.status).toBeUndefined();
+		expect((await embeddingsView(db, userId)).provider).toBe('custom');
+	});
+
+	it('refuses a switch back when the provider was changed elsewhere', async () => {
+		await saveEmbeddings({ embeddingsProvider: 'openai', embeddingsModel: '' });
+		const result = (await saveEmbeddings({
+			embeddingsShownProvider: 'custom',
+			embeddingsShownEndpoint: 'http://localhost:11434/v1',
+			embeddingsShownModel: 'nomic-embed-text',
+			embeddingsShownPrice: '',
+			embeddingsPickedProviders: 'voyage,custom'
+		})) as { status?: number };
+		expect(result.status).toBe(409);
+		expect((await embeddingsView(db, userId)).provider).toBe('openai');
 	});
 
 	// #1984: the save reads and writes under one lock, so a key another tab
