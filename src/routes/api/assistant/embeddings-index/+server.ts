@@ -12,7 +12,7 @@ import {
 	removeEmbeddingIndex,
 	sameEstimate
 } from '#lib/server/llm/embeddings/scene-index';
-import { cancelEmbeddingsJobs, queueEmbeddingsIndex } from '#lib/server/jobs';
+import { cancelEmbeddingsJobs, queueEmbeddingsIndex, runningJobTitle } from '#lib/server/jobs';
 import { isUuid } from '#lib/slug';
 
 // The search index of one universe, from the account page: the writer's own
@@ -69,7 +69,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		error(409, 'This universe is already being indexed. It carries on; this started nothing new.');
 	}
 	if (!jobId) error(503, 'Could not start indexing. Try again in a moment.');
-	return Response.json({ ok: true, jobId });
+	return Response.json({ ok: true, jobId, title: await runningJobTitle(userId, jobId) });
 };
 
 export const DELETE: RequestHandler = async ({ request, locals }) => {

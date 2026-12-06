@@ -9,13 +9,26 @@ import { speechCharacterLimit, type SpeechProviderId } from './index.ts';
 
 export type SceneVoice = {
 	provider: SpeechProviderId;
-	// The origin of the service's endpoint, so the same voice name on two
+	// The service's base URL (see speechServer), so the same voice name on two
 	// servers is not taken for one voice.
 	server: string;
 	voiceId: string;
 	model: string;
 	format: string;
 };
+
+// The base URL as it goes into the hash: the whole of it, not only the origin,
+// since two voice servers can share a domain under different paths. Case in
+// the scheme and host and slashes at the end do not make another server.
+export function speechServer(endpoint: string): string {
+	const trimmed = endpoint.trim().replace(/\/+$/, '');
+	try {
+		const url = new URL(trimmed);
+		return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+	} catch {
+		return trimmed;
+	}
+}
 
 export function serverChunkHash(text: string, voice: SceneVoice): string {
 	return speechChunkHash(text, {

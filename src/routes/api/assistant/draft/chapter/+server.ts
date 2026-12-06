@@ -4,7 +4,11 @@ import { throwActionError } from '#lib/server/action-result';
 import { readAssistantPayload, requireAssistantStory } from '#lib/server/llm/assistant-route';
 import { NoModelError } from '#lib/server/llm/gateway';
 import { ownedStory } from '#lib/server/story-access';
-import { assistantDraftJobState, queueAssistantChapterDraft } from '#lib/server/jobs';
+import {
+	assistantDraftJobState,
+	queueAssistantChapterDraft,
+	runningJobTitle
+} from '#lib/server/jobs';
 import {
 	CHAPTER_HAS_NO_SCENES,
 	chapterDraftDefaults,
@@ -110,7 +114,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			ok: true,
 			jobId: result.jobId,
 			draftIds: result.draftIds,
-			skipped: result.skipped
+			skipped: result.skipped,
+			title: await runningJobTitle(userId, result.jobId)
 		});
 	} catch (err) {
 		if (err instanceof NoModelError) error(400, NO_MODEL);

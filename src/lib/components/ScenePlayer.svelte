@@ -34,12 +34,16 @@
 	let {
 		sceneId,
 		getText,
+		saveFirst,
 		language = '',
 		onClose
 	}: {
 		sceneId: string;
 		// The scene's text as it stands in the editor now, saved or not.
 		getText: () => string;
+		// Lands the editor's pending autosave. The service voice reads the saved
+		// scene, so Play waits for it.
+		saveFirst?: () => Promise<void>;
 		// The writing language, for the browser's default voice.
 		language?: string;
 		onClose: () => void;
@@ -171,6 +175,7 @@
 				})
 			: () => {};
 		return () => {
+			closed = true;
 			controller.abort();
 			clearTimeout(settle);
 			stopWatching();
@@ -192,11 +197,32 @@
 		rememberVoice(voiceURI || null);
 	}
 
-	function play() {
-		if (serviceLoading) return;
+	// How long Play waits for the pending save. A save still on its way after
+	// that is left to land, and a paragraph it changes stops with the usual note.
+	const SAVE_WAIT_MS = 5000;
+	let saving = $state(false);
+	let closed = false;
+
+	async function play() {
+		if (serviceLoading || saving) return;
 		serviceError = null;
 		serviceNotice = null;
-		if (useService) output?.unlock?.();
+		if (useService) {
+			// In the press itself: a browser only lets audio start from one.
+			output?.unlock?.();
+			if (saveFirst) {
+				saving = true;
+				try {
+					await Promise.race([
+						saveFirst(),
+						new Promise((resolve) => setTimeout(resolve, SAVE_WAIT_MS))
+					]);
+				} finally {
+					saving = false;
+				}
+				if (closed || !useService) return;
+			}
+		}
 		player.play();
 	}
 
@@ -236,7 +262,7 @@
 				type="button"
 				title={playing ? 'Pause' : 'Play'}
 				aria-label={playing ? 'Pause' : 'Play'}
-				aria-disabled={!playing && serviceLoading}
+				aria-disabled={!playing && (serviceLoading || saving)}
 				onclick={playing ? player.pause : play}
 			>
 				<Icon name={playing ? 'pause' : 'play'} size={15} />

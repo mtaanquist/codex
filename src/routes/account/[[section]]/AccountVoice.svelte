@@ -19,6 +19,7 @@
 	} from '#lib/saved-form.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
+	import { VOICE_CLEAR_PHRASE, type VoiceClear } from '#lib/voice-connection';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -87,19 +88,11 @@
 		untrack(() => void tick().then(() => voiceSave.restore()));
 	});
 
-	const CLEAR_PHRASE = {
-		key: 'the saved API key',
-		voice: 'the default voice',
-		model: 'the model and format',
-		price: 'the price you typed'
-	} as const;
-	type Clear = keyof typeof CLEAR_PHRASE;
-
 	// What a change of service or server clears, from the page data. The
 	// server refuses the change if it would clear anything else.
-	function switchClears(): Clear[] {
+	function switchClears(): VoiceClear[] {
 		const current = data.speechProviders.find((p) => p.id === data.voice.provider);
-		const clears: [Clear, boolean][] = [
+		const clears: [VoiceClear, boolean][] = [
 			['key', data.voice.hasKey],
 			['voice', !!data.voice.voice],
 			[
@@ -121,7 +114,7 @@
 		provider: string,
 		endpoint: string,
 		before: Connection,
-		cleared: Clear[]
+		cleared: VoiceClear[]
 	) {
 		changing = { provider, endpoint };
 		pressedWhileChanging = false;
@@ -152,12 +145,12 @@
 		}
 	}
 
-	function askClears(cleared: Clear[], title: string, confirmLabel: string) {
+	function askClears(cleared: VoiceClear[], title: string, confirmLabel: string) {
 		return (
 			cleared.length === 0 ||
 			askConfirm({
 				title,
-				body: `This clears ${listPhrase(cleared.map((kind) => CLEAR_PHRASE[kind]))}.`,
+				body: `This clears ${listPhrase(cleared.map((kind) => VOICE_CLEAR_PHRASE[kind]))}.`,
 				confirmLabel
 			})
 		);
@@ -212,7 +205,9 @@
 	}
 
 	// The voice's name goes with its id, so the page can show it without
-	// asking the service.
+	// asking the service. The hidden voiceName field keeps that edit on the
+	// form (an edit with no control of its name is dropped as gone), and the
+	// post takes the name from the option picked.
 	const submit: SubmitFunction = (input) => {
 		const select = input.formElement.elements.namedItem('voice');
 		if (select instanceof HTMLSelectElement) {
@@ -401,6 +396,7 @@
 										<option value={voice.id} data-name={voice.name}>{voiceLabel(voice)}</option>
 									{/each}
 								</select>
+								<input type="hidden" name="voiceName" value={data.voice.voice?.name ?? ''} />
 								<p class="field-hint">
 									{#if voices.length === 0}
 										Select Test connection to list the voices on your {preset.label} account, including

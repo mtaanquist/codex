@@ -13,7 +13,7 @@ import { chunkParagraphs, speechChunkHash, type SpeechChunk } from './speech-tex
 export type ServiceVoice = {
 	// The service's name, as the picker shows it.
 	service: string;
-	// The service id and the origin of its address, which go into each chunk's
+	// The service id and its base URL, which go into each chunk's
 	// hash (see speechChunkHash).
 	provider: string;
 	server: string;

@@ -362,8 +362,18 @@ export async function startSceneDraft(opts: {
 	if (!response.ok) {
 		return { ok: false, message: await apiErrorMessage(response, 'Could not start the draft.') };
 	}
-	const { jobId } = (await response.json()) as { jobId: string };
-	return { ok: true, jobId, done: followSceneDraft({ ...opts, jobId }) };
+	const { jobId, title } = (await response.json()) as { jobId: string; title?: string | null };
+	return {
+		ok: true,
+		jobId,
+		done: followSceneDraft({ ...opts, jobId, label: named(title, opts.label) })
+	};
+}
+
+// The label for a job the server names: as the jobs list labels it, so the
+// card does not change name when the list is next read (see resumeRunningJobs).
+function named(title: string | null | undefined, label: string): string {
+	return title ? `"${title}"` : label;
 }
 
 // Follows a scene draft's job in the activity center, for one just started or
@@ -421,8 +431,12 @@ export async function startChapterDraft(opts: {
 	if (!response.ok) {
 		return { ok: false, message: await apiErrorMessage(response, 'Could not start the draft.') };
 	}
-	const { jobId, skipped } = (await response.json()) as { jobId: string; skipped: unknown[] };
-	void followChapterDraft({ ...opts, jobId });
+	const { jobId, skipped, title } = (await response.json()) as {
+		jobId: string;
+		skipped: unknown[];
+		title?: string | null;
+	};
+	void followChapterDraft({ ...opts, jobId, label: named(title, opts.label) });
 	return { ok: true, jobId, skipped: skipped.length };
 }
 

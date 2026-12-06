@@ -90,7 +90,7 @@ When your default voice (under Voice on your account page), or the voice chosen 
 
 A service voice works a little differently:
 
-- It reads the scene as last saved, not unsaved changes. If you press Play just after typing, the player may say the paragraph is not saved yet: wait a moment for the scene to save (the toolbar says "Saved"), then press Play again. The same happens if you edit a paragraph after pressing Play and before it is read. If you changed your Voice settings in another tab, the player picks up the new settings by itself.
+- It reads the scene as last saved. Pressing Play saves your latest changes first, so you hear what is in the editor. If you edit a paragraph after pressing Play and before it is read, the player says the paragraph is not saved yet: wait a moment for the scene to save (the bar at the top says "Saved"), then press Play again. If you changed your Voice settings in another tab, the player picks up the new settings by itself.
 - Each paragraph is sent to the service to be read, and the service charges you for every character. With a price set under Voice, each paragraph's cost counts toward your monthly spend cap. When the next paragraph would go over the cap, the player stops there and says so. Without a price, Codex still counts the characters, but it cannot tell what they cost, so the cap does not stop anything.
 - If the service refuses (for example the key is not accepted, your account with the service has run out of credits, or the voice no longer exists) or stops partway through a paragraph, the player stops at that paragraph and says why. Press Play to try again from there, or pick a device voice.
 - While one paragraph plays, the player already asks the service for the next one, so it plays without a gap. If you press Stop then, that next paragraph may still count toward your spend, since the service may already have charged for it.
@@ -117,7 +117,7 @@ Narrating runs in the background, so you can keep writing or close the page. It 
 
 Narrating needs a voice service and file storage on this site that keeps audio. With a device voice, or on a site that does not keep audio, the narrate prompt says so and what to do instead.
 
-Select Close (x) or Listen again to stop and hide the player. Moving to another scene also stops it. Listen only shows in browsers that can read text aloud.
+Select Close (x) or Listen again to stop and hide the player. Moving to another scene also stops it. Listen shows in browsers that can read text aloud, and in any browser when you have a service voice set up.
 
 ## Reading and previewing the whole story
 

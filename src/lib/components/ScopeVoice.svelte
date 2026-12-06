@@ -3,6 +3,7 @@
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
 	import { deviceSpeechAvailable, watchDeviceVoices } from '#lib/speech-device';
+	import { SPEECH_CLIENT_HEADER } from '#lib/speech-server';
 	import FormStatus from './FormStatus.svelte';
 
 	// The voice picker on a universe's or a story's settings page: use the voice
@@ -64,7 +65,10 @@
 		if (!active || asked || !settings.service?.hasKey) return;
 		asked = true;
 		const controller = new AbortController();
-		fetch('/api/speech/voices', { signal: controller.signal })
+		fetch('/api/speech/voices', {
+			signal: controller.signal,
+			headers: { [SPEECH_CLIENT_HEADER]: '1' }
+		})
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { voices: Listed[]; message?: string };

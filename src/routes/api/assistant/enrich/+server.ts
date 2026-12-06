@@ -6,7 +6,7 @@ import {
 	requireAssistantUniverse
 } from '#lib/server/llm/assistant-route';
 import { enrichTarget, estimateEntityEnrich, type EnrichScope } from '#lib/server/llm/enrich';
-import { queueAssistantDetails } from '#lib/server/jobs';
+import { queueAssistantDetails, runningJobTitle } from '#lib/server/jobs';
 
 // Entity enrichment for one entry: from the scenes that mention it in this
 // story (storyId) or across its universe (universeId), with the scene before
@@ -73,5 +73,5 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 	if (!jobId) error(503, 'Could not start the read. Try again in a moment.');
 
-	return Response.json({ ok: true, jobId });
+	return Response.json({ ok: true, jobId, title: await runningJobTitle(userId, jobId) });
 };

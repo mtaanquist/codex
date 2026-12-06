@@ -290,6 +290,26 @@ describe('saving speech audio', () => {
 		expect(objects.size).toBe(1);
 	});
 
+	it('plays saved audio when the key can no longer be read, and asks for it only on a miss', async () => {
+		await saveChunk(0);
+		// As after APP_SECRET changed: the stored key no longer decrypts.
+		const [row] = await db
+			.select({ voiceConfig: users.voiceConfig })
+			.from(users)
+			.where(eq(users.id, ownerId));
+		await db
+			.update(users)
+			.set({ voiceConfig: { ...(row.voiceConfig as object), apiKeyEnc: 'not-a-sealed-key' } })
+			.where(eq(users.id, ownerId));
+		const saved = await listen(0);
+		expect(saved.status).toBe(200);
+		expect(await saved.text()).toBe('AUDIO');
+		const missed = await listen(1);
+		expect(missed.status).toBe(400);
+		expect(((await missed.json()) as { kind: string }).kind).toBe('key');
+		expect(calls).toBe(1);
+	});
+
 	it('names which chunks are saved, for a cost estimate', async () => {
 		await saveChunk(0);
 		const saved = await savedChunkHashes(db, sceneId, [chunkHash(0), chunkHash(1)]);

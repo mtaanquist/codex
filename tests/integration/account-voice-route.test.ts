@@ -32,6 +32,7 @@ const { saveEgressPolicy } = await import('#lib/server/llm/egress');
 const { ELEVENLABS_BASE_URL } = await import('#lib/server/tts/elevenlabs');
 const { PROBE_TEXT } = await import('#lib/server/tts/openai-speech');
 const { actions, load } = await import('../../src/routes/account/[[section]]/+page.server');
+const voicesRoute = await import('../../src/routes/api/speech/voices/+server');
 
 const KEY = 'sk_voice-secret-key-123';
 let userId: string;
@@ -744,6 +745,47 @@ describe('an OpenAI-compatible speech server', () => {
 			// Once the host is on the list, it goes through.
 			await saveEgressPolicy(db, { policy: 'allowlist', allowlist: ['127.0.0.1'] });
 			expect(await test()).toMatchObject({ scope: 'voice-test', voices: expect.any(Array) });
+		});
+	});
+	describe('the voice list for the universe and story pickers', () => {
+		beforeEach(async () => {
+			await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
+		});
+
+		function listVoices(headers: Record<string, string> = { 'x-codex-speech': '1' }) {
+			const get = voicesRoute.GET as (event: unknown) => Promise<Response>;
+			return get({
+				request: new Request('http://localhost/api/speech/voices', { headers }),
+				locals: { user: { id: userId } }
+			});
+		}
+
+		it('lists the voices without reading a sample', async () => {
+			await connectServer();
+			await save({ voicePrice: '1', voiceSpendCap: '5' });
+			const methods: string[] = [];
+			handler = (req, res) => {
+				methods.push(req.method ?? '');
+				kokoro(req, res);
+			};
+			const response = await listVoices();
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({
+				voices: [
+					{ id: 'af_bella', name: 'af_bella', category: '' },
+					{ id: 'am_adam', name: 'am_adam', category: '' }
+				]
+			});
+			expect(methods).toEqual(['GET']);
+			expect(await db.select().from(speechUsage).where(eq(speechUsage.userId, userId))).toEqual([]);
+		});
+
+		it('refuses a request without the page header', async () => {
+			await connectServer();
+			handler = kokoro;
+			const response = await listVoices({});
+			expect(response.status).toBe(403);
+			expect(seenAuth).toEqual([]);
 		});
 	});
 });

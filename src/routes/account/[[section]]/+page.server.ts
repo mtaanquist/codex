@@ -50,6 +50,7 @@ import {
 	CONNECTION_CLEARS
 } from '#lib/server/llm/config';
 import { CONNECTION_CLEAR_PHRASE } from '#lib/assistant-connection';
+import { VOICE_CLEAR_PHRASE } from '#lib/voice-connection';
 import { listPhrase } from '#lib/format';
 import { discoverModels, testAccountConnection } from '#lib/server/llm/models';
 import {
@@ -523,13 +524,6 @@ async function saveVoiceForm(userId: string, data: FormData) {
 	}
 	return null;
 }
-
-const VOICE_CLEAR_PHRASE = {
-	key: 'the saved API key',
-	voice: 'the default voice',
-	model: 'the model and format',
-	price: 'the price you typed'
-} as const;
 
 export const actions: Actions = {
 	requestExport: async ({ locals }) => {

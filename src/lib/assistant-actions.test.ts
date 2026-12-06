@@ -16,6 +16,7 @@ const {
 	startSummariesJob,
 	startEmbeddingsIndex,
 	startNarration,
+	startSceneDraft,
 	resumeRunningJobs,
 	watchRunningJobs
 } = await import('./assistant-actions');
@@ -132,6 +133,22 @@ describe('a started job named as the jobs list names it', () => {
 		await review(() => {});
 		expect(vi.mocked(trackJob).mock.calls[1][0]).toMatchObject({
 			runningLabel: 'Reviewing your story...'
+		});
+	});
+
+	it('labels a scene draft with the title the server sent', async () => {
+		replies({ ok: true, jobId: 'd1', draftId: 'x', title: 'Tides: The harbour' });
+		await startSceneDraft({
+			storyId: 'story-1',
+			sceneId: 'scene-1',
+			brief: '',
+			targetWords: 500,
+			pov: '',
+			label: 'this scene'
+		});
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({
+			jobId: 'd1',
+			runningLabel: 'Drafting "Tides: The harbour"...'
 		});
 	});
 });

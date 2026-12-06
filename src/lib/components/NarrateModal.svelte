@@ -83,7 +83,7 @@
 	// then runs on its own. Settings changed since this estimate: the new one
 	// shows instead.
 	function narrate() {
-		if (!estimate?.available) return;
+		if (busy || !estimate?.available) return;
 		busy = true;
 		note = '';
 		void startNarration({
@@ -102,6 +102,12 @@
 			}
 		});
 	}
+
+	// While Narrate is starting the prompt stays open, so a refusal has
+	// somewhere to show.
+	function close() {
+		if (!busy) onClose();
+	}
 </script>
 
 <div
@@ -109,7 +115,7 @@
 	role="presentation"
 	data-over-menus
 	onclick={(event) => {
-		if (event.target === event.currentTarget && !busy) onClose();
+		if (event.target === event.currentTarget) close();
 	}}
 >
 	<div
@@ -117,7 +123,7 @@
 		role="dialog"
 		aria-modal="true"
 		aria-labelledby="narrate-title"
-		use:modal={{ close: onClose }}
+		use:modal={{ close }}
 	>
 		<div class="modal-head">
 			<div class="modal-head-main">
@@ -127,7 +133,13 @@
 					press Play.
 				</p>
 			</div>
-			<button class="icon-btn sm" type="button" aria-label="Close" onclick={onClose}>
+			<button
+				class="icon-btn sm"
+				type="button"
+				aria-label="Close"
+				aria-disabled={busy}
+				onclick={close}
+			>
 				<Icon name="close" size={14} />
 			</button>
 		</div>
@@ -186,14 +198,17 @@
 		</div>
 		<div class="modal-foot">
 			<div class="modal-foot-note">Follow it in Background jobs.</div>
-			<button class="btn btn-sm btn-secondary" type="button" onclick={onClose}>Cancel</button>
+			<button class="btn btn-sm btn-secondary" type="button" aria-disabled={busy} onclick={close}>
+				Cancel
+			</button>
 			<button
 				class="btn btn-sm btn-primary"
 				type="button"
-				disabled={busy || !estimate?.available || estimate.characters === 0}
+				disabled={!estimate?.available || estimate.characters === 0}
+				aria-disabled={busy}
 				onclick={narrate}
 			>
-				Narrate
+				{busy ? 'Starting...' : 'Narrate'}
 			</button>
 		</div>
 	</div>
