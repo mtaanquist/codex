@@ -89,6 +89,8 @@
 	let serviceLoading = $state(true);
 	let useService = $state(false);
 	let serviceError = $state<string | null>(null);
+	// A note from the service voice that does not stop playback.
+	let serviceNotice = $state<string | null>(null);
 
 	// The parent shows Listen without the browser's speech API only when a
 	// service voice is set up; the device voices are then left out.
@@ -147,6 +149,7 @@
 					voice: found,
 					output,
 					onError: (message) => (serviceError = message),
+					onNotice: (message) => (serviceNotice = message),
 					refreshVoice: async () => {
 						const fresh = (await loadPlayerVoice(sceneId, controller.signal)).service;
 						if (fresh) service = fresh;
@@ -192,6 +195,7 @@
 	function play() {
 		if (serviceLoading) return;
 		serviceError = null;
+		serviceNotice = null;
 		if (useService) output?.unlock?.();
 		player.play();
 	}
@@ -321,6 +325,9 @@
 		<p class="field-hint player-note">
 			The voice you picked is not on this device, so the default voice reads instead.
 		</p>
+	{/if}
+	{#if serviceNotice && useService}
+		<p class="field-hint player-note">{serviceNotice}</p>
 	{/if}
 	{#if empty && !started}
 		<p class="field-hint player-note">This scene has no text to read yet.</p>

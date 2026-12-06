@@ -359,3 +359,19 @@ export async function saveSmtp(
 	await writeSetting(db, SMTP_KEY, value);
 	return { ok: true };
 }
+
+// ============ Saved speech audio ============
+// The most saved speech audio one writer may have, in bytes, set by the admin
+// for every writer. Null (never set, or cleared) is no limit; 0 means audio is
+// never saved. See tts/saved-audio.ts.
+const SAVED_AUDIO_LIMIT_KEY = 'saved_audio_limit';
+
+export async function savedAudioLimit(db: Database): Promise<number | null> {
+	const bytes = (await readSetting<{ bytes?: unknown }>(db, SAVED_AUDIO_LIMIT_KEY))?.bytes;
+	return typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+}
+
+export async function saveSavedAudioLimit(db: Database, bytes: number | null): Promise<void> {
+	if (bytes === null) await clearSetting(db, SAVED_AUDIO_LIMIT_KEY);
+	else await writeSetting(db, SAVED_AUDIO_LIMIT_KEY, { bytes });
+}
