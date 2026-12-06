@@ -35,11 +35,11 @@ const DEFAULT_POLICY: EgressPolicy = { policy: 'block-private', allowlist: [] };
 export type EgressDenial = 'not-listed' | 'private' | 'unresolved' | 'scheme' | 'invalid';
 
 export class EgressDeniedError extends Error {
-	constructor(
-		message: string,
-		readonly reason: EgressDenial
-	) {
+	readonly reason: EgressDenial;
+
+	constructor(message: string, reason: EgressDenial) {
 		super(message);
+		this.reason = reason;
 		this.name = 'EgressDeniedError';
 	}
 }
