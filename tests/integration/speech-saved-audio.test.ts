@@ -37,6 +37,7 @@ import { destroyScene } from '../../src/lib/server/scene-lifecycle';
 import { purgeStory } from '../../src/lib/server/story-delete';
 import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
 import { purgeAccount } from '../../src/lib/server/account-deletion';
+import { savedAudioLimit, saveSavedAudioLimit } from '../../src/lib/server/settings';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -120,6 +121,7 @@ beforeEach(async () => {
 		'truncate table scene_audio_chunks, pending_object_deletions, speech_usage, scenes, chapters, stories, universes, users cascade'
 	);
 	objects.clear();
+	await saveSavedAudioLimit(db, null);
 	bucketDown = false;
 	await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
 	const [owner] = await db
@@ -155,7 +157,7 @@ beforeEach(async () => {
 
 afterAll(async () => {
 	await pool.query(
-		`delete from app_settings where key in ('llm-egress', 'asset-storage-migration')`
+		`delete from app_settings where key in ('llm-egress', 'saved_audio_limit', 'asset-storage-migration')`
 	);
 	server.closeAllConnections();
 	await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -503,6 +505,18 @@ describe('sweeping unused speech audio', () => {
 		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
 	});
 
+	it('removes a chunk not played for 90 days, even one still read', async () => {
+		await saveChunk(0);
+		await saveChunk(1);
+		await db
+			.update(sceneAudioChunks)
+			.set({ lastUsedAt: sql`now() - interval '91 days'` })
+			.where(eq(sceneAudioChunks.hash, chunkHash(0)));
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
+		expect((await savedRows()).map((row) => row.hash)).toEqual([chunkHash(1)]);
+		expect(await queuedKeys()).toHaveLength(1);
+	});
+
 	it('keeps an unused chunk played within the last week', async () => {
 		await saveChunk(0);
 		await setVoice(ownerId, 'voice-2');
@@ -559,5 +573,82 @@ describe('deleting takes saved audio along', () => {
 		expect(await savedRows()).toHaveLength(0);
 		expect(objects.has(key)).toBe(false);
 		expect(await queuedKeys()).toEqual([]);
+	});
+});
+
+describe('the limit on saved audio per writer', () => {
+	it('is no limit until the admin sets one, and can be cleared again', async () => {
+		expect(await savedAudioLimit(db)).toBeNull();
+		await saveSavedAudioLimit(db, 0);
+		expect(await savedAudioLimit(db)).toBe(0);
+		await saveSavedAudioLimit(db, 1024);
+		expect(await savedAudioLimit(db)).toBe(1024);
+		await saveSavedAudioLimit(db, null);
+		expect(await savedAudioLimit(db)).toBeNull();
+	});
+
+	it('keeps streaming but stops saving once the writer reaches it, and says why', async () => {
+		// Each chunk is 5 bytes: the first fits under 8, the second is made at 5
+		// bytes used and fits too, after that the writer is over.
+		await saveSavedAudioLimit(db, 8);
+		await saveChunk(0);
+		const under = await listen(1);
+		expect(under.headers.get('x-speech-not-saved')).toBeNull();
+		await under.text();
+		await vi.waitFor(async () => expect(await savedRows()).toHaveLength(2));
+
+		const over = await listen(2);
+		expect(over.status).toBe(200);
+		expect(over.headers.get('x-speech-not-saved')).toBe('limit');
+		expect(await over.text()).toBe('AUDIO');
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(await savedRows()).toHaveLength(2);
+		expect(objects.size).toBe(2);
+
+		// Saved chunks still play from the bucket.
+		const saved = await listen(0);
+		expect(await saved.text()).toBe('AUDIO');
+		expect(calls).toBe(3);
+	});
+
+	it("counts only the writer's own saved audio", async () => {
+		await saveSavedAudioLimit(db, 5);
+		const [other] = await db
+			.insert(users)
+			.values({ email: 'saved3@example.com', displayName: 'S3', passwordHash: 'x', role: 'user' })
+			.returning();
+		const [universe] = await db
+			.insert(universes)
+			.values({ ownerId: other.id, name: 'U2' })
+			.returning();
+		const [story] = await db
+			.insert(stories)
+			.values({ universeId: universe.id, ownerId: other.id, title: 'S2' })
+			.returning();
+		const [scene] = await db
+			.insert(scenes)
+			.values({ storyId: story.id, globalPosition: 1, bodyMd: 'x' })
+			.returning();
+		await db.insert(sceneAudioChunks).values({
+			userId: other.id,
+			sceneId: scene.id,
+			hash: 'h',
+			voiceKey: 'v',
+			storageKey: 'other-key',
+			contentType: 'audio/mpeg',
+			byteSize: 100,
+			characters: 1
+		});
+		await saveChunk(0);
+	});
+
+	it('saves nothing when the limit is 0, without a note to the writer', async () => {
+		await saveSavedAudioLimit(db, 0);
+		const res = await listen(0);
+		expect(res.headers.get('x-speech-not-saved')).toBeNull();
+		expect(await res.text()).toBe('AUDIO');
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(await savedRows()).toHaveLength(0);
+		expect(objects.size).toBe(0);
 	});
 });

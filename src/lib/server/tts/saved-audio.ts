@@ -12,12 +12,15 @@ import {
 	type AssetObjectStore
 } from '../assets.ts';
 import { errorFields, logEvent } from '../log.ts';
+import { savedAudioLimit } from '../settings.ts';
 
 // Saved speech audio: each chunk the speech service reads is kept in the
 // asset bucket, filed under the scene and the chunk hash (which covers the
 // prepared text, voice, model and format), so listening to it again sends
 // nothing to the service and costs nothing. Without a bucket nothing is saved.
 // Only a chunk that arrived whole is saved; a reply cut off partway is not.
+// The admin sets one limit on how much saved audio each writer may have
+// (audioSaving); past it, chunks still stream but are not saved.
 // A chunk no longer used (its paragraph edited, or the voice changed) is
 // removed by the nightly sweep (audio-sweep.ts), and a scene's audio goes when
 // the scene, its story, its universe or the account is deleted for good.
@@ -35,6 +38,28 @@ export async function speechAudioStore(db: Database): Promise<SpeechAudioStore |
 // A chunk longer than this is streamed but not saved, so one request cannot
 // hold an unbounded buffer. Ten minutes of 64 kbps audio is about 5 MB.
 export const MAX_SAVED_CHUNK_BYTES = 32 * 1024 * 1024;
+
+// Whether a newly made chunk is saved: 'save', 'off' when the admin set the
+// limit to 0, or 'full' when the writer's saved audio has reached the limit.
+// Checked before each chunk is made, so two chunks made at once can take a
+// writer a little past the limit; the next one is then not saved.
+export type AudioSaving = 'save' | 'off' | 'full';
+
+export async function audioSaving(db: Database, userId: string): Promise<AudioSaving> {
+	const limit = await savedAudioLimit(db);
+	if (limit === null) return 'save';
+	if (limit === 0) return 'off';
+	return (await savedAudioBytes(db, userId)) >= limit ? 'full' : 'save';
+}
+
+// The bytes of the writer's saved audio.
+export async function savedAudioBytes(db: Database, userId: string): Promise<number> {
+	const [row] = await db
+		.select({ bytes: sql<number>`coalesce(sum(${sceneAudioChunks.byteSize}), 0)::float8` })
+		.from(sceneAudioChunks)
+		.where(eq(sceneAudioChunks.userId, userId));
+	return row?.bytes ?? 0;
+}
 
 export type SavedChunk = {
 	body: ReadableStream<Uint8Array>;

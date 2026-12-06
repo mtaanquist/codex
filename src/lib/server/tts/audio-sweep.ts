@@ -22,8 +22,13 @@ import { layerVoice, scopeVoices } from './scope-voice.ts';
 // read in another voice than the scene's current one (voice_key). A change to
 // a body that keeps updated_at as it was is not seen here; such a chunk is
 // still removed once it has gone unplayed for long enough (see below).
+//
+// Any chunk not played for UNPLAYED_AUDIO_DAYS goes too, even one still read:
+// saved audio can always be made again, and this frees room for a writer at
+// the admin's limit (see audioSaving in saved-audio.ts).
 
 export const UNUSED_AUDIO_DAYS = 7;
+export const UNPLAYED_AUDIO_DAYS = 90;
 
 // The service voice each of a writer's stories is read in, or null for the
 // device voice, whose audio is never saved. The key does not matter here: a
@@ -110,6 +115,28 @@ export async function sweepUnusedSpeechAudio(
 	// logged and the rest still go.
 	for (const { userId } of writers) {
 		try {
+			const expired = await db.transaction(async (tx) => {
+				const rows = await tx
+					.delete(sceneAudioChunks)
+					.where(
+						and(
+							eq(sceneAudioChunks.userId, userId),
+							lt(
+								sceneAudioChunks.lastUsedAt,
+								sql`now() - make_interval(days => ${UNPLAYED_AUDIO_DAYS})`
+							)
+						)
+					)
+					.returning({
+						storageKey: sceneAudioChunks.storageKey,
+						ownerId: sceneAudioChunks.userId,
+						byteSize: sceneAudioChunks.byteSize
+					});
+				await scheduleObjectDeletions(tx, rows);
+				return rows;
+			});
+			count += expired.length;
+			bytes += expired.reduce((sum, row) => sum + row.byteSize, 0);
 			const voiceFor = await storyVoices(db, userId);
 			const candidates = await db
 				.select({

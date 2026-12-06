@@ -6,7 +6,7 @@
 	import { enhance } from '#lib/enhance';
 	import { withQuery } from '#lib/href';
 	import { formatBytes, formatDate, formatNumber } from '#lib/format';
-	import { NO_LIMITS } from '#lib/quota';
+	import { megabytesValue, NO_LIMITS } from '#lib/quota';
 	import S3Fields from './S3Fields.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -127,6 +127,60 @@
 				<button type="submit" formaction="?/testAssets" class="btn btn-ghost">
 					Test connection
 				</button>
+				<button type="submit" class="btn btn-primary">Save</button>
+			</div>
+		</form>
+	</div>
+</div>
+
+<div class="admin-block">
+	<div class="admin-block-head">
+		<div>
+			<h2 class="admin-block-title">Saved audio</h2>
+			<p class="admin-block-sub">
+				When writers listen to a scene in a voice from a voice service, each paragraph's audio is
+				saved in the asset storage above, so listening again costs them nothing. Set how much saved
+				audio each writer may have. Once a writer reaches it, listening still works but new audio is
+				not saved, and the player tells them why. Saved audio nobody has played for 90 days is
+				deleted, which makes room again. Leave it empty for no limit, or enter 0 to never save
+				audio. Saved audio does not count toward image storage.
+			</p>
+		</div>
+	</div>
+
+	{#if form?.scope === 'audio' && form.message}
+		<div class="status-banner error" role="alert">
+			<span class="x">{form.message}</span>
+		</div>
+	{:else if form?.scope === 'audio' && form.saved}
+		<div class="status-banner ok" role="status">
+			<span class="dot"></span><span class="v">Saved.</span>
+		</div>
+	{/if}
+
+	<div class="admin-card">
+		<form method="POST" action="?/saveAudioLimit">
+			<!-- The stored size, kept as it is when the rounded MB field is not edited. -->
+			<input type="hidden" name="limitBytes" value={data.savedAudioLimit ?? ''} />
+			<div class="field">
+				<label for="audio-limit">Limit per writer (MB)</label>
+				<div>
+					<input
+						id="audio-limit"
+						class="input short"
+						type="number"
+						name="limitMb"
+						min="0"
+						step="0.1"
+						placeholder="No limit"
+						value={megabytesValue(data.savedAudioLimit)}
+					/>
+					<span class="field-hint">
+						About 0.5 MB holds a minute of audio at the default quality.
+					</span>
+				</div>
+			</div>
+			<div class="settings-actions">
 				<button type="submit" class="btn btn-primary">Save</button>
 			</div>
 		</form>
