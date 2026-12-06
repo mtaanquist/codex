@@ -123,6 +123,9 @@ export function deviceSpeechBackend(opts: {
 				utterance.onerror = (event) => {
 					// Raised for pieces that were cancelled on purpose.
 					if (event.error === 'interrupted' || event.error === 'canceled') return;
+					// A late error from a batch already replaced must not cancel
+					// the paragraph speaking now.
+					if (current !== batch) return;
 					synth.cancel();
 					settle(done.failed);
 				};

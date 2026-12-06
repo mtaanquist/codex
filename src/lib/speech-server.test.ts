@@ -458,3 +458,36 @@ describe('audio element output', () => {
 		expect(el.plays).toBe(1);
 	});
 });
+
+describe('a pause during a retry', () => {
+	it('stays paused when a chunk loading under the pause is retried with a fresh voice', async () => {
+		const el = fakeElement();
+		const output = elementAudioOutput(el as unknown as HTMLAudioElement);
+		const net = fakeFetch();
+		const backend = serverSpeechBackend({
+			sceneId: 'scene-1',
+			voice: VOICE,
+			output,
+			onError: () => {},
+			refreshVoice: async () => ({ ...VOICE, voiceId: 'v2' }),
+			fetch: net.fn
+		});
+		backend.prepare!(['One.']);
+		backend.speak('One.', { ended: () => {}, failed: () => {} }, 0);
+		backend.pause();
+		net.requests[0].answer(Response.json({ message: 'Changed.' }, { status: 409 }));
+		await tick();
+		await tick();
+		const retry = net.requests[1];
+		expect(retry).toBeDefined();
+		const audio = retry.stream();
+		audio.push('abc');
+		audio.end();
+		await tick();
+		await tick();
+		expect(el.src).toMatch(/^blob:/);
+		expect(el.plays).toBe(0);
+		backend.resume();
+		expect(el.plays).toBe(1);
+	});
+});

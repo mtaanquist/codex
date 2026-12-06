@@ -9,6 +9,25 @@
 import type { SpeechBackend } from './speech-queue.ts';
 import { chunkParagraphs, speechChunkHash, type SpeechChunk } from './speech-text.ts';
 
+// The base URL as it goes into the chunk hash: the whole of it, not only the
+// origin, since two voice servers can share a domain under different paths.
+// Case in the scheme and host and slashes at the end do not make another
+// server. Everything that asks whether two base URLs are the same server (the
+// account, story and universe voices, the hash) goes through here.
+export function speechServer(endpoint: string): string {
+	const trimmed = endpoint.trim().replace(/\/+$/, '');
+	try {
+		const url = new URL(trimmed);
+		return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+	} catch {
+		return trimmed;
+	}
+}
+
+export function sameSpeechServer(a: string, b: string): boolean {
+	return speechServer(a) === speechServer(b);
+}
+
 // The service voice the player reads with (see GET /api/speech).
 export type ServiceVoice = {
 	// The service's name, as the picker shows it.
@@ -178,7 +197,7 @@ export interface AudioOutput {
 }
 
 export const VOICE_REMOVED_MESSAGE =
-	'This scene is no longer read with a service voice. Choose a device voice here, or pick a voice in your Voice settings or in the story or universe settings.';
+	'This scene is no longer read with a service voice, so the player has moved to a device voice. Press Play to carry on.';
 
 function sameVoice(a: ServiceVoice, b: ServiceVoice): boolean {
 	return (
@@ -334,10 +353,11 @@ export function serverSpeechBackend(opts: {
 		const check = () => {
 			if (dl.state === 'failed') {
 				if (dl.status === 409 && !retried && opts.refreshVoice && !settled) {
-					// Settled here, so the retry owns what happens next.
+					// Settled here, so the retry owns what happens next. The output
+					// is left as it is (its next play resets it): stop() would clear
+					// a pause pressed while this chunk was loading.
 					settled = true;
 					unsubscribe();
-					opts.output.stop();
 					retryWithFreshVoice(dl, myTurn, done, (message) => {
 						if (myTurn !== turn) return;
 						opts.onError(message);

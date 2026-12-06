@@ -155,9 +155,16 @@
 					onError: (message) => (serviceError = message),
 					onNotice: (message) => (serviceNotice = message),
 					refreshVoice: async () => {
-						const fresh = (await loadPlayerVoice(sceneId, controller.signal)).service;
-						if (fresh) service = fresh;
-						return fresh;
+						const fresh = await loadPlayerVoice(sceneId, controller.signal);
+						if (fresh.service) service = fresh.service;
+						else {
+							// The scene now reads with a device voice: move over to it,
+							// with the voice the story or universe asks for.
+							useService = false;
+							hint = fresh.deviceVoiceName || null;
+							notice = fresh.notice || null;
+						}
+						return fresh.service;
 					}
 				});
 			})
@@ -202,28 +209,47 @@
 	const SAVE_WAIT_MS = 5000;
 	let saving = $state(false);
 	let closed = false;
+	// Bumped by Stop, Next and Previous, so a Play still waiting for the save
+	// does not start once one of them was pressed meanwhile.
+	let presses = 0;
 
 	async function play() {
 		if (serviceLoading || saving) return;
 		serviceError = null;
 		serviceNotice = null;
-		if (useService) {
-			// In the press itself: a browser only lets audio start from one.
-			output?.unlock?.();
-			if (saveFirst) {
-				saving = true;
-				try {
-					await Promise.race([
-						saveFirst(),
-						new Promise((resolve) => setTimeout(resolve, SAVE_WAIT_MS))
-					]);
-				} finally {
-					saving = false;
-				}
-				if (closed || !useService) return;
+		// In the press itself: a browser only lets audio start from one.
+		if (useService) output?.unlock?.();
+		// Only a start from idle reads the saved scene afresh; a resume does not
+		// wait. A switch to a device voice meanwhile still plays, with it.
+		if (useService && saveFirst && queue.status === 'idle') {
+			const press = presses;
+			saving = true;
+			try {
+				await Promise.race([
+					saveFirst(),
+					new Promise((resolve) => setTimeout(resolve, SAVE_WAIT_MS))
+				]);
+			} finally {
+				saving = false;
 			}
+			if (closed || press !== presses) return;
 		}
 		player.play();
+	}
+
+	function stop() {
+		presses += 1;
+		player.stop();
+	}
+
+	function next() {
+		presses += 1;
+		player.next();
+	}
+
+	function previous() {
+		presses += 1;
+		player.previous();
 	}
 
 	const selected = $derived(useService ? SERVICE : chosen ? voiceURI : '');
@@ -234,7 +260,7 @@
 	);
 
 	function close() {
-		player.stop();
+		stop();
 		onClose();
 	}
 
@@ -253,7 +279,7 @@
 				title="Previous paragraph"
 				aria-label="Previous paragraph"
 				aria-disabled={queue.count === 0}
-				onclick={() => queue.count > 0 && player.previous()}
+				onclick={() => queue.count > 0 && previous()}
 			>
 				<Icon name="skip-back" size={15} />
 			</button>
@@ -273,7 +299,7 @@
 				title="Next paragraph"
 				aria-label="Next paragraph"
 				aria-disabled={!canNext}
-				onclick={() => canNext && player.next()}
+				onclick={() => canNext && next()}
 			>
 				<Icon name="skip-forward" size={15} />
 			</button>
@@ -282,14 +308,14 @@
 				type="button"
 				title="Stop"
 				aria-label="Stop"
-				aria-disabled={!started}
-				onclick={() => started && player.stop()}
+				aria-disabled={!started && !saving}
+				onclick={() => (started || saving) && stop()}
 			>
 				<Icon name="stop" size={15} />
 			</button>
 		</div>
 		<span class="player-position">
-			{#if started}Paragraph {queue.index + 1} of {queue.count}{/if}
+			{#if queue.count > 0}Paragraph {queue.index + 1} of {queue.count}{/if}
 		</span>
 		<label class="player-voice">
 			<span class="visually-hidden">Voice</span>

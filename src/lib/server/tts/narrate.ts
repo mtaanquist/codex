@@ -315,6 +315,9 @@ export type NarrationResult = {
 };
 
 function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string {
+	if (capUsd === 0) {
+		return 'Your monthly spend cap is $0, so nothing can be narrated. Raise the cap in your Voice settings, then narrate again.';
+	}
 	if (overCap) {
 		return `One paragraph would cost more than your monthly spend cap of $${capUsd.toFixed(2)} on its own. Raise the cap in your Voice settings, then narrate again.`;
 	}

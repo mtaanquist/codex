@@ -1879,7 +1879,11 @@ export const speechUsage = pgTable(
 		requestId: text('request_id'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
-	(table) => [index('speech_usage_user_idx').on(table.userId, table.createdAt)]
+	(table) => [
+		index('speech_usage_user_idx').on(table.userId, table.createdAt),
+		// Every scene delete sets scene_id to null through this foreign key.
+		index('speech_usage_scene_idx').on(table.sceneId)
+	]
 );
 
 // Audio a speech service made for one chunk of a scene, saved in the asset

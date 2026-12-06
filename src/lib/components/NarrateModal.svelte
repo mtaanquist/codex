@@ -95,6 +95,8 @@
 				busy = false;
 				if (!jobId && failure?.status === 412) {
 					note = failure.message;
+					// The old estimate goes, so Narrate waits for the new one.
+					estimate = null;
 					void load();
 					return;
 				}
@@ -162,7 +164,7 @@
 				<p class="narrate-line">
 					{count(estimate.scenes, 'scene')} read by {estimate.voiceName} on {estimate.service}:
 					about {count(estimate.characters, 'character')} to send{#if estimate.saved > 0}, leaving
-						out {count(estimate.saved, 'paragraph')} already saved{/if}.
+						out {count(estimate.saved, 'part')} already saved{/if}.
 				</p>
 				<p class="narrate-line">
 					{#if estimate.costUsd === null}

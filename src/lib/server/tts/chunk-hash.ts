@@ -1,6 +1,8 @@
 import { speechChunkHash, speechChunks } from '../../speech-text.ts';
 import { speechCharacterLimit, type SpeechProviderId } from './index.ts';
 
+export { speechServer } from '../../speech-server.ts';
+
 // The one place the server turns a chunk of text and a voice into the hash
 // listening checks and saved audio is filed under. Listening and the unused
 // audio sweep both go through it, so they cannot disagree on what goes into
@@ -16,19 +18,6 @@ export type SceneVoice = {
 	model: string;
 	format: string;
 };
-
-// The base URL as it goes into the hash: the whole of it, not only the origin,
-// since two voice servers can share a domain under different paths. Case in
-// the scheme and host and slashes at the end do not make another server.
-export function speechServer(endpoint: string): string {
-	const trimmed = endpoint.trim().replace(/\/+$/, '');
-	try {
-		const url = new URL(trimmed);
-		return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
-	} catch {
-		return trimmed;
-	}
-}
 
 export function serverChunkHash(text: string, voice: SceneVoice): string {
 	return speechChunkHash(text, {

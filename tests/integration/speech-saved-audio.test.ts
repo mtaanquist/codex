@@ -177,7 +177,13 @@ const chunkHash = (index: number, body = BODY) =>
 
 function listen(
 	chunk: number,
-	opts: { user?: string; hash?: string; store?: SpeechAudioStore | null } = {}
+	opts: {
+		user?: string;
+		hash?: string;
+		store?: SpeechAudioStore | null;
+		signal?: AbortSignal;
+		idleMs?: number;
+	} = {}
 ) {
 	return listenToChunk(
 		db,
@@ -187,9 +193,10 @@ function listen(
 			chunk: String(chunk),
 			hash: opts.hash ?? chunkHash(chunk),
 			previous: null,
-			timeZone: 'UTC'
+			timeZone: 'UTC',
+			signal: opts.signal
 		},
-		{ audio: opts.store === undefined ? audio : opts.store }
+		{ audio: opts.store === undefined ? audio : opts.store, idleMs: opts.idleMs }
 	);
 }
 
@@ -409,24 +416,80 @@ describe('saved audio edge cases', () => {
 		expect(objects.size).toBe(0);
 	});
 
-	it('does not save a reply the listener cancelled', async () => {
+	it('queues the object for the sweep until its row is in', async () => {
+		const queuedAtPut: string[][] = [];
+		const watching: SpeechAudioStore = {
+			prefix: audio.prefix,
+			store: {
+				...store,
+				async put(key, body, type) {
+					queuedAtPut.push(await queuedKeys());
+					await store.put(key, body, type);
+				}
+			}
+		};
+		expect(await saveChunkDirect(db, watching, toSave('X'))).toBe(true);
+		const [row] = await savedRows();
+		// Queued while only the object existed, so a crash then leaves it to the sweep.
+		expect(queuedAtPut).toEqual([[row.storageKey]]);
+		expect(await queuedKeys()).toEqual([]);
+	});
+
+	it('reads a reply to the end and saves it after the listener went away', async () => {
 		let finish!: () => void;
 		handler = (_req, res) => {
 			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'r' });
 			res.write('PART');
 			finish = () => res.end('REST');
 		};
-		const res = await listen(0);
+		const controller = new AbortController();
+		const res = await listen(0, { signal: controller.signal });
+		const reader = res.body!.getReader();
+		await reader.read();
+		controller.abort();
+		await reader.cancel();
+		finish();
+		await vi.waitFor(async () => expect(await savedRows()).toHaveLength(1));
+		expect([...objects.values()].map(String)).toEqual(['PARTREST']);
+		// Paid once: played from the bucket next time, nothing sent.
+		const again = await listen(0);
+		expect(await again.text()).toBe('PARTREST');
+		expect(calls).toBe(1);
+	});
+
+	it('closes the request when the listener goes away before any reply', async () => {
+		let closed = false;
+		const controller = new AbortController();
+		handler = (req) => {
+			req.socket.on('close', () => (closed = true));
+			controller.abort();
+		};
+		const res = await listen(0, { signal: controller.signal });
+		expect(res.status).toBe(499);
+		await vi.waitFor(() => expect(closed).toBe(true));
+		expect(await savedRows()).toHaveLength(0);
+	});
+
+	it('gives up a reply read after the listener went away once it goes silent', async () => {
+		let closed = false;
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'r' });
+			res.write('PART');
+			res.on('close', () => (closed = true));
+		};
+		const res = await listen(0, { idleMs: 50 });
 		const reader = res.body!.getReader();
 		await reader.read();
 		await reader.cancel();
-		finish?.();
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await vi.waitFor(() => expect(closed).toBe(true));
 		expect(await savedRows()).toHaveLength(0);
 		expect(objects.size).toBe(0);
+		// The service answered, so the request stays counted against the cap.
+		const [row] = await db.select().from(speechUsage);
+		expect(row.requestId).toBe('r');
 	});
 
-	it('does not keep a stream over the size limit', async () => {
+	it('passes a stream over the size limit through without keeping it', async () => {
 		const whole: Buffer[] = [];
 		const source = new ReadableStream<Uint8Array>({
 			start(controller) {
@@ -435,7 +498,14 @@ describe('saved audio edge cases', () => {
 				controller.close();
 			}
 		});
-		const out = await new Response(keepWhole(source, 4, (b) => whole.push(b))).arrayBuffer();
+		const keep = (stream: ReadableStream<Uint8Array>) =>
+			keepWhole(stream, {
+				maxBytes: 4,
+				idleMs: 1000,
+				onWhole: (b) => whole.push(b),
+				stopUpstream: () => {}
+			});
+		const out = await new Response(keep(source)).arrayBuffer();
 		expect(out.byteLength).toBe(6);
 		expect(whole).toEqual([]);
 		const small = new ReadableStream<Uint8Array>({
@@ -444,8 +514,37 @@ describe('saved audio edge cases', () => {
 				controller.close();
 			}
 		});
-		await new Response(keepWhole(small, 4, (b) => whole.push(b))).arrayBuffer();
+		await new Response(keep(small)).arrayBuffer();
 		expect(whole).toEqual([Buffer.from([1, 2])]);
+	});
+
+	it('stops reading in the background once a reply passes the size limit', async () => {
+		const whole: Buffer[] = [];
+		let stopped = false;
+		let cancelled = false;
+		let sent = 0;
+		const source = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				sent += 1;
+				controller.enqueue(new Uint8Array([1, 2, 3]));
+			},
+			cancel() {
+				cancelled = true;
+			}
+		});
+		const out = keepWhole(source, {
+			maxBytes: 8,
+			idleMs: 1000,
+			onWhole: (b) => whole.push(b),
+			stopUpstream: () => (stopped = true)
+		});
+		const reader = out.getReader();
+		await reader.read();
+		await reader.cancel();
+		await vi.waitFor(() => expect(cancelled).toBe(true));
+		expect(stopped).toBe(true);
+		expect(whole).toEqual([]);
+		expect(sent).toBeLessThan(10);
 	});
 });
 

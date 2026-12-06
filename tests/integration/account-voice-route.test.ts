@@ -216,6 +216,15 @@ describe('Voice settings', () => {
 		});
 	});
 
+	it('keeps a cap of 0 as a cap, and a blank box as no cap', async () => {
+		await connectElevenLabs();
+		await save({ voicePrice: '0.1', voiceSpendCap: '0' });
+		expect((await voiceView(db, userId)).spendCapUsd).toBe(0);
+		expect((await resolveVoiceSettings(db, userId)).spendCapUsd).toBe(0);
+		await save({ voiceSpendCap: '' });
+		expect((await voiceView(db, userId)).spendCapUsd).toBeUndefined();
+	});
+
 	it('keeps the stored key when only spaces are typed, and trims a typed key', async () => {
 		await connectElevenLabs();
 		await save({ voiceApiKey: ` ${KEY} ` });
@@ -433,7 +442,8 @@ describe('Test connection', () => {
 			.where(eq(users.id, userId));
 		expect(await test()).toEqual({
 			scope: 'voice-test',
-			message: 'Could not reach the voice service. Check your connection and try again.'
+			message:
+				'This Codex server could not reach the voice service. Check your Voice settings, or try again later.'
 		});
 	});
 
@@ -554,13 +564,19 @@ describe('an OpenAI-compatible speech server', () => {
 	it('clears what belonged to the old server when the address moves to another one', async () => {
 		await connectServer('http://one.lan:8880/v1');
 		await save({ voiceApiKey: KEY, voice: 'af_bella', voiceModel: 'kokoro', voicePrice: '0' });
-		// Another path on the same server keeps everything.
-		expect(await changeEndpoint('http://one.lan:8880')).toEqual({ scope: 'voice', saved: true });
+		// The same server written another way keeps everything.
+		expect(await changeEndpoint('HTTP://ONE.lan:8880/v1/')).toEqual({
+			scope: 'voice',
+			saved: true
+		});
 		expect((await voiceView(db, userId)).hasKey).toBe(true);
-		// Another server, when the page asked about less, is refused.
+		// Another path is another server (see speechServer), as for story and
+		// universe voices; when the page asked about less, it is refused.
+		const path = (await changeEndpoint('http://one.lan:8880/kokoro/v1', 'key')) as Refusal;
+		expect(path.status).toBe(409);
 		const refused = (await changeEndpoint('http://two.lan:8000/v1', 'key')) as Refusal;
 		expect(refused.status).toBe(409);
-		expect((await voiceView(db, userId)).endpoint).toBe('http://one.lan:8880');
+		expect((await voiceView(db, userId)).hasKey).toBe(true);
 		const moved = (await changeEndpoint('http://two.lan:8000/v1', 'key,voice,model,price')) as {
 			message?: string;
 		};

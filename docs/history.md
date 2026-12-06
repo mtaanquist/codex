@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 review round 2 fixes (2026-12-06, `fix/v4-3-review-r2`, #2100 to
+#2107). Play now waits for the save only on a start from idle, and a press
+counter bumped by Stop, Next and Previous makes a Play that was waiting give
+up; Stop is pressable during that wait, and a switch to a device voice during
+it still plays. A chunk the listener leaves partway is no longer thrown away
+once the service has started answering: listening links the request's abort
+to the service connection only until the reply's headers arrive, and
+`keepWhole` reads the rest in the background when the body is cancelled,
+stopping (and closing the connection) past 32 MB or after the speech idle
+timeout, so the spend row, already settled at the headers, matches audio that
+is kept. With saving off, full or no bucket, a cancel still closes the
+connection, since there is nothing to keep. Narration keeps the old
+behaviour: its job signal ends the read. A spend cap of 0 is now a real cap.
+`speechServer` moved to `src/lib/speech-server.ts` so the account form, the
+account save, the scope voices and the hash share one same-server rule: a
+new path on the same host is now another server for the account too, and
+asks before clearing the key and voice. Narration that the queue ends on its
+last attempt notifies the writer. `saveChunk` queues the object's key for the
+deferred object sweep before writing it and takes it off after the row
+lands, which closes the orphan-object gap without a new table. The upgrade
+test now starts from v4.1.0 (139 migrations), and `speech_usage.scene_id`
+got an index (migration 0143).
+
 v4.3.0 review round 1 fixes (2026-12-06, `fix/v4-3-review-r1`, #2085 to
 #2093). The account Voice form now carries a hidden `voiceName` field beside
 the voice select: the select's `data-edits` names both fields, and an edit

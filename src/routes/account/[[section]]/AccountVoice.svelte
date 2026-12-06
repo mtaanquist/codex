@@ -13,12 +13,12 @@
 		onRealChange,
 		savedForm,
 		statusOf,
-		urlParts,
 		type Connection,
 		type LeaveState
 	} from '#lib/saved-form.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
+	import { sameSpeechServer } from '#lib/speech-server';
 	import { VOICE_CLEAR_PHRASE, type VoiceClear } from '#lib/voice-connection';
 	import type { ActionData, PageData } from './$types';
 
@@ -180,7 +180,7 @@
 	}
 
 	// A new base URL applies when the box loses focus. Another server (a new
-	// address or port) clears what was saved for the old one, so it asks first.
+	// address, port or path) clears what was saved for the old one, so it asks first.
 	function changeEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
 		onRealChange(box, async () => {
@@ -192,9 +192,7 @@
 				return;
 			}
 			const before = shown();
-			const from = urlParts(stored);
-			const to = urlParts(endpoint);
-			const moved = !!stored && !!from && !!to && from.origin !== to.origin;
+			const moved = !!stored && !!endpoint && !sameSpeechServer(stored, endpoint);
 			const cleared = moved ? switchClears() : [];
 			if (!(await askClears(cleared, 'Change base URL?', 'Change base URL'))) {
 				box.value = stored;
@@ -508,7 +506,8 @@
 							/>
 							<p class="field-hint">
 								The most listening may cost in one calendar month. Reading stops before it would go
-								over. Leave it empty for no cap. This is separate from the Assistant's spend cap.
+								over. Leave it empty for no cap, or enter 0 to stop paid reading. This is separate
+								from the Assistant's spend cap.
 							</p>
 							{#if data.voiceSpend.characters > 0}
 								<p class="field-hint">

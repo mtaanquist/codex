@@ -3,6 +3,7 @@ import type { Database } from '../auth.ts';
 import { stories, universes } from '../db/schema.ts';
 import type { SpeechProviderId } from './index.ts';
 import { normaliseSpeechProviderId, speechPreset } from './presets.ts';
+import { sameSpeechServer } from '../../speech-server.ts';
 
 // The voice a universe or a story is read in, laid over the account's default
 // voice the way Assistant models are (story over universe over account). An
@@ -28,11 +29,6 @@ export type AccountVoice = AccountService & {
 	voice: { kind: 'device' } | { kind: 'provider'; id: string; name: string };
 };
 
-function sameEndpoint(a: string, b: string): boolean {
-	const clean = (url: string) => url.trim().replace(/\/+$/, '').toLowerCase();
-	return clean(a) === clean(b);
-}
-
 // Whether a saved service voice belongs to the account's service as it is now.
 export function voiceOnService(
 	voice: Extract<ScopeVoice, { kind: 'provider' }>,
@@ -40,7 +36,7 @@ export function voiceOnService(
 ): boolean {
 	return (
 		voice.provider === account.provider &&
-		sameEndpoint(voice.endpoint, account.endpoint || speechPreset(voice.provider).endpoint)
+		sameSpeechServer(voice.endpoint, account.endpoint || speechPreset(voice.provider).endpoint)
 	);
 }
 
