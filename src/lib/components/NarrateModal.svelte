@@ -72,6 +72,11 @@
 		return `${formatNumber(n)} ${word}${pluralSuffix(n)}`;
 	}
 
+	// Narrate can start: an estimate with something to send. The button is
+	// aria-disabled rather than disabled otherwise, so it keeps focus while the
+	// estimate loads again after a 412.
+	const ready = $derived(!!estimate?.available && estimate.characters > 0);
+
 	// Over the cap: the run would stop partway.
 	const pastCap = $derived(
 		estimate?.available && estimate.capUsd !== null && estimate.costUsd !== null
@@ -83,7 +88,7 @@
 	// then runs on its own. Settings changed since this estimate: the new one
 	// shows instead.
 	function narrate() {
-		if (busy || !estimate?.available) return;
+		if (busy || !ready || !estimate?.available) return;
 		busy = true;
 		note = '';
 		void startNarration({
@@ -206,8 +211,7 @@
 			<button
 				class="btn btn-sm btn-primary"
 				type="button"
-				disabled={!estimate?.available || estimate.characters === 0}
-				aria-disabled={busy}
+				aria-disabled={busy || !ready}
 				onclick={narrate}
 			>
 				{busy ? 'Starting...' : 'Narrate'}

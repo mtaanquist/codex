@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { acceptPrompts } from './confirm';
 
+// Runs as an account of its own: connecting a voice service on the shared
+// account would change what the listening and palette specs see.
+test.use({ storageState: 'e2e/.auth/voice.json' });
+
 test('account voice: connect a service, save its settings, and disconnect', async ({ page }) => {
 	await gotoReady(page, '/account/voice');
 	const voice = page.locator('#voice-service');
@@ -56,8 +60,23 @@ test('account voice: connect a service, save its settings, and disconnect', asyn
 	await expect(defaultVoice).toHaveValue('e2e-opaque-voice-id');
 	await expect(defaultVoice.locator('option:checked')).toHaveText('Rachel');
 
-	// Disconnecting clears the key and the price; the cap stays.
+	// A cap with no price stops paid reading, and the page says so.
+	const price = voice.getByLabel('Price per 1,000 characters (USD)');
+	const capWarning = voice.getByText('You have a spend cap but no price');
+	await price.fill('');
+	await voice.getByRole('button', { name: 'Save' }).click();
+	await expect(capWarning).toBeVisible();
+	await price.fill('0.1');
+	await voice.getByRole('button', { name: 'Save' }).click();
+	await expect(capWarning).toHaveCount(0);
+
+	// Disconnecting clears the key and the price; the cap stays, which the
+	// prompt says.
+	await page.removeLocatorHandler(page.getByRole('alertdialog'));
 	await service.selectOption('');
+	const prompt = page.getByRole('alertdialog');
+	await expect(prompt).toContainText('Your monthly spend cap stays');
+	await prompt.locator('.confirm-ok').click();
 	await expect(voice.getByRole('status')).toContainText(
 		'cleared because the service or its address changed'
 	);

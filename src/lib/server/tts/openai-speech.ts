@@ -9,7 +9,7 @@ import {
 	type Synthesis,
 	type SynthesisRequest
 } from './types.ts';
-import { abortReason, audioStream, sendRequest } from './stream.ts';
+import { abortReason, audioStream, readErrorBody, sendRequest } from './stream.ts';
 
 // The OpenAI-compatible speech adapter: POST {base}/v1/audio/speech with
 // {model, input, voice, response_format, speed}. OpenAI is one base URL among
@@ -103,7 +103,7 @@ async function failIfNotOk(res: HttpResponse, signal?: AbortSignal): Promise<voi
 	if (res.status >= 200 && res.status < 300) return;
 	let text = '';
 	try {
-		text = await res.text();
+		text = await readErrorBody(res);
 	} catch {
 		if (signal?.aborted) throw abortReason(signal);
 	}
@@ -189,7 +189,7 @@ export async function discoverVoices(
 		signal
 	});
 	if (NO_LIST_STATUSES.has(res.status)) {
-		await res.text().catch(() => '');
+		await readErrorBody(res).catch(() => '');
 		return null;
 	}
 	await failIfNotOk(res, signal);
@@ -241,7 +241,7 @@ async function synthesize(
 	if (!looksLikeAudio(replyType)) {
 		let detail: string | undefined;
 		try {
-			detail = (await res.text()).slice(0, 300);
+			detail = (await readErrorBody(res)).slice(0, 300);
 		} catch {
 			if (signal?.aborted) throw abortReason(signal);
 		}

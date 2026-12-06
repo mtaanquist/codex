@@ -737,6 +737,18 @@ describe('an OpenAI-compatible speech server', () => {
 			expect(seenAuth).toHaveLength(1);
 		});
 
+		it('reads no sample with a cap and no price', async () => {
+			await connectServer();
+			await save({ voicePrice: '', voiceSpendCap: '1' });
+			handler = kokoro;
+			const result = (await test()) as { summary?: string };
+			expect(result.summary).toMatch(
+				/It did not read a sample, because you have a monthly spend cap but no price\./
+			);
+			expect(await db.select().from(speechUsage).where(eq(speechUsage.userId, userId))).toEqual([]);
+			expect(seenAuth).toHaveLength(1);
+		});
+
 		it('keeps the sample counted when Test connection is stopped while it is read', async () => {
 			await connectServer();
 			await save({ voicePrice: '1' });

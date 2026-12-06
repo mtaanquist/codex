@@ -15,7 +15,8 @@ import {
 	SpeechProviderError,
 	type HttpRequest,
 	type SpeechConnection,
-	type SpeechErrorKind
+	type SpeechErrorKind,
+	UNREACHABLE_MESSAGE
 } from './types.ts';
 
 // One chunk of a scene read by the writer's speech service, with its cost
@@ -68,6 +69,8 @@ export type SpeakResult =
 	| { ok: true; spoken: Spoken }
 	// The cap would be passed. overCap: this chunk alone costs more than it.
 	| { ok: false; kind: 'cap'; spentUsd: number; capUsd: number; overCap: boolean }
+	// A spend cap is set but no price, so nothing is sent (see reserveSpeech).
+	| { ok: false; kind: 'no-price' }
 	// The writer (or the job) stopped it before the service answered.
 	| { ok: false; kind: 'cancelled' }
 	| {
@@ -112,7 +115,11 @@ export async function speakChunk(
 		spendCapUsd: input.spendCapUsd,
 		timeZone: input.timeZone
 	});
-	if (!reservation.ok) return { ...reservation, kind: 'cap' };
+	if (!reservation.ok) {
+		if (reservation.reason === 'no-price') return { ok: false, kind: 'no-price' };
+		const { spentUsd, capUsd, overCap } = reservation;
+		return { ok: false, kind: 'cap', spentUsd, capUsd, overCap };
+	}
 
 	let policy: EgressPolicy | undefined;
 	// Whether the request may have gone to the service.
@@ -192,7 +199,7 @@ export async function speakChunk(
 		return {
 			ok: false,
 			kind: 'unreachable',
-			message: 'Could not reach the voice service. Try again.',
+			message: UNREACHABLE_MESSAGE,
 			retryable: true
 		};
 	}

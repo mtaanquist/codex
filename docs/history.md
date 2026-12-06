@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 review round 3 fixes (2026-12-06, `fix/v4-3-review-r3`, #2112, #2113,
+#2115 to #2118, part of #2110). A spend cap with no price now refuses in
+`reserveSpeech` (listening answers 402 `no-price`, Test connection reads no
+sample) and makes narration unavailable, instead of silently not applying;
+changing service or server clears the price, so this is the case it guards.
+Releasing the reservation of a listener who left before the reply headers was
+weighed and not done: the request has reached the service by then, which may
+bill it, so the row stays and the help says such a paragraph is not saved.
+Narration marks a paragraph repeated within a scene as saved (it shares the
+chunk hash and the per-scene unique index), so it is bought once, left out of
+the estimate, and passes on its first reading's request id once; `made`
+counts only inserts. A story or chapter deleted mid-run ends the run as
+`deleted` with its own notice. An unexpected throw from the narrate service is
+retried by pg-boss and the last try settles as failed with a generic reason
+and a notice. Error bodies from the speech adapters are read through
+`readErrorBody`, at most 8 KB, and the connection is closed after. The
+listening abort listener is removed when the reply is refused as well as when
+it is kept; a reply passed straight through still keeps it, because
+cancelling the response body cannot close the connection while a read waits
+on the service (an async iterator queues `return()` behind a pending
+`next()`). Narrate stays focusable with `aria-disabled` while the estimate
+reloads after a 412. `account-voice.spec` signs in as `voice-e2e@example.com`. Follow-up lows from the PR review: a throw after a Stop or an expiry takes the stopped path rather than reporting a failure; `readErrorBody` drops a character the byte limit cuts; the deleted check runs before each paragraph bought (`scopeIsLive`, one query), so a trashed story stops buying within a paragraph; and the Voice page warns under the cap while there is no price, and the switch prompt says the cap stays.
+
 v4.3.0 review round 2 fixes (2026-12-06, `fix/v4-3-review-r2`, #2100 to
 #2107). Play now waits for the save only on a start from idle, and a press
 counter bumped by Stop, Next and Previous makes a Play that was waiting give
