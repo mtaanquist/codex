@@ -10,6 +10,41 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 scene player state model (2026-12-06, `fix/v4-3-player-model`,
+#2111 #2114, part of #2110). Three review rounds running found a medium bug
+in the player's controls (#2088 Play reading unsaved text, #2100 Stop
+ignored during the save wait, #2111 a voice switch rewinding to paragraph
+1). Each came from control state spread over `ScenePlayer.svelte` (a
+`saving` flag, a `presses` counter, a `closed` flag, an await in `play()`)
+on top of the pure paragraph queue, so every fix patched one ordering and
+left the next. The queue in `src/lib/speech-queue.ts` became the whole
+player model instead: statuses loading, idle, saving, starting, playing,
+paused, failed and closed, the position, the chosen voice family and a
+turn, with every control and every answer (save landed, save slow, text
+read in, paragraph ended or failed, service voice looked up) as an event,
+and the side effects (unlock, flush the save, read the text in, speak,
+pause, resume, cancel) as data the runner carries out. The component now
+only dispatches and shows state. Rules picked: a service/device switch
+while reading or paused stops at the current paragraph and the next Play
+uses the new voice (simpler than continuing at once, which would need a
+fresh save wait from a select change); a switch to a device voice during
+the save wait starts at once, since a device voice needs no save; the save
+wait no longer runs out after five seconds, it only shows a note, so a
+paragraph is never asked for while the save holding it is in flight (the
+first bullet of #2110). The unit suite is table-driven over event
+sequences, with a "Stop wins from every status" table and an exhaustive
+walk over every four-event sequence checking invariants (one speak per
+step, speak only while playing and at the current turn). Also: a non-OK
+`/api/speech` reply now throws in `loadPlayerVoice`, so a 500 or 401 during
+the 409 refresh keeps the refusal instead of reading as "voice removed".
+From the review of that PR: Play from stopped carries the paragraph count of
+the editor's text, so Next and Previous work during the save wait even on the
+first Play after opening (the count is checked again once the save lands); a
+backend that throws turns into a paragraph failure; a device voice picked
+while the service voice is being looked up is kept; and the event walk also
+checks that the service voice reads nothing in before that turn's save
+landed and that a mid-reading switch keeps the place.
+
 v4.3.0 review round 3 fixes (2026-12-06, `fix/v4-3-review-r3`, #2112, #2113,
 #2115 to #2118, part of #2110). A spend cap with no price now refuses in
 `reserveSpeech` (listening answers 402 `no-price`, Test connection reads no

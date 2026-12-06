@@ -79,10 +79,15 @@ export const UNREACHABLE_MESSAGE =
 export const PLAYBACK_MESSAGE = 'This browser could not play the audio from the voice service.';
 
 // The voice the server says this scene is read in. Throws when the server
-// cannot be reached.
-export async function loadPlayerVoice(sceneId: string, signal?: AbortSignal): Promise<PlayerVoice> {
-	const res = await fetch(`/api/speech?${new URLSearchParams({ scene: sceneId })}`, { signal });
-	if (!res.ok) return { service: null, deviceVoiceName: null, notice: null };
+// cannot be reached or does not answer with one (a 401 or a 500 says nothing
+// about the voice, so it must not read as "no service voice").
+export async function loadPlayerVoice(
+	sceneId: string,
+	signal?: AbortSignal,
+	fetchFn: typeof fetch = fetch
+): Promise<PlayerVoice> {
+	const res = await fetchFn(`/api/speech?${new URLSearchParams({ scene: sceneId })}`, { signal });
+	if (!res.ok) throw new Error(`voice lookup failed: ${res.status}`);
 	return (await res.json()) as PlayerVoice;
 }
 

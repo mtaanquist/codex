@@ -3,6 +3,7 @@ import {
 	AUDIO_LIMIT_MESSAGE,
 	ChunkDownload,
 	elementAudioOutput,
+	loadPlayerVoice,
 	PLAYBACK_MESSAGE,
 	VOICE_REMOVED_MESSAGE,
 	VOICE_REMOVED_NO_DEVICE_MESSAGE,
@@ -353,6 +354,32 @@ describe('server speech backend', () => {
 		await tick();
 		await tick();
 		expect(errors).toEqual([VOICE_REMOVED_NO_DEVICE_MESSAGE]);
+	});
+
+	it('keeps the refusal when the voice settings cannot be read again', async () => {
+		const t = setup(['One.'], () =>
+			loadPlayerVoice('scene-1', undefined, async () => new Response('', { status: 500 })).then(
+				(found) => found.service
+			)
+		);
+		t.speak(0);
+		t.net.requests[0].answer(Response.json({ message: 'Not saved yet.' }, { status: 409 }));
+		await tick();
+		await tick();
+		expect(t.errors).toEqual(['Not saved yet.']);
+		expect(t.results).toEqual(['failed 0']);
+	});
+});
+
+describe('loadPlayerVoice', () => {
+	it('reads the voice, and throws on a reply that is not one', async () => {
+		const voice = { service: VOICE, deviceVoiceName: null, notice: null };
+		const ok = async () => Response.json(voice);
+		await expect(loadPlayerVoice('scene-1', undefined, ok)).resolves.toEqual(voice);
+		for (const status of [401, 404, 500]) {
+			const refused = async () => new Response('', { status });
+			await expect(loadPlayerVoice('scene-1', undefined, refused)).rejects.toThrow();
+		}
 	});
 });
 
