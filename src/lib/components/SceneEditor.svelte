@@ -198,7 +198,8 @@
 		coauthorOpen = !coauthorOpen;
 	}
 
-	// Listen: the player that reads the scene aloud with the device's voices.
+	// Listen: the player that reads the scene aloud with the device's voices or
+	// the writer's service voice.
 	// Offered only where the browser has a speech API, which is known after mount.
 	let speechAvailable = $state(false);
 	let listenOpen = $state(false);
@@ -774,6 +775,7 @@
 		/>
 		{#if listenOpen}
 			<ScenePlayer
+				{sceneId}
 				getText={() => (view ? storedText(view.state).text : '')}
 				language={writingLanguage}
 				onClose={() => {

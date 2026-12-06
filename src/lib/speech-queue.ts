@@ -1,7 +1,8 @@
 // The scene player's paragraph queue: which paragraph is up, whether it is
 // playing, and what the voice must do on each press. Kept apart from any voice
-// so it can be tested on its own. A backend (the device's voices now, server
-// audio later) only has to speak one paragraph at a time and report back.
+// so it can be tested on its own. A backend (the device's voices, or a
+// service voice through the server) only has to speak one paragraph at a time
+// and report back.
 
 export type QueueStatus = 'idle' | 'playing' | 'paused';
 
@@ -136,7 +137,10 @@ export function stepQueue(
 export interface SpeechBackend {
 	// False when pause() cannot be resumed from (see stepQueue).
 	readonly resumable?: boolean;
-	speak(text: string, done: { ended: () => void; failed: () => void }): void;
+	// Handed the paragraphs each time they are loaded, before the first speak.
+	prepare?(paragraphs: string[]): void;
+	// index is the paragraph's place in what prepare() was handed.
+	speak(text: string, done: { ended: () => void; failed: () => void }, index: number): void;
 	pause(): void;
 	resume(): void;
 	cancel(): void;
@@ -155,6 +159,7 @@ export function createSpeechPlayer(opts: {
 	function dispatch(event: QueueEvent) {
 		if (event.type === 'play' && state.status === 'idle') {
 			paragraphs = opts.load();
+			opts.backend.prepare?.(paragraphs);
 			state = { ...state, count: paragraphs.length };
 			if (state.index >= state.count) state = { ...state, index: 0 };
 		}
@@ -166,10 +171,14 @@ export function createSpeechPlayer(opts: {
 			else if (effect.kind === 'resume') opts.backend.resume();
 			else {
 				const { turn } = effect;
-				opts.backend.speak(paragraphs[effect.index], {
-					ended: () => dispatch({ type: 'ended', turn }),
-					failed: () => dispatch({ type: 'failed', turn })
-				});
+				opts.backend.speak(
+					paragraphs[effect.index],
+					{
+						ended: () => dispatch({ type: 'ended', turn }),
+						failed: () => dispatch({ type: 'failed', turn })
+					},
+					effect.index
+				);
 			}
 		}
 		opts.onChange(state);

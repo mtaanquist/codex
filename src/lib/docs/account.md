@@ -538,7 +538,8 @@ service, and the service charges you for it.
   use your device's own voice, or one of the voices Test connection found,
   including voices you cloned on the service. Which of your device's voices
   it uses is picked in the player on each device (see
-  [Listening to a scene](/docs/editor)).
+  [Listening to a scene](/docs/editor)). With a service voice here, the player
+  starts with it, and you can still pick a device voice there.
 - **Model** and **Audio format**: leave them empty for the defaults
   (eleven_multilingual_v2 and mp3_44100_64 on ElevenLabs). To use another,
   type its name as the service writes it, or pick one from the suggestions.
@@ -547,9 +548,13 @@ service, and the service charges you for it.
   it up on the service's pricing page. Every character counts, spaces and
   punctuation included. Leave it empty if you do not know it.
 - **Monthly spend cap**: the most listening may cost in one calendar month,
-  in US dollars. Reading stops before it would go over. It needs a price to work. It is
-  separate from the Assistant's spend cap, and voice costs are not counted
-  against the Assistant's. Leave it empty for no cap.
+  in US dollars. Before each paragraph is sent, Codex adds its cost to what
+  listening has cost so far this month, and the player stops instead of going
+  over. The month starts on the 1st in your own time zone. It needs a price to
+  work: without one, Codex counts the characters you listen to but cannot put
+  a cost on them, so nothing is stopped. It is separate from the Assistant's
+  spend cap, and voice costs are not counted against the Assistant's. Leave it
+  empty for no cap.
 
 ## Display
 

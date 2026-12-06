@@ -72,7 +72,7 @@ Both toggles remember their setting, and you can also set them under Editor beha
 
 ## Listening to a scene
 
-Select Listen at the right of the formatting toolbar to have the open scene read aloud by your device's own voices. A small player opens under the toolbar:
+Select Listen at the right of the formatting toolbar to have the open scene read aloud, by your device's own voices or by a voice from a voice service you set up under Voice on your account page. A small player opens under the toolbar:
 
 - **Play** starts reading from the first paragraph, or carries on from where you paused. **Pause** holds it in place.
 - **Previous paragraph** and **Next paragraph** skip back and forward. Previous on the first paragraph starts it again.
@@ -83,6 +83,17 @@ Select Listen at the right of the formatting toolbar to have the open scene read
 The player reads the scene as it is in the editor, including changes not saved yet, and leaves out formatting marks, images, \center and \indent markers, \page breaks and TODO lines. If you edit while it reads, Stop and Play again to hear the new text. Listening never changes your text.
 
 Pick a voice in the list on the player. The voices come from your device and browser, so the list differs from one computer to another, and your pick is remembered in this browser only. Voices under "On this device" work without a connection. Voices under "Online" send your text to the voice's provider (for example, Google for Chrome's online voices) to be read aloud; pick a voice under "On this device" if you want your text to stay on your computer. "Default voice" uses your browser's own choice.
+
+### Listening with a voice service
+
+When your default voice (under Voice on your account page) is a voice from a service such as ElevenLabs, the player starts with that voice, shown at the top of the voice list under the service's name. You can still pick one of your device's voices in the list instead; the next Play uses it.
+
+A service voice works a little differently:
+
+- It reads the scene as last saved, not unsaved changes. If you press Play just after typing, the player may say the paragraph is not saved yet: wait a moment for the scene to save (the toolbar says "Saved"), then press Play again. The same happens if you edit a paragraph after pressing Play and before it is read.
+- Each paragraph is sent to the service to be read, and the service charges you for every character. With a price set under Voice, each paragraph's cost counts toward your monthly spend cap. When the next paragraph would go over the cap, the player stops there and says so. Without a price, Codex still counts the characters, but it cannot tell what they cost, so the cap does not stop anything.
+- If the service refuses (for example the key is not accepted, your account with the service has run out of credits, or the voice no longer exists) or stops partway through a paragraph, the player stops at that paragraph and says why. Press Play to try again from there, or pick a device voice.
+- The audio is not kept: listening to the same paragraph again sends it to the service again.
 
 Select Close (x) or Listen again to stop and hide the player. Moving to another scene also stops it. Listen only shows in browsers that can read text aloud.
 
