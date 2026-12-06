@@ -41,7 +41,17 @@ speech queue gained an optional `prepare(paragraphs)` and a paragraph index on
 `speak`, since one paragraph can be several server chunks. The egress idle
 timeout for speech is 30 seconds. Not verified: the `request-id` and
 `character-cost` headers on a live ElevenLabs reply (the docs were not
-reachable from the sandbox).
+reachable from the sandbox). `character-cost` may count credits rather than
+characters on Flash and Turbo (which bill fewer credits per character), so
+the figure stored and priced as characters needs checking against a live
+reply on each model. Review fixes in the same PR: a pause now holds a chunk
+that arrives or follows while paused; a 409 re-reads the Voice settings and
+retries once (a settings change in another tab otherwise read as "not
+saved"); the chunk GET needs an `x-codex-speech` header against cross-site
+navigation; only audio content types pass through; continuity ids are keyed
+by chunk hash so they survive a new Play; the account page shows this month's
+speech spend; Listen shows without the browser speech API when a service
+voice is set up.
 
 v4.3.0 Voice settings on the account (2026-12-06, `feat/tts-voice-settings`,
 #1753). A new `users.voice_config` jsonb column (migration 0139 on this

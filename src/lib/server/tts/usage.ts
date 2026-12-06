@@ -17,7 +17,10 @@ export function speechCostUsd(characters: number, pricePer1kCharsUsd: number): n
 }
 
 // Rows from the first instant of this month in the given IANA zone (already
-// validated, see requestTimeZone).
+// validated, see requestTimeZone). The zone comes from the browser's cookie,
+// so a writer could shift their own month by a few hours either way. That is
+// accepted: the cap is a limit the writer sets on their own spending, and the
+// zone moves only their own window.
 function thisMonth(timeZone: string) {
 	return gte(
 		speechUsage.createdAt,

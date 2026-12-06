@@ -137,12 +137,17 @@ async function listen(
 		scene?: string;
 		signal?: AbortSignal;
 		timeZone?: string;
+		header?: string | null;
 	} = {}
 ) {
 	const url = new URL(`http://codex.test/api/scenes/${opts.scene ?? sceneId}/speech/${chunk}`);
 	url.searchParams.set('hash', opts.hash ?? hashOf(chunkTexts()[chunk] ?? ''));
 	if (opts.prev) url.searchParams.set('prev', opts.prev);
-	const request = new Request(url, { signal: opts.signal });
+	const header = opts.header === undefined ? '1' : opts.header;
+	const request = new Request(url, {
+		signal: opts.signal,
+		headers: header === null ? {} : { 'x-codex-speech': header }
+	});
 	const res = (await GET({
 		params: { id: opts.scene ?? sceneId, chunk: String(chunk) },
 		url,
@@ -177,6 +182,41 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 			requestId: 'req-1',
 			voiceId: 'voice-1'
 		});
+	});
+
+	it('refuses a request without the player header, before anything is sent', async () => {
+		expect((await listen(0, { header: null })).status).toBe(403);
+		expect((await listen(0, { header: '0' })).status).toBe(403);
+		expect(seen).toHaveLength(0);
+		expect(await usageRows()).toHaveLength(0);
+	});
+
+	it('passes on only an audio content type', async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg; charset=binary', 'request-id': 'r' });
+			res.end('AUDIO');
+		};
+		expect((await listen(0)).headers.get('content-type')).toBe('audio/mpeg; charset=binary');
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'application/octet-stream', 'request-id': 'r' });
+			res.end('AUDIO');
+		};
+		const res = await listen(0);
+		expect(res.headers.get('content-type')).toBe('audio/mpeg');
+		await res.text();
+	});
+
+	it('keeps the reservation when the service accepted but answered with no audio', async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'text/html' });
+			res.end('<html>proxy page</html>');
+		};
+		const res = await listen(0);
+		expect(res.status).toBe(502);
+		expect((await res.json()).kind).toBe('bad-reply');
+		const [row] = await usageRows();
+		expect(row.characters).toBe(20);
+		expect(row.estimated).toBe(true);
 	});
 
 	it('passes the previous request ids on, and refuses malformed ones', async () => {

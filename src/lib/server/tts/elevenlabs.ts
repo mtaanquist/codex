@@ -151,7 +151,7 @@ function firstIds(ids: string[] | undefined): string[] | undefined {
 }
 
 // Content type by output format prefix, for when the reply does not say.
-function contentTypeFor(format: string): string {
+export function contentTypeFor(format: string): string {
 	if (format.startsWith('mp3')) return 'audio/mpeg';
 	if (format.startsWith('opus')) return 'audio/ogg';
 	if (format.startsWith('wav')) return 'audio/wav';

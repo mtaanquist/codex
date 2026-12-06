@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
 	ChunkDownload,
+	elementAudioOutput,
 	PLAYBACK_MESSAGE,
+	VOICE_REMOVED_MESSAGE,
 	STOPPED_PARTWAY_MESSAGE,
 	serverSpeechBackend,
 	type AudioOutput,
@@ -81,7 +83,7 @@ function fakeOutput() {
 	return { output, plays, stops: () => stops };
 }
 
-function setup(paragraphs: string[]) {
+function setup(paragraphs: string[], refreshVoice?: () => Promise<ServiceVoice | null>) {
 	const net = fakeFetch();
 	const out = fakeOutput();
 	const errors: string[] = [];
@@ -90,6 +92,7 @@ function setup(paragraphs: string[]) {
 		voice: VOICE,
 		output: out.output,
 		onError: (message) => errors.push(message),
+		refreshVoice,
 		fetch: net.fn
 	});
 	backend.prepare!(paragraphs);
@@ -238,5 +241,161 @@ describe('server speech backend', () => {
 		t.out.plays[0].failed();
 		expect(t.errors).toEqual([PLAYBACK_MESSAGE]);
 		expect(t.results).toEqual(['failed 0']);
+	});
+
+	it('marks every request as coming from the player', async () => {
+		const seen: Headers[] = [];
+		const backend = serverSpeechBackend({
+			sceneId: 's',
+			voice: VOICE,
+			output: fakeOutput().output,
+			onError: () => {},
+			fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+				seen.push(new Headers(init?.headers));
+				return Response.json({ message: 'x' }, { status: 409 });
+			}) as typeof fetch
+		});
+		backend.prepare!(['One.']);
+		backend.speak('One.', { ended: () => {}, failed: () => {} }, 0);
+		await tick();
+		expect(seen[0].get('x-codex-speech')).toBe('1');
+	});
+
+	it('keeps the request ids across a new Play when the text before is unchanged', async () => {
+		const t = setup(['One.', 'Two.']);
+		t.speak(0);
+		t.net.requests[0].stream().end();
+		await tick();
+		t.backend.cancel();
+		// Play again from paragraph 2, after a refusal say.
+		t.backend.prepare!(['One.', 'Two.']);
+		t.speak(1);
+		expect(t.net.requests.at(-1)!.url.searchParams.get('prev')).toBe('req-1');
+	});
+
+	it('on a mismatch, reads the Voice settings again and retries once with changed ones', async () => {
+		const fresh = { ...VOICE, voiceId: 'v2' };
+		let refreshed = 0;
+		const t = setup(['One.'], async () => {
+			refreshed++;
+			return fresh;
+		});
+		t.speak(0);
+		t.net.requests[0].answer(Response.json({ message: 'Not saved yet.' }, { status: 409 }));
+		await tick();
+		await tick();
+		expect(refreshed).toBe(1);
+		expect(t.errors).toEqual([]);
+		const retry = t.net.requests[1];
+		expect(retry.url.searchParams.get('hash')).toBe(
+			speechChunkHash('One.', { voice: 'v2', model: VOICE.model, format: VOICE.format })
+		);
+		// A second mismatch is the real thing: no second retry.
+		retry.answer(Response.json({ message: 'Not saved yet.' }, { status: 409 }));
+		await tick();
+		expect(refreshed).toBe(1);
+		expect(t.errors).toEqual(['Not saved yet.']);
+		expect(t.results).toEqual(['failed 0']);
+	});
+
+	it('on a mismatch with unchanged settings, says the text is not saved', async () => {
+		const t = setup(['One.'], async () => VOICE);
+		t.speak(0);
+		t.net.requests[0].answer(Response.json({ message: 'Not saved yet.' }, { status: 409 }));
+		await tick();
+		await tick();
+		expect(t.net.requests).toHaveLength(1);
+		expect(t.errors).toEqual(['Not saved yet.']);
+		expect(t.results).toEqual(['failed 0']);
+	});
+
+	it('says so when the service voice was taken out of the settings', async () => {
+		const t = setup(['One.'], async () => null);
+		t.speak(0);
+		t.net.requests[0].answer(Response.json({ message: 'Not saved yet.' }, { status: 409 }));
+		await tick();
+		await tick();
+		expect(t.errors).toEqual([VOICE_REMOVED_MESSAGE]);
+		expect(t.results).toEqual(['failed 0']);
+	});
+});
+
+// A stand-in for the audio element: records play() calls and the source.
+function fakeElement() {
+	const attrs = new Map<string, string>();
+	const el = {
+		plays: 0,
+		onended: null as (() => void) | null,
+		onerror: null as (() => void) | null,
+		get src() {
+			return attrs.get('src') ?? '';
+		},
+		set src(value: string) {
+			attrs.set('src', value);
+		},
+		getAttribute: (name: string) => attrs.get(name) ?? null,
+		removeAttribute: (name: string) => attrs.delete(name),
+		load: () => {},
+		pause: () => {},
+		play() {
+			el.plays++;
+			return Promise.resolve();
+		}
+	};
+	return el;
+}
+
+async function loadedDownload(done: boolean) {
+	const dl = new ChunkDownload(0);
+	let controller!: ReadableStreamDefaultController<Uint8Array>;
+	const body = new ReadableStream<Uint8Array>({ start: (c) => (controller = c) });
+	void dl.start(
+		(async () => new Response(body, { headers: { 'content-type': 'audio/wav' } })) as typeof fetch,
+		'/x'
+	);
+	await tick();
+	controller.enqueue(new Uint8Array([1, 2, 3]));
+	if (done) controller.close();
+	return { dl, finish: () => controller.close() };
+}
+
+describe('audio element output', () => {
+	const ignore = { ended: () => {}, failed: () => {} };
+
+	it('stays quiet when a chunk arrives while paused, and plays it on resume', async () => {
+		const el = fakeElement();
+		const output = elementAudioOutput(el as unknown as HTMLAudioElement);
+		const { dl, finish } = await loadedDownload(false);
+		output.play(dl, ignore);
+		output.pause();
+		finish();
+		await tick();
+		expect(el.src).toMatch(/^blob:/);
+		expect(el.plays).toBe(0);
+		output.resume();
+		expect(el.plays).toBe(1);
+	});
+
+	it('stays quiet for the next chunk started while paused', async () => {
+		const el = fakeElement();
+		const output = elementAudioOutput(el as unknown as HTMLAudioElement);
+		output.pause();
+		const { dl } = await loadedDownload(true);
+		await tick();
+		output.play(dl, ignore);
+		expect(el.plays).toBe(0);
+		output.resume();
+		expect(el.plays).toBe(1);
+	});
+
+	it('plays at once when not paused, and stop clears a pause', async () => {
+		const el = fakeElement();
+		const output = elementAudioOutput(el as unknown as HTMLAudioElement);
+		output.pause();
+		output.stop();
+		const { dl } = await loadedDownload(true);
+		await tick();
+		output.play(dl, ignore);
+		expect(el.plays).toBe(1);
 	});
 });

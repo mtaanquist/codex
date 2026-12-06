@@ -24,6 +24,11 @@ export type ServiceVoice = {
 // The reply header carrying the service's request id for a chunk.
 export const SPEECH_REQUEST_ID_HEADER = 'x-speech-request-id';
 
+// Sent with every chunk request. A page on another site can make the browser
+// open the chunk URL (a link, say), but cannot add a header to it, so the
+// server refuses a request without it rather than spend the writer's credits.
+export const SPEECH_CLIENT_HEADER = 'x-codex-speech';
+
 // The service keeps the voice continuous from up to this many earlier pieces.
 const CONTINUITY_IDS = 3;
 
@@ -32,6 +37,15 @@ export const STOPPED_PARTWAY_MESSAGE =
 export const UNREACHABLE_MESSAGE =
 	'Could not reach Codex to read this paragraph. Check your connection, then press Play to try again.';
 export const PLAYBACK_MESSAGE = 'This browser could not play the audio from the voice service.';
+
+// The writer's service voice from the server, or null when their default is
+// the device voice. Throws when the server cannot be reached.
+export async function loadServiceVoice(signal?: AbortSignal): Promise<ServiceVoice | null> {
+	const res = await fetch('/api/speech', { signal });
+	if (!res.ok) return null;
+	const body = (await res.json()) as { service: ServiceVoice | null };
+	return body.service;
+}
 
 export function chunkUrl(sceneId: string, index: number, hash: string, previous: string[]): string {
 	const query = new URLSearchParams({ hash });
@@ -60,6 +74,8 @@ export class ChunkDownload {
 	readonly parts: Uint8Array[] = [];
 	state: 'loading' | 'done' | 'failed' = 'loading';
 	error = '';
+	// The reply's status when the server refused the chunk.
+	status = 0;
 	private readonly controller = new AbortController();
 	private readonly listeners = new Set<() => void>();
 
@@ -90,8 +106,12 @@ export class ChunkDownload {
 
 	async start(fetchFn: typeof fetch, url: string): Promise<void> {
 		try {
-			const res = await fetchFn(url, { signal: this.controller.signal });
+			const res = await fetchFn(url, {
+				signal: this.controller.signal,
+				headers: { [SPEECH_CLIENT_HEADER]: '1' }
+			});
 			if (!res.ok || !res.body) {
+				this.status = res.status;
 				this.fail(await refusalMessage(res));
 				return;
 			}
@@ -134,30 +154,52 @@ export interface AudioOutput {
 	unlock?(): void;
 }
 
+export const VOICE_REMOVED_MESSAGE =
+	'Your Voice settings no longer have a service voice. Choose a device voice here, or pick a voice in your Voice settings.';
+
+function sameVoice(a: ServiceVoice, b: ServiceVoice): boolean {
+	return (
+		a.voiceId === b.voiceId && a.model === b.model && a.format === b.format && a.limit === b.limit
+	);
+}
+
 export function serverSpeechBackend(opts: {
 	sceneId: string;
 	voice: ServiceVoice;
 	output: AudioOutput;
 	onError: (message: string) => void;
+	// Reads the service voice again. Called when the server says the chunk
+	// does not match, which also happens when the Voice settings changed in
+	// another tab since the player opened.
+	refreshVoice?: () => Promise<ServiceVoice | null>;
 	fetch?: typeof fetch;
 }): SpeechBackend {
 	const fetchFn = opts.fetch ?? ((input, init) => fetch(input, init));
+	let voice = opts.voice;
+	let paragraphs: string[] = [];
 	let chunks: SpeechChunk[] = [];
 	const hashes = new Map<number, string>();
-	// Request ids by chunk index, for the next chunk's continuity.
-	const requestIds = new Map<number, string>();
+	// Request ids by chunk hash, for the next chunk's continuity. Kept across
+	// readings, so a Play after a refusal carries on in the same voice as long
+	// as the text before it is unchanged.
+	const requestIds = new Map<string, string>();
 	let current: ChunkDownload | null = null;
 	let ahead: ChunkDownload | null = null;
 	// Bumped on every speak and cancel, so callbacks from before are ignored.
 	let turn = 0;
 
+	function rechunk() {
+		chunks = chunkParagraphs(paragraphs, voice.limit);
+		hashes.clear();
+	}
+
 	function hashOf(index: number): string {
 		let hash = hashes.get(index);
 		if (!hash) {
 			hash = speechChunkHash(chunks[index].text, {
-				voice: opts.voice.voiceId,
-				model: opts.voice.model,
-				format: opts.voice.format
+				voice: voice.voiceId,
+				model: voice.model,
+				format: voice.format
 			});
 			hashes.set(index, hash);
 		}
@@ -165,11 +207,11 @@ export function serverSpeechBackend(opts: {
 	}
 
 	// The ids of the chunks just before, oldest first, as long as they run on
-	// without a gap (after a skip there is nothing to carry on from).
+	// without a gap.
 	function previousIds(index: number): string[] {
 		const ids: string[] = [];
 		for (let i = index - 1; i >= 0 && ids.length < CONTINUITY_IDS; i--) {
-			const id = requestIds.get(i);
+			const id = requestIds.get(hashOf(i));
 			if (!id) break;
 			ids.unshift(id);
 		}
@@ -178,13 +220,14 @@ export function serverSpeechBackend(opts: {
 
 	function download(index: number): ChunkDownload {
 		const dl = new ChunkDownload(index);
+		const hash = hashOf(index);
 		const stop = dl.subscribe(() => {
 			if (dl.requestId) {
-				requestIds.set(index, dl.requestId);
+				requestIds.set(hash, dl.requestId);
 				stop();
 			}
 		});
-		void dl.start(fetchFn, chunkUrl(opts.sceneId, index, hashOf(index), previousIds(index)));
+		void dl.start(fetchFn, chunkUrl(opts.sceneId, index, hash, previousIds(index)));
 		return dl;
 	}
 
@@ -206,11 +249,40 @@ export function serverSpeechBackend(opts: {
 		ahead = download(index);
 	}
 
-	function playChunk(
-		index: number,
+	type Done = { ended: () => void; failed: () => void };
+
+	function playParagraph(paragraph: number, myTurn: number, done: Done, retried: boolean) {
+		const first = chunks.findIndex((chunk) => chunk.paragraph === paragraph);
+		if (first < 0) queueMicrotask(done.ended);
+		else playChunk(first, myTurn, done, retried);
+	}
+
+	// A refused chunk that may only be out of step with changed Voice
+	// settings: read them again, and when they did change, start the
+	// paragraph again with them, once.
+	function retryWithFreshVoice(
+		dl: ChunkDownload,
 		myTurn: number,
-		done: { ended: () => void; failed: () => void }
+		done: Done,
+		fail: (message: string) => void
 	) {
+		const paragraph = chunks[dl.index].paragraph;
+		opts.refreshVoice!().then(
+			(fresh) => {
+				if (myTurn !== turn) return;
+				if (!fresh) return fail(VOICE_REMOVED_MESSAGE);
+				if (sameVoice(fresh, voice)) return fail(dl.error);
+				voice = fresh;
+				ahead?.abort();
+				ahead = null;
+				rechunk();
+				playParagraph(paragraph, myTurn, done, true);
+			},
+			() => fail(dl.error)
+		);
+	}
+
+	function playChunk(index: number, myTurn: number, done: Done, retried = false) {
 		const dl = take(index);
 		current = dl;
 		let settled = false;
@@ -228,7 +300,19 @@ export function serverSpeechBackend(opts: {
 				done.failed();
 			});
 		const check = () => {
-			if (dl.state === 'failed') fail(dl.error);
+			if (dl.state === 'failed') {
+				if (dl.status === 409 && !retried && opts.refreshVoice && !settled) {
+					// Settled here, so the retry owns what happens next.
+					settled = true;
+					unsubscribe();
+					opts.output.stop();
+					retryWithFreshVoice(dl, myTurn, done, (message) => {
+						if (myTurn !== turn) return;
+						opts.onError(message);
+						done.failed();
+					});
+				} else fail(dl.error);
+			}
 			// Fetch the next chunk once this one is in, so the two do not share
 			// the connection and the next one has this one's request id.
 			else if (dl.state === 'done') fetchAhead(index + 1);
@@ -241,7 +325,7 @@ export function serverSpeechBackend(opts: {
 				settle(() => {
 					const next = index + 1;
 					if (next < chunks.length && chunks[next].paragraph === chunks[index].paragraph) {
-						playChunk(next, myTurn, done);
+						playChunk(next, myTurn, done, retried);
 					} else {
 						done.ended();
 					}
@@ -252,19 +336,12 @@ export function serverSpeechBackend(opts: {
 
 	return {
 		resumable: true,
-		prepare(paragraphs) {
-			chunks = chunkParagraphs(paragraphs, opts.voice.limit);
-			hashes.clear();
-			requestIds.clear();
+		prepare(next) {
+			paragraphs = next;
+			rechunk();
 		},
 		speak(_text, done, paragraph) {
-			const myTurn = ++turn;
-			const first = chunks.findIndex((chunk) => chunk.paragraph === paragraph);
-			if (first < 0) {
-				queueMicrotask(done.ended);
-				return;
-			}
-			playChunk(first, myTurn, done);
+			playParagraph(paragraph, ++turn, done, false);
 		},
 		pause: () => opts.output.pause(),
 		resume: () => opts.output.resume(),
@@ -290,6 +367,9 @@ export function elementAudioOutput(audio: HTMLAudioElement): AudioOutput {
 	let objectUrl: string | null = null;
 	let unlocked = false;
 	let detach: (() => void) | null = null;
+	// Set by pause() until resume() or stop(), so a chunk that arrives or
+	// follows while paused is loaded but stays quiet until resume().
+	let paused = false;
 
 	function reset() {
 		detach?.();
@@ -306,6 +386,7 @@ export function elementAudioOutput(audio: HTMLAudioElement): AudioOutput {
 	function start(url: string, failed: () => void) {
 		objectUrl = url;
 		audio.src = url;
+		if (paused) return;
 		audio.play().catch((err: unknown) => {
 			// A play cut short by stop() or the next chunk is not a failure.
 			if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -381,11 +462,18 @@ export function elementAudioOutput(audio: HTMLAudioElement): AudioOutput {
 			});
 			detach = waiting;
 		},
-		pause: () => audio.pause(),
-		resume: () => {
-			audio.play().catch(() => {});
+		pause: () => {
+			paused = true;
+			audio.pause();
 		},
-		stop: reset,
+		resume: () => {
+			paused = false;
+			if (audio.getAttribute('src')) audio.play().catch(() => {});
+		},
+		stop: () => {
+			paused = false;
+			reset();
+		},
 		unlock() {
 			if (unlocked || audio.src) return;
 			unlocked = true;

@@ -1,6 +1,12 @@
 import type { Database } from '../auth.ts';
 import { ownedScene } from '../scene-access.ts';
-import { EgressDeniedError, egressHttpRequest, egressPolicy } from '../llm/egress.ts';
+import {
+	EgressDeniedError,
+	EgressTimeoutError,
+	egressHttpRequest,
+	egressPolicy
+} from '../llm/egress.ts';
+import { contentTypeFor } from './elevenlabs.ts';
 import { logEvent } from '../log.ts';
 import { speechChunkHash, speechChunks } from '../../speech-text.ts';
 import { speechCharacterLimit, speechProviderFor } from './index.ts';
@@ -72,6 +78,11 @@ function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string 
 		return `This paragraph alone would cost more than your monthly spend cap of $${capUsd.toFixed(2)}. Raise the cap in your Voice settings, or choose a device voice here.`;
 	}
 	return `Listening has reached your monthly spend cap: about $${spentUsd.toFixed(2)} of $${capUsd.toFixed(2)} used this month. Raise the cap in your Voice settings, or choose a device voice here.`;
+}
+
+function mayHaveBilled(err: unknown): boolean {
+	if (!(err instanceof SpeechProviderError)) return false;
+	return err.kind === 'bad-reply' || err.cause instanceof EgressTimeoutError;
 }
 
 function isAbort(err: unknown): boolean {
@@ -154,7 +165,11 @@ export async function listenToChunk(
 			});
 		}
 		const headers: Record<string, string> = {
-			'content-type': synthesis.contentType,
+			// Only an audio type goes to the browser: a server of the writer's own
+			// could label its reply anything.
+			'content-type': /^audio\/[\w.+-]+/i.test(synthesis.contentType)
+				? synthesis.contentType
+				: contentTypeFor(synthesis.format),
 			'cache-control': 'no-store'
 		};
 		if (synthesis.requestId && REQUEST_ID.test(synthesis.requestId)) {
@@ -167,7 +182,10 @@ export async function listenToChunk(
 		// A stop before the service answered may still have been billed, so the
 		// reservation stays. Every other failure was refused or never arrived.
 		if (isAbort(err) || req.signal?.aborted) return refuse(499, 'cancelled', 'Cancelled.');
-		await releaseSpeech(db, reservation.id).catch(() => {});
+		// Kept as well when the service accepted the request but then went
+		// silent or answered with something other than audio: it may still
+		// have billed. Only a refusal or a request that never arrived is freed.
+		if (!mayHaveBilled(err)) await releaseSpeech(db, reservation.id).catch(() => {});
 		if (err instanceof SpeechProviderError) {
 			logEvent('warn', 'speech.synthesize', {
 				kind: err.kind,

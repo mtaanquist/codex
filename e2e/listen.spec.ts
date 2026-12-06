@@ -217,6 +217,9 @@ test('a scene is read in the service voice, and a refusal is said in plain words
 	const asked: URL[] = [];
 	await page.route('**/api/scenes/*/speech/*', (route) => {
 		const url = new URL(route.request().url());
+		if (route.request().headers()['x-codex-speech'] !== '1') {
+			return route.fulfill({ status: 403, json: { message: 'No player header.' } });
+		}
 		asked.push(url);
 		if (url.pathname.endsWith('/speech/0')) {
 			return route.fulfill({

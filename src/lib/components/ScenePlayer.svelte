@@ -11,11 +11,13 @@
 	} from '#lib/speech-queue';
 	import {
 		elementAudioOutput,
+		loadServiceVoice,
 		serverSpeechBackend,
 		type AudioOutput,
 		type ServiceVoice
 	} from '#lib/speech-server';
 	import {
+		deviceSpeechAvailable,
 		deviceSpeechBackend,
 		groupVoices,
 		rememberVoice,
@@ -67,7 +69,19 @@
 	let useService = $state(false);
 	let serviceError = $state<string | null>(null);
 
-	const device = deviceSpeechBackend({ voice: () => chosen, lang: () => language });
+	// The parent shows Listen without the browser's speech API only when a
+	// service voice is set up; the device voices are then left out.
+	const deviceOk = deviceSpeechAvailable();
+	// Nothing to read with: each paragraph fails at once.
+	const silent: SpeechBackend = {
+		speak: (_text, done) => queueMicrotask(done.failed),
+		pause: () => {},
+		resume: () => {},
+		cancel: () => {}
+	};
+	const device = deviceOk
+		? deviceSpeechBackend({ voice: () => chosen, lang: () => language })
+		: silent;
 	let server: SpeechBackend | null = null;
 	let output: AudioOutput | null = null;
 	// Fixed at each start from idle, so one reading uses one voice throughout.
@@ -99,18 +113,22 @@
 	onMount(() => {
 		const audio = new Audio();
 		const controller = new AbortController();
-		fetch('/api/speech', { signal: controller.signal })
-			.then((res) => (res.ok ? res.json() : { service: null }))
-			.then((body: { service: ServiceVoice | null }) => {
-				if (!body.service) return;
-				service = body.service;
+		loadServiceVoice(controller.signal)
+			.then((found) => {
+				if (!found) return;
+				service = found;
 				useService = true;
 				output = elementAudioOutput(audio);
 				server = serverSpeechBackend({
 					sceneId,
-					voice: body.service,
+					voice: found,
 					output,
-					onError: (message) => (serviceError = message)
+					onError: (message) => (serviceError = message),
+					refreshVoice: async () => {
+						const fresh = await loadServiceVoice(controller.signal);
+						if (fresh) service = fresh;
+						return fresh;
+					}
 				});
 			})
 			.catch(() => {
@@ -118,12 +136,14 @@
 			})
 			.finally(() => (serviceLoading = false));
 		let settle: ReturnType<typeof setTimeout> | undefined;
-		const stopWatching = watchDeviceVoices((list) => {
-			voices = list;
-			voicesSettled = false;
-			clearTimeout(settle);
-			settle = setTimeout(() => (voicesSettled = true), VOICES_SETTLE_MS);
-		});
+		const stopWatching = deviceOk
+			? watchDeviceVoices((list) => {
+					voices = list;
+					voicesSettled = false;
+					clearTimeout(settle);
+					settle = setTimeout(() => (voicesSettled = true), VOICES_SETTLE_MS);
+				})
+			: () => {};
 		return () => {
 			controller.abort();
 			clearTimeout(settle);
@@ -225,7 +245,9 @@
 						<option value={SERVICE}>{service.voiceName}</option>
 					</optgroup>
 				{/if}
-				<option value="">{service ? 'Device default voice' : 'Default voice'}</option>
+				{#if deviceOk}
+					<option value="">{service ? 'Device default voice' : 'Default voice'}</option>
+				{/if}
 				{#if grouped.local.length > 0}
 					<optgroup label="On this device">
 						{#each grouped.local as voice (voice.voiceURI)}

@@ -554,7 +554,8 @@ service, and the service charges you for it.
   work: without one, Codex counts the characters you listen to but cannot put
   a cost on them, so nothing is stopped. It is separate from the Assistant's
   spend cap, and voice costs are not counted against the Assistant's. Leave it
-  empty for no cap.
+  empty for no cap. Under the cap, the page shows how many characters you have
+  listened to this month and, with a price set, about what they cost.
 
 ## Display
 
