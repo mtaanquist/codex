@@ -19,10 +19,11 @@ import {
 import { speechProviderFor, type SpeechProviderId } from './index.ts';
 import { speechPreset } from './presets.ts';
 import { resolveVoiceSettings, VoiceKeyError } from './settings.ts';
-import { speakChunk } from './speak.ts';
+import { speakChunk, speechIdleTimeoutMs } from './speak.ts';
 import { speechCostUsd, speechSpendThisMonth } from './usage.ts';
 import {
 	audioSaving,
+	DRAIN_DEADLINE_MS,
 	MAX_SAVED_CHUNK_BYTES,
 	saveChunk,
 	savedChunkIds,
@@ -61,6 +62,10 @@ function nextIds(previousIds: string[], requestId: string | null): string[] {
 
 export const NO_SERVICE_MESSAGE =
 	'Narrating ahead of time needs a voice service, because a device voice reads aloud only while you listen. Pick a voice service and a voice in your Voice settings, or choose a service voice for this story.';
+export const NO_KEY_MESSAGE =
+	'Your voice service has no API key saved, so nothing can be narrated. Enter the key in your Voice settings, then narrate again.';
+export const NO_BASE_URL_MESSAGE =
+	'Your voice service has no base URL saved, so nothing can be narrated. Enter the base URL in your Voice settings, then narrate again.';
 export const NO_BUCKET_MESSAGE =
 	'Narrated audio is kept in the file storage of this site, and none is set up. The person who runs this site can set it up in the admin panel.';
 export const SAVING_OFF_MESSAGE =
@@ -102,8 +107,9 @@ export async function narrationSetup(
 		throw err;
 	}
 	const { provider, connection, voice } = settings;
-	if (!provider || !connection || voice.kind !== 'provider') {
-		return { ok: false, message: NO_SERVICE_MESSAGE };
+	if (!provider || voice.kind !== 'provider') return { ok: false, message: NO_SERVICE_MESSAGE };
+	if (!connection) {
+		return { ok: false, message: settings.endpoint ? NO_KEY_MESSAGE : NO_BASE_URL_MESSAGE };
 	}
 	// Without a price the cap could not be held, so nothing is bought (see
 	// reserveSpeech).
@@ -166,6 +172,18 @@ async function scopeScenes(
 		.where(and(...where))
 		.orderBy(asc(scenes.globalPosition));
 	return rows.filter((row) => sceneChunks(row.bodyMd, voice).length > 0);
+}
+
+export const NOTHING_TO_NARRATE_MESSAGE = 'There is no text to narrate here yet.';
+
+// Whether any scene in the scope has something to read in this voice.
+export async function narrationHasText(
+	db: Database,
+	userId: string,
+	scope: NarrationScope,
+	ready: Ready
+): Promise<boolean> {
+	return (await scopeScenes(db, userId, scope, ready.voice)).length > 0;
 }
 
 // The story's title, with the chapter's name when one is narrated, quoted for
@@ -307,7 +325,7 @@ export async function estimateNarration(
 		}
 	}
 	const [spent, credits] = await Promise.all([
-		speechSpendThisMonth(db, userId, opts.timeZone),
+		speechSpendThisMonth(db, userId, opts.timeZone, ready.pricePer1kCharsUsd),
 		chars > 0 ? remainingCredits(db, ready, opts.http) : Promise.resolve(null)
 	]);
 	return {
@@ -393,26 +411,45 @@ const LIMIT_MESSAGE =
 	'Narrating stopped because your saved audio reached the limit on this site. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
 
 // Reads the whole stream, or null when it is longer than a chunk may be
-// saved. Errors partway (the service cut off) propagate.
-async function readWhole(stream: ReadableStream<Uint8Array>): Promise<Buffer | null> {
+// saved. Errors partway (the service cut off) propagate, as does a reply that
+// goes silent for idleMs or is still arriving at deadlineMs: either closes the
+// connection through stopUpstream.
+async function readWhole(
+	stream: ReadableStream<Uint8Array>,
+	limits: { idleMs: number; deadlineMs: number; stopUpstream: () => void }
+): Promise<Buffer | null> {
 	const parts: Uint8Array[] = [];
 	let size = 0;
+	let gaveUp = false;
 	const reader = stream.getReader();
-	for (;;) {
-		const { value, done } = await reader.read();
-		if (done) break;
-		size += value.byteLength;
-		if (size > MAX_SAVED_CHUNK_BYTES) {
-			await reader.cancel();
-			return null;
+	const giveUp = () => {
+		gaveUp = true;
+		limits.stopUpstream();
+		reader.cancel().catch(() => {});
+	};
+	const deadline = setTimeout(giveUp, limits.deadlineMs);
+	try {
+		for (;;) {
+			const idle = setTimeout(giveUp, limits.idleMs);
+			let read: ReadableStreamReadResult<Uint8Array>;
+			try {
+				read = await reader.read();
+			} finally {
+				clearTimeout(idle);
+			}
+			if (gaveUp) throw new Error('The reply went silent.');
+			if (read.done) break;
+			size += read.value.byteLength;
+			if (size > MAX_SAVED_CHUNK_BYTES) {
+				await reader.cancel();
+				return null;
+			}
+			parts.push(read.value);
 		}
-		parts.push(value);
+	} finally {
+		clearTimeout(deadline);
 	}
 	return Buffer.concat(parts);
-}
-
-function isAbort(err: unknown, signal?: AbortSignal): boolean {
-	return !!signal?.aborted || (err instanceof Error && err.name === 'AbortError');
 }
 
 export async function narrate(
@@ -426,7 +463,14 @@ export async function narrate(
 		signal?: AbortSignal;
 		onProgress?: (progress: NarrationProgress) => Promise<void>;
 	},
-	deps: { http?: HttpRequest; audio?: SpeechAudioStore | null } = {}
+	// idleMs and deadlineMs: how long a reply may go silent, and take in all,
+	// once it has started (see readWhole).
+	deps: {
+		http?: HttpRequest;
+		audio?: SpeechAudioStore | null;
+		idleMs?: number;
+		deadlineMs?: number;
+	} = {}
 ): Promise<NarrationResult> {
 	const { userId, scope, signal } = input;
 	const result: NarrationResult = { outcome: 'done', scenes: 0, completed: 0, made: 0 };
@@ -472,11 +516,20 @@ export async function narrate(
 		}
 		// Read now, not when the run began: the saved text as it is.
 		const scene = await ownedScene(db, userId, sceneId);
+		// A scene deleted before or while it is read leaves the count rather
+		// than counting as narrated.
+		const dropScene = async () => {
+			result.scenes -= 1;
+			await report();
+		};
 		if (!scene) {
 			const deleted = await scopeDeleted(db, userId, scope);
 			if (deleted) return end('deleted', { message: deleted });
+			await dropScene();
+			continue;
 		}
-		const plan = scene ? await planScene(db, sceneId, scene.bodyMd, ready.voice) : [];
+		const plan = await planScene(db, sceneId, scene.bodyMd, ready.voice);
+		let sceneGone = false;
 		// The ids of the chunks just before, for a continuous voice; a gap (a
 		// saved chunk too old to pass on) starts afresh, as the player does.
 		let previousIds: string[] = [];
@@ -500,25 +553,38 @@ export async function narrate(
 			if (saving !== 'save') {
 				return end('limit', { message: saving === 'off' ? SAVING_OFF_MESSAGE : LIMIT_MESSAGE });
 			}
-			const spoken = await speakChunk(
-				db,
-				{
-					userId,
-					sceneId,
-					provider: ready.provider,
-					connection: ready.connection,
-					voiceId: ready.voice.voiceId,
-					model: ready.voice.model,
-					format: ready.voice.format,
-					pricePer1kCharsUsd: ready.pricePer1kCharsUsd,
-					spendCapUsd: ready.spendCapUsd,
-					text: chunk.text,
-					previousIds,
-					timeZone: input.timeZone,
-					signal
-				},
-				{ http: deps.http }
-			);
+			// A Stop or an expiry closes the connection only until the service
+			// starts answering. The reply is paid for from then on, so it is read
+			// to the end and saved (bounded by the idle timeout and a deadline),
+			// and the run stops after it, as listening does (see keepWhole).
+			const upstream = new AbortController();
+			const stop = () => upstream.abort(signal?.reason);
+			if (signal?.aborted) stop();
+			else signal?.addEventListener('abort', stop, { once: true });
+			let spoken: Awaited<ReturnType<typeof speakChunk>>;
+			try {
+				spoken = await speakChunk(
+					db,
+					{
+						userId,
+						sceneId,
+						provider: ready.provider,
+						connection: ready.connection,
+						voiceId: ready.voice.voiceId,
+						model: ready.voice.model,
+						format: ready.voice.format,
+						pricePer1kCharsUsd: ready.pricePer1kCharsUsd,
+						spendCapUsd: ready.spendCapUsd,
+						text: chunk.text,
+						previousIds,
+						timeZone: input.timeZone,
+						signal: upstream.signal
+					},
+					{ http: deps.http }
+				);
+			} finally {
+				signal?.removeEventListener('abort', stop);
+			}
 			if (!spoken.ok) {
 				if (spoken.kind === 'cap') {
 					return end('cap', {
@@ -531,9 +597,13 @@ export async function narrate(
 			}
 			let bytes: Buffer | null;
 			try {
-				bytes = await readWhole(spoken.spoken.audio);
-			} catch (err) {
-				if (isAbort(err, signal)) return end('stopped');
+				bytes = await readWhole(spoken.spoken.audio, {
+					idleMs: deps.idleMs ?? (await speechIdleTimeoutMs(ready.connection.endpoint)),
+					deadlineMs: deps.deadlineMs ?? DRAIN_DEADLINE_MS,
+					stopUpstream: () => upstream.abort()
+				});
+			} catch {
+				if (signal?.aborted) return end('stopped');
 				return end('failed', {
 					message:
 						'The voice service stopped partway through the audio. Narrate again to carry on.',
@@ -557,7 +627,10 @@ export async function narrate(
 				} catch (error) {
 					// The scene was deleted while it was read: on to the next one,
 					// as for a scene deleted before its turn.
-					if (isForeignKeyViolation(error)) break;
+					if (isForeignKeyViolation(error)) {
+						sceneGone = true;
+						break;
+					}
 					// Not tried again: each attempt would buy the chunk once more.
 					logEvent('warn', 'speech.save_failed', { sceneId, ...errorFields(error) });
 					return end('failed', {
@@ -575,6 +648,10 @@ export async function narrate(
 				logEvent('warn', 'speech.narrate_not_saved', { sceneId, bytes: bytes?.length ?? null });
 			}
 			previousIds = nextIds(previousIds, spoken.spoken.requestId);
+		}
+		if (sceneGone) {
+			await dropScene();
+			continue;
 		}
 		result.completed += 1;
 		await report();

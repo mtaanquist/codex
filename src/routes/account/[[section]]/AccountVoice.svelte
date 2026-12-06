@@ -513,7 +513,8 @@
 								The most listening may cost in one calendar month. Reading stops before it would go
 								over. Leave it empty for no cap. With a price set, enter 0 to stop paid reading.
 								While a cap is set and the price is empty, nothing new is read in a service voice.
-								This is separate from the Assistant's spend cap.
+								Characters read while no price was set count at the current price. This is separate
+								from the Assistant's spend cap.
 							</p>
 							{#if data.voice.spendCapUsd !== undefined && data.voice.pricePer1kCharsUsd === undefined}
 								<p class="field-hint voice-cap-warn">

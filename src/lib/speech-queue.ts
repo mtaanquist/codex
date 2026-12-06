@@ -13,11 +13,15 @@
 // - The save wait does not run out: past SAVE_WAIT_MS the player only says it
 //   is still waiting, so a paragraph is never asked for before the save that
 //   holds it has landed. Stop cancels the wait.
-// - Next and Previous move the current paragraph. While reading they carry on
-//   from there; while stopped or waiting for the save they only move where the
+// - Next and Previous move the current paragraph. While playing they carry on
+//   from there; while paused they stay paused there, and Play starts that
+//   paragraph; while stopped or waiting for the save they only move where the
 //   next start begins.
 // - Stop always wins: it cancels whatever is speaking or waiting and rewinds
-//   to the first paragraph.
+//   to the first paragraph. It is offered whenever it would change something
+//   (see canStop).
+// - With no service voice found on open and no voices in the browser, there
+//   is nothing to read with: Play does nothing (noVoice).
 // - A switch between the service voice and a device voice while reading or
 //   paused stops at the current paragraph (the two cannot hand over midway);
 //   the next Play starts that paragraph with the new voice. During the save
@@ -59,6 +63,9 @@ export type PlayerState = {
 	// The writer picked a voice in the player, so the lookup on open does not
 	// replace it with the service voice.
 	voicePicked: boolean;
+	// The lookup on open found no service voice and the browser has no voices
+	// of its own, so there is nothing to read with.
+	noVoice: boolean;
 };
 
 export type PlayerEvent =
@@ -112,7 +119,8 @@ export function initialPlayer({
 		held: false,
 		empty: false,
 		slowSave: false,
-		voicePicked: false
+		voicePicked: false,
+		noVoice: false
 	};
 }
 
@@ -146,7 +154,22 @@ function begin(state: PlayerState): Step {
 	};
 }
 
+// Whether Stop would change anything: it ends a reading or a wait, clears a
+// failure, or rewinds a start point moved past the first paragraph.
+export function canStop(state: PlayerState): boolean {
+	if (state.status === 'idle') return state.index > 0;
+	return state.status !== 'loading' && state.status !== 'closed';
+}
+
 function moveTo(state: PlayerState, index: number): Step {
+	if (state.status === 'paused') {
+		// Stays paused there: whatever the voice held is let go, so Play starts
+		// the new paragraph.
+		return {
+			state: { ...state, index, turn: state.turn + 1, held: true },
+			effects: [{ kind: 'cancel' }]
+		};
+	}
 	if (reading(state)) return speakAt(state, index);
 	if (waiting(state)) return { state: { ...state, index }, effects: [] };
 	return { state: { ...state, index, status: 'idle' }, effects: [] };
@@ -163,6 +186,7 @@ export function stepPlayer(
 	if (state.status === 'closed') return same;
 	switch (event.type) {
 		case 'play':
+			if (state.noVoice) return same;
 			if (stopped(state)) {
 				if (event.count === undefined) return begin(state);
 				if (event.count === 0) {
@@ -246,7 +270,8 @@ export function stepPlayer(
 					state: {
 						...state,
 						status: 'idle',
-						voice: event.available && !state.voicePicked ? 'service' : state.voice
+						voice: event.available && !state.voicePicked ? 'service' : state.voice,
+						noVoice: !event.available && !state.deviceAvailable
 					},
 					effects: []
 				};

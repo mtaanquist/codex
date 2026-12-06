@@ -31,7 +31,9 @@ import {
 	CHAPTER_DELETED_MESSAGE,
 	estimateNarration,
 	narrate,
+	NO_BASE_URL_MESSAGE,
 	NO_BUCKET_MESSAGE,
+	NO_KEY_MESSAGE,
 	NO_PRICE_MESSAGE,
 	NO_SERVICE_MESSAGE,
 	SAVING_OFF_MESSAGE,
@@ -272,6 +274,37 @@ describe('estimateNarration', () => {
 		expect(estimate.characters).toBe(unsaved.reduce((sum, text) => sum + length(text), 0));
 	});
 
+	it('says the key or the base URL is missing rather than asking for a service', async () => {
+		await db
+			.update(users)
+			.set({
+				voiceConfig: {
+					provider: 'elevenlabs',
+					endpoint: fakeEndpoint,
+					voice: { id: 'voice-1', name: 'Narrator' }
+				}
+			})
+			.where(eq(users.id, ownerId));
+		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
+			available: false,
+			message: NO_KEY_MESSAGE
+		});
+		await db
+			.update(users)
+			.set({
+				voiceConfig: {
+					provider: 'openai-compatible',
+					endpoint: '',
+					voice: { id: 'alloy', name: 'Alloy' }
+				}
+			})
+			.where(eq(users.id, ownerId));
+		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
+			available: false,
+			message: NO_BASE_URL_MESSAGE
+		});
+	});
+
 	it('is not offered with a spend cap and no price', async () => {
 		await setVoice({ spendCapUsd: 5 });
 		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
@@ -392,6 +425,59 @@ describe('narrate', () => {
 		expect(await savedRows()).toHaveLength(1);
 	});
 
+	it('finishes and saves a reply already arriving when it is stopped, then stops', async () => {
+		const controller = new AbortController();
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 2) return reply(req, res);
+			// The writer presses Stop once the second reply has started.
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-2' });
+			res.write('AUDIO-');
+			setTimeout(() => controller.abort(), 50);
+			setTimeout(() => res.end('BYTES'), 100);
+		};
+		const result = await run({ signal: controller.signal });
+		expect(result).toMatchObject({ outcome: 'stopped', made: 2 });
+		const rows = await savedRows();
+		expect(rows.map((row) => row.hash)).toEqual(texts(ONE).slice(0, 2).map(hashOf));
+		expect(rows.every((row) => objects.get(row.storageKey)?.toString() === AUDIO)).toBe(true);
+		// Nothing more was bought, and each request was held and settled once.
+		expect(speechCalls()).toHaveLength(2);
+		expect(await db.select().from(speechUsage)).toHaveLength(2);
+	});
+
+	it('gives up on a reply that goes silent partway, saving nothing', async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-1' });
+			res.write('AUDIO-');
+		};
+		const result = await narrate(
+			db,
+			{ userId: ownerId, scope: { storyId }, timeZone: 'UTC' },
+			{ audio, idleMs: 50 }
+		);
+		expect(result).toMatchObject({ outcome: 'failed', retryable: true, made: 0 });
+		expect(await savedRows()).toHaveLength(0);
+	});
+
+	it('gives up on a reply still trickling in at the deadline, saving nothing', async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-1' });
+			const drip = setInterval(() => {
+				if (res.destroyed) clearInterval(drip);
+				else res.write('A');
+			}, 10);
+			res.on('close', () => clearInterval(drip));
+		};
+		const result = await narrate(
+			db,
+			{ userId: ownerId, scope: { storyId }, timeZone: 'UTC' },
+			{ audio, idleMs: 1_000, deadlineMs: 100 }
+		);
+		expect(result).toMatchObject({ outcome: 'failed', retryable: true, made: 0 });
+		expect(await savedRows()).toHaveLength(0);
+	});
+
 	it('refuses without a bucket, and when the settings changed since the estimate', async () => {
 		expect(await run({ store: null })).toMatchObject({
 			outcome: 'unavailable',
@@ -444,7 +530,7 @@ describe('narrate', () => {
 		});
 		expect(result).toMatchObject({
 			outcome: 'unavailable',
-			message: NO_SERVICE_MESSAGE,
+			message: NO_KEY_MESSAGE,
 			completed: 1,
 			made: 3
 		});
@@ -479,8 +565,22 @@ describe('narrate', () => {
 				.query('delete from scenes where id = $1', [sceneIds[0]])
 				.then(() => reply(req, res));
 		};
-		const result = await run({ chapter: true });
-		expect(result).toMatchObject({ outcome: 'done', scenes: 2, completed: 2, made: 2 });
+		const progress: { completed: number; total: number }[] = [];
+		const result = await narrate(
+			db,
+			{
+				userId: ownerId,
+				scope: { storyId, chapterId },
+				timeZone: 'UTC',
+				onProgress: async (step) => {
+					progress.push(step);
+				}
+			},
+			{ audio }
+		);
+		// The deleted scene leaves the count rather than counting as narrated.
+		expect(result).toMatchObject({ outcome: 'done', scenes: 1, completed: 1, made: 2 });
+		expect(progress.at(-1)).toEqual({ completed: 1, total: 1 });
 		const rows = await savedRows();
 		expect(rows.every((row) => row.sceneId === sceneIds[1])).toBe(true);
 		expect(speechCalls().map((call) => call.body.text)).toEqual([texts(ONE)[0], ...texts(TWO)]);
@@ -636,6 +736,15 @@ describe('the narrate job', () => {
 		});
 		const [title] = await titles();
 		expect(title).toMatch(/^Narrating "Tides" stopped before the end\. /);
+	});
+
+	it('says there was no text rather than that everything was narrated', async () => {
+		await db.update(scenes).set({ bodyMd: '' });
+		const { handlers } = harness();
+		await handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })]);
+		expect(await titles()).toEqual([
+			'There was no text to narrate in "Tides", so nothing was read.'
+		]);
 	});
 
 	it('says the story was deleted rather than finished', async () => {

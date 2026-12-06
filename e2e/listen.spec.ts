@@ -139,10 +139,24 @@ test('a scene is read aloud paragraph by paragraph with a device voice', async (
 	await expect(player).toContainText('Paragraph 1 of 2');
 	await player.getByRole('button', { name: 'Next paragraph' }).click();
 	await expect(player).toContainText('Paragraph 2 of 2');
+	// Paused, Previous moves back and stays paused.
+	await player.getByRole('button', { name: 'Pause', exact: true }).click();
+	await player.getByRole('button', { name: 'Previous paragraph' }).click();
+	await expect(player).toContainText('Paragraph 1 of 2');
+	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	await player.getByRole('button', { name: 'Next paragraph' }).click();
+	await expect(player).toContainText('Paragraph 2 of 2');
 	await player.getByRole('button', { name: 'Stop', exact: true }).click();
 	// Stopped: the next Play starts from the top, and the player says so.
 	await expect(player).toContainText('Paragraph 1 of 2');
 	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	const stop = player.getByRole('button', { name: 'Stop', exact: true });
+	await expect(stop).toHaveAttribute('aria-disabled', 'true');
+	// Stopped with the start moved on, Stop rewinds it.
+	await player.getByRole('button', { name: 'Next paragraph' }).click();
+	await expect(stop).toHaveAttribute('aria-disabled', 'false');
+	await stop.click();
+	await expect(player).toContainText('Paragraph 1 of 2');
 
 	// An online voice is marked, and the pick is remembered in this browser.
 	await voice.selectOption('cloud-1');
@@ -476,9 +490,12 @@ test('Stop while Play waits for the save keeps the player stopped', async ({ pag
 		await page.keyboard.press('Control+End');
 		await page.keyboard.type(text);
 	};
+	// The save has landed in the page once the bar says so: the player starts
+	// (or not) as that same save resolves, so a chunk request would be out by
+	// then.
 	const settle = async (count: number) => {
 		await expect.poll(() => saves, { timeout: 10_000 }).toBeGreaterThanOrEqual(count);
-		await page.waitForTimeout(500);
+		await expect(page.locator('.saved')).toHaveText(/Saved just now/);
 	};
 
 	// From idle: Stop during the wait means nothing starts once the save lands.

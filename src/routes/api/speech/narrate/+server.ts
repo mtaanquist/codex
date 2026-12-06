@@ -10,7 +10,9 @@ import { queueNarration, runningJobTitle } from '#lib/server/jobs';
 import {
 	estimateNarration,
 	narrationExpect,
+	narrationHasText,
 	narrationSetup,
+	NOTHING_TO_NARRATE_MESSAGE,
 	sameExpect,
 	type NarrationScope
 } from '#lib/server/tts/narrate';
@@ -65,6 +67,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	if (!sameExpect(expect, payload.expect)) {
 		error(412, 'Your voice settings changed. Check the new estimate.');
 	}
+	if (!(await narrationHasText(db, userId, scope, ready))) error(400, NOTHING_TO_NARRATE_MESSAGE);
 	const jobId = await queueNarration({
 		userId,
 		...scope,

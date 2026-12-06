@@ -28,10 +28,22 @@ function thisMonth(timeZone: string) {
 	);
 }
 
-async function spentThisMonth(db: Database | Tx, userId: string, timeZone: string) {
+// Rows saved while no price was set have no cost; with a price given they
+// count at it, so characters read before the price was entered still count
+// against a cap set later.
+async function spentThisMonth(
+	db: Database | Tx,
+	userId: string,
+	timeZone: string,
+	pricePer1kCharsUsd?: number
+) {
+	const unpriced =
+		pricePer1kCharsUsd === undefined
+			? sql`0`
+			: sql`${speechUsage.characters}::float8 * ${pricePer1kCharsUsd}::float8 / 1000`;
 	const [row] = await db
 		.select({
-			costUsd: sql<number>`coalesce(sum(${speechUsage.costUsd}), 0)::float8`,
+			costUsd: sql<number>`coalesce(sum(coalesce(${speechUsage.costUsd}, ${unpriced})), 0)::float8`,
 			characters: sql<number>`coalesce(sum(${speechUsage.characters}), 0)::float8`
 		})
 		.from(speechUsage)
@@ -39,9 +51,15 @@ async function spentThisMonth(db: Database | Tx, userId: string, timeZone: strin
 	return { costUsd: row?.costUsd ?? 0, characters: row?.characters ?? 0 };
 }
 
-// This month's speech spend and characters, for the account page and tests.
-export function speechSpendThisMonth(db: Database, userId: string, timeZone: string) {
-	return spentThisMonth(db, userId, timeZone);
+// This month's speech spend and characters, for the account page and the
+// narration estimate, with unpriced rows at the given price.
+export function speechSpendThisMonth(
+	db: Database,
+	userId: string,
+	timeZone: string,
+	pricePer1kCharsUsd?: number
+) {
+	return spentThisMonth(db, userId, timeZone, pricePer1kCharsUsd);
 }
 
 export type SpeechReservationInput = {
@@ -83,7 +101,7 @@ export async function reserveSpeech(
 			);
 			// Read after the lock: under read committed this statement sees every
 			// reservation committed by a request that held the lock before.
-			const spent = await spentThisMonth(tx, input.userId, input.timeZone);
+			const spent = await spentThisMonth(tx, input.userId, input.timeZone, price);
 			if (spent.costUsd + cost > cap + 1e-9) {
 				return {
 					ok: false,
