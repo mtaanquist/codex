@@ -233,8 +233,16 @@
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Two-factor authentication</h2>
 		<p class="admin-block-sub">
-			Add a one-time code from an authenticator app on top of your password. Codex uses standard
-			TOTP, so any app works - Aegis, Ente Auth, 1Password, Google Authenticator.
+			{#if data.reauth.hasPassword}
+				Add a one-time code from an authenticator app on top of your password.
+			{:else}
+				Add a one-time code from an authenticator app, asked for when you sign in with an emailed
+				sign-in link.
+			{/if}
+			{#if data.reauth.provider}
+				Signing in with {data.reauth.provider} or a passkey does not ask for the code.
+			{/if}
+			Codex uses standard TOTP, so any app works - Aegis, Ente Auth, 1Password, Google Authenticator.
 		</p>
 	</div>
 
@@ -282,8 +290,9 @@
 								data.twoFactor.confirmedAt,
 								page.data.timeZone
 							)} -
-						{/if}you'll be asked for a code on new devices. {data.twoFactor.recoveryRemaining} recovery
-						codes remain.
+						{/if}you are asked for a code each time you sign in with {data.reauth.hasPassword
+							? 'your password or'
+							: ''} an emailed link. {data.twoFactor.recoveryRemaining} recovery codes remain.
 					{:else if data.twoFactor.status === 'pending'}
 						Scan the code, then enter a code to confirm.
 					{:else if !data.twoFactor.available}
@@ -310,12 +319,12 @@
 							class="tfa-guard"
 							onsubmit={confirmSubmit({
 								title: 'Turn off two-factor authentication?',
-								body: 'New devices will no longer ask for a code from your authenticator app.',
+								body: 'Signing in will no longer ask for a code from your authenticator app.',
 								confirmLabel: 'Turn off',
 								danger: true
 							})}
 						>
-							<ReauthField {reauth} inline />
+							<ReauthField {reauth} inline acknowledge />
 							<button type="submit" class="btn btn-ghost btn-sm danger" disabled={reauth.locked}>
 								Turn off
 							</button>
@@ -504,7 +513,17 @@
 								</p>
 							</div>
 							<div class="user-row-actions">
-								<form method="POST" action="?/removePasskey" class="tfa-guard">
+								<form
+									method="POST"
+									action="?/removePasskey"
+									class="tfa-guard"
+									onsubmit={confirmSubmit({
+										title: 'Remove this passkey?',
+										body: 'Your other devices are signed out, and connected apps and personal access tokens stop working. You stay signed in here.',
+										confirmLabel: 'Remove',
+										danger: true
+									})}
+								>
 									<input type="hidden" name="passkeyId" value={passkey.id} />
 									<ReauthField {reauth} inline />
 									<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
@@ -520,7 +539,8 @@
 				<p class="field-hint" role="alert" style="color:var(--danger-ink);">{form.message}</p>
 			{:else if form?.scope === 'passkeys' && 'removed' in form && form.removed}
 				<p class="field-hint" role="status" style="color:var(--status-final-ink);">
-					Passkey removed.
+					Passkey removed. Other devices were signed out, and connected apps and personal access
+					tokens were revoked.
 				</p>
 			{/if}
 			{#if passkeyError}
@@ -567,8 +587,10 @@
 			<h2 class="admin-block-title">Sign-in provider</h2>
 			<p class="admin-block-sub">
 				{#if data.oidc.name}
-					Sign in with your {data.oidc.name} account instead of typing your password. Signing in with
-					{data.oidc.name} does not ask for your authenticator code.
+					{data.reauth.hasPassword
+						? `Sign in with your ${data.oidc.name} account instead of typing your password.`
+						: `Sign in with your ${data.oidc.name} account.`}
+					Signing in with {data.oidc.name} does not ask for your authenticator code.
 				{:else}
 					This account is connected to a sign-in provider that this instance no longer uses.
 				{/if}
@@ -591,8 +613,20 @@
 								</p>
 							</div>
 							<div class="user-row-actions">
-								{#if identity.removal === 'ok'}
-									<form method="POST" action="?/disconnectOidc" class="tfa-guard">
+								{#if reauth.stranded}
+									<span class="field-hint">See the note at the top of this page.</span>
+								{:else if identity.removal === 'ok'}
+									<form
+										method="POST"
+										action="?/disconnectOidc"
+										class="tfa-guard"
+										onsubmit={confirmSubmit({
+											title: `Disconnect ${identity.providerName}?`,
+											body: 'Your other devices are signed out, and connected apps and personal access tokens stop working. You stay signed in here.',
+											confirmLabel: 'Disconnect',
+											danger: true
+										})}
+									>
 										<input type="hidden" name="identityId" value={identity.id} />
 										<ReauthField {reauth} inline />
 										<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
@@ -626,7 +660,7 @@
 							? data.oidc.notice.text
 							: null}
 					success={form?.scope === 'oidc' && 'disconnected' in form && form.disconnected
-						? 'Disconnected.'
+						? 'Disconnected. Other devices were signed out, and connected apps and personal access tokens were revoked.'
 						: data.oidc.notice?.ok
 							? data.oidc.notice.text
 							: null}
@@ -775,7 +809,12 @@
 				danger: true
 			})}
 		>
-			<ReauthField {reauth} id="delete-password" label="Confirm your password to continue" />
+			<ReauthField
+				{reauth}
+				id="delete-password"
+				label="Confirm your password to continue"
+				acknowledge
+			/>
 			<div class="settings-actions">
 				{#if form?.scope === 'delete' && form.message}
 					<span class="field-hint" role="alert" style="color:var(--danger-ink);">

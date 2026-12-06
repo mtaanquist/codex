@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import pg from 'pg';
 import { e2eDatabaseUrl } from './database';
+import { confirmPrompt } from './confirm';
 import { gotoReady, waitForHydration } from './navigate';
 import { OIDC_E2E_NAME } from './oidc-provider';
 
@@ -61,6 +62,7 @@ test('sign-in provider: connect, sign in with it, disconnect', async ({ page }) 
 	async function disconnect() {
 		await row.getByLabel('Current password').fill('e2e-password');
 		await row.getByRole('button', { name: 'Disconnect' }).click();
+		await confirmPrompt(page, 'Disconnect');
 		await expect(provider.getByText('Disconnected.')).toBeVisible();
 	}
 

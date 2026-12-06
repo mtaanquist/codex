@@ -8,7 +8,10 @@ import { rateLimit } from '#lib/server/rate-limit';
 import {
 	REAUTH_GRANT_COOKIE,
 	REAUTH_GRANT_COOKIE_OPTIONS,
-	sealReauthGrant
+	REAUTH_RESULT_COOKIE,
+	REAUTH_RESULT_COOKIE_OPTIONS,
+	sealReauthGrant,
+	type ReauthErrorCode
 } from '#lib/server/reauth';
 import { signupMode } from '#lib/server/settings';
 import { continueSignIn, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from '#lib/server/sign-in';
@@ -50,6 +53,13 @@ function backToSecurity(cookies: Cookies, code: OidcLinkCode): never {
 	redirect(303, '/account/security#security-provider');
 }
 
+// A re-confirmation goes back to the account page it was started from, with
+// why it failed in a cookie the page reads once.
+function backFromReauth(cookies: Cookies, back: string, code: ReauthErrorCode): never {
+	cookies.set(REAUTH_RESULT_COOKIE, code, REAUTH_RESULT_COOKIE_OPTIONS);
+	redirect(303, back);
+}
+
 // A connect started from Account > Security: the challenge names the account
 // it was started for, and only that account, signed in here, may finish it.
 async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promise<never> {
@@ -83,9 +93,10 @@ async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promis
 	// The connect asked for a fresh sign-in (prompt=login, max_age=0). A
 	// provider that skipped it may have handed over a session someone else left
 	// open in this browser, so it does not count.
-	if (!signedInDuringFlow(challenge, claims.authTime)) {
-		logEvent('info', 'oidc.link_failed', { reason: 'stale', userId, issuer: claims.issuer, ip });
-		backToSecurity(cookies, 'stale');
+	const fresh = freshness(challenge, claims);
+	if (fresh !== 'ok') {
+		logEvent('info', 'oidc.link_failed', { reason: fresh, userId, issuer: claims.issuer, ip });
+		backToSecurity(cookies, fresh);
 	}
 	const result = await linkIdentity(db, userId, claims);
 	if (!result.ok) {
@@ -123,7 +134,7 @@ export const GET: RequestHandler = async (event) => {
 		logEvent('warn', 'login.rate_limited', { via: 'oidc', ip, purpose: challenge?.purpose });
 		if (challenge?.purpose === 'link' && locals.user) backToSecurity(cookies, 'rate_limited');
 		if (challenge?.purpose === 'reauth' && locals.user) {
-			redirect(303, `${challenge.returnTo ?? '/account/security'}?reauth_error=rate_limited`);
+			backFromReauth(cookies, challenge.returnTo ?? '/account/security', 'rate_limited');
 		}
 		backToLogin('rate_limited');
 	}
@@ -236,9 +247,7 @@ async function reauth(event: RequestEvent, challenge: OidcChallenge): Promise<ne
 	const { cookies, locals } = event;
 	const ip = event.getClientAddress();
 	const back = challenge.returnTo ?? '/account/security';
-	const refuse = (code: 'failed' | 'cancelled' | 'unavailable' | 'stale' | 'expired'): never => {
-		redirect(303, `${back}?reauth_error=${code}`);
-	};
+	const refuse = (code: ReauthErrorCode): never => backFromReauth(cookies, back, code);
 	const user = locals.user;
 	if (!user || !locals.session) redirect(303, '/login');
 	if (!challengeIsFor(challenge, 'reauth', user.id)) {
@@ -250,12 +259,22 @@ async function reauth(event: RequestEvent, challenge: OidcChallenge): Promise<ne
 		logEvent('info', 'reauth.failed', { via: 'oidc', reason: 'other_identity', ip });
 		refuse('failed');
 	}
-	if (!signedInDuringFlow(challenge, claims.authTime)) {
-		logEvent('info', 'reauth.failed', { via: 'oidc', reason: 'stale', ip });
-		refuse('stale');
+	const fresh = freshness(challenge, claims);
+	if (fresh !== 'ok') {
+		logEvent('info', 'reauth.failed', { via: 'oidc', reason: fresh, ip });
+		refuse(fresh);
 	}
 	const grant = sealReauthGrant(user.id, locals.session.id);
 	cookies.set(REAUTH_GRANT_COOKIE, grant.value, REAUTH_GRANT_COOKIE_OPTIONS);
 	logEvent('info', 'reauth.ok', { via: 'oidc', userId: user.id });
-	redirect(303, `${back}?reauth=ok`);
+	redirect(303, back);
+}
+
+// Whether the provider says the person signed in during this round trip (see
+// signedInDuringFlow). A provider that leaves auth_time out, which OpenID
+// Connect requires when max_age is asked for, gets its own reason, since only
+// whoever runs the instance or the provider can fix it.
+function freshness(challenge: OidcChallenge, claims: OidcClaims): 'ok' | 'stale' | 'no_auth_time' {
+	if (claims.authTime === null) return 'no_auth_time';
+	return signedInDuringFlow(challenge, claims.authTime) ? 'ok' : 'stale';
 }

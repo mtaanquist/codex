@@ -46,7 +46,8 @@ const { createSession, SESSION_COOKIE, verifyCredentials } = await import('#lib/
 const { changePassword, verifyAccountPassword } = await import('#lib/server/account');
 const { requestPasswordReset, resetPassword } = await import('#lib/server/password-reset');
 const { requestSignInLink, redeemSignInLink } = await import('#lib/server/sign-in-link');
-const { REAUTH_GRANT_COOKIE, reauthGrantExpiry } = await import('#lib/server/reauth');
+const { REAUTH_GRANT_COOKIE, REAUTH_RESULT_COOKIE, reauthGrantExpiry, takeReauthError } =
+	await import('#lib/server/reauth');
 const { SIGNUP_LIMIT } = await import('#lib/server/signup');
 const startRoute = await import('../../src/routes/login/oidc/+server');
 const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
@@ -70,8 +71,8 @@ function configure(p: FakeProvider | null) {
 	oidc.resetOidcDiscovery();
 }
 
-function cookieJar() {
-	const store = new Map<string, string>();
+function cookieJar(initial: Record<string, string> = {}) {
+	const store = new Map(Object.entries(initial));
 	return {
 		store,
 		get: (name: string) => store.get(name),
@@ -155,12 +156,15 @@ afterAll(async () => {
 	await pool.end();
 });
 
+let logs: string[] = [];
+
 beforeEach(async () => {
 	await pool.query('truncate table users, auth_tokens cascade');
 	resetRateLimits();
 	configure(provider);
 	queueEmail.mockClear();
-	vi.spyOn(console, 'log').mockImplementation(() => {});
+	logs = [];
+	vi.spyOn(console, 'log').mockImplementation((line: string) => void logs.push(String(line)));
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -554,7 +558,8 @@ describe('confirming with the provider', () => {
 		});
 		expect(authorizeUrl.searchParams.get('prompt')).toBe('login');
 		expect(authorizeUrl.searchParams.get('max_age')).toBe('0');
-		expect(location).toBe('/account/security?reauth=ok');
+		expect(location).toBe('/account/security');
+		expect(jar.get(REAUTH_RESULT_COOKIE)).toBeUndefined();
 		const expiry = reauthGrantExpiry(jar.get(REAUTH_GRANT_COOKIE), me.userId, me.sessionId);
 		expect(expiry).not.toBeNull();
 		expect(expiry! - Date.now()).toBeLessThanOrEqual(5 * 60 * 1000);
@@ -568,21 +573,32 @@ describe('confirming with the provider', () => {
 		const me = await signedInUser('apps@example.com', 'apps-sub');
 		const claims = { sub: 'apps-sub', auth_time: now() };
 		expect((await confirm(me.locals, claims, { returnTo: '/account/apps' })).location).toBe(
-			'/account/apps?reauth=ok'
+			'/account/apps'
 		);
 		expect((await confirm(me.locals, claims, { returnTo: 'https://evil.example/' })).location).toBe(
-			'/account/security?reauth=ok'
+			'/account/security'
 		);
 	});
 
 	it.each([
-		['an old sign-in at the provider', { auth_time: now() - 3600 }],
-		['no sign-in time at all', {}]
-	])('refuses %s', async (_label, extra) => {
+		['an old sign-in at the provider', { auth_time: now() - 3600 }, 'stale'],
+		['no sign-in time at all', {}, 'no_auth_time']
+	])('refuses %s', async (_label, extra, reason) => {
 		const me = await signedInUser('stale@example.com', 'stale-sub');
 		const { location, jar } = await confirm(me.locals, { sub: 'stale-sub', ...extra });
-		expect(location).toBe('/account/security?reauth_error=stale');
+		expect(location).toBe('/account/security');
+		expect(jar.get(REAUTH_RESULT_COOKIE)).toBe(reason);
 		expect(jar.get(REAUTH_GRANT_COOKIE)).toBeUndefined();
+		const failed = logs.map((l) => JSON.parse(l)).find((l) => l.event === 'reauth.failed');
+		expect(failed).toMatchObject({ via: 'oidc', reason });
+	});
+
+	it('shows why a confirmation failed once, not again on a reload', () => {
+		const jar = cookieJar({ [REAUTH_RESULT_COOKIE]: 'no_auth_time' });
+		expect(takeReauthError(jar)).toBe('no_auth_time');
+		expect(takeReauthError(jar)).toBeNull();
+		// Only the known codes come through.
+		expect(takeReauthError(cookieJar({ [REAUTH_RESULT_COOKIE]: '<b>hi' }))).toBeNull();
 	});
 
 	it('refuses a provider account connected to someone else, or to no one', async () => {
@@ -590,7 +606,8 @@ describe('confirming with the provider', () => {
 		await signedInUser('theirs@example.com', 'theirs-sub');
 		for (const sub of ['theirs-sub', 'nobody-sub']) {
 			const { location, jar } = await confirm(me.locals, { sub, auth_time: now() });
-			expect(location).toBe('/account/security?reauth_error=failed');
+			expect(location).toBe('/account/security');
+			expect(jar.get(REAUTH_RESULT_COOKIE)).toBe('failed');
 			expect(jar.get(REAUTH_GRANT_COOKIE)).toBeUndefined();
 		}
 	});
@@ -603,7 +620,8 @@ describe('confirming with the provider', () => {
 			{ sub: 'finisher-sub', auth_time: now() },
 			{ back: other.locals }
 		);
-		expect(location).toBe('/account/security?reauth_error=expired');
+		expect(location).toBe('/account/security');
+		expect(jar.get(REAUTH_RESULT_COOKIE)).toBe('expired');
 		expect(jar.get(REAUTH_GRANT_COOKIE)).toBeUndefined();
 		const signedOutBack = await confirm(
 			me.locals,

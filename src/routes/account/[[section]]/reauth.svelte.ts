@@ -9,6 +9,8 @@ export type ReauthData = {
 	provider: string | null;
 	// When the last provider confirmation runs out (ms since the epoch).
 	grantExpiresAt: number | null;
+	// Why the last confirmation with the provider failed (a code), if it did.
+	error: string | null;
 };
 
 export type ReauthState = ReturnType<typeof reauthState>;
@@ -32,6 +34,9 @@ export function reauthState(get: () => ReauthData) {
 		},
 		get hasPassword() {
 			return get().hasPassword;
+		},
+		get error() {
+			return get().error;
 		},
 		get granted() {
 			return granted();

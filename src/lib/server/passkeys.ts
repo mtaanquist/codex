@@ -8,6 +8,7 @@ import {
 	type RegistrationResponseJSON,
 	type WebAuthnCredential
 } from '@simplewebauthn/server';
+import { endOtherAccess } from './account.ts';
 import { gateAccount, type CredentialResult, type Database } from './auth';
 import { users, webauthnCredentials } from './db/schema';
 import { oidcSettings } from './oidc.ts';
@@ -200,11 +201,14 @@ export async function listPasskeys(db: Database, userId: string) {
 export type RemovePasskeyResult = 'removed' | 'not_found' | 'last_method';
 
 // Removes a passkey, but only while another way to sign in remains: a
-// password, another passkey, or an identity at the configured provider.
+// password, another passkey, or an identity at the configured provider. A
+// device that signed in with it is signed out: every session but
+// keepSessionId, and outside access too (see endOtherAccess).
 export async function removePasskey(
 	db: Database,
 	userId: string,
-	id: string
+	id: string,
+	keepSessionId: string | null
 ): Promise<RemovePasskeyResult> {
 	return await db.transaction(async (tx) => {
 		const methods = await lockSignInMethods(tx, userId, oidcSettings());
@@ -213,6 +217,7 @@ export async function removePasskey(
 		await tx
 			.delete(webauthnCredentials)
 			.where(and(eq(webauthnCredentials.id, id), eq(webauthnCredentials.userId, userId)));
+		await endOtherAccess(tx, userId, keepSessionId);
 		return 'removed';
 	});
 }

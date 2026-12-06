@@ -1,4 +1,11 @@
-import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import {
+	createHash,
+	createHmac,
+	generateKeyPairSync,
+	randomBytes,
+	sign,
+	type KeyObject
+} from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -29,6 +36,11 @@ export type FakeProvider = {
 	discoveryStatus: number;
 	// Whether the metadata says the provider sends the RFC 9207 iss parameter.
 	issParameterSupported: boolean;
+	// Sign ID tokens with HS256 and the client secret, as some providers do
+	// when they have no signing key of their own.
+	signWithClientSecret: boolean;
+	// Hold the userinfo answer back this long (0 for at once).
+	userinfoDelayMs: number;
 	// Every id_token and code issued, so a test can check none were logged.
 	issued: string[];
 	// userinfo: what the userinfo endpoint answers for the access token this
@@ -50,6 +62,13 @@ function signJwt(privateKey: KeyObject, kid: string, claims: IdTokenClaims): str
 	const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid }));
 	const payload = b64url(JSON.stringify(claims));
 	const signature = sign('sha256', Buffer.from(`${header}.${payload}`), privateKey);
+	return `${header}.${payload}.${b64url(signature)}`;
+}
+
+function signHs256(secret: string, claims: IdTokenClaims): string {
+	const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+	const payload = b64url(JSON.stringify(claims));
+	const signature = createHmac('sha256', secret).update(`${header}.${payload}`).digest();
 	return `${header}.${payload}.${b64url(signature)}`;
 }
 
@@ -101,6 +120,8 @@ export async function startFakeProvider(
 		hits,
 		discoveryStatus: 0,
 		issParameterSupported: false,
+		signWithClientSecret: false,
+		userinfoDelayMs: 0,
 		issued: [],
 		authorize: (authorizationUrl, claims, userinfo) =>
 			issueCode(new URL(authorizationUrl).searchParams, claims, userinfo),
@@ -146,7 +167,9 @@ export async function startFakeProvider(
 				jwks_uri: `${provider.issuer}/jwks`,
 				response_types_supported: ['code'],
 				subject_types_supported: ['public'],
-				id_token_signing_alg_values_supported: ['RS256'],
+				id_token_signing_alg_values_supported: provider.signWithClientSecret
+					? ['HS256']
+					: ['RS256'],
 				code_challenge_methods_supported: ['S256'],
 				authorization_response_iss_parameter_supported: provider.issParameterSupported
 			});
@@ -213,7 +236,10 @@ export async function startFakeProvider(
 			if (challenge !== pending.codeChallenge) {
 				return json(400, { error: 'invalid_grant', error_description: 'pkce' });
 			}
-			const idToken = signJwt(privateKey, kid, pending.claims);
+			const idToken =
+				provider.signWithClientSecret && clientSecret
+					? signHs256(clientSecret, pending.claims)
+					: signJwt(privateKey, kid, pending.claims);
 			const accessToken = b64url(randomBytes(16));
 			accessTokens.set(accessToken, pending.userinfo ?? pending.claims);
 			provider.issued.push(idToken, accessToken);
@@ -225,6 +251,9 @@ export async function startFakeProvider(
 			});
 		}
 		if (path === '/userinfo') {
+			if (provider.userinfoDelayMs) {
+				await new Promise((resolve) => setTimeout(resolve, provider.userinfoDelayMs));
+			}
 			const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
 			const info = accessTokens.get(token);
 			if (!info) return json(401, { error: 'invalid_token' });

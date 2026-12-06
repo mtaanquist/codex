@@ -40,15 +40,13 @@ Security page.
 
 Under "Sign-in provider", confirm it is you (type your current password next to
 the provider, or use "Confirm with" at the top of the page, see below) and
-select Disconnect.
+select Disconnect. You stay signed in on this device. Every other device signed
+in to your account is signed out, and your connected apps and personal access
+tokens stop working, so connect them again afterwards.
 
-You can only disconnect while you still have another way to sign in: a
-password or a passkey. If you have neither, the page says so. Set a password or
-add a passkey first.
-
-An account without a password cannot disconnect the provider at all, even with
-a passkey, because the provider is then its only way to confirm changes. Set a
-password first (see "Accounts without a password" below), then disconnect.
+To disconnect the provider, you need a password. If your account has none, set
+one first (see "Accounts without a password" below), then disconnect. A passkey
+is not enough.
 
 If this instance stops using a provider you connected, the Security page still
 lists it so you can disconnect it, but it no longer signs you in or confirms
@@ -86,7 +84,7 @@ password, set one:
 2. Under Password, type a new password and select "Set password".
 
 You can also select "Forgot your password?" on the sign-in page, which emails
-you a link to set one.
+you a link to set one. If no email arrives, ask whoever runs this instance.
 
 If this instance stops using its provider while your account has no password,
 the Security page says that nothing there can be confirmed. Sign out, select
@@ -101,9 +99,9 @@ passkey, disconnecting a provider, signing out other devices, deleting the
 account, letting apps connect, and personal access tokens.
 
 With a provider connected, you can confirm any of these with it instead of
-typing your password into each form. Connecting a provider is different: it
-always asks for your password, and your authenticator code if you use
-two-factor authentication.
+typing your password into each form. Connecting a provider always asks for
+your password, and your authenticator code if you use two-factor
+authentication.
 
 To confirm with the provider:
 
@@ -111,8 +109,12 @@ To confirm with the provider:
    with" followed by the provider's name.
 2. Sign in again at the provider.
 3. Back in Codex, a note says you are confirmed. For the next five minutes, the
-   changes on the page do not ask for your password.
+   changes on the page do not ask for your password. Turning off two-factor
+   authentication and deleting the account ask you to tick "I understand"
+   instead.
 
 An account without a password always confirms this way. If the page says the
 provider did not ask you to sign in again, sign out of the provider, then try
-once more.
+once more. If it says the provider did not say when you signed in, ask whoever
+runs this instance. If a change says your confirmation ran out, type your
+password or confirm with the provider again.

@@ -136,6 +136,22 @@ describe('listAllUsers', () => {
 		expect(all.map((u) => u.signupNote)).toEqual(['A sea novel.', null, null]);
 	});
 
+	it('says which accounts have no password', async () => {
+		await makeUser('withpw@example.com', { approved: true });
+		const provider = await makeUser('provider@example.com', { approved: true });
+		await db.update(users).set({ passwordHash: null }).where(eq(users.id, provider));
+		const empty = await makeUser('empty@example.com', { approved: true });
+		await db.update(users).set({ passwordHash: '' }).where(eq(users.id, empty));
+		const byEmail = Object.fromEntries(
+			(await listAllUsers(db)).map((u) => [u.email, u.hasPassword])
+		);
+		expect(byEmail).toEqual({
+			'withpw@example.com': true,
+			'provider@example.com': false,
+			'empty@example.com': false
+		});
+	});
+
 	describe('lastActiveAt', () => {
 		const day = 24 * 60 * 60 * 1000;
 		async function addSession(userId: string, lastSeenAt: Date) {

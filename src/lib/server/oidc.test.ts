@@ -15,7 +15,8 @@ import {
 	oidcSettings,
 	openOidcChallenge,
 	sealOidcChallenge,
-	type OidcChallenge
+	type OidcChallenge,
+	userinfoTimeoutFetch
 } from './oidc';
 import { encryptSecret } from './crypto';
 
@@ -287,5 +288,49 @@ describe('oidcLinkMessage', () => {
 	it('says what to do when the provider skipped the fresh sign-in', () => {
 		expect(oidcLinkMessage('stale', 'Test ID')).toMatchObject({ ok: false });
 		expect(oidcLinkMessage('stale', 'Test ID')?.text).toContain('Sign out of Test ID');
+	});
+});
+
+describe('userinfoTimeoutFetch', () => {
+	const options = { body: undefined, headers: {}, method: 'GET', redirect: 'manual' as const };
+
+	function capture() {
+		const seen: { url: string; signal?: AbortSignal | null }[] = [];
+		const base = async (url: string, init: { signal?: AbortSignal }) => {
+			seen.push({ url, signal: init.signal });
+			return new Response('{}');
+		};
+		return { seen, base };
+	}
+
+	it('gives the userinfo request a short deadline and leaves the others alone', async () => {
+		const { seen, base } = capture();
+		const wrapped = userinfoTimeoutFetch('https://id.example/userinfo', base, 20);
+		const own = new AbortController().signal;
+		await wrapped('https://id.example/token', { ...options, signal: own });
+		await wrapped('https://id.example/userinfo', { ...options, signal: own });
+		expect(seen[0].signal).toBe(own);
+		const short = seen[1].signal!;
+		expect(short).not.toBe(own);
+		expect(short.aborted).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		expect(short.aborted).toBe(true);
+	});
+
+	it('still follows the request signal of its own', async () => {
+		const { seen, base } = capture();
+		const controller = new AbortController();
+		await userinfoTimeoutFetch('https://id.example/userinfo', base)('https://id.example/userinfo', {
+			...options,
+			signal: controller.signal
+		});
+		controller.abort();
+		expect(seen[0].signal!.aborted).toBe(true);
+	});
+
+	it('changes nothing when the provider has no userinfo endpoint', async () => {
+		const { seen, base } = capture();
+		await userinfoTimeoutFetch(undefined, base)('https://id.example/userinfo', options);
+		expect(seen[0].signal).toBeUndefined();
 	});
 });
