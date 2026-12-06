@@ -1,5 +1,5 @@
 import { redirect } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
+import type { RequestEvent, RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { logEvent } from '#lib/server/log';
 import { publicOrigin } from '#lib/server/origin';
@@ -14,14 +14,69 @@ import {
 	oidcErrorFields,
 	oidcRedirectUri,
 	openOidcChallenge,
+	linkIdentity,
 	signInWithIdentity,
+	type OidcChallenge,
 	type OidcClaims,
-	type OidcErrorCode
+	type OidcErrorCode,
+	type OidcLinkCode
 } from '#lib/server/oidc';
 import { AuthorizationResponseError } from 'openid-client';
 
 function backToLogin(code: OidcErrorCode): never {
 	redirect(303, `/login?oidc_error=${code}`);
+}
+
+function backToSecurity(code: OidcLinkCode): never {
+	redirect(303, `/account/security?oidc=${code}#security-provider`);
+}
+
+// A connect started from Account > Security: the challenge names the account
+// it was started for, and only that account, signed in here, may finish it.
+async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promise<never> {
+	const { url, getClientAddress, locals } = event;
+	const ip = getClientAddress();
+	const userId = locals.user?.id ?? null;
+	if (!userId || !challengeIsFor(challenge, 'link', userId)) {
+		logEvent('warn', 'oidc.link_failed', { reason: 'wrong_user', userId, ip });
+		if (!userId) backToLogin('expired');
+		backToSecurity('expired');
+	}
+	const config = await oidcConfiguration();
+	if (!config) backToSecurity('unavailable');
+	let claims: OidcClaims;
+	try {
+		claims = await finishOidcFlow(config, challenge, oidcRedirectUri(publicOrigin(url)), url);
+	} catch (err) {
+		logEvent('info', 'oidc.link_failed', {
+			reason: 'provider_response',
+			userId,
+			ip,
+			...oidcErrorFields(err)
+		});
+		backToSecurity(
+			err instanceof AuthorizationResponseError && err.error === 'access_denied'
+				? 'cancelled'
+				: 'failed'
+		);
+	}
+	const result = await linkIdentity(db, userId, claims);
+	if (!result.ok) {
+		logEvent('info', 'oidc.link_failed', {
+			reason: result.reason,
+			userId,
+			issuer: claims.issuer,
+			ip
+		});
+		backToSecurity(result.reason);
+	}
+	logEvent('info', 'oidc.linked', {
+		userId,
+		identityId: result.identityId,
+		issuer: claims.issuer,
+		ip
+	});
+	backToSecurity('linked');
 }
 
 // Step two: the provider sends the browser back here. The sealed cookie from
@@ -44,9 +99,10 @@ export const GET: RequestHandler = async (event) => {
 		logEvent('info', 'login.failed', { via: 'oidc', reason: 'no_challenge', ip });
 		backToLogin('expired');
 	}
-	// Connecting a provider from the account page and re-confirming with it
-	// come back through here too, with their own purposes; until those exist,
-	// only a sign-in is accepted.
+	// Connecting a provider from the account page comes back through here too.
+	// Re-confirming with the provider will have its own purpose; until it
+	// exists, only a sign-in or a link is accepted.
+	if (challenge.purpose === 'link') return await finishLink(event, challenge);
 	if (!challengeIsFor(challenge, 'signin', null)) {
 		logEvent('info', 'login.failed', { via: 'oidc', reason: 'wrong_purpose', ip });
 		backToLogin('expired');

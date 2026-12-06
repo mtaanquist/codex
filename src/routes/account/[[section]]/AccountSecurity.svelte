@@ -543,6 +543,109 @@
 	</div>
 </div>
 
+{#if data.oidc.name !== null || data.oidc.identities.length > 0}
+	<div class="admin-block" id="security-provider">
+		<div class="admin-block-head">
+			<h2 class="admin-block-title">Sign-in provider</h2>
+			<p class="admin-block-sub">
+				{#if data.oidc.name}
+					Sign in with your {data.oidc.name} account instead of typing your password. Signing in with
+					{data.oidc.name} does not ask for your authenticator code.
+				{:else}
+					This account is connected to a sign-in provider that this instance no longer uses.
+				{/if}
+			</p>
+		</div>
+		<div class="admin-card">
+			{#if data.oidc.identities.length > 0}
+				<div class="attn-list" style="margin-bottom:var(--space-4);">
+					{#each data.oidc.identities as identity (identity.id)}
+						<div class="user-row">
+							<div class="user-row-identity">
+								<p class="user-row-name">{identity.providerName}</p>
+								<p class="user-row-email">
+									{identity.email ? `${identity.email} - ` : ''}Connected {formatDate(
+										identity.createdAt,
+										page.data.timeZone
+									)}{identity.lastUsedAt
+										? ` - last used ${formatDateTime(identity.lastUsedAt, page.data.timeZone)}`
+										: ''}
+								</p>
+							</div>
+							<div class="user-row-actions">
+								{#if data.oidc.canDisconnect}
+									<form method="POST" action="?/disconnectOidc" class="tfa-guard">
+										<input type="hidden" name="identityId" value={identity.id} />
+										<input
+											type="password"
+											name="password"
+											placeholder="Current password"
+											autocomplete="current-password"
+											aria-label="Current password"
+											required
+										/>
+										<button type="submit" class="btn btn-ghost btn-sm">Disconnect</button>
+									</form>
+								{:else}
+									<span class="field-hint">
+										Set a password or add a passkey to disconnect this.
+									</span>
+								{/if}
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+			{#if form?.scope === 'oidc' && form.message}
+				<p class="field-hint" role="alert" style="color:var(--danger-ink);">{form.message}</p>
+			{:else if form?.scope === 'oidc' && 'disconnected' in form && form.disconnected}
+				<p class="field-hint" role="status" style="color:var(--status-final-ink);">Disconnected.</p>
+			{:else if data.oidc.notice}
+				<p
+					class="field-hint"
+					role={data.oidc.notice.ok ? 'status' : 'alert'}
+					style:color={data.oidc.notice.ok ? 'var(--status-final-ink)' : 'var(--danger-ink)'}
+				>
+					{data.oidc.notice.text}
+				</p>
+			{/if}
+			{#if data.oidc.canConnect}
+				<form
+					method="POST"
+					action="?/connectOidc"
+					class="settings-actions"
+					style="justify-content:flex-start;"
+				>
+					<input
+						class="input"
+						type="password"
+						name="password"
+						placeholder="Current password"
+						autocomplete="current-password"
+						aria-label="Current password"
+						required
+						style="max-width:240px;"
+					/>
+					{#if data.oidc.needsCode}
+						<input
+							class="input"
+							type="text"
+							name="code"
+							inputmode="numeric"
+							autocomplete="one-time-code"
+							placeholder="Authenticator code"
+							aria-label="Authenticator code"
+							required
+							style="max-width:180px;"
+						/>
+					{/if}
+					<button type="submit" class="btn btn-primary">Connect {data.oidc.name}</button>
+				</form>
+			{/if}
+		</div>
+	</div>
+{/if}
+
 <div class="admin-block" id="security-sessions">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Sessions</h2>
