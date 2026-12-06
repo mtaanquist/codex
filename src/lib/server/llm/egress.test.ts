@@ -5,6 +5,7 @@ import {
 	classifyAddress,
 	decideEgress,
 	egressAdvice,
+	endpointIsPrivate,
 	egressHttpRequest,
 	EgressDeniedError,
 	EgressTimeoutError,
@@ -169,7 +170,7 @@ describe('egressAdvice', () => {
 		expect(
 			egressAdvice(denied, { policy: 'block-private', allowlist: [] }, 'http://kokoro.lan:8880/v1')
 		).toBe(
-			'Codex is not allowed to connect to kokoro.lan, because it is on a private or local network. Ask your site admin to allow it: in the admin panel, under AI, set Outbound connections to "Only allow the hosts listed below" and add kokoro.lan to Allowed hosts.'
+			'Codex is not allowed to connect to kokoro.lan, because it is on a private or local network. Ask your site admin to allow it in the admin panel, under AI: either choose "Only allow the hosts listed below" and list kokoro.lan together with every other service writers use, since nothing else can be reached then, or choose "Allow any address" if only people the admin trusts use this Codex.'
 		);
 		expect(
 			egressAdvice(denied, { policy: 'allowlist', allowlist: ['x'] }, 'http://[::1]:8880')
@@ -182,5 +183,15 @@ describe('egressAdvice', () => {
 		expect(egressAdvice(denied, { policy: 'block-private', allowlist: [] }, 'not a url')).toBe(
 			denied.message
 		);
+	});
+});
+
+describe('endpointIsPrivate', () => {
+	it('tells a server on a private or local network from a public one', async () => {
+		expect(await endpointIsPrivate('http://127.0.0.1:8880/v1')).toBe(true);
+		expect(await endpointIsPrivate('http://192.168.1.20/v1')).toBe(true);
+		expect(await endpointIsPrivate('http://localhost:8880')).toBe(true);
+		expect(await endpointIsPrivate('https://8.8.8.8/v1')).toBe(false);
+		expect(await endpointIsPrivate('not a url')).toBe(false);
 	});
 });

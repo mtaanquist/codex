@@ -52,9 +52,20 @@ change for the policy in force. The Assistant still shows the guard's own
 message; it could use the same helper. Through the listen path from #1754:
 `speechCharacterLimit` and a new `speechContentType` cover the provider,
 `serviceVoiceFor` checks `connected` rather than `hasKey` so a keyless
-server plays, the egress refusal uses `egressAdvice`, and the idle timeout
-is five minutes for this provider instead of 30 seconds, since a CPU-bound
-local server may send nothing until a long paragraph is done.
+server plays, and the egress refusal uses `egressAdvice`. After review: the
+idle timeout is five minutes for a server on a private or local network
+(`endpointIsPrivate`) and 30 seconds otherwise, keyed on the address rather
+than the provider, since a CPU-bound local server may send nothing until a
+long paragraph is done; the chunk hash (`speech-v2`) now covers the provider
+and the origin of its address on both sides, so saved audio (#1755) cannot
+serve one server's voice for another's of the same name; the Test
+connection sample is reserved and recorded as speech usage (no scene) and
+skipped once the cap is reached; a voice list that fails for any reason but
+the key or the connection is treated as no list; the streaming guess also
+needs the audio to keep arriving after its first piece, and the page words
+it as a guess; a base URL with a query or fragment is refused; and the
+block-private advice warns that the allowlist must also hold every public
+service writers use.
 
 v4.3.0 listening in a service voice, streamed (2026-12-06, `feat/tts-stream`,
 #1754). The endpoint is a GET per chunk

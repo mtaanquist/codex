@@ -584,7 +584,9 @@ writing never leaves it, and listening costs nothing.
   then has it read one short sample. It tells you how many voices it found (or
   that the server does not list them), whether the server sends audio while it
   is still making it or only once each paragraph is ready, and whether it takes
-  the format you picked. On OpenAI the sample costs a fraction of a cent.
+  the format you picked. The sample counts toward your monthly spend cap like
+  any listening (on OpenAI it costs a fraction of a cent), and none is read
+  once the cap is reached.
 
 To read with a voice of your own, such as a cloned voice, create it with the
 server's own tools first, then type its name under Default voice. Codex only

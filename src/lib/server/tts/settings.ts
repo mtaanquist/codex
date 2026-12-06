@@ -12,6 +12,8 @@ import {
 } from '../llm/egress.ts';
 import { speechProviderFor, type SpeechProviderId } from './index.ts';
 import { normaliseSpeechProviderId, speechPreset } from './presets.ts';
+import { PROBE_TEXT } from './openai-speech.ts';
+import { releaseSpeech, reserveSpeech, settleSpeech } from './usage.ts';
 import {
 	SpeechProviderError,
 	type HttpRequest,
@@ -239,6 +241,11 @@ function checkEndpoint(raw: string): { endpoint: string } | { reason: string } {
 	if (url.username || url.password) {
 		return { reason: 'Put the key in the API key box, not in the base URL.' };
 	}
+	// Request paths are added to the end, so anything after ? or # would
+	// swallow them.
+	if (url.search || url.hash || /[?#]/.test(endpoint)) {
+		return { reason: 'Enter the base URL without anything after a ? or #.' };
+	}
 	return { endpoint };
 }
 
@@ -408,12 +415,14 @@ export function probeSummary(probe: SpeechProbe): string {
 	} else {
 		lines.push(`The server listed ${plural(probe.voices.length, 'voice')}.`);
 	}
-	lines.push(`It read a short sample with the voice ${probe.sampleVoice}.`);
+	if (probe.formats.length > 0) {
+		lines.push(`It read a short sample with the voice ${probe.sampleVoice}.`);
+	}
 	if (probe.streams === true) {
-		lines.push('It sends audio while it is still making it, so playback starts quickly.');
+		lines.push('It seems to send audio while it is still making it, so playback starts quickly.');
 	} else if (probe.streams === false) {
 		lines.push(
-			'It sends each paragraph only once all of it is ready, so there may be a pause before each one plays.'
+			'It seems to send each paragraph only once all of it is ready, so there may be a pause before each one plays.'
 		);
 	}
 	const refused = probe.formats.find((f) => !f.accepted);
@@ -436,7 +445,7 @@ const KEY_ASKED =
 export async function testVoiceConnection(
 	db: Database,
 	userId: string,
-	deps: { http?: HttpRequest; signal?: AbortSignal } = {}
+	deps: { http?: HttpRequest; signal?: AbortSignal; timeZone?: string } = {}
 ): Promise<TestVoiceResult> {
 	let policy: EgressPolicy | undefined;
 	let endpoint = '';
@@ -461,16 +470,47 @@ export async function testVoiceConnection(
 			const voices = await provider.listVoices(settings.connection, http, deps.signal);
 			return { ok: true, voices };
 		}
-		const probe = await provider.probe(
-			{
-				voice: settings.voice.kind === 'provider' ? settings.voice.id : undefined,
-				model: settings.model || preset.defaultModel,
-				format: settings.format || preset.defaultFormat
-			},
-			settings.connection,
-			http,
-			deps.signal
-		);
+		// The sample is speech like any other: it counts toward the month and
+		// is not read once the cap is reached. Two samples at most are held.
+		const model = settings.model || preset.defaultModel;
+		const reservation = await reserveSpeech(db, {
+			userId,
+			sceneId: null,
+			provider: settings.provider,
+			model,
+			voiceId: settings.voice.kind === 'provider' ? settings.voice.id : '',
+			characters: 2 * Array.from(PROBE_TEXT).length,
+			pricePer1kCharsUsd: settings.pricePer1kCharsUsd,
+			spendCapUsd: settings.spendCapUsd,
+			timeZone: deps.timeZone ?? 'UTC'
+		});
+		let probe: SpeechProbe;
+		try {
+			probe = await provider.probe(
+				{
+					voice: settings.voice.kind === 'provider' ? settings.voice.id : undefined,
+					model,
+					format: settings.format || preset.defaultFormat,
+					sample: reservation.ok
+				},
+				settings.connection,
+				http,
+				deps.signal
+			);
+		} catch (err) {
+			if (reservation.ok) await releaseSpeech(db, reservation.id).catch(() => {});
+			throw err;
+		}
+		if (reservation.ok) {
+			const read = probe.formats.filter((f) => f.accepted).length;
+			if (read === 0) await releaseSpeech(db, reservation.id).catch(() => {});
+			else
+				await settleSpeech(db, reservation.id, {
+					characters: read * Array.from(PROBE_TEXT).length,
+					reported: false,
+					requestId: null
+				}).catch(() => {});
+		}
 		const voices = probe.voices ?? [];
 		if (probe.failure) {
 			const failure = probe.failure.kind === 'auth' && !hasKey ? KEY_ASKED : probe.failure.message;
@@ -480,7 +520,10 @@ export async function testVoiceConnection(
 				voices
 			};
 		}
-		return { ok: true, voices, summary: probeSummary(probe) };
+		const summary = reservation.ok
+			? probeSummary(probe)
+			: `${probeSummary(probe)} It did not read a sample, because listening has reached your monthly spend cap.`;
+		return { ok: true, voices, summary };
 	} catch (err) {
 		if (err instanceof EgressDeniedError) {
 			return { ok: false, reason: policy ? egressAdvice(err, policy, endpoint) : err.message };

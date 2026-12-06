@@ -1,21 +1,18 @@
 import type { Database } from '../auth.ts';
 import { ownedScene } from '../scene-access.ts';
+import { originOf } from '../llm/config.ts';
 import {
 	EgressDeniedError,
 	EgressTimeoutError,
 	egressAdvice,
 	egressHttpRequest,
+	endpointIsPrivate,
 	egressPolicy,
 	type EgressPolicy
 } from '../llm/egress.ts';
 import { logEvent } from '../log.ts';
 import { speechChunkHash, speechChunks } from '../../speech-text.ts';
-import {
-	speechCharacterLimit,
-	speechContentType,
-	speechProviderFor,
-	type SpeechProviderId
-} from './index.ts';
+import { speechCharacterLimit, speechContentType, speechProviderFor } from './index.ts';
 import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
 import { speechPreset } from './presets.ts';
 import { SPEECH_REQUEST_ID_HEADER, type ServiceVoice } from '../../speech-server.ts';
@@ -32,13 +29,13 @@ import { SpeechProviderError, type HttpRequest } from './types.ts';
 // A speech service answers within seconds; one silent for this long is stuck.
 // Far shorter than the egress default, which allows for slow local models.
 export const SPEECH_IDLE_TIMEOUT_MS = 30_000;
-// A server the writer runs may make speech slower than it plays on a CPU,
-// and many send nothing until the whole paragraph is made.
-export const SELF_HOSTED_SPEECH_IDLE_TIMEOUT_MS = 5 * 60_000;
+// A server on the writer's own network may make speech slower than it plays
+// on a CPU, and many send nothing until the whole paragraph is made.
+export const LOCAL_SPEECH_IDLE_TIMEOUT_MS = 5 * 60_000;
 
-function idleTimeoutFor(provider: SpeechProviderId): number {
-	return provider === 'openai-compatible'
-		? SELF_HOSTED_SPEECH_IDLE_TIMEOUT_MS
+export async function speechIdleTimeoutMs(endpoint: string): Promise<number> {
+	return (await endpointIsPrivate(endpoint))
+		? LOCAL_SPEECH_IDLE_TIMEOUT_MS
 		: SPEECH_IDLE_TIMEOUT_MS;
 }
 
@@ -62,6 +59,8 @@ export async function serviceVoiceFor(db: Database, userId: string): Promise<Ser
 	if (!view.provider || !view.connected || !view.voice) return null;
 	return {
 		service: speechPreset(view.provider).label,
+		provider: view.provider,
+		server: originOf(view.endpoint),
 		voiceId: view.voice.id,
 		voiceName: view.voice.name,
 		model: view.model,
@@ -132,7 +131,14 @@ export async function listenToChunk(
 	}
 
 	const chunk = speechChunks(scene.bodyMd, speechCharacterLimit(provider, model))[index];
-	if (!chunk || speechChunkHash(chunk.text, { voice: voice.id, model, format }) !== req.hash) {
+	const hashed = speechChunkHash(chunk?.text ?? '', {
+		provider,
+		server: originOf(connection.endpoint),
+		voice: voice.id,
+		model,
+		format
+	});
+	if (!chunk || hashed !== req.hash) {
 		return refuse(409, 'changed', CHANGED_MESSAGE);
 	}
 
@@ -158,7 +164,8 @@ export async function listenToChunk(
 	let policy: EgressPolicy | undefined;
 	try {
 		policy = await egressPolicy(db);
-		const http = deps.http ?? egressHttpRequest(policy, idleTimeoutFor(provider));
+		const http =
+			deps.http ?? egressHttpRequest(policy, await speechIdleTimeoutMs(connection.endpoint));
 		const synthesis = await speechProviderFor(provider).synthesize(
 			{
 				text: chunk.text,

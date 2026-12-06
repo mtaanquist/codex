@@ -274,21 +274,34 @@ function mayBeFormat(err: unknown): boolean {
 	);
 }
 
-// Reads the whole sample. Audio that came in more than one piece, with no
-// length announced up front, was sent while it was being made.
-async function sampleStreams(result: {
-	synthesis: Synthesis;
-	response: HttpResponse;
-}): Promise<boolean> {
+// Reads the whole sample and guesses whether it was sent while being made:
+// more than one piece, no length announced up front, and the first audio
+// arriving well before the last (a server that buffers the file and then
+// sends it in pieces delivers them all at the end). A guess from a short
+// sample, so the page words it as one.
+async function sampleStreams(
+	result: { synthesis: Synthesis; response: HttpResponse },
+	sentAt: number
+): Promise<boolean> {
 	const reader = result.synthesis.audio.getReader();
 	let pieces = 0;
+	let firstAt = 0;
 	for (;;) {
 		const { value, done } = await reader.read();
 		if (done) break;
-		if (value.length > 0) pieces++;
+		if (value.length === 0) continue;
+		pieces++;
+		if (pieces === 1) firstAt = performance.now();
 	}
-	return pieces > 1 && !result.response.headers['content-length'];
+	if (pieces < 2 || result.response.headers['content-length']) return false;
+	const endAt = performance.now();
+	const spread = endAt - firstAt;
+	return spread >= MIN_STREAM_SPREAD_MS && spread >= (endAt - sentAt) / 4;
 }
+
+// How long the audio must keep arriving after its first piece to count as
+// sent while being made.
+const MIN_STREAM_SPREAD_MS = 10;
 
 export const openAiSpeechProvider: SpeechProvider = {
 	async listVoices(conn, http, signal) {
@@ -305,19 +318,36 @@ export const openAiSpeechProvider: SpeechProvider = {
 	// server throws; a failed sample comes back as `failure`, so the voices
 	// found are still shown.
 	async probe(req, conn, http, signal): Promise<SpeechProbe> {
-		const listed = await discoverVoices(conn, http, signal);
+		// A list that fails for any reason but the key or the connection is
+		// treated as no list: the sample says more.
+		let listed: Awaited<ReturnType<typeof discoverVoices>> = null;
+		try {
+			listed = await discoverVoices(conn, http, signal);
+		} catch (err) {
+			if (
+				!(err instanceof SpeechProviderError) ||
+				err.kind === 'auth' ||
+				err.kind === 'unreachable'
+			) {
+				throw err;
+			}
+		}
 		const voice =
 			req.voice || listed?.defaultVoice || listed?.voices[0]?.id || PROBE_FALLBACK_VOICE;
 		const format = req.format || OPENAI_SPEECH_DEFAULT_FORMAT;
 		const formats: SpeechProbe['formats'] = [];
+		if (req.sample === false) {
+			return { voices: listed?.voices ?? null, sampleVoice: voice, streams: null, formats };
+		}
 		const tryFormat = async (f: string) => {
+			const sentAt = performance.now();
 			const result = await synthesize(
 				{ text: PROBE_TEXT, voice, options: { model: req.model, format: f } },
 				conn,
 				http,
 				signal
 			);
-			return sampleStreams(result);
+			return sampleStreams(result, sentAt);
 		};
 		let streams: boolean | null = null;
 		let failure: SpeechProviderError | undefined;

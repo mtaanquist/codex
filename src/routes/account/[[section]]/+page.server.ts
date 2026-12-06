@@ -942,10 +942,13 @@ export const actions: Actions = {
 	},
 	// Lists the service's voices, which also shows whether the key works. A
 	// server checked by trying it also reads a short sample (see probeSummary).
-	testVoice: async ({ request, locals }) => {
+	testVoice: async ({ request, locals, cookies }) => {
 		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
 		if (refused) return refused;
-		const result = await testVoiceConnection(db, locals.user!.id, { signal: request.signal });
+		const result = await testVoiceConnection(db, locals.user!.id, {
+			signal: request.signal,
+			timeZone: requestTimeZone(cookies)
+		});
 		const voices = (result.voices ?? []).map((voice) => ({
 			id: voice.id,
 			name: voice.name,

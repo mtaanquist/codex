@@ -21,7 +21,7 @@ People with an account can connect an AI app they use, such as Claude, so it can
 
 ## Model and voice servers on your network
 
-Writers can connect a model for the Assistant, or a voice for listening, that runs on your own computer or network, such as Ollama or a self-hosted voice server. Codex blocks connections to private and local addresses by default, so it cannot be used to reach other machines on your network. To allow them, open the admin panel, go to AI, and under Outbound connections either choose "Only allow the hosts listed below" and add each server's host name or address (for example `kokoro.lan` or `192.168.1.20`), or choose "Allow any address" if you run Codex only for yourself. When a writer is refused, the message names the host to add.
+Writers can connect a model for the Assistant, or a voice for listening, that runs on your own computer or network, such as Ollama or a self-hosted voice server. Codex blocks connections to private and local addresses by default, so it cannot be used to reach other machines on your network. To allow them, open the admin panel, go to AI, and under Outbound connections either choose "Only allow the hosts listed below" and list each server's host name or address (for example `kokoro.lan` or `192.168.1.20`), or choose "Allow any address" if you run Codex only for yourself or for people you trust. With the list, Codex reaches nothing else, so it must also hold every public service your writers use, such as their Assistant provider or voice service (for example `api.openai.com` or `api.elevenlabs.io`). When a writer is refused, the message names the host to add.
 
 ## Running it for other people
 

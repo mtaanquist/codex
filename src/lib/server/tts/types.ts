@@ -90,13 +90,20 @@ export type SpeechProbe = {
 	// Whether the sample arrived while it was being made (true) or as one
 	// whole file (false); null when no sample came back.
 	streams: boolean | null;
-	// The formats tried, in order, and whether each was accepted.
+	// The formats tried, in order, and whether each was accepted. Each one
+	// accepted was a sample the service read (and may have billed).
 	formats: { format: string; accepted: boolean }[];
 	// Why the sample failed, when it did for a reason other than the format.
 	failure?: SpeechProviderError;
 };
 
-export type ProbeRequest = { voice?: string; model?: string; format?: string };
+export type ProbeRequest = {
+	voice?: string;
+	model?: string;
+	format?: string;
+	// False lists the voices only, without reading a sample.
+	sample?: boolean;
+};
 
 export interface SpeechProvider {
 	// Throws SpeechProviderError on a non-2xx reply or an unreachable service.

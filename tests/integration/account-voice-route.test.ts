@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { users } from '../../src/lib/server/db/schema';
+import { speechUsage, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 
@@ -30,6 +30,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resolveVoiceSettings, voiceView, VoiceKeyError } = await import('#lib/server/tts/settings');
 const { saveEgressPolicy } = await import('#lib/server/llm/egress');
 const { ELEVENLABS_BASE_URL } = await import('#lib/server/tts/elevenlabs');
+const { PROBE_TEXT } = await import('#lib/server/tts/openai-speech');
 const { actions, load } = await import('../../src/routes/account/[[section]]/+page.server');
 
 const KEY = 'sk_voice-secret-key-123';
@@ -88,7 +89,8 @@ function call(action: keyof typeof actions, fields: Record<string, string>) {
 	const run = actions[action] as (event: unknown) => Promise<unknown>;
 	return run({
 		request: { formData: async () => form, signal: new AbortController().signal },
-		locals: { user: { id: userId } }
+		locals: { user: { id: userId } },
+		cookies: { get: () => undefined }
 	});
 }
 
@@ -512,7 +514,13 @@ describe('an OpenAI-compatible speech server', () => {
 
 	it('refuses a base URL that is not a web address, or that holds a password', async () => {
 		await connectServer();
-		for (const bad of ['kokoro', 'ftp://kokoro.lan/', 'http://me:secret@kokoro.lan/v1']) {
+		for (const bad of [
+			'kokoro',
+			'ftp://kokoro.lan/',
+			'http://me:secret@kokoro.lan/v1',
+			'http://kokoro.lan/v1?x=1',
+			'http://kokoro.lan/v1#top'
+		]) {
 			const refused = (await changeEndpoint(bad)) as Refusal;
 			expect(refused.status).toBe(400);
 		}
@@ -609,7 +617,7 @@ describe('an OpenAI-compatible speech server', () => {
 					{ id: 'am_adam', name: 'am_adam', category: '' }
 				],
 				summary:
-					'The server listed 2 voices. It read a short sample with the voice af_bella. It sends audio while it is still making it, so playback starts quickly.'
+					'The server listed 2 voices. It read a short sample with the voice af_bella. It seems to send audio while it is still making it, so playback starts quickly.'
 			});
 			expect(seenAuth).toEqual([undefined, undefined]);
 		});
@@ -620,7 +628,7 @@ describe('an OpenAI-compatible speech server', () => {
 			handler = kokoro;
 			const result = (await test()) as { summary?: string };
 			expect(result.summary).toBe(
-				'The server listed 2 voices. It read a short sample with the voice am_adam. It sends audio while it is still making it, so playback starts quickly. It does not take the flac format, but it does take mp3. Choose mp3 under Audio format.'
+				'The server listed 2 voices. It read a short sample with the voice am_adam. It seems to send audio while it is still making it, so playback starts quickly. It does not take the flac format, but it does take mp3. Choose mp3 under Audio format.'
 			);
 		});
 
@@ -639,7 +647,7 @@ describe('an OpenAI-compatible speech server', () => {
 				scope: 'voice-test',
 				voices: [],
 				summary:
-					'The server does not list its voices, so type the voice name its documentation gives. It read a short sample with the voice en_US-amy. It sends each paragraph only once all of it is ready, so there may be a pause before each one plays.'
+					'The server does not list its voices, so type the voice name its documentation gives. It read a short sample with the voice en_US-amy. It seems to send each paragraph only once all of it is ready, so there may be a pause before each one plays.'
 			});
 		});
 
@@ -680,6 +688,33 @@ describe('an OpenAI-compatible speech server', () => {
 			});
 		});
 
+		it('counts the sample toward the month, and reads none once the cap is reached', async () => {
+			await connectServer();
+			await save({ voicePrice: '1', voiceSpendCap: '1' });
+			handler = kokoro;
+			await test();
+			const [row] = await db.select().from(speechUsage).where(eq(speechUsage.userId, userId));
+			expect(row).toMatchObject({
+				sceneId: null,
+				provider: 'openai-compatible',
+				characters: Array.from(PROBE_TEXT).length,
+				estimated: true
+			});
+			await db.update(speechUsage).set({ costUsd: 1 }).where(eq(speechUsage.id, row.id));
+			seenAuth.length = 0;
+			expect(await test()).toEqual({
+				scope: 'voice-test',
+				voices: [
+					{ id: 'af_bella', name: 'af_bella', category: '' },
+					{ id: 'am_adam', name: 'am_adam', category: '' }
+				],
+				summary:
+					'The server listed 2 voices. It did not read a sample, because listening has reached your monthly spend cap.'
+			});
+			// Only the voice list was asked for.
+			expect(seenAuth).toHaveLength(1);
+		});
+
 		it('asks for the base URL first', async () => {
 			expect(await switchProvider('openai-compatible', '')).toEqual({
 				scope: 'voice',
@@ -702,7 +737,7 @@ describe('an OpenAI-compatible speech server', () => {
 			});
 			await pool.query(`delete from app_settings where key = 'llm-egress'`);
 			expect(((await test()) as { message?: string }).message).toBe(
-				'Codex is not allowed to connect to 127.0.0.1, because it is on a private or local network. Ask your site admin to allow it: in the admin panel, under AI, set Outbound connections to "Only allow the hosts listed below" and add 127.0.0.1 to Allowed hosts.'
+				'Codex is not allowed to connect to 127.0.0.1, because it is on a private or local network. Ask your site admin to allow it in the admin panel, under AI: either choose "Only allow the hosts listed below" and list 127.0.0.1 together with every other service writers use, since nothing else can be reached then, or choose "Allow any address" if only people the admin trusts use this Codex.'
 			);
 			expect(seenAuth).toEqual([]);
 			// Once the host is on the list, it goes through.

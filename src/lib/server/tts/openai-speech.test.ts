@@ -375,6 +375,41 @@ describe('openAiSpeechProvider.probe', () => {
 		expect(found.failure?.kind).toBe('voice-not-found');
 	});
 
+	it('goes on to the sample when the voice list fails for another reason', async () => {
+		handler = (req, res) => {
+			if (req.url === '/v1/audio/voices') return json(res, 500, { detail: 'boom' });
+			whole(res);
+		};
+		const found = await probe({}, conn(), http);
+		expect(found).toMatchObject({ voices: null, formats: [{ format: 'mp3', accepted: true }] });
+	});
+
+	it('does not take a file sent in pieces only once it is all made for streaming', async () => {
+		handler = (req, res) => {
+			if (req.url === '/v1/audio/voices') return res.writeHead(404).end();
+			res.writeHead(200, { 'content-type': 'audio/mpeg' });
+			setTimeout(() => {
+				res.write(Buffer.from([1]));
+				res.end(Buffer.from([2]));
+			}, 80);
+		};
+		expect((await probe({}, conn(), http)).streams).toBe(false);
+	});
+
+	it('lists the voices only when asked not to read a sample', async () => {
+		handler = (req, res) => {
+			if (req.url === '/v1/audio/voices') return json(res, 200, { voices: ['a'] });
+			whole(res);
+		};
+		expect(await probe({ sample: false }, conn(), http)).toEqual({
+			voices: [{ id: 'a', name: 'a' }],
+			sampleVoice: 'a',
+			streams: null,
+			formats: []
+		});
+		expect(seen.filter((r) => r.method === 'POST')).toHaveLength(0);
+	});
+
 	it('throws on a refused key', async () => {
 		handler = (req, res) => {
 			if (req.url === '/v1/audio/voices') return res.writeHead(404).end();

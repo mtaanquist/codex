@@ -126,7 +126,13 @@ afterAll(async () => {
 
 const chunkTexts = () => speechChunks(BODY, 10_000).map((chunk) => chunk.text);
 const hashOf = (text: string, voice = 'voice-1') =>
-	speechChunkHash(text, { voice, model: MODEL, format: FORMAT });
+	speechChunkHash(text, {
+		provider: 'elevenlabs',
+		server: fakeEndpoint,
+		voice,
+		model: MODEL,
+		format: FORMAT
+	});
 
 async function listen(
 	chunk: number,
@@ -399,6 +405,8 @@ describe('GET /api/speech', () => {
 		expect(text).not.toContain(KEY);
 		expect(JSON.parse(text).service).toEqual({
 			service: 'ElevenLabs',
+			provider: 'elevenlabs',
+			server: fakeEndpoint,
 			voiceId: 'voice-1',
 			voiceName: 'Narrator',
 			model: MODEL,
@@ -416,7 +424,14 @@ describe('GET /api/speech', () => {
 
 describe('listening through an OpenAI-compatible speech server', () => {
 	const OAI = { model: 'tts-1', format: 'mp3' };
-	const oaiHash = (text: string, voice = 'af_bella') => speechChunkHash(text, { voice, ...OAI });
+	const oaiHash = (text: string, voice = 'af_bella', format = OAI.format) =>
+		speechChunkHash(text, {
+			provider: 'openai-compatible',
+			server: fakeEndpoint,
+			voice,
+			model: OAI.model,
+			format
+		});
 	const oaiTexts = () => speechChunks(BODY, 4096).map((chunk) => chunk.text);
 
 	async function setServer(extra: Record<string, unknown> = {}) {
@@ -440,6 +455,8 @@ describe('listening through an OpenAI-compatible speech server', () => {
 		const res = await speechInfo.GET({ locals: { user: { id: ownerId } } } as never);
 		expect((await res.json()).service).toEqual({
 			service: 'OpenAI-compatible speech server',
+			provider: 'openai-compatible',
+			server: fakeEndpoint,
 			voiceId: 'af_bella',
 			voiceName: 'af_bella',
 			model: 'tts-1',
@@ -491,7 +508,7 @@ describe('listening through an OpenAI-compatible speech server', () => {
 		};
 		const text = oaiTexts()[0];
 		const res = await listen(0, {
-			hash: speechChunkHash(text, { voice: 'af_bella', model: 'tts-1', format: 'flac' })
+			hash: oaiHash(text, 'af_bella', 'flac')
 		});
 		expect(res.status).toBe(200);
 		expect(res.headers.get('content-type')).toBe('audio/flac');
@@ -506,10 +523,24 @@ describe('listening through an OpenAI-compatible speech server', () => {
 		expect(await res.json()).toEqual({
 			kind: 'egress',
 			message:
-				'Codex is not allowed to connect to 127.0.0.1, because it is on a private or local network. Ask your site admin to allow it: in the admin panel, under AI, set Outbound connections to "Only allow the hosts listed below" and add 127.0.0.1 to Allowed hosts.'
+				'Codex is not allowed to connect to 127.0.0.1, because it is on a private or local network. Ask your site admin to allow it in the admin panel, under AI: either choose "Only allow the hosts listed below" and list 127.0.0.1 together with every other service writers use, since nothing else can be reached then, or choose "Allow any address" if only people the admin trusts use this Codex.'
 		});
 		expect(seen).toHaveLength(0);
 		expect(await usageRows()).toHaveLength(0);
+	});
+
+	it('refuses a hash made for the same voice on another server', async () => {
+		await setServer();
+		const text = oaiTexts()[0];
+		const other = speechChunkHash(text, {
+			provider: 'openai-compatible',
+			server: 'http://other.lan:8880',
+			voice: 'af_bella',
+			model: OAI.model,
+			format: OAI.format
+		});
+		expect((await listen(0, { hash: other })).status).toBe(409);
+		expect(seen).toHaveLength(0);
 	});
 
 	it('is not offered without a base URL', async () => {

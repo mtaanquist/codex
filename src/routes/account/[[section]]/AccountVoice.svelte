@@ -112,6 +112,11 @@
 		return clears.filter(([, clears]) => clears).map(([kind]) => kind);
 	}
 
+	let pressedWhileChanging = false;
+	function notePress() {
+		if (changing) pressedWhileChanging = true;
+	}
+
 	async function changeVoiceConnection(
 		provider: string,
 		endpoint: string,
@@ -119,6 +124,7 @@
 		cleared: Clear[]
 	) {
 		changing = { provider, endpoint };
+		pressedWhileChanging = false;
 		voiceSave.say(null);
 		let outcome: Awaited<ReturnType<typeof changeConnection>>;
 		try {
@@ -137,6 +143,13 @@
 		// so it can be corrected.
 		await tick();
 		if (endpointBox) endpointBox.value = outcome === 'failed' ? endpoint : data.voice.endpoint;
+		// Leaving the box by pressing Save or Test connection starts the change,
+		// and the press itself is not acted on while the change posts.
+		if (outcome === 'changed' && pressedWhileChanging) {
+			voiceSave.say({
+				success: 'The new base URL is saved. Press Test connection or Save again to go on.'
+			});
+		}
 	}
 
 	function askClears(cleared: Clear[], title: string, confirmLabel: string) {
@@ -534,6 +547,7 @@
 						type="submit"
 						class="btn btn-ghost"
 						formaction={ownAction('testVoice')}
+						onclick={notePress}
 						aria-disabled={voiceSave.held}
 					>
 						Test connection
@@ -543,7 +557,12 @@
 							Discard changes
 						</button>
 					{/if}
-					<button type="submit" class="btn btn-primary" aria-disabled={voiceSave.held}>
+					<button
+						type="submit"
+						class="btn btn-primary"
+						aria-disabled={voiceSave.held}
+						onclick={notePress}
+					>
 						{voiceSave.saving ? 'Saving...' : 'Save'}
 					</button>
 				</div>

@@ -55,9 +55,27 @@ export function egressAdvice(
 		return `Codex is not allowed to connect to ${host}. Ask your site admin to add ${host} to Allowed hosts in the admin panel, under AI.`;
 	}
 	if (policy.policy === 'block-private') {
-		return `Codex is not allowed to connect to ${host}, because it is on a private or local network. Ask your site admin to allow it: in the admin panel, under AI, set Outbound connections to "Only allow the hosts listed below" and add ${host} to Allowed hosts.`;
+		return `Codex is not allowed to connect to ${host}, because it is on a private or local network. Ask your site admin to allow it in the admin panel, under AI: either choose "Only allow the hosts listed below" and list ${host} together with every other service writers use, since nothing else can be reached then, or choose "Allow any address" if only people the admin trusts use this Codex.`;
 	}
 	return err.message;
+}
+
+// Whether an endpoint's host is on a private or local network (any resolved
+// address not public). False when it cannot be resolved or is not a URL.
+export async function endpointIsPrivate(endpoint: string): Promise<boolean> {
+	let host: string;
+	try {
+		host = normaliseHost(new URL(endpoint).hostname);
+	} catch {
+		return false;
+	}
+	if (isIP(host)) return classifyAddress(host) !== 'public';
+	return new Promise((resolve) => {
+		dnsLookup(host, { all: true }, (err, addrs) => {
+			if (err || !Array.isArray(addrs) || addrs.length === 0) return resolve(false);
+			resolve(addrs.some((a) => classifyAddress(a.address) !== 'public'));
+		});
+	});
 }
 
 export type AddressClass =
