@@ -107,6 +107,16 @@ A universe or a story can have its own voice, so each one is read the way you wa
 
 A story's choice wins over its universe's, and a universe's over your account's. The player picks up the voice for the scene you open. If a universe or story was set to a voice from a service you have since switched away from, the voice from the level above reads instead, and the player says so; pick a new voice in its settings. The voice saves as soon as you pick it.
 
+### Narrating a chapter or a story ahead of time
+
+With a service voice, you can have a whole chapter or story read and saved in one go, so every scene plays at once when you press Play. To narrate a chapter, right-click it in the sidebar and choose "Narrate chapter...". To narrate the whole story, open the story's settings, go to Voice and select "Narrate the story...".
+
+Before anything is sent, Codex shows how many characters it would send to the service, what that costs at the price under Voice, how much of your monthly spend cap you have used, and, for a service that reports it (such as ElevenLabs), how many credits your account with the service has left. Paragraphs already saved are left out of the count and are not sent again. Select Narrate to start.
+
+Narrating runs in the background, so you can keep writing or close the page. It shows under Background jobs at the top of the page, with how many scenes are done and a Stop button, and you get a notification when it ends. It reads each scene as last saved and never changes your text. It stops early, and says why, when it reaches your monthly spend cap, when your saved audio reaches the limit on this site, or when the service refuses. What was read by then is kept, so narrating the same chapter or story again carries on from where it stopped. One story is narrated at a time: while a chapter is being narrated, the rest of the story waits until it is done.
+
+Narrating needs a voice service and file storage on this site that keeps audio. With a device voice, or on a site that does not keep audio, the narrate prompt says so and what to do instead.
+
 Select Close (x) or Listen again to stop and hide the player. Moving to another scene also stops it. Listen only shows in browsers that can read text aloud.
 
 ## Reading and previewing the whole story
