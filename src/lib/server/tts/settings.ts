@@ -155,6 +155,8 @@ export class VoiceKeyError extends Error {
 // skipped say where it came from.
 export type ResolvedVoiceSettings = {
 	provider: SpeechProviderId | null;
+	// The base URL, empty when none is saved (a server that needs one).
+	endpoint: string;
 	connection: SpeechConnection | null;
 	voice: LayeredVoice['voice'];
 	from: LayeredVoice['from'];
@@ -170,7 +172,6 @@ export type ResolvedVoiceSettings = {
 // isConnected); the key is not read, so one that can no longer be decrypted
 // still counts.
 export type VoiceIdentity = Omit<ResolvedVoiceSettings, 'connection'> & {
-	endpoint: string;
 	connected: boolean;
 };
 
@@ -231,6 +232,7 @@ export async function resolveVoiceSettings(
 	}
 	return {
 		provider: identity.provider,
+		endpoint: identity.endpoint,
 		connection,
 		voice: identity.voice,
 		from: identity.from,

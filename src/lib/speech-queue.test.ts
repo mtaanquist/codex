@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
+	canStop,
 	createSpeechPlayer,
 	initialPlayer,
 	SAVE_WAIT_MS,
@@ -149,10 +150,18 @@ describe('stepPlayer: skipping', () => {
 		expect(play(at2, [ev('next')]).effects).toEqual([]);
 	});
 
-	it('carries on reading when skipping from a pause', () => {
-		const { state, effects } = play(device, [ev('play'), loaded3, ev('pause'), ev('next')]);
-		expect(state).toMatchObject({ status: 'playing', index: 1 });
-		expect(spoken(effects)).toEqual([0, 1]);
+	it('stays paused at the new paragraph when skipping from a pause, and Play starts it', () => {
+		const paused = play(device, [ev('play'), loaded3, ev('pause'), ev('next')]);
+		expect(paused.state).toMatchObject({ status: 'paused', index: 1, held: true });
+		expect(spoken(paused.effects)).toEqual([0]);
+		expect(paused.effects.at(-1)).toEqual({ kind: 'cancel' });
+		const back = play(paused.state, [ev('previous')]);
+		expect(back.state).toMatchObject({ status: 'paused', index: 0 });
+		const resumed = play(paused.state, [ev('play')]);
+		expect(resumed.state).toMatchObject({ status: 'playing', index: 1 });
+		expect(spoken(resumed.effects)).toEqual([1]);
+		// A paragraph that ends late from before the skip changes nothing.
+		expect(play(paused.state, [{ type: 'paragraphEnded', turn: '$old' }]).state).toBe(paused.state);
 	});
 
 	it('only moves the start point while stopped, and does nothing before any text', () => {
@@ -344,6 +353,24 @@ describe('stepPlayer: switching voice', () => {
 		expect(play(gone.state, [failed]).state).toMatchObject({ status: 'failed', voice: 'device' });
 	});
 
+	it('has nothing to read with when the lookup on open finds no service voice and the browser has none', () => {
+		const opening = initialPlayer({ deviceAvailable: false, loading: true });
+		const none = play(opening, [{ type: 'serviceVoice', available: false }]);
+		expect(none.state).toMatchObject({ status: 'idle', noVoice: 'none' });
+		expect(play(none.state, [ev('play'), { type: 'play', count: 3 }]).state).toBe(none.state);
+		const failedLookup = play(opening, [
+			{ type: 'serviceVoice', available: false, unreachable: true }
+		]);
+		expect(failedLookup.state).toMatchObject({ status: 'idle', noVoice: 'unreachable' });
+		const found = play(opening, [{ type: 'serviceVoice', available: true }]).state;
+		expect(found).toMatchObject({ voice: 'service', noVoice: null });
+		const withDevice = initialPlayer({ loading: true });
+		expect(
+			play(withDevice, [{ type: 'serviceVoice', available: false, unreachable: true }]).state
+				.noVoice
+		).toBeNull();
+	});
+
 	it('keeps the service voice when it goes away and the browser has no voices', () => {
 		const only = initialPlayer({ voice: 'service', deviceAvailable: false });
 		expect(play(only, [{ type: 'serviceVoice', available: false }]).state.voice).toBe('service');
@@ -356,6 +383,24 @@ describe('stepPlayer: switching voice', () => {
 		expect(found).toMatchObject({ status: 'idle', voice: 'service' });
 		const none = play(opening, [{ type: 'serviceVoice', available: false }]).state;
 		expect(none).toMatchObject({ status: 'idle', voice: 'device' });
+	});
+});
+
+describe('canStop', () => {
+	it('offers Stop whenever it would change something', () => {
+		expect(canStop(initialPlayer({ loading: true }))).toBe(false);
+		expect(canStop(device)).toBe(false);
+		expect(canStop(play(service, [ev('play')]).state)).toBe(true);
+		expect(canStop(play(device, [ev('play'), loaded3]).state)).toBe(true);
+		expect(canStop(play(device, [ev('play'), loaded3, ev('pause')]).state)).toBe(true);
+		// Stopped at a paragraph that failed, even the first.
+		expect(canStop(play(device, [ev('play'), loaded3, failed]).state)).toBe(true);
+		// Stopped with the start moved on: Stop rewinds it.
+		const moved = play(device, [ev('play'), loaded3, ev('stop'), ev('next')]).state;
+		expect(moved).toMatchObject({ status: 'idle', index: 1 });
+		expect(canStop(moved)).toBe(true);
+		expect(canStop(play(moved, [ev('stop')]).state)).toBe(false);
+		expect(canStop(play(device, [ev('close')]).state)).toBe(false);
 	});
 });
 

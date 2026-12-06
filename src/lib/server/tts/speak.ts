@@ -55,6 +55,9 @@ export type SpeakInput = {
 	previousIds: string[];
 	timeZone: string;
 	signal?: AbortSignal;
+	// Called once the service has started answering, before the usage is
+	// settled: from then on the reply is paid for.
+	onAnswered?: () => void;
 };
 
 export type Spoken = {
@@ -141,6 +144,7 @@ export async function speakChunk(
 			http,
 			input.signal
 		);
+		input.onAnswered?.();
 		try {
 			await settleSpeech(db, reservation.id, {
 				characters: synthesis.charactersBilled,

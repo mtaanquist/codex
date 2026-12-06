@@ -369,6 +369,30 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 		expect(await speechSpendThisMonth(db, ownerId, 'UTC')).toEqual({ costUsd: 0, characters: 20 });
 	});
 
+	it('counts only spend made while a price was set toward the cap', async () => {
+		// 500k characters read on a free server with no price, then a service
+		// with a $1 price and a $1 cap: those characters cost nothing toward it.
+		await db.insert(speechUsage).values({
+			userId: ownerId,
+			provider: 'openai-compatible',
+			model: 'kokoro',
+			voiceId: 'af_sky',
+			characters: 500_000,
+			estimated: true,
+			pricePer1kCharsUsd: null,
+			costUsd: null
+		});
+		await setVoice(ownerId, { pricePer1kCharsUsd: 1, spendCapUsd: 1 });
+		expect(await speechSpendThisMonth(db, ownerId, 'UTC')).toEqual({
+			costUsd: 0,
+			characters: 500_000
+		});
+		const res = await listen(0);
+		expect(res.status).toBe(200);
+		await res.text();
+		expect(seen).toHaveLength(1);
+	});
+
 	it('says why in plain words when the service refuses, and records nothing', async () => {
 		handler = (_req, res) => {
 			res.writeHead(401, { 'content-type': 'application/json' });

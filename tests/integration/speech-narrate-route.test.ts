@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { chapters, stories, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 
@@ -38,7 +38,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { encryptSecret } = await import('#lib/server/crypto');
-const { NO_BUCKET_MESSAGE } = await import('#lib/server/tts/narrate');
+const { NO_BUCKET_MESSAGE, NOTHING_TO_NARRATE_MESSAGE } = await import('#lib/server/tts/narrate');
 const route = await import('../../src/routes/api/speech/narrate/+server');
 
 let ownerId: string;
@@ -84,6 +84,7 @@ beforeEach(async () => {
 		.values({ universeId: universe.id, ownerId, title: 'S' })
 		.returning();
 	storyId = story.id;
+	await db.insert(scenes).values({ storyId, globalPosition: 1, bodyMd: 'A paragraph to read.' });
 	const [other] = await db
 		.insert(stories)
 		.values({ universeId: universe.id, ownerId, title: 'Other' })
@@ -172,6 +173,19 @@ describe('/api/speech/narrate', () => {
 			expect: { ...estimate.expect, price: 3 }
 		})) as { status: number; body: { message: string } };
 		expect(refused.status).toBe(412);
+		expect(queueNarration).not.toHaveBeenCalled();
+	});
+
+	it('refuses when nothing in the scope has text to read, and queues nothing', async () => {
+		bucket = true;
+		const estimate = await ((await get({ storyId })) as Response).json();
+		await db.update(scenes).set({ bodyMd: '' }).where(eq(scenes.storyId, storyId));
+		const refused = (await post({ storyId, expect: estimate.expect })) as {
+			status: number;
+			body: { message: string };
+		};
+		expect(refused.status).toBe(400);
+		expect(refused.body.message).toBe(NOTHING_TO_NARRATE_MESSAGE);
 		expect(queueNarration).not.toHaveBeenCalled();
 	});
 

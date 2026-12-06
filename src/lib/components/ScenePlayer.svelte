@@ -4,6 +4,7 @@
 	import FormStatus from './FormStatus.svelte';
 	import { speakableParagraphs } from '#lib/speech-text';
 	import {
+		canStop,
 		createSpeechPlayer,
 		initialPlayer,
 		type PlayerState,
@@ -127,6 +128,7 @@
 	onMount(() => {
 		const audio = new Audio();
 		const controller = new AbortController();
+		let unreachable = false;
 		loadPlayerVoice(sceneId, controller.signal)
 			.then(({ service: found, deviceVoiceName, notice: why }) => {
 				hint = deviceVoiceName || null;
@@ -156,9 +158,12 @@
 				});
 			})
 			.catch(() => {
-				// Without it the device voices still read.
+				// Without it the device voices still read, if the browser has any.
+				unreachable = true;
 			})
-			.finally(() => player.dispatch({ type: 'serviceVoice', available: server !== null }));
+			.finally(() =>
+				player.dispatch({ type: 'serviceVoice', available: server !== null, unreachable })
+			);
 		let settle: ReturnType<typeof setTimeout> | undefined;
 		const stopWatching = deviceOk
 			? watchDeviceVoices((list) => {
@@ -211,6 +216,11 @@
 	const started = $derived(
 		queue.status === 'playing' || queue.status === 'paused' || queue.status === 'saving'
 	);
+	const noVoiceMessage = $derived(
+		queue.noVoice === 'unreachable'
+			? 'Your voice settings could not be reached, so there is no voice to read with. Close the player and open it again to try again.'
+			: 'This browser has no voices of its own. Pick a voice service and a voice in your Voice settings.'
+	);
 	const canNext = $derived(queue.index + 1 < queue.count);
 </script>
 
@@ -233,7 +243,7 @@
 				type="button"
 				title={playing ? 'Pause' : 'Play'}
 				aria-label={playing ? 'Pause' : 'Play'}
-				aria-disabled={!playing && waiting}
+				aria-disabled={!playing && (waiting || queue.noVoice !== null)}
 				onclick={playing ? player.pause : play}
 			>
 				<Icon name={playing ? 'pause' : 'play'} size={15} />
@@ -253,7 +263,7 @@
 				type="button"
 				title="Stop"
 				aria-label="Stop"
-				aria-disabled={!started}
+				aria-disabled={!canStop(queue)}
 				onclick={player.stop}
 			>
 				<Icon name="stop" size={15} />
@@ -262,7 +272,7 @@
 		<span class="player-position">
 			{#if queue.count > 0}Paragraph {queue.index + 1} of {queue.count}{/if}
 		</span>
-		<label class="player-voice">
+		<label class="player-voice" hidden={!service && !deviceOk}>
 			<span class="visually-hidden">Voice</span>
 			<select class="select sm" value={selected} onchange={pickVoice}>
 				{#if service}
@@ -326,14 +336,20 @@
 	{#if serviceNotice && useService}
 		<p class="field-hint player-note">{serviceNotice}</p>
 	{/if}
-	{#if queue.slowSave}
-		<p class="field-hint player-note">
-			Waiting for your latest changes to save. Reading starts once they are saved, or press Stop.
-		</p>
-	{/if}
-	{#if queue.empty && !started}
-		<p class="field-hint player-note">This scene has no text to read yet.</p>
-	{/if}
+	<!-- Always rendered, so screen readers announce what appears in it. -->
+	<div aria-live="polite">
+		{#if queue.slowSave}
+			<p class="field-hint player-note">
+				Waiting for your latest changes to save. Reading starts once they are saved, or press Stop.
+			</p>
+		{/if}
+		{#if queue.empty && !started}
+			<p class="field-hint player-note">This scene has no text to read yet.</p>
+		{/if}
+		{#if queue.noVoice}
+			<p class="field-hint player-note">{noVoiceMessage}</p>
+		{/if}
+	</div>
 	<FormStatus error={failure} live />
 </div>
 

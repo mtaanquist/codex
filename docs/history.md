@@ -10,6 +10,37 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 review round 4 fixes (2026-12-06, `fix/v4-3-review-r4`, #2123
+#2124 #2125 #2126). Narration named the missing piece rather than asking
+for a voice service when only the key or the base URL was missing (two
+messages, told apart by the base URL now carried on the resolved settings).
+For the spend cap, pricing rows saved with no price at the current price
+was tried first and dropped in review: it charges characters read on an
+earlier (perhaps free) service at the new service's price, so 500k
+characters on a local server would fill a $20 ElevenLabs cap at once. The
+rule kept is that the cap counts only spend made while a price was set, and
+the account page and help now say so. Narration stopped or expired
+mid-reply used to drop a reply already paid for: the job signal now aborts
+the request only until the service answers (`speakChunk` calls
+`onAnswered` before settling the usage, so a Stop during the settle does
+not cut the paid body), and the reply is read whole under its own idle
+timer and the shared 10-minute background deadline per chunk
+(`DRAIN_DEADLINE_MS`), saved, and the run stops on its next check. A small
+local reader was used rather than `keepWhole`, which only applies its
+deadline after the listener cancels and has no failure callback to await.
+Polish: a scene deleted before or during its turn leaves the progress
+total instead of counting as done; POST refuses an empty scope and the
+worker says "no text" rather than "narrated already" for a run whose
+scope had none when it began (an `empty` flag, not the final count, which
+also drops when every scene is deleted mid-run). In the player model, Next and Previous while paused now stay
+paused at the new paragraph (Play starts it), `canStop` decides when Stop
+is offered (also idle past paragraph 1 and failed), and a `noVoice` flag
+covers a browser with no voices whose service lookup failed or found
+nothing (the `serviceVoice` event says whether the lookup failed, so the
+component holds no flag; Play does nothing and the player says why). The slow-save and
+empty notes moved into a polite live region, and the listen e2e `settle()`
+waits for the editor's save indicator instead of a fixed 500 ms.
+
 v4.3.0 scene player state model (2026-12-06, `fix/v4-3-player-model`,
 #2111 #2114, part of #2110). Three review rounds running found a medium bug
 in the player's controls (#2088 Play reading unsaved text, #2100 Stop

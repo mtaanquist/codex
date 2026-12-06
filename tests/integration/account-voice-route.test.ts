@@ -188,6 +188,7 @@ describe('Voice settings', () => {
 		await save({ voicePrice: '0.05' });
 		expect(await resolveVoiceSettings(db, userId)).toEqual({
 			provider: 'elevenlabs',
+			endpoint: ELEVENLABS_BASE_URL,
 			connection: { endpoint: ELEVENLABS_BASE_URL, apiKey: KEY },
 			voice: { kind: 'provider', id: 'v-1', name: 'Mine' },
 			from: 'account',

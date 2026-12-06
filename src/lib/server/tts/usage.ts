@@ -8,7 +8,9 @@ import { speechUsage } from '../db/schema.ts';
 // time zone, plus the request about to go out must fit under it. The row is
 // written before the request is sent, under a per-account lock, so two tabs
 // listening at once take turns and cannot both pass the check for the last of
-// the allowance.
+// the allowance. A row saved while no price was set has no cost and does not
+// count toward the cap: pricing it now would charge characters read on another
+// (perhaps free) service at this one's price.
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
