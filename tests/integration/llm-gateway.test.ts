@@ -935,7 +935,9 @@ describe('gateway over the real egress guard', () => {
 		expect(events).toHaveLength(1);
 		expect(events[0].type).toBe('error');
 		expect(events[0]).toHaveProperty('message');
-		expect((events[0] as { message: string }).message.toLowerCase()).toMatch(/not allowed to connect to 127\.0\.0\.1/);
+		expect((events[0] as { message: string }).message.toLowerCase()).toMatch(
+			/not allowed to connect to 127\.0\.0\.1/
+		);
 	});
 });
 
