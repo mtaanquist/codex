@@ -556,12 +556,16 @@ primitive's own class too, but do not copy the pattern.
   under. Tune's Done hands the fields edited in the window to the Models form
   as unsaved changes (hidden fields, and "(not saved)" on the role's line);
   Cancel, Escape and a click outside ask before discarding the window's
-  changes. The provider select and the custom base URL box have no `name`: a
+  changes. The provider select and the custom base URL box (Assistant, Embeddings,
+  and the Voice form for an OpenAI-compatible server) have no `name`: a
   change of either is its own step (`changeConnection`), posted to its own
-  action (`switchAssistantConnection`, `switchEmbeddingsConnection`, `switchVoiceProvider`) with only
+  action (`switchAssistantConnection`, `switchEmbeddingsConnection`, `switchVoiceConnection`) with only
   the new provider and base URL and the ones the page showed (read before any
   question), and the server refuses it with a 409 if those are no longer
-  stored. It is turned down while the forms it clears (Endpoint and Models;
+  stored. A base URL box applies when it loses focus or on Enter
+  (`onRealChange` in `#lib/saved-form.svelte`, which waits out the moment
+  kit's focus reset blurs it; `urlParts` tells a new server from a new path).
+  It is turned down while the forms it clears (Endpoint and Models;
   Embeddings) hold unsaved changes or a save ("Save or discard your changes
   first."); a base URL turned down this way is not kept in the box, which goes
   back to the stored URL, and the note names the typed one ("..., then enter

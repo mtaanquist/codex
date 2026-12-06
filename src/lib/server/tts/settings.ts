@@ -2,15 +2,24 @@ import { eq, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { users } from '../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../crypto.ts';
-import { NOT_CHANGED, staleConnection } from '../llm/config.ts';
-import { EgressDeniedError, egressHttpRequest, egressPolicy } from '../llm/egress.ts';
+import { NOT_CHANGED, originOf, staleConnection } from '../llm/config.ts';
+import {
+	EgressDeniedError,
+	egressAdvice,
+	egressHttpRequest,
+	egressPolicy,
+	type EgressPolicy
+} from '../llm/egress.ts';
 import { speechProviderFor, type SpeechProviderId } from './index.ts';
 import { normaliseSpeechProviderId, speechPreset } from './presets.ts';
 import { layerVoice, scopeVoices, type LayeredVoice, type VoiceScope } from './scope-voice.ts';
+import { PROBE_TEXT } from './openai-speech.ts';
+import { releaseSpeech, reserveSpeech, settleSpeech } from './usage.ts';
 import {
 	SpeechProviderError,
 	type HttpRequest,
 	type SpeechConnection,
+	type SpeechProbe,
 	type SpeechVoice
 } from './types.ts';
 
@@ -24,7 +33,8 @@ import {
 export type StoredVoiceConfig = {
 	// Null until the writer picks a service: only the device voice is offered.
 	provider: SpeechProviderId | null;
-	// Where the service is reached. Fixed by the preset for ElevenLabs.
+	// Where the service is reached. Fixed by the preset for ElevenLabs; the
+	// base URL the writer entered for an OpenAI-compatible server.
 	endpoint: string;
 	apiKeyEnc: string | null;
 	// The default voice on the service. Absent means the device voice.
@@ -45,6 +55,7 @@ export const VOICE_CLEARS = ['key', 'voice', 'model', 'price'] as const;
 export type VoiceClear = (typeof VOICE_CLEARS)[number];
 
 const MAX_NAME_LENGTH = 200;
+const MAX_ENDPOINT_LENGTH = 2000;
 const FORMAT_PATTERN = /^[a-z0-9_]{1,64}$/i;
 
 function text(raw: unknown): string {
@@ -93,12 +104,20 @@ export type VoiceView = {
 	provider: SpeechProviderId | null;
 	endpoint: string;
 	hasKey: boolean;
+	// Whether the service can be used: it has its address, and its key when
+	// it needs one.
+	connected: boolean;
 	voice: { id: string; name: string } | null;
 	model: string;
 	format: string;
 	pricePer1kCharsUsd?: number;
 	spendCapUsd?: number;
 };
+
+function isConnected(config: StoredVoiceConfig): boolean {
+	if (!config.provider || !config.endpoint) return false;
+	return config.apiKeyEnc !== null || !speechPreset(config.provider).keyRequired;
+}
 
 export async function voiceView(db: Database, userId: string): Promise<VoiceView> {
 	const config = await readConfig(db, userId);
@@ -107,6 +126,7 @@ export async function voiceView(db: Database, userId: string): Promise<VoiceView
 		provider: config.provider,
 		endpoint: config.endpoint,
 		hasKey: config.apiKeyEnc !== null,
+		connected: isConnected(config),
 		voice: config.voice ?? null,
 		model: config.model ?? preset?.defaultModel ?? '',
 		format: config.format ?? preset?.defaultFormat ?? '',
@@ -127,10 +147,12 @@ export class VoiceKeyError extends Error {
 }
 
 // What playback runs with. The key is plaintext here and must not leave the
-// server. connection is null while no service is connected or no key is
-// saved, and voice says the device voice is the default when no service
-// voice is chosen. With a scope, voice is the one chosen for that universe
-// or story (see scope-voice.ts), and from and skipped say where it came from.
+// server. connection is null while no service is connected, or it has no
+// base URL, or no key is saved for a service that needs one (its apiKey is
+// empty for a server that takes none), and voice says the device voice is the
+// default when no service voice is chosen. With a scope, voice is the one
+// chosen for that universe or story (see scope-voice.ts), and from and
+// skipped say where it came from.
 export type ResolvedVoiceSettings = {
 	provider: SpeechProviderId | null;
 	connection: SpeechConnection | null;
@@ -155,12 +177,14 @@ export async function resolveVoiceSettings(
 	]);
 	const preset = config.provider ? speechPreset(config.provider) : null;
 	let connection: SpeechConnection | null = null;
-	if (config.provider && config.apiKeyEnc) {
-		let apiKey: string;
-		try {
-			apiKey = decryptSecret(config.apiKeyEnc);
-		} catch {
-			throw new VoiceKeyError();
+	if (isConnected(config)) {
+		let apiKey = '';
+		if (config.apiKeyEnc) {
+			try {
+				apiKey = decryptSecret(config.apiKeyEnc);
+			} catch {
+				throw new VoiceKeyError();
+			}
 		}
 		connection = { endpoint: config.endpoint, apiKey };
 	}
@@ -187,8 +211,10 @@ export async function resolveVoiceSettings(
 // A field left out keeps what is stored, so a form posts only what the writer
 // edited (see #lib/edited-fields).
 export type SaveVoiceInput = {
-	// A change of service: posted on its own, never with the other fields.
+	// A change of service or of base URL: posted on its own, never with the
+	// other fields. The base URL applies only to a service that takes one.
 	provider?: SpeechProviderId | null;
+	endpoint?: string;
 	// Blank keeps the stored key.
 	apiKey?: string;
 	// 'device' for the device voice, else the service's voice id.
@@ -215,6 +241,32 @@ export type SaveVoiceResult =
 
 export const DEVICE_VOICE = 'device';
 
+// A base URL as stored, or why it is refused. Plain http is allowed, since a
+// server on the writer's own network rarely has a certificate.
+function checkEndpoint(raw: string): { endpoint: string } | { reason: string } {
+	const endpoint = raw.trim();
+	if (!endpoint) return { endpoint };
+	if (endpoint.length > MAX_ENDPOINT_LENGTH) return { reason: 'That base URL is too long.' };
+	let url: URL;
+	try {
+		url = new URL(endpoint);
+	} catch {
+		return { reason: 'Enter the base URL as a web address, such as http://localhost:8880/v1.' };
+	}
+	if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+		return { reason: 'The base URL must start with http:// or https://.' };
+	}
+	if (url.username || url.password) {
+		return { reason: 'Put the key in the API key box, not in the base URL.' };
+	}
+	// Request paths are added to the end, so anything after ? or # would
+	// swallow them.
+	if (url.search || url.hash || /[?#]/.test(endpoint)) {
+		return { reason: 'Enter the base URL without anything after a ? or #.' };
+	}
+	return { endpoint };
+}
+
 export async function saveVoiceSettings(
 	db: Database,
 	userId: string,
@@ -231,6 +283,7 @@ export async function saveVoiceSettings(
 			{ provider: existing.provider ?? '', endpoint: existing.endpoint },
 			{
 				provider: input.provider === undefined ? undefined : (input.provider ?? ''),
+				endpoint: input.endpoint,
 				shownProvider: input.shownProvider,
 				shownEndpoint: input.shownEndpoint
 			}
@@ -239,7 +292,30 @@ export async function saveVoiceSettings(
 
 		const next: StoredVoiceConfig = { ...existing };
 		const cleared: VoiceClear[] = [];
-		if (input.provider !== undefined && input.provider !== existing.provider) {
+		const provider = input.provider === undefined ? existing.provider : input.provider;
+		// A preset's address is its own; only a service that takes a base URL
+		// stores what was posted.
+		let endpoint = existing.endpoint;
+		if (provider && !speechPreset(provider).endpoint) {
+			if (input.endpoint !== undefined) {
+				const checked = checkEndpoint(input.endpoint);
+				if ('reason' in checked) return { ok: false, reason: checked.reason };
+				endpoint = checked.endpoint;
+			} else if (provider !== existing.provider) {
+				endpoint = '';
+			}
+		} else if (provider !== existing.provider) {
+			endpoint = provider ? speechPreset(provider).endpoint : '';
+		}
+		// Another service, or another server for the same one: what was saved
+		// for the old one would be sent to the new one, or name voices and
+		// models it may not have. A first base URL, or a new path on the same
+		// server, clears nothing.
+		const connectionChanged =
+			provider !== existing.provider ||
+			(!!existing.endpoint && !!endpoint && originOf(endpoint) !== originOf(existing.endpoint)) ||
+			(!!existing.endpoint && !endpoint);
+		if (connectionChanged) {
 			// Key, voice, model and format belong to the old service; the price
 			// is that service's too. The cap is the writer's own limit and stays.
 			if (existing.apiKeyEnc) cleared.push('key');
@@ -254,14 +330,14 @@ export async function saveVoiceSettings(
 						'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
 				};
 			}
-			next.provider = input.provider;
-			next.endpoint = input.provider ? speechPreset(input.provider).endpoint : '';
 			next.apiKeyEnc = null;
 			delete next.voice;
 			delete next.model;
 			delete next.format;
 			delete next.pricePer1kCharsUsd;
 		}
+		next.provider = provider;
+		next.endpoint = endpoint;
 
 		// A key of only spaces is no key: the stored one stays.
 		const apiKey = input.apiKey?.trim();
@@ -299,6 +375,9 @@ export async function saveVoiceSettings(
 		}
 		if (input.format !== undefined) {
 			const format = input.format.trim();
+			if (format && preset?.formatFixed && !preset.formats.includes(format)) {
+				return { ok: false, reason: `Pick one of the formats: ${preset.formats.join(', ')}.` };
+			}
 			if (format && !FORMAT_PATTERN.test(format)) {
 				return {
 					ok: false,
@@ -331,32 +410,146 @@ export async function saveVoiceSettings(
 	});
 }
 
-export type TestVoiceResult = { ok: true; voices: SpeechVoice[] } | { ok: false; reason: string };
+// What Test connection found. `summary` says it in plain words for a service
+// checked by reading a sample; a failed sample still brings the voices the
+// server listed, so the writer can pick one and test again.
+export type TestVoiceResult =
+	| { ok: true; voices: SpeechVoice[]; summary?: string }
+	| { ok: false; reason: string; voices?: SpeechVoice[] };
 
-// Lists the voices on the connected service, which proves the key works.
+function plural(n: number, word: string): string {
+	return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+// The probe's findings as sentences for the page.
+export function probeSummary(probe: SpeechProbe): string {
+	const lines: string[] = [];
+	if (probe.voices === null) {
+		lines.push(
+			'The server does not list its voices, so type the voice name its documentation gives.'
+		);
+	} else if (probe.voices.length === 0) {
+		lines.push('The server listed no voices.');
+	} else {
+		lines.push(`The server listed ${plural(probe.voices.length, 'voice')}.`);
+	}
+	if (probe.formats.length > 0) {
+		lines.push(`It read a short sample with the voice ${probe.sampleVoice}.`);
+	}
+	if (probe.streams === true) {
+		lines.push('It seems to send audio while it is still making it, so playback starts quickly.');
+	} else if (probe.streams === false) {
+		lines.push(
+			'It seems to send each paragraph only once all of it is ready, so there may be a pause before each one plays.'
+		);
+	}
+	const refused = probe.formats.find((f) => !f.accepted);
+	const accepted = probe.formats.find((f) => f.accepted);
+	if (refused && accepted) {
+		lines.push(
+			`It does not take the ${refused.format} format, but it does take ${accepted.format}. Choose ${accepted.format} under Audio format.`
+		);
+	}
+	return lines.join(' ');
+}
+
+// The refusal for a key a server asked for when none is saved.
+const KEY_ASKED =
+	'The server asks for an API key. Enter it in your Voice settings, then test again.';
+
+// Checks the saved connection: lists the voices on the account, or, for a
+// service checked by trying it, lists what it can and reads a short sample.
 // Errors come back in plain words for the page.
 export async function testVoiceConnection(
 	db: Database,
 	userId: string,
-	deps: { http?: HttpRequest; signal?: AbortSignal } = {}
+	deps: { http?: HttpRequest; signal?: AbortSignal; timeZone?: string } = {}
 ): Promise<TestVoiceResult> {
+	let policy: EgressPolicy | undefined;
+	let endpoint = '';
+	let hasKey = false;
 	try {
 		const settings = await resolveVoiceSettings(db, userId);
 		if (!settings.provider) return { ok: false, reason: 'Pick a voice service first.' };
-		if (!settings.connection) return { ok: false, reason: 'Enter your API key first.' };
-		const http = deps.http ?? egressHttpRequest(await egressPolicy(db));
-		const voices = await speechProviderFor(settings.provider).listVoices(
-			settings.connection,
-			http,
-			deps.signal
-		);
-		return { ok: true, voices };
+		const preset = speechPreset(settings.provider);
+		if (!settings.connection) {
+			const stored = await voiceView(db, userId);
+			return {
+				ok: false,
+				reason: stored.endpoint ? 'Enter your API key first.' : "Enter the server's base URL first."
+			};
+		}
+		endpoint = settings.connection.endpoint;
+		hasKey = !!settings.connection.apiKey;
+		policy = await egressPolicy(db);
+		const http = deps.http ?? egressHttpRequest(policy);
+		const provider = speechProviderFor(settings.provider);
+		if (!provider.probe) {
+			const voices = await provider.listVoices(settings.connection, http, deps.signal);
+			return { ok: true, voices };
+		}
+		// The sample is speech like any other: it counts toward the month and
+		// is not read once the cap is reached. Two samples at most are held.
+		const model = settings.model || preset.defaultModel;
+		const reservation = await reserveSpeech(db, {
+			userId,
+			sceneId: null,
+			provider: settings.provider,
+			model,
+			voiceId: settings.voice.kind === 'provider' ? settings.voice.id : '',
+			characters: 2 * Array.from(PROBE_TEXT).length,
+			pricePer1kCharsUsd: settings.pricePer1kCharsUsd,
+			spendCapUsd: settings.spendCapUsd,
+			timeZone: deps.timeZone ?? 'UTC'
+		});
+		let probe: SpeechProbe;
+		try {
+			probe = await provider.probe(
+				{
+					voice: settings.voice.kind === 'provider' ? settings.voice.id : undefined,
+					model,
+					format: settings.format || preset.defaultFormat,
+					sample: reservation.ok
+				},
+				settings.connection,
+				http,
+				deps.signal
+			);
+		} catch (err) {
+			if (reservation.ok) await releaseSpeech(db, reservation.id).catch(() => {});
+			throw err;
+		}
+		if (reservation.ok) {
+			const read = probe.formats.filter((f) => f.accepted).length;
+			if (read === 0) await releaseSpeech(db, reservation.id).catch(() => {});
+			else
+				await settleSpeech(db, reservation.id, {
+					characters: read * Array.from(PROBE_TEXT).length,
+					reported: false,
+					requestId: null
+				}).catch(() => {});
+		}
+		const voices = probe.voices ?? [];
+		if (probe.failure) {
+			const failure = probe.failure.kind === 'auth' && !hasKey ? KEY_ASKED : probe.failure.message;
+			return {
+				ok: false,
+				reason: `Reading a short sample with the voice ${probe.sampleVoice} did not work. ${failure}`,
+				voices
+			};
+		}
+		const summary = reservation.ok
+			? probeSummary(probe)
+			: `${probeSummary(probe)} It did not read a sample, because listening has reached your monthly spend cap.`;
+		return { ok: true, voices, summary };
 	} catch (err) {
-		if (
-			err instanceof SpeechProviderError ||
-			err instanceof VoiceKeyError ||
-			err instanceof EgressDeniedError
-		) {
+		if (err instanceof EgressDeniedError) {
+			return { ok: false, reason: policy ? egressAdvice(err, policy, endpoint) : err.message };
+		}
+		if (err instanceof SpeechProviderError && err.kind === 'auth' && !hasKey) {
+			return { ok: false, reason: KEY_ASKED };
+		}
+		if (err instanceof SpeechProviderError || err instanceof VoiceKeyError) {
 			return { ok: false, reason: err.message };
 		}
 		return { ok: false, reason: 'Could not reach the voice service. Try again.' };

@@ -13,6 +13,10 @@ import { chunkParagraphs, speechChunkHash, type SpeechChunk } from './speech-tex
 export type ServiceVoice = {
 	// The service's name, as the picker shows it.
 	service: string;
+	// The service id and the origin of its address, which go into each chunk's
+	// hash (see speechChunkHash).
+	provider: string;
+	server: string;
 	voiceId: string;
 	voiceName: string;
 	model: string;
@@ -168,7 +172,12 @@ export const VOICE_REMOVED_MESSAGE =
 
 function sameVoice(a: ServiceVoice, b: ServiceVoice): boolean {
 	return (
-		a.voiceId === b.voiceId && a.model === b.model && a.format === b.format && a.limit === b.limit
+		a.provider === b.provider &&
+		a.server === b.server &&
+		a.voiceId === b.voiceId &&
+		a.model === b.model &&
+		a.format === b.format &&
+		a.limit === b.limit
 	);
 }
 
@@ -206,6 +215,8 @@ export function serverSpeechBackend(opts: {
 		let hash = hashes.get(index);
 		if (!hash) {
 			hash = speechChunkHash(chunks[index].text, {
+				provider: voice.provider,
+				server: voice.server,
 				voice: voice.voiceId,
 				model: voice.model,
 				format: voice.format

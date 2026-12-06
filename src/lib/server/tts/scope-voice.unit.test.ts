@@ -104,7 +104,7 @@ describe('voiceNotice', () => {
 	});
 
 	it('says when a service voice cannot be used without a key', () => {
-		expect(voiceNotice(layerVoice(account, universe, null), false)).toMatch(/no saved API key/);
+		expect(voiceNotice(layerVoice(account, universe, null), false)).toMatch(/not fully set up/);
 	});
 });
 

@@ -130,7 +130,13 @@ afterAll(async () => {
 
 const chunkTexts = () => speechChunks(BODY, 10_000).map((chunk) => chunk.text);
 const hashOf = (text: string, voice = 'voice-1') =>
-	speechChunkHash(text, { voice, model: MODEL, format: FORMAT });
+	speechChunkHash(text, {
+		provider: 'elevenlabs',
+		server: fakeEndpoint,
+		voice,
+		model: MODEL,
+		format: FORMAT
+	});
 
 async function listen(
 	chunk: number,
@@ -406,6 +412,8 @@ describe('GET /api/speech', () => {
 		expect(text).not.toContain(KEY);
 		expect(JSON.parse(text).service).toEqual({
 			service: 'ElevenLabs',
+			provider: 'elevenlabs',
+			server: fakeEndpoint,
 			voiceId: 'voice-1',
 			voiceName: 'Narrator',
 			model: MODEL,
@@ -519,5 +527,139 @@ describe('the voice chosen for the story or universe', () => {
 		expect((await info(sceneId, strangerId)).status).toBe(404);
 		expect((await info('not-a-uuid')).status).toBe(404);
 		expect((await info()).status).toBe(404);
+	});
+});
+
+describe('listening through an OpenAI-compatible speech server', () => {
+	const OAI = { model: 'tts-1', format: 'mp3' };
+	const oaiHash = (text: string, voice = 'af_bella', format = OAI.format) =>
+		speechChunkHash(text, {
+			provider: 'openai-compatible',
+			server: fakeEndpoint,
+			voice,
+			model: OAI.model,
+			format
+		});
+	const oaiTexts = () => speechChunks(BODY, 4096).map((chunk) => chunk.text);
+
+	async function setServer(extra: Record<string, unknown> = {}) {
+		await db
+			.update(users)
+			.set({
+				voiceConfig: {
+					provider: 'openai-compatible',
+					endpoint: `${fakeEndpoint}/v1`,
+					apiKeyEnc: null,
+					voice: { id: 'af_bella', name: 'af_bella' },
+					pricePer1kCharsUsd: 0,
+					...extra
+				}
+			})
+			.where(eq(users.id, ownerId));
+	}
+
+	it('is offered with no key, cut to the protocol limit', async () => {
+		await setServer();
+		const res = await speechInfo.GET({
+			locals: { user: { id: ownerId } },
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
+		} as never);
+		expect((await res.json()).service).toEqual({
+			service: 'OpenAI-compatible speech server',
+			provider: 'openai-compatible',
+			server: fakeEndpoint,
+			voiceId: 'af_bella',
+			voiceName: 'af_bella',
+			model: 'tts-1',
+			format: 'mp3',
+			limit: 4096
+		});
+	});
+
+	it('reads the chunk with no key and no request id, and counts the characters as estimated', async () => {
+		await setServer();
+		let auth: string | undefined = 'unset';
+		handler = (req, res) => {
+			auth = req.headers.authorization;
+			res.writeHead(200, { 'content-type': 'application/octet-stream' });
+			res.write('AU');
+			setTimeout(() => res.end('DIO'), 10);
+		};
+		const text = oaiTexts()[1];
+		const res = await listen(1, { hash: oaiHash(text) });
+		expect(res.status).toBe(200);
+		// A bare octet-stream is sent on as the format's audio type.
+		expect(res.headers.get('content-type')).toBe('audio/mpeg');
+		expect(res.headers.get('x-speech-request-id')).toBeNull();
+		expect(await res.text()).toBe('AUDIO');
+		expect(auth).toBeUndefined();
+		expect(seen[0].url).toBe('/v1/audio/speech');
+		expect(seen[0].body).toEqual({
+			model: 'tts-1',
+			input: 'The second paragraph, longer.',
+			voice: 'af_bella',
+			response_format: 'mp3'
+		});
+		const [row] = await usageRows();
+		expect(row).toMatchObject({
+			characters: Array.from(text).length,
+			estimated: true,
+			requestId: null,
+			costUsd: 0
+		});
+	});
+
+	it('sends the key when one is saved, and maps the format to its type', async () => {
+		await setServer({ apiKeyEnc: encryptSecret(KEY), format: 'flac' });
+		let auth: string | undefined;
+		handler = (req, res) => {
+			auth = req.headers.authorization;
+			res.writeHead(200, { 'content-length': '5' });
+			res.end('AUDIO');
+		};
+		const text = oaiTexts()[0];
+		const res = await listen(0, {
+			hash: oaiHash(text, 'af_bella', 'flac')
+		});
+		expect(res.status).toBe(200);
+		expect(res.headers.get('content-type')).toBe('audio/flac');
+		expect(auth).toBe(`Bearer ${KEY}`);
+	});
+
+	it('tells the writer what to ask the site admin when the server is not allowed', async () => {
+		await setServer();
+		await pool.query(`delete from app_settings where key = 'llm-egress'`);
+		const res = await listen(0, { hash: oaiHash(oaiTexts()[0]) });
+		expect(res.status).toBe(502);
+		expect(await res.json()).toEqual({
+			kind: 'egress',
+			message:
+				'Codex is not allowed to connect to 127.0.0.1, because it is on a private or local network. Ask your site admin to allow it in the admin panel, under AI: either choose "Only allow the hosts listed below" and list 127.0.0.1 together with every other service writers use, since nothing else can be reached then, or choose "Allow any address" if only people the admin trusts use this Codex.'
+		});
+		expect(seen).toHaveLength(0);
+		expect(await usageRows()).toHaveLength(0);
+	});
+
+	it('refuses a hash made for the same voice on another server', async () => {
+		await setServer();
+		const text = oaiTexts()[0];
+		const other = speechChunkHash(text, {
+			provider: 'openai-compatible',
+			server: 'http://other.lan:8880',
+			voice: 'af_bella',
+			model: OAI.model,
+			format: OAI.format
+		});
+		expect((await listen(0, { hash: other })).status).toBe(409);
+		expect(seen).toHaveLength(0);
+	});
+
+	it('is not offered without a base URL', async () => {
+		await setServer({ endpoint: '' });
+		const res = await speechInfo.GET({
+			locals: { user: { id: ownerId } },
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
+		} as never);
+		expect((await res.json()).service).toBeNull();
 	});
 });

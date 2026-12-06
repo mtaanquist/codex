@@ -1,15 +1,18 @@
 import type { Database } from '../auth.ts';
 import { ownedScene } from '../scene-access.ts';
+import { originOf } from '../llm/config.ts';
 import {
 	EgressDeniedError,
 	EgressTimeoutError,
+	egressAdvice,
 	egressHttpRequest,
-	egressPolicy
+	endpointIsPrivate,
+	egressPolicy,
+	type EgressPolicy
 } from '../llm/egress.ts';
-import { contentTypeFor } from './elevenlabs.ts';
 import { logEvent } from '../log.ts';
 import { speechChunkHash, speechChunks } from '../../speech-text.ts';
-import { speechCharacterLimit, speechProviderFor } from './index.ts';
+import { speechCharacterLimit, speechContentType, speechProviderFor } from './index.ts';
 import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
 import { speechPreset } from './presets.ts';
 import { layerVoice, scopeVoices, voiceNotice, type VoiceScope } from './scope-voice.ts';
@@ -27,6 +30,15 @@ import { SpeechProviderError, type HttpRequest } from './types.ts';
 // A speech service answers within seconds; one silent for this long is stuck.
 // Far shorter than the egress default, which allows for slow local models.
 export const SPEECH_IDLE_TIMEOUT_MS = 30_000;
+// A server on the writer's own network may make speech slower than it plays
+// on a CPU, and many send nothing until the whole paragraph is made.
+export const LOCAL_SPEECH_IDLE_TIMEOUT_MS = 5 * 60_000;
+
+export async function speechIdleTimeoutMs(endpoint: string): Promise<number> {
+	return (await endpointIsPrivate(endpoint))
+		? LOCAL_SPEECH_IDLE_TIMEOUT_MS
+		: SPEECH_IDLE_TIMEOUT_MS;
+}
 
 export const MAX_PREVIOUS_IDS = 3;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -41,9 +53,9 @@ export function parsePreviousIds(raw: string | null): string[] | null {
 }
 
 // The voice the player reads with: the service voice, or null for a device
-// voice (the default is the device voice, or no key is saved, so the service
-// cannot be used). The voice chosen for the story or universe counts (see
-// scope-voice.ts).
+// voice (the default is the device voice, or the service is not set up enough
+// to use: no base URL, or no key for a service that needs one). The voice
+// chosen for the story or universe counts (see scope-voice.ts).
 export async function playerVoiceFor(
 	db: Database,
 	userId: string,
@@ -59,7 +71,7 @@ export async function playerVoiceFor(
 		chosen.universe,
 		chosen.story
 	);
-	const usable = !!view.provider && view.hasKey;
+	const usable = !!view.provider && view.connected;
 	const notice = voiceNotice(layered, usable);
 	if (layered.voice.kind === 'device' || !usable || !view.provider) {
 		return {
@@ -71,6 +83,8 @@ export async function playerVoiceFor(
 	return {
 		service: {
 			service: speechPreset(view.provider).label,
+			provider: view.provider,
+			server: originOf(view.endpoint),
 			voiceId: layered.voice.id,
 			voiceName: layered.voice.name,
 			model: view.model,
@@ -152,7 +166,14 @@ export async function listenToChunk(
 	}
 
 	const chunk = speechChunks(scene.bodyMd, speechCharacterLimit(provider, model))[index];
-	if (!chunk || speechChunkHash(chunk.text, { voice: voice.id, model, format }) !== req.hash) {
+	const hashed = speechChunkHash(chunk?.text ?? '', {
+		provider,
+		server: originOf(connection.endpoint),
+		voice: voice.id,
+		model,
+		format
+	});
+	if (!chunk || hashed !== req.hash) {
 		return refuse(409, 'changed', CHANGED_MESSAGE);
 	}
 
@@ -175,8 +196,11 @@ export async function listenToChunk(
 		);
 	}
 
+	let policy: EgressPolicy | undefined;
 	try {
-		const http = deps.http ?? egressHttpRequest(await egressPolicy(db), SPEECH_IDLE_TIMEOUT_MS);
+		policy = await egressPolicy(db);
+		const http =
+			deps.http ?? egressHttpRequest(policy, await speechIdleTimeoutMs(connection.endpoint));
 		const synthesis = await speechProviderFor(provider).synthesize(
 			{
 				text: chunk.text,
@@ -205,7 +229,7 @@ export async function listenToChunk(
 			// could label its reply anything.
 			'content-type': /^audio\/[\w.+-]+/i.test(synthesis.contentType)
 				? synthesis.contentType
-				: contentTypeFor(synthesis.format),
+				: speechContentType(provider, synthesis.format),
 			'cache-control': 'no-store'
 		};
 		if (synthesis.requestId && REQUEST_ID.test(synthesis.requestId)) {
@@ -231,7 +255,11 @@ export async function listenToChunk(
 			return refuse(502, err.kind, err.message);
 		}
 		if (err instanceof EgressDeniedError) {
-			return refuse(502, 'egress', `The voice service could not be reached: ${err.message}`);
+			return refuse(
+				502,
+				'egress',
+				policy ? egressAdvice(err, policy, connection.endpoint) : err.message
+			);
 		}
 		logEvent('error', 'speech.synthesize', {
 			error: err instanceof Error ? err.message : String(err)

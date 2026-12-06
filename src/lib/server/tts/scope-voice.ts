@@ -119,7 +119,7 @@ const LEVEL_PHRASE = { story: 'this story', universe: 'this universe' } as const
 // universe, in plain words, or null when it is.
 export function voiceNotice(layered: LayeredVoice, usable: boolean): string | null {
 	if (layered.voice.kind === 'provider' && !usable) {
-		return 'Your voice service has no saved API key, so a device voice reads instead. Enter the key in your Voice settings.';
+		return 'Your voice service is not fully set up (it needs its API key, or its base URL), so a device voice reads instead. Finish it in your Voice settings.';
 	}
 	if (!layered.skipped) return null;
 	const instead =
