@@ -41,6 +41,8 @@
 	import { searchScopeChanged, type WiderSearch } from '#lib/editor-search-scope';
 	import EditorToolbar from './EditorToolbar.svelte';
 	import CoauthorPanel from './CoauthorPanel.svelte';
+	import ScenePlayer from './ScenePlayer.svelte';
+	import { deviceSpeechAvailable } from '#lib/speech-device';
 	import SceneConflictBanner from './SceneConflictBanner.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
@@ -195,6 +197,12 @@
 	function toggleCoauthor() {
 		coauthorOpen = !coauthorOpen;
 	}
+
+	// Listen: the player that reads the scene aloud with the device's voices.
+	// Offered only where the browser has a speech API, which is known after mount.
+	let speechAvailable = $state(false);
+	let listenOpen = $state(false);
+	let listenButton = $state<HTMLButtonElement>();
 
 	// The editor owns the value after mount; the page keys this component by
 	// scene id, so a different scene means a fresh instance.
@@ -644,6 +652,7 @@
 	const flushTitle = autosave.flushSoon;
 
 	onMount(() => {
+		speechAvailable = !compact && deviceSpeechAvailable();
 		view = new EditorView({
 			parent: editorEl,
 			state: EditorState.create({
@@ -759,7 +768,20 @@
 			{onToggleCommandMarkers}
 			onCoauthor={assistantContinuation && storyId ? toggleCoauthor : undefined}
 			coauthorActive={coauthorOpen}
+			onListen={speechAvailable ? () => (listenOpen = !listenOpen) : undefined}
+			listenActive={listenOpen}
+			bind:listenButton
 		/>
+		{#if listenOpen}
+			<ScenePlayer
+				getText={() => (view ? storedText(view.state).text : '')}
+				language={writingLanguage}
+				onClose={() => {
+					listenOpen = false;
+					listenButton?.focus();
+				}}
+			/>
+		{/if}
 		{#if coauthorOpen}
 			<CoauthorPanel
 				getView={() => view}

@@ -127,8 +127,9 @@ export function renderEpubMarkdown(markdown: string): string {
 }
 
 // The words of a markdown snippet with every bit of markup dropped, for a
-// place that shows a short text inside a link (a shelf card): link text stays,
-// images go, and each block ends on its own line.
+// place that shows a short text inside a link (a shelf card) and for the text
+// a scene is read aloud from (speech-text.ts): link text stays, images go,
+// paragraph markers and page breaks go, and each block ends on its own line.
 export function markdownToPlainText(markdown: string): string {
 	const lines: string[] = [];
 	for (const token of publicRenderer.parse(markdown, {})) {

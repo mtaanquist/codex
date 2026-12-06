@@ -10,6 +10,28 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 text-to-speech, device voices (2026-12-06, `feat/tts-device-voice`,
+#1750 #1751). The text prep reuses `markdownToPlainText` (the public renderer,
+so the \center/\indent/\page plugins already strip their markers and images
+already drop) after cutting `TODO:` lines with `findTodoLines`; mentions,
+comments and selection marks are not in `body_md`, so there was nothing else
+to strip. The chunk hash is SHA-256 over a stable JSON of the prepared text
+and voice options, with a small pure implementation (`src/lib/sha256.ts`)
+rather than `crypto.subtle`, which is missing on plain-http self-hosted
+origins (the same reason `text-hash.ts` is pure); `cyrb53` was too short for a
+cache key. The queue is a pure step function (state, event) -> (state,
+effects) with a turn counter so a late end or `interrupted` error from a
+cancelled utterance is ignored. Chunks were first packed greedily up to the
+limit, but an edit early in a scene then shifted every later boundary and
+changed every later hash, so each paragraph is now its own chunk (split only
+when over the limit). The device backend speaks a paragraph as sentence pieces
+of about 220 characters, since Chrome's online voices stop after about 15
+seconds of one utterance without an end event; on Android, where pause() drops
+the utterance, Pause cancels and Play restarts the paragraph. The player snapshots the paragraphs on each
+start from idle; edits made while it reads are heard after Stop and Play.
+Deferred on purpose: following along in the editor (the `boundary` event),
+starting from the cursor, and the server backend.
+
 v4.3.0 speech provider interface and ElevenLabs adapter (2026-12-06,
 `feat/tts-provider`, #1752). Server only, under `src/lib/server/tts/`. The
 interface follows the Assistant adapters: the connection (endpoint and key)

@@ -477,7 +477,10 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	// so "continue from here" has something to continue from.
 	await page.locator('.cm-content').click();
 	await page.keyboard.press('ControlOrMeta+End');
-	await page.locator('.md-coauthor').click();
+	await page
+		.getByRole('toolbar', { name: 'Formatting' })
+		.getByRole('button', { name: 'Write', exact: true })
+		.click();
 	await expect(page.locator('.coauthor-ref')).toContainText('Continuing from:');
 	await expect(page.locator('.coauthor-ref')).toContainText('The gate stood open.');
 	await page.getByRole('button', { name: 'Remove the reference' }).click();
