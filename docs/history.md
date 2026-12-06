@@ -37,6 +37,13 @@ walk over every four-event sequence checking invariants (one speak per
 step, speak only while playing and at the current turn). Also: a non-OK
 `/api/speech` reply now throws in `loadPlayerVoice`, so a 500 or 401 during
 the 409 refresh keeps the refusal instead of reading as "voice removed".
+From the review of that PR: Play from stopped carries the paragraph count of
+the editor's text, so Next and Previous work during the save wait even on the
+first Play after opening (the count is checked again once the save lands); a
+backend that throws turns into a paragraph failure; a device voice picked
+while the service voice is being looked up is kept; and the event walk also
+checks that the service voice reads nothing in before that turn's save
+landed and that a mid-reading switch keeps the place.
 
 v4.3.0 review round 2 fixes (2026-12-06, `fix/v4-3-review-r2`, #2100 to
 #2107). Play now waits for the save only on a start from idle, and a press

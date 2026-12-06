@@ -56,10 +56,16 @@ export type PlayerState = {
 	empty: boolean;
 	// The save Play waits for has taken longer than SAVE_WAIT_MS.
 	slowSave: boolean;
+	// The writer picked a voice in the player, so the lookup on open does not
+	// replace it with the service voice.
+	voicePicked: boolean;
 };
 
 export type PlayerEvent =
-	| { type: 'play' }
+	// count: paragraphs in the editor's text now, so Next and Previous work
+	// during the save wait on the first Play; the text is read in again once
+	// the save lands.
+	| { type: 'play'; count?: number }
 	| { type: 'pause' }
 	| { type: 'stop' }
 	| { type: 'next' }
@@ -105,7 +111,8 @@ export function initialPlayer({
 		deviceAvailable,
 		held: false,
 		empty: false,
-		slowSave: false
+		slowSave: false,
+		voicePicked: false
 	};
 }
 
@@ -156,7 +163,17 @@ export function stepPlayer(
 	if (state.status === 'closed') return same;
 	switch (event.type) {
 		case 'play':
-			if (stopped(state)) return begin(state);
+			if (stopped(state)) {
+				if (event.count === undefined) return begin(state);
+				if (event.count === 0) {
+					return {
+						state: { ...state, status: 'idle', count: 0, index: 0, empty: true },
+						effects: []
+					};
+				}
+				const index = Math.min(state.index, event.count - 1);
+				return begin({ ...state, count: event.count, index });
+			}
 			if (state.status === 'paused') {
 				if (state.held) return speakAt(state, state.index);
 				return { state: { ...state, status: 'playing' }, effects: [{ kind: 'resume' }] };
@@ -197,7 +214,10 @@ export function stepPlayer(
 				effects: [{ kind: 'cancel' }]
 			};
 		case 'voiceChanged':
-			if (event.voice === state.voice) return same;
+			if (event.voice === state.voice) {
+				return state.voicePicked ? same : { state: { ...state, voicePicked: true }, effects: [] };
+			}
+			state = { ...state, voicePicked: true };
 			if (reading(state)) {
 				return {
 					state: {
@@ -211,14 +231,22 @@ export function stepPlayer(
 				};
 			}
 			if (waiting(state)) return begin({ ...state, voice: event.voice });
-			return { state: { ...state, voice: event.voice }, effects: [] };
+			// A failure belongs to the voice switched away from.
+			return {
+				state: {
+					...state,
+					voice: event.voice,
+					status: state.status === 'failed' ? 'idle' : state.status
+				},
+				effects: []
+			};
 		case 'serviceVoice':
 			if (state.status === 'loading') {
 				return {
 					state: {
 						...state,
 						status: 'idle',
-						voice: event.available ? 'service' : state.voice
+						voice: event.available && !state.voicePicked ? 'service' : state.voice
 					},
 					effects: []
 				};
@@ -262,7 +290,9 @@ export function stepPlayer(
 			return { state: { ...state, index: 0, status: 'idle', turn, held: false }, effects: [] };
 		}
 		case 'paragraphFailed':
-			if (event.turn !== state.turn || !reading(state)) return same;
+			// Also while starting: the backend threw on being handed the text.
+			if (event.turn !== state.turn) return same;
+			if (!reading(state) && state.status !== 'starting') return same;
 			return {
 				state: { ...state, status: 'failed', turn: state.turn + 1, held: false },
 				effects: [{ kind: 'cancel' }]
@@ -322,20 +352,28 @@ export function createSpeechPlayer(opts: {
 				return;
 			}
 			case 'load':
-				paragraphs = opts.load();
-				active = opts.backendFor(effect.voice);
-				active.prepare?.(paragraphs);
+				try {
+					paragraphs = opts.load();
+					active = opts.backendFor(effect.voice);
+					active.prepare?.(paragraphs);
+				} catch {
+					return dispatch({ type: 'paragraphFailed', turn: effect.turn });
+				}
 				return dispatch({ type: 'loaded', turn: effect.turn, count: paragraphs.length });
 			case 'speak': {
 				const { turn } = effect;
-				active.speak(
-					paragraphs[effect.index],
-					{
-						ended: () => dispatch({ type: 'paragraphEnded', turn }),
-						failed: () => dispatch({ type: 'paragraphFailed', turn })
-					},
-					effect.index
-				);
+				try {
+					active.speak(
+						paragraphs[effect.index],
+						{
+							ended: () => dispatch({ type: 'paragraphEnded', turn }),
+							failed: () => dispatch({ type: 'paragraphFailed', turn })
+						},
+						effect.index
+					);
+				} catch {
+					dispatch({ type: 'paragraphFailed', turn });
+				}
 				return;
 			}
 			case 'pause':
@@ -363,8 +401,8 @@ export function createSpeechPlayer(opts: {
 		} finally {
 			pending.length = 0;
 			running = false;
+			opts.onChange(state);
 		}
-		opts.onChange(state);
 	}
 
 	return {
@@ -372,7 +410,13 @@ export function createSpeechPlayer(opts: {
 			return state;
 		},
 		dispatch,
-		play: () => dispatch({ type: 'play' }),
+		// A fresh start learns the paragraph count from the text now.
+		play: () =>
+			dispatch(
+				state.status === 'idle' || state.status === 'failed'
+					? { type: 'play', count: opts.load().length }
+					: { type: 'play' }
+			),
 		pause: () => dispatch({ type: 'pause' }),
 		stop: () => dispatch({ type: 'stop' }),
 		next: () => dispatch({ type: 'next' }),

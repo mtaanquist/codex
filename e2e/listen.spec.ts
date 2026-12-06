@@ -578,3 +578,65 @@ test('switching to a device voice mid-reading keeps the place', async ({ page })
 	await expect.poll(() => page.evaluate(() => window.spoken.at(-1)?.text)).toBe('Second.');
 	expect(await page.evaluate(() => window.spoken.at(-1)?.voice)).toBe('local-1');
 });
+
+test('Next during the first save wait after opening picks where reading starts', async ({
+	page
+}) => {
+	await stubSpeech(page);
+	await page.addInitScript(() => {
+		HTMLMediaElement.prototype.play = () => Promise.resolve();
+		HTMLMediaElement.prototype.pause = function () {};
+		Object.defineProperty(window, 'MediaSource', { value: undefined, configurable: true });
+	});
+	await page.route(/\/api\/speech(\?|$)/, (route) =>
+		route.fulfill({
+			json: {
+				service: {
+					service: 'ElevenLabs',
+					voiceId: 'voice-1',
+					voiceName: 'Narrator',
+					model: 'eleven_multilingual_v2',
+					format: 'mp3_44100_64',
+					limit: 10000
+				},
+				deviceVoiceName: null,
+				notice: null
+			}
+		})
+	);
+	const paths: string[] = [];
+	await page.route('**/api/scenes/*/speech/*', (route) => {
+		paths.push(new URL(route.request().url()).pathname);
+		return route.fulfill({ body: silentWav(), headers: { 'content-type': 'audio/wav' } });
+	});
+	await openNewScene(page, `First wait ${Date.now()}`);
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('One paragraph.');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('Another paragraph.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	// Saves from here on take 2.5 seconds to land.
+	let saves = 0;
+	await page.route(/\/api\/scenes\/[0-9a-f-]+$/, async (route) => {
+		if (route.request().method() !== 'PUT') return route.fallback();
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		saves++;
+		return route.fallback();
+	});
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	await expect(player.getByLabel('Voice')).toHaveValue('service');
+	await page.locator('.cm-content').click();
+	await page.keyboard.press('Control+End');
+	await page.keyboard.type(' More.');
+
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await player.getByRole('button', { name: 'Next paragraph' }).click();
+	await expect(player).toContainText('Paragraph 2 of 2');
+	expect(paths).toEqual([]);
+	await expect.poll(() => saves, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+	await expect.poll(() => paths.length).toBeGreaterThan(0);
+	expect(paths[0]).toMatch(/\/speech\/1$/);
+	await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+});

@@ -256,7 +256,52 @@ describe('stepPlayer: the save wait', () => {
 	});
 });
 
+describe('stepPlayer: a freshly opened player', () => {
+	// The first Play learns the count from the editor's text, so Next and
+	// Previous work during its save wait.
+	it('moves the start point during the first save wait', () => {
+		const { state, effects } = play(service, [
+			{ type: 'play', count: 3 },
+			ev('next'),
+			ev('next'),
+			ev('previous'),
+			saved,
+			loaded3
+		]);
+		expect(state).toMatchObject({ status: 'playing', index: 1 });
+		expect(spoken(effects)).toEqual([1]);
+	});
+
+	it('clamps to the text read in after the save when it got shorter', () => {
+		const { state } = play(service, [
+			{ type: 'play', count: 3 },
+			ev('next'),
+			ev('next'),
+			saved,
+			{ type: 'loaded', turn: '$turn', count: 2 }
+		]);
+		expect(state).toMatchObject({ status: 'playing', index: 1, count: 2 });
+	});
+
+	it('says there is nothing to read without waiting for a save', () => {
+		const { state, effects } = play(service, [{ type: 'play', count: 0 }]);
+		expect(state).toMatchObject({ status: 'idle', empty: true });
+		expect(effects).toEqual([]);
+	});
+
+	it('keeps a device voice picked while the service voice was being looked up', () => {
+		const opening = initialPlayer({ loading: true });
+		const kept = play(opening, [voice('device'), { type: 'serviceVoice', available: true }]);
+		expect(kept.state).toMatchObject({ status: 'idle', voice: 'device' });
+	});
+});
+
 describe('stepPlayer: switching voice', () => {
+	it('clears a failure when switching voice', () => {
+		const { state } = play(service, [ev('play'), saved, loaded3, failed, voice('device')]);
+		expect(state).toMatchObject({ status: 'idle', voice: 'device', index: 0 });
+	});
+
 	// #2111: the place is kept, and the next Play uses the new voice.
 	it('stops at the current paragraph when switching voice mid-reading', () => {
 		const at2 = play(service, [ev('play'), saved, loaded3, ended, ended]).state;
@@ -365,6 +410,7 @@ describe('stepPlayer: Stop, close and late events', () => {
 	it('stays consistent over every short sequence of events', () => {
 		const pool: Scripted[] = [
 			ev('play'),
+			{ type: 'play', count: 3 },
 			ev('pause'),
 			ev('stop'),
 			ev('next'),
@@ -384,6 +430,22 @@ describe('stepPlayer: Stop, close and late events', () => {
 				const { state: next, effects } = play(state, [event]);
 				expect(next.index).toBeGreaterThanOrEqual(0);
 				if (next.count > 0) expect(next.index).toBeLessThan(next.count);
+				// #2088: the service voice reads the text in only once the save of
+				// this very turn has landed.
+				for (const effect of effects) {
+					if (effect.kind === 'load' && effect.voice === 'service') {
+						expect(event).toMatchObject({ type: 'saveDone', turn: '$turn' });
+						expect(effect.turn).toBe(state.turn);
+					}
+				}
+				// #2111: a switch of voice mid-reading keeps the place.
+				if (
+					event.type === 'voiceChanged' &&
+					event.voice !== state.voice &&
+					(state.status === 'playing' || state.status === 'paused')
+				) {
+					expect(next.index).toBe(state.index);
+				}
 				const speaks = effects.filter((effect) => effect.kind === 'speak');
 				expect(speaks.length).toBeLessThanOrEqual(1);
 				for (const speak of speaks) {
@@ -537,6 +599,39 @@ describe('createSpeechPlayer', () => {
 		t.player.next();
 		first.ended();
 		expect(t.player.state.index).toBe(1);
+	});
+
+	it('lets Next move the start during the first save wait after opening', async () => {
+		const t = setup();
+		t.player.play();
+		t.player.next();
+		expect(t.player.state).toMatchObject({ status: 'saving', index: 1, count: 3 });
+		t.release();
+		await Promise.resolve();
+		expect(t.log.at(-1)).toBe('service:speak Two.');
+	});
+
+	it('turns a backend that throws into a failure, and still reports it', () => {
+		const seen: string[] = [];
+		const broken: SpeechBackend = {
+			speak: () => {
+				throw new Error('no voice');
+			},
+			pause: () => {},
+			resume: () => {},
+			cancel: () => {}
+		};
+		const player = createSpeechPlayer({
+			initial: initialPlayer(),
+			backendFor: () => broken,
+			load: () => ['A'],
+			onChange: (state) => seen.push(state.status)
+		});
+		player.play();
+		expect(player.state.status).toBe('failed');
+		expect(seen).toEqual(['failed']);
+		player.play();
+		expect(seen).toEqual(['failed', 'failed']);
 	});
 
 	it('runs nothing after close', async () => {

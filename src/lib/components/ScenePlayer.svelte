@@ -184,6 +184,7 @@
 			voiceURI = value;
 			rememberVoice(voiceURI || null);
 		}
+		serviceError = null;
 		player.dispatch({ type: 'voiceChanged', voice });
 	}
 
