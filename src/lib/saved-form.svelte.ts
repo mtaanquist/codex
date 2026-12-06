@@ -12,6 +12,7 @@ import {
 	SAVE_TIME_LIMIT_MS
 } from '#lib/autosave-form';
 import { editedNames, keepEdited } from '#lib/edited-fields';
+import { focusIsBeingRestored } from '#lib/enhance';
 import { limitTime } from '#lib/submit-time-limit';
 
 // The settings forms that save with a Save button and post only the fields
@@ -405,6 +406,38 @@ export async function changeConnection(opts: {
 	await applyAction(result);
 	await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 	return outcome;
+}
+
+// A base URL box's change event also fires when kit's focus reset blurs it
+// for a moment while another save lands; that is not the writer leaving the
+// box, so the change waits for the real blur.
+const heldBoxes = new WeakSet<HTMLInputElement>();
+export function onRealChange(box: HTMLInputElement, run: () => void) {
+	// A real change event covers a blur the box was waiting for.
+	heldBoxes.delete(box);
+	queueMicrotask(() => {
+		if (!focusIsBeingRestored(box)) {
+			run();
+			return;
+		}
+		if (heldBoxes.has(box)) return;
+		heldBoxes.add(box);
+		box.addEventListener('blur', () => heldBoxes.delete(box) && run(), { once: true });
+	});
+}
+
+// The origin and host of a URL; both empty for no URL, null for text that
+// is not one (the server refuses it, so nothing is cleared).
+export function urlParts(url: string): { origin: string; host: string } | null {
+	if (!url) return { origin: '', host: '' };
+	try {
+		// Read once and dropped, so nothing reactive is needed.
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const { origin, hostname } = new URL(url);
+		return { origin, host: hostname };
+	} catch {
+		return null;
+	}
 }
 
 // A change of connection clears what belonged to the old one, so it waits
