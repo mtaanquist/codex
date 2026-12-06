@@ -1,0 +1,573 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
+import { asc, eq } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import pg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import type { JobWithMetadata } from 'pg-boss';
+import * as schema from '../../src/lib/server/db/schema';
+import {
+	chapters,
+	notifications,
+	sceneAudioChunks,
+	scenes,
+	speechUsage,
+	stories,
+	universes,
+	users
+} from '../../src/lib/server/db/schema';
+import type { Database } from '../../src/lib/server/auth';
+import { ObjectNotFoundError, type AssetObjectStore } from '../../src/lib/server/assets';
+import { encryptSecret } from '../../src/lib/server/crypto';
+import { saveEgressPolicy } from '../../src/lib/server/llm/egress';
+import { saveSavedAudioLimit } from '../../src/lib/server/settings';
+import { saveChunk, type SpeechAudioStore } from '../../src/lib/server/tts/saved-audio';
+import {
+	CHANGED_MESSAGE,
+	estimateNarration,
+	narrate,
+	NO_BUCKET_MESSAGE,
+	NO_SERVICE_MESSAGE,
+	SAVING_OFF_MESSAGE
+} from '../../src/lib/server/tts/narrate';
+import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
+import { createHandlers, type WorkerDeps } from '../../src/worker/handlers';
+import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+
+// Narrating a chapter or a story ahead of time: the estimate counts only what
+// is not saved yet, the run saves every chunk, and it stops cleanly at the
+// spend cap, the saved-audio limit and a Stop. The speech service is a fake
+// server over HTTP, the bucket a map.
+
+process.env.APP_SECRET = process.env.APP_SECRET || 'speech-narrate-secret';
+
+const pool = new pg.Pool({ connectionString: TEST_DATABASE_URL });
+const db = drizzle(pool, { schema }) as unknown as Database;
+
+const MODEL = 'eleven_multilingual_v2';
+const FORMAT = 'mp3_44100_64';
+const ONE = 'First paragraph of one.\n\nSecond paragraph of one.\n\nThird paragraph of one.';
+const TWO = 'First paragraph of two.\n\nSecond paragraph of two.';
+const THREE = 'Only paragraph of three, outside the chapter.';
+const AUDIO = 'AUDIO-BYTES';
+
+type Seen = { url: string; body: Record<string, unknown> };
+let server: Server;
+let fakeEndpoint: string;
+let seen: Seen[] = [];
+let handler: (req: IncomingMessage, res: ServerResponse) => void;
+
+const objects = new Map<string, Buffer>();
+const store: AssetObjectStore = {
+	async put(key, body) {
+		objects.set(key, body);
+	},
+	async upload() {
+		throw new Error('not used');
+	},
+	async get(key) {
+		const body = objects.get(key);
+		if (!body) throw new ObjectNotFoundError(key);
+		return Readable.from([body]);
+	},
+	async remove(key) {
+		objects.delete(key);
+	}
+};
+const audio: SpeechAudioStore = { store, prefix: 'test-assets' };
+
+let ownerId: string;
+let storyId: string;
+let chapterId: string;
+let sceneIds: string[];
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	await migrate(db, { migrationsFolder: 'drizzle' });
+	server = createServer((req, res) => {
+		let body = '';
+		req.on('data', (part) => (body += part));
+		req.on('end', () => {
+			seen.push({ url: req.url ?? '', body: body ? JSON.parse(body) : {} });
+			handler(req, res);
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	fakeEndpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+async function setVoice(extra: Record<string, unknown> = {}) {
+	await db
+		.update(users)
+		.set({
+			voiceConfig: {
+				provider: 'elevenlabs',
+				endpoint: fakeEndpoint,
+				apiKeyEnc: encryptSecret('sk-key'),
+				voice: { id: 'voice-1', name: 'Narrator' },
+				...extra
+			}
+		})
+		.where(eq(users.id, ownerId));
+}
+
+const speechCalls = () => seen.filter((call) => call.url.includes('/v1/text-to-speech/'));
+
+beforeEach(async () => {
+	await pool.query(
+		'truncate table scene_audio_chunks, pending_object_deletions, speech_usage, notifications, scenes, chapters, stories, universes, users cascade'
+	);
+	objects.clear();
+	await saveSavedAudioLimit(db, null);
+	await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
+	const [owner] = await db
+		.insert(users)
+		.values({ email: 'narrate@example.com', displayName: 'N', passwordHash: 'x', role: 'user' })
+		.returning();
+	ownerId = owner.id;
+	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
+	const [story] = await db
+		.insert(stories)
+		.values({ universeId: universe.id, ownerId, title: 'Tides' })
+		.returning();
+	storyId = story.id;
+	const [chapter] = await db
+		.insert(chapters)
+		.values({ storyId, position: 0, title: 'Arrival' })
+		.returning();
+	chapterId = chapter.id;
+	const rows = await db
+		.insert(scenes)
+		.values([
+			{ storyId, chapterId, positionInChapter: 0, globalPosition: 1, bodyMd: ONE },
+			{ storyId, chapterId, positionInChapter: 1, globalPosition: 2, bodyMd: TWO },
+			{ storyId, globalPosition: 3, bodyMd: THREE }
+		])
+		.returning({ id: scenes.id });
+	sceneIds = rows.map((row) => row.id);
+	await setVoice({ pricePer1kCharsUsd: 1 });
+	seen = [];
+	handler = (req, res) => {
+		if (req.url?.startsWith('/v1/user/subscription')) {
+			res.writeHead(200, { 'content-type': 'application/json' });
+			res.end(JSON.stringify({ character_count: 900, character_limit: 1000 }));
+			return;
+		}
+		res.writeHead(200, {
+			'content-type': 'audio/mpeg',
+			'request-id': `req-${speechCalls().length}`
+		});
+		res.end(AUDIO);
+	};
+});
+
+afterAll(async () => {
+	await pool.query(`delete from app_settings where key in ('llm-egress', 'saved_audio_limit')`);
+	server.closeAllConnections();
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	await pool.end();
+});
+
+const texts = (body: string) => speechChunks(body, 10_000).map((chunk) => chunk.text);
+const hashOf = (text: string) =>
+	speechChunkHash(text, {
+		provider: 'elevenlabs',
+		server: fakeEndpoint,
+		voice: 'voice-1',
+		model: MODEL,
+		format: FORMAT
+	});
+const length = (text: string) => Array.from(text).length;
+
+async function saveDirect(sceneId: string, text: string, requestId: string | null = null) {
+	await saveChunk(db, audio, {
+		userId: ownerId,
+		sceneId,
+		hash: hashOf(text),
+		voiceKey: hashOf(''),
+		contentType: 'audio/mpeg',
+		requestId,
+		characters: length(text),
+		bytes: Buffer.from(AUDIO)
+	});
+}
+
+function run(
+	opts: {
+		chapter?: boolean;
+		signal?: AbortSignal;
+		store?: SpeechAudioStore | null;
+		expect?: { voiceKey: string; price: number | null };
+	} = {}
+) {
+	return narrate(
+		db,
+		{
+			userId: ownerId,
+			scope: opts.chapter ? { storyId, chapterId } : { storyId },
+			expect: opts.expect,
+			timeZone: 'UTC',
+			signal: opts.signal
+		},
+		{ audio: opts.store === undefined ? audio : opts.store }
+	);
+}
+
+const savedRows = () => db.select().from(sceneAudioChunks).orderBy(asc(sceneAudioChunks.createdAt));
+
+describe('estimateNarration', () => {
+	it('counts only the chunks not saved yet, and what the service says is left', async () => {
+		const [first] = texts(ONE);
+		await saveDirect(sceneIds[0], first);
+		const estimate = await estimateNarration(
+			db,
+			ownerId,
+			{ storyId, chapterId },
+			{ timeZone: 'UTC', audio }
+		);
+		if (!estimate.available) throw new Error(estimate.message);
+		const unsaved = [...texts(ONE).slice(1), ...texts(TWO)];
+		const characters = unsaved.reduce((sum, text) => sum + length(text), 0);
+		expect(estimate.scenes).toBe(2);
+		expect(estimate.chunks).toBe(5);
+		expect(estimate.saved).toBe(1);
+		expect(estimate.characters).toBe(characters);
+		expect(estimate.costUsd).toBeCloseTo(characters / 1000);
+		expect(estimate.credits?.remaining).toBe(100);
+		expect(estimate.voiceName).toBe('Narrator');
+		// Nothing was read aloud for the estimate.
+		expect(speechCalls()).toHaveLength(0);
+	});
+
+	it('names no cost without a price', async () => {
+		await setVoice();
+		const estimate = await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio });
+		if (!estimate.available) throw new Error(estimate.message);
+		expect(estimate.costUsd).toBeNull();
+		expect(estimate.scenes).toBe(3);
+	});
+
+	it('is not offered without a bucket, with saving off, or with a device voice', async () => {
+		expect(
+			await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio: null })
+		).toEqual({ available: false, message: NO_BUCKET_MESSAGE });
+		await saveSavedAudioLimit(db, 0);
+		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
+			available: false,
+			message: SAVING_OFF_MESSAGE
+		});
+		await saveSavedAudioLimit(db, null);
+		await db
+			.update(users)
+			.set({
+				voiceConfig: {
+					provider: 'elevenlabs',
+					endpoint: fakeEndpoint,
+					apiKeyEnc: encryptSecret('sk-key')
+				}
+			})
+			.where(eq(users.id, ownerId));
+		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
+			available: false,
+			message: NO_SERVICE_MESSAGE
+		});
+	});
+});
+
+describe('narrate', () => {
+	it('saves every chunk of the chapter, in order, with continuity within a scene', async () => {
+		const before = await db.select({ bodyMd: scenes.bodyMd }).from(scenes);
+		const result = await run({ chapter: true });
+		expect(result).toMatchObject({ outcome: 'done', scenes: 2, completed: 2, made: 5 });
+		const rows = await savedRows();
+		expect(rows.map((row) => row.hash).sort()).toEqual(
+			[...texts(ONE), ...texts(TWO)].map(hashOf).sort()
+		);
+		expect(rows.every((row) => objects.get(row.storageKey)?.toString() === AUDIO)).toBe(true);
+		// The scene outside the chapter was not read.
+		expect(rows.some((row) => row.sceneId === sceneIds[2])).toBe(false);
+
+		const calls = speechCalls();
+		expect(calls.map((call) => call.body.text)).toEqual([...texts(ONE), ...texts(TWO)]);
+		expect(calls.map((call) => call.body.previous_request_ids ?? [])).toEqual([
+			[],
+			['req-1'],
+			['req-1', 'req-2'],
+			// A new scene starts afresh.
+			[],
+			['req-4']
+		]);
+		// Every request was held against the month and settled.
+		expect(await db.select().from(speechUsage)).toHaveLength(5);
+		// No scene text changed.
+		expect(await db.select({ bodyMd: scenes.bodyMd }).from(scenes)).toEqual(before);
+	});
+
+	it('skips what is saved, carrying a saved chunk on for continuity', async () => {
+		const [first] = texts(ONE);
+		await saveDirect(sceneIds[0], first, 'saved-1');
+		const result = await run({ chapter: true });
+		expect(result).toMatchObject({ outcome: 'done', made: 4 });
+		const calls = speechCalls();
+		expect(calls[0].body.text).toBe(texts(ONE)[1]);
+		expect(calls[0].body.previous_request_ids).toEqual(['saved-1']);
+		// Run again: nothing left to read.
+		seen = [];
+		expect(await run({ chapter: true })).toMatchObject({ outcome: 'done', made: 0 });
+		expect(speechCalls()).toHaveLength(0);
+	});
+
+	it('stops cleanly at the spend cap, keeping what it saved', async () => {
+		const [first, second] = texts(ONE);
+		// Room for the first two paragraphs and no more.
+		const cap = (length(first) + length(second) + 1) / 1000;
+		await setVoice({ pricePer1kCharsUsd: 1, spendCapUsd: cap });
+		const result = await run();
+		expect(result.outcome).toBe('cap');
+		expect(result.message).toMatch(/monthly spend cap/);
+		expect(result.made).toBe(2);
+		expect(await savedRows()).toHaveLength(2);
+		expect(speechCalls()).toHaveLength(2);
+		expect(await db.select().from(speechUsage)).toHaveLength(2);
+	});
+
+	it('stops cleanly at the saved-audio limit, before reading what it could not save', async () => {
+		await saveSavedAudioLimit(db, AUDIO.length * 2);
+		const result = await run();
+		expect(result.outcome).toBe('limit');
+		expect(result.message).toMatch(/saved audio reached the limit/);
+		expect(result.made).toBe(2);
+		expect(speechCalls()).toHaveLength(2);
+		expect(await savedRows()).toHaveLength(2);
+	});
+
+	it('stops when it is cancelled, keeping what it saved', async () => {
+		const controller = new AbortController();
+		const reply = handler;
+		handler = (req, res) => {
+			// The writer presses Stop while the second paragraph is being read.
+			if (speechCalls().length === 2) {
+				controller.abort();
+				res.destroy();
+				return;
+			}
+			reply(req, res);
+		};
+		const result = await run({ signal: controller.signal });
+		expect(result.outcome).toBe('stopped');
+		expect(result.made).toBe(1);
+		expect(await savedRows()).toHaveLength(1);
+	});
+
+	it('refuses without a bucket, and when the settings changed since the estimate', async () => {
+		expect(await run({ store: null })).toMatchObject({
+			outcome: 'unavailable',
+			message: NO_BUCKET_MESSAGE,
+			made: 0
+		});
+		expect(
+			await run({ expect: { voiceKey: hashOf(''), price: 2 } }) // the writer saw $2
+		).toMatchObject({ outcome: 'changed', message: CHANGED_MESSAGE, made: 0 });
+		expect(speechCalls()).toHaveLength(0);
+		expect(await savedRows()).toHaveLength(0);
+	});
+
+	// Runs the whole story, calling change once the first scene is done.
+	function runChanging(change: () => Promise<void>) {
+		return narrate(
+			db,
+			{
+				userId: ownerId,
+				scope: { storyId },
+				timeZone: 'UTC',
+				onProgress: async ({ completed }) => {
+					if (completed === 1) await change();
+				}
+			},
+			{ audio }
+		);
+	}
+
+	it('stops at the next scene when the cap is lowered while it runs', async () => {
+		await setVoice({ pricePer1kCharsUsd: 1, spendCapUsd: 100 });
+		const result = await runChanging(() => setVoice({ pricePer1kCharsUsd: 1, spendCapUsd: 0.01 }));
+		expect(result).toMatchObject({ outcome: 'cap', completed: 1, made: 3 });
+		expect(speechCalls()).toHaveLength(3);
+	});
+
+	it('stops at the next scene when the key is taken out while it runs', async () => {
+		const result = await runChanging(async () => {
+			await db
+				.update(users)
+				.set({
+					voiceConfig: {
+						provider: 'elevenlabs',
+						endpoint: fakeEndpoint,
+						voice: { id: 'voice-1', name: 'Narrator' },
+						pricePer1kCharsUsd: 1
+					}
+				})
+				.where(eq(users.id, ownerId));
+		});
+		expect(result).toMatchObject({
+			outcome: 'unavailable',
+			message: NO_SERVICE_MESSAGE,
+			completed: 1,
+			made: 3
+		});
+		expect(speechCalls()).toHaveLength(3);
+	});
+
+	it('stops at the next scene when the voice or price changes while it runs', async () => {
+		const result = await runChanging(() => setVoice({ pricePer1kCharsUsd: 2 }));
+		expect(result).toMatchObject({ outcome: 'changed', message: CHANGED_MESSAGE, made: 3 });
+	});
+
+	it('stops for good when the audio cannot be saved, rather than buying it again', async () => {
+		const put = store.put;
+		store.put = async () => {
+			throw new Error('bucket refused');
+		};
+		try {
+			const result = await run();
+			expect(result).toMatchObject({ outcome: 'failed', retryable: false, made: 0 });
+			expect(result.message).toMatch(/could not be saved/);
+			expect(speechCalls()).toHaveLength(1);
+		} finally {
+			store.put = put;
+		}
+	});
+
+	it('counts only scenes with something to read', async () => {
+		await db.insert(scenes).values({ storyId, globalPosition: 4, bodyMd: 'TODO: later' });
+		const estimate = await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio });
+		if (!estimate.available) throw new Error(estimate.message);
+		expect(estimate.scenes).toBe(3);
+		expect(await run()).toMatchObject({ outcome: 'done', scenes: 3, completed: 3 });
+	});
+
+	it('passes a service failure on in plain words', async () => {
+		handler = (_req, res) => {
+			res.writeHead(401, { 'content-type': 'application/json' });
+			res.end(JSON.stringify({ detail: { status: 'invalid_api_key' } }));
+		};
+		const result = await run();
+		expect(result.outcome).toBe('failed');
+		expect(result.retryable).toBe(false);
+		expect(result.message).toMatch(/API key/);
+		// A refused request was not billed.
+		expect(await db.select().from(speechUsage)).toHaveLength(0);
+	});
+});
+
+describe('the narrate job', () => {
+	function harness() {
+		const completed: { id: string; data: unknown }[] = [];
+		const boss = {
+			async complete(_queue: string, id: string, data: unknown) {
+				completed.push({ id, data });
+				return null;
+			},
+			async send() {
+				return null;
+			},
+			async getJobById() {
+				return null;
+			}
+		} as unknown as WorkerDeps['boss'];
+		const handlers = createHandlers({
+			db,
+			boss,
+			origin: 'https://codex.test',
+			services: { narrate: (database, input) => narrate(database, input, { audio }) }
+		});
+		return { handlers, completed };
+	}
+
+	function job<T>(data: T): JobWithMetadata<T> {
+		return {
+			id: randomUUID(),
+			name: 'speech-narrate',
+			data,
+			signal: new AbortController().signal,
+			startedOn: new Date(),
+			retryCount: 0,
+			retryLimit: 2
+		} as JobWithMetadata<T>;
+	}
+
+	async function titles(): Promise<string[]> {
+		const rows = await db.select().from(notifications).where(eq(notifications.userId, ownerId));
+		return rows.map((row) => (row.payload as { title: string }).title);
+	}
+
+	it('tells the writer when the narration is done', async () => {
+		const { handlers, completed } = harness();
+		await handlers.narrate([job({ userId: ownerId, storyId, chapterId, timeZone: 'UTC' })]);
+		expect(completed).toEqual([]);
+		expect(await savedRows()).toHaveLength(5);
+		expect(await titles()).toEqual([
+			'Finished narrating "Tides: Arrival". Press Play in a scene to listen.'
+		]);
+	});
+
+	it('settles as failed with the reason when it stops at the cap', async () => {
+		await setVoice({ pricePer1kCharsUsd: 1, spendCapUsd: 0.001 });
+		const { handlers, completed } = harness();
+		const queued = job({ userId: ownerId, storyId, timeZone: 'UTC' });
+		await handlers.narrate([queued]);
+		expect(completed).toHaveLength(1);
+		expect(completed[0].id).toBe(queued.id);
+		expect(completed[0].data).toMatchObject({
+			failed: true,
+			reason: expect.stringMatching(/spend cap/),
+			completed: 0,
+			total: 3
+		});
+		const [title] = await titles();
+		expect(title).toMatch(/^Narrating "Tides" stopped before the end\. /);
+	});
+
+	it('says nothing and records no failure when it is stopped', async () => {
+		const completed: unknown[] = [];
+		const boss = {
+			async complete(_queue: string, id: string, data: unknown) {
+				completed.push({ id, data });
+				return null;
+			},
+			async send() {
+				return null;
+			},
+			async getJobById() {
+				return { state: 'cancelled', startedOn: new Date() };
+			}
+		} as unknown as WorkerDeps['boss'];
+		const handlers = createHandlers({
+			db,
+			boss,
+			origin: 'https://codex.test',
+			services: {
+				narrate: async () => ({ outcome: 'stopped', scenes: 3, completed: 1, made: 2 })
+			}
+		});
+		await handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })]);
+		expect(completed).toEqual([]);
+		expect(await titles()).toEqual([]);
+	});
+
+	it('is run again when the service is busy, saying nothing yet', async () => {
+		handler = (_req, res) => {
+			res.writeHead(503, { 'content-type': 'application/json' });
+			res.end('{}');
+		};
+		const { handlers, completed } = harness();
+		await expect(
+			handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })])
+		).rejects.toThrow();
+		expect(completed).toEqual([]);
+		expect(await titles()).toEqual([]);
+	});
+});

@@ -10,6 +10,23 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 narrate a chapter or a story ahead of time (2026-12-06, `feat/tts-narrate`,
+#1758). One job per request iterating the scenes, not a parent fanning out
+per-scene jobs: the saved chunks already make it resumable (a retry, an
+expiry or a second run skips what was saved), the spend cap and the
+saved-audio limit have to stop the whole run at once, and Stop and the
+Background jobs list then deal with one job, as for the chapter draft. The
+cap path was pulled out of listening into `speakChunk` (tts/speak.ts) so both
+reserve, settle and free a request the same way. Progress is written to the
+running job's own `output` row in `pgboss.job` rather than a new table, since
+pg-boss replaces it on settling and the list already reads that table
+directly (pinned by an integration test); no migration. The job also checks
+the voice key and price the writer confirmed, as the search index does, so
+the cost shown is the cost charged. The limit is checked before each chunk
+so nothing is bought that cannot be saved. Deferred: an audiobook export,
+narrating a universe, and a narrate action outside story settings and the
+chapter menu (the command palette, say).
+
 v4.3.0 a voice per universe and story (2026-12-06, `feat/tts-scope-voice`,
 #1757). Stored as `{ voice }` in new `voice_config` columns on universes and
 stories (migration 0142) rather than under `llm_config`, since voice is

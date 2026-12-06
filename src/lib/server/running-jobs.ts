@@ -9,7 +9,8 @@ import {
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
-	EMBEDDINGS_INDEX_QUEUE
+	EMBEDDINGS_INDEX_QUEUE,
+	NARRATION_QUEUE
 } from './queues.ts';
 
 // The writer's Assistant jobs that have not settled yet, so a page that loads
@@ -19,7 +20,8 @@ import {
 
 export type RunningAssistantJob = {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind:
+		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
 	mode: 'full' | 'continuity';
 	storyId: string | null;
 	chapterId: string | null;
@@ -66,7 +68,7 @@ export async function findRunningAssistantJobs(
 		select id, name, data, created_on from pgboss.job
 		where name in (
 			${ASSISTANT_REVIEW_QUEUE}, ${ASSISTANT_SUMMARIES_QUEUE}, ${ASSISTANT_ENRICH_QUEUE},
-			${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}
+			${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}, ${NARRATION_QUEUE}
 		)
 			and state in ('created', 'retry', 'active')
 			and data @> ${JSON.stringify({ userId })}::jsonb
@@ -90,7 +92,9 @@ export async function findRunningAssistantJobs(
 						? ('draft' as const)
 						: row.name === EMBEDDINGS_INDEX_QUEUE
 							? ('embeddings' as const)
-							: ('review' as const),
+							: row.name === NARRATION_QUEUE
+								? ('narration' as const)
+								: ('review' as const),
 		data: row.data,
 		startedAt: new Date(row.created_on).toISOString()
 	}));
@@ -238,7 +242,7 @@ export async function stopAssistantJob(
 		where id = ${jobId}::uuid
 			and name in (
 				${ASSISTANT_REVIEW_QUEUE}, ${ASSISTANT_SUMMARIES_QUEUE}, ${ASSISTANT_ENRICH_QUEUE},
-				${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}
+				${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}, ${NARRATION_QUEUE}
 			)
 			and state in ('created', 'retry', 'active')
 			and data @> ${JSON.stringify({ userId })}::jsonb

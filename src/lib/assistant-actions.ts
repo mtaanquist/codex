@@ -290,6 +290,33 @@ export async function startEmbeddingsIndex(opts: {
 	});
 }
 
+// Queues the narration of a chapter or a whole story and tracks it in the
+// activity center. expect is the voice and price of the estimate the writer
+// confirmed: the server refuses with 412 when they no longer match, which
+// onJobId hears and no failure card shows.
+export async function startNarration(opts: {
+	storyId: string;
+	chapterId?: string;
+	label: string;
+	expect: { voiceKey: string; price: number | null };
+	onJobId?: JobIdHandler;
+}): Promise<void> {
+	await launchJob({
+		url: '/api/speech/narrate',
+		payload: { storyId: opts.storyId, chapterId: opts.chapterId, expect: opts.expect },
+		kind: 'narration',
+		onJobId: opts.onJobId,
+		quietStatuses: [412],
+		failLabel: `Could not narrate ${opts.label}`,
+		startFallback: 'Could not start narrating.',
+		track: {
+			...jobLabels('narration', 'full', opts.label),
+			scope: { storyId: opts.storyId, chapterId: opts.chapterId },
+			href: resolve('/stories/[id]', { id: opts.storyId })
+		}
+	});
+}
+
 // Where a scene's draft shows: the scene in Write, with the draft open in the
 // Assistant panel.
 export function sceneDraftPath(storyId: string, sceneId: string): ResolvedPathname {
@@ -413,7 +440,8 @@ export function followChapterDraft(opts: {
 // ("your story", or a quoted title for a job picked up after a reload); a
 // summary pass started from the panel needs none.
 function jobLabels(
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings',
+	kind:
+		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration',
 	mode: 'full' | 'continuity',
 	label?: string
 ): { runningLabel: string; doneLabel: string; failedLabel: string } {
@@ -422,6 +450,13 @@ function jobLabels(
 			runningLabel: `Drafting ${label}...`,
 			doneLabel: `Draft of ${label} ready`,
 			failedLabel: `Could not draft ${label}`
+		};
+	}
+	if (kind === 'narration') {
+		return {
+			runningLabel: `Narrating ${label}...`,
+			doneLabel: `Finished narrating ${label}`,
+			failedLabel: `Could not finish narrating ${label}`
 		};
 	}
 	if (kind === 'embeddings') {
@@ -481,7 +516,8 @@ function jobLabels(
 // A job the server still has queued or running (GET /api/assistant/jobs).
 export type RunningJob = JobScope & {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind:
+		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
 	mode: 'full' | 'continuity';
 	title: string;
 	startedAt?: string;
@@ -518,7 +554,9 @@ export async function resumeRunningJobs(): Promise<void> {
 							? chapterDraftPath(storyId, chapterId)
 							: kind === 'embeddings'
 								? EMBEDDINGS_INDEX_PATH
-								: undefined
+								: kind === 'narration' && storyId
+									? resolve('/stories/[id]', { id: storyId })
+									: undefined
 		});
 		// One this tab started itself gets its title in the background jobs list.
 		labelJob(id, labels.runningLabel);

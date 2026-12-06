@@ -1,0 +1,534 @@
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import type { Database } from '../auth.ts';
+import { chapters, scenes, stories } from '../db/schema.ts';
+import { chapterShown } from '../chapter-sql.ts';
+import { storyIsLive } from '../universe-scope.ts';
+import { ownedScene } from '../scene-access.ts';
+import { originOf } from '../llm/config.ts';
+import { egressHttpRequest, egressPolicy } from '../llm/egress.ts';
+import { errorFields, logEvent } from '../log.ts';
+import { NARRATION_QUEUE } from '../queues.ts';
+import { isUuid } from '../../slug.ts';
+import { sceneChunks, serverChunkHash, voiceKey, type SceneVoice } from './chunk-hash.ts';
+import { speechProviderFor, type SpeechProviderId } from './index.ts';
+import { speechPreset } from './presets.ts';
+import { resolveVoiceSettings, VoiceKeyError } from './settings.ts';
+import { speakChunk } from './speak.ts';
+import { speechCostUsd, speechSpendThisMonth } from './usage.ts';
+import {
+	audioSaving,
+	MAX_SAVED_CHUNK_BYTES,
+	saveChunk,
+	savedChunkIds,
+	speechAudioStore,
+	type SpeechAudioStore
+} from './saved-audio.ts';
+import type { HttpRequest, SpeechConnection } from './types.ts';
+
+// Narrating a chapter or a whole story ahead of time: every chunk of every
+// scene read by the writer's speech service and saved, so listening later
+// plays from the bucket at once. Run by a background job (the worker's
+// narrate handler) that goes scene by scene and skips each chunk already
+// saved, so a run that stopped (the spend cap, the saved-audio limit, a
+// Stop, a worker restart) carries on where it left off when started again.
+// It reads the saved scene text and never changes a scene.
+//
+// Only a service voice can be saved; a device voice plays in the browser and
+// returns no audio. Without an asset bucket, or with saving turned off or
+// full, nothing could be kept, so narrating is not offered.
+
+export type NarrationScope = { storyId: string; chapterId?: string };
+
+// What the writer saw in the estimate: the voice (as its key, which covers
+// the service, server, voice, model and format) and the price. The job reads
+// nothing once the settings no longer match.
+export type NarrationExpect = { voiceKey: string; price: number | null };
+
+const MAX_PREVIOUS_IDS = 3;
+
+export const NO_SERVICE_MESSAGE =
+	'Narrating ahead of time needs a voice service, because a device voice reads aloud only while you listen. Pick a voice service and a voice in your Voice settings, or choose a service voice for this story.';
+export const NO_BUCKET_MESSAGE =
+	'Narrated audio is kept in the file storage of this site, and none is set up. The person who runs this site can set it up in the admin panel.';
+export const SAVING_OFF_MESSAGE =
+	'This site does not keep narrated audio. The person who runs this site can change that in the admin panel.';
+export const AUDIO_FULL_MESSAGE =
+	'Your saved audio has reached the limit on this site. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
+export const CHANGED_MESSAGE =
+	'Your voice settings changed after you started, so nothing more was narrated. Narrate again to see the new estimate.';
+
+type Ready = {
+	ok: true;
+	provider: SpeechProviderId;
+	connection: SpeechConnection;
+	voice: SceneVoice;
+	voiceName: string;
+	service: string;
+	pricePer1kCharsUsd?: number;
+	spendCapUsd?: number;
+	audio: SpeechAudioStore;
+};
+
+export type NarrationSetup = Ready | { ok: false; message: string };
+
+// What narrating the story reads with, or why it cannot be offered. The
+// story's or universe's voice counts, as when listening.
+export async function narrationSetup(
+	db: Database,
+	userId: string,
+	storyId: string,
+	deps: { audio?: SpeechAudioStore | null } = {}
+): Promise<NarrationSetup> {
+	let settings;
+	try {
+		settings = await resolveVoiceSettings(db, userId, { storyId });
+	} catch (err) {
+		if (err instanceof VoiceKeyError) return { ok: false, message: err.message };
+		throw err;
+	}
+	const { provider, connection, voice } = settings;
+	if (!provider || !connection || voice.kind !== 'provider') {
+		return { ok: false, message: NO_SERVICE_MESSAGE };
+	}
+	const audio = deps.audio === undefined ? await speechAudioStore(db) : deps.audio;
+	if (!audio) return { ok: false, message: NO_BUCKET_MESSAGE };
+	const saving = await audioSaving(db, userId);
+	if (saving === 'off') return { ok: false, message: SAVING_OFF_MESSAGE };
+	if (saving === 'full') return { ok: false, message: AUDIO_FULL_MESSAGE };
+	return {
+		ok: true,
+		provider,
+		connection,
+		voice: {
+			provider,
+			server: originOf(connection.endpoint),
+			voiceId: voice.id,
+			model: settings.model,
+			format: settings.format
+		},
+		voiceName: voice.name,
+		service: speechPreset(provider).label,
+		pricePer1kCharsUsd: settings.pricePer1kCharsUsd,
+		spendCapUsd: settings.spendCapUsd,
+		audio
+	};
+}
+
+export function narrationExpect(ready: Ready): NarrationExpect {
+	return { voiceKey: voiceKey(ready.voice), price: ready.pricePer1kCharsUsd ?? null };
+}
+
+export function sameExpect(a: NarrationExpect, b: unknown): boolean {
+	if (!b || typeof b !== 'object') return false;
+	const other = b as Record<string, unknown>;
+	return a.voiceKey === other.voiceKey && a.price === (other.price ?? null);
+}
+
+// The live scenes narrated that have something to read, in story order.
+// The estimate and the job's progress both count these.
+async function scopeScenes(
+	db: Database,
+	userId: string,
+	scope: NarrationScope,
+	voice: SceneVoice
+): Promise<{ id: string; bodyMd: string }[]> {
+	const where = [
+		eq(scenes.storyId, scope.storyId),
+		eq(stories.ownerId, userId),
+		storyIsLive(),
+		isNull(scenes.deletedAt)
+	];
+	if (scope.chapterId) where.push(eq(scenes.chapterId, scope.chapterId));
+	const rows = await db
+		.select({ id: scenes.id, bodyMd: scenes.bodyMd })
+		.from(scenes)
+		.innerJoin(stories, eq(scenes.storyId, stories.id))
+		.where(and(...where))
+		.orderBy(asc(scenes.globalPosition));
+	return rows.filter((row) => sceneChunks(row.bodyMd, voice).length > 0);
+}
+
+// The story's title, with the chapter's name when one is narrated, quoted for
+// a notice: "Tides" or "Tides: Chapter 2". Null when the story is not the
+// writer's live story, or the chapter is not in it.
+export async function narrationLabel(
+	db: Database,
+	userId: string,
+	scope: NarrationScope
+): Promise<string | null> {
+	const [story] = await db
+		.select({ title: stories.title })
+		.from(stories)
+		.where(and(eq(stories.id, scope.storyId), eq(stories.ownerId, userId), storyIsLive()));
+	if (!story) return null;
+	if (!scope.chapterId) return `"${story.title}"`;
+	const [chapter] = await db
+		.select({ title: chapterShown })
+		.from(chapters)
+		.where(and(eq(chapters.id, scope.chapterId), eq(chapters.storyId, scope.storyId)));
+	return chapter ? `"${story.title}: ${chapter.title}"` : null;
+}
+
+type PlannedChunk = { text: string; hash: string; saved: boolean; requestId: string | null };
+
+// The scene's chunks in this voice, each marked saved or not.
+async function planScene(
+	db: Database,
+	sceneId: string,
+	bodyMd: string,
+	voice: SceneVoice
+): Promise<PlannedChunk[]> {
+	const chunks = sceneChunks(bodyMd, voice).map((chunk) => ({
+		text: chunk.text,
+		hash: serverChunkHash(chunk.text, voice)
+	}));
+	const saved = await savedChunkIds(
+		db,
+		sceneId,
+		chunks.map((chunk) => chunk.hash)
+	);
+	return chunks.map((chunk) => ({
+		...chunk,
+		saved: saved.has(chunk.hash),
+		requestId: saved.get(chunk.hash) ?? null
+	}));
+}
+
+function characters(text: string): number {
+	return Array.from(text).length;
+}
+
+export type NarrationEstimate =
+	| {
+			available: true;
+			service: string;
+			voiceName: string;
+			// Scenes with something to read.
+			scenes: number;
+			chunks: number;
+			// Chunks already saved, which cost nothing.
+			saved: number;
+			// Characters still to send to the service.
+			characters: number;
+			// At the price in Voice settings; null without one.
+			costUsd: number | null;
+			spentUsd: number;
+			capUsd: number | null;
+			// What the service says is left on the account, where it reports it.
+			credits: { remaining: number; resetsAt: string | null } | null;
+			expect: NarrationExpect;
+	  }
+	| { available: false; message: string };
+
+// The service's own word on what is left, or null when it does not report it
+// or does not answer quickly.
+async function remainingCredits(
+	db: Database,
+	ready: Ready,
+	http: HttpRequest | undefined
+): Promise<{ remaining: number; resetsAt: string | null } | null> {
+	const provider = speechProviderFor(ready.provider);
+	if (!provider.remainingCredits) return null;
+	try {
+		const transport = http ?? egressHttpRequest(await egressPolicy(db), 10_000);
+		const credits = await provider.remainingCredits(
+			ready.connection,
+			transport,
+			AbortSignal.timeout(10_000)
+		);
+		return {
+			remaining: credits.remaining,
+			resetsAt: credits.resetsAt ? credits.resetsAt.toISOString() : null
+		};
+	} catch (error) {
+		logEvent('warn', 'speech.credits_failed', errorFields(error));
+		return null;
+	}
+}
+
+// What narrating the chapter or story would send: only the chunks not saved
+// yet count, since a saved one is not sent again.
+export async function estimateNarration(
+	db: Database,
+	userId: string,
+	scope: NarrationScope,
+	opts: { timeZone: string; http?: HttpRequest; audio?: SpeechAudioStore | null }
+): Promise<NarrationEstimate> {
+	const ready = await narrationSetup(db, userId, scope.storyId, { audio: opts.audio });
+	if (!ready.ok) return { available: false, message: ready.message };
+	let sceneCount = 0;
+	let chunks = 0;
+	let saved = 0;
+	let chars = 0;
+	for (const scene of await scopeScenes(db, userId, scope, ready.voice)) {
+		const plan = await planScene(db, scene.id, scene.bodyMd, ready.voice);
+		sceneCount += 1;
+		chunks += plan.length;
+		for (const chunk of plan) {
+			if (chunk.saved) saved += 1;
+			else chars += characters(chunk.text);
+		}
+	}
+	const [spent, credits] = await Promise.all([
+		speechSpendThisMonth(db, userId, opts.timeZone),
+		chars > 0 ? remainingCredits(db, ready, opts.http) : Promise.resolve(null)
+	]);
+	return {
+		available: true,
+		service: ready.service,
+		voiceName: ready.voiceName,
+		scenes: sceneCount,
+		chunks,
+		saved,
+		characters: chars,
+		costUsd:
+			ready.pricePer1kCharsUsd === undefined
+				? null
+				: speechCostUsd(chars, ready.pricePer1kCharsUsd),
+		spentUsd: spent.costUsd,
+		capUsd: ready.spendCapUsd ?? null,
+		credits,
+		expect: narrationExpect(ready)
+	};
+}
+
+export type NarrationProgress = { completed: number; total: number };
+
+export type NarrationResult = {
+	// done: every scene narrated. stopped: the job was stopped (by the writer,
+	// or the queue, which runs it again). The rest end the run early, with
+	// message saying why in plain words.
+	outcome: 'done' | 'stopped' | 'cap' | 'limit' | 'unavailable' | 'changed' | 'failed';
+	message?: string;
+	// For 'failed': whether trying again later might work.
+	retryable?: boolean;
+	scenes: number;
+	completed: number;
+	// Chunks read by the service and saved in this run.
+	made: number;
+};
+
+function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string {
+	if (overCap) {
+		return `One paragraph would cost more than your monthly spend cap of $${capUsd.toFixed(2)} on its own. Raise the cap in your Voice settings, then narrate again.`;
+	}
+	return `Narrating stopped at your monthly spend cap: about $${spentUsd.toFixed(2)} of $${capUsd.toFixed(2)} used this month. Raise the cap in your Voice settings, then narrate again to carry on where it stopped.`;
+}
+
+const LIMIT_MESSAGE =
+	'Narrating stopped because your saved audio reached the limit on this site. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
+
+// Reads the whole stream, or null when it is longer than a chunk may be
+// saved. Errors partway (the service cut off) propagate.
+async function readWhole(stream: ReadableStream<Uint8Array>): Promise<Buffer | null> {
+	const parts: Uint8Array[] = [];
+	let size = 0;
+	const reader = stream.getReader();
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > MAX_SAVED_CHUNK_BYTES) {
+			await reader.cancel();
+			return null;
+		}
+		parts.push(value);
+	}
+	return Buffer.concat(parts);
+}
+
+function isAbort(err: unknown, signal?: AbortSignal): boolean {
+	return !!signal?.aborted || (err instanceof Error && err.name === 'AbortError');
+}
+
+export async function narrate(
+	db: Database,
+	input: {
+		userId: string;
+		scope: NarrationScope;
+		// Absent skips the check (a job queued before it was recorded).
+		expect?: NarrationExpect;
+		timeZone: string;
+		signal?: AbortSignal;
+		onProgress?: (progress: NarrationProgress) => Promise<void>;
+	},
+	deps: { http?: HttpRequest; audio?: SpeechAudioStore | null } = {}
+): Promise<NarrationResult> {
+	const { userId, scope, signal } = input;
+	const result: NarrationResult = { outcome: 'done', scenes: 0, completed: 0, made: 0 };
+	const end = (outcome: NarrationResult['outcome'], extra: Partial<NarrationResult> = {}) =>
+		Object.assign(result, { outcome, ...extra });
+
+	// Read again before each scene, so a change made while it runs (a lower
+	// cap, a key taken out, another voice or price) takes effect at the next
+	// scene rather than after the whole story.
+	let expect = input.expect;
+	const setup = async (): Promise<Ready | NarrationResult> => {
+		const fresh = await narrationSetup(db, userId, scope.storyId, { audio: deps.audio });
+		if (!fresh.ok) {
+			const limit = fresh.message === AUDIO_FULL_MESSAGE || fresh.message === SAVING_OFF_MESSAGE;
+			return end(limit ? 'limit' : 'unavailable', {
+				message: fresh.message === AUDIO_FULL_MESSAGE ? LIMIT_MESSAGE : fresh.message
+			});
+		}
+		expect ??= narrationExpect(fresh);
+		if (!sameExpect(narrationExpect(fresh), expect)) {
+			return end('changed', { message: CHANGED_MESSAGE });
+		}
+		return fresh;
+	};
+
+	const first = await setup();
+	if (!('ok' in first)) return result;
+	const sceneIds = (await scopeScenes(db, userId, scope, first.voice)).map((scene) => scene.id);
+	result.scenes = sceneIds.length;
+	const report = () =>
+		input.onProgress?.({ completed: result.completed, total: result.scenes }).catch((error) => {
+			logEvent('warn', 'speech.narrate_progress', errorFields(error));
+		});
+	await report();
+
+	let ready: Ready = first;
+	for (const [index, sceneId] of sceneIds.entries()) {
+		if (signal?.aborted) return end('stopped');
+		if (index > 0) {
+			const fresh = await setup();
+			if (!('ok' in fresh)) return result;
+			ready = fresh;
+		}
+		// Read now, not when the run began: the saved text as it is.
+		const scene = await ownedScene(db, userId, sceneId);
+		const plan = scene ? await planScene(db, sceneId, scene.bodyMd, ready.voice) : [];
+		// The ids of the chunks just before, for a continuous voice; a gap (a
+		// saved chunk too old to pass on) starts afresh, as the player does.
+		let previousIds: string[] = [];
+		for (const chunk of plan) {
+			if (chunk.saved) {
+				previousIds = chunk.requestId
+					? [...previousIds, chunk.requestId].slice(-MAX_PREVIOUS_IDS)
+					: [];
+				continue;
+			}
+			if (signal?.aborted) return end('stopped');
+			const saving = await audioSaving(db, userId);
+			if (saving !== 'save') {
+				return end('limit', { message: saving === 'off' ? SAVING_OFF_MESSAGE : LIMIT_MESSAGE });
+			}
+			const spoken = await speakChunk(
+				db,
+				{
+					userId,
+					sceneId,
+					provider: ready.provider,
+					connection: ready.connection,
+					voiceId: ready.voice.voiceId,
+					model: ready.voice.model,
+					format: ready.voice.format,
+					pricePer1kCharsUsd: ready.pricePer1kCharsUsd,
+					spendCapUsd: ready.spendCapUsd,
+					text: chunk.text,
+					previousIds,
+					timeZone: input.timeZone,
+					signal
+				},
+				{ http: deps.http }
+			);
+			if (!spoken.ok) {
+				if (spoken.kind === 'cap') {
+					return end('cap', {
+						message: capMessage(spoken.spentUsd, spoken.capUsd, spoken.overCap)
+					});
+				}
+				if (spoken.kind === 'cancelled') return end('stopped');
+				return end('failed', { message: spoken.message, retryable: spoken.retryable });
+			}
+			let bytes: Buffer | null;
+			try {
+				bytes = await readWhole(spoken.spoken.audio);
+			} catch (err) {
+				if (isAbort(err, signal)) return end('stopped');
+				return end('failed', {
+					message:
+						'The voice service stopped partway through the audio. Narrate again to carry on.',
+					retryable: true
+				});
+			}
+			if (bytes && bytes.length > 0) {
+				try {
+					await saveChunk(db, ready.audio, {
+						userId,
+						sceneId,
+						hash: chunk.hash,
+						voiceKey: voiceKey(ready.voice),
+						contentType: spoken.spoken.contentType,
+						requestId: spoken.spoken.requestId,
+						characters: spoken.spoken.charactersBilled,
+						bytes
+					});
+				} catch (error) {
+					// Not tried again: each attempt would buy the chunk once more.
+					logEvent('warn', 'speech.save_failed', { sceneId, ...errorFields(error) });
+					return end('failed', {
+						message:
+							'Narrating stopped because the audio could not be saved to the file storage of this site. Tell the person who runs this site, then narrate again.',
+						retryable: false
+					});
+				}
+				result.made += 1;
+			} else {
+				// Empty, or longer than a chunk may be saved: kept out of the
+				// bucket, so the estimate and a later run count it again. Rare
+				// enough (a chunk is a paragraph) not to track.
+				logEvent('warn', 'speech.narrate_not_saved', { sceneId, bytes: bytes?.length ?? null });
+			}
+			previousIds = spoken.spoken.requestId
+				? [...previousIds, spoken.spoken.requestId].slice(-MAX_PREVIOUS_IDS)
+				: [];
+		}
+		result.completed += 1;
+		await report();
+	}
+	return result;
+}
+
+// The job's progress, kept on its row in pg-boss's job table while it runs
+// so the status poll can read it without a table of its own. pg-boss writes
+// the row's output only when the job settles, which replaces this. The
+// integration test pins it to the installed pg-boss.
+// retryCount names the attempt, so one that is still running after the queue
+// gave up on it cannot write over the next attempt's progress.
+export async function saveNarrationProgress(
+	db: Database,
+	job: { id: string; retryCount: number },
+	progress: NarrationProgress
+): Promise<void> {
+	await db.execute(sql`
+		update pgboss.job set output = ${JSON.stringify(progress)}::jsonb
+		where name = ${NARRATION_QUEUE} and id = ${job.id}::uuid and state = 'active'
+			and retry_count = ${job.retryCount}
+	`);
+}
+
+// What the writer's narration job says: its progress while it runs, and why
+// it stopped once it has. Null for another writer's job or one not found.
+export async function narrationJobStatus(
+	db: Database,
+	userId: string,
+	jobId: string
+): Promise<{ completed?: number; total?: number; reason?: string } | null> {
+	if (!isUuid(jobId)) return null;
+	const { rows } = await db.execute<{ output: Record<string, unknown> | null }>(sql`
+		select output from pgboss.job
+		where name = ${NARRATION_QUEUE} and id = ${jobId}::uuid
+			and data @> ${JSON.stringify({ userId })}::jsonb
+	`);
+	if (rows.length === 0) return null;
+	const output = rows[0].output ?? {};
+	const number = (value: unknown) =>
+		typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+	return {
+		completed: number(output.completed),
+		total: number(output.total),
+		reason: typeof output.reason === 'string' ? output.reason : undefined
+	};
+}

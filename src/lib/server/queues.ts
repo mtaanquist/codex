@@ -58,6 +58,13 @@ export const RECONCILE_EMBEDDINGS_QUEUE = 'reconcile-embeddings';
 // A save queues its story's upkeep this long after, so a burst of autosaves
 // is one run.
 export const EMBEDDINGS_SAVE_DELAY_SECONDS = 60;
+// Narrates a chapter or a whole story ahead of time in the writer's service
+// voice, saving every chunk (see tts/narrate.ts). Exclusive like the
+// Assistant queues, keyed on the story: one narration per story at a time.
+export const NARRATION_QUEUE = 'speech-narrate';
+// A whole book read by a server on the writer's own computer can take longer
+// than it plays. A job that does expire is run again and skips what it saved.
+export const NARRATION_JOB_EXPIRY_SECONDS = 24 * 60 * 60;
 // Sweeps the recorded progress of long-finished Assistant runs (see
 // review-runs.ts); the rows are disposable, so nothing is lost with them.
 export const PURGE_REVIEW_RUNS_QUEUE = 'purge-review-runs';
@@ -85,6 +92,20 @@ export const ASSISTANT_JOB_CONCURRENCY = 4;
 // lands as one email instead of one per comment. Lives here (not jobs.ts,
 // which reads $env) so the worker can import it too.
 export const DIGEST_DELAY_SECONDS = 600;
+
+// The send options of a narration: long, and grouped by writer so the worker
+// runs one of a writer's narrations at a time (they share one spend cap).
+export function narrationSendOptions(userId: string) {
+	return {
+		expireInSeconds: NARRATION_JOB_EXPIRY_SECONDS,
+		heartbeatSeconds: JOB_HEARTBEAT_SECONDS,
+		// A busy service is given a minute, then longer, before the next try.
+		retryLimit: 2,
+		retryDelay: 60,
+		retryBackoff: true,
+		group: { id: userId }
+	};
+}
 
 // The send options of an indexing job, from the app or the worker's sweep:
 // long like an Assistant run, and grouped by writer so the worker runs one of

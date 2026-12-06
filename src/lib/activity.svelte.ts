@@ -89,7 +89,8 @@ export type JobProgress = {
 
 export type TrackedJob = JobScope & {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind:
+		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
 	progress?: JobProgress;
 	// What the job is doing, as its card says it ("Reviewing "Tides"").
 	label: string;
@@ -161,7 +162,8 @@ const following: Record<string, Promise<void>> = {};
 // follows is not tracked twice: the second call settles with the first.
 type TrackOptions = {
 	jobId: string | null;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind:
+		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
 	scope?: JobScope;
 	runningLabel: string;
 	doneLabel: string;
@@ -321,7 +323,9 @@ async function followJob(opts: TrackOptions, jobId: string | null): Promise<void
 								? reason
 								: opts.kind === 'draft'
 									? 'Open the draft in the Assistant panel to see why.'
-									: 'Check the Assistant endpoint in your settings.'
+									: opts.kind === 'narration'
+										? 'Check your Voice settings.'
+										: 'Check the Assistant endpoint in your settings.'
 				});
 				return;
 			}
