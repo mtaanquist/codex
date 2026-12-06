@@ -63,7 +63,7 @@ export function gateAccount(user: typeof users.$inferSelect): CredentialResult {
 }
 
 export async function createSession(
-	db: Database,
+	db: Pick<Database, 'insert' | 'update'>,
 	userId: string,
 	meta: { userAgent?: string | null; ip?: string | null } = {}
 ) {

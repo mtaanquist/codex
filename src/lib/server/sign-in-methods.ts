@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { userIdentities, users, webauthnCredentials } from './db/schema.ts';
 import type { OidcSettings } from './oidc.ts';
@@ -62,6 +62,51 @@ export async function lockSignInMethods(
 	settings: OidcSettings | null
 ): Promise<SignInMethods | null> {
 	return await readSignInMethods(tx, userId, settings, true);
+}
+
+// The provider identity or passkey a sign-in used: the identity by its stored
+// issuer and subject, the passkey by the credential id the authenticator sent.
+export type SignInMethodUsed =
+	{ identity: { issuer: string; subject: string } } | { passkeyCredentialId: string };
+
+// Whether the identity or passkey a sign-in used is still on the account,
+// read with the users row locked first, in the same order as
+// lockSignInMethods. A removal holds that lock until it commits, so a sign-in
+// that found the method before the removal sees it gone here and makes no
+// session that the removal's sign-out would have missed.
+export async function lockedMethodRemains(
+	tx: Tx,
+	userId: string,
+	method: SignInMethodUsed
+): Promise<boolean> {
+	const [user] = await tx
+		.select({ id: users.id })
+		.from(users)
+		.where(eq(users.id, userId))
+		.for('update');
+	if (!user) return false;
+	const rows =
+		'identity' in method
+			? await tx
+					.select({ id: userIdentities.id })
+					.from(userIdentities)
+					.where(
+						and(
+							eq(userIdentities.userId, userId),
+							eq(userIdentities.issuer, method.identity.issuer),
+							eq(userIdentities.subject, method.identity.subject)
+						)
+					)
+			: await tx
+					.select({ id: webauthnCredentials.id })
+					.from(webauthnCredentials)
+					.where(
+						and(
+							eq(webauthnCredentials.userId, userId),
+							eq(webauthnCredentials.credentialId, method.passkeyCredentialId)
+						)
+					);
+	return rows.length > 0;
 }
 
 // The same, unlocked, for showing on a page. A removal checks again under the

@@ -4,12 +4,12 @@ import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { readJson } from '#lib/server/validation';
-import { createSession, SESSION_COOKIE } from '#lib/server/auth';
+import { SESSION_COOKIE } from '#lib/server/auth';
 import { finishPasskeySignIn, PASSKEY_CHALLENGE_COOKIE } from '#lib/server/passkeys';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { takeReturnTo } from '#lib/server/return-to';
-import { ACCOUNT_GATE_MESSAGES } from '#lib/server/sign-in';
+import { ACCOUNT_GATE_MESSAGES, createSessionIfMethodRemains } from '#lib/server/sign-in';
 
 // Step two of passkey sign-in: verify the assertion, apply the same account
 // gates as the password path, and create the session. A verified passkey
@@ -39,10 +39,17 @@ export const POST: RequestHandler = async ({ cookies, getClientAddress, request,
 		error(403, ACCOUNT_GATE_MESSAGES[result.status]);
 	}
 
-	const session = await createSession(db, result.user.id, {
-		userAgent: request.headers.get('user-agent'),
-		ip: getClientAddress()
-	});
+	// Made only if the passkey was not removed while this request ran.
+	const session = await createSessionIfMethodRemains(
+		db,
+		result.user.id,
+		{ passkeyCredentialId: body.response.id },
+		{ userAgent: request.headers.get('user-agent'), ip: getClientAddress() }
+	);
+	if (!session) {
+		logEvent('info', 'login.passkey_failed', { ip: getClientAddress() });
+		error(400, 'That passkey was not recognised.');
+	}
 	logEvent('info', 'login.passkey_ok', { userId: result.user.id });
 	cookies.set(SESSION_COOKIE, session.token, {
 		path: '/',
