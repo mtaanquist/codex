@@ -213,7 +213,7 @@ describe('provisionedDisplayName', () => {
 describe('oidcNoticeMessage', () => {
 	it('shows only known codes', () => {
 		expect(oidcNoticeMessage(null)).toBeNull();
-		expect(oidcNoticeMessage('check_email')).toContain('Check your email');
+		expect(oidcNoticeMessage('check_email')).toBeNull();
 		expect(oidcNoticeMessage('approval')).toContain('administrator');
 		expect(oidcNoticeMessage('<b>')).toBeNull();
 	});

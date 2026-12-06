@@ -13,12 +13,18 @@ export function hashPassword(password: string): Promise<string> {
 	return hash(password, PARAMS);
 }
 
-// False for an account with no password (null), whatever is typed.
+// Whether a stored hash is a password at all: null (an account made through
+// an outside provider) and empty both mean the account has none.
+export function isPasswordSet(passwordHash: string | null): passwordHash is string {
+	return passwordHash !== null && passwordHash !== '';
+}
+
+// False for an account with no password, whatever is typed.
 export async function verifyPassword(
 	passwordHash: string | null,
 	password: string
 ): Promise<boolean> {
-	if (passwordHash === null) {
+	if (!isPasswordSet(passwordHash)) {
 		await verify(DUMMY_HASH, password).catch(() => false);
 		return false;
 	}

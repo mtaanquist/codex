@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { userIdentities, users, webauthnCredentials } from './db/schema.ts';
+import { isPasswordSet } from './password.ts';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -31,7 +32,7 @@ export async function lockSignInMethods(tx: Tx, userId: string): Promise<SignInM
 		.from(userIdentities)
 		.where(eq(userIdentities.userId, userId));
 	return {
-		hasPassword: user.passwordHash !== null && user.passwordHash !== '',
+		hasPassword: isPasswordSet(user.passwordHash),
 		passkeyIds: passkeys.map((row) => row.id),
 		identityIds: identities.map((row) => row.id)
 	};

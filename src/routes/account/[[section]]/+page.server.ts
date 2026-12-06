@@ -96,10 +96,10 @@ import {
 } from '#lib/server/two-factor';
 import { listPasskeys, removePasskey } from '#lib/server/passkeys';
 import {
+	checkReauth,
 	REAUTH_GRANT_COOKIE,
-	reauthConfirmed,
 	reauthGrantExpiry,
-	reauthLimit
+	reauthRefusal
 } from '#lib/server/reauth';
 import { MIN_PASSWORD } from '#lib/password';
 import { logEvent } from '#lib/server/log';
@@ -139,19 +139,6 @@ import {
 } from '#lib/server/mcp/settings';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
 
-// The actions that re-verify the password share one throttle (see reauthLimit),
-// so a borrowed session cannot brute-force the password through them. Passkey
-// registration is gated the same way in its own API endpoint.
-function reauthGuard(userId: string, scope: string) {
-	const limit = reauthLimit(userId);
-	if (limit.allowed) return null;
-	const minutes = Math.ceil(limit.retryAfterSeconds / 60);
-	return fail(429, {
-		scope,
-		message: `Too many attempts. Try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`
-	});
-}
-
 type ReauthEvent = {
 	locals: App.Locals;
 	cookies: Pick<Cookies, 'get'>;
@@ -160,7 +147,10 @@ type ReauthEvent = {
 // The sensitive actions ask who is there, so a bare session is not enough:
 // the password (read from `field`), or a fresh sign-in with the outside
 // provider, which leaves a grant cookie for a few minutes (see reauth.ts).
-// Returns the failure to answer with, or null to go on.
+// Password attempts share one throttle across the actions, so a borrowed
+// session cannot brute-force the password through them; passkey registration
+// is gated the same way in its own API endpoint. Returns the failure to answer
+// with, or null to go on.
 async function reconfirm(
 	event: ReauthEvent,
 	data: FormData,
@@ -168,28 +158,23 @@ async function reconfirm(
 	field = 'password'
 ): Promise<ActionFailure<{ scope: string; message: string }> | null> {
 	const userId = event.locals.user!.id;
-	const limited = reauthGuard(userId, scope);
-	if (limited) return limited;
-	const confirmed = await reauthConfirmed(db, {
+	const outcome = await checkReauth(db, {
 		userId,
 		sessionId: event.locals.session!.id,
 		cookies: event.cookies,
 		password: formText(data, field)
 	});
-	if (confirmed) return null;
-	if (!(await accountHasPassword(db, userId))) {
-		const provider = await accountProvider(db, userId);
-		return fail(400, {
-			scope,
-			message: `Confirm it is you with ${provider?.name ?? 'your sign-in provider'} first, then try again.`
-		});
-	}
-	return fail(400, {
+	if (outcome.status === 'ok') return null;
+	const provider = outcome.status === 'needs_provider' ? await accountProvider(db, userId) : null;
+	return fail(outcome.status === 'limited' ? 429 : 400, {
 		scope,
-		message:
+		message: reauthRefusal(
+			outcome,
+			provider?.name ?? null,
 			field === 'currentPassword'
 				? 'That is not your current password.'
 				: 'That password is not right.'
+		)
 	});
 }
 
@@ -1098,7 +1083,13 @@ export const actions: Actions = {
 		const back = accountReturnPath(formText(data, 'return')) ?? '/account/security';
 		const provider = await accountProvider(db, userId);
 		const name = provider?.name ?? 'The provider';
-		const config = provider?.connected ? await oidcConfiguration() : null;
+		if (!provider?.connected) {
+			return fail(400, {
+				scope: 'reauth',
+				message: 'No sign-in provider is connected to this account. Use your password instead.'
+			});
+		}
+		const config = await oidcConfiguration();
 		const unavailable = () =>
 			fail(503, {
 				scope: 'reauth',

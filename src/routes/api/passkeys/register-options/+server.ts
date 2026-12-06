@@ -4,7 +4,8 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { readJson } from '#lib/server/validation';
 import { secretsAvailable } from '#lib/server/crypto';
-import { reauthConfirmed, reauthLimit } from '#lib/server/reauth';
+import { checkReauth, reauthRefusal } from '#lib/server/reauth';
+import { accountProvider } from '#lib/server/oidc';
 import { PASSKEY_CHALLENGE_COOKIE, startPasskeyRegistration } from '#lib/server/passkeys';
 
 // Step one of adding a passkey: hand the browser its creation options and
@@ -19,22 +20,18 @@ export const POST: RequestHandler = async ({ cookies, locals, request, url }) =>
 	if (!secretsAvailable()) {
 		error(503, 'Set APP_SECRET on the server to use passkeys.');
 	}
-	const limit = reauthLimit(locals.user!.id);
-	if (!limit.allowed) {
-		const minutes = Math.ceil(limit.retryAfterSeconds / 60);
-		error(
-			429,
-			`Too many attempts. Try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`
-		);
-	}
 	const body = await readJson<{ password?: unknown }>(request);
-	const confirmed = await reauthConfirmed(db, {
+	const outcome = await checkReauth(db, {
 		userId: locals.user!.id,
 		sessionId: locals.session!.id,
 		cookies,
 		password: String(body.password ?? '')
 	});
-	if (!confirmed) error(400, 'That password is not right.');
+	if (outcome.status !== 'ok') {
+		const provider =
+			outcome.status === 'needs_provider' ? await accountProvider(db, locals.user!.id) : null;
+		error(outcome.status === 'limited' ? 429 : 400, reauthRefusal(outcome, provider?.name ?? null));
+	}
 	const origin = publicOrigin(url);
 	const { options, challengeToken } = await startPasskeyRegistration(db, locals.user!, origin);
 	cookies.set(PASSKEY_CHALLENGE_COOKIE, challengeToken, {

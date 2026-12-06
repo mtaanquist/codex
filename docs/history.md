@@ -16,13 +16,21 @@ Provisioning lives in `provisionIdentity` (oidc.ts) and follows the signup mode
 the way `registerUser` does; the account and its identity go in one
 transaction, and a unique violation is told apart by looking the identity up
 afterwards: present means a concurrent callback made it (sign in to that one),
-absent means the email is taken. The email-taken answer copies the sign-up
-form where it can: an unchecked email gets the same "check your email" notice
-as a new account and nothing is mailed or made. A checked email
-(`email_verified: true`) gets the lane 1 "sign in another way, then connect"
+absent means the email is taken. Only an email the provider vouches for
+(`email_verified === true`) makes an account. The first version also made one
+for an unchecked email and sent the usual confirmation link, but review found
+a pre-hijack: someone claims the victim's address at a provider that does not
+check it, the account is made unconfirmed, and when the victim later confirms
+it (or resets the password) the attacker still signs in through their provider
+identity. The unchecked path is now refused (`email_unverified`) with a
+message to confirm the address at the provider or sign up with a password and
+connect later, and `.env.example` and the help say the provider must verify
+email addresses. As defence in depth, the page after a password reset lists
+the connected providers with a line to disconnect any the owner did not
+connect (there is no reset-confirmation email to put it in). An email that
+already has an account gets the lane 1 "sign in another way, then connect"
 text, which tells someone the provider vouches owns that inbox that it has an
-account; a password reset tells the inbox the same, and the alternative (a
-"check your email" notice with no email behind it) strands the real owner. The
+account; a password reset tells the inbox the same. The
 sign-up form's limits moved into `signupAllowed` (signup.ts) so both paths
 share one budget, and its admin notification text into `signupNotification`.
 Invite-only and closed modes refuse before any email check, so they say
@@ -37,8 +45,12 @@ reset stays open to an account with no password: it is proven by the inbox,
 and the emailed sign-in link already signs that account in on the same proof,
 so refusing reset would protect nothing. Reauth: every former
 `verifyAccountPassword` gate (thirteen, counting passkey registration, the
-two outside-app gates and lane 2's connect and disconnect) now calls `reconfirm` / `reauthConfirmed`, which take a
-live grant cookie or the password, after the shared throttle as before.
+two outside-app gates and lane 2's connect and disconnect) now calls `checkReauth` (through `reconfirm` on the account page), which takes
+a live grant cookie first and only then the password; the shared throttle
+counts password attempts only, so using a grant spends no slots. An account
+with no password and no grant gets "Confirm it is you with X first", and
+`startReauth` with no provider connected says so. "Has a password" is one
+helper, `isPasswordSet` (password.ts).
 The account page's `startReauth` action starts a `reauth` round trip bound to
 the user id with `prompt=login` and `max_age=0` and a return page (`/account`
 sections only), and answers with the provider address for the page to open, as
@@ -49,8 +61,13 @@ the address is `https:` (or `http:` on a loopback host) before handing it to
 the page (#2065 item 1);
 the callback checks the challenge's account is the signed-in one, the identity
 is connected to it, and `auth_time` falls inside the round trip (60 seconds of
-clock difference), then sets `reauth_grant`: sealed, `SameSite=Strict`, five
-minutes, bound to the account and the session. A provider that ignores
+clock difference), then sets `reauth_grant`: sealed, five minutes, bound to
+the account and the session. It was `SameSite=Strict` at first, which review
+caught: the callback is reached by a navigation from the provider's site, and
+the redirect that follows stays cross-site, so the browser withheld the grant
+and the panel never saw it. It is `Lax` now (the Origin check guards the
+POSTs that spend it), with a unit test on the options; an end-to-end test
+needs lane 4's fake provider in Playwright. A provider that ignores
 `prompt=login` and returns an old `auth_time` is refused with a message that
 says to sign out there and try again. Lane 1's polish (#2059): once a
 discovery has failed, the login page starts the retry in the background

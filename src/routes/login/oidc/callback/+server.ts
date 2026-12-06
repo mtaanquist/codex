@@ -1,7 +1,6 @@
 import { redirect, type Cookies } from '@sveltejs/kit';
 import type { RequestEvent, RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { queueEmail } from '#lib/server/jobs';
 import { logEvent } from '#lib/server/log';
 import { notifyAdmins } from '#lib/server/notify';
 import { publicOrigin } from '#lib/server/origin';
@@ -13,8 +12,7 @@ import {
 } from '#lib/server/reauth';
 import { signupMode } from '#lib/server/settings';
 import { continueSignIn, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from '#lib/server/sign-in';
-import { signupAllowed, signupNotification, VERIFY_TTL_MINUTES } from '#lib/server/signup';
-import { reserveToken } from '#lib/server/tokens';
+import { signupAllowed, signupNotification } from '#lib/server/signup';
 import {
 	challengeIsFor,
 	finishOidcFlow,
@@ -190,8 +188,8 @@ async function provision(event: RequestEvent, claims: OidcClaims): Promise<void>
 	const ip = event.getClientAddress();
 	const mode = await signupMode(db);
 	const email = claims.email?.trim().toLowerCase() ?? '';
-	// The sign-up form's limits, before anything is made or mailed. Closed
-	// and invite-only modes refuse without counting.
+	// The sign-up form's limits, before anything is made. Closed and
+	// invite-only modes refuse without counting.
 	if (mode !== 'none' && mode !== 'invite' && !signupAllowed(ip, email)) {
 		logEvent('warn', 'signup.rate_limited', { via: 'oidc', email });
 		backToLogin('rate_limited');
@@ -202,27 +200,22 @@ async function provision(event: RequestEvent, claims: OidcClaims): Promise<void>
 		logEvent('info', 'login.failed', { via: 'oidc', reason: 'unknown_identity', ip });
 		backToLogin('unknown');
 	}
-	if (result.status === 'invite_only' || result.status === 'no_email') {
+	if (
+		result.status === 'invite_only' ||
+		result.status === 'no_email' ||
+		result.status === 'email_unverified'
+	) {
 		logEvent('info', 'login.failed', { via: 'oidc', reason: result.status, ip });
 		backToLogin(result.status);
 	}
-	// An unconfirmed address gets the same notice whether or not it is new,
-	// as the sign-up form does.
-	const checkEmail = mode === 'approval' ? 'check_email_approval' : 'check_email';
 	if (result.status === 'email_taken') {
 		logEvent('info', 'signup.email_taken', { via: 'oidc', ip });
-		// A provider that checked the address speaks for its owner, who could
-		// learn the same from a password reset; anyone else learns nothing.
-		if (claims.emailVerified) backToLogin('unknown');
-		noticeOnLogin(checkEmail);
+		// The provider checked the address, so it speaks for the inbox's owner,
+		// who could learn the same from a password reset.
+		backToLogin('unknown');
 	}
 	logEvent('info', 'signup.ok', { via: 'oidc', userId: result.userId });
 	await notifyAdmins(db, 'account_pending', signupNotification({ ...result, invited: false }));
-	if (!claims.emailVerified) {
-		const tokenId = await reserveToken(db, result.userId, 'email_verify', VERIFY_TTL_MINUTES);
-		await queueEmail({ tokenId, to: result.email, origin: publicOrigin(event.url) });
-		noticeOnLogin(checkEmail);
-	}
 	if (!result.approved) noticeOnLogin('approval');
 	// Confirmed and approved: sign in to it straight away.
 }

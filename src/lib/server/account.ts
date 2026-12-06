@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { sessions, users } from './db/schema';
-import { hashPassword, verifyPassword } from './password';
+import { hashPassword, isPasswordSet, verifyPassword } from './password';
 import { consumeToken, reserveToken, revokeTokens } from './tokens';
 import { isUniqueViolation } from './db-errors.ts';
 import { EMAIL_RE } from './signup.ts';
@@ -257,10 +257,10 @@ export async function setAccountPassword(
 // sign-in provider has none until it sets one.
 export async function accountHasPassword(db: Database, userId: string): Promise<boolean> {
 	const [user] = await db
-		.select({ has: sql<boolean>`${users.passwordHash} is not null` })
+		.select({ passwordHash: users.passwordHash })
 		.from(users)
 		.where(eq(users.id, userId));
-	return user?.has ?? false;
+	return isPasswordSet(user?.passwordHash ?? null);
 }
 
 export type EmailChangeResult =

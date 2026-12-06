@@ -1,6 +1,6 @@
 import type { Cookies } from '@sveltejs/kit';
 import type { Database } from './auth.ts';
-import { verifyAccountPassword } from './account.ts';
+import { accountHasPassword, verifyAccountPassword } from './account.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
 import { rateLimit, type RateLimitResult } from './rate-limit.ts';
 
@@ -30,8 +30,11 @@ const GRANT_KIND = 'reauth-grant';
 export const REAUTH_GRANT_COOKIE_OPTIONS = {
 	path: '/',
 	httpOnly: true,
-	// Only sent with requests from Codex's own pages.
-	sameSite: 'strict',
+	// Lax, not strict: the callback that sets it is reached by a cross-site
+	// navigation from the provider, and a strict cookie would not come back on
+	// the redirect to the account page. The actions that read it are form posts,
+	// which the Origin check in hooks.server.ts already limits to Codex's pages.
+	sameSite: 'lax',
 	maxAge: REAUTH_GRANT_TTL_MS / 1000
 } as const;
 
@@ -77,15 +80,46 @@ export type ReauthAttempt = {
 	password: string;
 };
 
+export type ReauthOutcome =
+	| { status: 'ok' }
+	// Too many password attempts; try again after this many seconds.
+	| { status: 'limited'; retryAfterSeconds: number }
+	// The account has no password and no live grant: confirm with the provider.
+	| { status: 'needs_provider' }
+	| { status: 'wrong_password' };
+
 // Whether the person re-confirmed who they are: a live provider grant for
-// this account and session, or the right password. Counts against the shared
-// throttle; the caller checks that first (see reauthLimit).
-export async function reauthConfirmed(db: Database, attempt: ReauthAttempt): Promise<boolean> {
+// this account and session, or the right password. Only a password attempt
+// counts against the shared throttle; using a grant does not.
+export async function checkReauth(db: Database, attempt: ReauthAttempt): Promise<ReauthOutcome> {
 	const grant = reauthGrantExpiry(
 		attempt.cookies.get(REAUTH_GRANT_COOKIE),
 		attempt.userId,
 		attempt.sessionId
 	);
-	if (grant !== null) return true;
-	return await verifyAccountPassword(db, attempt.userId, attempt.password);
+	if (grant !== null) return { status: 'ok' };
+	if (!(await accountHasPassword(db, attempt.userId))) return { status: 'needs_provider' };
+	const limit = reauthLimit(attempt.userId);
+	if (!limit.allowed) return { status: 'limited', retryAfterSeconds: limit.retryAfterSeconds };
+	return (await verifyAccountPassword(db, attempt.userId, attempt.password))
+		? { status: 'ok' }
+		: { status: 'wrong_password' };
+}
+
+// What a refused re-confirmation says.
+export function reauthRefusal(
+	outcome: Exclude<ReauthOutcome, { status: 'ok' }>,
+	providerName: string | null,
+	wrongPassword = 'That password is not right.'
+): string {
+	switch (outcome.status) {
+		case 'limited': {
+			const minutes = Math.ceil(outcome.retryAfterSeconds / 60);
+			return `Too many attempts. Try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+		}
+		case 'needs_provider':
+			return `Confirm it is you with ${providerName ?? 'your sign-in provider'} first, then try again.`;
+		case 'wrong_password':
+			return wrongPassword;
+	}
 }

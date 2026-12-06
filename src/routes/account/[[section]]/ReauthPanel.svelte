@@ -85,7 +85,7 @@
 					them all for the next few minutes.
 				{/if}
 			</span>
-			<button type="submit" class="btn btn-secondary btn-sm" style="margin-left:auto;">
+			<button type="submit" class="btn btn-secondary btn-sm action">
 				Confirm with {reauth.provider}
 			</button>
 		</form>

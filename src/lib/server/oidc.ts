@@ -429,6 +429,8 @@ export type ProvisionResult =
 	| { status: 'closed' }
 	// The provider sent no usable email address.
 	| { status: 'no_email' }
+	// The provider has not checked that the address is the person's.
+	| { status: 'email_unverified' }
 	// Another account already uses that email. Nothing was made or linked.
 	| { status: 'email_taken' }
 	// A callback running at the same moment connected this identity first.
@@ -437,10 +439,12 @@ export type ProvisionResult =
 // A new account for a provider identity no account is connected to, following
 // the signup mode the way the sign-up form does: open creates it approved,
 // approval creates it waiting for an admin, invite and closed refuse (there is
-// no way to give an invite code on this path). There is no password. The email
-// counts as confirmed only when the provider says it checked it. An email that
-// already has an account is never linked to it; the caller must not say more
-// about that than the sign-up form would.
+// no way to give an invite code on this path). There is no password. Only an
+// email the provider says it checked (email_verified) makes an account:
+// otherwise someone could claim another person's address at the provider and
+// hold an account the owner later takes up, still signed in to it through
+// their own provider account. An email that already has an account is never
+// linked to it.
 export async function provisionIdentity(
 	db: Database,
 	claims: OidcClaims,
@@ -450,6 +454,7 @@ export async function provisionIdentity(
 	if (mode === 'invite') return { status: 'invite_only' };
 	const email = claims.email?.trim().toLowerCase() ?? '';
 	if (!EMAIL_RE.test(email)) return { status: 'no_email' };
+	if (!claims.emailVerified) return { status: 'email_unverified' };
 	const displayName = provisionedDisplayName(claims);
 	const approved = mode === 'open';
 	try {
@@ -463,7 +468,7 @@ export async function provisionIdentity(
 					displayName,
 					passwordHash: null,
 					role: 'user',
-					emailVerifiedAt: claims.emailVerified ? sql`now()` : null,
+					emailVerifiedAt: sql`now()`,
 					approvedAt: approved ? sql`now()` : null
 				})
 				.returning({ id: users.id });
@@ -746,17 +751,12 @@ export function oidcLinkMessage(
 
 // ---------- What the login page says ----------
 
-// After a new account is made through the provider, the login page says what
-// happens next. The same code for a new account and for an email that already
-// has one, so the page says no more than the sign-up form does.
-export type OidcNoticeCode = 'check_email' | 'check_email_approval' | 'approval';
+// After a new account is made through the provider and waits for approval,
+// the login page says so.
+export type OidcNoticeCode = 'approval';
 
 export function oidcNoticeMessage(code: string | null): string | null {
 	switch (code) {
-		case 'check_email':
-			return 'Check your email. We have sent a link to confirm your address. Once you have confirmed it, you can sign in.';
-		case 'check_email_approval':
-			return 'Check your email. We have sent a link to confirm your address. Once you have confirmed it, an administrator reviews your account before you can sign in.';
 		case 'approval':
 			return 'Your account has been created. An administrator reviews it before you can sign in.';
 		default:
@@ -776,6 +776,7 @@ export type OidcErrorCode =
 	| 'rate_limited'
 	| 'invite_only'
 	| 'no_email'
+	| 'email_unverified'
 	| keyof typeof ACCOUNT_GATE_MESSAGES;
 
 export function oidcErrorMessage(code: string | null, providerName: string): string | null {
@@ -796,6 +797,8 @@ export function oidcErrorMessage(code: string | null, providerName: string): str
 			return 'Too many sign-in attempts. Wait a few minutes and try again.';
 		case 'invite_only':
 			return `No account here is connected to that ${providerName} account, and new accounts need an invite code. Sign up with your invite code first, then connect ${providerName} from Account > Security. If you already have an account, sign in another way and connect it there.`;
+		case 'email_unverified':
+			return `${providerName} has not confirmed your email address, so no account could be made. Confirm your email address at ${providerName} and try again, or create an account with a password and connect ${providerName} from Account > Security afterwards.`;
 		case 'no_email':
 			return `${providerName} did not share an email address, so no account could be made. Allow it to share your email address and try again.`;
 		case 'unverified':

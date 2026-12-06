@@ -53,6 +53,7 @@ const callbackRoute = await import('../../src/routes/login/oidc/callback/+server
 const { actions: accountActions } =
 	await import('../../src/routes/account/[[section]]/+page.server');
 const loginPage = await import('../../src/routes/login/+page.server');
+const resetPage = await import('../../src/routes/reset-password/+page.server');
 
 let provider: FakeProvider;
 
@@ -189,22 +190,23 @@ describe('new accounts through the provider', () => {
 		expect(queueEmail).not.toHaveBeenCalled();
 	});
 
-	it('open: an address the provider has not checked gets the usual confirmation email', async () => {
-		await saveSignupMode(db, 'open');
-		const { location, jar } = await signIn({ sub: 'new-2', email: 'unchecked@example.com' });
-		expect(location).toBe('/login?oidc_notice=check_email');
-		expect(jar.get(SESSION_COOKIE)).toBeUndefined();
-		const user = await userByEmail('unchecked@example.com');
-		expect(user.emailVerifiedAt).toBeNull();
-		expect(user.approvedAt).not.toBeNull();
-		expect(queueEmail).toHaveBeenCalledOnce();
-		expect(queueEmail.mock.calls[0][0]).toMatchObject({ to: 'unchecked@example.com' });
-		// Until the address is confirmed, signing in again is refused like a
-		// password sign-in.
-		expect((await signIn({ sub: 'new-2', email: 'unchecked@example.com' })).location).toBe(
-			'/login?oidc_error=unverified'
-		);
-	});
+	it.each(['open', 'approval'] as const)(
+		'%s: refuses an address the provider has not checked, and makes nothing',
+		async (mode) => {
+			await saveSignupMode(db, mode);
+			for (const claims of [
+				{ sub: 'new-2', email: 'unchecked@example.com' },
+				{ sub: 'new-2', email: 'unchecked@example.com', email_verified: 'true' }
+			]) {
+				const { location, jar } = await signIn(claims);
+				expect(location).toBe('/login?oidc_error=email_unverified');
+				expect(jar.get(SESSION_COOKIE)).toBeUndefined();
+			}
+			expect(await db.select().from(users)).toHaveLength(0);
+			expect(await db.select().from(userIdentities)).toHaveLength(0);
+			expect(queueEmail).not.toHaveBeenCalled();
+		}
+	);
 
 	it('approval: makes the account pending and tells the admins', async () => {
 		await saveSignupMode(db, 'approval');
@@ -228,14 +230,6 @@ describe('new accounts through the provider', () => {
 		expect(
 			await db.select().from(users).where(eq(users.email, 'pending@example.com'))
 		).toHaveLength(1);
-	});
-
-	it('approval: an unchecked address is asked to confirm, then waits for review', async () => {
-		await saveSignupMode(db, 'approval');
-		const { location } = await signIn({ sub: 'new-4', email: 'both@example.com' });
-		expect(location).toBe('/login?oidc_notice=check_email_approval');
-		expect(queueEmail).toHaveBeenCalledOnce();
-		expect((await userByEmail('both@example.com')).approvedAt).toBeNull();
 	});
 
 	it.each([
@@ -266,10 +260,15 @@ describe('new accounts through the provider', () => {
 
 	it('says what happens next on the login page', async () => {
 		const data = (await loginPage.load({
-			url: new URL('/login?oidc_notice=check_email_approval', ORIGIN)
+			url: new URL('/login?oidc_notice=approval', ORIGIN)
 		} as never)) as { oidcNotice: string | null; oidcError: string | null };
-		expect(data.oidcNotice).toContain('an administrator reviews your account');
+		expect(data.oidcNotice).toContain('administrator');
 		expect(data.oidcError).toBeNull();
+		const unchecked = (await loginPage.load({
+			url: new URL('/login?oidc_error=email_unverified', ORIGIN)
+		} as never)) as { oidcError: string | null };
+		expect(unchecked.oidcError).toContain('Confirm your email address at Test ID');
+		expect(unchecked.oidcError).toContain('with a password');
 		const bogus = (await loginPage.load({
 			url: new URL('/login?oidc_notice=<b>hi</b>', ORIGIN)
 		} as never)) as { oidcNotice: string | null };
@@ -280,29 +279,29 @@ describe('new accounts through the provider', () => {
 		await saveSignupMode(db, 'open');
 		for (let i = 0; i < SIGNUP_LIMIT; i++) {
 			const { location } = await signIn({ sub: `limit-${i}`, email: 'same@example.com' });
-			expect(location).toBe('/login?oidc_notice=check_email');
+			expect(location).toBe('/login?oidc_error=email_unverified');
 		}
 		expect((await signIn({ sub: 'limit-x', email: 'same@example.com' })).location).toBe(
 			'/login?oidc_error=rate_limited'
 		);
-		expect(await db.select().from(users)).toHaveLength(1);
+		expect(await db.select().from(users)).toHaveLength(0);
 	});
 });
 
 describe('an email that already has an account', () => {
-	it('is never linked, and an unchecked claim gets the same answer as a new account', async () => {
+	it('is never linked, and an unchecked claim gets the same answer as a new address', async () => {
 		await saveSignupMode(db, 'open');
 		const ownerId = await makeUser('taken@example.com');
 		const fresh = await signIn({ sub: 'fresh', email: 'free@example.com' });
-		queueEmail.mockClear();
 		const taken = await signIn({ sub: 'squatter', email: 'Taken@Example.com' });
 		expect(taken.location).toBe(fresh.location);
+		expect(taken.location).toBe('/login?oidc_error=email_unverified');
 		expect(taken.jar.get(SESSION_COOKIE)).toBeUndefined();
 		// Nothing is mailed to the owner and nothing is connected to the account.
 		expect(queueEmail).not.toHaveBeenCalled();
-		const identities = await db.select().from(userIdentities);
-		expect(identities.map((row) => row.subject)).toEqual(['fresh']);
-		expect(identities.some((row) => row.userId === ownerId)).toBe(false);
+		expect(await db.select().from(userIdentities)).toHaveLength(0);
+		expect(await db.select().from(users)).toHaveLength(1);
+		expect((await userByEmail('taken@example.com')).id).toBe(ownerId);
 		expect((await userByEmail('taken@example.com')).passwordHash).not.toBeNull();
 	});
 
@@ -403,6 +402,31 @@ describe('an account with no password', () => {
 		expect((await resetPassword(db, token, 'a first password')).ok).toBe(true);
 		expect(await verifyCredentials(db, 'nopass@example.com', 'a first password')).toMatchObject({
 			status: 'ok'
+		});
+	});
+
+	it('lists the connected providers once a reset is done', async () => {
+		const userId = await makeUser('reset@example.com');
+		const form = async (token: string) => {
+			const data = new FormData();
+			data.set('token', token);
+			data.set('password', 'a brand new password');
+			return (await resetPage.actions.default({
+				request: { formData: async () => data }
+			} as never)) as { done: boolean; providers: string[] };
+		};
+		const first = await requestPasswordReset(db, 'reset@example.com');
+		expect(await form(await sentToken(db, first!))).toEqual({ done: true, providers: [] });
+		await db.insert(userIdentities).values({
+			userId,
+			issuer: provider.issuer,
+			subject: 'someone',
+			email: 'someone@elsewhere.example'
+		});
+		const second = await requestPasswordReset(db, 'reset@example.com');
+		expect(await form(await sentToken(db, second!))).toEqual({
+			done: true,
+			providers: ['Test ID (someone@elsewhere.example)']
 		});
 	});
 
@@ -535,8 +559,8 @@ describe('confirming with the provider', () => {
 		const me = await signedInUser('unlinked@example.com', null);
 		expect(await startReauth(me.locals, cookieJar())).toMatchObject({
 			continueTo: undefined,
-			status: 503,
-			message: 'Test ID is not available right now. Try again later.'
+			status: 400,
+			message: 'No sign-in provider is connected to this account. Use your password instead.'
 		});
 	});
 });

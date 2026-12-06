@@ -408,16 +408,25 @@ describe.each(GATES)('$name', (gate) => {
 });
 
 describe('the shared throttle', () => {
-	it('still applies with a provider confirmation in hand', async () => {
-		const who = await account(false);
-		const cookies = grantFor(who.userId, who.sessionId);
+	it('counts password attempts', async () => {
+		const who = await account(true);
 		for (let i = 0; i < 10; i++) {
-			expect((await runAction('revokeOthers', who, {}, cookies)).ok, `attempt ${i + 1}`).toBe(true);
+			const outcome = await runAction('revokeOthers', who, { password: 'wrong' }, jar());
+			expect(outcome, `attempt ${i + 1}`).toMatchObject({ ok: false, status: 400 });
 		}
-		expect(await runAction('revokeOthers', who, {}, cookies)).toMatchObject({
+		// Even the right password waits once the slots are spent.
+		expect(await runAction('revokeOthers', who, { password: PASSWORD }, jar())).toMatchObject({
 			ok: false,
 			status: 429
 		});
+	});
+
+	it('does not count uses of a provider confirmation', async () => {
+		const who = await account(false);
+		const cookies = grantFor(who.userId, who.sessionId);
+		for (let i = 0; i < 12; i++) {
+			expect((await runAction('revokeOthers', who, {}, cookies)).ok, `attempt ${i + 1}`).toBe(true);
+		}
 	});
 });
 

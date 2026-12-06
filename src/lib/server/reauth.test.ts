@@ -1,5 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { REAUTH_GRANT_TTL_MS, reauthGrantExpiry, sealReauthGrant } from './reauth';
+import {
+	REAUTH_GRANT_COOKIE_OPTIONS,
+	REAUTH_GRANT_TTL_MS,
+	reauthGrantExpiry,
+	sealReauthGrant
+} from './reauth';
 import { encryptSecret } from './crypto';
 
 beforeAll(() => {
@@ -38,5 +43,17 @@ describe('the provider re-confirmation grant', () => {
 			JSON.stringify({ userId: 'u1', sessionId: 's1', expiresAt: NOW + 1000 })
 		);
 		expect(reauthGrantExpiry(lookalike, 'u1', 's1', NOW)).toBeNull();
+	});
+
+	// The callback that sets it is reached from the provider's site, and the
+	// grant is first read on the redirect that follows. A Strict cookie is not
+	// sent on that navigation, so the grant would never be seen.
+	it('is sent on the navigation back from the provider', () => {
+		expect(REAUTH_GRANT_COOKIE_OPTIONS).toEqual({
+			path: '/',
+			httpOnly: true,
+			sameSite: 'lax',
+			maxAge: 300
+		});
 	});
 });

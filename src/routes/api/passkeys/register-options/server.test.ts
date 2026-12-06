@@ -5,7 +5,11 @@ import { isHttpError } from '@sveltejs/kit';
 // import; stub the dependencies so the test exercises only the re-auth gate.
 vi.mock('#lib/server/db', () => ({ db: {} }));
 vi.mock('#lib/server/crypto', () => ({ secretsAvailable: () => true }));
-vi.mock('#lib/server/account', () => ({ verifyAccountPassword: vi.fn() }));
+vi.mock('#lib/server/account', () => ({
+	accountHasPassword: vi.fn(async () => true),
+	verifyAccountPassword: vi.fn()
+}));
+vi.mock('#lib/server/oidc', () => ({ accountProvider: vi.fn(async () => null) }));
 vi.mock('#lib/server/passkeys', () => ({
 	PASSKEY_CHALLENGE_COOKIE: 'pk_challenge',
 	startPasskeyRegistration: vi.fn(async () => ({
@@ -14,7 +18,8 @@ vi.mock('#lib/server/passkeys', () => ({
 	}))
 }));
 
-const { verifyAccountPassword } = await import('#lib/server/account');
+const { accountHasPassword, verifyAccountPassword } = await import('#lib/server/account');
+const { accountProvider } = await import('#lib/server/oidc');
 const { startPasskeyRegistration } = await import('#lib/server/passkeys');
 const { POST } = await import('./+server');
 
@@ -68,5 +73,21 @@ describe('passkey register-options re-auth gate', () => {
 			expect(await statusOf(event(userId, 'correct'))).toBe(200);
 		}
 		expect(await statusOf(event(userId, 'correct'))).toBe(429);
+	});
+
+	it('asks an account with no password to confirm with its provider', async () => {
+		vi.mocked(accountHasPassword).mockResolvedValueOnce(false);
+		vi.mocked(accountProvider).mockResolvedValueOnce({ name: 'Pocket ID' } as never);
+		try {
+			await POST(event('pk-no-password-user', '') as never);
+			expect.unreachable();
+		} catch (err) {
+			expect(isHttpError(err) && err.status).toBe(400);
+			expect(isHttpError(err) && err.body.message).toBe(
+				'Confirm it is you with Pocket ID first, then try again.'
+			);
+		}
+		expect(verifyAccountPassword).not.toHaveBeenCalled();
+		expect(startPasskeyRegistration).not.toHaveBeenCalled();
 	});
 });

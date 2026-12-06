@@ -64,6 +64,16 @@ provider at the top of the section), then select Disconnect. Disconnecting, or
 removing a passkey, is refused while it is your only way to sign in: set a
 password or add a passkey first.
 
+If you do not have an account here yet, the provider's button can make one,
+when this instance lets people sign up on their own. The provider must have
+confirmed your email address. If it has not, confirm your email address at the
+provider and try again, or create an account with a password and connect the
+provider afterwards.
+
+When you set a new password with "Forgot your password?", the page that
+confirms it lists any provider account connected to yours. If you did not
+connect it, sign in and disconnect it under Sign-in provider.
+
 ## Sign-in link
 
 If you do not have your password to hand, select "Email me a sign-in link
