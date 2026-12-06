@@ -109,7 +109,7 @@ A story's choice wins over its universe's, and a universe's over your account's.
 
 ### Narrating a chapter or a story ahead of time
 
-With a service voice, you can have a whole chapter or story read and saved in one go, so every scene plays at once when you press Play. To narrate a chapter, right-click it in the sidebar and choose "Narrate chapter...". To narrate the whole story, open the story's settings, go to Voice and select "Narrate the story...".
+With a service voice, you can have a whole chapter or story read and saved in one go, so every scene plays at once when you press Play. To narrate a chapter, right-click it in the sidebar and choose "Narrate chapter...". To narrate the whole story, open the story's settings, go to Voice and select "Narrate the story...". In Write you can also press Ctrl+K and run "Narrate this chapter" (the chapter of the scene you have open) or "Narrate the story".
 
 Before anything is sent, Codex shows how many characters it would send to the service, what that costs at the price under Voice, how much of your monthly spend cap you have used, and, for a service that reports it (such as ElevenLabs), how many credits your account with the service has left. Paragraphs already saved are left out of the count and are not sent again. Select Narrate to start.
 

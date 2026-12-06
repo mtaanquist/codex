@@ -167,7 +167,7 @@
 			if (token !== runToken) return;
 			try {
 				const response = await fetch(
-					`/api/assistant/job-status?kind=review&id=${encodeURIComponent(jobId)}`
+					`/api/jobs/status?kind=review&id=${encodeURIComponent(jobId)}`
 				);
 				if (!response.ok) continue;
 				const next = (await response.json()) as Progress;

@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { JobKind } from '../job-kinds.ts';
 import type { PgBoss } from 'pg-boss';
 import type { Database } from './auth.ts';
 import { isUuid } from '../slug.ts';
@@ -20,8 +21,7 @@ import {
 
 export type RunningAssistantJob = {
 	id: string;
-	kind:
-		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
+	kind: JobKind;
 	mode: 'full' | 'continuity';
 	storyId: string | null;
 	chapterId: string | null;

@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import {
 	classifyAddress,
 	decideEgress,
+	advisedHttpRequest,
 	egressAdvice,
 	endpointIsPrivate,
 	egressHttpRequest,
@@ -182,6 +183,30 @@ describe('egressAdvice', () => {
 	it("keeps the guard's message for an address that is not a URL", () => {
 		expect(egressAdvice(denied, { policy: 'block-private', allowlist: [] }, 'not a url')).toBe(
 			denied.message
+		);
+	});
+});
+
+describe('advisedHttpRequest', () => {
+	const policy: EgressPolicy = { policy: 'allowlist', allowlist: ['api.example.com'] };
+
+	it('rewords a refusal with the advice for the refused host', async () => {
+		const http = advisedHttpRequest(egressHttpRequest(policy), policy);
+		const err = await http('http://models.lan:8080/v1/models', {
+			method: 'GET',
+			headers: {}
+		}).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(EgressDeniedError);
+		expect((err as Error).message).toBe(
+			'Codex is not allowed to connect to models.lan. Ask your site admin to add models.lan to Allowed hosts in the admin panel, under AI.'
+		);
+	});
+
+	it('passes any other failure through unchanged', async () => {
+		const failure = new Error('socket hang up');
+		const http = advisedHttpRequest(() => Promise.reject(failure), policy);
+		await expect(http('https://api.example.com/v1', { method: 'GET', headers: {} })).rejects.toBe(
+			failure
 		);
 	});
 });

@@ -6,6 +6,7 @@ import { rateLimitAssistant } from '../write-guard';
 import { readJson } from '../validation';
 import { assistantLayout } from './config';
 import { AssistantDisabledError, ReplyCutOffError, stream } from './gateway';
+import { EgressDeniedError } from './egress';
 import {
 	appendChat,
 	dropChatIfEmpty,
@@ -78,7 +79,7 @@ export async function requireAssistantUniverse(userId: string, universeId: unkno
 // The 403/502 split every synchronous assistant endpoint makes.
 export function throwAssistantError(err: unknown, fallback: string): never {
 	if (err instanceof AssistantDisabledError) error(403, err.message);
-	if (err instanceof ReplyCutOffError) error(502, err.message);
+	if (err instanceof ReplyCutOffError || err instanceof EgressDeniedError) error(502, err.message);
 	error(502, fallback);
 }
 
@@ -195,7 +196,9 @@ export function assistantSseResponse(options: {
 				// A client disconnect aborts the upstream fetch; nothing more to send.
 				if (!request.signal.aborted) {
 					const message =
-						err instanceof AssistantDisabledError ? err.message : options.errorMessage;
+						err instanceof AssistantDisabledError || err instanceof EgressDeniedError
+							? err.message
+							: options.errorMessage;
 					try {
 						controller.enqueue(frame({ type: 'error', message }));
 					} catch {

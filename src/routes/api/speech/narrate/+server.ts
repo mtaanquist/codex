@@ -6,7 +6,7 @@ import { chapters } from '#lib/server/db/schema';
 import { ownedStory } from '#lib/server/story-access';
 import { readJson } from '#lib/server/validation';
 import { requestTimeZone } from '#lib/server/timezone';
-import { queueNarration } from '#lib/server/jobs';
+import { queueNarration, runningJobTitle } from '#lib/server/jobs';
 import {
 	estimateNarration,
 	narrationExpect,
@@ -78,5 +78,5 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 		);
 	}
 	if (!jobId) error(503, 'Could not start narrating. Try again in a moment.');
-	return json({ ok: true, jobId });
+	return json({ ok: true, jobId, title: await runningJobTitle(userId, jobId) });
 };

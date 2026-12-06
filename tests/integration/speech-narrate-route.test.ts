@@ -19,7 +19,8 @@ vi.mock('#lib/server/db', async () => {
 	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
 });
 const queueNarration = vi.fn(async (): Promise<string | null> => 'job-1');
-vi.mock('#lib/server/jobs', () => ({ queueNarration }));
+const runningJobTitle = vi.fn(async (): Promise<string | null> => 'Tides');
+vi.mock('#lib/server/jobs', () => ({ queueNarration, runningJobTitle }));
 // Whether an asset bucket is set up; the bucket itself is never reached.
 let bucket = false;
 vi.mock('#lib/server/tts/saved-audio', async (importOriginal) => {
@@ -152,7 +153,9 @@ describe('/api/speech/narrate', () => {
 		const estimate = await ((await get({ storyId })) as Response).json();
 		expect(estimate).toMatchObject({ available: true, voiceName: 'Narrator' });
 		const res = (await post({ storyId, expect: estimate.expect })) as Response;
-		expect(await res.json()).toEqual({ ok: true, jobId: 'job-1' });
+		// Named as the jobs list names it, so its card keeps one name.
+		expect(await res.json()).toEqual({ ok: true, jobId: 'job-1', title: 'Tides' });
+		expect(runningJobTitle).toHaveBeenCalledWith(ownerId, 'job-1');
 		expect(queueNarration).toHaveBeenCalledWith({
 			userId: ownerId,
 			storyId,

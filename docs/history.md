@@ -10,6 +10,27 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 polish after narration (2026-12-06, `fix/v4-3-lows`, #2069 #2080
+#2081). The Assistant's custom endpoint now explains an egress refusal the
+way the voices do: `advisedHttpRequest` wraps the guarded transport and
+rewrites an `EgressDeniedError` with `egressAdvice` for the refused URL, so
+chat (streamed and buffered), test connection, model discovery and the
+embeddings test all name the host and the admin setting; the chat and the
+synchronous endpoints pass that message through instead of their generic
+fallback. Only the production transport is wrapped, so a test seam's own
+transport is untouched. The job status, list and stop endpoints moved
+from `/api/assistant/` to `/api/jobs`, `/api/jobs/status` and
+`/api/jobs/stop` without the old paths kept, since only the app's own pages
+call them (no MCP tool, no documented API). The job kinds live once in
+`src/lib/job-kinds.ts`. A tab-started job used to carry the page's label
+("Narrating Chapter 2") until the jobs list renamed it to the list's title;
+the review and narration start endpoints now return that title (read back
+through `findRunningAssistantJobs`, so there is one naming rule) and
+`launchJob` labels the card with it. The other job kinds still rename on the
+next list read. Narration got a command palette entry for the open scene's
+chapter and the story, through a shared `narrate-modal` state like find and
+replace.
+
 v4.3.0 narrate a chapter or a story ahead of time (2026-12-06, `feat/tts-narrate`,
 #1758). One job per request iterating the scenes, not a parent fanning out
 per-scene jobs: the saved chunks already make it resumable (a retry, an

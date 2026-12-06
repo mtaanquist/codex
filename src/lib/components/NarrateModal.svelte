@@ -18,7 +18,7 @@
 	}: {
 		storyId: string;
 		chapterId?: string;
-		// What is narrated, for the title and the job's card: "Chapter 2".
+		// What is narrated, for the title: "Chapter 2".
 		label: string;
 		onClose: () => void;
 	} = $props();

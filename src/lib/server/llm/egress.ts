@@ -60,6 +60,21 @@ export function egressAdvice(
 	return err.message;
 }
 
+// A transport whose refusals carry egressAdvice for the URL that was refused,
+// so the Assistant and the voices tell the writer the same thing.
+export function advisedHttpRequest(http: HttpRequest, policy: EgressPolicy): HttpRequest {
+	return async (url, init) => {
+		try {
+			return await http(url, init);
+		} catch (err) {
+			if (err instanceof EgressDeniedError) {
+				throw new EgressDeniedError(egressAdvice(err, policy, url));
+			}
+			throw err;
+		}
+	};
+}
+
 // Whether an endpoint's host is on a private or local network (any resolved
 // address not public). False when it cannot be resolved or is not a URL.
 export async function endpointIsPrivate(endpoint: string): Promise<boolean> {

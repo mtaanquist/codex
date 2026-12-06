@@ -1,7 +1,7 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { stopRunningAssistantJob } from '#lib/server/jobs';
 
-// Stops one of the writer's queued or running Assistant jobs, from the Stop
+// Stops one of the writer's queued or running background jobs, from the Stop
 // button on its activity card. Only the writer who started a job can stop it.
 export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!locals.user) error(401, 'Sign in to stop a job.');

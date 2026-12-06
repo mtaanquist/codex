@@ -15,6 +15,7 @@ const {
 	startBackgroundReview,
 	startSummariesJob,
 	startEmbeddingsIndex,
+	startNarration,
 	resumeRunningJobs,
 	watchRunningJobs
 } = await import('./assistant-actions');
@@ -93,6 +94,48 @@ describe('startBackgroundReview job start reporting', () => {
 	});
 });
 
+describe('a started job named as the jobs list names it', () => {
+	beforeEach(() => {
+		vi.unstubAllGlobals();
+		vi.mocked(trackJob).mockClear();
+	});
+
+	function replies(body: unknown) {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }))
+		);
+	}
+
+	it('labels a narration with the title the server sent', async () => {
+		replies({ ok: true, jobId: 'n1', title: 'Tides: Chapter 2' });
+		await startNarration({
+			storyId: 'story-1',
+			chapterId: 'ch-2',
+			label: 'Chapter 2',
+			expect: { voiceKey: 'v', price: null }
+		});
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({
+			jobId: 'n1',
+			runningLabel: 'Narrating "Tides: Chapter 2"...',
+			doneLabel: 'Finished narrating "Tides: Chapter 2"'
+		});
+	});
+
+	it('labels a review the same way, and keeps the page label without a title', async () => {
+		replies({ ok: true, jobId: 'r1', title: 'Tides' });
+		await review(() => {});
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({
+			runningLabel: 'Reviewing "Tides"...'
+		});
+		replies({ ok: true, jobId: 'r2', title: null });
+		await review(() => {});
+		expect(vi.mocked(trackJob).mock.calls[1][0]).toMatchObject({
+			runningLabel: 'Reviewing your story...'
+		});
+	});
+});
+
 describe('a request that joined a job already running (#1046)', () => {
 	beforeEach(() => {
 		vi.unstubAllGlobals();
@@ -113,7 +156,7 @@ describe('a request that joined a job already running (#1046)', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string) =>
-				url === '/api/assistant/jobs'
+				url === '/api/jobs'
 					? new Response(JSON.stringify({ jobs: [running] }), { status: 200 })
 					: new Response(JSON.stringify({ message: 'Already going.' }), { status: 409 })
 			)

@@ -91,7 +91,7 @@ test('a chapter draft is costed first, and each drafted scene is kept on its own
 		);
 		await route.fulfill({ response });
 	});
-	await page.route('**/api/assistant/job-status*', async (route) => {
+	await page.route('**/api/jobs/status*', async (route) => {
 		await route.fulfill({ json: { state: 'done' } });
 	});
 
@@ -229,9 +229,9 @@ test('a chapter draft under way shows its progress and can be stopped', async ({
 			completed: 0,
 			total: 2
 		};
-		await page.route('**/api/assistant/job-status*', (route) => route.fulfill({ json: job }));
+		await page.route('**/api/jobs/status*', (route) => route.fulfill({ json: job }));
 		let stopped = false;
-		await page.route('**/api/assistant/job-stop', async (route) => {
+		await page.route('**/api/jobs/stop', async (route) => {
 			stopped = true;
 			await sql(
 				`update assistant_drafts set status = 'discarded',
