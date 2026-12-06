@@ -10,6 +10,24 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 per-writer limit on saved audio (2026-12-06, `feat/tts-saved-audio-cap`,
+#1756). One instance-wide figure in `app_settings` (`saved_audio_limit`, bytes),
+set in Admin > Usage & storage beside the bucket it fills, with the plan
+editor's MB field helpers (`megabytesValue`, `parseMegabytesField`). Empty
+means no limit, matching "nobody has limits unless you set them" for
+self-hosting; 0 means never save. It is not a plan entitlement: plans hold
+image storage, and the issue asked for one default with a per-writer override
+later, so folding it into quotas (#858) is left for then. The check is a plain
+sum over `scene_audio_chunks.byte_size` before the chunk is made, with no lock:
+the worst case is two chunks at once taking a writer one chunk past the limit,
+which is cheaper than serializing saves. Over the limit the reply carries
+`x-speech-not-saved: limit` and the player shows a note under the controls
+without stopping; at 0 nothing is said, as with no bucket. So that a writer at
+the limit is not stuck for good, the nightly sweep also deletes any chunk not
+played for 90 days, even one still current: it is derived data and is made
+again on the next listen. The player's note says so and that the admin can
+raise the limit.
+
 v4.3.0 saved speech audio (2026-12-06, `feat/tts-saved-chunks`, #1755). One
 row per (scene, chunk hash) in `scene_audio_chunks` (migration 0141), the
 object in the asset bucket under `<prefix>/speech/<uuid>`. Keyed per scene

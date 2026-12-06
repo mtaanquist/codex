@@ -15,10 +15,15 @@ import { sceneChunks, serverChunkHash, voiceKey } from './chunk-hash.ts';
 import { speechCharacterLimit, speechContentType, speechProviderFor } from './index.ts';
 import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
 import { speechPreset } from './presets.ts';
-import { SPEECH_REQUEST_ID_HEADER, type ServiceVoice } from '../../speech-server.ts';
+import {
+	SPEECH_NOT_SAVED_HEADER,
+	SPEECH_REQUEST_ID_HEADER,
+	type ServiceVoice
+} from '../../speech-server.ts';
 import { releaseSpeech, reserveSpeech, settleSpeech } from './usage.ts';
 import { SpeechProviderError, type HttpRequest } from './types.ts';
 import {
+	audioSaving,
 	openSavedChunk,
 	speechAudioStore,
 	streamAndSave,
@@ -107,9 +112,11 @@ function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string 
 function audioResponse(
 	body: ReadableStream<Uint8Array>,
 	contentType: string,
-	requestId: string | null
+	requestId: string | null,
+	extra: Record<string, string> = {}
 ): Response {
 	const headers: Record<string, string> = {
+		...extra,
 		'content-type': contentType,
 		'cache-control': 'no-store'
 	};
@@ -171,6 +178,7 @@ export async function listenToChunk(
 		if (saved) return audioResponse(saved.body, saved.contentType, saved.requestId);
 		if (!mayStore) audio = null;
 	}
+	const saving = audio ? await audioSaving(db, req.userId) : 'off';
 
 	const reservation = await reserveSpeech(db, {
 		userId: req.userId,
@@ -228,18 +236,22 @@ export async function listenToChunk(
 			synthesis.requestId && REQUEST_ID.test(synthesis.requestId) ? synthesis.requestId : null;
 		// Errors partway make the stream error, so the browser sees a cut-off
 		// reply, never a short file passed off as whole, and nothing is saved.
-		const body = audio
-			? streamAndSave(db, audio, synthesis.audio, {
-					userId: req.userId,
-					sceneId: scene.id,
-					hash: req.hash,
-					voiceKey: voiceKey(sceneVoice),
-					contentType,
-					requestId,
-					characters: synthesis.charactersBilled
-				})
-			: synthesis.audio;
-		return audioResponse(body, contentType, requestId);
+		const body =
+			audio && saving === 'save'
+				? streamAndSave(db, audio, synthesis.audio, {
+						userId: req.userId,
+						sceneId: scene.id,
+						hash: req.hash,
+						voiceKey: voiceKey(sceneVoice),
+						contentType,
+						requestId,
+						characters: synthesis.charactersBilled
+					})
+				: synthesis.audio;
+		// The player says why when the writer's saved audio is full.
+		const extra: Record<string, string> =
+			saving === 'full' ? { [SPEECH_NOT_SAVED_HEADER]: 'limit' } : {};
+		return audioResponse(body, contentType, requestId, extra);
 	} catch (err) {
 		// A stop before the service answered may still have been billed, so the
 		// reservation stays. Every other failure was refused or never arrived.

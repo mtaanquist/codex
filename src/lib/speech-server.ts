@@ -28,6 +28,13 @@ export type ServiceVoice = {
 // The reply header carrying the service's request id for a chunk.
 export const SPEECH_REQUEST_ID_HEADER = 'x-speech-request-id';
 
+// Set on a chunk that was made but not saved because the writer's saved
+// audio has reached the limit the site's admin set ('limit').
+export const SPEECH_NOT_SAVED_HEADER = 'x-speech-not-saved';
+
+export const AUDIO_LIMIT_MESSAGE =
+	'Your saved audio has reached the limit on this site, so new paragraphs are read but not saved, and listening to them again sends them to the voice service again. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
+
 // Sent with every chunk request. A page on another site can make the browser
 // open the chunk URL (a link, say), but cannot add a header to it, so the
 // server refuses a request without it rather than spend the writer's credits.
@@ -75,6 +82,8 @@ export class ChunkDownload {
 	readonly index: number;
 	contentType = '';
 	requestId: string | null = null;
+	// Why the server did not save this chunk, when it says.
+	notSaved: string | null = null;
 	readonly parts: Uint8Array[] = [];
 	state: 'loading' | 'done' | 'failed' = 'loading';
 	error = '';
@@ -121,6 +130,7 @@ export class ChunkDownload {
 			}
 			this.contentType = res.headers.get('content-type') ?? 'audio/mpeg';
 			this.requestId = res.headers.get(SPEECH_REQUEST_ID_HEADER);
+			this.notSaved = res.headers.get(SPEECH_NOT_SAVED_HEADER);
 			this.notify();
 			const reader = res.body.getReader();
 			for (;;) {
@@ -177,6 +187,8 @@ export function serverSpeechBackend(opts: {
 	voice: ServiceVoice;
 	output: AudioOutput;
 	onError: (message: string) => void;
+	// A note for the writer that does not stop playback (saved audio full).
+	onNotice?: (message: string) => void;
 	// Reads the service voice again. Called when the server says the chunk
 	// does not match, which also happens when the Voice settings changed in
 	// another tab since the player opened.
@@ -233,10 +245,10 @@ export function serverSpeechBackend(opts: {
 		const dl = new ChunkDownload(index);
 		const hash = hashOf(index);
 		const stop = dl.subscribe(() => {
-			if (dl.requestId) {
-				requestIds.set(hash, dl.requestId);
-				stop();
-			}
+			if (!dl.contentType) return;
+			stop();
+			if (dl.requestId) requestIds.set(hash, dl.requestId);
+			if (dl.notSaved === 'limit') opts.onNotice?.(AUDIO_LIMIT_MESSAGE);
 		});
 		void dl.start(fetchFn, chunkUrl(opts.sceneId, index, hash, previousIds(index)));
 		return dl;
