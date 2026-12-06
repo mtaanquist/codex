@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	AUDIO_LIMIT_MESSAGE,
 	ChunkDownload,
 	elementAudioOutput,
 	PLAYBACK_MESSAGE,
@@ -358,6 +359,50 @@ async function loadedDownload(done: boolean) {
 	if (done) controller.close();
 	return { dl, finish: () => controller.close() };
 }
+
+describe('saved audio notice', () => {
+	it('tells the writer when the server says a chunk was not saved', async () => {
+		const notices: string[] = [];
+		// Chunk 0 was saved, chunk 1 (fetched ahead once chunk 0 is in) was not.
+		const backend = serverSpeechBackend({
+			sceneId: 'scene-1',
+			voice: VOICE,
+			output: fakeOutput().output,
+			onError: () => {},
+			onNotice: (message) => notices.push(message),
+			fetch: (async (input: RequestInfo | URL) =>
+				new Response('abc', {
+					headers: {
+						'content-type': 'audio/mpeg',
+						...(String(input).includes('/speech/1?') ? { 'x-speech-not-saved': 'limit' } : {})
+					}
+				})) as typeof fetch
+		});
+		backend.prepare!(['One.', 'Two.']);
+		backend.speak('One.', { ended: () => {}, failed: () => {} }, 0);
+		await tick();
+		await tick();
+		expect(notices).toEqual([AUDIO_LIMIT_MESSAGE]);
+	});
+
+	it('says nothing for a saved chunk', async () => {
+		const notices: string[] = [];
+		const backend = serverSpeechBackend({
+			sceneId: 'scene-1',
+			voice: VOICE,
+			output: fakeOutput().output,
+			onError: () => {},
+			onNotice: (message) => notices.push(message),
+			fetch: (async () =>
+				new Response('abc', { headers: { 'content-type': 'audio/mpeg' } })) as typeof fetch
+		});
+		backend.prepare!(['One.']);
+		backend.speak('One.', { ended: () => {}, failed: () => {} }, 0);
+		await tick();
+		await tick();
+		expect(notices).toEqual([]);
+	});
+});
 
 describe('audio element output', () => {
 	const ignore = { ended: () => {}, failed: () => {} };

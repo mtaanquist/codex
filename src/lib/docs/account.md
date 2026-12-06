@@ -557,6 +557,13 @@ service, and the service charges you for it.
   empty for no cap. Under the cap, the page shows how many characters you have
   listened to this month and, with a price set, about what they cost.
 
+Where the server has file storage, each paragraph you listen to in a service
+voice is saved, so listening to it again costs nothing (see
+[Listening to a scene](/docs/editor)). The person who runs your Codex may set
+a limit on how much saved audio each writer can have. Once you reach it,
+listening still works, but new paragraphs are not saved and the player tells
+you so.
+
 ## Display
 
 Choose a light, warm, or dark theme, or follow your system, and pick an accent

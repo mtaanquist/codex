@@ -34,6 +34,8 @@ import {
 	saveInstanceType,
 	browseEnabled,
 	saveBrowseEnabled,
+	savedAudioLimit,
+	saveSavedAudioLimit,
 	saveSignupMode,
 	saveSmtp,
 	SIGNUP_MODES,
@@ -104,6 +106,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		assetStorage: await assetStorageView(db),
 		assetMigrationPending: (await assetMigrationSource(db)) !== null,
 		assetMigration: await assetMigrationResult(db),
+		savedAudioLimit: await savedAudioLimit(db),
 		// Only the sections that show them pay for these.
 		plans: section === 'plans' || section === 'usage' ? await listPlans(db) : [],
 		// The accounts table pages through ?page=N (zero-based) and searches ?q=.
@@ -236,6 +239,23 @@ export const actions: Actions = {
 		}
 		await saveInstanceType(db, type as InstanceType);
 		return { scope: 'instance-type', saved: true };
+	},
+	saveAudioLimit: async ({ request, locals }) => {
+		requireAdmin(locals);
+		const data = await request.formData();
+		const bytes = parseMegabytesField(
+			formText(data, 'limitMb'),
+			formText(data, 'limitBytes'),
+			MAX_STORAGE_MB
+		);
+		if (bytes === undefined) {
+			return fail(400, {
+				scope: 'audio',
+				message: 'Enter the limit in MB, to one decimal place, or leave it empty for no limit.'
+			});
+		}
+		await saveSavedAudioLimit(db, bytes);
+		return { scope: 'audio', saved: true };
 	},
 	saveBrowse: async ({ request, locals }) => {
 		requireAdmin(locals);
