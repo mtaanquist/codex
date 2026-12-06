@@ -6,8 +6,12 @@ import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
 	ASSISTANT_REVIEW_QUEUE,
-	ASSISTANT_SUMMARIES_QUEUE
+	ASSISTANT_SUMMARIES_QUEUE,
+	NARRATION_QUEUE
 } from '../../src/lib/server/queues';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import type { Database } from '../../src/lib/server/auth';
+import { narrationJobStatus, saveNarrationProgress } from '../../src/lib/server/tts/narrate';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 // The Assistant queues rely on their policy, not the singletonKey alone, to
@@ -56,7 +60,8 @@ beforeAll(async () => {
 		QUEUE,
 		ASSISTANT_REVIEW_QUEUE,
 		ASSISTANT_SUMMARIES_QUEUE,
-		ASSISTANT_DRAFT_QUEUE
+		ASSISTANT_DRAFT_QUEUE,
+		NARRATION_QUEUE
 	]) {
 		await boss.deleteQueue(queue);
 	}
@@ -68,7 +73,8 @@ afterAll(async () => {
 		QUEUE,
 		ASSISTANT_REVIEW_QUEUE,
 		ASSISTANT_SUMMARIES_QUEUE,
-		ASSISTANT_DRAFT_QUEUE
+		ASSISTANT_DRAFT_QUEUE,
+		NARRATION_QUEUE
 	]) {
 		await boss.deleteQueue(queue);
 	}
@@ -217,5 +223,58 @@ describe('assistant queue policy', () => {
 		const queued = await boss.getJobById(ASSISTANT_DRAFT_QUEUE, first as string);
 		expect(queued?.data).toEqual(data);
 		await boss.deleteAllJobs(ASSISTANT_DRAFT_QUEUE);
+	});
+
+	it('holds one narration per story, a chapter and its story included', async () => {
+		const expect_ = { voiceKey: 'k', price: null };
+		const input = { userId: 'u1', storyId: 's1', expect: expect_, timeZone: 'UTC' };
+		const first = await jobs.queueNarration(input);
+		expect(first).toEqual(expect.any(String));
+		expect(first).not.toBe('coalesced');
+		expect(await jobs.queueNarration(input)).toBe('coalesced');
+		expect(await jobs.queueNarration({ ...input, chapterId: 'c1' })).toBe('coalesced');
+		// Another story is its own job.
+		expect(await jobs.queueNarration({ ...input, storyId: 's2' })).toEqual(expect.any(String));
+		expect(await unfinished(NARRATION_QUEUE)).toBe(2);
+		// Stopping frees the story.
+		expect(await jobs.getAssistantJobState('narration', first as string)).toBe('running');
+		await boss.cancel(NARRATION_QUEUE, first as string);
+		expect(await jobs.getAssistantJobState('narration', first as string)).toBe('failed');
+		expect(await jobs.queueNarration(input)).toEqual(expect.any(String));
+		await boss.deleteAllJobs(NARRATION_QUEUE);
+	});
+
+	it("keeps a running narration's progress on its job row, for its writer only", async () => {
+		const db = drizzle(pool) as unknown as Database;
+		const id = await jobs.queueNarration({
+			userId: 'u1',
+			storyId: 's3',
+			expect: { voiceKey: 'k', price: null },
+			timeZone: 'UTC'
+		});
+		const jobId = id as string;
+		// Not running yet: nothing is written.
+		await saveNarrationProgress(db, jobId, { completed: 1, total: 4 });
+		expect(await narrationJobStatus(db, 'u1', jobId)).toEqual({});
+		const [running] = await boss.fetch(NARRATION_QUEUE);
+		expect(running.id).toBe(jobId);
+		await saveNarrationProgress(db, jobId, { completed: 2, total: 4 });
+		expect(await narrationJobStatus(db, 'u1', jobId)).toEqual({ completed: 2, total: 4 });
+		expect(await narrationJobStatus(db, 'u2', jobId)).toBeNull();
+		expect(await narrationJobStatus(db, 'u1', 'not-a-uuid')).toBeNull();
+		// Settling replaces it with how it ended.
+		await boss.complete(NARRATION_QUEUE, jobId, {
+			failed: true,
+			reason: 'Narrating stopped at your monthly spend cap.',
+			completed: 2,
+			total: 4
+		});
+		expect(await narrationJobStatus(db, 'u1', jobId)).toEqual({
+			completed: 2,
+			total: 4,
+			reason: 'Narrating stopped at your monthly spend cap.'
+		});
+		expect(await jobs.getAssistantJobState('narration', jobId)).toBe('failed');
+		await boss.deleteAllJobs(NARRATION_QUEUE);
 	});
 });
