@@ -10,6 +10,22 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 text-to-speech, device voices (2026-12-06, `feat/tts-device-voice`,
+#1750 #1751). The text prep reuses `markdownToPlainText` (the public renderer,
+so the \center/\indent/\page plugins already strip their markers and images
+already drop) after cutting `TODO:` lines with `findTodoLines`; mentions,
+comments and selection marks are not in `body_md`, so there was nothing else
+to strip. The chunk hash is SHA-256 over a stable JSON of the prepared text
+and voice options, with a small pure implementation (`src/lib/sha256.ts`)
+rather than `crypto.subtle`, which is missing on plain-http self-hosted
+origins (the same reason `text-hash.ts` is pure); `cyrb53` was too short for a
+cache key. The queue is a pure step function (state, event) -> (state,
+effects) with a turn counter so a late end or `interrupted` error from a
+cancelled utterance is ignored. The player snapshots the paragraphs on each
+start from idle; edits made while it reads are heard after Stop and Play.
+Deferred on purpose: following along in the editor (the `boundary` event),
+starting from the cursor, and the server backend.
+
 v4.1.0 account page, Save buttons on the Assistant forms (2026-12-01,
 `feat/account-assistant-save-buttons`, #2031 #2032 #2033). Identity, Endpoint,
 Models per role (with Tune) and Embeddings saved on every change, and every

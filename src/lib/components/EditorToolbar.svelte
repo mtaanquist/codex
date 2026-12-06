@@ -34,7 +34,9 @@
 		commandMarkersActive,
 		onToggleCommandMarkers,
 		onCoauthor,
-		coauthorActive
+		coauthorActive,
+		onListen,
+		listenActive
 	}: {
 		view: () => EditorView | undefined;
 		// When set, a split button breaks the scene at the cursor.
@@ -55,6 +57,10 @@
 		// active marks the panel as open.
 		onCoauthor?: () => void;
 		coauthorActive?: boolean;
+		// When set, a Listen button opens the player that reads the scene aloud;
+		// active marks the player as open.
+		onListen?: () => void;
+		listenActive?: boolean;
 	} = $props();
 
 	function run(command: (view: EditorView) => boolean) {
@@ -386,6 +392,19 @@
 	{/if}
 
 	<div class="md-right" bind:this={rightEl}>
+		{#if onListen}
+			<button
+				class="md-tool md-coauthor"
+				class:is-active={listenActive}
+				type="button"
+				title="Listen to this scene"
+				aria-pressed={!!listenActive}
+				onclick={() => onListen()}
+			>
+				<Icon name="volume" size={15} />
+				<span class="md-tool-label">Listen</span>
+			</button>
+		{/if}
 		{#if onCoauthor}
 			<button
 				class="md-tool md-coauthor"

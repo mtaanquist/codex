@@ -1,0 +1,213 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import Icon from './Icon.svelte';
+	import FormStatus from './FormStatus.svelte';
+	import { speakableParagraphs } from '#lib/speech-text';
+	import { createSpeechPlayer, initialQueue, type QueueState } from '#lib/speech-queue';
+	import {
+		deviceSpeechBackend,
+		groupVoices,
+		rememberVoice,
+		rememberedVoice,
+		voiceLabel,
+		watchDeviceVoices
+	} from '#lib/speech-device';
+
+	// Reads the open scene aloud, paragraph by paragraph, with the device's own
+	// voices. Opened from the editor toolbar; the parent renders it only while
+	// open, so switching scenes unmounts it and stops the voice. It only reads
+	// the text: nothing here changes the document.
+	let {
+		getText,
+		language = '',
+		onClose
+	}: {
+		// The scene's text as it stands in the editor now, saved or not.
+		getText: () => string;
+		// The writing language, for the browser's default voice.
+		language?: string;
+		onClose: () => void;
+	} = $props();
+
+	let voices = $state.raw<SpeechSynthesisVoice[]>([]);
+	let voiceURI = $state(rememberedVoice() ?? '');
+	let queue = $state<QueueState>(initialQueue());
+	let empty = $state(false);
+
+	const grouped = $derived(groupVoices(voices, language));
+	const chosen = $derived(voices.find((voice) => voice.voiceURI === voiceURI) ?? null);
+	// A voice picked here before that this device no longer has.
+	const missing = $derived(voiceURI !== '' && voices.length > 0 && !chosen);
+
+	const player = createSpeechPlayer({
+		backend: deviceSpeechBackend({ voice: () => chosen, lang: () => language }),
+		load: () => {
+			const paragraphs = speakableParagraphs(getText());
+			empty = paragraphs.length === 0;
+			return paragraphs;
+		},
+		onChange: (state) => (queue = state)
+	});
+
+	onMount(() => {
+		const stopWatching = watchDeviceVoices((list) => (voices = list));
+		return () => {
+			stopWatching();
+			player.stop();
+		};
+	});
+
+	function pickVoice(event: Event) {
+		voiceURI = (event.currentTarget as HTMLSelectElement).value;
+		rememberVoice(voiceURI || null);
+	}
+
+	function close() {
+		player.stop();
+		onClose();
+	}
+
+	const playing = $derived(queue.status === 'playing');
+	const started = $derived(queue.status !== 'idle');
+</script>
+
+<div class="scene-player" role="region" aria-label="Listen to this scene">
+	<div class="player-row">
+		<span class="player-title"><Icon name="volume" size={13} /> Listen</span>
+		<div class="player-controls">
+			<button
+				class="icon-btn sm"
+				type="button"
+				title="Previous paragraph"
+				aria-label="Previous paragraph"
+				onclick={player.previous}
+				disabled={queue.count === 0}
+			>
+				<Icon name="skip-back" size={15} />
+			</button>
+			<button
+				class="icon-btn sm"
+				type="button"
+				title={playing ? 'Pause' : 'Play'}
+				aria-label={playing ? 'Pause' : 'Play'}
+				onclick={playing ? player.pause : player.play}
+			>
+				<Icon name={playing ? 'pause' : 'play'} size={15} />
+			</button>
+			<button
+				class="icon-btn sm"
+				type="button"
+				title="Next paragraph"
+				aria-label="Next paragraph"
+				onclick={player.next}
+				disabled={queue.index + 1 >= queue.count}
+			>
+				<Icon name="skip-forward" size={15} />
+			</button>
+			<button
+				class="icon-btn sm"
+				type="button"
+				title="Stop"
+				aria-label="Stop"
+				onclick={player.stop}
+				disabled={!started}
+			>
+				<Icon name="stop" size={15} />
+			</button>
+		</div>
+		<span class="player-position">
+			{#if started}Paragraph {queue.index + 1} of {queue.count}{/if}
+		</span>
+		<label class="player-voice">
+			<span class="visually-hidden">Voice</span>
+			<select class="select" value={chosen ? voiceURI : ''} onchange={pickVoice}>
+				<option value="">Default voice</option>
+				{#if grouped.local.length > 0}
+					<optgroup label="On this device">
+						{#each grouped.local as voice (voice.voiceURI)}
+							<option value={voice.voiceURI}>{voiceLabel(voice)}</option>
+						{/each}
+					</optgroup>
+				{/if}
+				{#if grouped.online.length > 0}
+					<optgroup label="Online (sends your text to the voice's provider)">
+						{#each grouped.online as voice (voice.voiceURI)}
+							<option value={voice.voiceURI}>{voiceLabel(voice)}, online</option>
+						{/each}
+					</optgroup>
+				{/if}
+			</select>
+		</label>
+		<button
+			class="icon-btn sm"
+			type="button"
+			title="Close"
+			aria-label="Close the player"
+			onclick={close}
+		>
+			<Icon name="close" size={14} />
+		</button>
+	</div>
+	{#if chosen && !chosen.localService}
+		<p class="field-hint player-note">
+			This is an online voice: your text is sent to the voice's provider to be read aloud. Pick a
+			voice under "On this device" to keep it on this computer.
+		</p>
+	{/if}
+	{#if missing}
+		<p class="field-hint player-note">
+			The voice you picked is not on this device, so the default voice reads instead.
+		</p>
+	{/if}
+	{#if empty && !started}
+		<p class="field-hint player-note">This scene has no text to read yet.</p>
+	{/if}
+	<FormStatus
+		error={queue.failed ? 'This voice could not read the paragraph. Try another voice.' : null}
+		live
+	/>
+</div>
+
+<style>
+	.scene-player {
+		border-bottom: 1px solid var(--border);
+		background: var(--bg-card);
+		padding: 6px 16px;
+	}
+	.player-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 10px;
+	}
+	.player-title {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+	.player-controls {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+	}
+	.player-position {
+		font-size: var(--text-sm);
+		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
+		margin-right: auto;
+	}
+	.player-voice .select {
+		width: auto;
+		max-width: 260px;
+		height: 30px;
+		padding-top: 0;
+		padding-bottom: 0;
+		font-size: var(--text-sm);
+	}
+	.player-note {
+		margin: 4px 0 0;
+	}
+</style>

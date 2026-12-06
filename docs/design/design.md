@@ -154,6 +154,10 @@ Codex is a markdown editor, so an image is just a markdown image. What Codex add
 
 While drafting you can mark a spot to come back to. Selecting text and flagging it, or typing a line that begins `TODO:`, records a marker that shows as a highlight in the prose and as an entry in a per-story TODO list you can scan at a glance. A marker can carry a short note and be checked off when done. Because the plain-text form is just text, markers survive a markdown export; the structured form (see `schema.md`, `scene_markers`) adds the checkable list and the highlight.
 
+### Listening
+
+A writer can have the open scene read aloud (#1348). The first voice is the device's own, through the browser's speech API (#1751): it runs entirely in the browser, costs nothing, and needs no setup. The player sits under the editor's formatting bar (Listen), with play, pause, stop and previous/next paragraph, and reads the live text in the editor one utterance per paragraph. The voice is a per-device choice kept in browser storage, since voice lists differ per machine, and voices the browser marks as not local (they send the text to the voice's provider) are listed apart and labelled. What is read comes from one pure module shared with the server (`src/lib/speech-text.ts`, #1750): it drops markdown syntax, images, paragraph command markers, `\page` and `TODO:` lines, splits paragraphs, groups them into chunks under a caller-given character limit, and fingerprints each chunk over the prepared text plus voice, model, settings and format, so a formatting-only edit keeps saved audio. The player's paragraph queue is separate from the voice (`src/lib/speech-queue.ts`), so server voices with saved audio (the rest of #1348) plug in as a second backend.
+
 ## Beyond the writing surface
 
 Later phases grew surfaces the narrative above predates. What each one is for, and what good looks like for it:

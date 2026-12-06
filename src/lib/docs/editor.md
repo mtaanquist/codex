@@ -70,6 +70,21 @@ The "..." (View options) button on the formatting bar opens two toggles that cha
 
 Both toggles remember their setting, and you can also set them under Editor behaviour on your account page.
 
+## Listening to a scene
+
+Select Listen at the right of the formatting toolbar to have the open scene read aloud by your device's own voices. A small player opens under the toolbar:
+
+- **Play** starts reading from the first paragraph, or carries on from where you paused. **Pause** holds it in place.
+- **Previous paragraph** and **Next paragraph** skip back and forward. Previous on the first paragraph starts it again.
+- **Stop** ends the reading; the next Play starts from the top again.
+- The player shows which paragraph is being read, such as "Paragraph 3 of 12".
+
+The player reads the scene as it is in the editor, including changes not saved yet, and leaves out formatting marks, images, \center and \indent markers, \page breaks and TODO lines. If you edit while it reads, Stop and Play again to hear the new text. Listening never changes your text.
+
+Pick a voice in the list on the player. The voices come from your device and browser, so the list differs from one computer to another, and your pick is remembered in this browser only. Voices under "On this device" work without a connection. Voices under "Online" send your text to the voice's provider (for example, Google for Chrome's online voices) to be read aloud; pick a voice under "On this device" if you want your text to stay on your computer. "Default voice" uses your browser's own choice.
+
+Select Close (x) or Listen again to stop and hide the player. Moving to another scene also stops it. Listen only shows in browsers that can read text aloud.
+
 ## Reading and previewing the whole story
 
 The book icon at the right of the formatting toolbar opens the whole story as one long document, every scene joined in order. This is still the editor: it has the same formatting toolbar, and you can write anywhere in it. The up and down arrows carry the cursor from the end of one scene into the next. Use the same button again to go back to a single scene.

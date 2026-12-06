@@ -159,7 +159,13 @@
 		// Admin shield and sign-out, for the avatar menu.
 		shield: ['M12 2 4 5v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V5z'],
 		logout: ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'M16 17l5-5-5-5', 'M21 12H9'],
-		reply: ['M9 17l-5-5 5-5', 'M4 12h11a5 5 0 0 1 5 5v2']
+		reply: ['M9 17l-5-5 5-5', 'M4 12h11a5 5 0 0 1 5 5v2'],
+		volume: ['M11 5 6 9H2v6h4l5 4z', 'M15.5 8.5a5 5 0 0 1 0 7', 'M19 5a10 10 0 0 1 0 14'],
+		play: ['M6 4l14 8-14 8z'],
+		pause: ['M6 4h4v16H6z', 'M14 4h4v16h-4z'],
+		stop: ['M5 5h14v14H5z'],
+		'skip-back': ['M19 20 9 12l10-8z', 'M5 19V5'],
+		'skip-forward': ['M5 4l10 8-10 8z', 'M19 5v14']
 	} as const;
 
 	export type IconName = keyof typeof PATHS;
