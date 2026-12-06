@@ -14,6 +14,9 @@ export type QueueState = {
 	turn: number;
 	// The last paragraph could not be spoken; cleared by the next press.
 	failed: boolean;
+	// Paused with nothing held by the voice (a paragraph ended during the
+	// pause, or the voice cannot resume): Play starts paragraph `index` afresh.
+	held: boolean;
 };
 
 export type QueueEvent =
@@ -36,14 +39,15 @@ export const initialQueue = (count = 0): QueueState => ({
 	index: 0,
 	status: 'idle',
 	turn: 0,
-	failed: false
+	failed: false,
+	held: false
 });
 
 // Cancels whatever is speaking and starts paragraph `index`.
 function speakAt(state: QueueState, index: number): { state: QueueState; effects: QueueEffect[] } {
 	const turn = state.turn + 1;
 	return {
-		state: { ...state, index, status: 'playing', turn, failed: false },
+		state: { ...state, index, status: 'playing', turn, failed: false, held: false },
 		effects: [{ kind: 'cancel' }, { kind: 'speak', index, turn }]
 	};
 }
@@ -55,24 +59,41 @@ function moveTo(state: QueueState, index: number) {
 	return speakAt(state, index);
 }
 
+// resumable is false for a voice whose pause throws the paragraph away (Chrome
+// on Android): Pause then cancels, and Play starts the paragraph again.
 export function stepQueue(
 	state: QueueState,
-	event: QueueEvent
+	event: QueueEvent,
+	{ resumable = true }: { resumable?: boolean } = {}
 ): { state: QueueState; effects: QueueEffect[] } {
 	const same = { state, effects: [] as QueueEffect[] };
 	switch (event.type) {
 		case 'play':
 			if (state.count === 0 || state.status === 'playing') return same;
+			if (state.status === 'paused' && state.held) return speakAt(state, state.index);
 			if (state.status === 'paused') {
 				return { state: { ...state, status: 'playing' }, effects: [{ kind: 'resume' }] };
 			}
 			return speakAt(state, Math.min(state.index, state.count - 1));
 		case 'pause':
 			if (state.status !== 'playing') return same;
+			if (!resumable) {
+				return {
+					state: { ...state, status: 'paused', held: true, turn: state.turn + 1 },
+					effects: [{ kind: 'cancel' }]
+				};
+			}
 			return { state: { ...state, status: 'paused' }, effects: [{ kind: 'pause' }] };
 		case 'stop':
 			return {
-				state: { ...state, index: 0, status: 'idle', turn: state.turn + 1, failed: false },
+				state: {
+					...state,
+					index: 0,
+					status: 'idle',
+					turn: state.turn + 1,
+					failed: false,
+					held: false
+				},
 				effects: [{ kind: 'cancel' }]
 			};
 		case 'next':
@@ -86,17 +107,24 @@ export function stepQueue(
 			if (state.index + 1 < state.count) {
 				const turn = state.turn + 1;
 				const index = state.index + 1;
+				// Ended just as Pause was pressed: move on, but stay quiet.
+				if (state.status === 'paused') {
+					return { state: { ...state, index, turn, held: true }, effects: [] };
+				}
 				return {
 					state: { ...state, index, turn },
 					effects: [{ kind: 'speak', index, turn }]
 				};
 			}
 			// The last paragraph finished: back to the start, ready to play again.
-			return { state: { ...state, index: 0, status: 'idle', turn: state.turn + 1 }, effects: [] };
+			return {
+				state: { ...state, index: 0, status: 'idle', turn: state.turn + 1, held: false },
+				effects: []
+			};
 		case 'failed':
 			if (event.turn !== state.turn || state.status === 'idle') return same;
 			return {
-				state: { ...state, status: 'idle', turn: state.turn + 1, failed: true },
+				state: { ...state, status: 'idle', turn: state.turn + 1, failed: true, held: false },
 				effects: [{ kind: 'cancel' }]
 			};
 	}
@@ -106,6 +134,8 @@ export function stepQueue(
 // one of the callbacks when it finishes or fails, unless cancel() came first
 // (a late call after cancel is harmless: the queue ignores it).
 export interface SpeechBackend {
+	// False when pause() cannot be resumed from (see stepQueue).
+	readonly resumable?: boolean;
 	speak(text: string, done: { ended: () => void; failed: () => void }): void;
 	pause(): void;
 	resume(): void;
@@ -128,7 +158,7 @@ export function createSpeechPlayer(opts: {
 			state = { ...state, count: paragraphs.length };
 			if (state.index >= state.count) state = { ...state, index: 0 };
 		}
-		const result = stepQueue(state, event);
+		const result = stepQueue(state, event, { resumable: opts.backend.resumable ?? true });
 		state = result.state;
 		for (const effect of result.effects) {
 			if (effect.kind === 'cancel') opts.backend.cancel();

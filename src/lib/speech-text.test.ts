@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
-import { chunkParagraphs, speakableParagraphs, speechChunkHash } from './speech-text';
+import { chunkParagraphs, speakableParagraphs, speechChunkHash, splitText } from './speech-text';
 import { sha256Hex } from './sha256';
 
 describe('speakableParagraphs', () => {
@@ -54,6 +54,19 @@ describe('speakableParagraphs', () => {
 		]);
 	});
 
+	it('drops TODO lines in a body with Windows line endings', () => {
+		expect(speakableParagraphs('First.\r\nTODO: later\r\nsecond.\r\n\r\nThird.')).toEqual([
+			'First. second.',
+			'Third.'
+		]);
+	});
+
+	it('leaves out raw HTML tags and comments', () => {
+		expect(
+			speakableParagraphs('One<br>two <span class="x">three</span>.<!-- a\n\nnote -->')
+		).toEqual(['One two three.']);
+	});
+
 	it('gives nothing for an empty or markup-only scene', () => {
 		expect(speakableParagraphs('')).toEqual([]);
 		expect(speakableParagraphs('\\page\n\n---\n\nTODO: later')).toEqual([]);
@@ -61,11 +74,11 @@ describe('speakableParagraphs', () => {
 });
 
 describe('chunkParagraphs', () => {
-	it('groups paragraphs under the limit, counting the joining blank line', () => {
-		const chunks = chunkParagraphs(['aaaa', 'bbbb', 'cccc'], 10);
-		expect(chunks).toEqual([
-			{ text: 'aaaa\n\nbbbb', first: 0, last: 1 },
-			{ text: 'cccc', first: 2, last: 2 }
+	it('gives each paragraph its own chunk', () => {
+		expect(chunkParagraphs(['aaaa', 'bbbb', 'cccc'], 100)).toEqual([
+			{ text: 'aaaa', paragraph: 0 },
+			{ text: 'bbbb', paragraph: 1 },
+			{ text: 'cccc', paragraph: 2 }
 		]);
 	});
 
@@ -73,25 +86,39 @@ describe('chunkParagraphs', () => {
 		const long = 'One two three. Four five six. Seven eight nine ten eleven.';
 		const chunks = chunkParagraphs(['Short.', long, 'After.'], 20);
 		for (const chunk of chunks) expect(chunk.text.length).toBeLessThanOrEqual(20);
-		expect(chunks[0]).toEqual({ text: 'Short.', first: 0, last: 0 });
+		expect(chunks[0]).toEqual({ text: 'Short.', paragraph: 0 });
 		expect(chunks[1].text).toBe('One two three.');
 		expect(chunks[2].text).toBe('Four five six.');
-		expect(chunks.filter((c) => c.first === 1).every((c) => c.last === 1)).toBe(true);
 		expect(
 			chunks
-				.filter((c) => c.first === 1)
+				.filter((c) => c.paragraph === 1)
 				.map((c) => c.text)
 				.join(' ')
 		).toBe(long);
-		expect(chunks.at(-1)).toEqual({ text: 'After.', first: 2, last: 2 });
+		expect(chunks.at(-1)).toEqual({ text: 'After.', paragraph: 2 });
 	});
 
 	it('cuts mid-word only when a word is longer than the limit', () => {
 		expect(chunkParagraphs(['abcdefghij'], 4).map((c) => c.text)).toEqual(['abcd', 'efgh', 'ij']);
 	});
 
-	it('refuses a limit that is not a positive integer', () => {
-		expect(() => chunkParagraphs(['a'], 0)).toThrow(RangeError);
+	it('never cuts an emoji in half', () => {
+		const pieces = splitText('ab\ud83d\ude00cd', 3);
+		expect(pieces).toEqual(['ab', '\ud83d\ude00c', 'd']);
+	});
+
+	it('refuses a limit below 2', () => {
+		expect(() => chunkParagraphs(['a'], 1)).toThrow(RangeError);
+	});
+
+	it('keeps the other chunks when one paragraph is edited', () => {
+		const voice = { voice: 'v' };
+		const paragraphs = Array.from({ length: 8 }, (_, i) => `Paragraph ${i} `.padEnd(40, 'x'));
+		const before = chunkParagraphs(paragraphs, 100).map((c) => speechChunkHash(c.text, voice));
+		const edited = [paragraphs[0] + ' and thirty more characters here.', ...paragraphs.slice(1)];
+		const after = chunkParagraphs(edited, 100).map((c) => speechChunkHash(c.text, voice));
+		expect(after[0]).not.toBe(before[0]);
+		expect(after.slice(1)).toEqual(before.slice(1));
 	});
 });
 

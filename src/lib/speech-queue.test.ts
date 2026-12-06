@@ -77,6 +77,23 @@ describe('stepQueue', () => {
 		expect(effects).toEqual([{ kind: 'cancel' }]);
 	});
 
+	it('moves on quietly when a paragraph ends just as Pause is pressed', () => {
+		const paused = stepQueue(playing(0), { type: 'pause' }).state;
+		const ended = stepQueue(paused, { type: 'ended', turn: 5 });
+		expect(ended.effects).toEqual([]);
+		expect(ended.state).toMatchObject({ status: 'paused', index: 1, held: true });
+		const played = stepQueue(ended.state, { type: 'play' });
+		expect(played.effects).toEqual([{ kind: 'cancel' }, { kind: 'speak', index: 1, turn: 7 }]);
+	});
+
+	it('restarts the paragraph after a pause when the voice cannot resume', () => {
+		const paused = stepQueue(playing(1), { type: 'pause' }, { resumable: false });
+		expect(paused.effects).toEqual([{ kind: 'cancel' }]);
+		expect(paused.state).toMatchObject({ status: 'paused', index: 1, held: true });
+		const played = stepQueue(paused.state, { type: 'play' }, { resumable: false });
+		expect(played.effects).toEqual([{ kind: 'cancel' }, { kind: 'speak', index: 1, turn: 7 }]);
+	});
+
 	it('stops with a failure flag when a paragraph cannot be spoken', () => {
 		const { state } = stepQueue(playing(1), { type: 'failed', turn: 5 });
 		expect(state).toMatchObject({ status: 'idle', failed: true, index: 1 });

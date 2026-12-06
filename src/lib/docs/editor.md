@@ -76,6 +76,7 @@ Select Listen at the right of the formatting toolbar to have the open scene read
 
 - **Play** starts reading from the first paragraph, or carries on from where you paused. **Pause** holds it in place.
 - **Previous paragraph** and **Next paragraph** skip back and forward. Previous on the first paragraph starts it again.
+- On some phones, Pause stops in the middle of a paragraph, and Play starts that paragraph again.
 - **Stop** ends the reading; the next Play starts from the top again.
 - The player shows which paragraph is being read, such as "Paragraph 3 of 12".
 

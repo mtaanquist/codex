@@ -24,35 +24,52 @@ function withoutTodoLines(body: string): string {
 	return out + body.slice(from);
 }
 
+// Raw HTML is shown as text in Codex (the renderer escapes it), but its tags
+// and comments are not words, so they are not read.
+const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+const HTML_BREAK = /<br\s*\/?>/gi;
+const HTML_TAG = /<\/?[a-zA-Z][^<>]*>/g;
+
 // The paragraphs to read, in order: one entry per block of prose (a paragraph,
 // a heading, a list item), whitespace collapsed, empty blocks dropped.
 export function speakableParagraphs(body: string): string[] {
-	return markdownToPlainText(withoutTodoLines(body).replace(/\r\n?/g, '\n'))
+	const normalised = body.replace(/\r\n?/g, '\n').replace(HTML_COMMENT, ' ');
+	return markdownToPlainText(withoutTodoLines(normalised))
 		.split('\n')
+		.map((line) => line.replace(HTML_BREAK, ' ').replace(HTML_TAG, '').replace(/\s+/g, ' ').trim())
 		.filter(Boolean);
 }
 
-// A run of paragraphs sent to a voice in one request. first and last are the
-// indexes of the paragraphs it covers; a paragraph longer than the limit is
-// cut into several chunks that share its index.
-export type SpeechChunk = { text: string; first: number; last: number };
+// A piece of a paragraph sent to a voice in one request. Each paragraph is its
+// own chunk, or several when it is longer than the limit, so an edit to one
+// paragraph changes only that paragraph's chunks. Continuity across chunks is
+// the voice provider's job (request ids), not the grouping's.
+export type SpeechChunk = { text: string; paragraph: number };
 
-const PARAGRAPH_JOIN = '\n\n';
+const SENTENCE_END = /[.!?]["'\u201d\u2019)\]]*\s+/g;
 
-// Cuts one over-long paragraph into pieces of at most `limit` characters:
-// at a sentence end where one fits, else at a space, else mid-word.
-function splitLong(text: string, limit: number): string[] {
+// Cuts a text into pieces of at most `limit` UTF-16 code units (JavaScript
+// string length, which is what most providers count as characters): at a
+// sentence end where one fits, else at a space, else mid-word, never between
+// the two halves of a surrogate pair (an emoji, say).
+export function splitText(text: string, limit: number): string[] {
+	if (!Number.isInteger(limit) || limit < 2)
+		throw new RangeError('limit must be an integer of 2 or more');
 	const pieces: string[] = [];
 	let rest = text;
 	while (rest.length > limit) {
 		const window = rest.slice(0, limit + 1);
 		let cut = -1;
-		for (const match of window.matchAll(/[.!?]["'\u201d\u2019)\]]*\s+/g)) {
+		for (const match of window.matchAll(SENTENCE_END)) {
 			const end = match.index + match[0].trimEnd().length;
 			if (end <= limit) cut = end;
 		}
 		if (cut <= 0) cut = window.lastIndexOf(' ');
-		if (cut <= 0) cut = limit;
+		if (cut <= 0) {
+			cut = limit;
+			const before = rest.charCodeAt(cut - 1);
+			if (before >= 0xd800 && before <= 0xdbff) cut--;
+		}
 		pieces.push(rest.slice(0, cut).trimEnd());
 		rest = rest.slice(cut).trimStart();
 	}
@@ -60,34 +77,12 @@ function splitLong(text: string, limit: number): string[] {
 	return pieces;
 }
 
-// Groups paragraphs, in order, into chunks of at most `limit` characters
-// (paragraphs are joined by a blank line, which counts). A voice provider
-// charges and caches per chunk, so editing one paragraph changes only the
-// chunk that holds it.
+// One chunk per paragraph, in order, splitting only a paragraph longer than
+// `limit` (see splitText). A voice provider charges and caches per chunk.
 export function chunkParagraphs(paragraphs: string[], limit: number): SpeechChunk[] {
-	if (!Number.isInteger(limit) || limit < 1)
-		throw new RangeError('limit must be a positive integer');
-	const chunks: SpeechChunk[] = [];
-	let open: SpeechChunk | null = null;
-	paragraphs.forEach((paragraph, index) => {
-		if (paragraph.length > limit) {
-			if (open) chunks.push(open);
-			open = null;
-			for (const piece of splitLong(paragraph, limit)) {
-				chunks.push({ text: piece, first: index, last: index });
-			}
-			return;
-		}
-		if (open && open.text.length + PARAGRAPH_JOIN.length + paragraph.length <= limit) {
-			open.text += PARAGRAPH_JOIN + paragraph;
-			open.last = index;
-			return;
-		}
-		if (open) chunks.push(open);
-		open = { text: paragraph, first: index, last: index };
-	});
-	if (open) chunks.push(open);
-	return chunks;
+	return paragraphs.flatMap((paragraph, index) =>
+		splitText(paragraph, limit).map((text) => ({ text, paragraph: index }))
+	);
 }
 
 // What a voice reads a chunk with. settings holds whatever the provider takes

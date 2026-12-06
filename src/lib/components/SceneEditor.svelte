@@ -202,6 +202,7 @@
 	// Offered only where the browser has a speech API, which is known after mount.
 	let speechAvailable = $state(false);
 	let listenOpen = $state(false);
+	let listenButton = $state<HTMLButtonElement>();
 
 	// The editor owns the value after mount; the page keys this component by
 	// scene id, so a different scene means a fresh instance.
@@ -769,12 +770,16 @@
 			coauthorActive={coauthorOpen}
 			onListen={speechAvailable ? () => (listenOpen = !listenOpen) : undefined}
 			listenActive={listenOpen}
+			bind:listenButton
 		/>
 		{#if listenOpen}
 			<ScenePlayer
 				getText={() => (view ? storedText(view.state).text : '')}
 				language={writingLanguage}
-				onClose={() => (listenOpen = false)}
+				onClose={() => {
+					listenOpen = false;
+					listenButton?.focus();
+				}}
 			/>
 		{/if}
 		{#if coauthorOpen}

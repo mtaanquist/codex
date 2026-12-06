@@ -21,7 +21,13 @@ rather than `crypto.subtle`, which is missing on plain-http self-hosted
 origins (the same reason `text-hash.ts` is pure); `cyrb53` was too short for a
 cache key. The queue is a pure step function (state, event) -> (state,
 effects) with a turn counter so a late end or `interrupted` error from a
-cancelled utterance is ignored. The player snapshots the paragraphs on each
+cancelled utterance is ignored. Chunks were first packed greedily up to the
+limit, but an edit early in a scene then shifted every later boundary and
+changed every later hash, so each paragraph is now its own chunk (split only
+when over the limit). The device backend speaks a paragraph as sentence pieces
+of about 220 characters, since Chrome's online voices stop after about 15
+seconds of one utterance without an end event; on Android, where pause() drops
+the utterance, Pause cancels and Play restarts the paragraph. The player snapshots the paragraphs on each
 start from idle; edits made while it reads are heard after Stop and Play.
 Deferred on purpose: following along in the editor (the `boundary` event),
 starting from the cursor, and the server backend.

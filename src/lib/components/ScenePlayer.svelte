@@ -36,8 +36,13 @@
 
 	const grouped = $derived(groupVoices(voices, language));
 	const chosen = $derived(voices.find((voice) => voice.voiceURI === voiceURI) ?? null);
+	// The browser hands its voice list over in steps (Chrome adds its online
+	// voices a moment after the local ones), so a remembered voice only counts
+	// as missing once the list has been still for a while.
+	const VOICES_SETTLE_MS = 1500;
+	let voicesSettled = $state(false);
 	// A voice picked here before that this device no longer has.
-	const missing = $derived(voiceURI !== '' && voices.length > 0 && !chosen);
+	const missing = $derived(voiceURI !== '' && voicesSettled && !chosen);
 
 	const player = createSpeechPlayer({
 		backend: deviceSpeechBackend({ voice: () => chosen, lang: () => language }),
@@ -50,8 +55,15 @@
 	});
 
 	onMount(() => {
-		const stopWatching = watchDeviceVoices((list) => (voices = list));
+		let settle: ReturnType<typeof setTimeout> | undefined;
+		const stopWatching = watchDeviceVoices((list) => {
+			voices = list;
+			voicesSettled = false;
+			clearTimeout(settle);
+			settle = setTimeout(() => (voicesSettled = true), VOICES_SETTLE_MS);
+		});
 		return () => {
+			clearTimeout(settle);
 			stopWatching();
 			player.stop();
 		};
@@ -69,6 +81,7 @@
 
 	const playing = $derived(queue.status === 'playing');
 	const started = $derived(queue.status !== 'idle');
+	const canNext = $derived(queue.index + 1 < queue.count);
 </script>
 
 <div class="scene-player" role="region" aria-label="Listen to this scene">
@@ -80,8 +93,8 @@
 				type="button"
 				title="Previous paragraph"
 				aria-label="Previous paragraph"
-				onclick={player.previous}
-				disabled={queue.count === 0}
+				aria-disabled={queue.count === 0}
+				onclick={() => queue.count > 0 && player.previous()}
 			>
 				<Icon name="skip-back" size={15} />
 			</button>
@@ -99,8 +112,8 @@
 				type="button"
 				title="Next paragraph"
 				aria-label="Next paragraph"
-				onclick={player.next}
-				disabled={queue.index + 1 >= queue.count}
+				aria-disabled={!canNext}
+				onclick={() => canNext && player.next()}
 			>
 				<Icon name="skip-forward" size={15} />
 			</button>
@@ -109,8 +122,8 @@
 				type="button"
 				title="Stop"
 				aria-label="Stop"
-				onclick={player.stop}
-				disabled={!started}
+				aria-disabled={!started}
+				onclick={() => started && player.stop()}
 			>
 				<Icon name="stop" size={15} />
 			</button>
@@ -120,7 +133,7 @@
 		</span>
 		<label class="player-voice">
 			<span class="visually-hidden">Voice</span>
-			<select class="select" value={chosen ? voiceURI : ''} onchange={pickVoice}>
+			<select class="select sm" value={chosen ? voiceURI : ''} onchange={pickVoice}>
 				<option value="">Default voice</option>
 				{#if grouped.local.length > 0}
 					<optgroup label="On this device">
@@ -184,7 +197,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 12px;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		color: var(--text-muted);
 	}
@@ -202,10 +215,6 @@
 	.player-voice .select {
 		width: auto;
 		max-width: 260px;
-		height: 30px;
-		padding-top: 0;
-		padding-bottom: 0;
-		font-size: var(--text-sm);
 	}
 	.player-note {
 		margin: 4px 0 0;

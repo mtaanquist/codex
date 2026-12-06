@@ -99,6 +99,12 @@ test('a scene is read aloud paragraph by paragraph with a device voice', async (
 	await page.keyboard.press('Enter');
 	await page.keyboard.type('The second paragraph.');
 	const text = await page.locator('.cm-content').innerText();
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+	// Listening must not change the scene, so nothing is saved from here on.
+	let saves = 0;
+	page.on('request', (request) => {
+		if (request.url().includes('/api/scenes/') && request.method() === 'PUT') saves++;
+	});
 
 	await page.getByRole('button', { name: 'Listen', exact: true }).click();
 	const player = page.getByRole('region', { name: 'Listen to this scene' });
@@ -138,9 +144,11 @@ test('a scene is read aloud paragraph by paragraph with a device voice', async (
 	expect(await page.evaluate(() => window.spoken.at(-1)?.voice)).toBe('cloud-1');
 	await player.getByRole('button', { name: 'Close the player' }).click();
 	await expect(player).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Listen', exact: true })).toBeFocused();
 
 	// Listening never touches the text.
 	expect(await page.locator('.cm-content').innerText()).toBe(text);
+	expect(saves).toBe(0);
 
 	await page.reload();
 	await page.getByRole('button', { name: 'Listen', exact: true }).click();

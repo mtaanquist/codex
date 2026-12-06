@@ -3,6 +3,7 @@
 // browser, so the chosen voice is remembered in this browser only.
 
 import type { SpeechBackend } from './speech-queue.ts';
+import { splitText } from './speech-text.ts';
 
 const VOICE_KEY = 'codex-device-voice';
 
@@ -72,45 +73,69 @@ export function watchDeviceVoices(onVoices: (voices: SpeechSynthesisVoice[]) => 
 	return () => synth.removeEventListener('voiceschanged', update);
 }
 
-// One utterance per paragraph: long utterances stall in some browsers.
+// Online voices in Chrome go silent after about 15 seconds of one utterance
+// and never report an end, so a paragraph is spoken as a queue of short
+// pieces, cut at sentence ends.
+export const DEVICE_PIECE_CHARS = 220;
+
+// Chrome on Android throws the utterance away on pause() and cannot resume.
+function pauseCancels(): boolean {
+	return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+}
+
 // voice() is read for each paragraph, so a new pick applies from the next one.
 export function deviceSpeechBackend(opts: {
 	voice: () => SpeechSynthesisVoice | null;
 	lang: () => string;
 }): SpeechBackend {
 	const synth = window.speechSynthesis;
-	// Held so the browser cannot collect the utterance (and drop its end event)
-	// while it is still speaking.
-	let current: SpeechSynthesisUtterance | null = null;
+	// Held so the browser cannot collect an utterance (and drop its end event)
+	// while it is queued or speaking.
+	let current: SpeechSynthesisUtterance[] = [];
 	return {
+		resumable: !pauseCancels(),
 		speak(text, done) {
-			const utterance = new SpeechSynthesisUtterance(text);
 			const voice = opts.voice();
-			if (voice) {
-				utterance.voice = voice;
-				utterance.lang = voice.lang;
-			} else if (opts.lang()) {
-				utterance.lang = opts.lang();
+			const pieces = splitText(text, DEVICE_PIECE_CHARS).map((piece) => {
+				const utterance = new SpeechSynthesisUtterance(piece);
+				if (voice) {
+					utterance.voice = voice;
+					utterance.lang = voice.lang;
+				} else if (opts.lang()) {
+					utterance.lang = opts.lang();
+				}
+				return utterance;
+			});
+			if (pieces.length === 0) {
+				queueMicrotask(done.ended);
+				return;
 			}
-			utterance.onend = () => {
-				if (current === utterance) current = null;
-				done.ended();
+			const batch = pieces;
+			let settled = false;
+			const settle = (result: () => void) => {
+				if (settled) return;
+				settled = true;
+				if (current === batch) current = [];
+				result();
 			};
-			utterance.onerror = (event) => {
-				if (current === utterance) current = null;
-				// Raised for a paragraph that was cancelled on purpose.
-				if (event.error === 'interrupted' || event.error === 'canceled') return;
-				done.failed();
-			};
-			current = utterance;
+			pieces.forEach((utterance, i) => {
+				if (i === pieces.length - 1) utterance.onend = () => settle(done.ended);
+				utterance.onerror = (event) => {
+					// Raised for pieces that were cancelled on purpose.
+					if (event.error === 'interrupted' || event.error === 'canceled') return;
+					synth.cancel();
+					settle(done.failed);
+				};
+			});
+			current = batch;
 			// A pause left over from another page would hold the new paragraph.
 			if (synth.paused) synth.resume();
-			synth.speak(utterance);
+			for (const utterance of pieces) synth.speak(utterance);
 		},
 		pause: () => synth.pause(),
 		resume: () => synth.resume(),
 		cancel: () => {
-			current = null;
+			current = [];
 			synth.cancel();
 		}
 	};

@@ -36,7 +36,8 @@
 		onCoauthor,
 		coauthorActive,
 		onListen,
-		listenActive
+		listenActive,
+		listenButton = $bindable()
 	}: {
 		view: () => EditorView | undefined;
 		// When set, a split button breaks the scene at the cursor.
@@ -61,6 +62,8 @@
 		// active marks the player as open.
 		onListen?: () => void;
 		listenActive?: boolean;
+		// The Listen button, so focus can go back to it when the player closes.
+		listenButton?: HTMLButtonElement;
 	} = $props();
 
 	function run(command: (view: EditorView) => boolean) {
@@ -394,7 +397,8 @@
 	<div class="md-right" bind:this={rightEl}>
 		{#if onListen}
 			<button
-				class="md-tool md-coauthor"
+				bind:this={listenButton}
+				class="md-tool md-labelled"
 				class:is-active={listenActive}
 				type="button"
 				title="Listen to this scene"
@@ -407,7 +411,7 @@
 		{/if}
 		{#if onCoauthor}
 			<button
-				class="md-tool md-coauthor"
+				class="md-tool md-labelled"
 				class:is-active={coauthorActive}
 				type="button"
 				title="Write a passage with the Assistant"
@@ -505,14 +509,14 @@
 		align-items: center;
 		gap: 2px;
 	}
-	.md-coauthor {
+	.md-labelled {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
 		color: var(--text-muted);
 	}
-	.md-coauthor:hover,
-	.md-coauthor.is-active {
+	.md-labelled:hover,
+	.md-labelled.is-active {
 		color: var(--accent-ink);
 	}
 </style>
