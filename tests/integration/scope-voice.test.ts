@@ -256,12 +256,24 @@ describe('saving the voice for a universe and a story', () => {
 		expect(await scopeVoiceSettings(db, user.id, { storyId })).toEqual({
 			saved: null,
 			inherited: 'Device voice: Daniel',
-			service: { label: 'ElevenLabs', hasKey: false },
+			service: { label: 'ElevenLabs', connected: false },
 			savedStale: false
 		});
 		expect(await scopeVoiceSettings(db, user.id, { universeId })).toMatchObject({
 			saved: { kind: 'device', name: 'Daniel' },
 			inherited: 'ElevenLabs: Account'
+		});
+	});
+
+	it('offers the voice list for a server that needs no key', async () => {
+		await setAccountVoice({
+			provider: 'openai-compatible',
+			endpoint: 'http://kokoro.lan:8880/v1',
+			apiKeyEnc: null
+		});
+		expect((await scopeVoiceSettings(db, user.id, { storyId })).service).toEqual({
+			label: 'OpenAI-compatible speech server',
+			connected: true
 		});
 	});
 

@@ -4,12 +4,18 @@ import { chapters, scenes, stories } from '../db/schema.ts';
 import { chapterShown } from '../chapter-sql.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { ownedScene } from '../scene-access.ts';
-import { originOf } from '../llm/config.ts';
 import { egressHttpRequest, egressPolicy } from '../llm/egress.ts';
+import { isForeignKeyViolation } from '../db-errors.ts';
 import { errorFields, logEvent } from '../log.ts';
 import { NARRATION_QUEUE } from '../queues.ts';
 import { isUuid } from '../../slug.ts';
-import { sceneChunks, serverChunkHash, voiceKey, type SceneVoice } from './chunk-hash.ts';
+import {
+	sceneChunks,
+	serverChunkHash,
+	voiceKey,
+	type SceneVoice,
+	speechServer
+} from './chunk-hash.ts';
 import { speechProviderFor, type SpeechProviderId } from './index.ts';
 import { speechPreset } from './presets.ts';
 import { resolveVoiceSettings, VoiceKeyError } from './settings.ts';
@@ -101,7 +107,7 @@ export async function narrationSetup(
 		connection,
 		voice: {
 			provider,
-			server: originOf(connection.endpoint),
+			server: speechServer(connection.endpoint),
 			voiceId: voice.id,
 			model: settings.model,
 			format: settings.format
@@ -466,6 +472,9 @@ export async function narrate(
 						bytes
 					});
 				} catch (error) {
+					// The scene was deleted while it was read: on to the next one,
+					// as for a scene deleted before its turn.
+					if (isForeignKeyViolation(error)) break;
 					// Not tried again: each attempt would buy the chunk once more.
 					logEvent('warn', 'speech.save_failed', { sceneId, ...errorFields(error) });
 					return end('failed', {

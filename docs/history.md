@@ -10,6 +10,42 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 review round 1 fixes (2026-12-06, `fix/v4-3-review-r1`, #2085 to
+#2093). The account Voice form now carries a hidden `voiceName` field beside
+the voice select: the select's `data-edits` names both fields, and an edit
+with no control of its name was pruned as gone, which dropped the name and
+showed the "no longer on this form" note at once. The voice list for the
+universe and story pickers moved off `testVoiceConnection` (which reads a
+billed sample on an OpenAI-compatible server) to `listServiceVoices`, which
+shares its setup and error wording but only lists, and the route now wants
+the `x-codex-speech` header. With no spend left on that path, it reads no
+time zone. Play with a service voice waits for the editor's pending
+autosave (at most five seconds, then it plays anyway and a changed
+paragraph stops with the usual note), so the hash the browser sends matches
+the saved scene; it never forces anything beyond the save that was already
+due. Listening resolves the voice without the key first
+(`resolveVoiceIdentity`) and decrypts it only on a saved-audio miss, then
+checks the decrypted settings still give the same voice key. The chunk hash
+now covers the normalised full base URL (`speechServer`), with the version
+bumped to `speech-v3`; audio saved under v2 is no longer found and the
+nightly sweep removes it once unused, which costs a writer one fresh read of
+each paragraph. `speakChunk` frees the reservation when the stop came
+before the request was sent. Narration treats a foreign-key failure on
+saving a chunk as the scene being deleted and moves on. Test connection now
+counts a sample the service took even when its audio was cut off, but an
+abort while reading the sample still frees the reservation (the probe
+throws and cannot say what was sent). The other job start endpoints return
+the job's title as review and narration do, and the scene and chapter draft
+flows use it. A second review pass added: the player is offered the service
+voice whenever a service and address are set, key or not (a miss without a
+key is the existing 400, worded for the missing key); `launchJob` bounds the
+start request with `AbortSignal.timeout` and always answers `onJobId`, so a
+prompt waiting on it can close; Test connection counts every sample sent when
+the probe throws (through a new `onSent` hook on the probe request), unless
+the failure shows nothing was read; the universe and story voice list asks a
+server that needs no key; and the account specs scope their locators to the
+Assistant's endpoint form.
+
 v4.3.0 polish after narration (2026-12-06, `fix/v4-3-lows`, #2069 #2080
 #2081). The Assistant's custom endpoint now explains an egress refusal the
 way the voices do: `advisedHttpRequest` wraps the guarded transport and

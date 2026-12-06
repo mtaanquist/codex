@@ -3,6 +3,7 @@
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
 	import { deviceSpeechAvailable, watchDeviceVoices } from '#lib/speech-device';
+	import { SPEECH_CLIENT_HEADER } from '#lib/speech-server';
 	import FormStatus from './FormStatus.svelte';
 
 	// The voice picker on a universe's or a story's settings page: use the voice
@@ -23,7 +24,7 @@
 		settings: {
 			saved: Saved | null;
 			inherited: string;
-			service: { label: string; hasKey: boolean } | null;
+			service: { label: string; connected: boolean } | null;
 			savedStale: boolean;
 		};
 		// Whether the section is the one on screen; the voice list is fetched then.
@@ -61,10 +62,13 @@
 	let listError = $state<string | null>(null);
 	let asked = false;
 	$effect(() => {
-		if (!active || asked || !settings.service?.hasKey) return;
+		if (!active || asked || !settings.service?.connected) return;
 		asked = true;
 		const controller = new AbortController();
-		fetch('/api/speech/voices', { signal: controller.signal })
+		fetch('/api/speech/voices', {
+			signal: controller.signal,
+			headers: { [SPEECH_CLIENT_HEADER]: '1' }
+		})
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { voices: Listed[]; message?: string };
@@ -161,9 +165,10 @@
 					The voice chosen here belongs to a voice service you no longer use, so the voice from
 					{above} reads instead. Choose another voice.
 				</p>
-			{:else if settings.service && !settings.service.hasKey}
+			{:else if settings.service && !settings.service.connected}
 				<p class="field-hint">
-					Enter your {settings.service.label} API key in your Voice settings to list its voices.
+					Finish connecting {settings.service.label} in your Voice settings (its API key, or its base
+					URL) to list its voices.
 				</p>
 			{:else if listError && settings.service}
 				<p class="field-hint">

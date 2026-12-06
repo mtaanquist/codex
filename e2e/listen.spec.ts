@@ -360,3 +360,55 @@ test('a scene is read in the service voice, and a refusal is said in plain words
 		.poll(() => page.evaluate(() => window.spoken.at(-1)?.text))
 		.toBe('The second paragraph.');
 });
+
+test('Play with the service voice saves the latest edit first', async ({ page }) => {
+	await stubSpeech(page);
+	await page.addInitScript(() => {
+		HTMLMediaElement.prototype.play = () => Promise.resolve();
+		HTMLMediaElement.prototype.pause = function () {};
+		Object.defineProperty(window, 'MediaSource', { value: undefined, configurable: true });
+	});
+	await page.route(/\/api\/speech(\?|$)/, (route) =>
+		route.fulfill({
+			json: {
+				service: {
+					service: 'ElevenLabs',
+					voiceId: 'voice-1',
+					voiceName: 'Narrator',
+					model: 'eleven_multilingual_v2',
+					format: 'mp3_44100_64',
+					limit: 10000
+				},
+				deviceVoiceName: null,
+				notice: null
+			}
+		})
+	);
+	const events: string[] = [];
+	await page.route('**/api/scenes/*/speech/*', (route) => {
+		events.push('chunk');
+		return route.fulfill({ body: silentWav(), headers: { 'content-type': 'audio/wav' } });
+	});
+	await openNewScene(page, `Save before play ${Date.now()}`);
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('Saved once.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	// The save's answer arrives before Play goes on to ask for the first chunk.
+	page.on('response', (response) => {
+		const request = response.request();
+		if (request.method() === 'PUT' && /\/api\/scenes\/[0-9a-f-]+$/.test(request.url())) {
+			events.push('save');
+		}
+	});
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	await expect(player.getByLabel('Voice')).toHaveValue('service');
+	// An edit still inside the autosave pause when Play is pressed.
+	await page.locator('.cm-content').click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' And again.');
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect.poll(() => events).toContain('chunk');
+	expect(events[0]).toBe('save');
+});

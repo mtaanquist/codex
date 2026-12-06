@@ -50,7 +50,8 @@ const jobs = vi.hoisted(() => ({
 	getAssistantJobState: vi.fn(async () => 'running'),
 	reviewJobState: vi.fn(),
 	queueSceneMentions: vi.fn(async () => undefined),
-	stopRunningAssistantJob: vi.fn(async () => true)
+	stopRunningAssistantJob: vi.fn(async () => true),
+	runningJobTitle: vi.fn(async () => null)
 }));
 vi.mock('#lib/server/jobs', () => jobs);
 

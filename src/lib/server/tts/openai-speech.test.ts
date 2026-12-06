@@ -375,6 +375,36 @@ describe('openAiSpeechProvider.probe', () => {
 		expect(found.failure?.kind).toBe('voice-not-found');
 	});
 
+	it('counts a sample cut off midway as read, since it may be billed', async () => {
+		handler = (req, res) => {
+			if (req.url === '/v1/audio/voices') return res.writeHead(404).end();
+			res.writeHead(200, { 'content-type': 'audio/mpeg' });
+			res.write(Buffer.from([1, 2]));
+			setTimeout(() => res.destroy(), 15);
+		};
+		const found = await probe({ format: 'opus' }, conn(), http);
+		expect(found.formats).toEqual([{ format: 'opus', accepted: true }]);
+		expect(found.failure?.kind).toBe('interrupted');
+		expect(seen.filter((s) => s.method === 'POST')).toHaveLength(1);
+	});
+
+	it('counts a sample whose server goes silent partway, as interrupted', async () => {
+		handler = (req, res) => {
+			if (req.url === '/v1/audio/voices') return res.writeHead(404).end();
+			res.writeHead(200, { 'content-type': 'audio/mpeg' });
+			res.write(Buffer.from([1]));
+		};
+		let sent = 0;
+		const found = await probe(
+			{ onSent: () => (sent += 1) },
+			conn(),
+			egressHttpRequest({ policy: 'open', allowlist: [] }, 100)
+		);
+		expect(found.formats).toEqual([{ format: 'mp3', accepted: true }]);
+		expect(found.failure?.kind).toBe('interrupted');
+		expect(sent).toBe(1);
+	});
+
 	it('goes on to the sample when the voice list fails for another reason', async () => {
 		handler = (req, res) => {
 			if (req.url === '/v1/audio/voices') return json(res, 500, { detail: 'boom' });

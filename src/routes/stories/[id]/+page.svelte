@@ -618,6 +618,11 @@
 	}
 	// "Draft this chapter" on a chapter's menu: the Assistant panel shows the
 	// chapter draft form (or the chapter's drafts while they are being written).
+	function draftChapter(chapterId: string) {
+		rowMenu = null;
+		assistantIntent.pending = { kind: 'draft-chapter', chapterId };
+	}
+
 	// What the narrate prompt is open for (a chapter, or the whole story with
 	// no chapter), from a chapter's row menu or the command palette.
 	function narrateChapter(chapterId: string) {
@@ -636,11 +641,6 @@
 		if (narrateModal.open && !narrating) closeNarrate();
 	});
 	onDestroy(() => closeNarrate());
-
-	function draftChapter(chapterId: string) {
-		rowMenu = null;
-		assistantIntent.pending = { kind: 'draft-chapter', chapterId };
-	}
 	// The Assistant tab shows: the account has it on, or it is off but drafts
 	// it wrote before still wait here.
 	const assistantTab = $derived(data.assistant.tabEnabled || data.assistant.draftsWaiting);

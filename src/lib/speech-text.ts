@@ -94,9 +94,9 @@ export function speechChunks(body: string, limit: number): SpeechChunk[] {
 // What a voice reads a chunk with. settings holds whatever the provider takes
 // (speed, stability and so on); key order does not matter.
 export type SpeechVoiceOptions = {
-	// The service and the server it is reached at (the origin of its address),
-	// so audio from one server is never filed under another's voice of the
-	// same name.
+	// The service and the server it is reached at (its whole base URL), so
+	// audio from one server is never filed under another's voice of the same
+	// name.
 	provider?: string;
 	server?: string;
 	voice: string;
@@ -126,7 +126,7 @@ function stableJson(value: unknown): string {
 export function speechChunkHash(text: string, options: SpeechVoiceOptions): string {
 	return sha256Hex(
 		stableJson([
-			'speech-v2',
+			'speech-v3',
 			text,
 			options.provider ?? '',
 			options.server ?? '',

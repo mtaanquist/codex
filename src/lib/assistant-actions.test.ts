@@ -16,6 +16,7 @@ const {
 	startSummariesJob,
 	startEmbeddingsIndex,
 	startNarration,
+	startSceneDraft,
 	resumeRunningJobs,
 	watchRunningJobs
 } = await import('./assistant-actions');
@@ -79,6 +80,35 @@ describe('startBackgroundReview job start reporting', () => {
 		expect(calls[0].message).toBe('Could not start the review. Try again.');
 	});
 
+	it('answers when the reply is not the JSON it expects', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('<html>proxy page</html>', { status: 200 }))
+		);
+		const { calls, onJobId } = collect();
+		await review(onJobId);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({ jobId: null, reason: 'network' });
+	});
+
+	it('gives up on a start that never answers', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_url: string, init: RequestInit) =>
+					new Promise((_resolve, reject) => {
+						// Stands in for the time limit running out.
+						expect(init.signal).toBeInstanceOf(AbortSignal);
+						reject(new DOMException('The operation timed out.', 'TimeoutError'));
+					})
+			)
+		);
+		const { calls, onJobId } = collect();
+		await review(onJobId);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({ jobId: null, reason: 'network' });
+	});
+
 	it('reports a request that never landed', async () => {
 		vi.stubGlobal(
 			'fetch',
@@ -132,6 +162,22 @@ describe('a started job named as the jobs list names it', () => {
 		await review(() => {});
 		expect(vi.mocked(trackJob).mock.calls[1][0]).toMatchObject({
 			runningLabel: 'Reviewing your story...'
+		});
+	});
+
+	it('labels a scene draft with the title the server sent', async () => {
+		replies({ ok: true, jobId: 'd1', draftId: 'x', title: 'Tides: The harbour' });
+		await startSceneDraft({
+			storyId: 'story-1',
+			sceneId: 'scene-1',
+			brief: '',
+			targetWords: 500,
+			pov: '',
+			label: 'this scene'
+		});
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({
+			jobId: 'd1',
+			runningLabel: 'Drafting "Tides: The harbour"...'
 		});
 	});
 });

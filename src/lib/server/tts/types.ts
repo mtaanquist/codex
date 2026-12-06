@@ -103,6 +103,9 @@ export type ProbeRequest = {
 	format?: string;
 	// False lists the voices only, without reading a sample.
 	sample?: boolean;
+	// Called as each sample request goes out, so a caller can count what the
+	// service may bill even when the probe then throws (a stop, a timeout).
+	onSent?: () => void;
 };
 
 export interface SpeechProvider {

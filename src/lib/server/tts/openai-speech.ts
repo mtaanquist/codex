@@ -341,19 +341,21 @@ export const openAiSpeechProvider: SpeechProvider = {
 		}
 		const tryFormat = async (f: string) => {
 			const sentAt = performance.now();
+			req.onSent?.();
 			const result = await synthesize(
 				{ text: PROBE_TEXT, voice, options: { model: req.model, format: f } },
 				conn,
 				http,
 				signal
 			);
+			// Taken: the service may bill it even if the audio is cut off.
+			formats.push({ format: f, accepted: true });
 			return sampleStreams(result, sentAt);
 		};
 		let streams: boolean | null = null;
 		let failure: SpeechProviderError | undefined;
 		try {
 			streams = await tryFormat(format);
-			formats.push({ format, accepted: true });
 		} catch (err) {
 			if (!(err instanceof SpeechProviderError)) throw err;
 			if (err.kind === 'auth' || err.kind === 'unreachable') throw err;
@@ -361,10 +363,7 @@ export const openAiSpeechProvider: SpeechProvider = {
 			if (mayBeFormat(err) && format !== OPENAI_SPEECH_DEFAULT_FORMAT) {
 				try {
 					streams = await tryFormat(OPENAI_SPEECH_DEFAULT_FORMAT);
-					formats.push(
-						{ format, accepted: false },
-						{ format: OPENAI_SPEECH_DEFAULT_FORMAT, accepted: true }
-					);
+					formats.unshift({ format, accepted: false });
 					failure = undefined;
 				} catch (second) {
 					if (!(second instanceof SpeechProviderError)) throw second;

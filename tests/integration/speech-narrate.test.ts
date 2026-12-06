@@ -441,6 +441,21 @@ describe('narrate', () => {
 		}
 	});
 
+	it('goes on to the next scene when a scene is deleted while it is read', async () => {
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void pool
+				.query('delete from scenes where id = $1', [sceneIds[0]])
+				.then(() => reply(req, res));
+		};
+		const result = await run({ chapter: true });
+		expect(result).toMatchObject({ outcome: 'done', scenes: 2, completed: 2, made: 2 });
+		const rows = await savedRows();
+		expect(rows.every((row) => row.sceneId === sceneIds[1])).toBe(true);
+		expect(speechCalls().map((call) => call.body.text)).toEqual([texts(ONE)[0], ...texts(TWO)]);
+	});
+
 	it('counts only scenes with something to read', async () => {
 		await db.insert(scenes).values({ storyId, globalPosition: 4, bodyMd: 'TODO: later' });
 		const estimate = await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio });

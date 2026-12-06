@@ -596,7 +596,8 @@ writing never leaves it, and listening costs nothing.
   is still making it or only once each paragraph is ready, and whether it takes
   the format you picked. The sample counts toward your monthly spend cap like
   any listening (on OpenAI it costs a fraction of a cent), and none is read
-  once the cap is reached.
+  once the cap is reached. The voice lists on universe and story settings
+  only ask for the voices and never read a sample.
 
 To read with a voice of your own, such as a cloned voice, create it with the
 server's own tools first, then type its name under Default voice. Codex only

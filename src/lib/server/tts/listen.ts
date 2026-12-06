@@ -1,9 +1,19 @@
 import type { Database } from '../auth.ts';
 import { ownedScene } from '../scene-access.ts';
-import { originOf } from '../llm/config.ts';
-import { sceneChunks, serverChunkHash, voiceKey } from './chunk-hash.ts';
+import {
+	sceneChunks,
+	serverChunkHash,
+	speechServer,
+	voiceKey,
+	type SceneVoice
+} from './chunk-hash.ts';
 import { speechCharacterLimit } from './index.ts';
-import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
+import {
+	resolveVoiceIdentity,
+	resolveVoiceSettings,
+	voiceView,
+	VoiceKeyError
+} from './settings.ts';
 import { speechPreset } from './presets.ts';
 import { layerVoice, scopeVoices, voiceNotice, type VoiceScope } from './scope-voice.ts';
 import {
@@ -45,9 +55,11 @@ export function parsePreviousIds(raw: string | null): string[] | null {
 }
 
 // The voice the player reads with: the service voice, or null for a device
-// voice (the default is the device voice, or the service is not set up enough
-// to use: no base URL, or no key for a service that needs one). The voice
-// chosen for the story or universe counts (see scope-voice.ts).
+// voice (the default is the device voice, or the service has no base URL).
+// A service that needs a key and has none is still offered, since audio saved
+// before plays without it; a paragraph not saved is then refused (see
+// KEY_MISSING_MESSAGE). The voice chosen for the story or universe counts
+// (see scope-voice.ts).
 export async function playerVoiceFor(
 	db: Database,
 	userId: string,
@@ -63,8 +75,11 @@ export async function playerVoiceFor(
 		chosen.universe,
 		chosen.story
 	);
-	const usable = !!view.provider && view.connected;
-	const notice = voiceNotice(layered, usable);
+	const usable = !!view.provider && !!view.endpoint;
+	const notice =
+		usable && !view.connected && layered.voice.kind === 'provider'
+			? KEY_MISSING_NOTICE
+			: voiceNotice(layered, usable);
 	if (layered.voice.kind === 'device' || !usable || !view.provider) {
 		return {
 			service: null,
@@ -76,7 +91,7 @@ export async function playerVoiceFor(
 		service: {
 			service: speechPreset(view.provider).label,
 			provider: view.provider,
-			server: originOf(view.endpoint),
+			server: speechServer(view.endpoint),
 			voiceId: layered.voice.id,
 			voiceName: layered.voice.name,
 			model: view.model,
@@ -102,6 +117,10 @@ export const CHANGED_MESSAGE =
 	'This paragraph is not saved yet, or the scene changed after you pressed Play. Wait a moment for the scene to save, then press Play again.';
 export const VOICE_CHANGED_MESSAGE =
 	'The voice for this scene changed since you pressed Play. Press Play again.';
+export const KEY_MISSING_NOTICE =
+	'Your voice service has no API key saved, so only paragraphs read before can play in its voice. Enter the key in your Voice settings, or choose a device voice here.';
+export const KEY_MISSING_MESSAGE =
+	'This paragraph has not been read before, and your voice service has no API key saved. Enter the key in your Voice settings, or choose a device voice here.';
 export const NO_SERVICE_MESSAGE =
 	'Pick a voice service and a voice in your Voice settings, or choose a device voice here.';
 
@@ -146,27 +165,22 @@ export async function listenToChunk(
 	const scene = await ownedScene(db, req.userId, req.sceneId);
 	if (!scene) return refuse(404, 'not-found', 'Scene not found.');
 
-	let settings;
-	try {
-		// The scene's story and universe may choose their own voice.
-		settings = await resolveVoiceSettings(db, req.userId, { storyId: scene.storyId });
-	} catch (err) {
-		if (err instanceof VoiceKeyError) return refuse(400, 'key', err.message);
-		throw err;
-	}
-	const { provider, connection, voice, model, format } = settings;
+	// The scene's story and universe may choose their own voice. Saved audio
+	// plays without the key, so it is read only when the service is needed.
+	const identity = await resolveVoiceIdentity(db, req.userId, { storyId: scene.storyId });
+	const { provider, voice, model, format } = identity;
 	// The scene's story or universe now reads with a device voice: a 409 makes
 	// the player read the voice again and move over to it.
-	if (provider && connection && voice.kind === 'device') {
+	if (provider && identity.endpoint && voice.kind === 'device') {
 		return refuse(409, 'voice-changed', VOICE_CHANGED_MESSAGE);
 	}
-	if (!provider || !connection || voice.kind !== 'provider') {
+	if (!provider || !identity.endpoint || voice.kind !== 'provider') {
 		return refuse(400, 'no-service', NO_SERVICE_MESSAGE);
 	}
 
-	const sceneVoice = {
+	const sceneVoice: SceneVoice = {
 		provider,
-		server: originOf(connection.endpoint),
+		server: speechServer(identity.endpoint),
 		voiceId: voice.id,
 		model,
 		format
@@ -181,6 +195,31 @@ export async function listenToChunk(
 		const { saved, mayStore } = await openSavedChunk(db, audio, scene.id, req.hash);
 		if (saved) return audioResponse(saved.body, saved.contentType, saved.requestId);
 		if (!mayStore) audio = null;
+	}
+
+	// Not saved: the service reads it, with the key.
+	let settings;
+	try {
+		settings = await resolveVoiceSettings(db, req.userId, { storyId: scene.storyId });
+	} catch (err) {
+		if (err instanceof VoiceKeyError) return refuse(400, 'key', err.message);
+		throw err;
+	}
+	const { connection } = settings;
+	if (!connection) return refuse(400, 'no-service', KEY_MISSING_MESSAGE);
+	// Changed in the moment between the two reads: the player reads it again.
+	if (
+		settings.provider !== provider ||
+		settings.voice.kind !== 'provider' ||
+		voiceKey({
+			provider,
+			server: speechServer(connection.endpoint),
+			voiceId: settings.voice.id,
+			model: settings.model,
+			format: settings.format
+		}) !== voiceKey(sceneVoice)
+	) {
+		return refuse(409, 'voice-changed', VOICE_CHANGED_MESSAGE);
 	}
 	const saving = audio ? await audioSaving(db, req.userId) : 'off';
 

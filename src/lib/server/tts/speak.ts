@@ -90,6 +90,12 @@ function isAbort(err: unknown): boolean {
 	return err instanceof Error && err.name === 'AbortError';
 }
 
+// Stopped before anything was sent: nothing can have been billed.
+async function cancelled(db: Database, reservationId: string): Promise<SpeakResult> {
+	await releaseSpeech(db, reservationId).catch(() => {});
+	return { ok: false, kind: 'cancelled' };
+}
+
 export async function speakChunk(
 	db: Database,
 	input: SpeakInput,
@@ -109,10 +115,14 @@ export async function speakChunk(
 	if (!reservation.ok) return { ...reservation, kind: 'cap' };
 
 	let policy: EgressPolicy | undefined;
+	// Whether the request may have gone to the service.
+	let sent = false;
 	try {
 		policy = await egressPolicy(db);
 		const http =
 			deps.http ?? egressHttpRequest(policy, await speechIdleTimeoutMs(input.connection.endpoint));
+		if (input.signal?.aborted) return await cancelled(db, reservation.id);
+		sent = true;
 		const synthesis = await speechProviderFor(input.provider).synthesize(
 			{
 				text: input.text,
@@ -151,9 +161,12 @@ export async function speakChunk(
 			}
 		};
 	} catch (err) {
-		// A stop before the service answered may still have been billed, so the
+		// A stop after the request went out may still have been billed, so the
 		// reservation stays. Every other failure was refused or never arrived.
-		if (isAbort(err) || input.signal?.aborted) return { ok: false, kind: 'cancelled' };
+		if (isAbort(err) || input.signal?.aborted) {
+			if (!sent) return await cancelled(db, reservation.id);
+			return { ok: false, kind: 'cancelled' };
+		}
 		// Kept as well when the service may have billed. Only a refusal or a
 		// request that never arrived is freed.
 		if (!mayHaveBilled(err)) await releaseSpeech(db, reservation.id).catch(() => {});

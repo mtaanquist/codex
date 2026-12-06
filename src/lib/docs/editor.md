@@ -90,11 +90,12 @@ When your default voice (under Voice on your account page), or the voice chosen 
 
 A service voice works a little differently:
 
-- It reads the scene as last saved, not unsaved changes. If you press Play just after typing, the player may say the paragraph is not saved yet: wait a moment for the scene to save (the toolbar says "Saved"), then press Play again. The same happens if you edit a paragraph after pressing Play and before it is read. If you changed your Voice settings in another tab, the player picks up the new settings by itself.
+- It reads the scene as last saved. Pressing Play saves your latest changes first, so you hear what is in the editor. If you edit a paragraph after pressing Play and before it is read, the player says the paragraph is not saved yet: wait a moment for the scene to save (the bar at the top says "Saved"), then press Play again. If you changed your Voice settings in another tab, the player picks up the new settings by itself.
 - Each paragraph is sent to the service to be read, and the service charges you for every character. With a price set under Voice, each paragraph's cost counts toward your monthly spend cap. When the next paragraph would go over the cap, the player stops there and says so. Without a price, Codex still counts the characters, but it cannot tell what they cost, so the cap does not stop anything.
 - If the service refuses (for example the key is not accepted, your account with the service has run out of credits, or the voice no longer exists) or stops partway through a paragraph, the player stops at that paragraph and says why. Press Play to try again from there, or pick a device voice.
 - While one paragraph plays, the player already asks the service for the next one, so it plays without a gap. If you press Stop then, that next paragraph may still count toward your spend, since the service may already have charged for it.
 - Each paragraph's audio is saved once it has arrived whole, if the person who runs your Codex has set up file storage and allows saving audio (some sites save none). Listening to the same paragraph again then plays the saved audio: nothing is sent to the service and nothing counts toward your spend. Editing a paragraph, or changing the voice, model or format under Voice, makes it read afresh the next time. Saved audio nobody has played for a week, for a paragraph that has since changed or in a voice you no longer use, is deleted, and so is any saved audio not played for 90 days (it is made again the next time you listen). When audio is not saved, listening again sends the paragraph to the service again. The person who runs your Codex can also limit how much saved audio each writer may have: once yours reaches it, the player says so, and new paragraphs are still read but not saved until older audio is cleared or the limit is raised.
+- If the API key for your voice service is no longer saved, paragraphs whose audio is saved still play in the service voice. A paragraph that has not been read before stops with a note: enter the key under Voice, or pick a device voice in the player.
 - In a browser that cannot read aloud with its own voices, Listen still shows when you have a service voice set up, and only the service voice is offered.
 
 ### A voice for a universe or a story
@@ -117,7 +118,7 @@ Narrating runs in the background, so you can keep writing or close the page. It 
 
 Narrating needs a voice service and file storage on this site that keeps audio. With a device voice, or on a site that does not keep audio, the narrate prompt says so and what to do instead.
 
-Select Close (x) or Listen again to stop and hide the player. Moving to another scene also stops it. Listen only shows in browsers that can read text aloud.
+Select Close (x) or Listen again to stop and hide the player. Moving to another scene also stops it. Listen shows in browsers that can read text aloud, and in any browser when you have a service voice set up.
 
 ## Reading and previewing the whole story
 

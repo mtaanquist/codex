@@ -786,6 +786,7 @@
 			<ScenePlayer
 				{sceneId}
 				getText={() => (view ? storedText(view.state).text : '')}
+				saveFirst={autosave.flush}
 				language={writingLanguage}
 				onClose={() => {
 					listenOpen = false;

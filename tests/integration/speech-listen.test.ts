@@ -385,6 +385,23 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 		expect(row.costUsd).toBeCloseTo(0.02);
 	});
 
+	it('frees the reservation of a request stopped before it was sent', async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const res = await listen(0, { signal: controller.signal });
+		expect(res.status).toBe(499);
+		expect(await usageRows()).toHaveLength(0);
+		expect(seen).toHaveLength(0);
+	});
+
+	it('keeps the reservation of a request stopped after it was sent', async () => {
+		const controller = new AbortController();
+		handler = () => controller.abort();
+		const res = await listen(0, { signal: controller.signal });
+		expect(res.status).toBe(499);
+		expect(await usageRows()).toHaveLength(1);
+	});
+
 	it('closes the request to the service when the listener goes away', async () => {
 		let closed = false;
 		handler = (req, res) => {
@@ -429,6 +446,28 @@ describe('GET /api/speech', () => {
 			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
 		} as never);
 		expect((await device.json()).service).toBeNull();
+	});
+
+	it('offers the service voice once its key is removed, playing saved audio only', async () => {
+		await db
+			.update(users)
+			.set({ voiceConfig: voiceConfig({ apiKeyEnc: null }) })
+			.where(eq(users.id, ownerId));
+		const res = await speechInfo.GET({
+			locals: { user: { id: ownerId } },
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
+		} as never);
+		const body = await res.json();
+		expect(body.service).toMatchObject({ provider: 'elevenlabs', voiceId: 'voice-1' });
+		expect(body.notice).toMatch(/no API key saved/);
+		// Nothing saved here: the paragraph is refused as before, with why.
+		const refused = await listen(0);
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({
+			kind: 'no-service',
+			message: expect.stringMatching(/no API key saved/)
+		});
+		expect(seen).toHaveLength(0);
 	});
 });
 
@@ -535,7 +574,7 @@ describe('listening through an OpenAI-compatible speech server', () => {
 	const oaiHash = (text: string, voice = 'af_bella', format = OAI.format) =>
 		speechChunkHash(text, {
 			provider: 'openai-compatible',
-			server: fakeEndpoint,
+			server: `${fakeEndpoint}/v1`,
 			voice,
 			model: OAI.model,
 			format
@@ -567,7 +606,7 @@ describe('listening through an OpenAI-compatible speech server', () => {
 		expect((await res.json()).service).toEqual({
 			service: 'OpenAI-compatible speech server',
 			provider: 'openai-compatible',
-			server: fakeEndpoint,
+			server: `${fakeEndpoint}/v1`,
 			voiceId: 'af_bella',
 			voiceName: 'af_bella',
 			model: 'tts-1',
@@ -651,6 +690,15 @@ describe('listening through an OpenAI-compatible speech server', () => {
 			format: OAI.format
 		});
 		expect((await listen(0, { hash: other })).status).toBe(409);
+		// Another server on the same host, under another path.
+		const sameHost = speechChunkHash(text, {
+			provider: 'openai-compatible',
+			server: `${fakeEndpoint}/piper/v1`,
+			voice: 'af_bella',
+			model: OAI.model,
+			format: OAI.format
+		});
+		expect((await listen(0, { hash: sameHost })).status).toBe(409);
 		expect(seen).toHaveLength(0);
 	});
 

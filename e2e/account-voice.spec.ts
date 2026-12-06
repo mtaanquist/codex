@@ -37,6 +37,25 @@ test('account voice: connect a service, save its settings, and disconnect', asyn
 	await expect(voice.getByLabel('Monthly spend cap (USD)')).toHaveValue('3');
 	await expect(voice.getByLabel('Default voice')).toHaveValue('device');
 
+	// A voice listed by Test connection (put in by hand here, as the key is not
+	// real) saves with its name, and the pick is not reported as dropped.
+	const defaultVoice = voice.getByLabel('Default voice');
+	await defaultVoice.evaluate((select) => {
+		const option = document.createElement('option');
+		option.value = 'e2e-opaque-voice-id';
+		option.dataset.name = 'Rachel';
+		option.textContent = 'Rachel (premade)';
+		select.append(option);
+	});
+	await defaultVoice.selectOption('e2e-opaque-voice-id');
+	await expect(voice.getByText('no longer on this form')).toHaveCount(0);
+	await voice.getByRole('button', { name: 'Save' }).click();
+	await expect(voice.getByRole('status')).toContainText('Saved');
+	await expect(voice.getByText('no longer on this form')).toHaveCount(0);
+	await page.reload();
+	await expect(defaultVoice).toHaveValue('e2e-opaque-voice-id');
+	await expect(defaultVoice.locator('option:checked')).toHaveText('Rachel');
+
 	// Disconnecting clears the key and the price; the cap stays.
 	await service.selectOption('');
 	await expect(voice.getByRole('status')).toContainText(

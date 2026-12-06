@@ -4,7 +4,7 @@ import { throwActionError } from '#lib/server/action-result';
 import { readAssistantPayload, requireAssistantStory } from '#lib/server/llm/assistant-route';
 import { NoModelError } from '#lib/server/llm/gateway';
 import { estimateSceneDraft, sceneDraftDefaults } from '#lib/server/llm/scene-draft';
-import { assistantDraftJobState, queueAssistantDraft } from '#lib/server/jobs';
+import { assistantDraftJobState, queueAssistantDraft, runningJobTitle } from '#lib/server/jobs';
 import { requestSceneDraft, sceneDraftFor } from '#lib/server/scene-drafts';
 import { ownedScene } from '#lib/server/scene-access';
 import { isUuid } from '#lib/slug';
@@ -85,7 +85,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			jobState: assistantDraftJobState
 		});
 		if (!result.ok) throwActionError(result);
-		return Response.json({ ok: true, jobId: result.jobId, draftId: result.draftId });
+		return Response.json({
+			ok: true,
+			jobId: result.jobId,
+			draftId: result.draftId,
+			title: await runningJobTitle(userId, result.jobId)
+		});
 	} catch (err) {
 		if (err instanceof NoModelError) error(400, NO_MODEL);
 		throw err;
