@@ -21,8 +21,9 @@ encrypted with `crypto.ts`, the default voice (id and name; absent is the
 device voice, whose choice stays on each device), model and format (absent is
 the service default, and saving the default stores nothing so the page can
 tell a choice from the default), price per 1,000 characters as typed, and a
-spend cap. The cap follows the Assistant's: one figure per run, no period; a
-run is one listen for now (#1754 enforces it). The form follows the Assistant
+spend cap. The cap is monthly: one figure per calendar month across all
+listening (and later narration), enforced by #1754; it is kept apart from
+Assistant spend. The form follows the Assistant
 forms: the generic pieces (`savedForm`, `keyBox`, `changeConnection`,
 `heldBy`, `onConnectionChange`, `statusOf`) moved out of
 `AccountAssistant.svelte` unchanged into `#lib/saved-form.svelte`, and the

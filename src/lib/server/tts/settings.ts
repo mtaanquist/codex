@@ -34,8 +34,8 @@ export type StoredVoiceConfig = {
 	// USD per 1,000 characters sent, as the writer typed it. Absent means no
 	// known price, so the spend cap cannot be applied; 0 is a free service.
 	pricePer1kCharsUsd?: number;
-	// The most one run of speech may spend, in USD, as the Assistant's cap
-	// is per background run. Absent means no cap.
+	// The most speech may spend in one calendar month, in USD, across all
+	// listening. Kept apart from the Assistant's spend. Absent means no cap.
 	spendCapUsd?: number;
 };
 
@@ -246,12 +246,14 @@ export async function saveVoiceSettings(
 			delete next.pricePer1kCharsUsd;
 		}
 
-		if (input.apiKey) {
+		// A key of only spaces is no key: the stored one stays.
+		const apiKey = input.apiKey?.trim();
+		if (apiKey) {
 			if (!next.provider) return { ok: false, reason: 'Pick a voice service first.' };
 			if (!secretsAvailable()) {
 				return { ok: false, reason: 'Set APP_SECRET on the server before storing an API key.' };
 			}
-			next.apiKeyEnc = encryptSecret(input.apiKey.trim());
+			next.apiKeyEnc = encryptSecret(apiKey);
 		}
 
 		if (input.voiceId !== undefined) {

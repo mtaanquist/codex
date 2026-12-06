@@ -15,6 +15,7 @@
 	import AccountApps from './AccountApps.svelte';
 	import AccountAssistant from './AccountAssistant.svelte';
 	import AccountVoice from './AccountVoice.svelte';
+	import { leaveGuard } from '#lib/saved-form.svelte';
 	import AccountDisplay from './AccountDisplay.svelte';
 	import AccountEditor from './AccountEditor.svelte';
 	import AccountNotifications from './AccountNotifications.svelte';
@@ -31,9 +32,15 @@
 	// page-level, across every section.
 	let assistant = $state<ReturnType<typeof AccountAssistant>>();
 	let voice = $state<ReturnType<typeof AccountVoice>>();
+	const holdsLeaving = leaveGuard(() => {
+		const held = [assistant?.leaveState(), voice?.leaveState()];
+		return {
+			unsaved: held.some((state) => state?.unsaved),
+			saving: held.some((state) => state?.saving)
+		};
+	});
 	beforeNavigate((navigation) => {
-		if (assistant?.holdsLeaving(navigation)) return;
-		if (voice?.holdsLeaving(navigation)) return;
+		if (holdsLeaving(navigation)) return;
 		flushBeforeNavigate(navigation);
 	});
 

@@ -549,7 +549,7 @@ primitive's own class too, but do not copy the pattern.
   connection and press Save again." Discard changes (shown only with unsaved
   changes) builds the form again, after reloading the page data when the last
   save had no answer. Leaving the page or the section with unsaved changes
-  asks first (`holdsLeaving`, called before the page's autosave flush); a
+  asks first, once for all sections together (`leaveGuard` over each section's `leaveState`, called before the page's autosave flush); a
   link that changes only the query (the usage list's pages) does not. A save
   carrying a key posts the connection shown when the key box was first typed
   into (`keyBox`), so a key is only stored for the connection it was typed

@@ -546,8 +546,8 @@ service, and the service charges you for it.
 - **Price per 1,000 characters**: what your plan charges, in US dollars. Look
   it up on the service's pricing page. Every character counts, spaces and
   punctuation included. Leave it empty if you do not know it.
-- **Spend cap per listen**: the most one listen may spend, in US dollars.
-  Reading stops before it would go over. It needs a price to work. It is
+- **Monthly spend cap**: the most listening may cost in one calendar month,
+  in US dollars. Reading stops before it would go over. It needs a price to work. It is
   separate from the Assistant's spend cap, and voice costs are not counted
   against the Assistant's. Leave it empty for no cap.
 

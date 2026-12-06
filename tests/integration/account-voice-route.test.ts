@@ -199,6 +199,13 @@ describe('Voice settings', () => {
 		});
 	});
 
+	it('keeps the stored key when only spaces are typed, and trims a typed key', async () => {
+		await connectElevenLabs();
+		await save({ voiceApiKey: ` ${KEY} ` });
+		await save({ voiceApiKey: '   ' });
+		expect((await resolveVoiceSettings(db, userId)).connection?.apiKey).toBe(KEY);
+	});
+
 	it('stores the service default as no choice', async () => {
 		await connectElevenLabs();
 		await save({ voiceModel: 'eleven_multilingual_v2', voiceFormat: 'mp3_44100_64' });

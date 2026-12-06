@@ -1,6 +1,7 @@
 import { page } from '$app/state';
 import { applyAction, deserialize, type ActionResult, type SubmitFunction } from '$app/forms';
-import { invalidateAll } from '$app/navigation';
+import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
+import { askConfirm } from '#lib/confirm.svelte';
 import { tick, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import {
@@ -443,4 +444,58 @@ export function onConnectionChange(connection: () => string, run: () => void) {
 		last = now;
 		untrack(run);
 	});
+}
+
+// What a section holds that leaving would lose.
+export type LeaveState = { unsaved: boolean; saving: boolean };
+
+// The page's one guard for leaving with changes not saved, over every section
+// with Save-button forms (they all stay mounted, so more than one may hold
+// changes): one question, and one go-ahead that lets the retried navigation
+// through. The page calls it from beforeNavigate before anything else; true
+// when it holds the navigation. A link that changes only the query (the usage
+// list's pages) stays on the page and does not ask.
+export function leaveGuard(state: () => LeaveState) {
+	let confirmed = false;
+	return function holdsLeaving(navigation: BeforeNavigate): boolean {
+		if (confirmed) {
+			confirmed = false;
+			return false;
+		}
+		const { unsaved, saving } = state();
+		if (!unsaved) return false;
+		// (On Back, location already shows where the browser is going.)
+		const next = navigation.to?.url;
+		if (
+			next &&
+			navigation.type !== 'leave' &&
+			!navigation.willUnload &&
+			next.origin === page.url.origin &&
+			next.pathname === page.url.pathname
+		) {
+			return false;
+		}
+		navigation.cancel();
+		const to = navigation.to?.url;
+		// Closing the tab: the browser asks.
+		if (navigation.type === 'leave' || !to) return true;
+		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
+		// After the navigation's other handlers, which answer any open question.
+		setTimeout(async () => {
+			const go = await askConfirm({
+				title: 'Leave without saving?',
+				body: saving
+					? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
+					: 'Some changes on this page are not saved. They are lost if you leave.',
+				confirmLabel: 'Leave without saving'
+			});
+			if (!go) return;
+			confirmed = true;
+			if (delta) history.go(delta);
+			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
+			else await goto(to);
+		});
+		return true;
+	};
 }

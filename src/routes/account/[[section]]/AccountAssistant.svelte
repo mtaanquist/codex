@@ -17,6 +17,7 @@
 		savedForm,
 		statusOf,
 		type Connection,
+		type LeaveState,
 		type SavedForm
 	} from '#lib/saved-form.svelte';
 	import { CONNECTION_CLEAR_PHRASE, type ConnectionClear } from '#lib/assistant-connection';
@@ -35,7 +36,7 @@
 		pluralSuffix,
 		spentPhrase
 	} from '#lib/format';
-	import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
+	import { invalidateAll } from '$app/navigation';
 	import { trackedJobs } from '#lib/activity.svelte';
 	import { startEmbeddingsIndex } from '#lib/assistant-actions';
 	import {
@@ -706,56 +707,15 @@
 		return 'Enter your API key to start using embeddings.';
 	});
 
-	// Leaving the page, or moving to another section, with changes not saved
-	// asks first (a Tune window's changes included). The page calls it from
-	// beforeNavigate before anything else; true when it holds the navigation.
-	let leaveConfirmed = false;
-	export function holdsLeaving(navigation: BeforeNavigate): boolean {
-		if (leaveConfirmed) {
-			leaveConfirmed = false;
-			return false;
-		}
-		const unsaved =
-			[identitySave, endpointSave, modelsSave, embeddingsSave].some((saved) => saved.dirty) ||
-			(tuningRole !== null && !!tuningModal?.unsaved());
-		if (!unsaved) return false;
-		// The usage list's pages stay on this page, and the edits with them.
-		// (On Back, location already shows where the browser is going.)
-		const next = navigation.to?.url;
-		if (
-			next &&
-			navigation.type !== 'leave' &&
-			!navigation.willUnload &&
-			next.origin === page.url.origin &&
-			next.pathname === page.url.pathname
-		) {
-			return false;
-		}
-		const saving = [identitySave, endpointSave, modelsSave, embeddingsSave].some(
-			(saved) => saved.saving
-		);
-		navigation.cancel();
-		const to = navigation.to?.url;
-		// Closing the tab: the browser asks.
-		if (navigation.type === 'leave' || !to) return true;
-		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
-		// After the navigation's other handlers, which answer any open question.
-		setTimeout(async () => {
-			const go = await askConfirm({
-				title: 'Leave without saving?',
-				body: saving
-					? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
-					: 'Some changes on this page are not saved. They are lost if you leave.',
-				confirmLabel: 'Leave without saving'
-			});
-			if (!go) return;
-			leaveConfirmed = true;
-			if (delta) history.go(delta);
-			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
-			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
-			else await goto(to);
-		});
-		return true;
+	// What leaving would lose, a Tune window's changes included (see
+	// leaveGuard, which the page runs over every section).
+	export function leaveState(): LeaveState {
+		const forms = [identitySave, endpointSave, modelsSave, embeddingsSave];
+		return {
+			unsaved:
+				forms.some((saved) => saved.dirty) || (tuningRole !== null && !!tuningModal?.unsaved()),
+			saving: forms.some((saved) => saved.saving)
+		};
 	}
 
 	// The search index of each universe. Indexing runs in the background and

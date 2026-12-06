@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { page } from '$app/state';
-	import { goto, type BeforeNavigate } from '$app/navigation';
 	import type { SubmitFunction } from '$app/forms';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
@@ -13,7 +11,8 @@
 		keyBox,
 		onConnectionChange,
 		savedForm,
-		statusOf
+		statusOf,
+		type LeaveState
 	} from '#lib/saved-form.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
@@ -73,6 +72,8 @@
 				voiceSave.rebuild();
 			}
 			voiceSave.dropBound();
+			// The voices found belong to the connection they were listed for.
+			found = undefined;
 		}
 	);
 	// A reload that writes over an unsaved edit puts the edit back.
@@ -158,46 +159,10 @@
 		return voice.category ? `${voice.name} (${voice.category})` : voice.name;
 	}
 
-	// Leaving the page or the section with changes not saved asks first. The
-	// page calls it from beforeNavigate; true when it holds the navigation.
-	let leaveConfirmed = false;
-	export function holdsLeaving(navigation: BeforeNavigate): boolean {
-		if (leaveConfirmed) {
-			leaveConfirmed = false;
-			return false;
-		}
-		if (!voiceSave.dirty) return false;
-		const next = navigation.to?.url;
-		if (
-			next &&
-			navigation.type !== 'leave' &&
-			!navigation.willUnload &&
-			next.origin === page.url.origin &&
-			next.pathname === page.url.pathname
-		) {
-			return false;
-		}
-		const saving = voiceSave.saving;
-		navigation.cancel();
-		const to = navigation.to?.url;
-		if (navigation.type === 'leave' || !to) return true;
-		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
-		setTimeout(async () => {
-			const go = await askConfirm({
-				title: 'Leave without saving?',
-				body: saving
-					? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
-					: 'Some changes on this page are not saved. They are lost if you leave.',
-				confirmLabel: 'Leave without saving'
-			});
-			if (!go) return;
-			leaveConfirmed = true;
-			if (delta) history.go(delta);
-			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
-			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
-			else await goto(to);
-		});
-		return true;
+	// What leaving would lose (see leaveGuard, which the page runs over every
+	// section).
+	export function leaveState(): LeaveState {
+		return { unsaved: voiceSave.dirty, saving: voiceSave.saving };
 	}
 </script>
 
@@ -373,7 +338,7 @@
 							</p>
 						</div>
 						<div class="field">
-							<label for="voice_spend_cap">Spend cap per listen (USD)</label>
+							<label for="voice_spend_cap">Monthly spend cap (USD)</label>
 							<input
 								id="voice_spend_cap"
 								name="voiceSpendCap"
@@ -385,8 +350,8 @@
 								placeholder="No cap"
 							/>
 							<p class="field-hint">
-								Reading stops before it would spend more than this. Leave it empty for no cap. This
-								is separate from the Assistant's spend cap.
+								The most listening may cost in one calendar month. Reading stops before it would go
+								over. Leave it empty for no cap. This is separate from the Assistant's spend cap.
 							</p>
 						</div>
 					{/key}

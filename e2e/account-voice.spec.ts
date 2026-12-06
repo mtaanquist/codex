@@ -24,7 +24,7 @@ test('account voice: connect a service, save its settings, and disconnect', asyn
 
 	await voice.getByLabel('API key', { exact: true }).fill('sk_e2e-not-a-real-key');
 	await voice.getByLabel('Price per 1,000 characters (USD)').fill('0.1');
-	await voice.getByLabel('Spend cap per listen (USD)').fill('3');
+	await voice.getByLabel('Monthly spend cap (USD)').fill('3');
 	await voice.getByRole('button', { name: 'Save' }).click();
 	await expect(voice.getByRole('status')).toContainText('Saved');
 
@@ -34,7 +34,7 @@ test('account voice: connect a service, save its settings, and disconnect', asyn
 	await expect(key).toHaveValue('');
 	await expect(key).toHaveAttribute('placeholder', 'Saved. Leave blank to keep it.');
 	await expect(voice.getByLabel('Price per 1,000 characters (USD)')).toHaveValue('0.1');
-	await expect(voice.getByLabel('Spend cap per listen (USD)')).toHaveValue('3');
+	await expect(voice.getByLabel('Monthly spend cap (USD)')).toHaveValue('3');
 	await expect(voice.getByLabel('Default voice')).toHaveValue('device');
 
 	// Disconnecting clears the key and the price; the cap stays.
