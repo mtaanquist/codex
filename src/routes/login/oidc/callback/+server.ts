@@ -167,7 +167,14 @@ export const GET: RequestHandler = async (event) => {
 		logEvent('info', 'login.failed', { via: 'oidc', reason: result.status, ip });
 		backToLogin(result.status === 'invalid' ? 'failed' : result.status);
 	}
-	redirect(303, await continueSignIn(db, result.user.id, event, 'oidc'));
+	const next = await continueSignIn(db, result.user.id, event, 'oidc', {
+		identity: { issuer: claims.issuer, subject: claims.subject }
+	});
+	if (!next) {
+		logEvent('info', 'login.failed', { via: 'oidc', reason: 'identity_removed', ip });
+		backToLogin('failed');
+	}
+	redirect(303, next);
 };
 
 // Trades the code for the provider's claims, or answers with `fail` (which

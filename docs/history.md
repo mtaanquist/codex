@@ -10,6 +10,32 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.0 sign-in racing a passkey removal or provider disconnect (2026-12-06,
+`fix/oidc-signin-race`, #2109, part of #2043). A provider or passkey sign-in
+that found its identity or credential before a removal committed could still
+make its session just after the removal signed out every other one. Both now
+make the session through `createSessionIfMethodRemains` (sign-in.ts): one
+transaction that locks the users row (`lockedMethodRemains` in
+sign-in-methods.ts, the same row and order as `lockSignInMethods`, so no new
+deadlock), checks the identity (issuer, subject, user) or passkey (credential
+id, user) is still there, and only then inserts the session. Refused, the
+provider callback answers with the usual "failed" text and the passkey route
+with "That passkey was not recognised.", logged as `login.failed` reason
+`identity_removed` and `login.passkey_failed` reason `passkey_removed`. The
+check takes the row FOR NO KEY UPDATE, which still waits behind the
+removal's FOR UPDATE but not behind inserts that reference the users row. `continueSignIn` takes the identity as an optional
+fifth argument for the provider path only (an overload, so password and link
+callers are unchanged), and `createSession` now accepts a transaction.
+Password, link and the two-factor step are unchanged: neither removal touches
+them, and provider and passkey sign-in never defer to the two-factor step,
+so no session can come from a removed method later. The test
+(sign-in-removal-race.test.ts) holds only the users row lock on its own
+connection, waits until the real callback or passkey route has found its
+method and is blocked behind that lock (polled from a second connection,
+since `pg_stat_activity` inside a transaction keeps its first snapshot), then
+deletes the identity or passkey, commits, and checks no session exists; it builds a real P-256 passkey assertion. Both
+cases failed before the change.
+
 v4.2.0 OIDC staging review low findings (2026-12-06, `fix/oidc-lows`, #2082
 #2083, part of #2043). openid-client 6 checks an ID token's signature only
 with `enableNonRepudiationChecks`, which the earlier notes and comments
@@ -45,13 +71,10 @@ the field (not in grant mode) is checked through the throttle even while a
 grant is live, so a wrong one is refused and the tick cannot be skipped by
 typing anything; the right one needs no tick. Provider emails are trimmed and
 lowercased by `providerEmail`, and a blank ID token email falls back to
-userinfo. Left open: a provider or passkey sign-in that had already found the
-identity or credential when it was removed can still finish and create a
-session just after `endOtherAccess` ran (and a two-factor step in progress can
-too). Closing it would mean re-checking the identity or credential inside
-`continueSignIn`, which password, link and two-factor sign-in share; the
-window is the length of one request, and the person can sign that session
-out from Sessions. The stranded-account text is one constant in `#lib/reauth`.
+userinfo. A provider or passkey sign-in that had already found the identity
+or credential when it was removed could still finish and create a session
+just after `endOtherAccess` ran; that was closed later the same day (#2109,
+see the note above). The stranded-account text is one constant in `#lib/reauth`.
 The two optional items went in too (#2094): the admin user list shows a "No
 password" pill (`hasPassword` from `listAllUsers`, the same test as
 `isPasswordSet`), and the userinfo request gives up after two seconds.
