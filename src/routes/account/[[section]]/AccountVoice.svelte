@@ -506,8 +506,8 @@
 							/>
 							<p class="field-hint">
 								The most listening may cost in one calendar month. Reading stops before it would go
-								over. Leave it empty for no cap, or enter 0 to stop paid reading. This is separate
-								from the Assistant's spend cap.
+								over. Leave it empty for no cap. With a price set, enter 0 to stop paid reading.
+								This is separate from the Assistant's spend cap.
 							</p>
 							{#if data.voiceSpend.characters > 0}
 								<p class="field-hint">

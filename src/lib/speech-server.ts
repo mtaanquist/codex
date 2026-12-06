@@ -198,6 +198,9 @@ export interface AudioOutput {
 
 export const VOICE_REMOVED_MESSAGE =
 	'This scene is no longer read with a service voice, so the player has moved to a device voice. Press Play to carry on.';
+// The same, in a browser that cannot read aloud with its own voices.
+export const VOICE_REMOVED_NO_DEVICE_MESSAGE =
+	'This scene is no longer read with a service voice, and this browser cannot read aloud with its own voices. Pick a service voice in the story, universe or account Voice settings.';
 
 function sameVoice(a: ServiceVoice, b: ServiceVoice): boolean {
 	return (
@@ -221,6 +224,8 @@ export function serverSpeechBackend(opts: {
 	// does not match, which also happens when the Voice settings changed in
 	// another tab since the player opened.
 	refreshVoice?: () => Promise<ServiceVoice | null>;
+	// Said when refreshVoice finds no service voice (VOICE_REMOVED_MESSAGE).
+	voiceRemovedMessage?: string;
 	fetch?: typeof fetch;
 }): SpeechBackend {
 	const fetchFn = opts.fetch ?? ((input, init) => fetch(input, init));
@@ -321,7 +326,7 @@ export function serverSpeechBackend(opts: {
 		opts.refreshVoice!().then(
 			(fresh) => {
 				if (myTurn !== turn) return;
-				if (!fresh) return fail(VOICE_REMOVED_MESSAGE);
+				if (!fresh) return fail(opts.voiceRemovedMessage ?? VOICE_REMOVED_MESSAGE);
 				if (sameVoice(fresh, voice)) return fail(dl.error);
 				voice = fresh;
 				ahead?.abort();

@@ -182,7 +182,14 @@ export type KeepWholeOptions = {
 	onWhole: (bytes: Buffer) => void;
 	// Closes the connection to the service, for a reply given up partway.
 	stopUpstream: () => void;
+	// The most the read may take once the listener has gone (DRAIN_DEADLINE_MS).
+	drainMs?: number;
 };
+
+// How long a reply may keep being read after the listener went away: twice
+// the idle timeout for a server on the writer's own network, which may send
+// nothing until the whole paragraph is made.
+export const DRAIN_DEADLINE_MS = 10 * 60_000;
 
 // Passes the stream through and hands the whole of it to onWhole once it has
 // ended normally. The audio is paid for once the service answers, so a
@@ -200,6 +207,8 @@ export function keepWhole(
 	let size = 0;
 	let over = false;
 	let failed = false;
+	// Set once the end was read, so the whole reply is handed on only once.
+	let finished = false;
 	let inflight: Promise<unknown> | null = null;
 
 	const giveUp = () => {
@@ -211,13 +220,16 @@ export function keepWhole(
 
 	// The next part, or null at the end. Only one read runs at a time.
 	const next = async (): Promise<Uint8Array | null> => {
+		if (finished) return null;
 		const idle = setTimeout(giveUp, options.idleMs);
 		try {
 			const { value, done } = await reader.read();
 			if (failed) throw new Error('The reply went silent.');
 			if (done) {
-				if (!over && size > 0) options.onWhole(Buffer.concat(parts));
+				finished = true;
+				const whole = Buffer.concat(parts);
 				parts.length = 0;
+				if (!over && whole.length > 0) options.onWhole(whole);
 				return null;
 			}
 			if (!over) {
@@ -242,15 +254,22 @@ export function keepWhole(
 		return pending;
 	};
 
+	// Read after the listener went away. Besides the idle timer, the whole
+	// background read has a deadline, so a service that trickles bytes
+	// cannot hold the connection and the buffer open for long.
 	const drain = async () => {
 		await inflight?.catch(() => {});
+		if (finished || failed) return;
+		const deadline = setTimeout(giveUp, options.drainMs ?? DRAIN_DEADLINE_MS);
 		try {
-			while (!failed) {
+			while (!failed && !finished) {
 				if (over) return giveUp();
 				if ((await read()) === null) return;
 			}
 		} catch {
 			// Cut off or given up: nothing is saved.
+		} finally {
+			clearTimeout(deadline);
 		}
 	};
 

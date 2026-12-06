@@ -518,6 +518,59 @@ describe('saved audio edge cases', () => {
 		expect(whole).toEqual([Buffer.from([1, 2])]);
 	});
 
+	it('hands a reply on once, never as an empty chunk, when cancelled during the last read', async () => {
+		const whole: number[] = [];
+		let source!: ReadableStreamDefaultController<Uint8Array>;
+		const stream = new ReadableStream<Uint8Array>({ start: (c) => (source = c) });
+		const out = keepWhole(stream, {
+			maxBytes: 100,
+			idleMs: 1000,
+			onWhole: (b) => whole.push(b.length),
+			stopUpstream: () => {}
+		});
+		const reader = out.getReader();
+		source.enqueue(new Uint8Array([1, 2]));
+		await reader.read();
+		void reader.read().catch(() => {});
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		const cancelled = reader.cancel();
+		source.close();
+		await cancelled;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(whole).toEqual([2]);
+	});
+
+	it('gives up a background read that trickles past its deadline', async () => {
+		const whole: Buffer[] = [];
+		let stopped = false;
+		let cancelled = false;
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const source = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array([1]));
+				timer = setInterval(() => controller.enqueue(new Uint8Array([2])), 10);
+			},
+			cancel() {
+				cancelled = true;
+				clearInterval(timer);
+			}
+		});
+		const out = keepWhole(source, {
+			maxBytes: 1000,
+			idleMs: 1000,
+			drainMs: 80,
+			onWhole: (b) => whole.push(b),
+			stopUpstream: () => (stopped = true)
+		});
+		const reader = out.getReader();
+		await reader.read();
+		await reader.cancel();
+		await vi.waitFor(() => expect(cancelled).toBe(true));
+		clearInterval(timer);
+		expect(stopped).toBe(true);
+		expect(whole).toEqual([]);
+	});
+
 	it('stops reading in the background once a reply passes the size limit', async () => {
 		const whole: Buffer[] = [];
 		let stopped = false;

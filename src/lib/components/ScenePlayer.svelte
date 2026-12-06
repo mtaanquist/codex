@@ -13,6 +13,7 @@
 		elementAudioOutput,
 		loadPlayerVoice,
 		serverSpeechBackend,
+		VOICE_REMOVED_NO_DEVICE_MESSAGE,
 		type AudioOutput,
 		type ServiceVoice
 	} from '#lib/speech-server';
@@ -153,11 +154,12 @@
 					voice: found,
 					output,
 					onError: (message) => (serviceError = message),
+					voiceRemovedMessage: deviceOk ? undefined : VOICE_REMOVED_NO_DEVICE_MESSAGE,
 					onNotice: (message) => (serviceNotice = message),
 					refreshVoice: async () => {
 						const fresh = await loadPlayerVoice(sceneId, controller.signal);
 						if (fresh.service) service = fresh.service;
-						else {
+						else if (deviceOk) {
 							// The scene now reads with a device voice: move over to it,
 							// with the voice the story or universe asks for.
 							useService = false;

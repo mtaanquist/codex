@@ -137,6 +137,8 @@ test('a scene is read aloud paragraph by paragraph with a device voice', async (
 
 	await player.getByRole('button', { name: 'Previous paragraph' }).click();
 	await expect(player).toContainText('Paragraph 1 of 2');
+	await player.getByRole('button', { name: 'Next paragraph' }).click();
+	await expect(player).toContainText('Paragraph 2 of 2');
 	await player.getByRole('button', { name: 'Stop', exact: true }).click();
 	// Stopped: the next Play starts from the top, and the player says so.
 	await expect(player).toContainText('Paragraph 1 of 2');

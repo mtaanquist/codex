@@ -5,6 +5,7 @@ import {
 	elementAudioOutput,
 	PLAYBACK_MESSAGE,
 	VOICE_REMOVED_MESSAGE,
+	VOICE_REMOVED_NO_DEVICE_MESSAGE,
 	STOPPED_PARTWAY_MESSAGE,
 	serverSpeechBackend,
 	type AudioOutput,
@@ -332,6 +333,26 @@ describe('server speech backend', () => {
 		await tick();
 		expect(t.errors).toEqual([VOICE_REMOVED_MESSAGE]);
 		expect(t.results).toEqual(['failed 0']);
+	});
+
+	it('says the message it was given when the service voice is gone', async () => {
+		const net = fakeFetch();
+		const errors: string[] = [];
+		const backend = serverSpeechBackend({
+			sceneId: 'scene-1',
+			voice: VOICE,
+			output: fakeOutput().output,
+			onError: (message) => errors.push(message),
+			refreshVoice: async () => null,
+			voiceRemovedMessage: VOICE_REMOVED_NO_DEVICE_MESSAGE,
+			fetch: net.fn
+		});
+		backend.prepare!(['One.']);
+		backend.speak('One.', { ended: () => {}, failed: () => {} }, 0);
+		net.requests[0].answer(Response.json({ message: 'x' }, { status: 409 }));
+		await tick();
+		await tick();
+		expect(errors).toEqual([VOICE_REMOVED_NO_DEVICE_MESSAGE]);
 	});
 });
 

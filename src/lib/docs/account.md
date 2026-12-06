@@ -557,8 +557,8 @@ you run yourself (see below).
   work: without one, Codex counts the characters you listen to but cannot put
   a cost on them, so nothing is stopped. It is separate from the Assistant's
   spend cap, and voice costs are not counted against the Assistant's. Leave it
-  empty for no cap. Enter 0 to stop anything new being read in a service
-  voice; paragraphs already saved still play. Under the cap, the page shows
+  empty for no cap. With a price set, enter 0 to stop anything new being
+  read in a service voice; paragraphs already saved still play. Under the cap, the page shows
   how many characters you have listened to this month and, with a price set,
   about what they cost.
 
