@@ -84,7 +84,7 @@ seed.
 | `DATABASE_URL`      | yes              | dev local db            | PostgreSQL connection string. The bundled stack builds it from `POSTGRES_PASSWORD`.                                                                                                                                                                                                                                                                                                                                 |
 | `POSTGRES_PASSWORD` | yes (bundled db) | `codex`                 | Database password for the bundled `db` service. Set something strong.                                                                                                                                                                                                                                                                                                                                               |
 | `ORIGIN`            | yes (prod)       | `http://localhost:3000` | The public URL, scheme and any non-standard port included. Form posts that do not match it are rejected, and emailed links use it. The app and worker will not start without it (the bundled compose file sets the default for both). The app takes its address from `ORIGIN` alone: adapter-node's `PROTOCOL_HEADER`, `HOST_HEADER` and `PORT_HEADER` are set by the image's `server.js` and cannot be overridden. |
-| `APP_SECRET`        | recommended      | unset                   | Encrypts secrets at rest (SMTP password, two-factor secrets) and signs two-factor and passkey challenges. Keep it stable; changing it makes stored secrets unreadable and breaks two-factor until re-enrolled. Without it, two-factor and passkeys are unavailable and the panel cannot store an SMTP password.                                                                                                     |
+| `APP_SECRET`        | recommended      | unset                   | Encrypts secrets at rest (SMTP password, two-factor secrets) and signs two-factor, passkey and sign-in provider challenges. Keep it stable; changing it makes stored secrets unreadable and breaks two-factor until re-enrolled. Without it, two-factor, passkeys and sign-in through a provider are unavailable and the panel cannot store an SMTP password.                                                       |
 | `APP_PORT`          | no               | `3000`                  | Host port the app publishes. The container always listens on 3000.                                                                                                                                                                                                                                                                                                                                                  |
 | `APP_BIND`          | no               | `127.0.0.1`             | Host address the app port is published on. Loopback lets only a proxy on the same host reach it. Change it only for a proxy on another machine, to an address that proxy alone can reach.                                                                                                                                                                                                                           |
 | `BODY_SIZE_LIMIT`   | no               | `15M`                   | Upload cap for the Node adapter. Images are capped at 10 MB regardless.                                                                                                                                                                                                                                                                                                                                             |
@@ -299,9 +299,10 @@ provider with these settings:
   PKCE challenge, a `state` and a `nonce`.
 - **Scopes:** `openid email profile`. Codex reads `sub`, `email`,
   `email_verified`, `name`, `preferred_username` and `auth_time` from the ID
-  token only; it does not call the userinfo endpoint. Make sure the provider
-  puts `email` and `email_verified` in the ID token (most do with the `email`
-  scope), or new accounts cannot be made.
+  token. When the ID token has no `email`, Codex asks the provider's userinfo
+  endpoint for `email` and `email_verified`, and uses the answer only when its
+  `sub` matches the ID token's. Without an email from either, new accounts
+  cannot be made.
 - **Fresh sign-in:** to confirm sensitive changes, Codex sends `prompt=login`
   and `max_age=0` and checks `auth_time`. The provider must honour these and
   return `auth_time`, or confirming through the provider fails.
@@ -310,7 +311,10 @@ provider with these settings:
   (`client_secret_basic`) at the token endpoint. A public client (no secret,
   PKCE only) works too: leave `OIDC_CLIENT_SECRET` unset.
 
-Then set the variables in `.env` and restart the app:
+Then set the variables in `.env` and restart the app. `APP_SECRET` must be set
+as well (see the table above): it seals the cookie that carries a sign-in to
+the provider and back, so without it the provider is turned off and
+`oidc.config_invalid` is logged.
 
 ```
 OIDC_ISSUER=https://id.example.com
@@ -339,15 +343,21 @@ after changing them.
 ### How accounts are matched and made
 
 - An account is found by the provider's issuer and subject (`sub`), never by
-  email. Someone with an existing account connects the provider from Account,
-  Security (after entering their password), and can then sign in with it.
+  email. Someone with an existing account connects the provider from Account >
+  Security (after entering their password, and their authenticator code when
+  two-factor is on), and can then sign in with it.
 - An unknown provider account follows the sign-up setting in the admin panel
   (Users): **Open** makes the account and signs the person in, **Require
   approval** makes it and waits for an admin to approve it, **Invite only** and
   **No one** refuse it (there is no invite code entry on this path; such a
   person signs up with their code first and connects the provider after).
 - An account made this way has no Codex password. Its owner can set one from
-  Account, Security, or with a password reset email. Changes that normally ask
+  Account > Security, or with a password reset email. Until they do, they
+  cannot disconnect the provider, since it is the account's only way to
+  confirm changes. If you change or remove `OIDC_ISSUER`, identities at the old
+  issuer no longer sign in or confirm anything; owners of accounts with no
+  password then need the password reset email (which needs SMTP) to get back
+  in. Changes that normally ask
   for the password (email, password, two-factor, passkeys, deletion and the
   like) can be confirmed by signing in again at the provider instead.
 - A new account is made only when the ID token carries an email address with

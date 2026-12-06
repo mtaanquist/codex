@@ -72,7 +72,9 @@ test('sign-in provider: connect, sign in with it, disconnect', async ({ page }) 
 	await connectForm.getByRole('button', { name: `Connect ${OIDC_E2E_NAME}` }).click();
 	await signInAtProvider(page);
 	await expect(page).toHaveURL(/\/account\/security/);
-	await expect(provider.getByText(`${OIDC_E2E_NAME} is connected.`)).toBeVisible();
+	await expect(
+		provider.getByText(`${OIDC_E2E_NAME} is connected as writer@provider.test.`)
+	).toBeVisible();
 	await expect(provider.getByText(/writer@provider\.test - Connected/)).toBeVisible();
 
 	// Sign out, then back in with the provider's button alone.

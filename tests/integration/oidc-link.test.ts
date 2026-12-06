@@ -133,15 +133,18 @@ async function startConnect(userId: string) {
 	return { jar, authorizeUrl: continueTo! };
 }
 
-// The whole connect: start as `userId`, sign in at the provider as `claims`,
-// and come back signed in as `sessionUserId` (the same person by default).
+const now = () => Math.floor(Date.now() / 1000);
+
+// The whole connect: start as `userId`, sign in at the provider as `claims`
+// (just now, unless the claims say otherwise), and come back signed in as
+// `sessionUserId` (the same person by default).
 async function connectAs(
 	userId: string,
 	claims: Record<string, unknown>,
 	sessionUserId: string | null = userId
 ) {
 	const { jar, authorizeUrl } = await startConnect(userId);
-	const { code, state } = provider.authorize(authorizeUrl, claims);
+	const { code, state } = provider.authorize(authorizeUrl, { auth_time: now(), ...claims });
 	return await callback(jar, { code, state }, sessionUserId);
 }
 
@@ -220,7 +223,10 @@ describe('connecting a provider', () => {
 	it('leaves the result in a cookie the Security page can read and clear', async () => {
 		const userId = await makeUser('flash@example.com');
 		const { jar, authorizeUrl } = await startConnect(userId);
-		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-flash' });
+		const { code, state } = provider.authorize(authorizeUrl, {
+			sub: 'sub-flash',
+			auth_time: now()
+		});
 		await callback(jar, { code, state }, userId);
 		// Short-lived, script-proof, sent on the way back from the provider, and
 		// on the account pages only.
@@ -242,6 +248,37 @@ describe('connecting a provider', () => {
 		expect(challenge).toMatchObject({ purpose: 'link', userId });
 		// A fresh sign-in at the provider, not a session left open there.
 		expect(new URL(authorizeUrl).searchParams.get('prompt')).toBe('login');
+		expect(new URL(authorizeUrl).searchParams.get('max_age')).toBe('0');
+	});
+
+	it.each([
+		['an old sign-in at the provider', { auth_time: Math.floor(Date.now() / 1000) - 3600 }],
+		['no sign-in time at all', { auth_time: undefined }]
+	])('refuses %s, so an open provider session is not connected', async (_label, extra) => {
+		const userId = await makeUser('stale@example.com');
+		expect(await connectAs(userId, { sub: 'sub-stale', ...extra })).toEqual(linked('stale'));
+		expect(await identitiesOf(userId)).toHaveLength(0);
+		expect(logs.some((line) => line.includes('oidc.link_failed') && line.includes('stale'))).toBe(
+			true
+		);
+	});
+
+	it('reads the email from userinfo when the ID token has none', async () => {
+		const userId = await makeUser('userinfo@example.com');
+		const { jar, authorizeUrl } = await startConnect(userId);
+		const { code, state } = provider.authorize(
+			authorizeUrl,
+			{ sub: 'sub-info', auth_time: now() },
+			{ email: 'info@provider.test', email_verified: true }
+		);
+		expect(await callback(jar, { code, state }, userId)).toEqual(linked('linked'));
+		expect((await identitiesOf(userId))[0].email).toBe('info@provider.test');
+	});
+
+	it('stores only an address as the provider email', async () => {
+		const userId = await makeUser('junk@example.com');
+		await connectAs(userId, { sub: 'sub-junk', email: 'not an address, call 555-0100' });
+		expect((await identitiesOf(userId))[0].email).toBeNull();
 	});
 
 	it('asks for the password first, through the shared re-auth throttle', async () => {
@@ -304,7 +341,7 @@ describe('connecting a provider', () => {
 		await db
 			.insert(userIdentities)
 			.values({ userId, issuer: provider.issuer, subject: 'sub-other-tab' });
-		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-new' });
+		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-new', auth_time: now() });
 		expect(await callback(jar, { code, state }, userId)).toEqual(linked('already_linked'));
 		const rows = await identitiesOf(userId);
 		expect(rows.map((row) => row.subject)).toEqual(['sub-other-tab']);
@@ -342,7 +379,10 @@ describe('connecting a provider', () => {
 		for (let i = 0; i < LOGIN_IP_LIMIT; i++) {
 			rateLimit('login:ip:203.0.113.20', LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
 		}
-		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-limited' });
+		const { code, state } = provider.authorize(authorizeUrl, {
+			sub: 'sub-limited',
+			auth_time: now()
+		});
 		expect(await callback(jar, { code, state }, userId)).toEqual(linked('rate_limited'));
 		expect(await identitiesOf(userId)).toHaveLength(0);
 	});
@@ -353,7 +393,7 @@ describe('connecting a provider', () => {
 		await db.insert(userIdentities).values({ userId, issuer: provider.issuer, subject: 'sub-z' });
 		// A signed-out browser holding a link challenge, for an identity that
 		// would sign in to the account.
-		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-z' });
+		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-z', auth_time: now() });
 		expect(await callback(jar, { code, state }, null)).toEqual(toLogin('expired'));
 		expect(logs.some((line) => line.includes('login.ok'))).toBe(false);
 	});
@@ -415,8 +455,7 @@ describe('the Security page', () => {
 		oidc: {
 			name: string | null;
 			canConnect: boolean;
-			canDisconnect: boolean;
-			identities: { providerName: string; email: string | null }[];
+			identities: { providerName: string; email: string | null; removal: string }[];
 			notice: { ok: boolean; text: string } | null;
 		};
 	};
@@ -443,9 +482,13 @@ describe('the Security page', () => {
 		jar.set(oidc.OIDC_LINK_RESULT_COOKIE, 'linked');
 		const shown = await view(userId, '', jar);
 		expect(shown.canConnect).toBe(false);
-		expect(shown.canDisconnect).toBe(true);
-		expect(shown.identities).toMatchObject([{ providerName: 'Test ID', email: 'p@provider.test' }]);
-		expect(shown.notice?.ok).toBe(true);
+		expect(shown.identities).toMatchObject([
+			{ providerName: 'Test ID', email: 'p@provider.test', removal: 'ok' }
+		]);
+		expect(shown.notice).toEqual({
+			ok: true,
+			text: 'Test ID is connected as p@provider.test. You can now sign in with it.'
+		});
 		// Shown once.
 		expect(jar.get(oidc.OIDC_LINK_RESULT_COOKIE)).toBeUndefined();
 		expect((await view(userId, '', jar)).notice).toBeNull();
@@ -457,6 +500,22 @@ describe('the Security page', () => {
 		const jar = cookieJar();
 		jar.set(oidc.OIDC_LINK_RESULT_COOKIE, 'made up text');
 		expect((await view(userId, '', jar)).notice).toBeNull();
+	});
+
+	it('says when an identity cannot be disconnected, and why', async () => {
+		const userId = await makeUser('nopw@example.com', { passwordHash: null });
+		await db.insert(userIdentities).values([
+			{ userId, issuer: provider.issuer, subject: 'sub-now' },
+			{ userId, issuer: 'https://old.example.com', subject: 'sub-old', email: 'x'.repeat(300) }
+		]);
+		const shown = await view(userId);
+		expect(shown.identities.map((row) => [row.providerName, row.removal, row.email])).toEqual(
+			expect.arrayContaining([
+				['Test ID', 'needs_password', null],
+				// The old provider's identity is no way in, so it can go.
+				['old.example.com', 'ok', null]
+			])
+		);
 	});
 
 	it('shows nothing about a provider when none is configured or connected', async () => {
@@ -507,13 +566,13 @@ describe('disconnecting a provider', () => {
 		const { userId, identityId } = await connected('last@example.com', { passwordHash: null });
 		expect(await oidc.unlinkIdentity(db, userId, identityId)).toEqual({
 			ok: false,
-			reason: 'last_method'
+			reason: 'needs_password'
 		});
 		expect(await identitiesOf(userId)).toHaveLength(1);
 	});
 
-	it('allows it when a passkey remains', async () => {
-		const { userId, identityId } = await connected('passkey@example.com', { passwordHash: null });
+	it('allows it when a passkey remains on an account with a password', async () => {
+		const { userId, identityId } = await connected('passkey@example.com');
 		await db.insert(webauthnCredentials).values({
 			userId,
 			credentialId: 'cred-1',
@@ -525,7 +584,48 @@ describe('disconnecting a provider', () => {
 		});
 	});
 
-	it('leaves a way in when the last passkey and the identity go at the same moment', async () => {
+	it('keeps the identity of an account with no password, even with a passkey', async () => {
+		const { userId, identityId } = await connected('nopw-pk@example.com', { passwordHash: null });
+		await db
+			.insert(webauthnCredentials)
+			.values({ userId, credentialId: 'cred-nopw', publicKey: 'key' });
+		expect(await oidc.unlinkIdentity(db, userId, identityId)).toEqual({
+			ok: false,
+			reason: 'needs_password'
+		});
+		// Through the page, confirmed with the provider: told to set a password.
+		const { sealReauthGrant, REAUTH_GRANT_COOKIE } = await import('#lib/server/reauth');
+		const jar = cookieJar();
+		jar.set(REAUTH_GRANT_COOKIE, sealReauthGrant(userId, 'session-1').value);
+		const { result } = await action('disconnectOidc', userId, { identityId }, jar);
+		expect(result?.status).toBe(400);
+		expect(result?.data?.message).toBe('Set a password first, then you can disconnect this.');
+		expect(await identitiesOf(userId)).toHaveLength(1);
+	});
+
+	it('does not count an identity at a provider no longer configured', async () => {
+		const { removePasskey } = await import('../../src/lib/server/passkeys');
+		const userId = await makeUser('moved@example.com', { passwordHash: null });
+		const [old] = await db
+			.insert(userIdentities)
+			.values({ userId, issuer: 'https://old.example.com', subject: 'sub-old' })
+			.returning({ id: userIdentities.id });
+		const [passkey] = await db
+			.insert(webauthnCredentials)
+			.values({ userId, credentialId: 'cred-moved', publicKey: 'key' })
+			.returning({ id: webauthnCredentials.id });
+		// The passkey is the only way in left.
+		expect(await removePasskey(db, userId, passkey.id)).toBe('last_method');
+		// The old identity can go while the passkey stays.
+		expect(await oidc.unlinkIdentity(db, userId, old.id)).toEqual({
+			ok: true,
+			issuer: 'https://old.example.com'
+		});
+		// And it is no way to confirm a change: nothing to confirm with.
+		expect(await oidc.accountProvider(db, userId)).toMatchObject({ connected: false });
+	});
+
+	it('keeps the identity when the last passkey goes at the same moment', async () => {
 		const { removePasskey } = await import('../../src/lib/server/passkeys');
 		const { userId, identityId } = await connected('both-go@example.com', { passwordHash: null });
 		const [passkey] = await db
@@ -536,8 +636,9 @@ describe('disconnecting a provider', () => {
 			oidc.unlinkIdentity(db, userId, identityId),
 			removePasskey(db, userId, passkey.id)
 		]);
-		// Exactly one of them went ahead.
-		expect([unlinked.ok, removed === 'removed'].filter(Boolean)).toHaveLength(1);
+		// With no password the identity always stays, whichever ran first.
+		expect(unlinked.ok).toBe(false);
+		expect(removed).toBe('removed');
 		const left =
 			(await identitiesOf(userId)).length +
 			(await db.select().from(webauthnCredentials).where(eq(webauthnCredentials.userId, userId)))

@@ -80,6 +80,13 @@ async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promis
 				: 'failed'
 		);
 	}
+	// The connect asked for a fresh sign-in (prompt=login, max_age=0). A
+	// provider that skipped it may have handed over a session someone else left
+	// open in this browser, so it does not count.
+	if (!signedInDuringFlow(challenge, claims.authTime)) {
+		logEvent('info', 'oidc.link_failed', { reason: 'stale', userId, issuer: claims.issuer, ip });
+		backToSecurity(cookies, 'stale');
+	}
 	const result = await linkIdentity(db, userId, claims);
 	if (!result.ok) {
 		logEvent('info', 'oidc.link_failed', {

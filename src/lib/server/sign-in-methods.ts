@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { userIdentities, users, webauthnCredentials } from './db/schema.ts';
+import type { OidcSettings } from './oidc.ts';
 import { isPasswordSet } from './password.ts';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -8,34 +9,69 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 export type SignInMethods = {
 	hasPassword: boolean;
 	passkeyIds: string[];
-	identityIds: string[];
+	// usable: at the configured provider. One left over from a provider this
+	// instance no longer uses signs no one in and confirms nothing.
+	identities: { id: string; usable: boolean }[];
 };
 
-// The ways an account can sign in, read with its users row locked. Every
-// removal of a sign-in method (a passkey, a connected provider) calls this
-// inside its transaction before checking another method remains, so two
-// removals at once wait on the same row and the second sees what the first
-// left. Null when the account does not exist.
-export async function lockSignInMethods(tx: Tx, userId: string): Promise<SignInMethods | null> {
-	const [user] = await tx
+// Whether a stored issuer is the configured provider's. The ID token's iss is
+// stored; the setting may differ from it by a trailing slash.
+export function isConfiguredIssuer(issuer: string, settings: OidcSettings | null): boolean {
+	const trim = (value: string) => value.replace(/\/+$/, '');
+	return settings !== null && trim(settings.issuer.href) === trim(issuer);
+}
+
+async function readSignInMethods(
+	tx: Pick<Database, 'select'>,
+	userId: string,
+	settings: OidcSettings | null,
+	lock: boolean
+): Promise<SignInMethods | null> {
+	const query = tx
 		.select({ passwordHash: users.passwordHash })
 		.from(users)
-		.where(eq(users.id, userId))
-		.for('update');
+		.where(eq(users.id, userId));
+	const [user] = lock ? await query.for('update') : await query;
 	if (!user) return null;
 	const passkeys = await tx
 		.select({ id: webauthnCredentials.id })
 		.from(webauthnCredentials)
 		.where(eq(webauthnCredentials.userId, userId));
 	const identities = await tx
-		.select({ id: userIdentities.id })
+		.select({ id: userIdentities.id, issuer: userIdentities.issuer })
 		.from(userIdentities)
 		.where(eq(userIdentities.userId, userId));
 	return {
 		hasPassword: isPasswordSet(user.passwordHash),
 		passkeyIds: passkeys.map((row) => row.id),
-		identityIds: identities.map((row) => row.id)
+		identities: identities.map((row) => ({
+			id: row.id,
+			usable: isConfiguredIssuer(row.issuer, settings)
+		}))
 	};
+}
+
+// The ways an account can sign in, read with its users row locked. Every
+// removal of a sign-in method (a passkey, a connected provider) calls this
+// inside its transaction before checking another method remains, so two
+// removals at once wait on the same row and the second sees what the first
+// left. Null when the account does not exist.
+export async function lockSignInMethods(
+	tx: Tx,
+	userId: string,
+	settings: OidcSettings | null
+): Promise<SignInMethods | null> {
+	return await readSignInMethods(tx, userId, settings, true);
+}
+
+// The same, unlocked, for showing on a page. A removal checks again under the
+// lock.
+export async function signInMethods(
+	db: Database,
+	userId: string,
+	settings: OidcSettings | null
+): Promise<SignInMethods | null> {
+	return await readSignInMethods(db, userId, settings, false);
 }
 
 // Whether a way in is left once the given passkey or identity is gone.
@@ -46,6 +82,25 @@ export function anotherMethodRemains(
 	return (
 		methods.hasPassword ||
 		methods.passkeyIds.some((id) => id !== removing.passkeyId) ||
-		methods.identityIds.some((id) => id !== removing.identityId)
+		methods.identities.some((row) => row.usable && row.id !== removing.identityId)
 	);
+}
+
+export type IdentityRemoval = 'ok' | 'last_method' | 'needs_password';
+
+// Whether an identity may be disconnected. Besides leaving a way in, an
+// account with no password keeps its last identity at the configured
+// provider: the account actions confirm who is there with the password or a
+// fresh provider sign-in, never a passkey, so without both every one of them
+// would be out of reach.
+export function identityRemoval(methods: SignInMethods, identityId: string): IdentityRemoval {
+	const removing = methods.identities.find((row) => row.id === identityId);
+	if (
+		!methods.hasPassword &&
+		removing?.usable &&
+		!methods.identities.some((row) => row.usable && row.id !== identityId)
+	) {
+		return 'needs_password';
+	}
+	return anotherMethodRemains(methods, { identityId }) ? 'ok' : 'last_method';
 }

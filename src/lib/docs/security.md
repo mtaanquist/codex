@@ -7,9 +7,10 @@ your work out or close the account.
 ## Confirming it is you
 
 Changing your email or password, turning two-factor on or off, new recovery
-codes, adding or removing a passkey, signing out everywhere else, deleting the
-account, and letting apps connect all ask you to confirm it is you first. Type
-your password into the form. If you sign in with an outside provider, you can
+codes, adding or removing a passkey, connecting or disconnecting a sign-in
+provider, signing out everywhere else, deleting the account, letting apps
+connect, and making a personal access token all ask you to confirm it is you
+first. Type your password into the form. If you sign in with an outside provider, you can
 confirm with it instead; see [Signing in with a provider](/docs/sign-in-provider).
 
 ## Password and email
@@ -29,7 +30,7 @@ turn it on, select Set up, scan the QR code (or type the key) into your app,
 then enter a code and your password to confirm. You are shown a set of recovery
 codes once: save them somewhere safe, as each one signs you in if you lose the
 app. When it is on, you can regenerate the recovery codes or turn it off; both
-ask for your password first.
+ask for your password first, and turning it off asks you to confirm once more.
 
 After your password at sign-in, you are asked for a code. If you have lost both
 the app and your recovery codes, an admin can reset two-factor on your account.
@@ -86,9 +87,10 @@ run before deleting your account.
 
 ## Delete your account
 
-Delete asks for your password, then deactivates the account at once and takes
-down anything you published. The full removal happens after a short grace
-period, during which an emailed link can cancel it and bring the account back.
+Delete asks for your password and then asks you to confirm. It deactivates the
+account at once and takes down anything you published. The full removal
+happens after a short grace period, during which an emailed link can cancel it
+and bring the account back.
 If you cancel, your published stories stay down until you publish them again.
 After the grace period everything is erased for good. Export first if you want
 to keep anything.
