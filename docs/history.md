@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 Voice settings on the account (2026-12-06, `feat/tts-voice-settings`,
+#1753). A new `users.voice_config` jsonb column (migration 0139 on this
+branch), beside `llm_config` rather than inside it, so the Assistant's switch
+and its saves never touch it; it goes with the users row on account deletion
+and no export reads it. One service per account: the provider id (null for
+the device voice only), its endpoint (fixed by the preset for ElevenLabs, so
+the OpenAI-compatible adapter can store a base URL there later), the key
+encrypted with `crypto.ts`, the default voice (id and name; absent is the
+device voice, whose choice stays on each device), model and format (absent is
+the service default, and saving the default stores nothing so the page can
+tell a choice from the default), price per 1,000 characters as typed, and a
+spend cap. The cap follows the Assistant's: one figure per run, no period; a
+run is one listen for now (#1754 enforces it). The form follows the Assistant
+forms: the generic pieces (`savedForm`, `keyBox`, `changeConnection`,
+`heldBy`, `onConnectionChange`, `statusOf`) moved out of
+`AccountAssistant.svelte` unchanged into `#lib/saved-form.svelte`, and the
+Voice form uses them. A change of service is its own action
+(`switchVoiceProvider`) with the shown service and what the page counted as
+cleared (key, voice, model and format, price; the cap stays). Test connection
+saves the form first, then lists the voices, which fill the voice picker
+until the next change of service. `resolveVoiceSettings` hands #1754 the
+decrypted connection, voice, model, format, price and cap.
+
 v4.3.0 text-to-speech, device voices (2026-12-06, `feat/tts-device-voice`,
 #1750 #1751). The text prep reuses `markdownToPlainText` (the public renderer,
 so the \center/\indent/\page plugins already strip their markers and images

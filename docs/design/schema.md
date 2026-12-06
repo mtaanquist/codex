@@ -48,6 +48,7 @@ users (
   password_hash       text not null,
   role                text not null,        -- 'admin' | 'moderator' | 'user'
   llm_config          jsonb not null default '{}',  -- Assistant config; '{}' until configured
+  voice_config        jsonb not null default '{}',  -- Voice settings (text-to-speech): speech service and its encrypted key, default voice, model, format, price per 1,000 characters, spend cap; '{}' is the device voice only. See tts/settings.ts
   preferences         jsonb not null default '{}',  -- theme, content width, autocomplete mode, entity underline toggle, library view, etc.
   plan_id             uuid references plans(id),    -- null falls back to the default plan; see Plans and entitlements
   storage_used_bytes  bigint not null default 0,    -- bytes of uploaded files (sum of the account's assets.byte_size); checked against storage_bytes
