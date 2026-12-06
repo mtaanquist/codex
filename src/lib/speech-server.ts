@@ -9,6 +9,25 @@
 import type { SpeechBackend } from './speech-queue.ts';
 import { chunkParagraphs, speechChunkHash, type SpeechChunk } from './speech-text.ts';
 
+// The base URL as it goes into the chunk hash: the whole of it, not only the
+// origin, since two voice servers can share a domain under different paths.
+// Case in the scheme and host and slashes at the end do not make another
+// server. Everything that asks whether two base URLs are the same server (the
+// account, story and universe voices, the hash) goes through here.
+export function speechServer(endpoint: string): string {
+	const trimmed = endpoint.trim().replace(/\/+$/, '');
+	try {
+		const url = new URL(trimmed);
+		return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+	} catch {
+		return trimmed;
+	}
+}
+
+export function sameSpeechServer(a: string, b: string): boolean {
+	return speechServer(a) === speechServer(b);
+}
+
 // The service voice the player reads with (see GET /api/speech).
 export type ServiceVoice = {
 	// The service's name, as the picker shows it.
@@ -178,7 +197,10 @@ export interface AudioOutput {
 }
 
 export const VOICE_REMOVED_MESSAGE =
-	'This scene is no longer read with a service voice. Choose a device voice here, or pick a voice in your Voice settings or in the story or universe settings.';
+	'This scene is no longer read with a service voice, so the player has moved to a device voice. Press Play to carry on.';
+// The same, in a browser that cannot read aloud with its own voices.
+export const VOICE_REMOVED_NO_DEVICE_MESSAGE =
+	'This scene is no longer read with a service voice, and this browser cannot read aloud with its own voices. Pick a service voice in the story, universe or account Voice settings.';
 
 function sameVoice(a: ServiceVoice, b: ServiceVoice): boolean {
 	return (
@@ -202,6 +224,8 @@ export function serverSpeechBackend(opts: {
 	// does not match, which also happens when the Voice settings changed in
 	// another tab since the player opened.
 	refreshVoice?: () => Promise<ServiceVoice | null>;
+	// Said when refreshVoice finds no service voice (VOICE_REMOVED_MESSAGE).
+	voiceRemovedMessage?: string;
 	fetch?: typeof fetch;
 }): SpeechBackend {
 	const fetchFn = opts.fetch ?? ((input, init) => fetch(input, init));
@@ -302,7 +326,7 @@ export function serverSpeechBackend(opts: {
 		opts.refreshVoice!().then(
 			(fresh) => {
 				if (myTurn !== turn) return;
-				if (!fresh) return fail(VOICE_REMOVED_MESSAGE);
+				if (!fresh) return fail(opts.voiceRemovedMessage ?? VOICE_REMOVED_MESSAGE);
 				if (sameVoice(fresh, voice)) return fail(dl.error);
 				voice = fresh;
 				ahead?.abort();
@@ -334,10 +358,11 @@ export function serverSpeechBackend(opts: {
 		const check = () => {
 			if (dl.state === 'failed') {
 				if (dl.status === 409 && !retried && opts.refreshVoice && !settled) {
-					// Settled here, so the retry owns what happens next.
+					// Settled here, so the retry owns what happens next. The output
+					// is left as it is (its next play resets it): stop() would clear
+					// a pause pressed while this chunk was loading.
 					settled = true;
 					unsubscribe();
-					opts.output.stop();
 					retryWithFreshVoice(dl, myTurn, done, (message) => {
 						if (myTurn !== turn) return;
 						opts.onError(message);

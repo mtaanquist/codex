@@ -5,6 +5,7 @@ import {
 	elementAudioOutput,
 	PLAYBACK_MESSAGE,
 	VOICE_REMOVED_MESSAGE,
+	VOICE_REMOVED_NO_DEVICE_MESSAGE,
 	STOPPED_PARTWAY_MESSAGE,
 	serverSpeechBackend,
 	type AudioOutput,
@@ -333,6 +334,26 @@ describe('server speech backend', () => {
 		expect(t.errors).toEqual([VOICE_REMOVED_MESSAGE]);
 		expect(t.results).toEqual(['failed 0']);
 	});
+
+	it('says the message it was given when the service voice is gone', async () => {
+		const net = fakeFetch();
+		const errors: string[] = [];
+		const backend = serverSpeechBackend({
+			sceneId: 'scene-1',
+			voice: VOICE,
+			output: fakeOutput().output,
+			onError: (message) => errors.push(message),
+			refreshVoice: async () => null,
+			voiceRemovedMessage: VOICE_REMOVED_NO_DEVICE_MESSAGE,
+			fetch: net.fn
+		});
+		backend.prepare!(['One.']);
+		backend.speak('One.', { ended: () => {}, failed: () => {} }, 0);
+		net.requests[0].answer(Response.json({ message: 'x' }, { status: 409 }));
+		await tick();
+		await tick();
+		expect(errors).toEqual([VOICE_REMOVED_NO_DEVICE_MESSAGE]);
+	});
 });
 
 // A stand-in for the audio element: records play() calls and the source.
@@ -455,6 +476,39 @@ describe('audio element output', () => {
 		const { dl } = await loadedDownload(true);
 		await tick();
 		output.play(dl, ignore);
+		expect(el.plays).toBe(1);
+	});
+});
+
+describe('a pause during a retry', () => {
+	it('stays paused when a chunk loading under the pause is retried with a fresh voice', async () => {
+		const el = fakeElement();
+		const output = elementAudioOutput(el as unknown as HTMLAudioElement);
+		const net = fakeFetch();
+		const backend = serverSpeechBackend({
+			sceneId: 'scene-1',
+			voice: VOICE,
+			output,
+			onError: () => {},
+			refreshVoice: async () => ({ ...VOICE, voiceId: 'v2' }),
+			fetch: net.fn
+		});
+		backend.prepare!(['One.']);
+		backend.speak('One.', { ended: () => {}, failed: () => {} }, 0);
+		backend.pause();
+		net.requests[0].answer(Response.json({ message: 'Changed.' }, { status: 409 }));
+		await tick();
+		await tick();
+		const retry = net.requests[1];
+		expect(retry).toBeDefined();
+		const audio = retry.stream();
+		audio.push('abc');
+		audio.end();
+		await tick();
+		await tick();
+		expect(el.src).toMatch(/^blob:/);
+		expect(el.plays).toBe(0);
+		backend.resume();
 		expect(el.plays).toBe(1);
 	});
 });

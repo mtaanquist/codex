@@ -74,7 +74,7 @@ import {
 	ReplyCutOffError,
 	ReplyRefusedError
 } from '../lib/server/llm/gateway.ts';
-import { EndpointReplyError } from '../lib/server/llm/providers/types.ts';
+import { EndpointReplyError, WriterStopError } from '../lib/server/llm/providers/types.ts';
 import { summariseCharacterArc } from '../lib/server/llm/arc-summary.ts';
 import {
 	failChapterDraft,
@@ -805,7 +805,7 @@ export function createHandlers(deps: WorkerDeps) {
 		// tts/narrate.ts). A run that ends early (the spend cap, the saved-audio
 		// limit, a refusal) settles as failed with the reason, which the
 		// activity card shows; one a busy service failed is run again and skips
-		// what it saved. A Stop says nothing: the writer asked for it.
+		// what it saved.
 		async narrate(jobs: JobWithMetadata<NarrationData>[]) {
 			for (const job of jobs) {
 				const { userId, storyId, chapterId, expect, timeZone } = job.data;
@@ -815,16 +815,18 @@ export function createHandlers(deps: WorkerDeps) {
 					logEvent('warn', 'speech.narrate_skipped', { userId, storyId, chapterId });
 					continue;
 				}
-				const result = await withJobRunSignal(boss, job, (signal) =>
-					services.narrate(db, {
+				let runSignal: AbortSignal | undefined;
+				const result = await withJobRunSignal(boss, job, (signal) => {
+					runSignal = signal;
+					return services.narrate(db, {
 						userId,
 						scope,
 						expect,
 						timeZone: timeZone ?? 'UTC',
 						signal,
 						onProgress: (progress) => saveNarrationProgress(db, job, progress)
-					})
-				);
+					});
+				});
 				const { message, ...counts } = result;
 				logEvent(result.outcome === 'done' ? 'info' : 'warn', 'speech.narrate', {
 					userId,
@@ -832,11 +834,22 @@ export function createHandlers(deps: WorkerDeps) {
 					...(chapterId ? { chapterId } : {}),
 					...counts
 				});
-				if (result.outcome === 'stopped') continue;
+				const href = `/stories/${storyId}`;
+				if (result.outcome === 'stopped') {
+					// A Stop says nothing: the writer asked for it. The queue also
+					// ends a run that took too long (or the worker shutting down);
+					// pg-boss runs it again, and only the last try tells the
+					// writer (see shouldNotifyWriter).
+					if (!job.signal.aborted || runSignal?.reason instanceof WriterStopError) continue;
+					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+						title: `Narrating ${label} stopped before the end because it took too long or the site restarted. Narrate again to carry on where it stopped.`,
+						href
+					});
+					continue;
+				}
 				if (result.outcome === 'failed' && result.retryable && job.retryCount < job.retryLimit) {
 					throw new Error(message ?? 'Narration failed.');
 				}
-				const href = `/stories/${storyId}`;
 				let title: string;
 				if (result.outcome === 'done') {
 					title =

@@ -573,6 +573,58 @@ describe('the narrate job', () => {
 		expect(await titles()).toEqual([]);
 	});
 
+	function stoppedHarness(state: string) {
+		const boss = {
+			async complete() {
+				return null;
+			},
+			async send() {
+				return null;
+			},
+			async getJobById() {
+				return { state, startedOn: new Date() };
+			}
+		} as unknown as WorkerDeps['boss'];
+		return createHandlers({
+			db,
+			boss,
+			origin: 'https://codex.test',
+			services: {
+				narrate: async (_db, input) => {
+					await new Promise((resolve) => setTimeout(resolve, 20));
+					expect(input.signal?.aborted).toBe(true);
+					return { outcome: 'stopped', scenes: 3, completed: 1, made: 2 };
+				}
+			}
+		});
+	}
+
+	function expiredJob(retryCount: number) {
+		const controller = new AbortController();
+		controller.abort();
+		return {
+			...job({ userId: ownerId, storyId, timeZone: 'UTC' }),
+			retryCount,
+			signal: controller.signal
+		};
+	}
+
+	it('tells the writer when the last try runs out of time', async () => {
+		await stoppedHarness('active').narrate([expiredJob(2)]);
+		const [title] = await titles();
+		expect(title).toMatch(/^Narrating "Tides" stopped before the end because it took too long/);
+	});
+
+	it('says nothing when a try that will run again runs out of time', async () => {
+		await stoppedHarness('active').narrate([expiredJob(0)]);
+		expect(await titles()).toEqual([]);
+	});
+
+	it('says nothing when the writer stops the last try', async () => {
+		await stoppedHarness('cancelled').narrate([expiredJob(2)]);
+		expect(await titles()).toEqual([]);
+	});
+
 	it('is run again when the service is busy, saying nothing yet', async () => {
 		handler = (_req, res) => {
 			res.writeHead(503, { 'content-type': 'application/json' });

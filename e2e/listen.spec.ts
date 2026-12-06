@@ -137,8 +137,12 @@ test('a scene is read aloud paragraph by paragraph with a device voice', async (
 
 	await player.getByRole('button', { name: 'Previous paragraph' }).click();
 	await expect(player).toContainText('Paragraph 1 of 2');
+	await player.getByRole('button', { name: 'Next paragraph' }).click();
+	await expect(player).toContainText('Paragraph 2 of 2');
 	await player.getByRole('button', { name: 'Stop', exact: true }).click();
-	await expect(player).not.toContainText('Paragraph');
+	// Stopped: the next Play starts from the top, and the player says so.
+	await expect(player).toContainText('Paragraph 1 of 2');
+	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 
 	// An online voice is marked, and the pick is remembered in this browser.
 	await voice.selectOption('cloud-1');
@@ -351,7 +355,9 @@ test('a scene is read in the service voice, and a refusal is said in plain words
 	await expect(player.getByRole('status')).toHaveText(
 		'Listening has reached your monthly spend cap.'
 	);
-	await expect(player).not.toContainText('Paragraph 2 of 2');
+	// Stopped there: Play carries on from the refused paragraph.
+	await expect(player).toContainText('Paragraph 2 of 2');
+	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 
 	// The device voice can still be picked, and carries on from there.
 	await voice.selectOption('local-1');
@@ -411,4 +417,86 @@ test('Play with the service voice saves the latest edit first', async ({ page })
 	await player.getByRole('button', { name: 'Play', exact: true }).click();
 	await expect.poll(() => events).toContain('chunk');
 	expect(events[0]).toBe('save');
+});
+
+test('Stop while Play waits for the save keeps the player stopped', async ({ page }) => {
+	await stubSpeech(page);
+	await page.addInitScript(() => {
+		HTMLMediaElement.prototype.play = () => Promise.resolve();
+		HTMLMediaElement.prototype.pause = function () {};
+		Object.defineProperty(window, 'MediaSource', { value: undefined, configurable: true });
+	});
+	await page.route(/\/api\/speech(\?|$)/, (route) =>
+		route.fulfill({
+			json: {
+				service: {
+					service: 'ElevenLabs',
+					voiceId: 'voice-1',
+					voiceName: 'Narrator',
+					model: 'eleven_multilingual_v2',
+					format: 'mp3_44100_64',
+					limit: 10000
+				},
+				deviceVoiceName: null,
+				notice: null
+			}
+		})
+	);
+	let chunks = 0;
+	await page.route('**/api/scenes/*/speech/*', (route) => {
+		chunks++;
+		return route.fulfill({ body: silentWav(), headers: { 'content-type': 'audio/wav' } });
+	});
+	await openNewScene(page, `Stop during save ${Date.now()}`);
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('One paragraph.');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('Another paragraph.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	// Every save from here on takes 2.5 seconds to land.
+	let saves = 0;
+	await page.route(/\/api\/scenes\/[0-9a-f-]+$/, async (route) => {
+		if (route.request().method() !== 'PUT') return route.fallback();
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		saves++;
+		return route.fallback();
+	});
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	await expect(player.getByLabel('Voice')).toHaveValue('service');
+	const edit = async (text: string) => {
+		await page.locator('.cm-content').click();
+		await page.keyboard.press('Control+End');
+		await page.keyboard.type(text);
+	};
+	const settle = async (count: number) => {
+		await expect.poll(() => saves, { timeout: 10_000 }).toBeGreaterThanOrEqual(count);
+		await page.waitForTimeout(500);
+	};
+
+	// From idle: Stop during the wait means nothing starts once the save lands.
+	await edit(' More.');
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await player.getByRole('button', { name: 'Stop', exact: true }).click();
+	await settle(1);
+	expect(chunks).toBe(0);
+	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+
+	// Paused: Play resumes at once without waiting, and a Stop then holds.
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+	await expect.poll(() => chunks).toBeGreaterThan(0);
+	await player.getByRole('button', { name: 'Pause', exact: true }).click();
+	await edit(' Again.');
+	const before = saves;
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+	expect(saves).toBe(before);
+	await player.getByRole('button', { name: 'Stop', exact: true }).click();
+	const asked = chunks;
+	await settle(before + 1);
+	expect(chunks).toBe(asked);
+	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	await expect(player).toContainText('Paragraph 1 of 2');
 });

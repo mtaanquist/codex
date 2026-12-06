@@ -557,8 +557,10 @@ you run yourself (see below).
   work: without one, Codex counts the characters you listen to but cannot put
   a cost on them, so nothing is stopped. It is separate from the Assistant's
   spend cap, and voice costs are not counted against the Assistant's. Leave it
-  empty for no cap. Under the cap, the page shows how many characters you have
-  listened to this month and, with a price set, about what they cost.
+  empty for no cap. With a price set, enter 0 to stop anything new being
+  read in a service voice; paragraphs already saved still play. Under the cap, the page shows
+  how many characters you have listened to this month and, with a price set,
+  about what they cost.
 
 Where the server has file storage, each paragraph you listen to in a service
 voice is saved, so listening to it again costs nothing (see
@@ -580,7 +582,7 @@ writing never leaves it, and listening costs nothing.
   for a server on the same machine as Codex, or `https://api.openai.com/v1` for
   OpenAI. Your server's own documentation gives its address and port. The
   address is used once you leave the box. Moving to another server (another
-  address or port) clears the saved key, the default voice, the model and
+  address, port or path) clears the saved key, the default voice, the model and
   format, and the price, so you are asked first.
 - **API key**: many servers you run yourself need none, so leave it blank.
   Enter one if your server asks for it. OpenAI always needs one.

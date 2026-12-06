@@ -79,6 +79,19 @@ describe('layerVoice', () => {
 		expect(layerVoice({ ...account, endpoint: '' }, universe, null).from).toBe('universe');
 	});
 
+	it('counts another path on the same host as another server, as the account does', () => {
+		const onPath: ScopeVoice = {
+			kind: 'provider',
+			provider: 'elevenlabs',
+			endpoint: 'https://speech.lan/kokoro/v1',
+			id: 'uni',
+			name: 'Uni'
+		};
+		const at = (endpoint: string) => layerVoice({ ...account, endpoint }, onPath, null).from;
+		expect(at('https://SPEECH.lan/kokoro/v1/')).toBe('universe');
+		expect(at('https://speech.lan/piper/v1')).toBe('account');
+	});
+
 	it('passes over every service voice once the account has no service', () => {
 		const deviceOnly: AccountVoice = { provider: null, endpoint: '', voice: { kind: 'device' } };
 		expect(layerVoice(deviceOnly, universe, null)).toEqual({

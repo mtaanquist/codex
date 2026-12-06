@@ -291,6 +291,14 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 		expect(seen).toHaveLength(0);
 	});
 
+	it('reads nothing with a cap of 0', async () => {
+		await setVoice(ownerId, { pricePer1kCharsUsd: 1, spendCapUsd: 0 });
+		const res = await listen(0);
+		expect(res.status).toBe(402);
+		expect((await res.json()).message).toContain('Your monthly spend cap is $0');
+		expect(seen).toHaveLength(0);
+	});
+
 	it('does not count last month toward the cap', async () => {
 		await db.insert(speechUsage).values({
 			userId: ownerId,

@@ -2,7 +2,8 @@ import { eq, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { users } from '../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../crypto.ts';
-import { NOT_CHANGED, originOf, staleConnection } from '../llm/config.ts';
+import { NOT_CHANGED, staleConnection } from '../llm/config.ts';
+import { sameSpeechServer } from '../../speech-server.ts';
 import {
 	EgressDeniedError,
 	EgressTimeoutError,
@@ -62,10 +63,8 @@ function text(raw: unknown): string {
 	return typeof raw === 'string' ? raw.trim() : '';
 }
 
-function amount(raw: unknown, allowZero: boolean): number | undefined {
-	return typeof raw === 'number' && Number.isFinite(raw) && (allowZero ? raw >= 0 : raw > 0)
-		? raw
-		: undefined;
+function amount(raw: unknown): number | undefined {
+	return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : undefined;
 }
 
 export function normaliseVoiceConfig(raw: unknown): StoredVoiceConfig {
@@ -81,12 +80,11 @@ export function normaliseVoiceConfig(raw: unknown): StoredVoiceConfig {
 		...(provider && voiceId ? { voice: { id: voiceId, name: text(voice?.name) || voiceId } } : {}),
 		...(provider && text(value.model) ? { model: text(value.model) } : {}),
 		...(provider && text(value.format) ? { format: text(value.format) } : {}),
-		...(amount(value.pricePer1kCharsUsd, true) !== undefined
-			? { pricePer1kCharsUsd: amount(value.pricePer1kCharsUsd, true) }
+		...(amount(value.pricePer1kCharsUsd) !== undefined
+			? { pricePer1kCharsUsd: amount(value.pricePer1kCharsUsd) }
 			: {}),
-		...(amount(value.spendCapUsd, false) !== undefined
-			? { spendCapUsd: amount(value.spendCapUsd, false) }
-			: {})
+		// A cap of 0 is a real cap: nothing may be spent.
+		...(amount(value.spendCapUsd) !== undefined ? { spendCapUsd: amount(value.spendCapUsd) } : {})
 	};
 }
 
@@ -341,13 +339,13 @@ export async function saveVoiceSettings(
 		} else if (provider !== existing.provider) {
 			endpoint = provider ? speechPreset(provider).endpoint : '';
 		}
-		// Another service, or another server for the same one: what was saved
-		// for the old one would be sent to the new one, or name voices and
-		// models it may not have. A first base URL, or a new path on the same
-		// server, clears nothing.
+		// Another service, or another server for the same one (see
+		// speechServer: another address, port or path): what was saved for the
+		// old one would be sent to the new one, or name voices and models it may
+		// not have. A first base URL clears nothing.
 		const connectionChanged =
 			provider !== existing.provider ||
-			(!!existing.endpoint && !!endpoint && originOf(endpoint) !== originOf(existing.endpoint)) ||
+			(!!existing.endpoint && !!endpoint && !sameSpeechServer(endpoint, existing.endpoint)) ||
 			(!!existing.endpoint && !endpoint);
 		if (connectionChanged) {
 			// Key, voice, model and format belong to the old service; the price
@@ -430,8 +428,8 @@ export async function saveVoiceSettings(
 		}
 		if (input.spendCapUsd !== undefined) {
 			const cap = input.spendCapUsd;
-			if (cap === null || cap === 0) delete next.spendCapUsd;
-			else if (Number.isFinite(cap) && cap > 0) next.spendCapUsd = cap;
+			if (cap === null) delete next.spendCapUsd;
+			else if (Number.isFinite(cap) && cap >= 0) next.spendCapUsd = cap;
 			else return { ok: false, reason: 'Enter an amount in dollars, or leave it blank.' };
 		}
 

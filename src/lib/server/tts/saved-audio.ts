@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { sceneAudioChunks } from '../db/schema.ts';
+import { pendingObjectDeletions, sceneAudioChunks } from '../db/schema.ts';
 import {
 	assetMigrationSource,
 	effectiveAssetConfig,
@@ -131,13 +131,17 @@ export type ChunkToSave = {
 
 // Writes the object, then the row. When the row cannot land (the same chunk
 // was saved by another request, or the scene was deleted meanwhile) the
-// object is removed again, so no object is left without a row.
+// object is removed again, so no object is left without a row. The key is
+// queued for the deferred object sweep before the object is written and taken
+// off once the row is in, so a crash in between (or a failed removal) leaves
+// an object the sweep removes, not one nothing knows about.
 export async function saveChunk(
 	db: Database,
 	audio: SpeechAudioStore,
 	chunk: ChunkToSave
 ): Promise<boolean> {
 	const storageKey = `${audio.prefix}/speech/${randomUUID()}`;
+	await scheduleObjectDeletions(db, [{ storageKey, ownerId: chunk.userId }]);
 	await audio.store.put(storageKey, chunk.bytes, chunk.contentType);
 	try {
 		const inserted = await db
@@ -155,7 +159,14 @@ export async function saveChunk(
 			})
 			.onConflictDoNothing({ target: [sceneAudioChunks.sceneId, sceneAudioChunks.hash] })
 			.returning({ id: sceneAudioChunks.id });
-		if (inserted.length > 0) return true;
+		if (inserted.length > 0) {
+			// Left queued, the sweep sees the row and keeps the object.
+			await db
+				.delete(pendingObjectDeletions)
+				.where(eq(pendingObjectDeletions.storageKey, storageKey))
+				.catch(() => {});
+			return true;
+		}
 	} catch (error) {
 		await audio.store.remove(storageKey).catch(() => {});
 		throw error;
@@ -164,49 +175,140 @@ export async function saveChunk(
 	return false;
 }
 
-// Passes the stream through unchanged and hands the whole of it to onWhole
-// once it has ended normally. A stream that errors partway, or is cancelled,
-// never reaches onWhole, and neither does one over maxBytes.
+export type KeepWholeOptions = {
+	maxBytes: number;
+	// How long a read may wait for the next part before the reply is given up.
+	idleMs: number;
+	onWhole: (bytes: Buffer) => void;
+	// Closes the connection to the service, for a reply given up partway.
+	stopUpstream: () => void;
+	// The most the read may take once the listener has gone (DRAIN_DEADLINE_MS).
+	drainMs?: number;
+};
+
+// How long a reply may keep being read after the listener went away: twice
+// the idle timeout for a server on the writer's own network, which may send
+// nothing until the whole paragraph is made.
+export const DRAIN_DEADLINE_MS = 10 * 60_000;
+
+// Passes the stream through and hands the whole of it to onWhole once it has
+// ended normally. The audio is paid for once the service answers, so a
+// listener who goes away (Next, Stop, a replaced fetch-ahead) does not end the
+// read: the rest is read in the background and saved, so the paragraph is not
+// bought again. That background read stops, without saving, when the reply
+// goes past maxBytes or goes silent for idleMs. A reply that errors partway,
+// or goes past maxBytes, never reaches onWhole.
 export function keepWhole(
 	stream: ReadableStream<Uint8Array>,
-	maxBytes: number,
-	onWhole: (bytes: Buffer) => void
+	options: KeepWholeOptions
 ): ReadableStream<Uint8Array> {
+	const reader = stream.getReader();
 	const parts: Uint8Array[] = [];
 	let size = 0;
 	let over = false;
-	return stream.pipeThrough(
-		new TransformStream<Uint8Array, Uint8Array>({
-			transform(part, controller) {
-				if (!over) {
-					size += part.byteLength;
-					if (size > maxBytes) {
-						over = true;
-						parts.length = 0;
-					} else parts.push(part);
-				}
-				controller.enqueue(part);
-			},
-			flush() {
-				if (!over && size > 0) onWhole(Buffer.concat(parts));
+	let failed = false;
+	// Set once the end was read, so the whole reply is handed on only once.
+	let finished = false;
+	let inflight: Promise<unknown> | null = null;
+
+	const giveUp = () => {
+		failed = true;
+		parts.length = 0;
+		options.stopUpstream();
+		reader.cancel().catch(() => {});
+	};
+
+	// The next part, or null at the end. Only one read runs at a time.
+	const next = async (): Promise<Uint8Array | null> => {
+		if (finished) return null;
+		const idle = setTimeout(giveUp, options.idleMs);
+		try {
+			const { value, done } = await reader.read();
+			if (failed) throw new Error('The reply went silent.');
+			if (done) {
+				finished = true;
+				const whole = Buffer.concat(parts);
+				parts.length = 0;
+				if (!over && whole.length > 0) options.onWhole(whole);
+				return null;
 			}
-		})
-	);
+			if (!over) {
+				size += value.byteLength;
+				if (size > options.maxBytes) {
+					over = true;
+					parts.length = 0;
+				} else parts.push(value);
+			}
+			return value;
+		} catch (err) {
+			failed = true;
+			parts.length = 0;
+			throw err;
+		} finally {
+			clearTimeout(idle);
+		}
+	};
+	const read = () => {
+		const pending = next();
+		inflight = pending;
+		return pending;
+	};
+
+	// Read after the listener went away. Besides the idle timer, the whole
+	// background read has a deadline, so a service that trickles bytes
+	// cannot hold the connection and the buffer open for long.
+	const drain = async () => {
+		await inflight?.catch(() => {});
+		if (finished || failed) return;
+		const deadline = setTimeout(giveUp, options.drainMs ?? DRAIN_DEADLINE_MS);
+		try {
+			while (!failed && !finished) {
+				if (over) return giveUp();
+				if ((await read()) === null) return;
+			}
+		} catch {
+			// Cut off or given up: nothing is saved.
+		} finally {
+			clearTimeout(deadline);
+		}
+	};
+
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			try {
+				const part = await read();
+				if (part) controller.enqueue(part);
+				else controller.close();
+			} catch (err) {
+				controller.error(err);
+			}
+		},
+		cancel() {
+			void drain();
+		}
+	});
 }
 
-// The stream to send the browser, saving the chunk once it has arrived whole.
-// The save runs after the last byte is passed on, so the listener never waits
-// for the bucket; a failed save is logged and the chunk is made again next time.
+// The stream to send the browser, saving the chunk once it has arrived whole,
+// even when the browser has gone before the end (see keepWhole). The save runs
+// after the last byte is passed on, so the listener never waits for the
+// bucket; a failed save is logged and the chunk is made again next time.
 export function streamAndSave(
 	db: Database,
 	audio: SpeechAudioStore,
 	stream: ReadableStream<Uint8Array>,
-	chunk: Omit<ChunkToSave, 'bytes'>
+	chunk: Omit<ChunkToSave, 'bytes'>,
+	reading: { idleMs: number; stopUpstream: () => void; maxBytes?: number }
 ): ReadableStream<Uint8Array> {
-	return keepWhole(stream, MAX_SAVED_CHUNK_BYTES, (bytes) => {
-		saveChunk(db, audio, { ...chunk, bytes }).catch((error) => {
-			logEvent('warn', 'speech.save_failed', { sceneId: chunk.sceneId, ...errorFields(error) });
-		});
+	return keepWhole(stream, {
+		maxBytes: reading.maxBytes ?? MAX_SAVED_CHUNK_BYTES,
+		idleMs: reading.idleMs,
+		stopUpstream: reading.stopUpstream,
+		onWhole: (bytes) => {
+			saveChunk(db, audio, { ...chunk, bytes }).catch((error) => {
+				logEvent('warn', 'speech.save_failed', { sceneId: chunk.sceneId, ...errorFields(error) });
+			});
+		}
 	});
 }
 

@@ -159,7 +159,8 @@ const MESSAGES: Record<SpeechErrorKind, string> = {
 	quota: 'Your voice service account does not have enough credits left for this.',
 	'rate-limit': 'The voice service is busy right now. Wait a moment and try again.',
 	unavailable: 'The voice service is having trouble right now. Try again later.',
-	unreachable: 'Could not reach the voice service. Check your connection and try again.',
+	unreachable:
+		'This Codex server could not reach the voice service. Check your Voice settings, or try again later.',
 	'voice-not-found':
 		'The voice service could not find the chosen voice. Pick another voice in your Voice settings.',
 	'too-long': 'The text is too long for one request to this voice model.',

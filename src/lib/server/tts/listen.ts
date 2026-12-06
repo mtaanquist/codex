@@ -21,7 +21,7 @@ import {
 	SPEECH_REQUEST_ID_HEADER,
 	type PlayerVoice
 } from '../../speech-server.ts';
-import { REQUEST_ID, speakChunk } from './speak.ts';
+import { REQUEST_ID, speakChunk, speechIdleTimeoutMs } from './speak.ts';
 import type { HttpRequest } from './types.ts';
 import {
 	audioSaving,
@@ -129,6 +129,9 @@ function refuse(status: number, kind: string, message: string): Response {
 }
 
 function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string {
+	if (capUsd === 0) {
+		return 'Your monthly spend cap is $0, so nothing new can be read in your service voice. Raise the cap in your Voice settings, or choose a device voice here.';
+	}
 	if (overCap) {
 		return `This paragraph alone would cost more than your monthly spend cap of $${capUsd.toFixed(2)}. Raise the cap in your Voice settings, or choose a device voice here.`;
 	}
@@ -154,7 +157,8 @@ export async function listenToChunk(
 	db: Database,
 	req: ListenRequest,
 	// audio: where saved audio lives; looked up when not given, null for none.
-	deps: { http?: HttpRequest; audio?: SpeechAudioStore | null } = {}
+	// idleMs: how long a reply read in the background may go silent.
+	deps: { http?: HttpRequest; audio?: SpeechAudioStore | null; idleMs?: number } = {}
 ): Promise<Response> {
 	const index = /^\d{1,6}$/.test(req.chunk) ? Number(req.chunk) : NaN;
 	const previousIds = parsePreviousIds(req.previous);
@@ -222,6 +226,15 @@ export async function listenToChunk(
 		return refuse(409, 'voice-changed', VOICE_CHANGED_MESSAGE);
 	}
 	const saving = audio ? await audioSaving(db, req.userId) : 'off';
+	const keep = !!audio && saving === 'save';
+
+	// A reply that will be saved is read to the end even when the listener goes
+	// away once the service has started answering (see keepWhole), so the
+	// listener's stop closes the connection only while no reply has arrived.
+	const upstream = new AbortController();
+	const stop = () => upstream.abort(req.signal?.reason);
+	if (req.signal?.aborted) stop();
+	else req.signal?.addEventListener('abort', stop, { once: true });
 
 	const result = await speakChunk(
 		db,
@@ -238,10 +251,11 @@ export async function listenToChunk(
 			text: chunk.text,
 			previousIds,
 			timeZone: req.timeZone,
-			signal: req.signal
+			signal: upstream.signal
 		},
 		{ http: deps.http }
 	);
+	if (keep) req.signal?.removeEventListener('abort', stop);
 	if (!result.ok) {
 		if (result.kind === 'cap') {
 			return refuse(402, 'cap', capMessage(result.spentUsd, result.capUsd, result.overCap));
@@ -253,16 +267,25 @@ export async function listenToChunk(
 	// Errors partway make the stream error, so the browser sees a cut-off
 	// reply, never a short file passed off as whole, and nothing is saved.
 	const body =
-		audio && saving === 'save'
-			? streamAndSave(db, audio, spoken.audio, {
-					userId: req.userId,
-					sceneId: scene.id,
-					hash: req.hash,
-					voiceKey: voiceKey(sceneVoice),
-					contentType: spoken.contentType,
-					requestId: spoken.requestId,
-					characters: spoken.charactersBilled
-				})
+		audio && keep
+			? streamAndSave(
+					db,
+					audio,
+					spoken.audio,
+					{
+						userId: req.userId,
+						sceneId: scene.id,
+						hash: req.hash,
+						voiceKey: voiceKey(sceneVoice),
+						contentType: spoken.contentType,
+						requestId: spoken.requestId,
+						characters: spoken.charactersBilled
+					},
+					{
+						idleMs: deps.idleMs ?? (await speechIdleTimeoutMs(connection.endpoint)),
+						stopUpstream: () => upstream.abort()
+					}
+				)
 			: spoken.audio;
 	// The player says why when the writer's saved audio is full.
 	const extra: Record<string, string> =
