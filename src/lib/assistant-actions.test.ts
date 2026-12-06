@@ -21,7 +21,8 @@ const {
 	watchRunningJobs,
 	UNCONFIRMED_START_MESSAGE,
 	START_NOT_CONFIRMED_LABEL,
-	NOT_RUNNING_MESSAGE
+	NOT_RUNNING_MESSAGE,
+	sameScope
 } = await import('./assistant-actions');
 const { flashActivity, trackJob, labelJob } = await import('#lib/activity.svelte');
 
@@ -109,6 +110,19 @@ describe('startBackgroundReview job start reporting', () => {
 		expect(fetch.mock.calls.map(([url]) => url)).toContain('/api/jobs');
 		// The job is running: its own card shows, no other.
 		expect(flashActivity).not.toHaveBeenCalled();
+	});
+
+	it('says the start was not confirmed when the running job of that kind is elsewhere', async () => {
+		unreadableStart([
+			{ id: 'job-9', kind: 'review', mode: 'full', title: 'Other', storyId: 'story-2' }
+		]);
+		const { onJobId } = collect();
+		await review(onJobId);
+		expect(flashActivity).toHaveBeenCalledWith(
+			'done',
+			START_NOT_CONFIRMED_LABEL,
+			NOT_RUNNING_MESSAGE
+		);
 	});
 
 	it('says the start was not confirmed when no such job is running', async () => {
@@ -384,5 +398,47 @@ describe('watchRunningJobs', () => {
 		expect(fetch).toHaveBeenCalledTimes(2);
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
+	});
+});
+
+describe('sameScope', () => {
+	it('matches the same story, chapter and scene, a missing chapter meaning the whole story', () => {
+		expect(sameScope({ storyId: 's1' }, { storyId: 's1' })).toBe(true);
+		expect(sameScope({ storyId: 's2' }, { storyId: 's1' })).toBe(false);
+		expect(sameScope({ storyId: 's1', chapterId: 'c1' }, { storyId: 's1', chapterId: 'c1' })).toBe(
+			true
+		);
+		expect(sameScope({ storyId: 's1', chapterId: 'c2' }, { storyId: 's1', chapterId: 'c1' })).toBe(
+			false
+		);
+		// A chapter job against a story-wide start, and the reverse.
+		expect(sameScope({ storyId: 's1', chapterId: 'c1' }, { storyId: 's1' })).toBe(false);
+		expect(sameScope({ storyId: 's1', chapterId: null }, { storyId: 's1', chapterId: 'c1' })).toBe(
+			false
+		);
+		expect(sameScope({ storyId: 's1', sceneId: 'x2' }, { storyId: 's1', sceneId: 'x1' })).toBe(
+			false
+		);
+		expect(sameScope({ storyId: 's1' }, undefined)).toBe(true);
+	});
+
+	it('lets a universe job stand for a start naming a story in it', () => {
+		expect(sameScope({ universeId: 'u1' }, { storyId: 's1' })).toBe(true);
+		expect(sameScope({ universeId: 'u1' }, { universeId: 'u1' })).toBe(true);
+		expect(sameScope({ universeId: 'u2' }, { universeId: 'u1' })).toBe(false);
+		expect(sameScope({ storyId: 's1' }, { universeId: 'u1' })).toBe(false);
+	});
+
+	it('tells a continuity check from a full review of the same story', () => {
+		expect(sameScope({ storyId: 's1', mode: 'full' }, { storyId: 's1', mode: 'continuity' })).toBe(
+			false
+		);
+		expect(
+			sameScope({ storyId: 's1', mode: 'continuity' }, { storyId: 's1', mode: 'continuity' })
+		).toBe(true);
+		expect(sameScope({ storyId: 's1', mode: 'continuity' }, { storyId: 's1', mode: 'full' })).toBe(
+			false
+		);
+		expect(sameScope({ storyId: 's1', mode: 'full' }, { storyId: 's1' })).toBe(true);
 	});
 });
