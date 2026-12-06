@@ -29,7 +29,7 @@ export const SPEECH_REQUEST_ID_HEADER = 'x-speech-request-id';
 export const SPEECH_NOT_SAVED_HEADER = 'x-speech-not-saved';
 
 export const AUDIO_LIMIT_MESSAGE =
-	'Your saved audio has reached the limit on this site, so new paragraphs are read but not saved. Listening to them again sends them to the voice service again. To make room, ask the person who runs this site.';
+	'Your saved audio has reached the limit on this site, so new paragraphs are read but not saved, and listening to them again sends them to the voice service again. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
 
 // Sent with every chunk request. A page on another site can make the browser
 // open the chunk URL (a link, say), but cannot add a header to it, so the

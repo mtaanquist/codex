@@ -171,6 +171,7 @@
 	function play() {
 		if (serviceLoading) return;
 		serviceError = null;
+		serviceNotice = null;
 		if (useService) output?.unlock?.();
 		player.play();
 	}

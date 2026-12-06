@@ -141,8 +141,9 @@
 				When writers listen to a scene in a voice from a voice service, each paragraph's audio is
 				saved in the asset storage above, so listening again costs them nothing. Set how much saved
 				audio each writer may have. Once a writer reaches it, listening still works but new audio is
-				not saved, and the player tells them why. Leave it empty for no limit, or enter 0 to never
-				save audio. Saved audio does not count toward image storage.
+				not saved, and the player tells them why. Saved audio nobody has played for 90 days is
+				deleted, which makes room again. Leave it empty for no limit, or enter 0 to never save
+				audio. Saved audio does not count toward image storage.
 			</p>
 		</div>
 	</div>

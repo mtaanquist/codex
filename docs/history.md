@@ -22,7 +22,11 @@ sum over `scene_audio_chunks.byte_size` before the chunk is made, with no lock:
 the worst case is two chunks at once taking a writer one chunk past the limit,
 which is cheaper than serializing saves. Over the limit the reply carries
 `x-speech-not-saved: limit` and the player shows a note under the controls
-without stopping; at 0 nothing is said, as with no bucket.
+without stopping; at 0 nothing is said, as with no bucket. So that a writer at
+the limit is not stuck for good, the nightly sweep also deletes any chunk not
+played for 90 days, even one still current: it is derived data and is made
+again on the next listen. The player's note says so and that the admin can
+raise the limit.
 
 v4.3.0 saved speech audio (2026-12-06, `feat/tts-saved-chunks`, #1755). One
 row per (scene, chunk hash) in `scene_audio_chunks` (migration 0141), the

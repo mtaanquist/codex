@@ -562,7 +562,8 @@ voice is saved, so listening to it again costs nothing (see
 [Listening to a scene](/docs/editor)). The person who runs your Codex may set
 a limit on how much saved audio each writer can have. Once you reach it,
 listening still works, but new paragraphs are not saved and the player tells
-you so.
+you so. Saved audio you have not played for 90 days is cleared, which makes
+room again, and the person who runs your Codex can raise the limit.
 
 ## Display
 

@@ -444,6 +444,18 @@ describe('sweeping unused speech audio', () => {
 		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
 	});
 
+	it('removes a chunk not played for 90 days, even one still read', async () => {
+		await saveChunk(0);
+		await saveChunk(1);
+		await db
+			.update(sceneAudioChunks)
+			.set({ lastUsedAt: sql`now() - interval '91 days'` })
+			.where(eq(sceneAudioChunks.hash, chunkHash(0)));
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
+		expect((await savedRows()).map((row) => row.hash)).toEqual([chunkHash(1)]);
+		expect(await queuedKeys()).toHaveLength(1);
+	});
+
 	it('keeps an unused chunk played within the last week', async () => {
 		await saveChunk(0);
 		await setVoice(ownerId, 'voice-2');
