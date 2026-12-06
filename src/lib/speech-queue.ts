@@ -1,81 +1,167 @@
-// The scene player's paragraph queue: which paragraph is up, whether it is
-// playing, and what the voice must do on each press. Kept apart from any voice
-// so it can be tested on its own. A backend (the device's voices, or a
-// service voice through the server) only has to speak one paragraph at a time
-// and report back.
+// The scene player's state model: everything the player's controls touch, as
+// one pure step function over events. The component only dispatches events
+// (presses, the save landing, a paragraph ending) and runs the effects the
+// step asks for, so every rule about what a press does lives here and is
+// tested here. A backend (the device's voices, or a service voice through the
+// server) only has to speak one paragraph at a time and report back.
+//
+// The rules, in short:
+// - Play from stopped (idle or failed) is a fresh start: with a service voice
+//   it first waits for the editor's pending save, since the service reads the
+//   saved scene, then reads the text in and starts at the current paragraph.
+//   A device voice starts at once. Play while paused resumes and never waits.
+// - The save wait does not run out: past SAVE_WAIT_MS the player only says it
+//   is still waiting, so a paragraph is never asked for before the save that
+//   holds it has landed. Stop cancels the wait.
+// - Next and Previous move the current paragraph. While reading they carry on
+//   from there; while stopped or waiting for the save they only move where the
+//   next start begins.
+// - Stop always wins: it cancels whatever is speaking or waiting and rewinds
+//   to the first paragraph.
+// - A switch between the service voice and a device voice while reading or
+//   paused stops at the current paragraph (the two cannot hand over midway);
+//   the next Play starts that paragraph with the new voice. During the save
+//   wait, a switch to a device voice starts at once, since a device voice
+//   reads the editor's text and needs no save. A change from one device voice
+//   to another is not a switch here: the device backend uses it from the next
+//   paragraph.
+// - Every start, cancel and stop bumps `turn`; an event that carries an older
+//   turn (a late save, a paragraph that ended after a skip) is ignored.
 
-export type QueueStatus = 'idle' | 'playing' | 'paused';
+export type Voice = 'service' | 'device';
 
-export type QueueState = {
-	count: number;
+// loading: the service voice is being looked up on open; Play waits for it.
+// saving: Play is waiting for the editor's pending save.
+// starting: reading the text in for a fresh start (within one dispatch).
+// failed: stopped at a paragraph that could not be spoken.
+export type PlayerStatus =
+	'loading' | 'idle' | 'saving' | 'starting' | 'playing' | 'paused' | 'failed' | 'closed';
+
+export type PlayerState = {
+	status: PlayerStatus;
+	// The paragraph being read, or where the next start begins.
 	index: number;
-	status: QueueStatus;
-	// Bumped every time a paragraph starts or speech is cancelled, so a late
-	// "finished" or "failed" from a cancelled paragraph is told apart and ignored.
+	// Paragraphs in the text as last read in; 0 before the first start.
+	count: number;
 	turn: number;
-	// The last paragraph could not be spoken; cleared by the next press.
-	failed: boolean;
+	// The voice the next start uses (and the current reading uses).
+	voice: Voice;
+	// Whether this browser can read with its own voices. Without them a
+	// service voice that goes away is still the only choice.
+	deviceAvailable: boolean;
 	// Paused with nothing held by the voice (a paragraph ended during the
 	// pause, or the voice cannot resume): Play starts paragraph `index` afresh.
 	held: boolean;
+	// The last start found no text to read.
+	empty: boolean;
+	// The save Play waits for has taken longer than SAVE_WAIT_MS.
+	slowSave: boolean;
 };
 
-export type QueueEvent =
+export type PlayerEvent =
 	| { type: 'play' }
 	| { type: 'pause' }
 	| { type: 'stop' }
 	| { type: 'next' }
 	| { type: 'previous' }
-	| { type: 'ended'; turn: number }
-	| { type: 'failed'; turn: number };
+	| { type: 'close' }
+	| { type: 'voiceChanged'; voice: Voice }
+	// The service voice lookup: on open, or a later refresh after a refusal.
+	| { type: 'serviceVoice'; available: boolean }
+	| { type: 'saveDone'; turn: number }
+	| { type: 'saveSlow'; turn: number }
+	| { type: 'loaded'; turn: number; count: number }
+	| { type: 'paragraphEnded'; turn: number }
+	| { type: 'paragraphFailed'; turn: number };
 
-export type QueueEffect =
+export type PlayerEffect =
+	// Let the audio element play later chunks (must run inside the press).
+	| { kind: 'unlock' }
+	// Land the editor's pending save, then send saveDone; saveSlow after
+	// SAVE_WAIT_MS if it has not landed by then.
+	| { kind: 'flushSave'; turn: number }
+	// Read the text in, hand it to the voice's backend, then send loaded.
+	| { kind: 'load'; voice: Voice; turn: number }
 	| { kind: 'speak'; index: number; turn: number }
 	| { kind: 'pause' }
 	| { kind: 'resume' }
 	| { kind: 'cancel' };
 
-export const initialQueue = (count = 0): QueueState => ({
-	count,
-	index: 0,
-	status: 'idle',
-	turn: 0,
-	failed: false,
-	held: false
-});
+export type Step = { state: PlayerState; effects: PlayerEffect[] };
+
+export const SAVE_WAIT_MS = 5000;
+
+export function initialPlayer({
+	voice = 'device',
+	deviceAvailable = true,
+	loading = false
+}: { voice?: Voice; deviceAvailable?: boolean; loading?: boolean } = {}): PlayerState {
+	return {
+		status: loading ? 'loading' : 'idle',
+		index: 0,
+		count: 0,
+		turn: 0,
+		voice,
+		deviceAvailable,
+		held: false,
+		empty: false,
+		slowSave: false
+	};
+}
+
+const reading = (state: PlayerState) => state.status === 'playing' || state.status === 'paused';
+const stopped = (state: PlayerState) => state.status === 'idle' || state.status === 'failed';
+const waiting = (state: PlayerState) => state.status === 'saving' || state.status === 'starting';
 
 // Cancels whatever is speaking and starts paragraph `index`.
-function speakAt(state: QueueState, index: number): { state: QueueState; effects: QueueEffect[] } {
+function speakAt(state: PlayerState, index: number): Step {
 	const turn = state.turn + 1;
 	return {
-		state: { ...state, index, status: 'playing', turn, failed: false, held: false },
+		state: { ...state, index, status: 'playing', turn, held: false },
 		effects: [{ kind: 'cancel' }, { kind: 'speak', index, turn }]
 	};
 }
 
-// Moves to `index`: if something is playing or paused it carries on from
-// there, otherwise the next play starts there.
-function moveTo(state: QueueState, index: number) {
-	if (state.status === 'idle') return { state: { ...state, index, failed: false }, effects: [] };
-	return speakAt(state, index);
+// A fresh start with the chosen voice: the service voice waits for the save
+// first, a device voice reads the text in at once.
+function begin(state: PlayerState): Step {
+	const turn = state.turn + 1;
+	const next = { ...state, turn, held: false, empty: false, slowSave: false };
+	if (state.voice === 'service') {
+		return {
+			state: { ...next, status: 'saving' },
+			effects: [{ kind: 'unlock' }, { kind: 'flushSave', turn }]
+		};
+	}
+	return {
+		state: { ...next, status: 'starting' },
+		effects: [{ kind: 'load', voice: state.voice, turn }]
+	};
+}
+
+function moveTo(state: PlayerState, index: number): Step {
+	if (reading(state)) return speakAt(state, index);
+	if (waiting(state)) return { state: { ...state, index }, effects: [] };
+	return { state: { ...state, index, status: 'idle' }, effects: [] };
 }
 
 // resumable is false for a voice whose pause throws the paragraph away (Chrome
 // on Android): Pause then cancels, and Play starts the paragraph again.
-export function stepQueue(
-	state: QueueState,
-	event: QueueEvent,
+export function stepPlayer(
+	state: PlayerState,
+	event: PlayerEvent,
 	{ resumable = true }: { resumable?: boolean } = {}
-): { state: QueueState; effects: QueueEffect[] } {
-	const same = { state, effects: [] as QueueEffect[] };
+): Step {
+	const same: Step = { state, effects: [] };
+	if (state.status === 'closed') return same;
 	switch (event.type) {
 		case 'play':
-			if (state.count === 0 || state.status === 'playing') return same;
-			if (state.status === 'paused' && state.held) return speakAt(state, state.index);
+			if (stopped(state)) return begin(state);
 			if (state.status === 'paused') {
+				if (state.held) return speakAt(state, state.index);
 				return { state: { ...state, status: 'playing' }, effects: [{ kind: 'resume' }] };
 			}
-			return speakAt(state, Math.min(state.index, state.count - 1));
+			return same;
 		case 'pause':
 			if (state.status !== 'playing') return same;
 			if (!resumable) {
@@ -86,14 +172,15 @@ export function stepQueue(
 			}
 			return { state: { ...state, status: 'paused' }, effects: [{ kind: 'pause' }] };
 		case 'stop':
+			if (state.status === 'loading') return same;
 			return {
 				state: {
 					...state,
 					index: 0,
 					status: 'idle',
 					turn: state.turn + 1,
-					failed: false,
-					held: false
+					held: false,
+					slowSave: false
 				},
 				effects: [{ kind: 'cancel' }]
 			};
@@ -102,30 +189,82 @@ export function stepQueue(
 			return moveTo(state, state.index + 1);
 		case 'previous':
 			// At the first paragraph, previous starts it again.
+			if (state.count === 0) return same;
 			return moveTo(state, Math.max(0, state.index - 1));
-		case 'ended':
-			if (event.turn !== state.turn || state.status === 'idle') return same;
-			if (state.index + 1 < state.count) {
-				const turn = state.turn + 1;
-				const index = state.index + 1;
+		case 'close':
+			return {
+				state: { ...state, status: 'closed', turn: state.turn + 1 },
+				effects: [{ kind: 'cancel' }]
+			};
+		case 'voiceChanged':
+			if (event.voice === state.voice) return same;
+			if (reading(state)) {
+				return {
+					state: {
+						...state,
+						voice: event.voice,
+						status: 'idle',
+						turn: state.turn + 1,
+						held: false
+					},
+					effects: [{ kind: 'cancel' }]
+				};
+			}
+			if (waiting(state)) return begin({ ...state, voice: event.voice });
+			return { state: { ...state, voice: event.voice }, effects: [] };
+		case 'serviceVoice':
+			if (state.status === 'loading') {
+				return {
+					state: {
+						...state,
+						status: 'idle',
+						voice: event.available ? 'service' : state.voice
+					},
+					effects: []
+				};
+			}
+			// The service voice went away: the next start uses a device voice. A
+			// paragraph underway fails by itself and says why.
+			if (!event.available && state.voice === 'service' && state.deviceAvailable) {
+				return { state: { ...state, voice: 'device' }, effects: [] };
+			}
+			return same;
+		case 'saveDone':
+			if (state.status !== 'saving' || event.turn !== state.turn) return same;
+			return {
+				state: { ...state, status: 'starting', slowSave: false },
+				effects: [{ kind: 'load', voice: state.voice, turn: state.turn }]
+			};
+		case 'saveSlow':
+			if (state.status !== 'saving' || event.turn !== state.turn) return same;
+			return { state: { ...state, slowSave: true }, effects: [] };
+		case 'loaded':
+			if (state.status !== 'starting' || event.turn !== state.turn) return same;
+			if (event.count === 0) {
+				return {
+					state: { ...state, status: 'idle', count: 0, index: 0, empty: true },
+					effects: []
+				};
+			}
+			return speakAt({ ...state, count: event.count }, Math.min(state.index, event.count - 1));
+		case 'paragraphEnded': {
+			if (event.turn !== state.turn || !reading(state)) return same;
+			const turn = state.turn + 1;
+			const index = state.index + 1;
+			if (index < state.count) {
 				// Ended just as Pause was pressed: move on, but stay quiet.
 				if (state.status === 'paused') {
 					return { state: { ...state, index, turn, held: true }, effects: [] };
 				}
-				return {
-					state: { ...state, index, turn },
-					effects: [{ kind: 'speak', index, turn }]
-				};
+				return { state: { ...state, index, turn }, effects: [{ kind: 'speak', index, turn }] };
 			}
 			// The last paragraph finished: back to the start, ready to play again.
+			return { state: { ...state, index: 0, status: 'idle', turn, held: false }, effects: [] };
+		}
+		case 'paragraphFailed':
+			if (event.turn !== state.turn || !reading(state)) return same;
 			return {
-				state: { ...state, index: 0, status: 'idle', turn: state.turn + 1, held: false },
-				effects: []
-			};
-		case 'failed':
-			if (event.turn !== state.turn || state.status === 'idle') return same;
-			return {
-				state: { ...state, status: 'idle', turn: state.turn + 1, failed: true, held: false },
+				state: { ...state, status: 'failed', turn: state.turn + 1, held: false },
 				effects: [{ kind: 'cancel' }]
 			};
 	}
@@ -133,11 +272,11 @@ export function stepQueue(
 
 // What the player drives. speak() starts one paragraph and must call exactly
 // one of the callbacks when it finishes or fails, unless cancel() came first
-// (a late call after cancel is harmless: the queue ignores it).
+// (a late call after cancel is harmless: the model ignores it).
 export interface SpeechBackend {
-	// False when pause() cannot be resumed from (see stepQueue).
+	// False when pause() cannot be resumed from (see stepPlayer).
 	readonly resumable?: boolean;
-	// Handed the paragraphs each time they are loaded, before the first speak.
+	// Handed the paragraphs on each fresh start, before the first speak.
 	prepare?(paragraphs: string[]): void;
 	// index is the paragraph's place in what prepare() was handed.
 	speak(text: string, done: { ended: () => void; failed: () => void }, index: number): void;
@@ -146,40 +285,84 @@ export interface SpeechBackend {
 	cancel(): void;
 }
 
-// Ties the queue to a backend. load() takes the paragraphs to read; it is
-// called on a play from idle, so each fresh start reads the current text.
+// Runs the model: steps it on each event and carries out its effects. Events
+// raised while effects run (a backend that finishes at once, the text read
+// in) are queued and stepped in order, and onChange sees the state once each
+// dispatch has settled.
 export function createSpeechPlayer(opts: {
-	backend: SpeechBackend;
+	initial: PlayerState;
+	backendFor: (voice: Voice) => SpeechBackend;
+	// The paragraphs to read, from the editor's text as it stands now.
 	load: () => string[];
-	onChange: (state: QueueState) => void;
+	// Lands the editor's pending save; resolves once it has (or failed).
+	saveFirst?: () => Promise<void>;
+	unlock?: () => void;
+	onChange: (state: PlayerState) => void;
 }) {
+	let state = opts.initial;
 	let paragraphs: string[] = [];
-	let state = initialQueue();
+	// The backend of the reading underway, fixed at each start.
+	let active = opts.backendFor(state.voice);
+	let slowTimer: ReturnType<typeof setTimeout> | undefined;
+	const pending: PlayerEvent[] = [];
+	let running = false;
 
-	function dispatch(event: QueueEvent) {
-		if (event.type === 'play' && state.status === 'idle') {
-			paragraphs = opts.load();
-			opts.backend.prepare?.(paragraphs);
-			state = { ...state, count: paragraphs.length };
-			if (state.index >= state.count) state = { ...state, index: 0 };
-		}
-		const result = stepQueue(state, event, { resumable: opts.backend.resumable ?? true });
-		state = result.state;
-		for (const effect of result.effects) {
-			if (effect.kind === 'cancel') opts.backend.cancel();
-			else if (effect.kind === 'pause') opts.backend.pause();
-			else if (effect.kind === 'resume') opts.backend.resume();
-			else {
+	function run(effect: PlayerEffect) {
+		switch (effect.kind) {
+			case 'unlock':
+				opts.unlock?.();
+				return;
+			case 'flushSave': {
 				const { turn } = effect;
-				opts.backend.speak(
+				if (!opts.saveFirst) return dispatch({ type: 'saveDone', turn });
+				clearTimeout(slowTimer);
+				slowTimer = setTimeout(() => dispatch({ type: 'saveSlow', turn }), SAVE_WAIT_MS);
+				const done = () => dispatch({ type: 'saveDone', turn });
+				opts.saveFirst().then(done, done);
+				return;
+			}
+			case 'load':
+				paragraphs = opts.load();
+				active = opts.backendFor(effect.voice);
+				active.prepare?.(paragraphs);
+				return dispatch({ type: 'loaded', turn: effect.turn, count: paragraphs.length });
+			case 'speak': {
+				const { turn } = effect;
+				active.speak(
 					paragraphs[effect.index],
 					{
-						ended: () => dispatch({ type: 'ended', turn }),
-						failed: () => dispatch({ type: 'failed', turn })
+						ended: () => dispatch({ type: 'paragraphEnded', turn }),
+						failed: () => dispatch({ type: 'paragraphFailed', turn })
 					},
 					effect.index
 				);
+				return;
 			}
+			case 'pause':
+				return active.pause();
+			case 'resume':
+				return active.resume();
+			case 'cancel':
+				return active.cancel();
+		}
+	}
+
+	function dispatch(event: PlayerEvent) {
+		pending.push(event);
+		if (running) return;
+		running = true;
+		try {
+			while (pending.length > 0) {
+				const next = stepPlayer(state, pending.shift()!, {
+					resumable: active.resumable ?? true
+				});
+				state = next.state;
+				if (state.status !== 'saving') clearTimeout(slowTimer);
+				for (const effect of next.effects) run(effect);
+			}
+		} finally {
+			pending.length = 0;
+			running = false;
 		}
 		opts.onChange(state);
 	}
@@ -188,11 +371,13 @@ export function createSpeechPlayer(opts: {
 		get state() {
 			return state;
 		},
+		dispatch,
 		play: () => dispatch({ type: 'play' }),
 		pause: () => dispatch({ type: 'pause' }),
 		stop: () => dispatch({ type: 'stop' }),
 		next: () => dispatch({ type: 'next' }),
-		previous: () => dispatch({ type: 'previous' })
+		previous: () => dispatch({ type: 'previous' }),
+		close: () => dispatch({ type: 'close' })
 	};
 }
 

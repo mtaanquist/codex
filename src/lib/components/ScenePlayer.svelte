@@ -5,9 +5,10 @@
 	import { speakableParagraphs } from '#lib/speech-text';
 	import {
 		createSpeechPlayer,
-		initialQueue,
-		type QueueState,
-		type SpeechBackend
+		initialPlayer,
+		type PlayerState,
+		type SpeechBackend,
+		type Voice
 	} from '#lib/speech-queue';
 	import {
 		elementAudioOutput,
@@ -52,8 +53,6 @@
 
 	let voices = $state.raw<SpeechSynthesisVoice[]>([]);
 	let voiceURI = $state(rememberedVoice() ?? '');
-	let queue = $state<QueueState>(initialQueue());
-	let empty = $state(false);
 
 	const grouped = $derived(groupVoices(voices, language));
 	const chosen = $derived(voices.find((voice) => voice.voiceURI === voiceURI) ?? null);
@@ -86,13 +85,11 @@
 		if (hintVoice && !picked) voiceURI = hintVoice.voiceURI;
 	});
 
-	// The writer's service voice, when their default voice is one. Loaded on
+	// The writer's service voice, when their default voice is one. Looked up on
 	// open; the service is then the starting choice, and a device voice can
 	// still be picked here.
 	const SERVICE = 'service';
 	let service = $state.raw<ServiceVoice | null>(null);
-	let serviceLoading = $state(true);
-	let useService = $state(false);
 	let serviceError = $state<string | null>(null);
 	// A note from the service voice that does not stop playback.
 	let serviceNotice = $state<string | null>(null);
@@ -112,29 +109,18 @@
 		: silent;
 	let server: SpeechBackend | null = null;
 	let output: AudioOutput | null = null;
-	// Fixed at each start from idle, so one reading uses one voice throughout.
-	let active: SpeechBackend = device;
-	const backend: SpeechBackend = {
-		get resumable() {
-			return active.resumable ?? true;
-		},
-		prepare(paragraphs) {
-			active = useService && server ? server : device;
-			active.prepare?.(paragraphs);
-		},
-		speak: (text, done, index) => active.speak(text, done, index),
-		pause: () => active.pause(),
-		resume: () => active.resume(),
-		cancel: () => active.cancel()
-	};
 
+	// Every press and every answer from the voice or the save goes through the
+	// player's state model (speech-queue.ts), which decides what happens; this
+	// component only shows its state and wires up the voices.
+	const initial = initialPlayer({ deviceAvailable: deviceOk, loading: true });
+	let queue = $state.raw<PlayerState>(initial);
 	const player = createSpeechPlayer({
-		backend,
-		load: () => {
-			const paragraphs = speakableParagraphs(getText());
-			empty = paragraphs.length === 0;
-			return paragraphs;
-		},
+		initial,
+		backendFor: (voice) => (voice === 'service' && server ? server : device),
+		load: () => speakableParagraphs(getText()),
+		saveFirst: () => saveFirst?.() ?? Promise.resolve(),
+		unlock: () => output?.unlock?.(),
 		onChange: (state) => (queue = state)
 	});
 
@@ -147,7 +133,6 @@
 				notice = why || null;
 				if (!found) return;
 				service = found;
-				useService = true;
 				output = elementAudioOutput(audio);
 				server = serverSpeechBackend({
 					sceneId,
@@ -160,12 +145,12 @@
 						const fresh = await loadPlayerVoice(sceneId, controller.signal);
 						if (fresh.service) service = fresh.service;
 						else if (deviceOk) {
-							// The scene now reads with a device voice: move over to it,
-							// with the voice the story or universe asks for.
-							useService = false;
+							// The scene now reads with a device voice, the one the story
+							// or universe asks for.
 							hint = fresh.deviceVoiceName || null;
 							notice = fresh.notice || null;
 						}
+						player.dispatch({ type: 'serviceVoice', available: !!fresh.service });
 						return fresh.service;
 					}
 				});
@@ -173,7 +158,7 @@
 			.catch(() => {
 				// Without it the device voices still read.
 			})
-			.finally(() => (serviceLoading = false));
+			.finally(() => player.dispatch({ type: 'serviceVoice', available: server !== null }));
 		let settle: ReturnType<typeof setTimeout> | undefined;
 		const stopWatching = deviceOk
 			? watchDeviceVoices((list) => {
@@ -184,90 +169,47 @@
 				})
 			: () => {};
 		return () => {
-			closed = true;
 			controller.abort();
 			clearTimeout(settle);
 			stopWatching();
-			player.stop();
+			player.close();
 		};
 	});
 
 	function pickVoice(event: Event) {
 		const value = (event.currentTarget as HTMLSelectElement).value;
-		const wantService = value === SERVICE;
-		// The device voice applies from the next paragraph; a change between the
-		// service and the device stops, since the two cannot hand over midway.
-		// When not reading, the next Play starts where the last one stopped.
-		if (wantService !== useService && queue.status !== 'idle') player.stop();
-		useService = wantService;
-		if (wantService) return;
-		picked = true;
-		voiceURI = value;
-		rememberVoice(voiceURI || null);
+		const voice: Voice = value === SERVICE ? 'service' : 'device';
+		if (voice === 'device') {
+			picked = true;
+			voiceURI = value;
+			rememberVoice(voiceURI || null);
+		}
+		player.dispatch({ type: 'voiceChanged', voice });
 	}
 
-	// How long Play waits for the pending save. A save still on its way after
-	// that is left to land, and a paragraph it changes stops with the usual note.
-	const SAVE_WAIT_MS = 5000;
-	let saving = $state(false);
-	let closed = false;
-	// Bumped by Stop, Next and Previous, so a Play still waiting for the save
-	// does not start once one of them was pressed meanwhile.
-	let presses = 0;
-
-	async function play() {
-		if (serviceLoading || saving) return;
+	function play() {
 		serviceError = null;
 		serviceNotice = null;
-		// In the press itself: a browser only lets audio start from one.
-		if (useService) output?.unlock?.();
-		// Only a start from idle reads the saved scene afresh; a resume does not
-		// wait. A switch to a device voice meanwhile still plays, with it.
-		if (useService && saveFirst && queue.status === 'idle') {
-			const press = presses;
-			saving = true;
-			try {
-				await Promise.race([
-					saveFirst(),
-					new Promise((resolve) => setTimeout(resolve, SAVE_WAIT_MS))
-				]);
-			} finally {
-				saving = false;
-			}
-			if (closed || press !== presses) return;
-		}
 		player.play();
 	}
 
-	function stop() {
-		presses += 1;
-		player.stop();
-	}
-
-	function next() {
-		presses += 1;
-		player.next();
-	}
-
-	function previous() {
-		presses += 1;
-		player.previous();
-	}
-
-	const selected = $derived(useService ? SERVICE : chosen ? voiceURI : '');
-	const failure = $derived(
-		queue.failed
-			? (serviceError ?? 'This voice could not read the paragraph. Try another voice.')
-			: null
-	);
-
 	function close() {
-		stop();
+		player.close();
 		onClose();
 	}
 
+	const useService = $derived(queue.voice === 'service' && service !== null);
+	const selected = $derived(useService ? SERVICE : chosen ? voiceURI : '');
+	const failure = $derived(
+		queue.status === 'failed'
+			? (serviceError ?? 'This voice could not read the paragraph. Try another voice.')
+			: null
+	);
 	const playing = $derived(queue.status === 'playing');
-	const started = $derived(queue.status !== 'idle');
+	const waiting = $derived(queue.status === 'loading' || queue.status === 'saving');
+	const started = $derived(
+		queue.status === 'playing' || queue.status === 'paused' || queue.status === 'saving'
+	);
 	const canNext = $derived(queue.index + 1 < queue.count);
 </script>
 
@@ -281,7 +223,7 @@
 				title="Previous paragraph"
 				aria-label="Previous paragraph"
 				aria-disabled={queue.count === 0}
-				onclick={() => queue.count > 0 && previous()}
+				onclick={player.previous}
 			>
 				<Icon name="skip-back" size={15} />
 			</button>
@@ -290,7 +232,7 @@
 				type="button"
 				title={playing ? 'Pause' : 'Play'}
 				aria-label={playing ? 'Pause' : 'Play'}
-				aria-disabled={!playing && (serviceLoading || saving)}
+				aria-disabled={!playing && waiting}
 				onclick={playing ? player.pause : play}
 			>
 				<Icon name={playing ? 'pause' : 'play'} size={15} />
@@ -301,7 +243,7 @@
 				title="Next paragraph"
 				aria-label="Next paragraph"
 				aria-disabled={!canNext}
-				onclick={() => canNext && next()}
+				onclick={player.next}
 			>
 				<Icon name="skip-forward" size={15} />
 			</button>
@@ -310,8 +252,8 @@
 				type="button"
 				title="Stop"
 				aria-label="Stop"
-				aria-disabled={!started && !saving}
-				onclick={() => (started || saving) && stop()}
+				aria-disabled={!started}
+				onclick={player.stop}
 			>
 				<Icon name="stop" size={15} />
 			</button>
@@ -383,7 +325,12 @@
 	{#if serviceNotice && useService}
 		<p class="field-hint player-note">{serviceNotice}</p>
 	{/if}
-	{#if empty && !started}
+	{#if queue.slowSave}
+		<p class="field-hint player-note">
+			Waiting for your latest changes to save. Reading starts once they are saved, or press Stop.
+		</p>
+	{/if}
+	{#if queue.empty && !started}
 		<p class="field-hint player-note">This scene has no text to read yet.</p>
 	{/if}
 	<FormStatus error={failure} live />

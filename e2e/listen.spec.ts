@@ -182,7 +182,11 @@ test('a story can choose the device voice that reads it', async ({ page }) => {
 		}
 		const box = page.getByLabel('Device voice name (optional)');
 		await box.fill(name);
+		// "Saved." may still show from the pick above, so wait for the name's
+		// own save to answer.
+		const answered = page.waitForResponse((res) => res.url().includes('saveVoice'));
 		await box.blur();
+		expect((await answered).ok()).toBe(true);
 		await expect(page.getByText('Saved.')).toBeVisible();
 	}
 
@@ -443,8 +447,10 @@ test('Stop while Play waits for the save keeps the player stopped', async ({ pag
 		})
 	);
 	let chunks = 0;
+	const paths: string[] = [];
 	await page.route('**/api/scenes/*/speech/*', (route) => {
 		chunks++;
+		paths.push(new URL(route.request().url()).pathname);
 		return route.fulfill({ body: silentWav(), headers: { 'content-type': 'audio/wav' } });
 	});
 	await openNewScene(page, `Stop during save ${Date.now()}`);
@@ -499,4 +505,76 @@ test('Stop while Play waits for the save keeps the player stopped', async ({ pag
 	expect(chunks).toBe(asked);
 	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 	await expect(player).toContainText('Paragraph 1 of 2');
+
+	// Next during the wait moves where the reading starts once the save lands.
+	await edit(' Once more.');
+	const waited = saves;
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await player.getByRole('button', { name: 'Next paragraph' }).click();
+	await expect(player).toContainText('Paragraph 2 of 2');
+	const first = paths.length;
+	await settle(waited + 1);
+	await expect.poll(() => paths.length).toBeGreaterThan(first);
+	expect(paths[first]).toMatch(/\/speech\/1$/);
+	await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+	await expect(player).toContainText('Paragraph 2 of 2');
+});
+
+test('switching to a device voice mid-reading keeps the place', async ({ page }) => {
+	await stubSpeech(page);
+	await page.addInitScript(() => {
+		const played: HTMLMediaElement[] = [];
+		window.finishAudio = () => played.at(-1)?.dispatchEvent(new Event('ended'));
+		HTMLMediaElement.prototype.play = function () {
+			played.push(this);
+			return Promise.resolve();
+		};
+		HTMLMediaElement.prototype.pause = function () {};
+		Object.defineProperty(window, 'MediaSource', { value: undefined, configurable: true });
+	});
+	await page.route(/\/api\/speech(\?|$)/, (route) =>
+		route.fulfill({
+			json: {
+				service: {
+					service: 'ElevenLabs',
+					voiceId: 'voice-1',
+					voiceName: 'Narrator',
+					model: 'eleven_multilingual_v2',
+					format: 'mp3_44100_64',
+					limit: 10000
+				},
+				deviceVoiceName: null,
+				notice: null
+			}
+		})
+	);
+	await page.route('**/api/scenes/*/speech/*', (route) =>
+		route.fulfill({ body: silentWav(), headers: { 'content-type': 'audio/wav' } })
+	);
+	await openNewScene(page, `Switch voice ${Date.now()}`);
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('First.');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('Second.');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('Third.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	const voice = player.getByLabel('Voice');
+	await expect(voice).toHaveValue('service');
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect(player).toContainText('Paragraph 1 of 3');
+	await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+	await page.evaluate(() => window.finishAudio());
+	await expect(player).toContainText('Paragraph 2 of 3');
+
+	// The switch stops at paragraph 2, and Play reads it with the device voice.
+	await voice.selectOption('local-1');
+	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+	await expect(player).toContainText('Paragraph 2 of 3');
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect.poll(() => page.evaluate(() => window.spoken.at(-1)?.text)).toBe('Second.');
+	expect(await page.evaluate(() => window.spoken.at(-1)?.voice)).toBe('local-1');
 });
