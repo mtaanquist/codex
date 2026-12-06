@@ -10,6 +10,36 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.0 OIDC lane 1, sign-in for connected accounts (2026-12-06,
+`feat/oidc-signin`, #2044, part of #2043). `openid-client` v6 does the
+protocol: discovery, the authorization URL, and the code exchange with its
+checks (state, the RFC 9207 `iss` parameter when sent or promised, PKCE, the
+ID token's signature, issuer, audience, expiry and nonce). Discovery is cached
+in the process; a failure is logged and hides the button for a minute before
+the next try, and the login page waits at most two seconds for a first answer.
+The token request names `${ORIGIN}/login/oidc/callback` rather than the request
+URL, so it matches the registered address behind a proxy. The issuer must be
+HTTPS except on a loopback host. The challenge cookie is sealed with
+`encryptSecret` (AES-GCM) rather than only signed, which keeps the PKCE
+verifier out of view; it carries a purpose and a user id, and the callback
+accepts only `signin` with no user for now, so the connect (lane 2) and reauth
+(lane 3) flows add their branch there. Its path is `/login/oidc`, so the start
+of a connect flow on the account page can still set it. Return-to rides on the
+existing `return_to` cookie, which survives the round trip. The account gates
+moved into `gateAccount` (auth.ts) and their messages into
+`ACCOUNT_GATE_MESSAGES` (sign-in.ts), now shared by the password form, the
+passkey endpoint and the callback; the per-address limit is the same
+`login:ip:` budget as the password form. An unknown identity gets one message
+whether or not its email belongs to an account here, so the callback is no
+email oracle; provisioning (lane 3) will have to decide what it says when the
+email is taken. `user_identities` cascades on account delete and has its
+`clear_asset_marks` trigger (the unused-image sweep refuses to run without
+one). Identities stay out of the account export, which holds authored content
+only. Tests run against a small loopback provider
+(`tests/integration/fake-oidc-provider.ts`, node:http and node:crypto) that
+later lanes can reuse. Deferred to the other lanes: connecting and
+disconnecting, provisioning, provider reauth, the help article.
+
 v4.1.0 account page, Save buttons on the Assistant forms (2026-12-01,
 `feat/account-assistant-save-buttons`, #2031 #2032 #2033). Identity, Endpoint,
 Models per role (with Tune) and Embeddings saved on every change, and every

@@ -2096,6 +2096,31 @@ export const webauthnCredentials = pgTable(
 	(table) => [index('webauthn_credentials_user_idx').on(table.userId)]
 );
 
+// An account at an outside OpenID Connect provider that may sign in to this
+// one (see #lib/server/oidc). Keyed on the provider's issuer and its subject
+// id, never on email: the email is only what the provider reported when the
+// identity was connected, kept so the account page can name it. No tokens are
+// stored.
+export const userIdentities = pgTable(
+	'user_identities',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		issuer: text('issuer').notNull(),
+		subject: text('subject').notNull(),
+		email: text('email'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		lastUsedAt: timestamp('last_used_at', { withTimezone: true })
+	},
+	(table) => [
+		uniqueIndex('user_identities_issuer_subject_idx').on(table.issuer, table.subject),
+		// One identity per provider per account.
+		uniqueIndex('user_identities_user_issuer_idx').on(table.userId, table.issuer)
+	]
+);
+
 // ============ External access (OAuth for the MCP endpoint) ============
 // See #lib/server/mcp. Every secret here (codes, tokens) is stored as a hash.
 

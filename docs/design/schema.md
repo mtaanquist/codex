@@ -107,7 +107,21 @@ webauthn_credentials (
   created_at    timestamptz not null,
   last_used_at  timestamptz
 )
+
+user_identities (                        -- an account at the OpenID Connect provider (migration 0139)
+  id            uuid primary key,
+  user_id       uuid references users(id) on delete cascade not null,
+  issuer        text not null,           -- the provider's issuer, as its discovery document gives it
+  subject       text not null,           -- the provider's sub claim; sign-in looks up (issuer, subject), never email
+  email         text,                    -- what the provider reported when the identity was connected; informational
+  created_at    timestamptz not null,
+  last_used_at  timestamptz,
+  unique (issuer, subject),
+  unique (user_id, issuer)
+)
 ```
+
+No provider tokens are stored. The account export (authored content only) leaves identities out, as it does passkeys and two-factor settings.
 
 Outside apps connect through OAuth (see Access for outside apps in `design.md`). `users.mcp_enabled` (default false) is the account switch. Codes and tokens are stored only as hashes; permissions live on the grant, so a change to a grant applies to tokens already issued.
 

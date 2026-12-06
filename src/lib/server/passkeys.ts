@@ -8,7 +8,7 @@ import {
 	type RegistrationResponseJSON,
 	type WebAuthnCredential
 } from '@simplewebauthn/server';
-import type { CredentialResult, Database } from './auth';
+import { gateAccount, type CredentialResult, type Database } from './auth';
 import { users, webauthnCredentials } from './db/schema';
 import { signToken, verifyToken } from './crypto';
 import { isUniqueViolation } from './db-errors.ts';
@@ -179,20 +179,7 @@ export async function finishPasskeySignIn(
 		.set({ signCount: verification.authenticationInfo.newCounter, lastUsedAt: sql`now()` })
 		.where(eq(webauthnCredentials.id, row.credential.id));
 
-	if (!row.user.emailVerifiedAt) return { status: 'unverified' };
-	if (!row.user.approvedAt) return { status: 'unapproved' };
-	// Same gates as the password path: admin suspension or a pending
-	// self-deletion both deactivate the account.
-	if (row.user.suspendedAt || row.user.deletionScheduledAt) return { status: 'suspended' };
-	return {
-		status: 'ok',
-		user: {
-			id: row.user.id,
-			email: row.user.email,
-			displayName: row.user.displayName,
-			role: row.user.role
-		}
-	};
+	return gateAccount(row.user);
 }
 
 export async function listPasskeys(db: Database, userId: string) {

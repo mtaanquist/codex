@@ -51,6 +51,8 @@
 	<form method="POST">
 		{#if form?.message}
 			<p class="form-error" role="alert">{form.message}</p>
+		{:else if data.oidcError}
+			<p class="form-error" role="alert">{data.oidcError}</p>
 		{/if}
 		<div class="field">
 			<label for="login-email">Email</label>
@@ -95,6 +97,14 @@
 			{passkeyBusy ? 'Waiting for your device...' : 'Use a passkey instead'}
 		</button>
 	</div>
+	{#if data.oidc}
+		<div class="auth-actions">
+			<!-- A full page load: the server sends the browser on to the provider. -->
+			<a class="btn btn-secondary" href={resolve('/login/oidc')} data-sveltekit-reload>
+				Sign in with {data.oidc.name}
+			</a>
+		</div>
+	{/if}
 	<div class="auth-actions">
 		<a class="btn btn-ghost" href={resolve('/login/link')}>Email me a sign-in link instead</a>
 	</div>

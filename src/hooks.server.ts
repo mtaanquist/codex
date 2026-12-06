@@ -29,6 +29,10 @@ const PUBLIC_PATHS = new Set([
 	'/login/totp',
 	// Asking for a sign-in link by email, and using one.
 	'/login/link',
+	// Signing in through an outside provider, and its return; the callback
+	// guards itself on the sealed challenge cookie.
+	'/login/oidc',
+	'/login/oidc/callback',
 	'/signup',
 	'/verify-email',
 	'/forgot-password',
@@ -69,7 +73,9 @@ function ignoresSession(pathname: string): boolean {
 }
 
 // Pages a signed-in user has no reason to see; bounce them home instead.
-const AUTH_PATHS = new Set(['/login', '/login/link', '/signup']);
+// The provider callback is not one: connecting a provider from the account
+// page returns through it while signed in.
+const AUTH_PATHS = new Set(['/login', '/login/link', '/login/oidc', '/signup']);
 // Reader pages are public; assets and export downloads check publication
 // state themselves, and review pages guard on the magic-link token.
 const PUBLIC_PREFIXES = ['/@', '/assets/', '/artifacts/', '/review/', '/docs/'];

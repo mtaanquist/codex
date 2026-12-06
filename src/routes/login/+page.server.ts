@@ -2,8 +2,14 @@ import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { verifyCredentials } from '#lib/server/auth';
-import { continueSignIn } from '#lib/server/sign-in';
+import {
+	ACCOUNT_GATE_MESSAGES,
+	continueSignIn,
+	LOGIN_IP_LIMIT,
+	LOGIN_WINDOW_MS
+} from '#lib/server/sign-in';
 import { signupMode } from '#lib/server/settings';
+import { oidcErrorMessage, oidcLoginOption, oidcSettings } from '#lib/server/oidc';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
@@ -11,17 +17,17 @@ import { formText } from '#lib/server/validation';
 // Keyed by the targeted account, so brute force against one login is slowed
 // without locking the whole instance out; ample for a human retyping.
 const LOGIN_LIMIT = 15;
-const LOGIN_WINDOW_MS = 5 * 60 * 1000;
-// A coarser per-address cap so one host cannot spray a common password across
-// many accounts, where each account's own counter stays low. Wide enough for a
-// shared network behind one proxy; needs ADDRESS_HEADER set (see the README)
-// for the address to be the real client rather than the proxy.
-const LOGIN_IP_LIMIT = 50;
 
 // The mode, not a boolean: what the page says about getting an account depends
 // on whether a visitor without an invite code can finish a sign-up.
-export const load: PageServerLoad = async () => {
-	return { signupMode: await signupMode(db) };
+export const load: PageServerLoad = async ({ url }) => {
+	const [mode, oidc] = await Promise.all([signupMode(db), oidcLoginOption()]);
+	// The provider callback lands back here with a code when it cannot sign in.
+	const oidcError = oidcErrorMessage(
+		url.searchParams.get('oidc_error'),
+		oidc?.name ?? oidcSettings()?.name ?? 'your sign-in provider'
+	);
+	return { signupMode: mode, oidc, oidcError };
 };
 
 export const actions: Actions = {
@@ -53,14 +59,8 @@ export const actions: Actions = {
 			logEvent('info', 'login.failed', { email });
 			return fail(400, { email, message: 'Wrong email or password.' });
 		}
-		if (result.status === 'unverified') {
-			return fail(403, { email, message: 'Confirm your email address before signing in.' });
-		}
-		if (result.status === 'unapproved') {
-			return fail(403, { email, message: 'Your account is awaiting approval.' });
-		}
-		if (result.status === 'suspended') {
-			return fail(403, { email, message: 'This account has been suspended.' });
+		if (result.status !== 'ok') {
+			return fail(403, { email, message: ACCOUNT_GATE_MESSAGES[result.status] });
 		}
 
 		redirect(
