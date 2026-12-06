@@ -158,6 +158,40 @@ account can sign in straight away and approves everyone who signs up after.
 If an admin already exists, the command refuses and points you to the admin
 panel instead.
 
+### Sign in through an OpenID Connect provider
+
+Codex can let people sign in with an account at one OpenID Connect provider,
+alongside passwords and passkeys. Any standard provider works: Pocket ID,
+Authentik, Keycloak, Authelia and similar.
+
+1. At the provider, create a client for Codex with the redirect (callback)
+   URL `${ORIGIN}/login/oidc/callback`, for example
+   `https://codex.example.com/login/oidc/callback`, the authorization code
+   flow with PKCE, and the scopes `openid email profile`. A confidential
+   client (with a secret) is usual; a public client works too.
+2. Add the client to `.env` and restart the app:
+
+   ```
+   OIDC_ISSUER=https://id.example.com
+   OIDC_CLIENT_ID=the-client-id
+   OIDC_CLIENT_SECRET=the-client-secret   # leave out for a public client
+   OIDC_NAME=Pocket ID                     # the name on the button
+   ```
+
+   The issuer must be `https://` (plain `http://` only for `localhost`). The
+   minimal compose file above does not pass these on; add them to the app
+   service's `environment` the way `ORIGIN` is. The repository's
+   `compose.yaml` already does.
+
+3. Open the sign-in page: a "Sign in with Pocket ID" button appears once the
+   provider answers. People with an account connect the provider from Account,
+   Security. Someone new gets an account by your sign-up setting in the admin
+   panel: Open makes it, Require approval makes it and waits for you, Invite
+   only and No one refuse it.
+
+[docs/SELF-HOSTING.md](docs/SELF-HOSTING.md#sign-in-through-an-openid-connect-provider)
+has the details, including step-by-step setup in Pocket ID.
+
 ### Update
 
 Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" in
@@ -216,7 +250,13 @@ rather than in `.env`, which is the running instance's configuration:
 TEST_DATABASE_URL=postgres://...  npm run test:unit -- --run
 E2E_DATABASE_URL=postgres://...   npm run test:e2e
 E2E_PORT=4173                     npm run test:e2e
+E2E_OIDC_PORT=4373                npm run test:e2e
 ```
+
+The end-to-end run also starts a fake OpenID Connect provider
+(`e2e/oidc-provider.ts`) on its own port, 200 above the preview port unless
+`E2E_OIDC_PORT` says otherwise, and points the preview server's `OIDC_*`
+variables at it.
 
 Schema changes go through generated migrations: edit
 `src/lib/server/db/schema.ts`, then `npx drizzle-kit generate`. Migrations

@@ -6,18 +6,40 @@
 	import ExportPanel from '#lib/components/ExportPanel.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { enhance } from '#lib/enhance';
+	import { applyAction, type SubmitFunction } from '$app/forms';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	// Connecting answers with the provider's address rather than a redirect,
 	// which the page policy's form-action 'self' would stop in some browsers.
-	const oidcContinueTo = $derived(
-		form?.scope === 'oidc' && 'continueTo' in form ? form.continueTo : null
-	);
+	// Coming back from the provider through the browser's back/forward cache
+	// restores the page as it was; the address it left for is set aside then,
+	// so the "Taking you to" line does not linger.
+	let oidcLeftFor = $state<string | null>(null);
+	let oidcConnecting = $state(false);
+	const oidcContinueTo = $derived.by(() => {
+		const target = form?.scope === 'oidc' && 'continueTo' in form ? form.continueTo : null;
+		return target && target !== oidcLeftFor ? target : null;
+	});
 	$effect(() => {
 		if (oidcContinueTo) window.location.assign(oidcContinueTo);
 	});
+	function onPageShow(event: PageTransitionEvent) {
+		if (!event.persisted) return;
+		oidcLeftFor = oidcContinueTo;
+		oidcConnecting = false;
+	}
+	// On success the page leaves for the provider, so only the result is
+	// applied; reloading the account data first would be wasted.
+	const connectOidc: SubmitFunction = () => {
+		oidcConnecting = true;
+		return async ({ result, update }) => {
+			if (result.type === 'success') return applyAction(result);
+			oidcConnecting = false;
+			await update();
+		};
+	};
 
 	// Adding a passkey is a browser ceremony, not a form post: fetch the
 	// creation options, hand them to the authenticator, post the result back.
@@ -108,6 +130,8 @@
 		URL.revokeObjectURL(url);
 	}
 </script>
+
+<svelte:window onpageshow={onPageShow} />
 
 <div class="admin-head">
 	<p class="admin-eyebrow">Account</p>
@@ -632,7 +656,7 @@
 				<form
 					method="POST"
 					action="?/connectOidc"
-					use:enhance
+					use:enhance={connectOidc}
 					class="settings-actions"
 					style="justify-content:flex-start;"
 				>
@@ -659,7 +683,9 @@
 							style="max-width:180px;"
 						/>
 					{/if}
-					<button type="submit" class="btn btn-primary">Connect {data.oidc.name}</button>
+					<button type="submit" class="btn btn-primary" disabled={oidcConnecting}>
+						Connect {data.oidc.name}
+					</button>
 				</form>
 			{/if}
 		</div>

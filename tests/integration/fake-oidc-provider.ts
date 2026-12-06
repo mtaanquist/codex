@@ -3,9 +3,12 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 // A small OpenID Connect provider for tests: discovery, a JWKS and a token
-// endpoint on a loopback port. There is no login screen; a test plays the
-// provider's part with authorize(), which hands out a code for the request the
-// app sent the browser to, as if the person had signed in there.
+// endpoint on a loopback port. An integration test plays the provider's part
+// with authorize(), which hands out a code for the request the app sent the
+// browser to, as if the person had signed in there. A browser gets a bare
+// sign-in form at /authorize instead (the end-to-end suite runs this as its own
+// process, see e2e/oidc-provider.ts): it asks for a subject and an email and
+// sends the browser back with a code for them.
 
 export type IdTokenClaims = Record<string, unknown>;
 
@@ -48,8 +51,30 @@ async function readBody(req: IncomingMessage): Promise<string> {
 	return Buffer.concat(chunks).toString('utf8');
 }
 
+function escapeHtml(value: string): string {
+	return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+// The browser sign-in form. The authorization request's parameters ride along
+// as hidden fields; the subject and email are who the person signs in as.
+function signInPage(params: URLSearchParams): string {
+	const hidden = [...params]
+		.map(([k, v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}">`)
+		.join('');
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fake provider</title></head>
+<body><main><h1>Fake provider</h1><form method="post" action="/authorize">${hidden}
+<label>Subject <input name="login_subject" required></label>
+<label>Email <input name="login_email" type="email"></label>
+<button type="submit">Sign in at the provider</button></form></main></body></html>`;
+}
+
 export async function startFakeProvider(
-	options: { clientId?: string; clientSecret?: string | null } = {}
+	options: {
+		clientId?: string;
+		clientSecret?: string | null;
+		// A fixed port, for a process a browser reaches; unset picks a free one.
+		port?: number;
+	} = {}
 ): Promise<FakeProvider> {
 	const clientId = options.clientId ?? 'codex-test';
 	const clientSecret = options.clientSecret === undefined ? 'test-secret' : options.clientSecret;
@@ -66,30 +91,31 @@ export async function startFakeProvider(
 		discoveryStatus: 0,
 		issParameterSupported: false,
 		issued: [],
-		authorize(authorizationUrl, claims) {
-			const url = new URL(authorizationUrl);
-			const params = url.searchParams;
-			if (params.get('client_id') !== clientId) throw new Error('wrong client_id');
-			if (params.get('response_type') !== 'code') throw new Error('wrong response_type');
-			if (params.get('code_challenge_method') !== 'S256') throw new Error('PKCE not S256');
-			const code = b64url(randomBytes(16));
-			provider.issued.push(code);
-			codes.set(code, {
-				redirectUri: params.get('redirect_uri') ?? '',
-				codeChallenge: params.get('code_challenge') ?? '',
-				claims: {
-					iss: provider.issuer,
-					aud: clientId,
-					iat: Math.floor(Date.now() / 1000),
-					exp: Math.floor(Date.now() / 1000) + 300,
-					nonce: params.get('nonce') ?? undefined,
-					...claims
-				}
-			});
-			return { code, state: params.get('state') ?? '' };
-		},
+		authorize: (authorizationUrl, claims) =>
+			issueCode(new URL(authorizationUrl).searchParams, claims),
 		close: () => new Promise((resolve) => server.close(() => resolve()))
 	};
+
+	function issueCode(params: URLSearchParams, claims: IdTokenClaims) {
+		if (params.get('client_id') !== clientId) throw new Error('wrong client_id');
+		if (params.get('response_type') !== 'code') throw new Error('wrong response_type');
+		if (params.get('code_challenge_method') !== 'S256') throw new Error('PKCE not S256');
+		const code = b64url(randomBytes(16));
+		provider.issued.push(code);
+		codes.set(code, {
+			redirectUri: params.get('redirect_uri') ?? '',
+			codeChallenge: params.get('code_challenge') ?? '',
+			claims: {
+				iss: provider.issuer,
+				aud: clientId,
+				iat: Math.floor(Date.now() / 1000),
+				exp: Math.floor(Date.now() / 1000) + 300,
+				nonce: params.get('nonce') ?? undefined,
+				...claims
+			}
+		});
+		return { code, state: params.get('state') ?? '' };
+	}
 
 	const server: Server = createServer(async (req, res) => {
 		const path = new URL(req.url ?? '/', 'http://x').pathname;
@@ -111,6 +137,35 @@ export async function startFakeProvider(
 				code_challenge_methods_supported: ['S256'],
 				authorization_response_iss_parameter_supported: provider.issParameterSupported
 			});
+		}
+		if (path === '/authorize' && req.method === 'GET') {
+			res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+			return res.end(signInPage(new URL(req.url ?? '/', 'http://x').searchParams));
+		}
+		if (path === '/authorize' && req.method === 'POST') {
+			const form = new URLSearchParams(await readBody(req));
+			const subject = form.get('login_subject') ?? '';
+			const email = form.get('login_email') || undefined;
+			form.delete('login_subject');
+			form.delete('login_email');
+			let issued: { code: string; state: string };
+			let back: URL;
+			try {
+				back = new URL(form.get('redirect_uri') ?? '');
+				issued = issueCode(form, {
+					sub: subject,
+					email,
+					email_verified: email ? true : undefined,
+					// Signed in just now, which a fresh sign-in check reads.
+					auth_time: Math.floor(Date.now() / 1000)
+				});
+			} catch (err) {
+				return json(400, { error: 'invalid_request', error_description: String(err) });
+			}
+			back.searchParams.set('code', issued.code);
+			back.searchParams.set('state', issued.state);
+			res.writeHead(302, { location: back.href });
+			return res.end();
 		}
 		if (path === '/jwks') {
 			return json(200, {
@@ -157,7 +212,7 @@ export async function startFakeProvider(
 		}
 		json(404, { error: 'not_found' });
 	});
-	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
 	provider.issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	return provider;
 }

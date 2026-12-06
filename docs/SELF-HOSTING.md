@@ -107,6 +107,19 @@ seed.
 | `SMTP_PASSWORD` | unset                        | Stored encrypted when set from the admin panel.                       |
 | `SMTP_FROM`     | `Codex <no-reply@localhost>` | The From header.                                                      |
 
+### Sign-in provider (OpenID Connect)
+
+Environment only; there is no admin panel setting. See
+[Sign-in through an OpenID Connect provider](#sign-in-through-an-openid-connect-provider)
+for the setup.
+
+| Variable             | Default           | Notes                                                                                                         |
+| -------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `OIDC_ISSUER`        | unset             | The provider's issuer URL. `https://` only, except `http://localhost` or `127.0.0.1` for trying it out.       |
+| `OIDC_CLIENT_ID`     | unset             | The client ID the provider gave Codex. Sign-in through the provider is off until this and the issuer are set. |
+| `OIDC_CLIENT_SECRET` | unset             | The client secret, for a confidential client. Leave unset for a public client.                                |
+| `OIDC_NAME`          | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.               |
+
 ### Image storage (assets)
 
 Uploaded images go to an S3-compatible bucket and are served back through the
@@ -264,6 +277,105 @@ What a deployment needs for it to work:
   The bundled Caddy and the nginx and Traefik examples below already do.
 - Requests to `/api/mcp` are short and each gets a complete answer; no
   long-lived connection or sticky routing is needed.
+
+## Sign-in through an OpenID Connect provider
+
+Codex can let people sign in with an account at one OpenID Connect provider
+that you run or use, such as Pocket ID, Authentik, Keycloak, Authelia or
+Zitadel. Any provider that publishes a discovery document
+(`/.well-known/openid-configuration`) and supports the authorization code flow
+with PKCE works the same way. Passwords, passkeys and sign-in links keep
+working alongside it.
+
+### Register Codex with the provider
+
+Create a client (sometimes called an application or relying party) at the
+provider with these settings:
+
+- **Redirect URI (callback URL):** `${ORIGIN}/login/oidc/callback`, for
+  example `https://codex.example.com/login/oidc/callback`. It must match
+  exactly, so use the same scheme, host and port as `ORIGIN`.
+- **Grant type:** authorization code, with PKCE (`S256`). Codex always sends a
+  PKCE challenge, a `state` and a `nonce`.
+- **Scopes:** `openid email profile`. Codex reads `sub`, `email`,
+  `email_verified`, `name` and `preferred_username` from the ID token.
+- **Client type:** confidential (with a client secret) is the usual choice;
+  Codex sends the secret with HTTP Basic authentication
+  (`client_secret_basic`) at the token endpoint. A public client (no secret,
+  PKCE only) works too: leave `OIDC_CLIENT_SECRET` unset.
+
+Then set the variables in `.env` and restart the app:
+
+```
+OIDC_ISSUER=https://id.example.com
+OIDC_CLIENT_ID=the-client-id
+OIDC_CLIENT_SECRET=the-client-secret
+OIDC_NAME=Pocket ID
+```
+
+`OIDC_ISSUER` is the issuer the provider names in its discovery document, the
+URL before `/.well-known/openid-configuration`. It must be `https://`; plain
+`http://` is accepted only for `localhost` or a `127.x.x.x` address, for
+trying it out on one machine. The bundled `compose.yaml` passes the four
+variables to the app; with a compose file of your own, add them to the app
+service's `environment`. The worker does not need them.
+
+The app fetches the provider's discovery document the first time someone
+opens the sign-in page, and the "Sign in with ..." button appears once it
+answers. The app talks to the provider directly (discovery, keys, the token
+exchange), so the provider must be reachable from the app container, not only
+from people's browsers. If the provider cannot be reached, the button stays
+hidden, a `oidc.discovery_failed` warning goes to the app log, and the app
+tries again a minute later; a half-set or invalid configuration logs
+`oidc.config_invalid` once. Settings are read at start, so restart the app
+after changing them.
+
+### How accounts are matched and made
+
+- An account is found by the provider's issuer and subject (`sub`), never by
+  email. Someone with an existing account connects the provider from Account,
+  Security (after entering their password), and can then sign in with it.
+- An unknown provider account follows the sign-up setting in the admin panel
+  (Users): **Open** makes the account and signs the person in, **Require
+  approval** makes it and waits for an admin to approve it, **Invite only** and
+  **No one** refuse it (there is no invite code entry on this path; such a
+  person signs up with their code first and connects the provider after).
+- An account made this way has no Codex password. Its owner can set one from
+  Account, Security, or with a password reset email. Changes that normally ask
+  for the password (email, password, two-factor, passkeys, deletion and the
+  like) can be confirmed by signing in again at the provider instead.
+- The email is treated as confirmed only when the provider sends
+  `email_verified: true`; otherwise Codex sends its usual confirmation email,
+  which needs SMTP (see [Email](#email)). The provider must share an email
+  address, or no account is made. An email that already belongs to an account
+  here is never connected automatically.
+- Signing in through the provider skips Codex's own two-factor step, as a
+  passkey does; set up multi-factor sign-in at the provider if you want it.
+  Signing out of Codex does not sign the person out of the provider.
+- Roles are not read from the provider: the first admin still comes from
+  `scripts/seed-admin.ts`, and other roles are set in the admin panel.
+
+### Example: Pocket ID
+
+[Pocket ID](https://pocket-id.org) is a small self-hosted provider that signs
+people in with passkeys. With Pocket ID at `https://id.example.com` and Codex
+at `https://codex.example.com`:
+
+1. Sign in to Pocket ID as an admin and open the OIDC clients page in the
+   administration area. Add a client.
+2. Name it `Codex`, and add the callback URL
+   `https://codex.example.com/login/oidc/callback`.
+3. Leave it a confidential client (not public). Turning on PKCE is fine;
+   Codex always uses it.
+4. Save, then copy the client ID and the client secret. The secret is shown
+   only once.
+5. In Codex's `.env`, set `OIDC_ISSUER=https://id.example.com`, the client ID
+   and secret, and `OIDC_NAME=Pocket ID`, then restart the app.
+
+To let only some Pocket ID users into Codex, limit the client to a user group
+in Pocket ID. The menu names in Pocket ID can change between versions; the
+settings above are what matter. Authentik, Keycloak, Authelia and similar
+providers follow the same steps under their own names.
 
 ## Email
 

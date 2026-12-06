@@ -10,6 +10,33 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.0 OIDC lane 4, docs and end-to-end tests (2026-12-06,
+`feat/oidc-docs-e2e`, #2047 and #2065 items 2 to 5, part of #2043). The help
+article `sign-in-provider` holds everything a writer does with a provider
+(signing in, connect and disconnect, new accounts by sign-up mode, accounts
+without a password, confirming changes through the provider); `security.md`
+keeps a pointer to it instead of its own copy. Operator setup is in
+`docs/SELF-HOSTING.md` (variables table, a generic client checklist, how
+accounts are matched and made, a Pocket ID walk-through), with a short version
+in the README and `.env.example`; `compose.yaml` had not passed the `OIDC_*`
+variables to the app, so a compose deployment could not turn it on, and now
+does. The fake provider from the integration tests gained a browser sign-in
+form at `/authorize` (any subject and email, a code back to `redirect_uri`) and
+a fixed-port option, and `e2e/oidc-provider.ts` runs it as a second Playwright
+web server on the preview port plus 200 (loopback http, which the issuer rule
+allows), with the preview server's `OIDC_*` pointed at it. That configures a
+provider for every spec, which only adds a link on the sign-in page and a block
+on Security. The journey connects from Security, signs out, signs in through
+the provider and disconnects, on its own seeded account. The Connect form now
+applies only the result on success (the page is leaving), disables its button
+while a submit is in flight, and on a back/forward cache restore sets the
+address it left for aside so the "Taking you to" line goes. Playwright's
+Chromium never restored the page from that cache, even with
+`--disable-back-forward-cache` left out, so the restore path has no automated
+test. Deferred: provisioning and provider reauth journeys in the e2e wait for
+lane 3 on staging; RP-initiated and back-channel logout stay out, as in the
+design.
+
 v4.2.0 OIDC lane 2, connect and disconnect a provider (2026-12-06,
 `feat/oidc-connect`, #2045, part of #2043). Account > Security gains a Sign-in
 provider block, shown while a provider is configured or an identity is still
