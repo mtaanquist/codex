@@ -197,7 +197,7 @@ describe('discoverModels', () => {
 		await configure('http://127.0.0.1:9/v1', {});
 		const result = await discoverModels(db, userId); // real provider + egress
 		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.reason.toLowerCase()).toMatch(/block|loopback/);
+		if (!result.ok) expect(result.reason.toLowerCase()).toMatch(/not allowed to connect to 127\.0\.0\.1/);
 	});
 });
 
