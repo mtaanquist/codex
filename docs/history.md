@@ -36,10 +36,14 @@ password (the confirm dialog needs JavaScript), and `reconfirm` refuses a
 grant-confirmed request without it. Provider emails are trimmed and
 lowercased by `providerEmail`, and a blank ID token email falls back to
 userinfo. The stranded-account text is one constant in `#lib/reauth`.
-Deferred: a shorter timeout for the userinfo request (openid-client sets one
-timeout per configuration, five seconds from discovery, and a per-call one
-would need a custom fetch), and showing "No password" in the admin user list
-(both #2094).
+The two optional items went in too (#2094): the admin user list shows a "No
+password" pill (`hasPassword` from `listAllUsers`, the same test as
+`isPasswordSet`), and the userinfo request gives up after two seconds.
+openid-client takes a fetch per configuration, not per call, so
+`userinfoTimeoutFetch` is set on the configuration after discovery and adds
+`AbortSignal.timeout` only for a URL equal to the userinfo endpoint, combined
+with the request's own signal; every other request keeps the five-second
+configuration timeout.
 
 v4.2.0 OIDC staging review round 1 fixes (2026-12-06, `fix/oidc-round1`,
 #2074 #2075 #2076 #2077, part of #2043). The main one (#2075): a passkey

@@ -201,6 +201,7 @@
 												Moderator
 											</span>{/if}
 										{#if account.id === data.meId}<span class="pill">You</span>{/if}
+										{#if !account.hasPassword}<span class="pill">No password</span>{/if}
 									</div>
 									<div class="cell-mail">{account.email}</div>
 								</div>

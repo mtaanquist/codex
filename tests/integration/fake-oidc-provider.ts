@@ -31,6 +31,8 @@ export type FakeProvider = {
 	issParameterSupported: boolean;
 	// Sign ID tokens with a key the JWKS does not publish, as a forger would.
 	signWithUnknownKey: boolean;
+	// Hold the userinfo answer back this long (0 for at once).
+	userinfoDelayMs: number;
 	// Every id_token and code issued, so a test can check none were logged.
 	issued: string[];
 	// userinfo: what the userinfo endpoint answers for the access token this
@@ -105,6 +107,7 @@ export async function startFakeProvider(
 		discoveryStatus: 0,
 		issParameterSupported: false,
 		signWithUnknownKey: false,
+		userinfoDelayMs: 0,
 		issued: [],
 		authorize: (authorizationUrl, claims, userinfo) =>
 			issueCode(new URL(authorizationUrl).searchParams, claims, userinfo),
@@ -233,6 +236,9 @@ export async function startFakeProvider(
 			});
 		}
 		if (path === '/userinfo') {
+			if (provider.userinfoDelayMs) {
+				await new Promise((resolve) => setTimeout(resolve, provider.userinfoDelayMs));
+			}
 			const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
 			const info = accessTokens.get(token);
 			if (!info) return json(401, { error: 'invalid_token' });

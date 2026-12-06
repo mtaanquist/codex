@@ -287,6 +287,27 @@ describe('connecting a provider', () => {
 		expect((await identitiesOf(userId))[0].email).toBe('mixed.case@provider.test');
 	});
 
+	it('gives up on a slow userinfo answer well before the other requests would', async () => {
+		const userId = await makeUser('slow@example.com');
+		const { jar, authorizeUrl } = await startConnect(userId);
+		const { code, state } = provider.authorize(
+			authorizeUrl,
+			{ sub: 'sub-slow', auth_time: now() },
+			{ email: 'slow@provider.test', email_verified: true }
+		);
+		provider.userinfoDelayMs = oidc.USERINFO_TIMEOUT_MS + 1000;
+		const started = Date.now();
+		try {
+			// Connected without the email, which an identity does not need.
+			expect(await callback(jar, { code, state }, userId)).toEqual(linked('linked'));
+		} finally {
+			provider.userinfoDelayMs = 0;
+		}
+		expect(Date.now() - started).toBeLessThan(oidc.USERINFO_TIMEOUT_MS + 900);
+		expect((await identitiesOf(userId))[0].email).toBeNull();
+		expect(logs.some((line) => line.includes('oidc.userinfo_failed'))).toBe(true);
+	});
+
 	it('asks userinfo when the ID token email is only blank space', async () => {
 		const userId = await makeUser('blank@example.com');
 		const { jar, authorizeUrl } = await startConnect(userId);

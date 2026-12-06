@@ -301,8 +301,8 @@ provider with these settings:
   `email_verified`, `name`, `preferred_username` and `auth_time` from the ID
   token. When the ID token has no `email`, Codex asks the provider's userinfo
   endpoint for `email` and `email_verified`, and uses the answer only when its
-  `sub` matches the ID token's. Without an email from either, new accounts
-  cannot be made.
+  `sub` matches the ID token's, waiting at most two seconds for it. Without an
+  email from either, new accounts cannot be made.
 - **Fresh sign-in:** to connect the provider to an account and to confirm
   sensitive changes, Codex sends `prompt=login` and `max_age=0` and checks
   `auth_time`. The provider must honour these and return `auth_time` (OpenID

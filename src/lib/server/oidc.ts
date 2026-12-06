@@ -88,6 +88,9 @@ function warnOnce(event: string, fields: Record<string, unknown>) {
 // ---------- Discovery, cached in process ----------
 
 const DISCOVERY_TIMEOUT_SECONDS = 5;
+// The userinfo request is only a fallback for a missing email, and a sign-in
+// goes on without its answer, so it waits less than the other requests.
+export const USERINFO_TIMEOUT_MS = 2000;
 // After a failed discovery, the button stays hidden this long before the next
 // try, so a provider that is down is not asked again on every page view.
 const DISCOVERY_RETRY_MS = 60 * 1000;
@@ -118,13 +121,36 @@ async function discover(settings: OidcSettings): Promise<client.Configuration> {
 		client.enableNonRepudiationChecks,
 		...(settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [])
 	];
-	return await client.discovery(
+	const config = await client.discovery(
 		settings.issuer,
 		settings.clientId,
 		undefined,
 		settings.clientSecret ? client.ClientSecretBasic(settings.clientSecret) : client.None(),
 		{ timeout: DISCOVERY_TIMEOUT_SECONDS, execute }
 	);
+	// openid-client takes a fetch per configuration, not per call, so this one
+	// shortens the userinfo request alone and leaves every other request on
+	// the five seconds above.
+	config[client.customFetch] = userinfoTimeoutFetch(config.serverMetadata().userinfo_endpoint);
+	return config;
+}
+
+// A fetch that gives up on a request to the userinfo endpoint after
+// USERINFO_TIMEOUT_MS, on top of whatever signal the request already has.
+export function userinfoTimeoutFetch(
+	userinfoEndpoint: string | undefined,
+	// The same fetch openid-client would use; its body types are narrower than
+	// the DOM's but always ones fetch takes.
+	base: client.CustomFetch = (url, options) => fetch(url, options as RequestInit),
+	timeoutMs = USERINFO_TIMEOUT_MS
+): client.CustomFetch {
+	const target = userinfoEndpoint ? new URL(userinfoEndpoint).href : null;
+	return (url, options) => {
+		if (target === null || new URL(url).href !== target) return base(url, options);
+		const timeout = AbortSignal.timeout(timeoutMs);
+		const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+		return base(url, { ...options, signal });
+	};
 }
 
 // The provider's configuration, discovered once and kept. Null when OIDC is
