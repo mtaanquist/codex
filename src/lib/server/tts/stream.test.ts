@@ -36,10 +36,9 @@ describe('readErrorBody', () => {
 		expect(seen.closed).toBe(true);
 	});
 
-	it('does not split a multi-byte character at the limit into garbage', async () => {
+	it('leaves out a character the limit cuts in two', async () => {
 		const seen = { pulled: 0, closed: false };
-		// "e" with an acute accent is two bytes; the limit falls between them.
-		const text = await readErrorBody({ body: body(['abcé'], seen) }, 4);
-		expect(text.startsWith('abc')).toBe(true);
+		// e with an acute accent is two bytes; the limit falls between them.
+		expect(await readErrorBody({ body: body(['abc\u00e9'], seen) }, 4)).toBe('abc');
 	});
 });

@@ -206,6 +206,11 @@ export type AssistantChapterDraftData = {
 const NARRATION_FAILED_REASON =
 	'Something went wrong on this site. What was read by then is kept, so narrate again to carry on where it stopped.';
 
+// The notice for a narration the queue ended (an expiry, a shutdown).
+function narrationTimedOut(label: string): string {
+	return `Narrating ${label} stopped before the end because it took too long or the site restarted. Narrate again to carry on where it stopped.`;
+}
+
 // The first distinct thing that went wrong in a run, for the notification
 // title. The whole list rides on the job status the review modal polls.
 function firstFailure(failures: ReviewFailure[] | undefined): string {
@@ -837,15 +842,28 @@ export function createHandlers(deps: WorkerDeps) {
 						});
 					});
 				} catch (error) {
-					// Something unexpected (the database, the account deleted while it
-					// ran). pg-boss runs it again, and the retry skips what was saved;
-					// the last try settles as failed and says so.
-					logEvent('error', 'speech.narrate_failed', {
+					const stopped = job.signal.aborted;
+					logEvent(stopped ? 'warn' : 'error', 'speech.narrate_failed', {
 						userId,
 						storyId,
 						...(chapterId ? { chapterId } : {}),
+						stopped,
 						...errorFields(error)
 					});
+					// Thrown after a Stop or an expiry: treated as that stop, not as a
+					// failure.
+					if (stopped) {
+						if (runSignal?.reason instanceof WriterStopError) continue;
+						if (job.retryCount < job.retryLimit) throw error;
+						await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+							title: narrationTimedOut(label),
+							href
+						});
+						continue;
+					}
+					// Something unexpected (the database, the account deleted while it
+					// ran). pg-boss runs it again, and the retry skips what was saved;
+					// the last try settles as failed and says so.
 					if (job.retryCount < job.retryLimit) throw error;
 					await boss.complete(NARRATION_QUEUE, job.id, {
 						failed: true,
@@ -871,7 +889,7 @@ export function createHandlers(deps: WorkerDeps) {
 					// writer (see shouldNotifyWriter).
 					if (!job.signal.aborted || runSignal?.reason instanceof WriterStopError) continue;
 					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
-						title: `Narrating ${label} stopped before the end because it took too long or the site restarted. Narrate again to carry on where it stopped.`,
+						title: narrationTimedOut(label),
 						href
 					});
 					continue;

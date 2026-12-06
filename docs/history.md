@@ -31,7 +31,7 @@ it is kept; a reply passed straight through still keeps it, because
 cancelling the response body cannot close the connection while a read waits
 on the service (an async iterator queues `return()` behind a pending
 `next()`). Narrate stays focusable with `aria-disabled` while the estimate
-reloads after a 412. `account-voice.spec` signs in as `voice-e2e@example.com`.
+reloads after a 412. `account-voice.spec` signs in as `voice-e2e@example.com`. Follow-up lows from the PR review: a throw after a Stop or an expiry takes the stopped path rather than reporting a failure; `readErrorBody` drops a character the byte limit cuts; the deleted check runs before each paragraph bought (`scopeIsLive`, one query), so a trashed story stops buying within a paragraph; and the Voice page warns under the cap while there is no price, and the switch prompt says the cap stays.
 
 v4.3.0 review round 2 fixes (2026-12-06, `fix/v4-3-review-r2`, #2100 to
 #2107). Play now waits for the save only on a start from idle, and a press

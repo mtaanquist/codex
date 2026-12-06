@@ -93,7 +93,9 @@ export async function readErrorBody(
 			size += part.byteLength;
 			text += decoder.decode(part, { stream: true });
 		}
-		return text + decoder.decode();
+		// Cut at the limit: a character split there is left out, not shown
+		// as a replacement mark.
+		return text;
 	} finally {
 		await iterator.return?.();
 	}

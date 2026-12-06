@@ -557,8 +557,9 @@ you run yourself (see below).
   over. The month starts on the 1st in your own time zone. It needs a price:
   while a cap is set and the price is empty, nothing new is read in a service
   voice and narrating is not offered, until you enter a price or empty the
-  cap. Switching to another service or server clears the price, so enter the
-  new one afterwards. A paragraph counts once it has been sent to the service,
+  cap; the page shows a warning under the cap while this is so. Switching to
+  another service or server clears the price (the prompt says the cap stays),
+  so enter the new one afterwards. A paragraph counts once it has been sent to the service,
   even if you stop before its audio arrives. It is separate from the Assistant's
   spend cap, and voice costs are not counted against the Assistant's. Leave it
   empty for no cap. With a price set, enter 0 to stop anything new being

@@ -25,8 +25,10 @@ import { encryptSecret } from '../../src/lib/server/crypto';
 import { saveEgressPolicy } from '../../src/lib/server/llm/egress';
 import { saveSavedAudioLimit } from '../../src/lib/server/settings';
 import { saveChunk, type SpeechAudioStore } from '../../src/lib/server/tts/saved-audio';
+import { deleteChapter } from '../../src/lib/server/scene-lifecycle';
 import {
 	CHANGED_MESSAGE,
+	CHAPTER_DELETED_MESSAGE,
 	estimateNarration,
 	narrate,
 	NO_BUCKET_MESSAGE,
@@ -531,8 +533,19 @@ describe('narrate', () => {
 		};
 		const result = await run();
 		expect(result).toMatchObject({ outcome: 'deleted', message: STORY_DELETED_MESSAGE });
-		// The scene being read is finished; no other scene is read.
-		expect(speechCalls()).toHaveLength(texts(ONE).length);
+		// Nothing more is bought once the story is gone, even within the scene.
+		expect(speechCalls()).toHaveLength(1);
+	});
+
+	it('says the chapter was deleted when it is deleted while it runs', async () => {
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void deleteChapter(db, ownerId, chapterId).then(() => reply(req, res));
+		};
+		const result = await run({ chapter: true });
+		expect(result).toMatchObject({ outcome: 'deleted', message: CHAPTER_DELETED_MESSAGE });
+		expect(speechCalls()).toHaveLength(1);
 	});
 
 	it('counts only scenes with something to read', async () => {
@@ -639,7 +652,21 @@ describe('the narrate job', () => {
 		expect(await titles()).toEqual(['Narrating "Tides" stopped because the story was deleted.']);
 	});
 
-	function throwingHarness() {
+	it('says the chapter was deleted rather than finished', async () => {
+		const { handlers, completed } = harness();
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void deleteChapter(db, ownerId, chapterId).then(() => reply(req, res));
+		};
+		await handlers.narrate([job({ userId: ownerId, storyId, chapterId, timeZone: 'UTC' })]);
+		expect(completed[0].data).toMatchObject({ failed: true, reason: CHAPTER_DELETED_MESSAGE });
+		expect(await titles()).toEqual([
+			'Narrating "Tides: Arrival" stopped because the chapter was deleted.'
+		]);
+	});
+
+	function throwingHarness(state: string | null = null) {
 		const completed: { id: string; data: unknown }[] = [];
 		const boss = {
 			async complete(_queue: string, id: string, data: unknown) {
@@ -650,7 +677,7 @@ describe('the narrate job', () => {
 				return null;
 			},
 			async getJobById() {
-				return null;
+				return state ? { state, startedOn: new Date() } : null;
 			}
 		} as unknown as WorkerDeps['boss'];
 		const handlers = createHandlers({
@@ -658,13 +685,35 @@ describe('the narrate job', () => {
 			boss,
 			origin: 'https://codex.test',
 			services: {
-				narrate: async () => {
+				narrate: async (_db, input) => {
+					// After a stop, wait for the run signal to settle as the real
+					// run would before its read fails.
+					if (input.signal?.aborted === false && state) {
+						await new Promise((resolve) => setTimeout(resolve, 20));
+					}
 					throw new Error('connection terminated');
 				}
 			}
 		});
 		return { handlers, completed };
 	}
+
+	it('says nothing when it throws after the writer stopped it', async () => {
+		const { handlers, completed } = throwingHarness('cancelled');
+		await handlers.narrate([expiredJob(2)]);
+		expect(completed).toEqual([]);
+		expect(await titles()).toEqual([]);
+	});
+
+	it('treats a throw after an expiry as the expiry, not as a failure', async () => {
+		const { handlers, completed } = throwingHarness('active');
+		await expect(handlers.narrate([expiredJob(0)])).rejects.toThrow('connection terminated');
+		expect(await titles()).toEqual([]);
+		await handlers.narrate([expiredJob(2)]);
+		expect(completed).toEqual([]);
+		const [title] = await titles();
+		expect(title).toMatch(/^Narrating "Tides" stopped before the end because it took too long/);
+	});
 
 	it('runs again after an unexpected error, saying nothing until the last try', async () => {
 		const { handlers, completed } = throwingHarness();

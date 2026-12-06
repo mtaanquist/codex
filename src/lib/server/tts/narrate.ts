@@ -359,6 +359,22 @@ function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string 
 export const STORY_DELETED_MESSAGE = 'The story was deleted, so narrating stopped.';
 export const CHAPTER_DELETED_MESSAGE = 'The chapter was deleted, so narrating stopped.';
 
+// Whether the writer's story is live and, when a chapter is narrated, the
+// chapter is still in it. One query, run before each paragraph bought.
+async function scopeIsLive(db: Database, userId: string, scope: NarrationScope): Promise<boolean> {
+	const where = [eq(stories.id, scope.storyId), eq(stories.ownerId, userId), storyIsLive()];
+	if (scope.chapterId) {
+		where.push(
+			sql`exists (select 1 from ${chapters} where ${chapters.id} = ${scope.chapterId} and ${chapters.storyId} = ${stories.id})`
+		);
+	}
+	const rows = await db
+		.select({ id: stories.id })
+		.from(stories)
+		.where(and(...where));
+	return rows.length > 0;
+}
+
 // The message for a story or chapter deleted since the run began, or null
 // while both are still there.
 async function scopeDeleted(
@@ -366,7 +382,7 @@ async function scopeDeleted(
 	userId: string,
 	scope: NarrationScope
 ): Promise<string | null> {
-	if (await narrationLabel(db, userId, scope)) return null;
+	if (await scopeIsLive(db, userId, scope)) return null;
 	if (scope.chapterId && (await narrationLabel(db, userId, { storyId: scope.storyId }))) {
 		return CHAPTER_DELETED_MESSAGE;
 	}
@@ -476,6 +492,10 @@ export async function narrate(
 				continue;
 			}
 			if (signal?.aborted) return end('stopped');
+			// Checked before each paragraph bought, so a story or chapter deleted
+			// partway through a scene stops the buying at once.
+			const deleted = await scopeDeleted(db, userId, scope);
+			if (deleted) return end('deleted', { message: deleted });
 			const saving = await audioSaving(db, userId);
 			if (saving !== 'save') {
 				return end('limit', { message: saving === 'off' ? SAVING_OFF_MESSAGE : LIMIT_MESSAGE });
