@@ -899,12 +899,11 @@ export function createHandlers(deps: WorkerDeps) {
 				}
 				let title: string;
 				if (result.outcome === 'done') {
-					title =
-						result.scenes === 0
-							? `There was no text to narrate in ${label}, so nothing was read.`
-							: result.made === 0
-								? `Everything in ${label} was narrated already, so nothing new was read.`
-								: `Finished narrating ${label}. Press Play in a scene to listen.`;
+					title = result.empty
+						? `There was no text to narrate in ${label}, so nothing was read.`
+						: result.made === 0
+							? `Everything in ${label} was narrated already, so nothing new was read.`
+							: `Finished narrating ${label}. Press Play in a scene to listen.`;
 				} else {
 					await boss.complete(NARRATION_QUEUE, job.id, {
 						failed: true,

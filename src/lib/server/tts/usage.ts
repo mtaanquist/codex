@@ -8,7 +8,9 @@ import { speechUsage } from '../db/schema.ts';
 // time zone, plus the request about to go out must fit under it. The row is
 // written before the request is sent, under a per-account lock, so two tabs
 // listening at once take turns and cannot both pass the check for the last of
-// the allowance.
+// the allowance. A row saved while no price was set has no cost and does not
+// count toward the cap: pricing it now would charge characters read on another
+// (perhaps free) service at this one's price.
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -28,22 +30,10 @@ function thisMonth(timeZone: string) {
 	);
 }
 
-// Rows saved while no price was set have no cost; with a price given they
-// count at it, so characters read before the price was entered still count
-// against a cap set later.
-async function spentThisMonth(
-	db: Database | Tx,
-	userId: string,
-	timeZone: string,
-	pricePer1kCharsUsd?: number
-) {
-	const unpriced =
-		pricePer1kCharsUsd === undefined
-			? sql`0`
-			: sql`${speechUsage.characters}::float8 * ${pricePer1kCharsUsd}::float8 / 1000`;
+async function spentThisMonth(db: Database | Tx, userId: string, timeZone: string) {
 	const [row] = await db
 		.select({
-			costUsd: sql<number>`coalesce(sum(coalesce(${speechUsage.costUsd}, ${unpriced})), 0)::float8`,
+			costUsd: sql<number>`coalesce(sum(${speechUsage.costUsd}), 0)::float8`,
 			characters: sql<number>`coalesce(sum(${speechUsage.characters}), 0)::float8`
 		})
 		.from(speechUsage)
@@ -51,15 +41,9 @@ async function spentThisMonth(
 	return { costUsd: row?.costUsd ?? 0, characters: row?.characters ?? 0 };
 }
 
-// This month's speech spend and characters, for the account page and the
-// narration estimate, with unpriced rows at the given price.
-export function speechSpendThisMonth(
-	db: Database,
-	userId: string,
-	timeZone: string,
-	pricePer1kCharsUsd?: number
-) {
-	return spentThisMonth(db, userId, timeZone, pricePer1kCharsUsd);
+// This month's speech spend and characters, for the account page and tests.
+export function speechSpendThisMonth(db: Database, userId: string, timeZone: string) {
+	return spentThisMonth(db, userId, timeZone);
 }
 
 export type SpeechReservationInput = {
@@ -101,7 +85,7 @@ export async function reserveSpeech(
 			);
 			// Read after the lock: under read committed this statement sees every
 			// reservation committed by a request that held the lock before.
-			const spent = await spentThisMonth(tx, input.userId, input.timeZone, price);
+			const spent = await spentThisMonth(tx, input.userId, input.timeZone);
 			if (spent.costUsd + cost > cap + 1e-9) {
 				return {
 					ok: false,

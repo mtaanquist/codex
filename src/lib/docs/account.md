@@ -559,8 +559,9 @@ you run yourself (see below).
   voice and narrating is not offered, until you enter a price or empty the
   cap; the page shows a warning under the cap while this is so. Switching to
   another service or server clears the price (the prompt says the cap stays),
-  so enter the new one afterwards. Characters read this month while no price
-  was set count at the price you have now. A paragraph counts once it has been sent to the service,
+  so enter the new one afterwards. The cap counts only what was read while a
+  price was set: characters read with the price empty are counted but cost
+  nothing toward it. A paragraph counts once it has been sent to the service,
   even if you stop before its audio arrives. It is separate from the Assistant's
   spend cap, and voice costs are not counted against the Assistant's. Leave it
   empty for no cap. With a price set, enter 0 to stop anything new being

@@ -64,8 +64,9 @@ export type PlayerState = {
 	// replace it with the service voice.
 	voicePicked: boolean;
 	// The lookup on open found no service voice and the browser has no voices
-	// of its own, so there is nothing to read with.
-	noVoice: boolean;
+	// of its own, so there is nothing to read with: 'unreachable' when the
+	// lookup failed, 'none' when it found none.
+	noVoice: 'unreachable' | 'none' | null;
 };
 
 export type PlayerEvent =
@@ -80,7 +81,8 @@ export type PlayerEvent =
 	| { type: 'close' }
 	| { type: 'voiceChanged'; voice: Voice }
 	// The service voice lookup: on open, or a later refresh after a refusal.
-	| { type: 'serviceVoice'; available: boolean }
+	// unreachable: the lookup failed (the server could not be reached).
+	| { type: 'serviceVoice'; available: boolean; unreachable?: boolean }
 	| { type: 'saveDone'; turn: number }
 	| { type: 'saveSlow'; turn: number }
 	| { type: 'loaded'; turn: number; count: number }
@@ -120,7 +122,7 @@ export function initialPlayer({
 		empty: false,
 		slowSave: false,
 		voicePicked: false,
-		noVoice: false
+		noVoice: null
 	};
 }
 
@@ -271,7 +273,12 @@ export function stepPlayer(
 						...state,
 						status: 'idle',
 						voice: event.available && !state.voicePicked ? 'service' : state.voice,
-						noVoice: !event.available && !state.deviceAvailable
+						noVoice:
+							event.available || state.deviceAvailable
+								? null
+								: event.unreachable
+									? 'unreachable'
+									: 'none'
 					},
 					effects: []
 				};

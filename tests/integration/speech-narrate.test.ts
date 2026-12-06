@@ -446,6 +446,33 @@ describe('narrate', () => {
 		expect(await db.select().from(speechUsage)).toHaveLength(2);
 	});
 
+	it('keeps a reply when it is stopped after the service answered, while the usage is settled', async () => {
+		const controller = new AbortController();
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 2) return reply(req, res);
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-2' });
+			res.write('AUDIO-');
+			setTimeout(() => controller.abort(), 100);
+			setTimeout(() => res.end('BYTES'), 500);
+		};
+		// Settling the usage takes a while, so the Stop lands during it, while
+		// the rest of the reply is still on its way.
+		await pool.query(`create function test_slow_settle() returns trigger language plpgsql as $$
+			begin perform pg_sleep(0.3); return new; end $$`);
+		await pool.query(`create trigger test_slow_settle before update on speech_usage
+			for each row execute function test_slow_settle()`);
+		try {
+			const result = await run({ signal: controller.signal });
+			expect(result).toMatchObject({ outcome: 'stopped', made: 2 });
+			expect(await savedRows()).toHaveLength(2);
+			expect(speechCalls()).toHaveLength(2);
+		} finally {
+			await pool.query('drop trigger if exists test_slow_settle on speech_usage');
+			await pool.query('drop function if exists test_slow_settle()');
+		}
+	});
+
 	it('gives up on a reply that goes silent partway, saving nothing', async () => {
 		handler = (_req, res) => {
 			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-1' });
@@ -744,6 +771,20 @@ describe('the narrate job', () => {
 		await handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })]);
 		expect(await titles()).toEqual([
 			'There was no text to narrate in "Tides", so nothing was read.'
+		]);
+	});
+
+	it('does not say there was no text when every scene was deleted while it ran', async () => {
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void pool.query('delete from scenes where chapter_id is null').then(() => reply(req, res));
+		};
+		await db.delete(scenes).where(eq(scenes.chapterId, chapterId));
+		const { handlers } = harness();
+		await handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })]);
+		expect(await titles()).toEqual([
+			'Everything in "Tides" was narrated already, so nothing new was read.'
 		]);
 	});
 

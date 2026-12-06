@@ -94,8 +94,6 @@
 	let serviceError = $state<string | null>(null);
 	// A note from the service voice that does not stop playback.
 	let serviceNotice = $state<string | null>(null);
-	// The voice lookup on open failed (the server could not be reached).
-	let lookupFailed = $state(false);
 
 	// The parent shows Listen without the browser's speech API only when a
 	// service voice is set up; the device voices are then left out.
@@ -130,6 +128,7 @@
 	onMount(() => {
 		const audio = new Audio();
 		const controller = new AbortController();
+		let unreachable = false;
 		loadPlayerVoice(sceneId, controller.signal)
 			.then(({ service: found, deviceVoiceName, notice: why }) => {
 				hint = deviceVoiceName || null;
@@ -160,9 +159,11 @@
 			})
 			.catch(() => {
 				// Without it the device voices still read, if the browser has any.
-				if (!controller.signal.aborted) lookupFailed = true;
+				unreachable = true;
 			})
-			.finally(() => player.dispatch({ type: 'serviceVoice', available: server !== null }));
+			.finally(() =>
+				player.dispatch({ type: 'serviceVoice', available: server !== null, unreachable })
+			);
 		let settle: ReturnType<typeof setTimeout> | undefined;
 		const stopWatching = deviceOk
 			? watchDeviceVoices((list) => {
@@ -216,7 +217,7 @@
 		queue.status === 'playing' || queue.status === 'paused' || queue.status === 'saving'
 	);
 	const noVoiceMessage = $derived(
-		lookupFailed
+		queue.noVoice === 'unreachable'
 			? 'Your voice settings could not be reached, so there is no voice to read with. Close the player and open it again to try again.'
 			: 'This browser has no voices of its own. Pick a voice service and a voice in your Voice settings.'
 	);
@@ -242,7 +243,7 @@
 				type="button"
 				title={playing ? 'Pause' : 'Play'}
 				aria-label={playing ? 'Pause' : 'Play'}
-				aria-disabled={!playing && (waiting || queue.noVoice)}
+				aria-disabled={!playing && (waiting || queue.noVoice !== null)}
 				onclick={playing ? player.pause : play}
 			>
 				<Icon name={playing ? 'pause' : 'play'} size={15} />

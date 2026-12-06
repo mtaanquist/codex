@@ -369,28 +369,28 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 		expect(await speechSpendThisMonth(db, ownerId, 'UTC')).toEqual({ costUsd: 0, characters: 20 });
 	});
 
-	it('counts characters read before a price was set at the price now, against the cap', async () => {
-		// 990 characters read with no price, then a $1 price and a $1 cap.
+	it('counts only spend made while a price was set toward the cap', async () => {
+		// 500k characters read on a free server with no price, then a service
+		// with a $1 price and a $1 cap: those characters cost nothing toward it.
 		await db.insert(speechUsage).values({
 			userId: ownerId,
-			provider: 'elevenlabs',
-			model: MODEL,
-			voiceId: 'voice-1',
-			characters: 990,
-			estimated: false,
+			provider: 'openai-compatible',
+			model: 'kokoro',
+			voiceId: 'af_sky',
+			characters: 500_000,
+			estimated: true,
 			pricePer1kCharsUsd: null,
 			costUsd: null
 		});
 		await setVoice(ownerId, { pricePer1kCharsUsd: 1, spendCapUsd: 1 });
-		expect(await speechSpendThisMonth(db, ownerId, 'UTC', 1)).toEqual({
-			costUsd: 0.99,
-			characters: 990
+		expect(await speechSpendThisMonth(db, ownerId, 'UTC')).toEqual({
+			costUsd: 0,
+			characters: 500_000
 		});
-		// "The first paragraph." is 20 characters: $0.02, over the $0.01 left.
 		const res = await listen(0);
-		expect(res.status).toBe(402);
-		expect((await res.json()).kind).toBe('cap');
-		expect(seen).toHaveLength(0);
+		expect(res.status).toBe(200);
+		await res.text();
+		expect(seen).toHaveLength(1);
 	});
 
 	it('says why in plain words when the service refuses, and records nothing', async () => {

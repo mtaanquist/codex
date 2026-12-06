@@ -213,7 +213,6 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		if (pending) totpSetup = { ...pending, qr: await QRCode.toDataURL(pending.otpauthUri) };
 	}
 	const embeddings = await embeddingsView(db, user.id);
-	const voice = await voiceView(db, user.id);
 
 	return {
 		displayName: user.displayName,
@@ -252,14 +251,9 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		embeddingProviders: EMBEDDING_PRESETS,
 		// The Voice section: the speech service settings without the key, and
 		// the services on offer.
-		voice,
+		voice: await voiceView(db, user.id),
 		// What listening has cost this calendar month, in the writer's zone.
-		voiceSpend: await speechSpendThisMonth(
-			db,
-			user.id,
-			requestTimeZone(cookies),
-			voice.pricePer1kCharsUsd
-		),
+		voiceSpend: await speechSpendThisMonth(db, user.id, requestTimeZone(cookies)),
 		speechProviders: SPEECH_PRESETS,
 		secretsAvailable: secretsAvailable(),
 		// The search index of each universe. With embeddings off, only the

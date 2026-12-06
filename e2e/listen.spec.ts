@@ -497,13 +497,22 @@ test('Stop while Play waits for the save keeps the player stopped', async ({ pag
 		await expect.poll(() => saves, { timeout: 10_000 }).toBeGreaterThanOrEqual(count);
 		await expect(page.locator('.saved')).toHaveText(/Saved just now/);
 	};
+	// No chunk request follows: the count holds over a few page round trips
+	// after the save landed.
+	const noChunkFollows = async (expected: number) => {
+		for (let i = 0; i < 3; i++) {
+			expect(chunks).toBe(expected);
+			await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+		}
+		expect(chunks).toBe(expected);
+	};
 
 	// From idle: Stop during the wait means nothing starts once the save lands.
 	await edit(' More.');
 	await player.getByRole('button', { name: 'Play', exact: true }).click();
 	await player.getByRole('button', { name: 'Stop', exact: true }).click();
 	await settle(1);
-	expect(chunks).toBe(0);
+	await noChunkFollows(0);
 	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 
 	// Paused: Play resumes at once without waiting, and a Stop then holds.
@@ -519,7 +528,7 @@ test('Stop while Play waits for the save keeps the player stopped', async ({ pag
 	await player.getByRole('button', { name: 'Stop', exact: true }).click();
 	const asked = chunks;
 	await settle(before + 1);
-	expect(chunks).toBe(asked);
+	await noChunkFollows(asked);
 	await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 	await expect(player).toContainText('Paragraph 1 of 2');
 

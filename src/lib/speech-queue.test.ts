@@ -356,14 +356,19 @@ describe('stepPlayer: switching voice', () => {
 	it('has nothing to read with when the lookup on open finds no service voice and the browser has none', () => {
 		const opening = initialPlayer({ deviceAvailable: false, loading: true });
 		const none = play(opening, [{ type: 'serviceVoice', available: false }]);
-		expect(none.state).toMatchObject({ status: 'idle', noVoice: true });
+		expect(none.state).toMatchObject({ status: 'idle', noVoice: 'none' });
 		expect(play(none.state, [ev('play'), { type: 'play', count: 3 }]).state).toBe(none.state);
+		const failedLookup = play(opening, [
+			{ type: 'serviceVoice', available: false, unreachable: true }
+		]);
+		expect(failedLookup.state).toMatchObject({ status: 'idle', noVoice: 'unreachable' });
 		const found = play(opening, [{ type: 'serviceVoice', available: true }]).state;
-		expect(found).toMatchObject({ voice: 'service', noVoice: false });
+		expect(found).toMatchObject({ voice: 'service', noVoice: null });
 		const withDevice = initialPlayer({ loading: true });
-		expect(play(withDevice, [{ type: 'serviceVoice', available: false }]).state.noVoice).toBe(
-			false
-		);
+		expect(
+			play(withDevice, [{ type: 'serviceVoice', available: false, unreachable: true }]).state
+				.noVoice
+		).toBeNull();
 	});
 
 	it('keeps the service voice when it goes away and the browser has no voices', () => {

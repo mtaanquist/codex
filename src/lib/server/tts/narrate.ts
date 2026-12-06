@@ -325,7 +325,7 @@ export async function estimateNarration(
 		}
 	}
 	const [spent, credits] = await Promise.all([
-		speechSpendThisMonth(db, userId, opts.timeZone, ready.pricePer1kCharsUsd),
+		speechSpendThisMonth(db, userId, opts.timeZone),
 		chars > 0 ? remainingCredits(db, ready, opts.http) : Promise.resolve(null)
 	]);
 	return {
@@ -362,6 +362,9 @@ export type NarrationResult = {
 	completed: number;
 	// Chunks read by the service and saved in this run.
 	made: number;
+	// Nothing in the scope had text to read when the run began (scenes can
+	// also drop to 0 when every scene is deleted while it runs).
+	empty?: boolean;
 };
 
 function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string {
@@ -500,6 +503,7 @@ export async function narrate(
 	if (!('ok' in first)) return result;
 	const sceneIds = (await scopeScenes(db, userId, scope, first.voice)).map((scene) => scene.id);
 	result.scenes = sceneIds.length;
+	if (sceneIds.length === 0) result.empty = true;
 	const report = () =>
 		input.onProgress?.({ completed: result.completed, total: result.scenes }).catch((error) => {
 			logEvent('warn', 'speech.narrate_progress', errorFields(error));
@@ -559,6 +563,7 @@ export async function narrate(
 			// and the run stops after it, as listening does (see keepWhole).
 			const upstream = new AbortController();
 			const stop = () => upstream.abort(signal?.reason);
+			const detach = () => signal?.removeEventListener('abort', stop);
 			if (signal?.aborted) stop();
 			else signal?.addEventListener('abort', stop, { once: true });
 			let spoken: Awaited<ReturnType<typeof speakChunk>>;
@@ -578,12 +583,13 @@ export async function narrate(
 						text: chunk.text,
 						previousIds,
 						timeZone: input.timeZone,
-						signal: upstream.signal
+						signal: upstream.signal,
+						onAnswered: detach
 					},
 					{ http: deps.http }
 				);
 			} finally {
-				signal?.removeEventListener('abort', stop);
+				detach();
 			}
 			if (!spoken.ok) {
 				if (spoken.kind === 'cap') {
