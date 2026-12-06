@@ -454,7 +454,11 @@ primitive's own class too, but do not copy the pattern.
 ### Forms
 
 - Wrapper: `.field` with a `<label>`, optional `.field-hint`, laid out with
-  `.field-grid` when two-up. Action row: `.settings-actions`.
+  `.field-grid` when two-up. Action row: `.settings-actions`. Under a list in
+  a card, a row of compact fields with their button (add a passkey, connect a
+  provider) is `.settings-actions.start`, which starts at the left and wraps;
+  its fields are `.input.short`. Do not set `justify-content` or a field
+  `max-width` inline.
 - A group of fields under a heading: a `<fieldset class="field-set">` whose
   `<legend>` is the small uppercase heading (the review window's options, the
   Assistant preferences). Do not restyle the legend locally; set only the

@@ -104,9 +104,15 @@ async function run(handler: unknown, ev: unknown): Promise<string> {
 }
 
 // A sign-in round trip: start, sign in at the provider as `claims`, come back.
-async function signIn(claims: Record<string, unknown>, jar: Jar = cookieJar()) {
+// userinfo: what the provider's userinfo endpoint answers, when it differs
+// from the ID token.
+async function signIn(
+	claims: Record<string, unknown>,
+	jar: Jar = cookieJar(),
+	userinfo?: Record<string, unknown>
+) {
 	const authorizeUrl = await run(startRoute.GET, event('/login/oidc', jar));
-	const { code, state } = provider.authorize(authorizeUrl, claims);
+	const { code, state } = provider.authorize(authorizeUrl, claims, userinfo);
 	const location = await run(
 		callbackRoute.GET,
 		event(`/login/oidc/callback?${new URLSearchParams({ code, state })}`, jar)
@@ -256,6 +262,47 @@ describe('new accounts through the provider', () => {
 			'/login?oidc_error=no_email'
 		);
 		expect(await db.select().from(users)).toHaveLength(0);
+	});
+
+	it('reads the email from userinfo when the ID token has none', async () => {
+		await saveSignupMode(db, 'open');
+		const { location } = await signIn({ sub: 'info-1', name: 'Info Only' }, cookieJar(), {
+			email: 'Info@Example.com',
+			email_verified: true
+		});
+		expect(location).toBe('/');
+		expect(await userByEmail('info@example.com')).toMatchObject({ displayName: 'Info Only' });
+	});
+
+	it('keeps the email_verified rule for an email from userinfo', async () => {
+		await saveSignupMode(db, 'open');
+		const { location } = await signIn({ sub: 'info-2' }, cookieJar(), {
+			email: 'unchecked-info@example.com'
+		});
+		expect(location).toBe('/login?oidc_error=email_unverified');
+		expect(await db.select().from(users)).toHaveLength(0);
+	});
+
+	it('ignores a userinfo answer about another subject', async () => {
+		await saveSignupMode(db, 'open');
+		const { location } = await signIn({ sub: 'info-3' }, cookieJar(), {
+			sub: 'someone-else',
+			email: 'someone@example.com',
+			email_verified: true
+		});
+		expect(location).toBe('/login?oidc_error=no_email');
+		expect(await db.select().from(users)).toHaveLength(0);
+	});
+
+	it('does not ask userinfo when the ID token has the email', async () => {
+		await saveSignupMode(db, 'open');
+		const before = provider.hits.get('/userinfo') ?? 0;
+		await signIn({ sub: 'info-4', email: 'token@example.com', email_verified: true }, cookieJar(), {
+			email: 'other@example.com',
+			email_verified: true
+		});
+		expect(provider.hits.get('/userinfo') ?? 0).toBe(before);
+		expect(await userByEmail('token@example.com')).toBeTruthy();
 	});
 
 	it('says what happens next on the login page', async () => {
@@ -568,10 +615,29 @@ describe('confirming with the provider', () => {
 
 	it('is not offered to an account with no provider connected', async () => {
 		const me = await signedInUser('unlinked@example.com', null);
+		// No password either: pointed to the password reset email.
 		expect(await startReauth(me.locals, cookieJar())).toMatchObject({
 			continueTo: undefined,
 			status: 400,
+			message: expect.stringContaining('"Forgot your password?"')
+		});
+		await db
+			.update(users)
+			.set({ passwordHash: await hashPassword('a password') })
+			.where(eq(users.id, me.userId));
+		expect(await startReauth(me.locals, cookieJar())).toMatchObject({
+			status: 400,
 			message: 'No sign-in provider is connected to this account. Use your password instead.'
 		});
+	});
+
+	it('is not offered through an identity at a provider no longer configured', async () => {
+		const me = await signedInUser('moved@example.com', null);
+		await db
+			.insert(userIdentities)
+			.values({ userId: me.userId, issuer: 'https://old.example.com', subject: 'moved-sub' });
+		const started = await startReauth(me.locals, cookieJar());
+		expect(started.continueTo).toBeUndefined();
+		expect(started.status).toBe(400);
 	});
 });

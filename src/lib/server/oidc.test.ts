@@ -1,11 +1,13 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
 	accountReturnPath,
 	authorizationUrlAllowed,
 	challengeIsFor,
 	OIDC_CHALLENGE_TTL_MS,
 	oidcErrorMessage,
+	oidcLinkMessage,
 	oidcNoticeMessage,
+	providerEmail,
 	provisionedDisplayName,
 	signedInDuringFlow,
 	type OidcClaims,
@@ -91,6 +93,8 @@ describe('OIDC challenge cookie', () => {
 });
 
 describe('oidcSettings', () => {
+	const KEY = { APP_SECRET: 'a-key' };
+
 	it('is off with nothing set', () => {
 		expect(oidcSettings({})).toBeNull();
 	});
@@ -99,6 +103,7 @@ describe('oidcSettings', () => {
 		const s = oidcSettings({
 			OIDC_ISSUER: 'https://id.example.com',
 			OIDC_CLIENT_ID: 'codex',
+			...KEY,
 			OIDC_CLIENT_SECRET: 's3cret',
 			OIDC_NAME: 'Pocket ID'
 		});
@@ -107,24 +112,43 @@ describe('oidcSettings', () => {
 	});
 
 	it('treats a missing secret as a public client and names the button by host', () => {
-		const s = oidcSettings({ OIDC_ISSUER: 'https://id.example.com/', OIDC_CLIENT_ID: 'codex' });
+		const s = oidcSettings({
+			OIDC_ISSUER: 'https://id.example.com/',
+			OIDC_CLIENT_ID: 'codex',
+			...KEY
+		});
 		expect(s?.clientSecret).toBeNull();
 		expect(s?.name).toBe('id.example.com');
 	});
 
 	it('is off when half set or malformed', () => {
 		expect(oidcSettings({ OIDC_ISSUER: 'https://id.example.com' })).toBeNull();
-		expect(oidcSettings({ OIDC_CLIENT_ID: 'codex' })).toBeNull();
-		expect(oidcSettings({ OIDC_ISSUER: 'not a url', OIDC_CLIENT_ID: 'codex' })).toBeNull();
+		expect(oidcSettings({ OIDC_CLIENT_ID: 'codex', ...KEY })).toBeNull();
+		expect(oidcSettings({ OIDC_ISSUER: 'not a url', OIDC_CLIENT_ID: 'codex', ...KEY })).toBeNull();
+	});
+
+	it('is off without APP_SECRET, which seals the round trip, and logs why', () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const warned = vi.spyOn(console, 'log').mockImplementation(() => {});
+		expect(
+			oidcSettings({ OIDC_ISSUER: 'https://nosecret.example.com', OIDC_CLIENT_ID: 'c' })
+		).toBeNull();
+		const lines = [...logged.mock.calls, ...warned.mock.calls].map((call) => String(call[0]));
+		expect(
+			lines.some((line) => line.includes('oidc.config_invalid') && line.includes('app_secret'))
+		).toBe(true);
+		vi.restoreAllMocks();
 	});
 
 	it('wants HTTPS except on this machine', () => {
-		expect(oidcSettings({ OIDC_ISSUER: 'http://id.example.com', OIDC_CLIENT_ID: 'c' })).toBeNull();
 		expect(
-			oidcSettings({ OIDC_ISSUER: 'http://127.0.0.1:9000', OIDC_CLIENT_ID: 'c' })
+			oidcSettings({ OIDC_ISSUER: 'http://id.example.com', OIDC_CLIENT_ID: 'c', ...KEY })
+		).toBeNull();
+		expect(
+			oidcSettings({ OIDC_ISSUER: 'http://127.0.0.1:9000', OIDC_CLIENT_ID: 'c', ...KEY })
 		).not.toBeNull();
 		expect(
-			oidcSettings({ OIDC_ISSUER: 'http://localhost:9000', OIDC_CLIENT_ID: 'c' })
+			oidcSettings({ OIDC_ISSUER: 'http://localhost:9000', OIDC_CLIENT_ID: 'c', ...KEY })
 		).not.toBeNull();
 	});
 });
@@ -229,5 +253,39 @@ describe('authorizationUrlAllowed', () => {
 		['data:text/html,hi', false]
 	])('%s', (url, allowed) => {
 		expect(authorizationUrlAllowed(new URL(url))).toBe(allowed);
+	});
+});
+
+describe('providerEmail', () => {
+	it('keeps an address of at most 254 characters, trimmed', () => {
+		expect(providerEmail(' me@provider.test ')).toBe('me@provider.test');
+		const longest = `${'a'.repeat(64)}@${'b'.repeat(184)}.test`;
+		expect(longest).toHaveLength(254);
+		expect(providerEmail(longest)).toBe(longest);
+		expect(providerEmail(`a${longest}`)).toBeNull();
+	});
+
+	it('drops anything that is not an address', () => {
+		expect(providerEmail('Call me at 555-0100, I am your admin')).toBeNull();
+		expect(providerEmail('')).toBeNull();
+		expect(providerEmail(null)).toBeNull();
+		expect(providerEmail(42)).toBeNull();
+	});
+});
+
+describe('oidcLinkMessage', () => {
+	it('names the provider account that was connected', () => {
+		expect(oidcLinkMessage('linked', 'Test ID', 'me@provider.test')).toEqual({
+			ok: true,
+			text: 'Test ID is connected as me@provider.test. You can now sign in with it.'
+		});
+		expect(oidcLinkMessage('linked', 'Test ID')?.text).toBe(
+			'Test ID is connected. You can now sign in with it.'
+		);
+	});
+
+	it('says what to do when the provider skipped the fresh sign-in', () => {
+		expect(oidcLinkMessage('stale', 'Test ID')).toMatchObject({ ok: false });
+		expect(oidcLinkMessage('stale', 'Test ID')?.text).toContain('Sign out of Test ID');
 	});
 });

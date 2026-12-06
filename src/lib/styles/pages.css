@@ -719,6 +719,12 @@
 	gap: 10px;
 	margin-top: var(--space-5);
 }
+/* A row of fields with their button, under a list in a card (add a passkey,
+   connect a provider): starts at the left and wraps on a narrow card. */
+.settings-actions.start {
+	justify-content: flex-start;
+	flex-wrap: wrap;
+}
 
 /* accent swatch picker (account -> display) */
 .swatch-row {

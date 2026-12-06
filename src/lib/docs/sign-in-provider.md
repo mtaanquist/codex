@@ -43,8 +43,16 @@ the provider, or use "Confirm with" at the top of the page, see below) and
 select Disconnect.
 
 You can only disconnect while you still have another way to sign in: a
-password, a passkey, or another connected provider account. If you have none of
-these, the page says so. Set a password or add a passkey first.
+password or a passkey. If you have neither, the page says so. Set a password or
+add a passkey first.
+
+An account without a password cannot disconnect the provider at all, even with
+a passkey, because the provider is then its only way to confirm changes. Set a
+password first (see "Accounts without a password" below), then disconnect.
+
+If this instance stops using a provider you connected, the Security page still
+lists it so you can disconnect it, but it no longer signs you in or confirms
+changes.
 
 ## New accounts
 
@@ -80,15 +88,24 @@ password, set one:
 You can also select "Forgot your password?" on the sign-in page, which emails
 you a link to set one.
 
+If this instance stops using its provider while your account has no password,
+the Security page says that nothing there can be confirmed. Sign out, select
+"Forgot your password?" on the sign-in page, and follow the link in the email
+to set a password. If no email arrives, ask whoever runs this instance.
+
 ## Confirming changes with the provider
 
 Some changes ask you to confirm it is you first: changing your email or
 password, turning two-factor on or off, new recovery codes, adding or removing a
-passkey, connecting or disconnecting a provider, signing out other devices,
-deleting the account, letting apps connect, and personal access tokens.
+passkey, disconnecting a provider, signing out other devices, deleting the
+account, letting apps connect, and personal access tokens.
 
-With a provider connected, you can confirm with it instead of typing your
-password into each form:
+With a provider connected, you can confirm any of these with it instead of
+typing your password into each form. Connecting a provider is different: it
+always asks for your password, and your authenticator code if you use
+two-factor authentication.
+
+To confirm with the provider:
 
 1. At the top of the Security section (or Connected apps), select "Confirm
    with" followed by the provider's name.

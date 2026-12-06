@@ -6,6 +6,7 @@
 	import ExportPanel from '#lib/components/ExportPanel.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { enhance } from '#lib/enhance';
+	import { confirmSubmit } from '#lib/confirm.svelte';
 	import { applyAction, type SubmitFunction } from '$app/forms';
 	import ReauthField from './ReauthField.svelte';
 	import ReauthPanel from './ReauthPanel.svelte';
@@ -184,9 +185,11 @@
 			<p class="settings-group-subtitle">
 				{#if data.reauth.hasPassword}
 					Change the password you use to sign in.
+				{:else if data.reauth.provider}
+					You sign in with {data.reauth.provider} and have no password here. Set one to also sign in with
+					your email and a password.
 				{:else}
-					You sign in with {data.reauth.provider ?? 'an outside provider'} and have no password here.
-					Set one to also sign in with your email and a password.
+					You have no password here.
 				{/if}
 			</p>
 		</header>
@@ -285,8 +288,10 @@
 						Scan the code, then enter a code to confirm.
 					{:else if !data.twoFactor.available}
 						Two-factor authentication is not set up on this instance.
-					{:else}
+					{:else if data.reauth.hasPassword}
 						Not enabled. Anyone with your password can sign in.
+					{:else}
+						Not enabled.
 					{/if}
 				</p>
 			</div>
@@ -299,7 +304,17 @@
 								Recovery codes
 							</button>
 						</form>
-						<form method="POST" action="?/disableTotp" class="tfa-guard">
+						<form
+							method="POST"
+							action="?/disableTotp"
+							class="tfa-guard"
+							onsubmit={confirmSubmit({
+								title: 'Turn off two-factor authentication?',
+								body: 'New devices will no longer ask for a code from your authenticator app.',
+								confirmLabel: 'Turn off',
+								danger: true
+							})}
+						>
 							<ReauthField {reauth} inline />
 							<button type="submit" class="btn btn-ghost btn-sm danger" disabled={reauth.locked}>
 								Turn off
@@ -477,7 +492,7 @@
 			</p>
 		{:else}
 			{#if data.passkeys.length > 0}
-				<div class="attn-list" style="margin-bottom:var(--space-4);">
+				<div class="attn-list">
 					{#each data.passkeys as passkey (passkey.id)}
 						<div class="user-row">
 							<div class="user-row-identity">
@@ -515,24 +530,22 @@
 					Passkey added.
 				</p>
 			{/if}
-			<div class="settings-actions" style="justify-content:flex-start;">
+			<div class="settings-actions start">
 				<input
-					class="input"
+					class="input short"
 					type="text"
 					placeholder="Name this passkey, e.g. laptop"
 					aria-label="Passkey name"
 					bind:value={passkeyName}
-					style="max-width:240px;"
 				/>
 				{#if reauth.needsPassword}
 					<input
-						class="input"
+						class="input short"
 						type="password"
 						placeholder="Current password"
 						autocomplete="current-password"
 						aria-label="Current password"
 						bind:value={passkeyPassword}
-						style="max-width:240px;"
 					/>
 				{/if}
 				<button
@@ -563,7 +576,7 @@
 		</div>
 		<div class="admin-card">
 			{#if data.oidc.identities.length > 0}
-				<div class="attn-list" style="margin-bottom:var(--space-4);">
+				<div class="attn-list">
 					{#each data.oidc.identities as identity (identity.id)}
 						<div class="user-row">
 							<div class="user-row-identity">
@@ -578,7 +591,7 @@
 								</p>
 							</div>
 							<div class="user-row-actions">
-								{#if data.oidc.canDisconnect}
+								{#if identity.removal === 'ok'}
 									<form method="POST" action="?/disconnectOidc" class="tfa-guard">
 										<input type="hidden" name="identityId" value={identity.id} />
 										<ReauthField {reauth} inline />
@@ -586,6 +599,8 @@
 											Disconnect
 										</button>
 									</form>
+								{:else if identity.removal === 'needs_password'}
+									<span class="field-hint">Set a password above to disconnect this.</span>
 								{:else}
 									<span class="field-hint">
 										Set a password or add a passkey to disconnect this.
@@ -622,24 +637,22 @@
 					method="POST"
 					action="?/connectOidc"
 					use:enhance={connectOidc}
-					class="settings-actions"
-					style="justify-content:flex-start;"
+					class="settings-actions start"
 				>
 					{#if reauth.needsPassword}
 						<input
-							class="input"
+							class="input short"
 							type="password"
 							name="password"
 							placeholder="Current password"
 							autocomplete="current-password"
 							aria-label="Current password"
 							required
-							style="max-width:240px;"
 						/>
 					{/if}
 					{#if data.oidc.needsCode}
 						<input
-							class="input"
+							class="input short"
 							type="text"
 							name="code"
 							inputmode="numeric"
@@ -647,10 +660,9 @@
 							placeholder="Authenticator code"
 							aria-label="Authenticator code"
 							required
-							style="max-width:180px;"
 						/>
 					{/if}
-					<button type="submit" class="btn btn-primary" disabled={oidcConnecting}>
+					<button type="submit" class="btn btn-primary" disabled={oidcConnecting || reauth.locked}>
 						Connect {data.oidc.name}
 					</button>
 				</form>
@@ -753,7 +765,16 @@
 				link to cancel if you change your mind. Download your work above first if you want a copy.
 			</p>
 		</header>
-		<form method="POST" action="?/deleteAccount">
+		<form
+			method="POST"
+			action="?/deleteAccount"
+			onsubmit={confirmSubmit({
+				title: 'Delete your account?',
+				body: `Your public pages come down straight away, and you are signed out. After ${data.graceDays} days everything you have written is removed for good.`,
+				confirmLabel: 'Delete my account',
+				danger: true
+			})}
+		>
 			<ReauthField {reauth} id="delete-password" label="Confirm your password to continue" />
 			<div class="settings-actions">
 				{#if form?.scope === 'delete' && form.message}

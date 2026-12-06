@@ -4,7 +4,7 @@ import { gateAccount, type CredentialResult, type Database } from './auth.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
 import { isUniqueViolation } from './db-errors.ts';
 import { userIdentities, users } from './db/schema.ts';
-import { anotherMethodRemains, lockSignInMethods } from './sign-in-methods.ts';
+import { identityRemoval, isConfiguredIssuer, lockSignInMethods } from './sign-in-methods.ts';
 import { logEvent } from './log.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
 import { EMAIL_RE } from './signup.ts';
@@ -29,7 +29,8 @@ export type OidcSettings = {
 
 // The provider settings, or null when OIDC is not set up. A half-set or
 // malformed configuration logs once and reads as not set up, so the login page
-// keeps working.
+// keeps working. The round trip's cookie is sealed with APP_SECRET (see
+// crypto.ts), so without it OIDC is off too.
 export function oidcSettings(env: NodeJS.ProcessEnv = process.env): OidcSettings | null {
 	const issuerText = env.OIDC_ISSUER?.trim();
 	const clientId = env.OIDC_CLIENT_ID?.trim();
@@ -44,6 +45,10 @@ export function oidcSettings(env: NodeJS.ProcessEnv = process.env): OidcSettings
 		warnOnce('oidc.config_invalid', {
 			reason: !issuer ? 'issuer' : !clientId ? 'client_id' : 'issuer_not_https'
 		});
+		return null;
+	}
+	if (!env.APP_SECRET) {
+		warnOnce('oidc.config_invalid', { reason: 'app_secret' });
 		return null;
 	}
 	return {
@@ -372,15 +377,45 @@ export async function finishOidcFlow(
 	const claims = tokens.claims();
 	if (!claims) throw new Error('The provider returned no ID token.');
 	const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+	let email = text(claims.email);
+	let emailVerified = claims.email_verified === true;
+	// Some providers put the email only in userinfo. Asked only when the ID
+	// token has none, and only answers about the same subject count.
+	if (!email && config.serverMetadata().userinfo_endpoint) {
+		const info = await userInfo(config, tokens.access_token, claims.sub);
+		if (info) {
+			email = text(info.email);
+			emailVerified = email !== null && info.email_verified === true;
+		}
+	}
 	return {
 		issuer: claims.iss,
 		subject: claims.sub,
-		email: text(claims.email),
-		emailVerified: claims.email_verified === true,
+		email,
+		emailVerified,
 		name: text(claims.name),
 		preferredUsername: text(claims.preferred_username),
 		authTime: typeof claims.auth_time === 'number' ? claims.auth_time : null
 	};
+}
+
+// The userinfo answer for this subject, or null when the request fails or
+// names someone else. A failure is logged and treated as no email rather than
+// failing the sign-in, which an existing account does not need an email for.
+async function userInfo(
+	config: client.Configuration,
+	accessToken: string,
+	subject: string
+): Promise<client.UserInfoResponse | null> {
+	try {
+		// fetchUserInfo refuses a different sub; checked here as well so that
+		// rule never rests on one place.
+		const info = await client.fetchUserInfo(config, accessToken, subject);
+		return info.sub === subject ? info : null;
+	} catch (err) {
+		logEvent('warn', 'oidc.userinfo_failed', oidcErrorFields(err));
+		return null;
+	}
 }
 
 // ---------- Identities ----------
@@ -453,7 +488,7 @@ export async function provisionIdentity(
 	if (mode === 'none') return { status: 'closed' };
 	if (mode === 'invite') return { status: 'invite_only' };
 	const email = claims.email?.trim().toLowerCase() ?? '';
-	if (!EMAIL_RE.test(email)) return { status: 'no_email' };
+	if (providerEmail(email) === null) return { status: 'no_email' };
 	if (!claims.emailVerified) return { status: 'email_unverified' };
 	const displayName = provisionedDisplayName(claims);
 	const approved = mode === 'open';
@@ -590,7 +625,12 @@ export async function linkIdentity(
 	try {
 		const [row] = await db
 			.insert(userIdentities)
-			.values({ userId, issuer: claims.issuer, subject: claims.subject, email: claims.email })
+			.values({
+				userId,
+				issuer: claims.issuer,
+				subject: claims.subject,
+				email: providerEmail(claims.email)
+			})
 			.returning({ id: userIdentities.id });
 		return { ok: true, identityId: row.id };
 	} catch (err) {
@@ -604,8 +644,22 @@ export async function linkIdentity(
 	}
 }
 
+// The longest email address there can be (RFC 5321).
+const MAX_EMAIL_LENGTH = 254;
+
+// A provider's email claim as it may be shown or stored: an address of at
+// most 254 characters, or null. The claim is whatever the provider sent, so
+// anything else is left out rather than put on a page.
+export function providerEmail(value: unknown): string | null {
+	if (typeof value !== 'string') return null;
+	const email = value.trim();
+	return email.length <= MAX_EMAIL_LENGTH && EMAIL_RE.test(email) ? email : null;
+}
+
+// The account's identities, newest first, with each email passed through
+// providerEmail (rows stored before that check may hold anything).
 export async function listIdentities(db: Database, userId: string) {
-	return await db
+	const rows = await db
 		.select({
 			id: userIdentities.id,
 			issuer: userIdentities.issuer,
@@ -616,14 +670,10 @@ export async function listIdentities(db: Database, userId: string) {
 		.from(userIdentities)
 		.where(eq(userIdentities.userId, userId))
 		.orderBy(desc(userIdentities.createdAt));
+	return rows.map((row) => ({ ...row, email: providerEmail(row.email) }));
 }
 
-// Whether a stored issuer is the configured provider's. The ID token's iss is
-// stored; the setting may differ from it by a trailing slash.
-export function isConfiguredIssuer(issuer: string, settings: OidcSettings | null): boolean {
-	const trim = (value: string) => value.replace(/\/+$/, '');
-	return settings !== null && trim(settings.issuer.href) === trim(issuer);
-}
+export { isConfiguredIssuer };
 
 // The name to show for an identity: the configured provider's name, or the
 // issuer's host for one left over from a provider no longer configured.
@@ -637,25 +687,27 @@ export function identityProviderName(issuer: string, settings: OidcSettings | nu
 }
 
 export type UnlinkResult =
-	{ ok: true; issuer: string } | { ok: false; reason: 'not_found' | 'last_method' };
+	| { ok: true; issuer: string }
+	| { ok: false; reason: 'not_found' | 'last_method' | 'needs_password' };
 
 // Removes an identity from the account, but only while another way to sign in
-// remains: a password, a passkey, or another provider identity. Checked with
-// the account row locked (see lockSignInMethods), like every other removal of
-// a way to sign in.
+// remains (a password, a passkey, or an identity at the configured provider),
+// and never the last one at the configured provider of an account with no
+// password (see identityRemoval). Checked with the account row locked (see
+// lockSignInMethods), like every other removal of a way to sign in.
 export async function unlinkIdentity(
 	db: Database,
 	userId: string,
-	identityId: string
+	identityId: string,
+	settings: OidcSettings | null = oidcSettings()
 ): Promise<UnlinkResult> {
 	return await db.transaction(async (tx) => {
-		const methods = await lockSignInMethods(tx, userId);
-		if (!methods || !methods.identityIds.includes(identityId)) {
+		const methods = await lockSignInMethods(tx, userId, settings);
+		if (!methods || !methods.identities.some((row) => row.id === identityId)) {
 			return { ok: false, reason: 'not_found' } as const;
 		}
-		if (!anotherMethodRemains(methods, { identityId })) {
-			return { ok: false, reason: 'last_method' } as const;
-		}
+		const removal = identityRemoval(methods, identityId);
+		if (removal !== 'ok') return { ok: false, reason: removal } as const;
 		const [removed] = await tx
 			.delete(userIdentities)
 			.where(and(eq(userIdentities.id, identityId), eq(userIdentities.userId, userId)))
@@ -670,6 +722,7 @@ export async function unlinkIdentity(
 // ever holds one of these codes.
 export type OidcLinkCode =
 	| 'linked'
+	| 'stale'
 	| 'taken'
 	| 'already_linked'
 	| 'expired'
@@ -688,6 +741,7 @@ export const OIDC_LINK_RESULT_COOKIE_OPTIONS = {
 
 const LINK_CODES: ReadonlySet<string> = new Set([
 	'linked',
+	'stale',
 	'taken',
 	'already_linked',
 	'expired',
@@ -708,13 +762,26 @@ export function takeOidcLinkResult(cookies: {
 	return LINK_CODES.has(value) ? (value as OidcLinkCode) : null;
 }
 
+// email: the connected identity's, named after 'linked' so the person can see
+// which provider account it was.
 export function oidcLinkMessage(
 	code: string | null,
-	providerName: string
+	providerName: string,
+	email: string | null = null
 ): { ok: boolean; text: string } | null {
 	switch (code) {
 		case 'linked':
-			return { ok: true, text: `${providerName} is connected. You can now sign in with it.` };
+			return {
+				ok: true,
+				text: email
+					? `${providerName} is connected as ${email}. You can now sign in with it.`
+					: `${providerName} is connected. You can now sign in with it.`
+			};
+		case 'stale':
+			return {
+				ok: false,
+				text: `${providerName} did not ask you to sign in again, so it was not connected. Sign out of ${providerName}, then try again.`
+			};
 		case 'taken':
 			return {
 				ok: false,

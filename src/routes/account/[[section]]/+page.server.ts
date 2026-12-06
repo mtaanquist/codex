@@ -121,6 +121,7 @@ import {
 	takeOidcLinkResult,
 	unlinkIdentity
 } from '#lib/server/oidc';
+import { identityRemoval, signInMethods } from '#lib/server/sign-in-methods';
 import QRCode from 'qrcode';
 import { formText } from '#lib/server/validation';
 import { accountLimits } from '#lib/server/quotas';
@@ -138,6 +139,12 @@ import {
 	setMcpAccountEnabled
 } from '#lib/server/mcp/settings';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
+
+// Shown to an account with no password and no usable provider, which has no
+// way to confirm a change here.
+const NO_WAY_TO_CONFIRM =
+	'This account has no password and no sign-in provider. To set a password, sign out, choose "Forgot your password?" on the sign-in page, and follow the link in the email.';
+const NEEDS_PASSWORD_TO_DISCONNECT = 'Set a password first, then you can disconnect this.';
 
 type ReauthEvent = {
 	locals: App.Locals;
@@ -335,6 +342,8 @@ async function reauthView(userId: string, sessionId: string, cookies: Pick<Cooki
 	const provider = await accountProvider(db, userId);
 	return {
 		hasPassword: await accountHasPassword(db, userId),
+		// Only an identity at the configured provider can confirm; with neither
+		// it nor a password, the page points to the password reset email.
 		provider: provider?.connected ? provider.name : null,
 		grantExpiresAt: reauthGrantExpiry(cookies.get(REAUTH_GRANT_COOKIE), userId, sessionId)
 	};
@@ -344,26 +353,26 @@ async function reauthView(userId: string, sessionId: string, cookies: Pick<Cooki
 // identity is still connected, so a left-over one can be disconnected.
 async function oidcSecurityView(userId: string, needsCode: boolean, cookies: Cookies) {
 	const settings = oidcSettings();
+	const methods = await signInMethods(db, userId, settings);
 	const identities = (await listIdentities(db, userId)).map((identity) => ({
 		...identity,
-		providerName: identityProviderName(identity.issuer, settings)
+		providerName: identityProviderName(identity.issuer, settings),
+		// Shown only; disconnecting checks again under a lock (unlinkIdentity).
+		removal: methods ? identityRemoval(methods, identity.id) : 'last_method'
 	}));
-	// Shown only; disconnecting checks again under a lock (unlinkIdentity).
-	const otherMethod =
-		(await accountHasPassword(db, userId)) ||
-		(await listPasskeys(db, userId)).length > 0 ||
-		identities.length > 1;
+	const current = identities.find((identity) => isConfiguredIssuer(identity.issuer, settings));
 	return {
 		name: settings?.name ?? null,
 		// One identity per provider: connecting is offered until this one is.
-		canConnect:
-			settings !== null &&
-			!identities.some((identity) => isConfiguredIssuer(identity.issuer, settings)),
+		canConnect: settings !== null && !current,
 		identities,
-		canDisconnect: otherMethod,
 		needsCode,
 		// Read once, even with no provider configured, so it does not linger.
-		notice: oidcLinkMessage(takeOidcLinkResult(cookies), settings?.name ?? 'The provider')
+		notice: oidcLinkMessage(
+			takeOidcLinkResult(cookies),
+			settings?.name ?? 'The provider',
+			current?.email ?? null
+		)
 	};
 }
 
@@ -1086,7 +1095,9 @@ export const actions: Actions = {
 		if (!provider?.connected) {
 			return fail(400, {
 				scope: 'reauth',
-				message: 'No sign-in provider is connected to this account. Use your password instead.'
+				message: (await accountHasPassword(db, userId))
+					? 'No sign-in provider is connected to this account. Use your password instead.'
+					: NO_WAY_TO_CONFIRM
 			});
 		}
 		const config = await oidcConfiguration();
@@ -1133,8 +1144,9 @@ export const actions: Actions = {
 			userId,
 			redirectUri: oidcRedirectUri(publicOrigin(url)),
 			// A fresh sign-in at the provider, so a provider session someone else
-			// left open on this browser is not connected without a word.
-			extraParameters: { prompt: 'login' }
+			// left open on this browser is not connected without a word. The
+			// callback checks the provider did ask (signedInDuringFlow).
+			extraParameters: { prompt: 'login', max_age: '0' }
 		});
 		// The page sends the browser to this address, so it must be a web
 		// address at the provider, not some other kind of link.
@@ -1159,9 +1171,11 @@ export const actions: Actions = {
 			return fail(400, {
 				scope: 'oidc',
 				message:
-					result?.reason === 'last_method'
-						? 'Set a password or add a passkey before you disconnect this, so you can still sign in.'
-						: 'That could not be disconnected.'
+					result?.reason === 'needs_password'
+						? NEEDS_PASSWORD_TO_DISCONNECT
+						: result?.reason === 'last_method'
+							? 'Set a password or add a passkey before you disconnect this, so you can still sign in.'
+							: 'That could not be disconnected.'
 			});
 		}
 		logEvent('info', 'oidc.unlinked', { userId, identityId: id, issuer: result.issuer });

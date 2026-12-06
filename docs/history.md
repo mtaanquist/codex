@@ -10,6 +10,40 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.0 OIDC staging review round 1 fixes (2026-12-06, `fix/oidc-round1`,
+#2074 #2075 #2076 #2077, part of #2043). The main one (#2075): a passkey
+counted as a way in when disconnecting the provider, but the account actions
+confirm only with a password or a fresh provider sign-in, so an account with
+no password that disconnected its provider (or whose `OIDC_ISSUER` the admin
+changed) kept every protected form disabled. `sign-in-methods.ts` now reads
+identities with a `usable` flag (issuer is the configured one; it took
+`isConfiguredIssuer` from oidc.ts to avoid a cycle, and callers pass the
+settings in), `anotherMethodRemains` counts only usable identities, and
+`identityRemoval` refuses the last usable identity of an account with no
+password ("Set a password first") whatever passkeys it has. The row lock
+stays. Security shows per identity whether it can go, and `ReauthPanel` shows
+a notice pointing to "Forgot your password?" when an account has neither a
+password nor a usable provider, instead of silently disabled forms; the
+Connect button is disabled then too. Delete my account and Turn off two-factor
+take the shared `confirmSubmit` danger dialog (plain forms, so they still post
+without JavaScript); Sign out all other sessions was left as it is (#2076).
+Connecting now sends `max_age=0` and the callback refuses a sign-in whose
+`auth_time` is outside the round trip (new link code `stale`), and the linked
+message names the provider email. `oidcSettings` is null with a logged
+`oidc.config_invalid` (`app_secret`) when `APP_SECRET` is unset, since the
+challenge cookie is sealed with it. With no `email` in the ID token the
+callback asks userinfo (`fetchUserInfo` with the ID token's `sub`, checked
+again by hand); a failed call is logged and read as no email rather than
+failing the sign-in, which an existing account does not need. One helper,
+`providerEmail` (address check, 254 character cap), cleans the email when an
+identity is linked and when identities are listed, which covers the reset page
+and Security. The fake provider gained a userinfo endpoint and a random key id
+per start. Wording that assumed a password (two-factor off line, the admin
+Reset 2FA dialog), the help articles, SELF-HOSTING, README, `.env.example` and
+the design doc were brought in line, and the provider and passkey rows on
+Security lost their inline styles for `.settings-actions.start` and
+`.input.short`.
+
 v4.2.0 OIDC lane 4, docs and end-to-end tests (2026-12-06,
 `feat/oidc-docs-e2e`, #2047 #2065 #2070, part of #2043). The help article
 `sign-in-provider` is the one place for what a writer does with a provider

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { isHttpError, isRedirect } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
 import { users, webauthnCredentials } from '../../src/lib/server/db/schema';
@@ -16,6 +16,7 @@ import { ensureTestDatabase } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'reauth-gates-test-secret';
 const ORIGIN = 'https://codex.test';
+const OLD_ISSUER = 'https://old-provider.example.com';
 const PASSWORD = 'the right password';
 // A loopback port nothing listens on, so discovery fails at once.
 const ISSUER = 'http://127.0.0.1:9';
@@ -253,19 +254,25 @@ const GATES: Gate[] = [
 	{
 		name: 'disconnectOidc',
 		setup: async (a) => {
-			// A passkey keeps a way in once the identity goes.
+			// A passkey keeps a way in once the identity goes. The one removed is
+			// left over from an earlier provider: an account with no password
+			// keeps its identity at the configured one.
 			await db
 				.insert(webauthnCredentials)
 				.values({ userId: a.userId, credentialId: `keep-${a.userId}`, publicKey: 'pk' });
 			const [identity] = await db
-				.select({ id: userIdentities.id })
-				.from(userIdentities)
-				.where(eq(userIdentities.userId, a.userId));
+				.insert(userIdentities)
+				.values({ userId: a.userId, issuer: OLD_ISSUER, subject: `old-${a.userId}` })
+				.returning({ id: userIdentities.id });
 			return { identityId: identity.id };
 		},
 		happened: async (a) =>
-			(await db.select().from(userIdentities).where(eq(userIdentities.userId, a.userId))).length ===
-			0
+			(
+				await db
+					.select()
+					.from(userIdentities)
+					.where(and(eq(userIdentities.userId, a.userId), eq(userIdentities.issuer, OLD_ISSUER)))
+			).length === 0
 	},
 	{
 		name: 'passkey register-options',

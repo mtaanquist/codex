@@ -43,6 +43,11 @@ export function reauthState(get: () => ReauthData) {
 		// Nothing can be confirmed in the form itself: confirm with the provider.
 		get locked() {
 			return !get().hasPassword && !granted();
+		},
+		// No password and no provider to confirm with: only the password reset
+		// email gets the account a way to confirm again.
+		get stranded() {
+			return !get().hasPassword && !get().provider && !granted();
 		}
 	};
 }

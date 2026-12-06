@@ -16,6 +16,7 @@ type PendingCode = {
 	redirectUri: string;
 	codeChallenge: string;
 	claims: IdTokenClaims;
+	userinfo: IdTokenClaims | null;
 };
 
 export type FakeProvider = {
@@ -30,7 +31,14 @@ export type FakeProvider = {
 	issParameterSupported: boolean;
 	// Every id_token and code issued, so a test can check none were logged.
 	issued: string[];
-	authorize(authorizationUrl: string, claims: IdTokenClaims): { code: string; state: string };
+	// userinfo: what the userinfo endpoint answers for the access token this
+	// code is traded for (its sub defaults to the ID token's); unset answers
+	// with the ID token's claims.
+	authorize(
+		authorizationUrl: string,
+		claims: IdTokenClaims,
+		userinfo?: IdTokenClaims
+	): { code: string; state: string };
 	close(): Promise<void>;
 };
 
@@ -79,8 +87,11 @@ export async function startFakeProvider(
 	const clientId = options.clientId ?? 'codex-test';
 	const clientSecret = options.clientSecret === undefined ? 'test-secret' : options.clientSecret;
 	const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-	const kid = 'test-key';
+	// A fresh key id with each fresh key, so a client that cached the keys of
+	// an earlier run fetches the new ones rather than failing the signature.
+	const kid = `test-key-${b64url(randomBytes(6))}`;
 	const codes = new Map<string, PendingCode>();
+	const accessTokens = new Map<string, IdTokenClaims>();
 	const hits = new Map<string, number>();
 
 	const provider: FakeProvider = {
@@ -91,12 +102,12 @@ export async function startFakeProvider(
 		discoveryStatus: 0,
 		issParameterSupported: false,
 		issued: [],
-		authorize: (authorizationUrl, claims) =>
-			issueCode(new URL(authorizationUrl).searchParams, claims),
+		authorize: (authorizationUrl, claims, userinfo) =>
+			issueCode(new URL(authorizationUrl).searchParams, claims, userinfo),
 		close: () => new Promise((resolve) => server.close(() => resolve()))
 	};
 
-	function issueCode(params: URLSearchParams, claims: IdTokenClaims) {
+	function issueCode(params: URLSearchParams, claims: IdTokenClaims, userinfo?: IdTokenClaims) {
 		if (params.get('client_id') !== clientId) throw new Error('wrong client_id');
 		if (params.get('response_type') !== 'code') throw new Error('wrong response_type');
 		if (params.get('code_challenge_method') !== 'S256') throw new Error('PKCE not S256');
@@ -112,7 +123,8 @@ export async function startFakeProvider(
 				exp: Math.floor(Date.now() / 1000) + 300,
 				nonce: params.get('nonce') ?? undefined,
 				...claims
-			}
+			},
+			userinfo: userinfo ? { sub: claims.sub, ...userinfo } : null
 		});
 		return { code, state: params.get('state') ?? '' };
 	}
@@ -130,6 +142,7 @@ export async function startFakeProvider(
 				issuer: provider.issuer,
 				authorization_endpoint: `${provider.issuer}/authorize`,
 				token_endpoint: `${provider.issuer}/token`,
+				userinfo_endpoint: `${provider.issuer}/userinfo`,
 				jwks_uri: `${provider.issuer}/jwks`,
 				response_types_supported: ['code'],
 				subject_types_supported: ['public'],
@@ -202,6 +215,7 @@ export async function startFakeProvider(
 			}
 			const idToken = signJwt(privateKey, kid, pending.claims);
 			const accessToken = b64url(randomBytes(16));
+			accessTokens.set(accessToken, pending.userinfo ?? pending.claims);
 			provider.issued.push(idToken, accessToken);
 			return json(200, {
 				access_token: accessToken,
@@ -209,6 +223,15 @@ export async function startFakeProvider(
 				expires_in: 300,
 				id_token: idToken
 			});
+		}
+		if (path === '/userinfo') {
+			const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+			const info = accessTokens.get(token);
+			if (!info) return json(401, { error: 'invalid_token' });
+			// The person's claims, without the ID token's own.
+			const claims = { ...info };
+			for (const key of ['iss', 'aud', 'iat', 'exp', 'nonce']) delete claims[key];
+			return json(200, claims);
 		}
 		json(404, { error: 'not_found' });
 	});

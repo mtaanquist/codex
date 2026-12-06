@@ -106,9 +106,9 @@ Put the three values in an `.env` file next to it:
   not match what the browser sees, and emailed links use it. The app and
   worker will not start without it.
 - `APP_SECRET`: a long random value, kept stable. It encrypts secrets
-  stored in the database and signs the two-factor and passkey challenges;
-  without it those features are unavailable, and changing it later makes
-  stored secrets unreadable.
+  stored in the database and signs the two-factor, passkey and sign-in
+  provider challenges; without it those features are unavailable, and
+  changing it later makes stored secrets unreadable.
 
 Optionally set `APP_PORT` to publish the app on a different host port;
 it defaults to 3000. The port is published on `127.0.0.1` only, so a proxy
@@ -181,13 +181,14 @@ Authentik, Keycloak, Authelia and similar.
    ```
 
    The issuer must be `https://` (plain `http://` only for a loopback
-   address: `localhost`, `127.x.x.x` or `[::1]`). The
+   address: `localhost`, `127.x.x.x` or `[::1]`). `APP_SECRET` must be set
+   too; without it the button stays hidden. The
    minimal compose file above does not pass these on; add them to the app
    service's `environment` the way `ORIGIN` is. The repository's
    `compose.yaml` already does.
 
 3. Open the sign-in page: a "Sign in with Pocket ID" button appears once the
-   provider answers. People with an account connect the provider from Account,
+   provider answers. People with an account connect the provider from Account >
    Security. Someone new gets an account by your sign-up setting in the admin
    panel: Open makes it, Require approval makes it and waits for you, Invite
    only and No one refuse it. A new account is made only when the provider
@@ -262,7 +263,12 @@ E2E_OIDC_PORT=4373                npm run test:e2e
 The end-to-end run also starts a fake OpenID Connect provider
 (`e2e/oidc-provider.ts`) on its own port, 200 above the preview port unless
 `E2E_OIDC_PORT` says otherwise, and points the preview server's `OIDC_*`
-variables at it.
+variables at it. A preview server kept from an earlier run (outside CI, a
+server already on the port is reused) must have been started with those
+`OIDC_*` variables, or the provider specs fail; stop it to let the run start a
+fresh one. Local reruns against a kept server also use up its sign-up and
+sign-in rate limits sooner, which shows as specs failing on a "Too many"
+message; restarting the server clears them.
 
 Schema changes go through generated migrations: edit
 `src/lib/server/db/schema.ts`, then `npx drizzle-kit generate`. Migrations

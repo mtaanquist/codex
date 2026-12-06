@@ -166,11 +166,20 @@ describe('list and remove', () => {
 		expect(await removePasskey(db, userId, first.id)).toBe('removed');
 		expect(await removePasskey(db, userId, second.id)).toBe('last_method');
 		expect(await listPasskeys(db, userId)).toHaveLength(1);
-		// A connected provider is a way in too.
+		// A connected provider is a way in too, but only while it is the one
+		// configured.
 		await db
 			.insert(schema.userIdentities)
 			.values({ userId, issuer: 'https://id.example', subject: 's', email: 'e@example.com' });
-		expect(await removePasskey(db, userId, second.id)).toBe('removed');
+		expect(await removePasskey(db, userId, second.id)).toBe('last_method');
+		process.env.OIDC_ISSUER = 'https://id.example';
+		process.env.OIDC_CLIENT_ID = 'codex';
+		try {
+			expect(await removePasskey(db, userId, second.id)).toBe('removed');
+		} finally {
+			delete process.env.OIDC_ISSUER;
+			delete process.env.OIDC_CLIENT_ID;
+		}
 	});
 
 	it('refuses two removals at once from leaving no way in', async () => {

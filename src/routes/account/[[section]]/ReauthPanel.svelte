@@ -6,7 +6,8 @@
 
 	// At the top of a section with sensitive forms, for an account with an
 	// outside provider connected: confirm with the provider once instead of
-	// typing the password into each form, and what came of the last try.
+	// typing the password into each form, and what came of the last try. For an
+	// account with neither a password nor a provider, where to get a password.
 	let {
 		reauth,
 		section,
@@ -52,7 +53,15 @@
 	}
 </script>
 
-{#if reauth.provider}
+{#if reauth.stranded}
+	<div class="status-banner warn" role="status">
+		<span class="x">
+			This account has no password and no sign-in provider, so the changes below cannot be
+			confirmed. To set a password, sign out, choose "Forgot your password?" on the sign-in page,
+			and follow the link in the email.
+		</span>
+	</div>
+{:else if reauth.provider}
 	{@const error = reauth.granted ? null : (answer?.message ?? errorText(result, reauth.provider))}
 	{#if error}
 		<div class="status-banner error" role="alert">
