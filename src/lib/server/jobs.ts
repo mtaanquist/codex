@@ -57,6 +57,7 @@ import {
 import { storyIndexOwner } from './llm/embeddings/scene-index.ts';
 import { reviewScopeKey } from './review-runs.ts';
 import {
+	findJobTitle,
 	findRunningAssistantJobs,
 	stopAssistantJob,
 	type RunningAssistantJob
@@ -756,11 +757,15 @@ export async function listRunningAssistantJobs(userId: string): Promise<RunningA
 	}
 }
 
-// The name the jobs list shows a job under (see findRunningAssistantJobs), so
-// the tab that starts it can name it the same way from the start. Null when
-// the job is not listed (already settled, say).
+// The signed-in writer's job's name in the jobs list (see findJobTitle); null
+// when it cannot be read.
 export async function runningJobTitle(userId: string, jobId: string): Promise<string | null> {
-	return (await listRunningAssistantJobs(userId)).find((job) => job.id === jobId)?.title ?? null;
+	try {
+		return await findJobTitle(db, userId, jobId);
+	} catch (error) {
+		logEvent('error', 'job.list_failed', { userId, ...errorFields(error) });
+		return null;
+	}
 }
 
 // Stops one of the signed-in writer's unsettled Assistant jobs (see

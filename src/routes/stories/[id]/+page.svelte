@@ -635,6 +635,11 @@
 		const index = data.chapters.findIndex((chapter) => chapter.id === narrateModal.chapterId);
 		return index < 0 ? null : { chapterId: narrateModal.chapterId, label: chapterNames[index] };
 	});
+	// A request the page cannot show (a revision previewed, a chapter that is
+	// gone) is dropped, so it does not open later on its own.
+	$effect(() => {
+		if (narrateModal.open && !narrating) closeNarrate();
+	});
 	onDestroy(() => closeNarrate());
 	// The Assistant tab shows: the account has it on, or it is off but drafts
 	// it wrote before still wait here.
