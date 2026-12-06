@@ -218,12 +218,32 @@ export async function savedChunkHashes(
 	sceneId: string,
 	hashes: string[]
 ): Promise<Set<string>> {
-	if (hashes.length === 0) return new Set();
+	return new Set((await savedChunkIds(db, sceneId, hashes)).keys());
+}
+
+// The same, each with the service's request id for continuity while it is
+// fresh enough to pass on (see CONTINUITY_ID_MAX_AGE_MS), else null.
+export async function savedChunkIds(
+	db: Database,
+	sceneId: string,
+	hashes: string[]
+): Promise<Map<string, string | null>> {
+	if (hashes.length === 0) return new Map();
 	const rows = await db
-		.select({ hash: sceneAudioChunks.hash })
+		.select({
+			hash: sceneAudioChunks.hash,
+			requestId: sceneAudioChunks.requestId,
+			createdAt: sceneAudioChunks.createdAt
+		})
 		.from(sceneAudioChunks)
 		.where(and(eq(sceneAudioChunks.sceneId, sceneId), inArray(sceneAudioChunks.hash, hashes)));
-	return new Set(rows.map((row) => row.hash));
+	const now = Date.now();
+	return new Map(
+		rows.map((row) => [
+			row.hash,
+			now - row.createdAt.getTime() < CONTINUITY_ID_MAX_AGE_MS ? row.requestId : null
+		])
+	);
 }
 
 // Deletes the scenes' saved audio rows and queues their objects for the

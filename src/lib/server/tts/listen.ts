@@ -1,18 +1,8 @@
 import type { Database } from '../auth.ts';
 import { ownedScene } from '../scene-access.ts';
 import { originOf } from '../llm/config.ts';
-import {
-	EgressDeniedError,
-	EgressTimeoutError,
-	egressAdvice,
-	egressHttpRequest,
-	endpointIsPrivate,
-	egressPolicy,
-	type EgressPolicy
-} from '../llm/egress.ts';
-import { logEvent } from '../log.ts';
 import { sceneChunks, serverChunkHash, voiceKey } from './chunk-hash.ts';
-import { speechCharacterLimit, speechContentType, speechProviderFor } from './index.ts';
+import { speechCharacterLimit } from './index.ts';
 import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
 import { speechPreset } from './presets.ts';
 import { layerVoice, scopeVoices, voiceNotice, type VoiceScope } from './scope-voice.ts';
@@ -21,8 +11,8 @@ import {
 	SPEECH_REQUEST_ID_HEADER,
 	type PlayerVoice
 } from '../../speech-server.ts';
-import { releaseSpeech, reserveSpeech, settleSpeech } from './usage.ts';
-import { SpeechProviderError, type HttpRequest } from './types.ts';
+import { REQUEST_ID, speakChunk } from './speak.ts';
+import type { HttpRequest } from './types.ts';
 import {
 	audioSaving,
 	openSavedChunk,
@@ -41,21 +31,9 @@ import {
 // from the bucket with nothing sent to the service and nothing spent (see
 // saved-audio.ts).
 
-// A speech service answers within seconds; one silent for this long is stuck.
-// Far shorter than the egress default, which allows for slow local models.
-export const SPEECH_IDLE_TIMEOUT_MS = 30_000;
-// A server on the writer's own network may make speech slower than it plays
-// on a CPU, and many send nothing until the whole paragraph is made.
-export const LOCAL_SPEECH_IDLE_TIMEOUT_MS = 5 * 60_000;
-
-export async function speechIdleTimeoutMs(endpoint: string): Promise<number> {
-	return (await endpointIsPrivate(endpoint))
-		? LOCAL_SPEECH_IDLE_TIMEOUT_MS
-		: SPEECH_IDLE_TIMEOUT_MS;
-}
+export { speechIdleTimeoutMs } from './speak.ts';
 
 export const MAX_PREVIOUS_IDS = 3;
-const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CHUNK_HASH = /^[0-9a-f]{64}$/;
 
 // The previous request ids, comma separated, or null when any is malformed.
@@ -153,15 +131,6 @@ function audioResponse(
 	return new Response(body, { headers });
 }
 
-function mayHaveBilled(err: unknown): boolean {
-	if (!(err instanceof SpeechProviderError)) return false;
-	return err.kind === 'bad-reply' || err.cause instanceof EgressTimeoutError;
-}
-
-function isAbort(err: unknown): boolean {
-	return err instanceof Error && err.name === 'AbortError';
-}
-
 export async function listenToChunk(
 	db: Database,
 	req: ListenRequest,
@@ -215,104 +184,49 @@ export async function listenToChunk(
 	}
 	const saving = audio ? await audioSaving(db, req.userId) : 'off';
 
-	const reservation = await reserveSpeech(db, {
-		userId: req.userId,
-		sceneId: scene.id,
-		provider,
-		model,
-		voiceId: voice.id,
-		characters: Array.from(chunk.text).length,
-		pricePer1kCharsUsd: settings.pricePer1kCharsUsd,
-		spendCapUsd: settings.spendCapUsd,
-		timeZone: req.timeZone
-	});
-	if (!reservation.ok) {
-		return refuse(
-			402,
-			'cap',
-			capMessage(reservation.spentUsd, reservation.capUsd, reservation.overCap)
-		);
-	}
-
-	let policy: EgressPolicy | undefined;
-	try {
-		policy = await egressPolicy(db);
-		const http =
-			deps.http ?? egressHttpRequest(policy, await speechIdleTimeoutMs(connection.endpoint));
-		const synthesis = await speechProviderFor(provider).synthesize(
-			{
-				text: chunk.text,
-				voice: voice.id,
-				options: { model, format },
-				continuity: { previousRequestIds: previousIds }
-			},
+	const result = await speakChunk(
+		db,
+		{
+			userId: req.userId,
+			sceneId: scene.id,
+			provider,
 			connection,
-			http,
-			req.signal
-		);
-		try {
-			await settleSpeech(db, reservation.id, {
-				characters: synthesis.charactersBilled,
-				reported: synthesis.charactersReported,
-				requestId: synthesis.requestId
-			});
-		} catch (err) {
-			// The reservation stays as it was; the audio still plays.
-			logEvent('warn', 'speech.usage', {
-				error: err instanceof Error ? err.message : 'update failed'
-			});
+			voiceId: voice.id,
+			model,
+			format,
+			pricePer1kCharsUsd: settings.pricePer1kCharsUsd,
+			spendCapUsd: settings.spendCapUsd,
+			text: chunk.text,
+			previousIds,
+			timeZone: req.timeZone,
+			signal: req.signal
+		},
+		{ http: deps.http }
+	);
+	if (!result.ok) {
+		if (result.kind === 'cap') {
+			return refuse(402, 'cap', capMessage(result.spentUsd, result.capUsd, result.overCap));
 		}
-		// Only an audio type goes to the browser: a server of the writer's own
-		// could label its reply anything.
-		const contentType = /^audio\/[\w.+-]+/i.test(synthesis.contentType)
-			? synthesis.contentType
-			: speechContentType(provider, synthesis.format);
-		const requestId =
-			synthesis.requestId && REQUEST_ID.test(synthesis.requestId) ? synthesis.requestId : null;
-		// Errors partway make the stream error, so the browser sees a cut-off
-		// reply, never a short file passed off as whole, and nothing is saved.
-		const body =
-			audio && saving === 'save'
-				? streamAndSave(db, audio, synthesis.audio, {
-						userId: req.userId,
-						sceneId: scene.id,
-						hash: req.hash,
-						voiceKey: voiceKey(sceneVoice),
-						contentType,
-						requestId,
-						characters: synthesis.charactersBilled
-					})
-				: synthesis.audio;
-		// The player says why when the writer's saved audio is full.
-		const extra: Record<string, string> =
-			saving === 'full' ? { [SPEECH_NOT_SAVED_HEADER]: 'limit' } : {};
-		return audioResponse(body, contentType, requestId, extra);
-	} catch (err) {
-		// A stop before the service answered may still have been billed, so the
-		// reservation stays. Every other failure was refused or never arrived.
-		if (isAbort(err) || req.signal?.aborted) return refuse(499, 'cancelled', 'Cancelled.');
-		// Kept as well when the service accepted the request but then went
-		// silent or answered with something other than audio: it may still
-		// have billed. Only a refusal or a request that never arrived is freed.
-		if (!mayHaveBilled(err)) await releaseSpeech(db, reservation.id).catch(() => {});
-		if (err instanceof SpeechProviderError) {
-			logEvent('warn', 'speech.synthesize', {
-				kind: err.kind,
-				status: err.status,
-				detail: err.detail
-			});
-			return refuse(502, err.kind, err.message);
-		}
-		if (err instanceof EgressDeniedError) {
-			return refuse(
-				502,
-				'egress',
-				policy ? egressAdvice(err, policy, connection.endpoint) : err.message
-			);
-		}
-		logEvent('error', 'speech.synthesize', {
-			error: err instanceof Error ? err.message : String(err)
-		});
-		return refuse(502, 'unreachable', 'Could not reach the voice service. Try again.');
+		if (result.kind === 'cancelled') return refuse(499, 'cancelled', 'Cancelled.');
+		return refuse(502, result.kind, result.message);
 	}
+	const { spoken } = result;
+	// Errors partway make the stream error, so the browser sees a cut-off
+	// reply, never a short file passed off as whole, and nothing is saved.
+	const body =
+		audio && saving === 'save'
+			? streamAndSave(db, audio, spoken.audio, {
+					userId: req.userId,
+					sceneId: scene.id,
+					hash: req.hash,
+					voiceKey: voiceKey(sceneVoice),
+					contentType: spoken.contentType,
+					requestId: spoken.requestId,
+					characters: spoken.charactersBilled
+				})
+			: spoken.audio;
+	// The player says why when the writer's saved audio is full.
+	const extra: Record<string, string> =
+		saving === 'full' ? { [SPEECH_NOT_SAVED_HEADER]: 'limit' } : {};
+	return audioResponse(body, spoken.contentType, spoken.requestId, extra);
 }

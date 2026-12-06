@@ -49,7 +49,9 @@ import {
 	EMBEDDINGS_INDEX_QUEUE,
 	EMBEDDINGS_SAVE_DELAY_SECONDS,
 	embeddingsSendOptions,
-	JOB_HEARTBEAT_SECONDS
+	JOB_HEARTBEAT_SECONDS,
+	NARRATION_QUEUE,
+	narrationSendOptions
 } from './queues.ts';
 import { storyIndexOwner } from './llm/embeddings/scene-index.ts';
 import { reviewScopeKey } from './review-runs.ts';
@@ -83,6 +85,7 @@ function getBoss(): Promise<PgBoss> {
 		await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+		await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		return boss;
 	})();
 	return starting;
@@ -500,6 +503,34 @@ export async function queueEmbeddingsIndex(input: {
 	}
 }
 
+// Queues the narration of a chapter or a whole story (see tts/narrate.ts).
+// The singleton key is the story, so a chapter and its story are never
+// narrated at once. expect is the voice and price of the estimate the writer
+// saw; timeZone sets the month the spend cap counts.
+export async function queueNarration(input: {
+	userId: string;
+	storyId: string;
+	chapterId?: string;
+	expect: { voiceKey: string; price: number | null };
+	timeZone: string;
+}): Promise<string | 'coalesced' | null> {
+	try {
+		const boss = await getBoss();
+		const jobId = await boss.send(NARRATION_QUEUE, input, {
+			singletonKey: `narrate:${input.storyId}`,
+			...narrationSendOptions(input.userId)
+		});
+		return jobId ?? 'coalesced';
+	} catch (error) {
+		logEvent('error', 'job.queue_failed', {
+			queue: NARRATION_QUEUE,
+			storyId: input.storyId,
+			...errorFields(error)
+		});
+		return null;
+	}
+}
+
 // Cancels the writer's unsettled index jobs for a universe and its stories,
 // for Delete index, so a run does not keep paying for passages that are then
 // thrown away. With no universe, every one of theirs, for a move to another
@@ -625,7 +656,8 @@ const JOB_QUEUES = {
 	arc: ASSISTANT_ENRICH_QUEUE,
 	details: ASSISTANT_ENRICH_QUEUE,
 	draft: ASSISTANT_DRAFT_QUEUE,
-	embeddings: EMBEDDINGS_INDEX_QUEUE
+	embeddings: EMBEDDINGS_INDEX_QUEUE,
+	narration: NARRATION_QUEUE
 } as const;
 
 export async function getAssistantJobState(
