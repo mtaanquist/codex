@@ -299,6 +299,17 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 		expect(seen).toHaveLength(0);
 	});
 
+	it('refuses with a cap and no price, before anything is sent', async () => {
+		await setVoice(ownerId, { spendCapUsd: 5 });
+		const res = await listen(0);
+		expect(res.status).toBe(402);
+		const body = await res.json();
+		expect(body.kind).toBe('no-price');
+		expect(body.message).toContain('no price per 1,000 characters');
+		expect(seen).toHaveLength(0);
+		expect(await db.select().from(speechUsage)).toHaveLength(0);
+	});
+
 	it('does not count last month toward the cap', async () => {
 		await db.insert(speechUsage).values({
 			userId: ownerId,
@@ -347,8 +358,8 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 		}
 	});
 
-	it('records characters without a price, and does not block', async () => {
-		await setVoice(ownerId, { spendCapUsd: 0.01 });
+	it('records characters without a price or a cap, and does not block', async () => {
+		await setVoice(ownerId);
 		const res = await listen(0);
 		expect(res.status).toBe(200);
 		await res.text();

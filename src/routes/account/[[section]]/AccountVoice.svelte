@@ -146,11 +146,16 @@
 	}
 
 	function askClears(cleared: VoiceClear[], title: string, confirmLabel: string) {
+		// The cap stays when the price goes, and refuses without one.
+		const capNote =
+			cleared.includes('price') && data.voice.spendCapUsd !== undefined
+				? ' Your monthly spend cap stays, so nothing new is read in a service voice until you enter the new price.'
+				: '';
 		return (
 			cleared.length === 0 ||
 			askConfirm({
 				title,
-				body: `This clears ${listPhrase(cleared.map((kind) => VOICE_CLEAR_PHRASE[kind]))}.`,
+				body: `This clears ${listPhrase(cleared.map((kind) => VOICE_CLEAR_PHRASE[kind]))}.${capNote}`,
 				confirmLabel
 			})
 		);
@@ -489,7 +494,7 @@
 							/>
 							<p class="field-hint">
 								Look it up on your plan's pricing page. Spaces and punctuation count as characters.
-								The spend cap needs a price to work.
+								Enter 0 for a server that costs nothing.
 							</p>
 						</div>
 						<div class="field">
@@ -507,8 +512,16 @@
 							<p class="field-hint">
 								The most listening may cost in one calendar month. Reading stops before it would go
 								over. Leave it empty for no cap. With a price set, enter 0 to stop paid reading.
+								While a cap is set and the price is empty, nothing new is read in a service voice.
 								This is separate from the Assistant's spend cap.
 							</p>
+							{#if data.voice.spendCapUsd !== undefined && data.voice.pricePer1kCharsUsd === undefined}
+								<p class="field-hint voice-cap-warn">
+									You have a spend cap but no price, so nothing new is read in a service voice and
+									narrating is not offered. Enter the price above (0 for a server that costs
+									nothing), or empty the cap.
+								</p>
+							{/if}
 							{#if data.voiceSpend.characters > 0}
 								<p class="field-hint">
 									This month so far: {formatNumber(data.voiceSpend.characters)} characters{#if data.voiceSpend.costUsd > 0},
@@ -574,3 +587,9 @@
 		</form>
 	</div>
 </div>
+
+<style>
+	.voice-cap-warn {
+		color: var(--danger-ink);
+	}
+</style>

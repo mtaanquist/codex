@@ -123,6 +123,8 @@ export const KEY_MISSING_MESSAGE =
 	'This paragraph has not been read before, and your voice service has no API key saved. Enter the key in your Voice settings, or choose a device voice here.';
 export const NO_SERVICE_MESSAGE =
 	'Pick a voice service and a voice in your Voice settings, or choose a device voice here.';
+export const NO_PRICE_MESSAGE =
+	'You have a monthly spend cap but no price per 1,000 characters, so the cost of this paragraph is unknown. Enter the price in your Voice settings (0 for a free server), or empty the cap, or choose a device voice here.';
 
 function refuse(status: number, kind: string, message: string): Response {
 	return Response.json({ kind, message }, { status, headers: { 'cache-control': 'no-store' } });
@@ -229,8 +231,10 @@ export async function listenToChunk(
 	const keep = !!audio && saving === 'save';
 
 	// A reply that will be saved is read to the end even when the listener goes
-	// away once the service has started answering (see keepWhole), so the
-	// listener's stop closes the connection only while no reply has arrived.
+	// away once the service has started answering (see keepWhole), so for it
+	// the listener's stop closes the connection only while no reply has
+	// arrived. A reply passed straight through keeps it: cancelling the body
+	// cannot close the connection while a read is waiting for the service.
 	const upstream = new AbortController();
 	const stop = () => upstream.abort(req.signal?.reason);
 	if (req.signal?.aborted) stop();
@@ -255,11 +259,12 @@ export async function listenToChunk(
 		},
 		{ http: deps.http }
 	);
-	if (keep) req.signal?.removeEventListener('abort', stop);
+	if (keep || !result.ok) req.signal?.removeEventListener('abort', stop);
 	if (!result.ok) {
 		if (result.kind === 'cap') {
 			return refuse(402, 'cap', capMessage(result.spentUsd, result.capUsd, result.overCap));
 		}
+		if (result.kind === 'no-price') return refuse(402, 'no-price', NO_PRICE_MESSAGE);
 		if (result.kind === 'cancelled') return refuse(499, 'cancelled', 'Cancelled.');
 		return refuse(502, result.kind, result.message);
 	}

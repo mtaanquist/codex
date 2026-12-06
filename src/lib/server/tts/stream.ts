@@ -69,3 +69,34 @@ export function audioStream(
 		}
 	});
 }
+
+// An error reply's body, at most maxBytes of it, for the message shown to the
+// writer (cut to 300 characters later). A misbehaving server could send a
+// large page with an error status, so the rest is never read: the connection
+// is closed once enough has arrived.
+export const ERROR_BODY_MAX_BYTES = 8 * 1024;
+
+export async function readErrorBody(
+	res: Pick<HttpResponse, 'body'>,
+	maxBytes = ERROR_BODY_MAX_BYTES
+): Promise<string> {
+	const iterator = res.body[Symbol.asyncIterator]();
+	const decoder = new TextDecoder();
+	let text = '';
+	let size = 0;
+	try {
+		while (size < maxBytes) {
+			const { value, done } = await iterator.next();
+			if (done) return text + decoder.decode();
+			const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+			const part = bytes.subarray(0, maxBytes - size);
+			size += part.byteLength;
+			text += decoder.decode(part, { stream: true });
+		}
+		// Cut at the limit: a character split there is left out, not shown
+		// as a replacement mark.
+		return text;
+	} finally {
+		await iterator.return?.();
+	}
+}

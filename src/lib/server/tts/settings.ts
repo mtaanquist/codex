@@ -23,8 +23,10 @@ import {
 	type HttpRequest,
 	type SpeechConnection,
 	type SpeechProbe,
-	type SpeechVoice
+	type SpeechVoice,
+	UNREACHABLE_MESSAGE
 } from './types.ts';
+import { errorFields, logEvent } from '../log.ts';
 
 export { VOICE_CLEARS, type VoiceClear } from '../../voice-connection.ts';
 
@@ -538,7 +540,8 @@ async function withVoiceConnection(
 		if (err instanceof SpeechProviderError || err instanceof VoiceKeyError) {
 			return { ok: false, reason: err.message };
 		}
-		return { ok: false, reason: 'Could not reach the voice service. Try again.' };
+		logEvent('error', 'speech.connection_failed', errorFields(err));
+		return { ok: false, reason: UNREACHABLE_MESSAGE };
 	}
 }
 
@@ -637,7 +640,9 @@ export async function testVoiceConnection(
 		}
 		const summary = reservation.ok
 			? probeSummary(probe)
-			: `${probeSummary(probe)} It did not read a sample, because listening has reached your monthly spend cap.`;
+			: reservation.reason === 'no-price'
+				? `${probeSummary(probe)} It did not read a sample, because you have a monthly spend cap but no price. Enter the price (0 for a free server), or empty the cap.`
+				: `${probeSummary(probe)} It did not read a sample, because listening has reached your monthly spend cap.`;
 		return { ok: true, voices, summary };
 	});
 }

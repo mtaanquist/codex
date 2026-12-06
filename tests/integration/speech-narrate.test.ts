@@ -25,13 +25,17 @@ import { encryptSecret } from '../../src/lib/server/crypto';
 import { saveEgressPolicy } from '../../src/lib/server/llm/egress';
 import { saveSavedAudioLimit } from '../../src/lib/server/settings';
 import { saveChunk, type SpeechAudioStore } from '../../src/lib/server/tts/saved-audio';
+import { deleteChapter } from '../../src/lib/server/scene-lifecycle';
 import {
 	CHANGED_MESSAGE,
+	CHAPTER_DELETED_MESSAGE,
 	estimateNarration,
 	narrate,
 	NO_BUCKET_MESSAGE,
+	NO_PRICE_MESSAGE,
 	NO_SERVICE_MESSAGE,
-	SAVING_OFF_MESSAGE
+	SAVING_OFF_MESSAGE,
+	STORY_DELETED_MESSAGE
 } from '../../src/lib/server/tts/narrate';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
 import { createHandlers, type WorkerDeps } from '../../src/worker/handlers';
@@ -250,6 +254,32 @@ describe('estimateNarration', () => {
 		expect(estimate.scenes).toBe(3);
 	});
 
+	it('counts a repeated paragraph once', async () => {
+		await db
+			.update(scenes)
+			.set({ bodyMd: 'Same.\n\nOther.\n\nSame.' })
+			.where(eq(scenes.id, sceneIds[0]));
+		const estimate = await estimateNarration(
+			db,
+			ownerId,
+			{ storyId, chapterId },
+			{ timeZone: 'UTC', audio }
+		);
+		if (!estimate.available) throw new Error(estimate.message);
+		const unsaved = ['Same.', 'Other.', ...texts(TWO)];
+		expect(estimate.chunks).toBe(5);
+		expect(estimate.saved).toBe(0);
+		expect(estimate.characters).toBe(unsaved.reduce((sum, text) => sum + length(text), 0));
+	});
+
+	it('is not offered with a spend cap and no price', async () => {
+		await setVoice({ spendCapUsd: 5 });
+		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
+			available: false,
+			message: NO_PRICE_MESSAGE
+		});
+	});
+
 	it('is not offered without a bucket, with saving off, or with a device voice', async () => {
 		expect(
 			await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio: null })
@@ -456,6 +486,68 @@ describe('narrate', () => {
 		expect(speechCalls().map((call) => call.body.text)).toEqual([texts(ONE)[0], ...texts(TWO)]);
 	});
 
+	it('reads a repeated paragraph once and counts only what it saved', async () => {
+		await db
+			.update(scenes)
+			.set({ bodyMd: 'Same.\n\nOther.\n\nSame.\n\nLast.' })
+			.where(eq(scenes.id, sceneIds[0]));
+		const result = await run({ chapter: true });
+		expect(result).toMatchObject({ outcome: 'done', made: 5 });
+		const calls = speechCalls();
+		expect(calls.map((call) => call.body.text)).toEqual([
+			'Same.',
+			'Other.',
+			'Last.',
+			...texts(TWO)
+		]);
+		// The repeat passes on its first reading's id, once.
+		expect(calls[2].body.previous_request_ids).toEqual(['req-2', 'req-1']);
+		expect(await db.select().from(speechUsage)).toHaveLength(5);
+	});
+
+	it('does not count a chunk a listener saved while it was read', async () => {
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void saveDirect(sceneIds[0], texts(ONE)[0]).then(() => reply(req, res));
+		};
+		const result = await run({ chapter: true });
+		expect(result).toMatchObject({ outcome: 'done', made: 4 });
+		expect(await savedRows()).toHaveLength(5);
+	});
+
+	it('refuses with a spend cap and no price, sending nothing', async () => {
+		await setVoice({ spendCapUsd: 5 });
+		expect(await run()).toMatchObject({ outcome: 'unavailable', message: NO_PRICE_MESSAGE });
+		expect(speechCalls()).toHaveLength(0);
+		expect(await db.select().from(speechUsage)).toHaveLength(0);
+	});
+
+	it('says the story was deleted when it is deleted while it runs', async () => {
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void pool
+				.query('update stories set deleted_at = now() where id = $1', [storyId])
+				.then(() => reply(req, res));
+		};
+		const result = await run();
+		expect(result).toMatchObject({ outcome: 'deleted', message: STORY_DELETED_MESSAGE });
+		// Nothing more is bought once the story is gone, even within the scene.
+		expect(speechCalls()).toHaveLength(1);
+	});
+
+	it('says the chapter was deleted when it is deleted while it runs', async () => {
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void deleteChapter(db, ownerId, chapterId).then(() => reply(req, res));
+		};
+		const result = await run({ chapter: true });
+		expect(result).toMatchObject({ outcome: 'deleted', message: CHAPTER_DELETED_MESSAGE });
+		expect(speechCalls()).toHaveLength(1);
+	});
+
 	it('counts only scenes with something to read', async () => {
 		await db.insert(scenes).values({ storyId, globalPosition: 4, bodyMd: 'TODO: later' });
 		const estimate = await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio });
@@ -544,6 +636,103 @@ describe('the narrate job', () => {
 		});
 		const [title] = await titles();
 		expect(title).toMatch(/^Narrating "Tides" stopped before the end\. /);
+	});
+
+	it('says the story was deleted rather than finished', async () => {
+		const { handlers, completed } = harness();
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void pool
+				.query('update stories set deleted_at = now() where id = $1', [storyId])
+				.then(() => reply(req, res));
+		};
+		await handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })]);
+		expect(completed[0].data).toMatchObject({ failed: true, reason: STORY_DELETED_MESSAGE });
+		expect(await titles()).toEqual(['Narrating "Tides" stopped because the story was deleted.']);
+	});
+
+	it('says the chapter was deleted rather than finished', async () => {
+		const { handlers, completed } = harness();
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void deleteChapter(db, ownerId, chapterId).then(() => reply(req, res));
+		};
+		await handlers.narrate([job({ userId: ownerId, storyId, chapterId, timeZone: 'UTC' })]);
+		expect(completed[0].data).toMatchObject({ failed: true, reason: CHAPTER_DELETED_MESSAGE });
+		expect(await titles()).toEqual([
+			'Narrating "Tides: Arrival" stopped because the chapter was deleted.'
+		]);
+	});
+
+	function throwingHarness(state: string | null = null) {
+		const completed: { id: string; data: unknown }[] = [];
+		const boss = {
+			async complete(_queue: string, id: string, data: unknown) {
+				completed.push({ id, data });
+				return null;
+			},
+			async send() {
+				return null;
+			},
+			async getJobById() {
+				return state ? { state, startedOn: new Date() } : null;
+			}
+		} as unknown as WorkerDeps['boss'];
+		const handlers = createHandlers({
+			db,
+			boss,
+			origin: 'https://codex.test',
+			services: {
+				narrate: async (_db, input) => {
+					// After a stop, wait for the run signal to settle as the real
+					// run would before its read fails.
+					if (input.signal?.aborted === false && state) {
+						await new Promise((resolve) => setTimeout(resolve, 20));
+					}
+					throw new Error('connection terminated');
+				}
+			}
+		});
+		return { handlers, completed };
+	}
+
+	it('says nothing when it throws after the writer stopped it', async () => {
+		const { handlers, completed } = throwingHarness('cancelled');
+		await handlers.narrate([expiredJob(2)]);
+		expect(completed).toEqual([]);
+		expect(await titles()).toEqual([]);
+	});
+
+	it('treats a throw after an expiry as the expiry, not as a failure', async () => {
+		const { handlers, completed } = throwingHarness('active');
+		await expect(handlers.narrate([expiredJob(0)])).rejects.toThrow('connection terminated');
+		expect(await titles()).toEqual([]);
+		await handlers.narrate([expiredJob(2)]);
+		expect(completed).toEqual([]);
+		const [title] = await titles();
+		expect(title).toMatch(/^Narrating "Tides" stopped before the end because it took too long/);
+	});
+
+	it('runs again after an unexpected error, saying nothing until the last try', async () => {
+		const { handlers, completed } = throwingHarness();
+		await expect(
+			handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })])
+		).rejects.toThrow('connection terminated');
+		expect(completed).toEqual([]);
+		expect(await titles()).toEqual([]);
+	});
+
+	it('settles as failed and tells the writer when the last try fails unexpectedly', async () => {
+		const { handlers, completed } = throwingHarness();
+		const last = { ...job({ userId: ownerId, storyId, timeZone: 'UTC' }), retryCount: 2 };
+		await handlers.narrate([last]);
+		expect(completed).toEqual([
+			{ id: last.id, data: { failed: true, reason: expect.stringMatching(/went wrong/) } }
+		]);
+		const [title] = await titles();
+		expect(title).toMatch(/^Narrating "Tides" stopped before the end\. Something went wrong/);
 	});
 
 	it('says nothing and records no failure when it is stopped', async () => {

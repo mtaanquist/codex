@@ -59,19 +59,24 @@ export type SpeechReservationInput = {
 export type SpeechReservation =
 	| { ok: true; id: string }
 	// overCap: this one request alone costs more than the whole cap.
-	| { ok: false; spentUsd: number; capUsd: number; overCap: boolean };
+	| { ok: false; reason: 'cap'; spentUsd: number; capUsd: number; overCap: boolean }
+	// A cap is set but there is no price, so the cost cannot be held against it.
+	| { ok: false; reason: 'no-price'; capUsd: number };
 
 // Holds this request's cost against the month before it is sent. Without a
-// price the characters are recorded and nothing is checked: there is no cost
-// to hold against the cap.
+// price and without a cap the characters are recorded and nothing is checked.
+// A cap without a price refuses: the price is cleared when the writer moves to
+// another service or server, and the cap must not stop applying silently.
 export async function reserveSpeech(
 	db: Database,
 	input: SpeechReservationInput
 ): Promise<SpeechReservation> {
 	const price = input.pricePer1kCharsUsd;
+	const cap = input.spendCapUsd;
+	if (cap !== undefined && price === undefined)
+		return { ok: false, reason: 'no-price', capUsd: cap };
 	const cost = price === undefined ? null : speechCostUsd(input.characters, price);
 	return db.transaction(async (tx) => {
-		const cap = input.spendCapUsd;
 		if (cost !== null && cap !== undefined) {
 			await tx.execute(
 				sql`select pg_advisory_xact_lock(hashtext(${`speech-spend:${input.userId}`}))`
@@ -80,7 +85,13 @@ export async function reserveSpeech(
 			// reservation committed by a request that held the lock before.
 			const spent = await spentThisMonth(tx, input.userId, input.timeZone);
 			if (spent.costUsd + cost > cap + 1e-9) {
-				return { ok: false, spentUsd: spent.costUsd, capUsd: cap, overCap: cost > cap + 1e-9 };
+				return {
+					ok: false,
+					reason: 'cap',
+					spentUsd: spent.costUsd,
+					capUsd: cap,
+					overCap: cost > cap + 1e-9
+				};
 			}
 		}
 		const [row] = await tx
@@ -97,7 +108,7 @@ export async function reserveSpeech(
 				costUsd: cost
 			})
 			.returning({ id: speechUsage.id });
-		return { ok: true, id: row.id };
+		return { ok: true as const, id: row.id };
 	});
 }
 

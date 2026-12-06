@@ -164,6 +164,16 @@ export default async function globalSetup() {
 			JSON.stringify({ enabled: true, endpoint: 'http://127.0.0.1:9/v1' })
 		]
 	);
+	// An account for the Voice settings journey, which connects a voice service:
+	// on the shared account, the listening and palette specs running alongside
+	// would see a service voice. Starts with no voice settings each run.
+	await pool.query(
+		`insert into users (email, display_name, password_hash, role, email_verified_at, approved_at)
+		 values ($1, 'Voice Tester', $2, 'user', now(), now())
+		 on conflict (email) do update set password_hash = excluded.password_hash,
+		   voice_config = '{}'::jsonb`,
+		['voice-e2e@example.com', passwordHash]
+	);
 	// A standing invite code for the invited sign-up journey; resetting the use
 	// count keeps repeated runs valid.
 	await pool.query(
