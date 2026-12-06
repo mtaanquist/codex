@@ -165,7 +165,11 @@ describe('egressHttpRequest', () => {
 });
 
 describe('egressAdvice', () => {
-	const denied = new EgressDeniedError('Blocked egress to a loopback address (127.0.0.1).');
+	const denied = new EgressDeniedError(
+		'Blocked egress to a loopback address (127.0.0.1).',
+		'private'
+	);
+	const notListed = new EgressDeniedError('Host ::1 is not on the allowed list.', 'not-listed');
 
 	it('names the host and the admin setting to change under each policy', () => {
 		expect(
@@ -174,7 +178,7 @@ describe('egressAdvice', () => {
 			'Codex is not allowed to connect to kokoro.lan, because it is on a private or local network. Ask your site admin to allow it in the admin panel, under AI: either choose "Only allow the hosts listed below" and list kokoro.lan together with every other service writers use, since nothing else can be reached then, or choose "Allow any address" if only people the admin trusts use this Codex.'
 		);
 		expect(
-			egressAdvice(denied, { policy: 'allowlist', allowlist: ['x'] }, 'http://[::1]:8880')
+			egressAdvice(notListed, { policy: 'allowlist', allowlist: ['x'] }, 'http://[::1]:8880')
 		).toBe(
 			'Codex is not allowed to connect to ::1. Ask your site admin to add ::1 to Allowed hosts in the admin panel, under AI.'
 		);
@@ -184,6 +188,44 @@ describe('egressAdvice', () => {
 		expect(egressAdvice(denied, { policy: 'block-private', allowlist: [] }, 'not a url')).toBe(
 			denied.message
 		);
+	});
+});
+
+describe('advice only for a refusal the admin can allow', () => {
+	const block: EgressPolicy = { policy: 'block-private', allowlist: [] };
+
+	it("keeps the guard's message for a host that does not resolve", async () => {
+		const http = advisedHttpRequest(egressHttpRequest(block), block);
+		const err = await http('http://nowhere.invalid/v1', { method: 'GET', headers: {} }).catch(
+			(e: unknown) => e
+		);
+		// A name the resolver cannot find fails in the lookup itself; one that
+		// resolves to nothing is refused by the policy. Neither is a private host.
+		expect((err as Error).message).not.toMatch(/private or local network/);
+		const denied = new EgressDeniedError('Could not resolve nowhere.invalid.', 'unresolved');
+		expect(egressAdvice(denied, block, 'http://nowhere.invalid/v1')).toBe(denied.message);
+	});
+
+	it("keeps the guard's message for a scheme other than http or https", async () => {
+		const listed: EgressPolicy = { policy: 'allowlist', allowlist: ['api.example.com'] };
+		for (const policy of [listed, block]) {
+			const http = advisedHttpRequest(egressHttpRequest(policy), policy);
+			const err = await http('ftp://api.example.com/v1', { method: 'GET', headers: {} }).catch(
+				(e: unknown) => e
+			);
+			expect(err).toBeInstanceOf(EgressDeniedError);
+			expect((err as EgressDeniedError).reason).toBe('scheme');
+			expect((err as Error).message).toBe('Only http and https endpoints are allowed.');
+		}
+	});
+
+	it('names the reason in each policy decision', () => {
+		expect(decideEgress('nowhere.example.com', [], block)).toMatchObject({ denial: 'unresolved' });
+		expect(decideEgress('lan', ['10.0.0.5'], block)).toMatchObject({ denial: 'private' });
+		expect(decideEgress('mc', ['224.0.0.1'], block)).toMatchObject({ denial: 'invalid' });
+		expect(
+			decideEgress('evil.example.com', ['8.8.8.8'], { policy: 'allowlist', allowlist: ['x'] })
+		).toMatchObject({ denial: 'not-listed' });
 	});
 });
 

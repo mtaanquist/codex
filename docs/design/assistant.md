@@ -1711,7 +1711,7 @@ nothing once a fingerprint is stored.
 
 A review job writes its progress to `assistant_review_runs` (one row per
 pg-boss job id, a jsonb state: phase, scenes completed, current scene, counts,
-and the failure list). The job-status endpoint reads it while the job runs, so
+and the failure list). The job status endpoint (`/api/jobs/status`) reads it while the job runs, so
 the review window can show where the pass is; a retry of the same job after a
 worker restart reads it too and skips the scenes already handled, unless the
 settings key recorded in it (see below) differs from the retry's, in which case
@@ -2276,7 +2276,7 @@ calls the gateway, which proxies through the egress guard.
   discarded. A row the writer discards mid-run is passed over, and does not
   stop the job; while a scene's request is out the run checks its row every
   few seconds, and a row discarded meanwhile calls that request off as a
-  writer's stop. The job-status poll reports scenes settled out of scenes
+  writer's stop. The job status poll (`/api/jobs/status`) reports scenes settled out of scenes
   asked for (`chapterDraftProgress`), which the activity card and the
   Background jobs list show, and the notice says how many scenes were
   drafted and why the run ended when it ended early.

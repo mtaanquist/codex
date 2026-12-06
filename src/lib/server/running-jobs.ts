@@ -225,6 +225,19 @@ export async function findRunningAssistantJobs(
 	return out;
 }
 
+// The name the jobs list shows a job under, so the tab that starts it can
+// name it the same way from the start. Null when the job is not listed
+// (already settled, say).
+export async function findJobTitle(
+	db: Database,
+	userId: string,
+	jobId: string
+): Promise<string | null> {
+	return (
+		(await findRunningAssistantJobs(db, userId)).find((job) => job.id === jobId)?.title ?? null
+	);
+}
+
 // Stops one of the writer's unsettled Assistant jobs, so a run that hangs does
 // not hold its scope until it expires. Cancelling frees the queue's key at
 // once; the worker sees the cancel at its next heartbeat and aborts the run,

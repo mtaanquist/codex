@@ -229,7 +229,7 @@
 						Have every scene read in your service voice now and saved, so each one plays at once
 						when you press Play. You see the cost before it starts, and it runs in Background jobs.
 						To narrate one chapter, right-click it in the sidebar in Write and choose "Narrate
-						chapter...".
+						chapter...", or press Ctrl+K in Write and run "Narrate this chapter".
 					</p>
 				</header>
 				<div class="settings-actions">
