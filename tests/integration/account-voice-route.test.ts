@@ -84,12 +84,16 @@ afterAll(async () => {
 	await pool.end();
 });
 
-function call(action: keyof typeof actions, fields: Record<string, string>) {
+function call(
+	action: keyof typeof actions,
+	fields: Record<string, string>,
+	signal = new AbortController().signal
+) {
 	const form = new FormData();
 	for (const [key, value] of Object.entries(fields)) form.set(key, value);
 	const run = actions[action] as (event: unknown) => Promise<unknown>;
 	return run({
-		request: { formData: async () => form, signal: new AbortController().signal },
+		request: { formData: async () => form, signal },
 		locals: { user: { id: userId } },
 		cookies: { get: () => undefined }
 	});
@@ -715,6 +719,24 @@ describe('an OpenAI-compatible speech server', () => {
 			});
 			// Only the voice list was asked for.
 			expect(seenAuth).toHaveLength(1);
+		});
+
+		it('keeps the sample counted when Test connection is stopped while it is read', async () => {
+			await connectServer();
+			await save({ voicePrice: '1' });
+			const controller = new AbortController();
+			handler = (req, res) => {
+				if (req.url === '/v1/audio/voices') return json(res, 200, { voices: ['af_bella'] });
+				void body(req).then(() => {
+					res.writeHead(200, { 'content-type': 'audio/mpeg' });
+					res.write(Buffer.from([1]));
+					controller.abort();
+				});
+			};
+			await call('testVoice', await shownFields(), controller.signal).catch(() => {});
+			const rows = await db.select().from(speechUsage).where(eq(speechUsage.userId, userId));
+			expect(rows).toHaveLength(1);
+			expect(rows[0].characters).toBe(Array.from(PROBE_TEXT).length);
 		});
 
 		it('asks for the base URL first', async () => {

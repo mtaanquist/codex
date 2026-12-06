@@ -55,9 +55,11 @@ export function parsePreviousIds(raw: string | null): string[] | null {
 }
 
 // The voice the player reads with: the service voice, or null for a device
-// voice (the default is the device voice, or the service is not set up enough
-// to use: no base URL, or no key for a service that needs one). The voice
-// chosen for the story or universe counts (see scope-voice.ts).
+// voice (the default is the device voice, or the service has no base URL).
+// A service that needs a key and has none is still offered, since audio saved
+// before plays without it; a paragraph not saved is then refused (see
+// KEY_MISSING_MESSAGE). The voice chosen for the story or universe counts
+// (see scope-voice.ts).
 export async function playerVoiceFor(
 	db: Database,
 	userId: string,
@@ -73,8 +75,11 @@ export async function playerVoiceFor(
 		chosen.universe,
 		chosen.story
 	);
-	const usable = !!view.provider && view.connected;
-	const notice = voiceNotice(layered, usable);
+	const usable = !!view.provider && !!view.endpoint;
+	const notice =
+		usable && !view.connected && layered.voice.kind === 'provider'
+			? KEY_MISSING_NOTICE
+			: voiceNotice(layered, usable);
 	if (layered.voice.kind === 'device' || !usable || !view.provider) {
 		return {
 			service: null,
@@ -112,6 +117,10 @@ export const CHANGED_MESSAGE =
 	'This paragraph is not saved yet, or the scene changed after you pressed Play. Wait a moment for the scene to save, then press Play again.';
 export const VOICE_CHANGED_MESSAGE =
 	'The voice for this scene changed since you pressed Play. Press Play again.';
+export const KEY_MISSING_NOTICE =
+	'Your voice service has no API key saved, so only paragraphs read before can play in its voice. Enter the key in your Voice settings, or choose a device voice here.';
+export const KEY_MISSING_MESSAGE =
+	'This paragraph has not been read before, and your voice service has no API key saved. Enter the key in your Voice settings, or choose a device voice here.';
 export const NO_SERVICE_MESSAGE =
 	'Pick a voice service and a voice in your Voice settings, or choose a device voice here.';
 
@@ -162,7 +171,7 @@ export async function listenToChunk(
 	const { provider, voice, model, format } = identity;
 	// The scene's story or universe now reads with a device voice: a 409 makes
 	// the player read the voice again and move over to it.
-	if (provider && identity.connected && voice.kind === 'device') {
+	if (provider && identity.endpoint && voice.kind === 'device') {
 		return refuse(409, 'voice-changed', VOICE_CHANGED_MESSAGE);
 	}
 	if (!provider || !identity.endpoint || voice.kind !== 'provider') {
@@ -197,7 +206,7 @@ export async function listenToChunk(
 		throw err;
 	}
 	const { connection } = settings;
-	if (!connection) return refuse(400, 'no-service', NO_SERVICE_MESSAGE);
+	if (!connection) return refuse(400, 'no-service', KEY_MISSING_MESSAGE);
 	// Changed in the moment between the two reads: the player reads it again.
 	if (
 		settings.provider !== provider ||

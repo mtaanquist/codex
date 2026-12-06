@@ -341,6 +341,7 @@ export const openAiSpeechProvider: SpeechProvider = {
 		}
 		const tryFormat = async (f: string) => {
 			const sentAt = performance.now();
+			req.onSent?.();
 			const result = await synthesize(
 				{ text: PROBE_TEXT, voice, options: { model: req.model, format: f } },
 				conn,

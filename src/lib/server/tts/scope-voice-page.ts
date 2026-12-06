@@ -16,8 +16,9 @@ export type ScopeVoiceSettings = {
 	saved: ScopeVoice | null;
 	// What "use the voice above" reads with, as a label.
 	inherited: string;
-	// The account's voice service, for its voices; null with none connected.
-	service: { label: string; hasKey: boolean } | null;
+	// The account's voice service, for its voices; null with none picked.
+	// connected: set up enough to ask (a base URL, and a key if it needs one).
+	service: { label: string; connected: boolean } | null;
 	// The saved voice belongs to a service the account no longer uses, so it
 	// is passed over.
 	savedStale: boolean;
@@ -46,7 +47,7 @@ export async function scopeVoiceSettings(
 	return {
 		saved,
 		inherited: voiceLabel(above.voice, serviceLabel),
-		service: serviceLabel ? { label: serviceLabel, hasKey: view.hasKey } : null,
+		service: serviceLabel ? { label: serviceLabel, connected: view.connected } : null,
 		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account)
 	};
 }

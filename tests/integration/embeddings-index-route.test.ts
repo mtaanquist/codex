@@ -162,7 +162,7 @@ describe('the search index route', () => {
 		expect(queued).toEqual([]);
 
 		const started = await call('POST', { universeId, estimated: ESTIMATED });
-		expect(await started.json()).toEqual({ ok: true, jobId: 'job-1' });
+		expect(await started.json()).toEqual({ ok: true, jobId: 'job-1', title: null });
 		// The job carries the model, server and price the writer started it on
 		// (#1929, #1952).
 		expect(queued).toEqual([{ userId, universeId, expect: ESTIMATED }]);

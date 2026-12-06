@@ -80,6 +80,35 @@ describe('startBackgroundReview job start reporting', () => {
 		expect(calls[0].message).toBe('Could not start the review. Try again.');
 	});
 
+	it('answers when the reply is not the JSON it expects', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('<html>proxy page</html>', { status: 200 }))
+		);
+		const { calls, onJobId } = collect();
+		await review(onJobId);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({ jobId: null, reason: 'network' });
+	});
+
+	it('gives up on a start that never answers', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_url: string, init: RequestInit) =>
+					new Promise((_resolve, reject) => {
+						// Stands in for the time limit running out.
+						expect(init.signal).toBeInstanceOf(AbortSignal);
+						reject(new DOMException('The operation timed out.', 'TimeoutError'));
+					})
+			)
+		);
+		const { calls, onJobId } = collect();
+		await review(onJobId);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({ jobId: null, reason: 'network' });
+	});
+
 	it('reports a request that never landed', async () => {
 		vi.stubGlobal(
 			'fetch',

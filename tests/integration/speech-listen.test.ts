@@ -447,6 +447,28 @@ describe('GET /api/speech', () => {
 		} as never);
 		expect((await device.json()).service).toBeNull();
 	});
+
+	it('offers the service voice once its key is removed, playing saved audio only', async () => {
+		await db
+			.update(users)
+			.set({ voiceConfig: voiceConfig({ apiKeyEnc: null }) })
+			.where(eq(users.id, ownerId));
+		const res = await speechInfo.GET({
+			locals: { user: { id: ownerId } },
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
+		} as never);
+		const body = await res.json();
+		expect(body.service).toMatchObject({ provider: 'elevenlabs', voiceId: 'voice-1' });
+		expect(body.notice).toMatch(/no API key saved/);
+		// Nothing saved here: the paragraph is refused as before, with why.
+		const refused = await listen(0);
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({
+			kind: 'no-service',
+			message: expect.stringMatching(/no API key saved/)
+		});
+		expect(seen).toHaveLength(0);
+	});
 });
 
 describe('the voice chosen for the story or universe', () => {

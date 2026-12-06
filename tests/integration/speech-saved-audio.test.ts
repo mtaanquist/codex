@@ -310,6 +310,25 @@ describe('saving speech audio', () => {
 		expect(calls).toBe(1);
 	});
 
+	it('plays saved audio once the key is removed, and refuses a miss', async () => {
+		await saveChunk(0);
+		const [row] = await db
+			.select({ voiceConfig: users.voiceConfig })
+			.from(users)
+			.where(eq(users.id, ownerId));
+		await db
+			.update(users)
+			.set({ voiceConfig: { ...(row.voiceConfig as object), apiKeyEnc: null } })
+			.where(eq(users.id, ownerId));
+		const saved = await listen(0);
+		expect(saved.status).toBe(200);
+		expect(await saved.text()).toBe('AUDIO');
+		const missed = await listen(1);
+		expect(missed.status).toBe(400);
+		expect(((await missed.json()) as { kind: string }).kind).toBe('no-service');
+		expect(calls).toBe(1);
+	});
+
 	it('names which chunks are saved, for a cost estimate', async () => {
 		await saveChunk(0);
 		const saved = await savedChunkHashes(db, sceneId, [chunkHash(0), chunkHash(1)]);

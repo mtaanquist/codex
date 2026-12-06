@@ -394,7 +394,9 @@ test('Play with the service voice saves the latest edit first', async ({ page })
 	await page.keyboard.type('Saved once.');
 	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
 
-	page.on('requestfinished', (request) => {
+	// The save's answer arrives before Play goes on to ask for the first chunk.
+	page.on('response', (response) => {
+		const request = response.request();
 		if (request.method() === 'PUT' && /\/api\/scenes\/[0-9a-f-]+$/.test(request.url())) {
 			events.push('save');
 		}

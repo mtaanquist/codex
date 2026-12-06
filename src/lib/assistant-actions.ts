@@ -92,6 +92,10 @@ export type JobIdHandler = (jobId: string | null, failure?: JobStartFailure) => 
 // picked up instead. The
 // caller supplies the endpoint, its payload, the activity labels, and the
 // fallback messages for a network blip and a server rejection.
+// How long starting a background job may take before the page gives up on
+// the answer. Queuing is quick; this only bounds a request that hangs.
+const START_TIME_LIMIT_MS = 30_000;
+
 async function launchJob(opts: {
 	url: string;
 	payload: unknown;
@@ -103,17 +107,25 @@ async function launchJob(opts: {
 	// Refusals the caller shows itself, through onJobId: no failure card.
 	quietStatuses?: number[];
 }): Promise<void> {
-	let response: Response;
-	try {
-		response = await fetch(opts.url, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(opts.payload)
-		});
-	} catch {
+	const lost = () => {
 		const message = 'Check your connection and try again.';
 		opts.onJobId?.(null, { reason: 'network', message });
 		flashActivity('failed', opts.failLabel, message);
+	};
+	let response: Response;
+	let body: { jobId?: string | null; title?: string | null };
+	try {
+		// Covers reading the reply too, so a caller waiting on onJobId (a prompt
+		// that stays open while it starts) is always answered.
+		response = await fetch(opts.url, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(opts.payload),
+			signal: AbortSignal.timeout(START_TIME_LIMIT_MS)
+		});
+		body = response.ok ? await response.json() : {};
+	} catch {
+		lost();
 		return;
 	}
 	if (!response.ok) {
@@ -130,10 +142,8 @@ async function launchJob(opts: {
 		flashActivity('failed', opts.failLabel, message);
 		return;
 	}
-	const { jobId, title } = (await response.json()) as {
-		jobId: string | null;
-		title?: string | null;
-	};
+	const jobId = typeof body?.jobId === 'string' ? body.jobId : null;
+	const title = typeof body?.title === 'string' ? body.title : null;
 	if (jobId) opts.onJobId?.(jobId);
 	else opts.onJobId?.(null, { reason: 'rejected', message: opts.startFallback });
 	// A job the server names is labelled as the jobs list labels it, so the card

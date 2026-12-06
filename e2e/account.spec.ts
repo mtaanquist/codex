@@ -164,14 +164,17 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 	// at once. Switching asks first whenever a key or model picks are saved, as
 	// they are on a repeated run; accept every time.
 	await acceptPrompts(page);
-	await page.getByLabel('Provider', { exact: true }).selectOption('anthropic');
-	const presetUrl = page.getByLabel('Base URL', { exact: true });
+	// Scoped to the Assistant's endpoint form: the Voice form on the same page
+	// has a Base URL and an API key too, which another spec may show meanwhile.
+	const endpoint = page.locator('#assistant-endpoint');
+	await endpoint.getByLabel('Provider', { exact: true }).selectOption('anthropic');
+	const presetUrl = endpoint.getByLabel('Base URL', { exact: true });
 	await expect(presetUrl).toHaveValue('https://api.anthropic.com');
 	await expect(presetUrl).toHaveAttribute('readonly', '');
-	await expect(page.getByRole('status')).toContainText('Saved');
+	await expect(endpoint.getByRole('status')).toContainText('Saved');
 	await page.reload();
-	await expect(page.getByLabel('Provider', { exact: true })).toHaveValue('anthropic');
-	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(
+	await expect(endpoint.getByLabel('Provider', { exact: true })).toHaveValue('anthropic');
+	await expect(endpoint.getByLabel('Base URL', { exact: true })).toHaveValue(
 		'https://api.anthropic.com'
 	);
 
@@ -209,12 +212,11 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 
 	// A key saved for Claude empties the box, and switching away asks first and
 	// never sends that key along as the next provider's.
-	const keyField = page.getByLabel('API key', { exact: true });
+	const keyField = endpoint.getByLabel('API key', { exact: true });
 	const keySaved = page.waitForResponse(
 		(response) =>
 			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
 	);
-	const endpoint = page.locator('#assistant-endpoint');
 	await keyField.fill('sk-ant-e2e');
 	await endpoint.getByRole('button', { name: 'Save' }).click();
 	await keySaved;
@@ -229,10 +231,10 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 	// it again. The reload below must not race that second change, so wait for
 	// its response. A key is saved, so this switch always asks.
 	await page.removeLocatorHandler(page.getByRole('alertdialog'));
-	await page.getByLabel('Provider', { exact: true }).selectOption('custom');
+	await endpoint.getByLabel('Provider', { exact: true }).selectOption('custom');
 	await confirmPrompt(page, 'Switch provider');
 	expect((await switchSaved).request().postData()).not.toContain('sk-ant-e2e');
-	const urlField = page.getByLabel('Base URL', { exact: true });
+	const urlField = endpoint.getByLabel('Base URL', { exact: true });
 	await urlField.fill('http://ollama.local:11434/v1');
 	const endpointSaved = page.waitForResponse(
 		(response) =>
@@ -241,13 +243,13 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 	await urlField.blur();
 	await endpointSaved;
 	await page.reload();
-	await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue(
+	await expect(endpoint.getByLabel('Base URL', { exact: true })).toHaveValue(
 		'http://ollama.local:11434/v1'
 	);
 
 	// Extra request settings ride with the endpoint: what is typed comes back as
 	// stored JSON, and a blank box clears it again.
-	const extras = page.getByLabel('Extra request settings', { exact: true });
+	const extras = endpoint.getByLabel('Extra request settings', { exact: true });
 	const extrasSaved = page.waitForResponse(
 		(response) =>
 			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
@@ -256,18 +258,18 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 	await endpoint.getByRole('button', { name: 'Save' }).click();
 	await extrasSaved;
 	await page.reload();
-	await expect(page.getByLabel('Extra request settings', { exact: true })).toHaveValue(
+	await expect(endpoint.getByLabel('Extra request settings', { exact: true })).toHaveValue(
 		'{"top_p":0.9}'
 	);
 	const extrasCleared = page.waitForResponse(
 		(response) =>
 			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
 	);
-	await page.getByLabel('Extra request settings', { exact: true }).fill('');
+	await endpoint.getByLabel('Extra request settings', { exact: true }).fill('');
 	await endpoint.getByRole('button', { name: 'Save' }).click();
 	await extrasCleared;
 	await page.reload();
-	await expect(page.getByLabel('Extra request settings', { exact: true })).toHaveValue('');
+	await expect(endpoint.getByLabel('Extra request settings', { exact: true })).toHaveValue('');
 
 	// Turn it back off so repeated runs start from the known default.
 	await killToggle.click();
@@ -286,8 +288,9 @@ test('assistant role tuning: the modal holds its changes until Save', async ({ p
 	// Claude provider shows effort in their place.
 	// The test before leaves it on custom; a change is only posted when it is not.
 	await acceptPrompts(page);
-	await page.getByLabel('Provider', { exact: true }).selectOption('custom');
-	await expect(page.getByLabel('Provider', { exact: true })).toHaveValue('custom');
+	const endpoint = page.locator('#assistant-endpoint');
+	await endpoint.getByLabel('Provider', { exact: true }).selectOption('custom');
+	await expect(endpoint.getByLabel('Provider', { exact: true })).toHaveValue('custom');
 	await expect(page.locator('#assistant-endpoint .settings-wait')).not.toHaveAttribute('inert', '');
 	await page.removeLocatorHandler(page.getByRole('alertdialog'));
 
@@ -381,13 +384,14 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	await setAssistant(page, true);
 	// The first test normally leaves the custom Ollama endpoint saved; set it
 	// only when absent, since an unchanged field fires no change event.
-	const urlField = page.getByLabel('Base URL', { exact: true });
+	const endpoint = page.locator('#assistant-endpoint');
+	const urlField = endpoint.getByLabel('Base URL', { exact: true });
 	if ((await urlField.inputValue()) !== 'http://ollama.local:11434/v1') {
 		await acceptPrompts(page);
-		await page.getByLabel('Provider', { exact: true }).selectOption('custom');
+		await endpoint.getByLabel('Provider', { exact: true }).selectOption('custom');
 		await urlField.fill('http://ollama.local:11434/v1');
 		await urlField.blur();
-		await expect(page.getByRole('status')).toContainText('Saved');
+		await expect(endpoint.getByRole('status')).toContainText('Saved');
 	}
 
 	// A throwaway story to open the editor against.

@@ -5,6 +5,7 @@ import { decryptSecret, encryptSecret, secretsAvailable } from '../crypto.ts';
 import { NOT_CHANGED, originOf, staleConnection } from '../llm/config.ts';
 import {
 	EgressDeniedError,
+	EgressTimeoutError,
 	egressAdvice,
 	egressHttpRequest,
 	egressPolicy,
@@ -490,6 +491,17 @@ export function probeSummary(probe: SpeechProbe): string {
 const KEY_ASKED =
 	'The server asks for an API key. Enter it in your Voice settings, then test again.';
 
+// A probe failure that shows no sample was read: refused (the key, the
+// destination) or never connected. A timeout after sending may have been.
+function refusedUnsent(err: unknown): boolean {
+	if (err instanceof EgressDeniedError) return true;
+	if (!(err instanceof SpeechProviderError)) return false;
+	return (
+		err.kind === 'auth' ||
+		(err.kind === 'unreachable' && !(err.cause instanceof EgressTimeoutError))
+	);
+}
+
 // Runs `use` on the saved connection, with errors in plain words for the page.
 async function withVoiceConnection(
 	db: Database,
@@ -579,26 +591,13 @@ export async function testVoiceConnection(
 			spendCapUsd: settings.spendCapUsd,
 			timeZone: deps.timeZone ?? 'UTC'
 		});
-		let probe: SpeechProbe;
-		try {
-			probe = await provider.probe(
-				{
-					voice: settings.voice.kind === 'provider' ? settings.voice.id : undefined,
-					model,
-					format: settings.format || preset.defaultFormat,
-					sample: reservation.ok
-				},
-				settings.connection,
-				http,
-				deps.signal
-			);
-		} catch (err) {
-			if (reservation.ok) await releaseSpeech(db, reservation.id).catch(() => {});
-			throw err;
-		}
-		if (reservation.ok) {
-			// A sample the service took counts, even one cut off midway.
-			const read = probe.formats.filter((f) => f.accepted).length;
+		// A sample counts once the service took it, even if it was then cut off.
+		// When the probe throws (a stop, a timeout) it cannot say which samples
+		// were taken, so each one sent counts, as listening keeps a chunk's
+		// reservation once its request went out. Only none sent is freed.
+		let sent = 0;
+		const settle = async (read: number) => {
+			if (!reservation.ok) return;
 			if (read === 0) await releaseSpeech(db, reservation.id).catch(() => {});
 			else
 				await settleSpeech(db, reservation.id, {
@@ -606,7 +605,26 @@ export async function testVoiceConnection(
 					reported: false,
 					requestId: null
 				}).catch(() => {});
+		};
+		let probe: SpeechProbe;
+		try {
+			probe = await provider.probe(
+				{
+					voice: settings.voice.kind === 'provider' ? settings.voice.id : undefined,
+					model,
+					format: settings.format || preset.defaultFormat,
+					sample: reservation.ok,
+					onSent: () => (sent += 1)
+				},
+				settings.connection,
+				http,
+				deps.signal
+			);
+		} catch (err) {
+			await settle(refusedUnsent(err) ? 0 : sent);
+			throw err;
 		}
+		await settle(probe.formats.filter((f) => f.accepted).length);
 		const voices = probe.voices ?? [];
 		if (probe.failure) {
 			const failure =

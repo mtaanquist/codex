@@ -36,7 +36,15 @@ counts a sample the service took even when its audio was cut off, but an
 abort while reading the sample still frees the reservation (the probe
 throws and cannot say what was sent). The other job start endpoints return
 the job's title as review and narration do, and the scene and chapter draft
-flows use it.
+flows use it. A second review pass added: the player is offered the service
+voice whenever a service and address are set, key or not (a miss without a
+key is the existing 400, worded for the missing key); `launchJob` bounds the
+start request with `AbortSignal.timeout` and always answers `onJobId`, so a
+prompt waiting on it can close; Test connection counts every sample sent when
+the probe throws (through a new `onSent` hook on the probe request), unless
+the failure shows nothing was read; the universe and story voice list asks a
+server that needs no key; and the account specs scope their locators to the
+Assistant's endpoint form.
 
 v4.3.0 polish after narration (2026-12-06, `fix/v4-3-lows`, #2069 #2080
 #2081). The Assistant's custom endpoint now explains an egress refusal the
