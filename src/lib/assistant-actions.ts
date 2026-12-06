@@ -103,12 +103,22 @@ export const START_NOT_CONFIRMED_LABEL = 'Start not confirmed';
 export const NOT_RUNNING_MESSAGE =
 	'The site did not confirm the start, and nothing like it is running now. Try again.';
 
-// Whether a running job is over what a start asked for: each story, chapter,
-// scene or universe the request names matches the job's, where the job
-// carries one (some jobs record only part of their scope).
+// Whether a running job is over what a start asked for. A job over a
+// universe carries no story or chapter (see findRunningAssistantJobs), so a
+// start naming a story in it counts as a match. Otherwise the story, chapter
+// and scene must be the same, a missing chapter meaning the whole story (a
+// chapter review and a story review are different jobs), and so must the
+// mode when the start names one (a continuity check is not a full review).
 export function sameScope(job: JobScope, scope: JobScope | undefined): boolean {
-	const keys = ['storyId', 'chapterId', 'sceneId', 'universeId'] as const;
-	return keys.every((key) => !scope?.[key] || !job[key] || job[key] === scope[key]);
+	if (!scope) return true;
+	if (scope.mode && scope.mode !== (job.mode ?? 'full')) return false;
+	if (job.universeId) return !scope.universeId || scope.universeId === job.universeId;
+	if (scope.universeId) return false;
+	return (
+		(!scope.storyId || scope.storyId === job.storyId) &&
+		(scope.chapterId ?? null) === (job.chapterId ?? null) &&
+		(scope.sceneId ?? null) === (job.sceneId ?? null)
+	);
 }
 
 async function launchJob(opts: {

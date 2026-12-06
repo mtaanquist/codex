@@ -12,8 +12,13 @@ version, date, branch or PR where it had one.
 
 v4.3.0 follow-up (2026-12-06, `fix/v4-3-2134`, #2134). The "Start not
 confirmed" card now looks for a running job of the same kind over the same
-story, chapter, scene or universe (`sameScope`), so a job running elsewhere
-no longer hides it. The second point of #2134 (the player keeping its first
+scope (`sameScope`), so a job running elsewhere no longer hides it. A
+missing chapter means the whole story, so a story review and a chapter
+review do not stand for each other, and the mode counts (a continuity check
+is not a full review). Only a job over a universe, which the jobs list
+gives without a story or chapter, matches a start naming a story in it.
+Treating any missing id as a wildcard was tried first and dropped in
+review. The second point of #2134 (the player keeping its first
 service voice after a refused chunk) was checked and is not a bug:
 `serverSpeechBackend` replaces its voice with the refreshed one on the 409
 retry, which a unit test already covers.

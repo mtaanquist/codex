@@ -402,14 +402,43 @@ describe('watchRunningJobs', () => {
 });
 
 describe('sameScope', () => {
-	it('matches each id the request names, where the job carries it', () => {
+	it('matches the same story, chapter and scene, a missing chapter meaning the whole story', () => {
 		expect(sameScope({ storyId: 's1' }, { storyId: 's1' })).toBe(true);
 		expect(sameScope({ storyId: 's2' }, { storyId: 's1' })).toBe(false);
+		expect(sameScope({ storyId: 's1', chapterId: 'c1' }, { storyId: 's1', chapterId: 'c1' })).toBe(
+			true
+		);
 		expect(sameScope({ storyId: 's1', chapterId: 'c2' }, { storyId: 's1', chapterId: 'c1' })).toBe(
 			false
 		);
-		expect(sameScope({ storyId: 's1', chapterId: 'c1' }, { storyId: 's1' })).toBe(true);
-		expect(sameScope({ universeId: 'u1' }, { storyId: 's1' })).toBe(true);
+		// A chapter job against a story-wide start, and the reverse.
+		expect(sameScope({ storyId: 's1', chapterId: 'c1' }, { storyId: 's1' })).toBe(false);
+		expect(sameScope({ storyId: 's1', chapterId: null }, { storyId: 's1', chapterId: 'c1' })).toBe(
+			false
+		);
+		expect(sameScope({ storyId: 's1', sceneId: 'x2' }, { storyId: 's1', sceneId: 'x1' })).toBe(
+			false
+		);
 		expect(sameScope({ storyId: 's1' }, undefined)).toBe(true);
+	});
+
+	it('lets a universe job stand for a start naming a story in it', () => {
+		expect(sameScope({ universeId: 'u1' }, { storyId: 's1' })).toBe(true);
+		expect(sameScope({ universeId: 'u1' }, { universeId: 'u1' })).toBe(true);
+		expect(sameScope({ universeId: 'u2' }, { universeId: 'u1' })).toBe(false);
+		expect(sameScope({ storyId: 's1' }, { universeId: 'u1' })).toBe(false);
+	});
+
+	it('tells a continuity check from a full review of the same story', () => {
+		expect(sameScope({ storyId: 's1', mode: 'full' }, { storyId: 's1', mode: 'continuity' })).toBe(
+			false
+		);
+		expect(
+			sameScope({ storyId: 's1', mode: 'continuity' }, { storyId: 's1', mode: 'continuity' })
+		).toBe(true);
+		expect(sameScope({ storyId: 's1', mode: 'continuity' }, { storyId: 's1', mode: 'full' })).toBe(
+			false
+		);
+		expect(sameScope({ storyId: 's1', mode: 'full' }, { storyId: 's1' })).toBe(true);
 	});
 });
