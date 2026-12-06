@@ -1,0 +1,28 @@
+import { speechChunkHash, speechChunks } from '../../speech-text.ts';
+import { speechCharacterLimit, type SpeechProviderId } from './index.ts';
+
+// The one place the server turns a chunk of text and a voice into the hash
+// listening checks and saved audio is filed under. Listening and the unused
+// audio sweep both go through it, so they cannot disagree on what goes into
+// the hash; when it gains a field (a provider or an endpoint, say), add it to
+// SceneVoice and here, and both follow.
+
+export type SceneVoice = {
+	provider: SpeechProviderId;
+	voiceId: string;
+	model: string;
+	format: string;
+};
+
+export function serverChunkHash(text: string, voice: SceneVoice): string {
+	return speechChunkHash(text, { voice: voice.voiceId, model: voice.model, format: voice.format });
+}
+
+// The scene body's chunks in this voice, as listening cuts them.
+export function sceneChunks(bodyMd: string, voice: SceneVoice) {
+	return speechChunks(bodyMd, speechCharacterLimit(voice.provider, voice.model));
+}
+
+export function sceneChunkHashes(bodyMd: string, voice: SceneVoice): string[] {
+	return sceneChunks(bodyMd, voice).map((chunk) => serverChunkHash(chunk.text, voice));
+}

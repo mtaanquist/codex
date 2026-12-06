@@ -1,0 +1,367 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
+import { eq, sql } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import pg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from '../../src/lib/server/db/schema';
+import {
+	pendingObjectDeletions,
+	sceneAudioChunks,
+	scenes,
+	speechUsage,
+	stories,
+	universes,
+	users
+} from '../../src/lib/server/db/schema';
+import type { Database } from '../../src/lib/server/auth';
+import {
+	ObjectNotFoundError,
+	sweepDeletedObjects,
+	type AssetObjectStore
+} from '../../src/lib/server/assets';
+import { encryptSecret } from '../../src/lib/server/crypto';
+import { saveEgressPolicy } from '../../src/lib/server/llm/egress';
+import { listenToChunk } from '../../src/lib/server/tts/listen';
+import { savedChunkHashes, type SpeechAudioStore } from '../../src/lib/server/tts/saved-audio';
+import { sweepUnusedSpeechAudio } from '../../src/lib/server/tts/audio-sweep';
+import { destroyScene } from '../../src/lib/server/scene-lifecycle';
+import { purgeStory } from '../../src/lib/server/story-delete';
+import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
+import { purgeAccount } from '../../src/lib/server/account-deletion';
+import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
+import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+
+// Saved speech audio: a chunk made once is played from the bucket after
+// that, unused chunks are swept, and every deletion takes its audio along.
+// The speech service is a fake server over HTTP, the bucket a map.
+
+process.env.APP_SECRET = process.env.APP_SECRET || 'speech-saved-secret';
+
+const pool = new pg.Pool({ connectionString: TEST_DATABASE_URL });
+const db = drizzle(pool, { schema }) as unknown as Database;
+
+const MODEL = 'eleven_multilingual_v2';
+const FORMAT = 'mp3_44100_64';
+const BODY = 'The first paragraph.\n\nThe second paragraph.\n\nThird.';
+
+type Handler = (req: IncomingMessage, res: ServerResponse) => void;
+let server: Server;
+let fakeEndpoint: string;
+let handler: Handler;
+let calls = 0;
+
+const objects = new Map<string, Buffer>();
+const store: AssetObjectStore = {
+	async put(key, body) {
+		objects.set(key, body);
+	},
+	async upload() {
+		throw new Error('not used');
+	},
+	async get(key) {
+		const body = objects.get(key);
+		if (!body) throw new ObjectNotFoundError(key);
+		return Readable.from([body]);
+	},
+	async remove(key) {
+		objects.delete(key);
+	}
+};
+const audio: SpeechAudioStore = { store, prefix: 'test-assets' };
+
+let ownerId: string;
+let strangerId: string;
+let universeId: string;
+let storyId: string;
+let sceneId: string;
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	await migrate(db, { migrationsFolder: 'drizzle' });
+	server = createServer((req, res) => {
+		req.resume();
+		req.on('end', () => {
+			calls += 1;
+			handler(req, res);
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	fakeEndpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+async function setVoice(userId: string, voice: string | null = 'voice-1') {
+	await db
+		.update(users)
+		.set({
+			voiceConfig: {
+				provider: 'elevenlabs',
+				endpoint: fakeEndpoint,
+				apiKeyEnc: encryptSecret('sk-key'),
+				...(voice ? { voice: { id: voice, name: voice } } : {})
+			}
+		})
+		.where(eq(users.id, userId));
+}
+
+beforeEach(async () => {
+	await pool.query(
+		'truncate table scene_audio_chunks, pending_object_deletions, speech_usage, scenes, chapters, stories, universes, users cascade'
+	);
+	objects.clear();
+	await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
+	const [owner] = await db
+		.insert(users)
+		.values({ email: 'saved@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
+		.returning();
+	ownerId = owner.id;
+	const [stranger] = await db
+		.insert(users)
+		.values({ email: 'saved2@example.com', displayName: 'S2', passwordHash: 'x', role: 'user' })
+		.returning();
+	strangerId = stranger.id;
+	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
+	universeId = universe.id;
+	const [story] = await db.insert(stories).values({ universeId, ownerId, title: 'S' }).returning();
+	storyId = story.id;
+	const [scene] = await db
+		.insert(scenes)
+		.values({ storyId, globalPosition: 1, bodyMd: BODY })
+		.returning();
+	sceneId = scene.id;
+	await setVoice(ownerId);
+	calls = 0;
+	handler = (_req, res) => {
+		res.writeHead(200, {
+			'content-type': 'audio/mpeg',
+			'request-id': `req-${calls}`,
+			'character-cost': '20'
+		});
+		res.end('AUDIO');
+	};
+});
+
+afterAll(async () => {
+	await pool.query(`delete from app_settings where key = 'llm-egress'`);
+	server.closeAllConnections();
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	await pool.end();
+});
+
+const hashOf = (text: string, voice = 'voice-1') =>
+	speechChunkHash(text, { voice, model: MODEL, format: FORMAT });
+const chunkHash = (index: number, body = BODY) =>
+	hashOf(speechChunks(body, 10_000)[index]?.text ?? '');
+
+function listen(
+	chunk: number,
+	opts: { user?: string; hash?: string; store?: SpeechAudioStore | null } = {}
+) {
+	return listenToChunk(
+		db,
+		{
+			userId: opts.user ?? ownerId,
+			sceneId,
+			chunk: String(chunk),
+			hash: opts.hash ?? chunkHash(chunk),
+			previous: null,
+			timeZone: 'UTC'
+		},
+		{ audio: opts.store === undefined ? audio : opts.store }
+	);
+}
+
+const savedRows = () => db.select().from(sceneAudioChunks);
+const queuedKeys = async () =>
+	(await db.select().from(pendingObjectDeletions)).map((row) => row.storageKey).sort();
+
+// Listens to a chunk the first time and waits for it to be saved.
+async function saveChunk(index: number) {
+	const before = (await savedRows()).length;
+	const res = await listen(index);
+	expect(res.status).toBe(200);
+	await res.arrayBuffer();
+	await vi.waitFor(async () => expect((await savedRows()).length).toBe(before + 1));
+}
+
+async function ageChunks(days = 8) {
+	await db
+		.update(sceneAudioChunks)
+		.set({ lastUsedAt: sql`now() - make_interval(days => ${days})` });
+}
+
+describe('saving speech audio', () => {
+	it('saves a chunk that arrived whole, then plays it from the bucket with nothing spent', async () => {
+		await saveChunk(1);
+		const [row] = await savedRows();
+		expect(row).toMatchObject({
+			userId: ownerId,
+			sceneId,
+			hash: chunkHash(1),
+			contentType: 'audio/mpeg',
+			byteSize: 5,
+			requestId: 'req-1',
+			characters: 20
+		});
+		expect(objects.get(row.storageKey)?.toString()).toBe('AUDIO');
+		expect(calls).toBe(1);
+		expect(await db.select().from(speechUsage)).toHaveLength(1);
+
+		const again = await listen(1);
+		expect(again.status).toBe(200);
+		expect(await again.text()).toBe('AUDIO');
+		// The stored request id comes back, so the next chunk stays continuous.
+		expect(again.headers.get('x-speech-request-id')).toBe('req-1');
+		expect(again.headers.get('content-type')).toBe('audio/mpeg');
+		expect(calls).toBe(1);
+		expect(await db.select().from(speechUsage)).toHaveLength(1);
+	});
+
+	it('still checks access and the hash before playing saved audio', async () => {
+		await saveChunk(0);
+		await setVoice(strangerId);
+		expect((await listen(0, { user: strangerId })).status).toBe(404);
+		expect((await listen(0, { hash: hashOf('Something else.') })).status).toBe(409);
+		expect(calls).toBe(1);
+	});
+
+	it('makes the chunk again once its paragraph is edited', async () => {
+		await saveChunk(0);
+		const edited = 'The first paragraph, edited.\n\nThe second paragraph.\n\nThird.';
+		await db.update(scenes).set({ bodyMd: edited }).where(eq(scenes.id, sceneId));
+		expect((await listen(0)).status).toBe(409);
+		const res = await listen(0, { hash: chunkHash(0, edited) });
+		expect(res.status).toBe(200);
+		await res.text();
+		expect(calls).toBe(2);
+	});
+
+	it('saves nothing without a bucket and asks the service every time', async () => {
+		for (let i = 0; i < 2; i++) {
+			const res = await listen(0, { store: null });
+			expect(await res.text()).toBe('AUDIO');
+		}
+		expect(calls).toBe(2);
+		expect(await savedRows()).toHaveLength(0);
+	});
+
+	it('does not save a reply the service cut off partway', async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-x' });
+			res.write('PART');
+			setTimeout(() => res.destroy(), 20);
+		};
+		const res = await listen(0);
+		await expect(res.text()).rejects.toThrow();
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(await savedRows()).toHaveLength(0);
+		expect(objects.size).toBe(0);
+	});
+
+	it('makes a chunk again when its saved object is missing', async () => {
+		await saveChunk(0);
+		objects.clear();
+		const res = await listen(0);
+		expect(await res.text()).toBe('AUDIO');
+		expect(calls).toBe(2);
+		await vi.waitFor(async () => expect(await savedRows()).toHaveLength(1));
+		expect(objects.size).toBe(1);
+	});
+
+	it('names which chunks are saved, for a cost estimate', async () => {
+		await saveChunk(0);
+		const saved = await savedChunkHashes(db, sceneId, [chunkHash(0), chunkHash(1)]);
+		expect([...saved]).toEqual([chunkHash(0)]);
+	});
+});
+
+describe('sweeping unused speech audio', () => {
+	it('removes chunks of edited paragraphs and keeps the ones still read', async () => {
+		await saveChunk(0);
+		await saveChunk(1);
+		const edited = 'The first paragraph, edited.\n\nThe second paragraph.\n\nThird.';
+		await db.update(scenes).set({ bodyMd: edited }).where(eq(scenes.id, sceneId));
+		await ageChunks();
+		const before = await savedRows();
+		const result = await sweepUnusedSpeechAudio(db);
+		expect(result).toEqual({ count: 1, bytes: 5 });
+		const after = await savedRows();
+		expect(after.map((row) => row.hash)).toEqual([chunkHash(1)]);
+		const gone = before.find((row) => row.hash === chunkHash(0))!;
+		expect(await queuedKeys()).toEqual([gone.storageKey]);
+	});
+
+	it('removes every chunk after a change of voice, or a switch to the device voice', async () => {
+		await saveChunk(0);
+		await ageChunks();
+		await setVoice(ownerId, 'voice-2');
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
+
+		await setVoice(ownerId);
+		await saveChunk(0);
+		await ageChunks();
+		await setVoice(ownerId, null);
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
+		expect(await savedRows()).toHaveLength(0);
+	});
+
+	it('keeps an unused chunk played within the last week', async () => {
+		await saveChunk(0);
+		await setVoice(ownerId, 'voice-2');
+		await ageChunks(6);
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
+		expect(await savedRows()).toHaveLength(1);
+	});
+
+	it('does not remove a queued object a chunk points at again', async () => {
+		await saveChunk(0);
+		const [row] = await savedRows();
+		await db
+			.insert(pendingObjectDeletions)
+			.values({ storageKey: row.storageKey, deletedAt: sql`now() - interval '10 days'` });
+		const result = await sweepDeletedObjects(db, store, 1);
+		expect(result).toEqual({ removed: 0, kept: 1, failed: 0 });
+		expect(objects.has(row.storageKey)).toBe(true);
+	});
+});
+
+describe('deleting takes saved audio along', () => {
+	async function savedKey() {
+		await saveChunk(0);
+		return (await savedRows())[0].storageKey;
+	}
+
+	it('when a scene is deleted for good', async () => {
+		const key = await savedKey();
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		expect(await destroyScene(db, ownerId, sceneId)).toBe(true);
+		expect(await savedRows()).toHaveLength(0);
+		expect(await queuedKeys()).toEqual([key]);
+	});
+
+	it('when a story is deleted for good', async () => {
+		const key = await savedKey();
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		expect(await purgeStory(db, storyId)).toBe(true);
+		expect(await savedRows()).toHaveLength(0);
+		expect(await queuedKeys()).toEqual([key]);
+	});
+
+	it('when a universe is deleted for good', async () => {
+		const key = await savedKey();
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universeId));
+		expect(await purgeUniverse(db, universeId)).toBe(true);
+		expect(await savedRows()).toHaveLength(0);
+		expect(await queuedKeys()).toEqual([key]);
+	});
+
+	it('when the account is deleted, removing the objects at once', async () => {
+		const key = await savedKey();
+		await purgeAccount(db, ownerId, store);
+		expect(await savedRows()).toHaveLength(0);
+		expect(objects.has(key)).toBe(false);
+		expect(await queuedKeys()).toEqual([]);
+	});
+});

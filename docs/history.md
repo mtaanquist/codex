@@ -10,6 +10,40 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 saved speech audio (2026-12-06, `feat/tts-saved-chunks`, #1755). One
+row per (scene, chunk hash) in `scene_audio_chunks` (migration 0141), the
+object in the asset bucket under `<prefix>/speech/<uuid>`. Keyed per scene
+rather than per writer: the same paragraph in two scenes is rare, and per scene
+makes every purge a plain delete by scene id; within a scene a repeated
+paragraph shares one row, so there is no chunk index column. The hash already
+covers voice, model and format, so those are not stored either, and neither is
+a duration (not cheap to know for every format, and nothing reads it yet). On
+a miss the provider's stream is passed through a TransformStream that buffers
+it and hands the bytes over only from `flush`, which runs only when the
+upstream ended normally: an `interrupted` error, an abort or a cancel never
+reaches it, so a cut-off reply is never saved. The save (object, then row with
+on-conflict-do-nothing, object removed again if the row does not land) runs
+after the last byte is passed on, so the listener never waits for the bucket.
+A hit still runs every check up to the 409 (access, voice, hash), then plays
+from the bucket with the stored request id and no reservation; a row whose
+object is gone (a restore) is dropped and the chunk made again, which is why
+audio does not need the backup retention guarantee. Unused chunks: sweeping on
+save would put work on the autosave path, so the nightly unused-asset job
+runs `sweepUnusedSpeechAudio` first: for every scene with a chunk not played
+for 7 days, it cuts the scene's saved text in the writer's current voice and
+deletes those of its old chunks whose hash is not among them, queuing their
+objects in `pending_object_deletions`. The 7 days also cover a chunk saved for
+text newer than the body the sweep read, and a writer trying another voice
+for a few days. Purges: `dropSceneAudio` runs in `destroyScene` and
+`deleteStoryWithin` (which story, universe and account purges all go through)
+after the scene rows are locked; the account purge deletes the account's rows
+up front and removes their objects at once with its other keys. The scene
+foreign key cascades too, as a net for a path that forgets. The deleted-object
+sweep keeps a queued key a chunk row points at again, and the bucket migration
+copies audio objects. The cost estimate does not exist yet; `savedChunkHashes`
+is the helper #1758 will use to count only unsaved chunks. Voice per universe
+or story (#1757) will need the sweep to cut each scene in that scene's voice.
+
 v4.3.0 listening in a service voice, streamed (2026-12-06, `feat/tts-stream`,
 #1754). The endpoint is a GET per chunk
 (`/api/scenes/[id]/speech/[chunk]?hash=&prev=`) and the server cuts the saved

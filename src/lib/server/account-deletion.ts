@@ -12,6 +12,7 @@ import {
 	pendingObjectDeletions,
 	publications,
 	reviewers,
+	sceneAudioChunks,
 	sessions,
 	totpRecoveryCodes,
 	universes,
@@ -145,6 +146,12 @@ export async function purgeAccount(
 			.select({ storageKey: userExports.storageKey })
 			.from(userExports)
 			.where(and(eq(userExports.ownerId, userId), isNotNull(userExports.storageKey)));
+		// Saved speech audio is derived from the account's scenes and goes with
+		// them; its rows go first so the scene purges below queue nothing.
+		const audioRows = await tx
+			.delete(sceneAudioChunks)
+			.where(eq(sceneAudioChunks.userId, userId))
+			.returning({ storageKey: sceneAudioChunks.storageKey });
 		// Files of the account's already deleted images and editions, still
 		// waiting out their delay in the queue: they go now too. Left queued
 		// when there is no store to remove them from.
@@ -158,6 +165,7 @@ export async function purgeAccount(
 			...assetRows.map((row) => row.storageKey),
 			...artifactRows.map((row) => row.storageKey),
 			...userExportRows.flatMap((row) => (row.storageKey ? [row.storageKey] : [])),
+			...audioRows.map((row) => row.storageKey),
 			...queuedRows.map((row) => row.storageKey)
 		];
 

@@ -784,6 +784,7 @@ single zip of everything you own: every universe, story, scene, entity, note,
 and uploaded image, all as markdown. It is built in the background and appears
 ready to download a moment later (a bell notification tells you when). Review
 comments are in the zip. Suggested edits that are still waiting are not, nor
-are suggested entries, proposed scene splits or drafts you have not kept. Delete
+are suggested entries, proposed scene splits, drafts you have not kept, or saved
+audio from listening with a voice service. Delete
 removes your account and everything in it. See
 [keeping your account secure](/docs/security) for both.

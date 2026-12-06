@@ -36,6 +36,7 @@ import {
 import { listStoriesDueForPurge, STORY_TRASH_DAYS } from '../lib/server/story-lifecycle.ts';
 import { purgeStory } from '../lib/server/story-delete.ts';
 import { sweepUnusedAssets } from '../lib/server/unused-assets.ts';
+import { sweepUnusedSpeechAudio } from '../lib/server/tts/audio-sweep.ts';
 import {
 	assetMigrationSource,
 	clearAssetMigrationSource,
@@ -1356,6 +1357,14 @@ export function createHandlers(deps: WorkerDeps) {
 		// rows go and their bytes come back now; the objects are queued for the
 		// sweep above.
 		async sweepUnusedAssets() {
+			// Saved speech audio no longer used, first and apart: a failure here
+			// is logged and leaves the image sweep to run.
+			try {
+				const audio = await sweepUnusedSpeechAudio(db);
+				if (audio.count > 0) logEvent('info', 'speech.unused_sweep', audio);
+			} catch (error) {
+				logEvent('error', 'speech.unused_sweep_failed', errorFields(error));
+			}
 			const progress = { count: 0, bytes: 0 };
 			try {
 				const result = await sweepUnusedAssets(db, progress);
