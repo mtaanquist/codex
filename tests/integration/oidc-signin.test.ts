@@ -32,6 +32,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
+const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
 const { beginEnrollment, confirmEnrollment } = await import('../../src/lib/server/two-factor');
 const { RETURN_TO_COOKIE } = await import('../../src/lib/server/return-to');
@@ -150,6 +151,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
+	// Closed to new accounts, so an unknown identity is refused here; making
+	// accounts through the provider is covered in oidc-accounts.test.ts.
+	await saveSignupMode(db, 'none');
 	resetRateLimits();
 	configure(provider);
 	provider.discoveryStatus = 0;
@@ -193,6 +197,10 @@ describe('the login page button', () => {
 		provider.discoveryStatus = 0;
 		const realNow = Date.now();
 		vi.spyOn(Date, 'now').mockReturnValue(realNow + 61_000);
+		// After a failure the retry runs in the background: this view goes
+		// without the button rather than waiting, and a later one has it.
+		expect(await oidc.oidcLoginOption()).toBeNull();
+		await vi.waitFor(async () => expect(await oidc.oidcConfiguration()).not.toBeNull());
 		expect(await oidc.oidcLoginOption()).toEqual({ name: 'Test ID' });
 		expect(provider.hits.get('/.well-known/openid-configuration')).toBe(before + 2);
 	});

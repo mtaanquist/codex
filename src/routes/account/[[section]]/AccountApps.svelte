@@ -7,9 +7,16 @@
 	import { formatDate, formatDateTime } from '#lib/format';
 	import { clientDisplayName, PERMISSION_TEXT } from '#lib/mcp-access';
 	import FormStatus from '#lib/components/FormStatus.svelte';
+	import ReauthField from './ReauthField.svelte';
+	import ReauthPanel from './ReauthPanel.svelte';
+	import { reauthState } from './reauth.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// The password the access switch and new tokens ask for, or a fresh
+	// confirmation with the outside provider in its place.
+	const reauth = reauthState(() => data.reauth);
 
 	const access = $derived(data.externalAccess);
 	const address = $derived(`${data.origin}/api/mcp`);
@@ -89,6 +96,8 @@
 	</p>
 </div>
 
+<ReauthPanel {reauth} section="apps" />
+
 <div class="admin-block">
 	<div class="admin-card">
 		{#if !access.available}
@@ -107,16 +116,8 @@
 				<div class="t-sub">
 					This is off, so no app can connect or read anything. To turn it on, confirm it is you.
 				</div>
-				<div class="field" style="margin-top:var(--space-4);">
-					<label for="access-password">Confirm your password</label>
-					<input
-						id="access-password"
-						class="input short"
-						type="password"
-						name="password"
-						required
-						autocomplete="current-password"
-					/>
+				<div style="margin-top:var(--space-4);">
+					<ReauthField {reauth} id="access-password" short />
 				</div>
 				{#if access.needsCode}
 					<div class="field">
@@ -133,7 +134,9 @@
 					</div>
 				{/if}
 				<div class="settings-actions">
-					<button type="submit" class="btn btn-primary">Turn on access for apps</button>
+					<button type="submit" class="btn btn-primary" disabled={reauth.locked}>
+						Turn on access for apps
+					</button>
 					<FormStatus error={form?.scope === 'access' && form.message ? form.message : null} />
 				</div>
 			</form>
@@ -375,17 +378,7 @@
 					{/each}
 				</select>
 			</div>
-			<div class="field">
-				<label for="token-password">Confirm your password</label>
-				<input
-					id="token-password"
-					class="input short"
-					type="password"
-					name="password"
-					required
-					autocomplete="current-password"
-				/>
-			</div>
+			<ReauthField {reauth} id="token-password" short />
 			{#if access.needsCode}
 				<div class="field">
 					<label for="token-code">Code from your authenticator app</label>
@@ -404,7 +397,7 @@
 				</div>
 			{/if}
 			<div class="settings-actions">
-				<button type="submit" class="btn btn-primary">Create token</button>
+				<button type="submit" class="btn btn-primary" disabled={reauth.locked}>Create token</button>
 				<FormStatus
 					error={form?.scope === 'tokens' && form.message ? form.message : null}
 					success={form?.scope === 'tokens' && 'saved' in form && form.saved

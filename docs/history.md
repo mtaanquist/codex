@@ -10,6 +10,48 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.0 OIDC lane 3, new accounts, password-optional accounts and provider
+reauth (2026-12-06, `feat/oidc-accounts`, #2046 #2059, part of #2043).
+Provisioning lives in `provisionIdentity` (oidc.ts) and follows the signup mode
+the way `registerUser` does; the account and its identity go in one
+transaction, and a unique violation is told apart by looking the identity up
+afterwards: present means a concurrent callback made it (sign in to that one),
+absent means the email is taken. The email-taken answer copies the sign-up
+form where it can: an unchecked email gets the same "check your email" notice
+as a new account and nothing is mailed or made. A checked email
+(`email_verified: true`) gets the lane 1 "sign in another way, then connect"
+text, which tells someone the provider vouches owns that inbox that it has an
+account; a password reset tells the inbox the same, and the alternative (a
+"check your email" notice with no email behind it) strands the real owner. The
+sign-up form's limits moved into `signupAllowed` (signup.ts) so both paths
+share one budget, and its admin notification text into `signupNotification`.
+Invite-only and closed modes refuse before any email check, so they say
+nothing about addresses. `users.password_hash` became nullable (migration
+0140). `verifyPassword` takes a null hash, verifies the dummy hash for even
+timing and answers false; the readers are `verifyCredentials`,
+`verifyAccountPassword`, and `changePassword` / `requestEmailChange`, now thin
+wrappers over `setAccountPassword` / `startEmailChange`, which check nothing
+and are called by the account actions after the reauth gate. Admin create, the
+seed script, export and the upgrade seed never read a null hash. Password
+reset stays open to an account with no password: it is proven by the inbox,
+and the emailed sign-in link already signs that account in on the same proof,
+so refusing reset would protect nothing. Reauth: every former
+`verifyAccountPassword` gate (eleven, counting passkey registration and the
+two outside-app gates) now calls `reconfirm` / `reauthConfirmed`, which take a
+live grant cookie or the password, after the shared throttle as before.
+`/account/reauth` starts a `reauth` round trip bound to the user id with
+`prompt=login` and `max_age=0` and a return page (`/account` sections only);
+the callback checks the challenge's account is the signed-in one, the identity
+is connected to it, and `auth_time` falls inside the round trip (60 seconds of
+clock difference), then sets `reauth_grant`: sealed, `SameSite=Strict`, five
+minutes, bound to the account and the session. A provider that ignores
+`prompt=login` and returns an old `auth_time` is refused with a message that
+says to sign out there and try again. Lane 1's polish (#2059): once a
+discovery has failed, the login page starts the retry in the background
+instead of waiting up to two seconds. Deferred: invite-code entry on the
+provider path, and lane 2's connect/disconnect gates (they join the same
+`reconfirm` when that lane merges).
+
 v4.2.0 OIDC lane 1, sign-in for connected accounts (2026-12-06,
 `feat/oidc-signin`, #2044, part of #2043). `openid-client` v6 does the
 protocol: discovery, the authorization URL, and the code exchange with its

@@ -53,6 +53,8 @@
 			<p class="form-error" role="alert">{form.message}</p>
 		{:else if data.oidcError}
 			<p class="form-error" role="alert">{data.oidcError}</p>
+		{:else if data.oidcNotice}
+			<p class="auth-note" role="status">{data.oidcNotice}</p>
 		{/if}
 		<div class="field">
 			<label for="login-email">Email</label>

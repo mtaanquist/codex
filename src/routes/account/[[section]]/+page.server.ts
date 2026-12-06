@@ -1,22 +1,22 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { isUuid } from '#lib/slug';
 import {
-	changePassword,
+	accountHasPassword,
 	claimHandle,
 	enableOwnPublishing,
 	setPenNameIfUnset,
 	listSessions,
 	parseLinks,
-	requestEmailChange,
 	revokeOtherSessions,
 	revokeOwnSession,
 	saveIdentity,
 	saveProfile,
-	verifyAccountPassword
+	setAccountPassword,
+	startEmailChange
 } from '#lib/server/account';
 import {
 	effectiveAssetConfig,
@@ -95,7 +95,14 @@ import {
 	verifyUserTotp
 } from '#lib/server/two-factor';
 import { listPasskeys, removePasskey } from '#lib/server/passkeys';
-import { reauthLimit } from '#lib/server/reauth';
+import {
+	REAUTH_GRANT_COOKIE,
+	reauthConfirmed,
+	reauthGrantExpiry,
+	reauthLimit
+} from '#lib/server/reauth';
+import { accountProvider } from '#lib/server/oidc';
+import { MIN_PASSWORD } from '#lib/password';
 import QRCode from 'qrcode';
 import { formText } from '#lib/server/validation';
 import { accountLimits } from '#lib/server/quotas';
@@ -127,16 +134,56 @@ function reauthGuard(userId: string, scope: string) {
 	});
 }
 
-// Opening the account to outside programs (turning access on, making a
-// personal access token) hands out a credential that outlives the session, so
-// it asks who is there: the password, and the authenticator code when
-// two-factor is on. Returns the failure to answer with, or null to go on.
-async function confirmIdentity(userId: string, data: FormData, scope: string) {
+type ReauthEvent = {
+	locals: App.Locals;
+	cookies: Pick<Cookies, 'get'>;
+};
+
+// The sensitive actions ask who is there, so a bare session is not enough:
+// the password (read from `field`), or a fresh sign-in with the outside
+// provider, which leaves a grant cookie for a few minutes (see reauth.ts).
+// Returns the failure to answer with, or null to go on.
+async function reconfirm(
+	event: ReauthEvent,
+	data: FormData,
+	scope: string,
+	field = 'password'
+): Promise<ActionFailure<{ scope: string; message: string }> | null> {
+	const userId = event.locals.user!.id;
 	const limited = reauthGuard(userId, scope);
 	if (limited) return limited;
-	if (!(await verifyAccountPassword(db, userId, formText(data, 'password')))) {
-		return fail(400, { scope, message: 'That password is not right.' });
+	const confirmed = await reauthConfirmed(db, {
+		userId,
+		sessionId: event.locals.session!.id,
+		cookies: event.cookies,
+		password: formText(data, field)
+	});
+	if (confirmed) return null;
+	if (!(await accountHasPassword(db, userId))) {
+		const provider = await accountProvider(db, userId);
+		return fail(400, {
+			scope,
+			message: `Confirm it is you with ${provider?.name ?? 'your sign-in provider'} first, then try again.`
+		});
 	}
+	return fail(400, {
+		scope,
+		message:
+			field === 'currentPassword'
+				? 'That is not your current password.'
+				: 'That password is not right.'
+	});
+}
+
+// Opening the account to outside programs (turning access on, making a
+// personal access token) hands out a credential that outlives the session, so
+// it asks who is there: the password or a fresh provider sign-in, and the
+// authenticator code when two-factor is on. Returns the failure to answer
+// with, or null to go on.
+async function confirmIdentity(event: ReauthEvent, data: FormData, scope: string) {
+	const userId = event.locals.user!.id;
+	const refused = await reconfirm(event, data, scope);
+	if (refused) return refused;
 	if ((await totpStatus(db, userId)).status === 'on') {
 		const code = formText(data, 'code').replace(/\s+/g, '');
 		if (!(await verifyUserTotp(db, userId, code))) {
@@ -150,7 +197,7 @@ async function confirmIdentity(userId: string, data: FormData, scope: string) {
 	return null;
 }
 
-export const load: PageServerLoad = async ({ locals, params, url }) => {
+export const load: PageServerLoad = async ({ locals, params, url, cookies }) => {
 	// Profile rests on /account itself; the other sections have their own page.
 	if (
 		params.section !== undefined &&
@@ -247,6 +294,10 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		modelGuide: { tiers: ROLE_TIER, providers: MODEL_GUIDE },
 		personas: PERSONAS.map((p) => ({ id: p.id, label: p.label, description: p.description })),
 		sessions: await listSessions(db, user.id, sessionId),
+		// How the sensitive actions ask who is there: the password, the outside
+		// provider when one is connected, or neither while a fresh provider
+		// sign-in is still good.
+		reauth: await reauthView(user.id, sessionId, cookies),
 		graceDays: DELETION_GRACE_DAYS,
 		twoFactor: {
 			status: totp.status,
@@ -275,6 +326,15 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		}
 	};
 };
+
+async function reauthView(userId: string, sessionId: string, cookies: Pick<Cookies, 'get'>) {
+	const provider = await accountProvider(db, userId);
+	return {
+		hasPassword: await accountHasPassword(db, userId),
+		provider: provider?.connected ? provider.name : null,
+		grantExpiresAt: reauthGrantExpiry(cookies.get(REAUTH_GRANT_COOKIE), userId, sessionId)
+	};
+}
 
 async function userInviteAllowance(dbc: typeof db, userId: string): Promise<number> {
 	const [row] = await dbc
@@ -931,16 +991,13 @@ export const actions: Actions = {
 		// The load now sees a pending enrolment and renders the setup step.
 		return { scope: 'totp', setupStarted: true };
 	},
-	confirmTotp: async ({ request, locals }) => {
+	confirmTotp: async ({ request, locals, cookies }) => {
 		// Gated at the step that turns it on: a borrowed session that enrols its
 		// own authenticator would lock the owner out, and a password reset does
 		// not clear two-factor.
-		const limited = reauthGuard(locals.user!.id, 'totp');
-		if (limited) return limited;
 		const data = await request.formData();
-		if (!(await verifyAccountPassword(db, locals.user!.id, formText(data, 'password')))) {
-			return fail(400, { scope: 'totp', message: 'That password is not right.' });
-		}
+		const refused = await reconfirm({ locals, cookies }, data, 'totp');
+		if (refused) return refused;
 		const result = await confirmEnrollment(db, locals.user!.id, formText(data, 'code'));
 		if (!result.ok) return fail(400, { scope: 'totp', message: result.reason });
 		return { scope: 'totp', recoveryCodes: result.recoveryCodes };
@@ -951,67 +1008,64 @@ export const actions: Actions = {
 		await cancelPendingEnrollment(db, locals.user!.id);
 		return { scope: 'totp', cancelled: true };
 	},
-	disableTotp: async ({ request, locals }) => {
-		const limited = reauthGuard(locals.user!.id, 'totp');
-		if (limited) return limited;
+	disableTotp: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		if (!(await verifyAccountPassword(db, locals.user!.id, formText(data, 'password')))) {
-			return fail(400, { scope: 'totp', message: 'That password is not right.' });
-		}
+		const refused = await reconfirm({ locals, cookies }, data, 'totp');
+		if (refused) return refused;
 		await disableTotp(db, locals.user!.id);
 		return { scope: 'totp', disabled: true };
 	},
-	regenerateRecovery: async ({ request, locals }) => {
-		const limited = reauthGuard(locals.user!.id, 'totp');
-		if (limited) return limited;
+	regenerateRecovery: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		if (!(await verifyAccountPassword(db, locals.user!.id, formText(data, 'password')))) {
-			return fail(400, { scope: 'totp', message: 'That password is not right.' });
-		}
+		const refused = await reconfirm({ locals, cookies }, data, 'totp');
+		if (refused) return refused;
 		const codes = await regenerateRecoveryCodes(db, locals.user!.id);
 		if (!codes) return fail(400, { scope: 'totp', message: 'Two-factor authentication is off.' });
 		return { scope: 'totp', recoveryCodes: codes };
 	},
-	removePasskey: async ({ request, locals }) => {
-		const limited = reauthGuard(locals.user!.id, 'passkeys');
-		if (limited) return limited;
+	removePasskey: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
 		// Removing a sign-in credential is guarded by the password, the same as
 		// turning two-factor off: a borrowed session must not weaken sign-in.
-		if (!(await verifyAccountPassword(db, locals.user!.id, formText(data, 'password')))) {
-			return fail(400, { scope: 'passkeys', message: 'That password is not right.' });
-		}
+		const refused = await reconfirm({ locals, cookies }, data, 'passkeys');
+		if (refused) return refused;
 		const id = formText(data, 'passkeyId');
-		if (!isUuid(id) || !(await removePasskey(db, locals.user!.id, id))) {
+		const removed = isUuid(id) ? await removePasskey(db, locals.user!.id, id) : 'not_found';
+		if (removed === 'last_method') {
+			return fail(400, {
+				scope: 'passkeys',
+				message:
+					'This is your only way to sign in. Set a password or add another passkey before you remove it.'
+			});
+		}
+		if (removed !== 'removed') {
 			return fail(400, { scope: 'passkeys', message: 'That passkey could not be removed.' });
 		}
 		return { scope: 'passkeys', removed: true };
 	},
-	changeEmail: async ({ request, locals, url }) => {
-		const limited = reauthGuard(locals.user!.id, 'email');
-		if (limited) return limited;
+	changeEmail: async ({ request, locals, url, cookies }) => {
 		const data = await request.formData();
-		const result = await requestEmailChange(
-			db,
-			locals.user!.id,
-			formText(data, 'password'),
-			formText(data, 'newEmail')
-		);
+		const refused = await reconfirm({ locals, cookies }, data, 'email');
+		if (refused) return refused;
+		const result = await startEmailChange(db, locals.user!.id, formText(data, 'newEmail'));
 		if (!result.ok) return fail(400, { scope: 'email', message: result.reason });
 		await queueEmail({ tokenId: result.tokenId, to: result.newEmail, origin: publicOrigin(url) });
 		return { scope: 'email', sent: true };
 	},
-	changePassword: async ({ request, locals }) => {
-		const limited = reauthGuard(locals.user!.id, 'password');
-		if (limited) return limited;
+	// Changes the password, or sets a first one for an account made through
+	// the outside provider (confirmed with a fresh sign-in there).
+	changePassword: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		const result = await changePassword(
-			db,
-			locals.user!.id,
-			locals.session!.id,
-			formText(data, 'currentPassword'),
-			formText(data, 'newPassword')
-		);
+		const newPassword = formText(data, 'newPassword');
+		if (newPassword.length < MIN_PASSWORD) {
+			return fail(400, {
+				scope: 'password',
+				message: `Use a password of at least ${MIN_PASSWORD} characters.`
+			});
+		}
+		const refused = await reconfirm({ locals, cookies }, data, 'password', 'currentPassword');
+		if (refused) return refused;
+		const result = await setAccountPassword(db, locals.user!.id, locals.session!.id, newPassword);
 		if (!result.ok) return fail(400, { scope: 'password', message: result.reason });
 		return { scope: 'password', saved: true };
 	},
@@ -1026,23 +1080,17 @@ export const actions: Actions = {
 		await revokeOwnSession(db, locals.user!.id, sessionId);
 		return { scope: 'sessions', saved: true };
 	},
-	revokeOthers: async ({ request, locals }) => {
-		const limited = reauthGuard(locals.user!.id, 'sessions');
-		if (limited) return limited;
+	revokeOthers: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		if (!(await verifyAccountPassword(db, locals.user!.id, formText(data, 'password')))) {
-			return fail(400, { scope: 'sessions', message: 'That password is not right.' });
-		}
+		const refused = await reconfirm({ locals, cookies }, data, 'sessions');
+		if (refused) return refused;
 		await revokeOtherSessions(db, locals.user!.id, locals.session!.id);
 		return { scope: 'sessions', saved: true };
 	},
 	deleteAccount: async ({ request, locals, url, cookies }) => {
-		const limited = reauthGuard(locals.user!.id, 'delete');
-		if (limited) return limited;
 		const data = await request.formData();
-		if (!(await verifyAccountPassword(db, locals.user!.id, formText(data, 'password')))) {
-			return fail(400, { scope: 'delete', message: 'That password is not right.' });
-		}
+		const refused = await reconfirm({ locals, cookies }, data, 'delete');
+		if (refused) return refused;
 		const tokenId = await scheduleAccountDeletion(db, locals.user!.id);
 		await queueEmail({ tokenId, to: locals.user!.email, origin: publicOrigin(url) });
 		// The account is now deactivated; end the current session.
@@ -1051,7 +1099,7 @@ export const actions: Actions = {
 	},
 	// Connected apps: the account's own switch for outside apps, and
 	// disconnecting one. Turning the switch off disconnects them all.
-	setExternalAccess: async ({ request, locals }) => {
+	setExternalAccess: async ({ request, locals, cookies }) => {
 		if (!(await mcpInstanceEnabled(db))) error(404, 'Not found');
 		const data = await request.formData();
 		const enabled = formText(data, 'enabled') === 'on';
@@ -1059,7 +1107,7 @@ export const actions: Actions = {
 		// Turning it off asks for nothing. Turning it on is what lets an app
 		// in, so a signed-in browser alone is not enough.
 		if (enabled && !(await mcpAccountEnabled(db, userId))) {
-			const refused = await confirmIdentity(userId, data, 'access');
+			const refused = await confirmIdentity({ locals, cookies }, data, 'access');
 			if (refused) return refused;
 		}
 		await setMcpAccountEnabled(db, userId, enabled);
@@ -1076,11 +1124,11 @@ export const actions: Actions = {
 	// the writer does through an app, so making one re-checks the password,
 	// and the second factor when the account has one. The token is in this
 	// one response and nowhere after it.
-	createToken: async ({ request, locals }) => {
+	createToken: async ({ request, locals, cookies }) => {
 		if (!(await mcpInstanceEnabled(db))) error(404, 'Not found');
 		const userId = locals.user!.id;
 		const data = await request.formData();
-		const refused = await confirmIdentity(userId, data, 'tokens');
+		const refused = await confirmIdentity({ locals, cookies }, data, 'tokens');
 		if (refused) return refused;
 		const created = await createPersonalToken(db, {
 			userId,

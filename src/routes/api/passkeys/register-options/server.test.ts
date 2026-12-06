@@ -32,7 +32,7 @@ function event(userId: string, password: string) {
 	const cookies = { set: vi.fn(), get: vi.fn(), delete: vi.fn() };
 	return {
 		cookies,
-		locals: { user: { id: userId, email: 'a@example.com' } },
+		locals: { user: { id: userId, email: 'a@example.com' }, session: { id: 'session-1' } },
 		request: { json: async () => ({ password }) },
 		url: new URL('http://localhost/api/passkeys/register-options')
 	};

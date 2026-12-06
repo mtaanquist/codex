@@ -154,9 +154,35 @@ describe('list and remove', () => {
 		expect(listed).toHaveLength(1);
 		expect(listed[0].name).toBe('laptop');
 
-		expect(await removePasskey(db, crypto.randomUUID(), credential.id)).toBe(false);
-		expect(await removePasskey(db, userId, credential.id)).toBe(true);
+		expect(await removePasskey(db, crypto.randomUUID(), credential.id)).toBe('not_found');
+		expect(await removePasskey(db, userId, credential.id)).toBe('removed');
 		expect(await listPasskeys(db, userId)).toHaveLength(0);
+	});
+
+	it('keeps the last way in for an account with no password', async () => {
+		await db.update(users).set({ passwordHash: null }).where(eq(users.id, userId));
+		const first = await insertCredential('first');
+		const second = await insertCredential('second');
+		expect(await removePasskey(db, userId, first.id)).toBe('removed');
+		expect(await removePasskey(db, userId, second.id)).toBe('last_method');
+		expect(await listPasskeys(db, userId)).toHaveLength(1);
+		// A connected provider is a way in too.
+		await db
+			.insert(schema.userIdentities)
+			.values({ userId, issuer: 'https://id.example', subject: 's', email: 'e@example.com' });
+		expect(await removePasskey(db, userId, second.id)).toBe('removed');
+	});
+
+	it('refuses two removals at once from leaving no way in', async () => {
+		await db.update(users).set({ passwordHash: null }).where(eq(users.id, userId));
+		const a = await insertCredential('a');
+		const b = await insertCredential('b');
+		const results = await Promise.all([
+			removePasskey(db, userId, a.id),
+			removePasskey(db, userId, b.id)
+		]);
+		expect(results.sort()).toEqual(['last_method', 'removed']);
+		expect(await listPasskeys(db, userId)).toHaveLength(1);
 	});
 });
 

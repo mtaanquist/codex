@@ -5,6 +5,10 @@ import { decryptSecret, encryptSecret } from './crypto.ts';
 import { userIdentities, users } from './db/schema.ts';
 import { logEvent } from './log.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
+import { EMAIL_RE } from './signup.ts';
+import { isUniqueViolation } from './db-errors.ts';
+import { MAX_DISPLAY_NAME } from './validation.ts';
+import type { SignupMode } from '../signup-mode.ts';
 
 // Signing in through an outside OpenID Connect provider (Pocket ID, Authentik,
 // Keycloak and the like). One provider, configured from the environment. The
@@ -88,6 +92,10 @@ export function resetOidcDiscovery(): void {
 	discovery = null;
 }
 
+function discoveryKey(settings: OidcSettings): string {
+	return `${settings.issuer.href}\n${settings.clientId}\n${settings.clientSecret ?? ''}`;
+}
+
 async function discover(settings: OidcSettings): Promise<client.Configuration> {
 	const execute = settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [];
 	return await client.discovery(
@@ -106,7 +114,7 @@ export async function oidcConfiguration(
 	settings: OidcSettings | null = oidcSettings()
 ): Promise<client.Configuration | null> {
 	if (!settings) return null;
-	const key = `${settings.issuer.href}\n${settings.clientId}\n${settings.clientSecret ?? ''}`;
+	const key = discoveryKey(settings);
 	if (discovery?.key !== key) discovery = { key };
 	const state = discovery;
 	if (state.config) return state.config;
@@ -133,12 +141,18 @@ export async function oidcConfiguration(
 
 // What the login page needs to offer the provider button, or null to hide it.
 // A slow first discovery does not hold the page up: it carries on in the
-// background and the button shows on a later view.
+// background and the button shows on a later view. Once a discovery has
+// failed, the retry always runs in the background, so a provider that is down
+// never slows the page.
 export async function oidcLoginOption(
 	waitMs = LOGIN_PAGE_WAIT_MS
 ): Promise<{ name: string } | null> {
 	const settings = oidcSettings();
 	if (!settings) return null;
+	if (discovery?.key === discoveryKey(settings) && !discovery.config && discovery.failedAt) {
+		void oidcConfiguration(settings);
+		return null;
+	}
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const config = await Promise.race([
 		oidcConfiguration(settings),
@@ -187,7 +201,9 @@ export function oidcRedirectUri(origin: string): string {
 export const OIDC_CHALLENGE_COOKIE = 'oidc_challenge';
 // Only the callback needs to see it.
 export const OIDC_CHALLENGE_COOKIE_PATH = '/login/oidc';
-const CHALLENGE_TTL_MS = 10 * 60 * 1000;
+// How long a challenge lives; a re-confirmation's sign-in must happen inside it.
+export const OIDC_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const CHALLENGE_TTL_MS = OIDC_CHALLENGE_TTL_MS;
 const CHALLENGE_KIND = 'oidc-challenge';
 
 // What a provider round trip is for. 'signin' belongs to no one yet; the
@@ -202,7 +218,15 @@ export type OidcChallenge = {
 	nonce: string;
 	codeVerifier: string;
 	expiresAt: number;
+	// Where a re-confirmation goes back to: an account page (see
+	// accountReturnPath).
+	returnTo?: string;
 };
+
+// The account page a re-confirmation returns to, or null for anything else.
+export function accountReturnPath(value: unknown): string | null {
+	return typeof value === 'string' && /^\/account(\/[a-z]+)?$/.test(value) ? value : null;
+}
 
 const PURPOSES: ReadonlySet<string> = new Set(['signin', 'link', 'reauth']);
 
@@ -234,13 +258,15 @@ export function openOidcChallenge(
 	if (typeof v.nonce !== 'string' || !v.nonce) return null;
 	if (typeof v.codeVerifier !== 'string' || !v.codeVerifier) return null;
 	if (typeof v.expiresAt !== 'number' || !(now <= v.expiresAt)) return null;
+	const returnTo = accountReturnPath(v.returnTo);
 	return {
 		purpose: v.purpose as OidcPurpose,
 		userId: v.userId as string | null,
 		state: v.state,
 		nonce: v.nonce,
 		codeVerifier: v.codeVerifier,
-		expiresAt: v.expiresAt
+		expiresAt: v.expiresAt,
+		...(returnTo ? { returnTo } : {})
 	};
 }
 
@@ -274,6 +300,7 @@ export async function startOidcFlow(
 		userId: string | null;
 		redirectUri: string;
 		extraParameters?: Record<string, string>;
+		returnTo?: string;
 	},
 	now = Date.now()
 ): Promise<{ url: URL; cookie: string }> {
@@ -287,7 +314,8 @@ export async function startOidcFlow(
 		state: client.randomState(),
 		nonce: client.randomNonce(),
 		codeVerifier,
-		expiresAt: now + CHALLENGE_TTL_MS
+		expiresAt: now + CHALLENGE_TTL_MS,
+		...(options.returnTo ? { returnTo: options.returnTo } : {})
 	};
 	const url = client.buildAuthorizationUrl(config, {
 		...options.extraParameters,
@@ -308,6 +336,9 @@ export type OidcClaims = {
 	emailVerified: boolean;
 	name: string | null;
 	preferredUsername: string | null;
+	// When the person last signed in at the provider (seconds since the epoch),
+	// if it said.
+	authTime: number | null;
 };
 
 // Checks the provider's answer and trades the code for tokens: state, the RFC
@@ -339,7 +370,8 @@ export async function finishOidcFlow(
 		email: text(claims.email),
 		emailVerified: claims.email_verified === true,
 		name: text(claims.name),
-		preferredUsername: text(claims.preferred_username)
+		preferredUsername: text(claims.preferred_username),
+		authTime: typeof claims.auth_time === 'number' ? claims.auth_time : null
 	};
 }
 
@@ -370,7 +402,163 @@ export async function signInWithIdentity(
 	return result;
 }
 
+// The display name for a new account: the provider's name, else its user
+// name, else the part of the email before the @.
+export function provisionedDisplayName(claims: OidcClaims): string {
+	const candidates = [claims.name, claims.preferredUsername, claims.email?.split('@')[0]];
+	for (const candidate of candidates) {
+		const name = candidate?.trim().slice(0, MAX_DISPLAY_NAME).trim();
+		if (name) return name;
+	}
+	return 'New writer';
+}
+
+export type ProvisionResult =
+	// A new account and its identity. approved: it skipped the approval queue.
+	| { status: 'created'; userId: string; email: string; displayName: string; approved: boolean }
+	// The signup mode takes no accounts without an invite code, or none at all.
+	| { status: 'invite_only' }
+	| { status: 'closed' }
+	// The provider sent no usable email address.
+	| { status: 'no_email' }
+	// Another account already uses that email. Nothing was made or linked.
+	| { status: 'email_taken' }
+	// A callback running at the same moment connected this identity first.
+	| { status: 'exists' };
+
+// A new account for a provider identity no account is connected to, following
+// the signup mode the way the sign-up form does: open creates it approved,
+// approval creates it waiting for an admin, invite and closed refuse (there is
+// no way to give an invite code on this path). There is no password. The email
+// counts as confirmed only when the provider says it checked it. An email that
+// already has an account is never linked to it; the caller must not say more
+// about that than the sign-up form would.
+export async function provisionIdentity(
+	db: Database,
+	claims: OidcClaims,
+	mode: SignupMode
+): Promise<ProvisionResult> {
+	if (mode === 'none') return { status: 'closed' };
+	if (mode === 'invite') return { status: 'invite_only' };
+	const email = claims.email?.trim().toLowerCase() ?? '';
+	if (!EMAIL_RE.test(email)) return { status: 'no_email' };
+	const displayName = provisionedDisplayName(claims);
+	const approved = mode === 'open';
+	try {
+		// One transaction, so an account never exists without the identity that
+		// signs in to it.
+		const userId = await db.transaction(async (tx) => {
+			const [user] = await tx
+				.insert(users)
+				.values({
+					email,
+					displayName,
+					passwordHash: null,
+					role: 'user',
+					emailVerifiedAt: claims.emailVerified ? sql`now()` : null,
+					approvedAt: approved ? sql`now()` : null
+				})
+				.returning({ id: users.id });
+			await tx.insert(userIdentities).values({
+				userId: user.id,
+				issuer: claims.issuer,
+				subject: claims.subject,
+				email,
+				lastUsedAt: sql`now()`
+			});
+			return user.id;
+		});
+		return { status: 'created', userId, email, displayName, approved };
+	} catch (err) {
+		if (!isUniqueViolation(err)) throw err;
+		// Two callbacks for the same new identity: the second waits on the
+		// first's row and fails once it commits. Tell that apart from an email
+		// some other account holds.
+		const [existing] = await db
+			.select({ id: userIdentities.id })
+			.from(userIdentities)
+			.where(
+				and(eq(userIdentities.issuer, claims.issuer), eq(userIdentities.subject, claims.subject))
+			);
+		return existing ? { status: 'exists' } : { status: 'email_taken' };
+	}
+}
+
+// Whether this provider identity is connected to this account.
+export async function identityBelongsTo(
+	db: Database,
+	userId: string,
+	issuer: string,
+	subject: string
+): Promise<boolean> {
+	const [row] = await db
+		.select({ id: userIdentities.id })
+		.from(userIdentities)
+		.where(
+			and(
+				eq(userIdentities.userId, userId),
+				eq(userIdentities.issuer, issuer),
+				eq(userIdentities.subject, subject)
+			)
+		);
+	if (!row) return false;
+	await db
+		.update(userIdentities)
+		.set({ lastUsedAt: sql`now()` })
+		.where(eq(userIdentities.id, row.id));
+	return true;
+}
+
+// The provider identities of an account at the configured provider, for the
+// account page. Null when OIDC is not set up.
+export async function accountProvider(
+	db: Database,
+	userId: string,
+	settings: OidcSettings | null = oidcSettings()
+): Promise<{ name: string; connected: boolean } | null> {
+	if (!settings) return null;
+	const rows = await db
+		.select({ issuer: userIdentities.issuer })
+		.from(userIdentities)
+		.where(eq(userIdentities.userId, userId));
+	const issuer = settings.issuer.href.replace(/\/$/, '');
+	return {
+		name: settings.name,
+		connected: rows.some((row) => row.issuer.replace(/\/$/, '') === issuer)
+	};
+}
+
+// Clock difference allowed between Codex and the provider.
+const AUTH_TIME_SKEW_SECONDS = 60;
+
+// Whether the provider says the person signed in during this round trip, not
+// earlier: a re-confirmation asks for a fresh sign-in (prompt=login,
+// max_age=0), and a provider that skips it must not count.
+export function signedInDuringFlow(challenge: OidcChallenge, authTime: number | null): boolean {
+	if (authTime === null) return false;
+	const startedAt = (challenge.expiresAt - OIDC_CHALLENGE_TTL_MS) / 1000;
+	return authTime >= startedAt - AUTH_TIME_SKEW_SECONDS;
+}
+
 // ---------- What the login page says ----------
+
+// After a new account is made through the provider, the login page says what
+// happens next. The same code for a new account and for an email that already
+// has one, so the page says no more than the sign-up form does.
+export type OidcNoticeCode = 'check_email' | 'check_email_approval' | 'approval';
+
+export function oidcNoticeMessage(code: string | null): string | null {
+	switch (code) {
+		case 'check_email':
+			return 'Check your email. We have sent a link to confirm your address. Once you have confirmed it, you can sign in.';
+		case 'check_email_approval':
+			return 'Check your email. We have sent a link to confirm your address. Once you have confirmed it, an administrator reviews your account before you can sign in.';
+		case 'approval':
+			return 'Your account has been created. An administrator reviews it before you can sign in.';
+		default:
+			return null;
+	}
+}
 
 // The callback sends the browser back to the login page with one of these
 // codes and the page shows the matching text. Only these codes are shown, so
@@ -382,6 +570,8 @@ export type OidcErrorCode =
 	| 'failed'
 	| 'unknown'
 	| 'rate_limited'
+	| 'invite_only'
+	| 'no_email'
 	| keyof typeof ACCOUNT_GATE_MESSAGES;
 
 export function oidcErrorMessage(code: string | null, providerName: string): string | null {
@@ -400,6 +590,10 @@ export function oidcErrorMessage(code: string | null, providerName: string): str
 			return `No account here is connected to that ${providerName} account. If you already have an account, sign in another way, then connect ${providerName} from Account > Security.`;
 		case 'rate_limited':
 			return 'Too many sign-in attempts. Wait a few minutes and try again.';
+		case 'invite_only':
+			return `No account here is connected to that ${providerName} account, and new accounts need an invite code. Sign up with your invite code first, then connect ${providerName} from Account > Security. If you already have an account, sign in another way and connect it there.`;
+		case 'no_email':
+			return `${providerName} did not share an email address, so no account could be made. Allow it to share your email address and try again.`;
 		case 'unverified':
 		case 'unapproved':
 		case 'suspended':

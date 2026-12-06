@@ -2,23 +2,18 @@ import { fail } from '@sveltejs/kit';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
-import { registerUser } from '#lib/server/signup';
+import {
+	registerUser,
+	signupAllowed,
+	signupNotification,
+	VERIFY_TTL_MINUTES
+} from '#lib/server/signup';
 import { signupMode } from '#lib/server/settings';
 import { reserveToken } from '#lib/server/tokens';
 import { queueEmail } from '#lib/server/jobs';
 import { notifyAdmins } from '#lib/server/notify';
-import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
-
-const VERIFY_TTL_MINUTES = 60 * 24;
-// Per-address, so repeated sign-ups for one email cannot bomb it with
-// verification mail; a legitimate sign-up happens once. The per-IP tier stops
-// one host creating unlimited accounts (and mailing distinct addresses) on an
-// open-mode instance, the way login is throttled per IP as well as per email.
-const SIGNUP_LIMIT = 5;
-const SIGNUP_IP_LIMIT = 20;
-const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 
 // An invite link (/signup?code=...) prefills the code field. The mode decides
 // which face the page shows: closed, code required, or the form.
@@ -46,10 +41,7 @@ export const actions: Actions = {
 
 		// On the limit, return the same response without registering or mailing,
 		// so the page still reveals nothing about whether the address is taken.
-		const overLimit =
-			!rateLimit(`signup:ip:${getClientAddress()}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS).allowed ||
-			(cleanEmail && !rateLimit(`signup:${cleanEmail}`, SIGNUP_LIMIT, SIGNUP_WINDOW_MS).allowed);
-		if (overLimit) {
+		if (!signupAllowed(getClientAddress(), cleanEmail)) {
 			logEvent('warn', 'signup.rate_limited', { email: cleanEmail });
 			return { sent: true, pendingApproval };
 		}
@@ -69,15 +61,11 @@ export const actions: Actions = {
 			// Let the admins know there is someone to review (or that someone
 			// joined, on an invite or an open instance). Goes through the
 			// notification matrix: the bell always, email per preference.
-			await notifyAdmins(db, 'account_pending', {
-				title: result.invited
-					? `${displayName.trim()} joined with an invite code`
-					: result.approved
-						? `${displayName.trim()} created an account`
-						: `${displayName.trim()} signed up and waits for approval`,
-				detail: cleanEmail,
-				href: '/admin/users'
-			});
+			await notifyAdmins(
+				db,
+				'account_pending',
+				signupNotification({ displayName, email: cleanEmail, ...result })
+			);
 		}
 
 		return { sent: true, pendingApproval };

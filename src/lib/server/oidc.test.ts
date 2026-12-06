@@ -1,7 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+	accountReturnPath,
 	challengeIsFor,
+	OIDC_CHALLENGE_TTL_MS,
 	oidcErrorMessage,
+	oidcNoticeMessage,
+	provisionedDisplayName,
+	signedInDuringFlow,
+	type OidcClaims,
 	oidcRedirectUri,
 	oidcSettings,
 	openOidcChallenge,
@@ -143,5 +149,71 @@ describe('oidcErrorMessage', () => {
 		expect(oidcErrorMessage('unverified', 'P')).toBe(
 			'Confirm your email address before signing in.'
 		);
+	});
+});
+
+describe('re-confirmation challenges', () => {
+	it('carry the account page to go back to, and nothing else', () => {
+		const c = challenge({ purpose: 'reauth', userId: 'u1', returnTo: '/account/apps' });
+		expect(openOidcChallenge(sealOidcChallenge(c), NOW)?.returnTo).toBe('/account/apps');
+		const forged = challenge({ purpose: 'reauth', userId: 'u1', returnTo: 'https://evil.example' });
+		expect(openOidcChallenge(sealOidcChallenge(forged), NOW)?.returnTo).toBeUndefined();
+	});
+
+	it.each([
+		['/account', '/account'],
+		['/account/security', '/account/security'],
+		['/account/apps', '/account/apps'],
+		['//evil.example', null],
+		['/account/../admin', null],
+		['/account/security?x=1', null],
+		['/admin', null],
+		[42, null]
+	])('accountReturnPath(%s)', (value, expected) => {
+		expect(accountReturnPath(value)).toBe(expected);
+	});
+
+	it('count only a provider sign-in made during the round trip', () => {
+		const c = challenge({ expiresAt: NOW + OIDC_CHALLENGE_TTL_MS });
+		const started = NOW / 1000;
+		expect(signedInDuringFlow(c, started + 30)).toBe(true);
+		// A little clock difference is allowed.
+		expect(signedInDuringFlow(c, started - 59)).toBe(true);
+		expect(signedInDuringFlow(c, started - 61)).toBe(false);
+		expect(signedInDuringFlow(c, started - 3600)).toBe(false);
+		expect(signedInDuringFlow(c, null)).toBe(false);
+	});
+});
+
+describe('provisionedDisplayName', () => {
+	const claims = (over: Partial<OidcClaims>): OidcClaims => ({
+		issuer: 'https://id.example',
+		subject: 's',
+		email: 'quill@example.com',
+		emailVerified: false,
+		name: null,
+		preferredUsername: null,
+		authTime: null,
+		...over
+	});
+
+	it('prefers the name, then the user name, then the email', () => {
+		expect(provisionedDisplayName(claims({ name: ' Ada ', preferredUsername: 'ada' }))).toBe('Ada');
+		expect(provisionedDisplayName(claims({ name: '   ', preferredUsername: 'ada' }))).toBe('ada');
+		expect(provisionedDisplayName(claims({}))).toBe('quill');
+		expect(provisionedDisplayName(claims({ email: null }))).toBe('New writer');
+	});
+
+	it('caps a long name', () => {
+		expect(provisionedDisplayName(claims({ name: 'x'.repeat(500) }))).toHaveLength(120);
+	});
+});
+
+describe('oidcNoticeMessage', () => {
+	it('shows only known codes', () => {
+		expect(oidcNoticeMessage(null)).toBeNull();
+		expect(oidcNoticeMessage('check_email')).toContain('Check your email');
+		expect(oidcNoticeMessage('approval')).toContain('administrator');
+		expect(oidcNoticeMessage('<b>')).toBeNull();
 	});
 });
