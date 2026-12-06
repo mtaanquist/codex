@@ -73,5 +73,8 @@ test('two-factor: enrol, sign in with a code, and turn it back off', async ({ pa
 	const turnOff = page.locator('form', { has: page.getByRole('button', { name: 'Turn off' }) });
 	await turnOff.getByLabel('Current password').fill('e2e-password');
 	await turnOff.getByRole('button', { name: 'Turn off' }).click();
+	const confirm = page.getByRole('alertdialog');
+	await expect(confirm).toContainText('Turn off two-factor authentication?');
+	await confirm.getByRole('button', { name: 'Turn off' }).click();
 	await expect(page.getByRole('button', { name: 'Set up' })).toBeVisible();
 });
