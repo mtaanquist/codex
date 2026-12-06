@@ -49,7 +49,7 @@ test('two-factor: enrol, sign in with a code, and turn it back off', async ({ pa
 	await page.locator('#totp-password').fill('e2e-password');
 	await page.getByRole('button', { name: 'Verify and turn on' }).click();
 	await expect(page.getByText('Treat these like passwords')).toBeVisible();
-	await expect(page.getByText(/you'll be asked for a code/)).toBeVisible();
+	await expect(page.getByText(/you are asked for a code each time you sign in/)).toBeVisible();
 
 	// Sign out and back in: the password alone now leads to the code prompt.
 	// The enrolment code's step is spent, so sign in with the next step's code
