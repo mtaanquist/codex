@@ -49,6 +49,12 @@ export async function verifyCredentials(
 	if (!(await verifyPassword(user.passwordHash, password))) {
 		return { status: 'invalid' };
 	}
+	return gateAccount(user);
+}
+
+// The account gates every first factor applies once the factor itself has
+// checked out: password, passkey, and an outside provider alike.
+export function gateAccount(user: typeof users.$inferSelect): CredentialResult {
 	if (!user.emailVerifiedAt) return { status: 'unverified' };
 	if (!user.approvedAt) return { status: 'unapproved' };
 	// A pending self-deletion deactivates the account the same way a

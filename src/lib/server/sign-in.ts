@@ -6,19 +6,35 @@ import { isTotpEnabled, issueTotpChallenge, TOTP_CHALLENGE_COOKIE } from './two-
 
 const CHALLENGE_MAX_AGE_SECONDS = 10 * 60;
 
-// The rest of a sign-in once the first factor (the password, or an emailed
-// link) has checked out. With two-factor on, that factor is only half: a signed
-// challenge goes in a short-lived cookie and a code is asked for before any
-// session exists. Returns where to send the browser next: the two-factor
+// A per-address cap on sign-in attempts, shared by the password form and the
+// provider callback so one host cannot spray a common password across many
+// accounts, where each account's own counter stays low. Wide enough for a
+// shared network behind one proxy; needs ADDRESS_HEADER set (see the README)
+// for the address to be the real client rather than the proxy.
+export const LOGIN_IP_LIMIT = 50;
+export const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+
+// What a refused sign-in says, the same whichever first factor was used.
+export const ACCOUNT_GATE_MESSAGES = {
+	unverified: 'Confirm your email address before signing in.',
+	unapproved: 'Your account is awaiting approval.',
+	suspended: 'This account has been suspended.'
+} as const;
+
+// The rest of a sign-in once the first factor (the password, an emailed link,
+// or an outside provider) has checked out. With two-factor on, a password or
+// link is only half: a signed challenge goes in a short-lived cookie and a code
+// is asked for before any session exists. A provider sign-in skips the code,
+// the way a passkey does: the provider owns that step. Returns where to send the browser next: the two-factor
 // step, a page that was waiting on the sign-in (see return-to.ts), or home.
 export async function continueSignIn(
 	db: Database,
 	userId: string,
 	event: { request: Request; cookies: Cookies; getClientAddress: () => string },
-	via: 'password' | 'link'
+	via: 'password' | 'link' | 'oidc'
 ): Promise<string> {
 	const { request, cookies, getClientAddress } = event;
-	if (await isTotpEnabled(db, userId)) {
+	if (via !== 'oidc' && (await isTotpEnabled(db, userId))) {
 		cookies.set(TOTP_CHALLENGE_COOKIE, await issueTotpChallenge(db, userId), {
 			path: '/',
 			httpOnly: true,

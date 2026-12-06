@@ -9,6 +9,7 @@ import { finishPasskeySignIn, PASSKEY_CHALLENGE_COOKIE } from '#lib/server/passk
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { takeReturnTo } from '#lib/server/return-to';
+import { ACCOUNT_GATE_MESSAGES } from '#lib/server/sign-in';
 
 // Step two of passkey sign-in: verify the assertion, apply the same account
 // gates as the password path, and create the session. A verified passkey
@@ -34,14 +35,8 @@ export const POST: RequestHandler = async ({ cookies, getClientAddress, request,
 		logEvent('info', 'login.passkey_failed', { ip: getClientAddress() });
 		error(400, 'That passkey was not recognised.');
 	}
-	if (result.status === 'unverified') {
-		error(403, 'Confirm your email address before signing in.');
-	}
-	if (result.status === 'unapproved') {
-		error(403, 'Your account is awaiting approval.');
-	}
-	if (result.status === 'suspended') {
-		error(403, 'This account has been suspended.');
+	if (result.status !== 'ok') {
+		error(403, ACCOUNT_GATE_MESSAGES[result.status]);
 	}
 
 	const session = await createSession(db, result.user.id, {
