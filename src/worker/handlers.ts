@@ -6,6 +6,7 @@ import {
 	DIGEST_DELAY_SECONDS,
 	EMBEDDINGS_INDEX_QUEUE,
 	embeddingsSendOptions,
+	NARRATION_QUEUE,
 	NOTIFICATION_DIGEST_QUEUE
 } from '../lib/server/queues.ts';
 import * as schema from '../lib/server/db/schema.ts';
@@ -37,6 +38,12 @@ import { listStoriesDueForPurge, STORY_TRASH_DAYS } from '../lib/server/story-li
 import { purgeStory } from '../lib/server/story-delete.ts';
 import { sweepUnusedAssets } from '../lib/server/unused-assets.ts';
 import { sweepUnusedSpeechAudio } from '../lib/server/tts/audio-sweep.ts';
+import {
+	narrate,
+	narrationLabel,
+	saveNarrationProgress,
+	type NarrationExpect
+} from '../lib/server/tts/narrate.ts';
 import {
 	assetMigrationSource,
 	clearAssetMigrationSource,
@@ -116,6 +123,7 @@ const defaultServices = {
 	runSceneDraft,
 	runChapterDraft,
 	indexScenes,
+	narrate,
 	sendEmail,
 	s3AssetStore
 };
@@ -161,6 +169,17 @@ export type EmbeddingsIndexData = {
 	storyId?: string;
 	// Absent price: a job queued before the price was recorded.
 	expect?: { model: string; server: string; price?: number | null };
+};
+
+// A chapter (chapterId) or a whole story narrated ahead of time, with the
+// voice and price of the estimate the writer confirmed and the time zone the
+// spend cap's month is counted in.
+export type NarrationData = {
+	userId: string;
+	storyId: string;
+	chapterId?: string;
+	expect?: NarrationExpect;
+	timeZone?: string;
 };
 
 // One scene draft: the staged row (assistant_drafts) the job writes.
@@ -779,6 +798,61 @@ export function createHandlers(deps: WorkerDeps) {
 				if (!complete && !result.aborted) {
 					await boss.complete(job.name, job.id, { failed: true, reason: indexStopReason(result) });
 				}
+			}
+		},
+
+		// Narrates a chapter or a story scene by scene, saving every chunk (see
+		// tts/narrate.ts). A run that ends early (the spend cap, the saved-audio
+		// limit, a refusal) settles as failed with the reason, which the
+		// activity card shows; one a busy service failed is run again and skips
+		// what it saved. A Stop says nothing: the writer asked for it.
+		async narrate(jobs: JobWithMetadata<NarrationData>[]) {
+			for (const job of jobs) {
+				const { userId, storyId, chapterId, expect, timeZone } = job.data;
+				const scope = chapterId ? { storyId, chapterId } : { storyId };
+				const label = await narrationLabel(db, userId, scope);
+				if (!label) {
+					logEvent('warn', 'speech.narrate_skipped', { userId, storyId, chapterId });
+					continue;
+				}
+				const result = await withJobRunSignal(boss, job, (signal) =>
+					services.narrate(db, {
+						userId,
+						scope,
+						expect,
+						timeZone: timeZone ?? 'UTC',
+						signal,
+						onProgress: (progress) => saveNarrationProgress(db, job.id, progress)
+					})
+				);
+				const { message, ...counts } = result;
+				logEvent(result.outcome === 'done' ? 'info' : 'warn', 'speech.narrate', {
+					userId,
+					storyId,
+					...(chapterId ? { chapterId } : {}),
+					...counts
+				});
+				if (result.outcome === 'stopped') continue;
+				if (result.outcome === 'failed' && result.retryable && job.retryCount < job.retryLimit) {
+					throw new Error(message ?? 'Narration failed.');
+				}
+				const href = `/stories/${storyId}`;
+				let title: string;
+				if (result.outcome === 'done') {
+					title =
+						result.made === 0
+							? `Everything in ${label} was narrated already, so nothing new was read.`
+							: `Finished narrating ${label}. Press Play in a scene to listen.`;
+				} else {
+					await boss.complete(NARRATION_QUEUE, job.id, {
+						failed: true,
+						reason: message,
+						completed: result.completed,
+						total: result.scenes
+					});
+					title = `Narrating ${label} stopped before the end. ${message ?? ''}`.trim();
+				}
+				await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', { title, href });
 			}
 		},
 

@@ -21,14 +21,7 @@ import {
 export type RunningAssistantJob = {
 	id: string;
 	kind:
-		| 'review'
-		| 'summaries'
-		| 'enrich'
-		| 'arc'
-		| 'details'
-		| 'draft'
-		| 'embeddings'
-		| 'narration';
+		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
 	mode: 'full' | 'continuity';
 	storyId: string | null;
 	chapterId: string | null;

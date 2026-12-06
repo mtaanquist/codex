@@ -15,6 +15,7 @@
 	import { assistantIntent } from '#lib/assistant.svelte';
 	import { openReviewModal } from '#lib/review-modal.svelte';
 	import ReviewModal from '#lib/components/ReviewModal.svelte';
+	import NarrateModal from '#lib/components/NarrateModal.svelte';
 	import FindReplaceModal from '#lib/components/FindReplaceModal.svelte';
 	import { openFindReplace } from '#lib/find-replace.svelte';
 	import type { WiderSearch } from '#lib/editor-search-scope';
@@ -616,6 +617,15 @@
 	}
 	// "Draft this chapter" on a chapter's menu: the Assistant panel shows the
 	// chapter draft form (or the chapter's drafts while they are being written).
+	// The chapter the narrate prompt is open for, from its row menu.
+	let narrating = $state<{ chapterId: string; label: string } | null>(null);
+	function narrateChapter(chapterId: string) {
+		const index = data.chapters.findIndex((chapter) => chapter.id === chapterId);
+		if (index < 0) return;
+		closeRowMenu(true);
+		narrating = { chapterId, label: chapterNames[index] };
+	}
+
 	function draftChapter(chapterId: string) {
 		rowMenu = null;
 		assistantIntent.pending = { kind: 'draft-chapter', chapterId };
@@ -1410,6 +1420,16 @@
 			rowMenu = null;
 			openFindReplace({ chapterId });
 		}}
+		onNarrateChapter={data.revisionPreview ? undefined : narrateChapter}
+	/>
+{/if}
+
+{#if narrating}
+	<NarrateModal
+		storyId={data.story.id}
+		chapterId={narrating.chapterId}
+		label={narrating.label}
+		onClose={() => (narrating = null)}
 	/>
 {/if}
 

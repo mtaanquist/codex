@@ -99,7 +99,10 @@ export function narrationSendOptions(userId: string) {
 	return {
 		expireInSeconds: NARRATION_JOB_EXPIRY_SECONDS,
 		heartbeatSeconds: JOB_HEARTBEAT_SECONDS,
+		// A busy service is given a minute, then longer, before the next try.
 		retryLimit: 2,
+		retryDelay: 60,
+		retryBackoff: true,
 		group: { id: userId }
 	};
 }

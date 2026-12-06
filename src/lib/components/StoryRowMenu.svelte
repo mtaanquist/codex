@@ -30,7 +30,8 @@
 		onDraftChapter,
 		onDuplicateScene,
 		onMergeSelected,
-		onFindReplace
+		onFindReplace,
+		onNarrateChapter
 	}: {
 		menu: RowMenuState;
 		chapterCount: number;
@@ -53,6 +54,8 @@
 		onMergeSelected: () => void;
 		// Write only: opens find and replace across the chapter.
 		onFindReplace?: (chapterId: string) => void;
+		// Write only: asks before narrating the chapter ahead of time.
+		onNarrateChapter?: (chapterId: string) => void;
 	} = $props();
 
 	const target = $derived(menu.target);
@@ -109,6 +112,16 @@
 				onclick={() => onFindReplace(target.id)}
 			>
 				<Icon name="search" size={13} /> Find and replace in chapter...
+			</button>
+		{/if}
+		{#if onNarrateChapter}
+			<button
+				class="menu-item"
+				type="button"
+				role="menuitem"
+				onclick={() => onNarrateChapter(target.id)}
+			>
+				<Icon name="volume" size={13} /> Narrate chapter...
 			</button>
 		{/if}
 		{#if assistantEnabled}

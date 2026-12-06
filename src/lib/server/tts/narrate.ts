@@ -431,7 +431,8 @@ export async function narrate(
 			} catch (err) {
 				if (isAbort(err, signal)) return end('stopped');
 				return end('failed', {
-					message: 'The voice service stopped partway through the audio. Narrate again to carry on.',
+					message:
+						'The voice service stopped partway through the audio. Narrate again to carry on.',
 					retryable: true
 				});
 			}
