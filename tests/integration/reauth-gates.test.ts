@@ -17,6 +17,8 @@ import { ensureTestDatabase } from './test-db';
 process.env.APP_SECRET = process.env.APP_SECRET || 'reauth-gates-test-secret';
 const ORIGIN = 'https://codex.test';
 const PASSWORD = 'the right password';
+// A loopback port nothing listens on, so discovery fails at once.
+const ISSUER = 'http://127.0.0.1:9';
 
 vi.mock('#lib/server/db', async () => {
 	const { default: pgModule } = await import('pg');
@@ -239,6 +241,33 @@ const GATES: Gate[] = [
 		}
 	},
 	{
+		name: 'connectOidc',
+		happened: async () => true,
+		// Past the gate, connecting needs the provider, which is not running
+		// here: "not available" (503) means the gate let it through.
+		run: async (a, password, cookies) => {
+			const outcome = await runAction('connectOidc', a, { password }, cookies);
+			return outcome.status === 503 ? { ok: true } : outcome;
+		}
+	},
+	{
+		name: 'disconnectOidc',
+		setup: async (a) => {
+			// A passkey keeps a way in once the identity goes.
+			await db
+				.insert(webauthnCredentials)
+				.values({ userId: a.userId, credentialId: `keep-${a.userId}`, publicKey: 'pk' });
+			const [identity] = await db
+				.select({ id: userIdentities.id })
+				.from(userIdentities)
+				.where(eq(userIdentities.userId, a.userId));
+			return { identityId: identity.id };
+		},
+		happened: async (a) =>
+			(await db.select().from(userIdentities).where(eq(userIdentities.userId, a.userId))).length ===
+			0
+	},
+	{
 		name: 'passkey register-options',
 		happened: async () => true,
 		run: runRegisterOptions
@@ -274,7 +303,7 @@ async function account(withPassword: boolean, connected = true): Promise<Account
 	if (connected) {
 		await db
 			.insert(userIdentities)
-			.values({ userId: user.id, issuer: 'https://id.example', subject: email, email });
+			.values({ userId: user.id, issuer: ISSUER, subject: email, email });
 	}
 	const session = await createSession(db, user.id);
 	return { userId: user.id, email, sessionId: session.id };
@@ -304,7 +333,7 @@ const grantFor = (userId: string, sessionId: string, now = Date.now()) =>
 beforeAll(async () => {
 	await ensureTestDatabase();
 	await migrate(db, { migrationsFolder: 'drizzle' });
-	process.env.OIDC_ISSUER = 'https://id.example';
+	process.env.OIDC_ISSUER = ISSUER;
 	process.env.OIDC_CLIENT_ID = 'codex';
 	process.env.OIDC_NAME = 'Test ID';
 });

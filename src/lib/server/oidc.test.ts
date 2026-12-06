@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
 	accountReturnPath,
+	authorizationUrlAllowed,
 	challengeIsFor,
 	OIDC_CHALLENGE_TTL_MS,
 	oidcErrorMessage,
@@ -215,5 +216,18 @@ describe('oidcNoticeMessage', () => {
 		expect(oidcNoticeMessage('check_email')).toContain('Check your email');
 		expect(oidcNoticeMessage('approval')).toContain('administrator');
 		expect(oidcNoticeMessage('<b>')).toBeNull();
+	});
+});
+
+describe('authorizationUrlAllowed', () => {
+	it.each([
+		['https://id.example/authorize', true],
+		['http://localhost:9000/authorize', true],
+		['http://127.0.0.1/authorize', true],
+		['http://id.example/authorize', false],
+		['javascript:alert(1)', false],
+		['data:text/html,hi', false]
+	])('%s', (url, allowed) => {
+		expect(authorizationUrlAllowed(new URL(url))).toBe(allowed);
 	});
 });

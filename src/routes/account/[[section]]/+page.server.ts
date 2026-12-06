@@ -101,8 +101,26 @@ import {
 	reauthGrantExpiry,
 	reauthLimit
 } from '#lib/server/reauth';
-import { accountProvider } from '#lib/server/oidc';
 import { MIN_PASSWORD } from '#lib/password';
+import { logEvent } from '#lib/server/log';
+import {
+	accountProvider,
+	accountReturnPath,
+	authorizationUrlAllowed,
+	hasIdentityFor,
+	identityProviderName,
+	isConfiguredIssuer,
+	listIdentities,
+	OIDC_CHALLENGE_COOKIE,
+	OIDC_COOKIE_OPTIONS,
+	oidcConfiguration,
+	oidcLinkMessage,
+	oidcRedirectUri,
+	oidcSettings,
+	startOidcFlow,
+	takeOidcLinkResult,
+	unlinkIdentity
+} from '#lib/server/oidc';
 import QRCode from 'qrcode';
 import { formText } from '#lib/server/validation';
 import { accountLimits } from '#lib/server/quotas';
@@ -308,6 +326,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		totpSetup,
 		passkeys: await listPasskeys(db, user.id),
 		passkeysAvailable: secretsAvailable(),
+		oidc: await oidcSecurityView(user.id, totp.status === 'on', cookies),
 		exports: await listUserExports(db, user.id, { scope: 'account' }),
 		// The Invites section: how many codes the admin has granted, and the
 		// ones already generated. The section hides while both are empty.
@@ -333,6 +352,33 @@ async function reauthView(userId: string, sessionId: string, cookies: Pick<Cooki
 		hasPassword: await accountHasPassword(db, userId),
 		provider: provider?.connected ? provider.name : null,
 		grantExpiresAt: reauthGrantExpiry(cookies.get(REAUTH_GRANT_COOKIE), userId, sessionId)
+	};
+}
+
+// The provider block on Security: shown while a provider is configured or an
+// identity is still connected, so a left-over one can be disconnected.
+async function oidcSecurityView(userId: string, needsCode: boolean, cookies: Cookies) {
+	const settings = oidcSettings();
+	const identities = (await listIdentities(db, userId)).map((identity) => ({
+		...identity,
+		providerName: identityProviderName(identity.issuer, settings)
+	}));
+	// Shown only; disconnecting checks again under a lock (unlinkIdentity).
+	const otherMethod =
+		(await accountHasPassword(db, userId)) ||
+		(await listPasskeys(db, userId)).length > 0 ||
+		identities.length > 1;
+	return {
+		name: settings?.name ?? null,
+		// One identity per provider: connecting is offered until this one is.
+		canConnect:
+			settings !== null &&
+			!identities.some((identity) => isConfiguredIssuer(identity.issuer, settings)),
+		identities,
+		canDisconnect: otherMethod,
+		needsCode,
+		// Read once, even with no provider configured, so it does not linger.
+		notice: oidcLinkMessage(takeOidcLinkResult(cookies), settings?.name ?? 'The provider')
 	};
 }
 
@@ -1042,6 +1088,93 @@ export const actions: Actions = {
 			return fail(400, { scope: 'passkeys', message: 'That passkey could not be removed.' });
 		}
 		return { scope: 'passkeys', removed: true };
+	},
+	// Re-confirming with the outside provider in place of the password: starts
+	// a round trip that asks for a fresh sign-in there, and comes back to the
+	// account section it was started from.
+	startReauth: async ({ request, locals, url, cookies }) => {
+		const userId = locals.user!.id;
+		const data = await request.formData();
+		const back = accountReturnPath(formText(data, 'return')) ?? '/account/security';
+		const provider = await accountProvider(db, userId);
+		const name = provider?.name ?? 'The provider';
+		const config = provider?.connected ? await oidcConfiguration() : null;
+		const unavailable = () =>
+			fail(503, {
+				scope: 'reauth',
+				message: `${name} is not available right now. Try again later.`
+			});
+		if (!config) return unavailable();
+		const { url: target, cookie } = await startOidcFlow(config, {
+			purpose: 'reauth',
+			userId,
+			redirectUri: oidcRedirectUri(publicOrigin(url)),
+			// Ask for the person to sign in again, not a provider session that
+			// happens to be open in this browser.
+			extraParameters: { prompt: 'login', max_age: '0' },
+			returnTo: back
+		});
+		if (!authorizationUrlAllowed(target)) return unavailable();
+		cookies.set(OIDC_CHALLENGE_COOKIE, cookie, OIDC_COOKIE_OPTIONS);
+		// The page navigates there, as for connectOidc.
+		return { scope: 'reauth', continueTo: target.href };
+	},
+	// Connecting a provider adds a way in that skips the authenticator code, so
+	// it asks for the password (or a fresh confirmation with the provider), and
+	// the code when two-factor is on, before sending the browser to the
+	// provider.
+	connectOidc: async ({ request, locals, url, cookies }) => {
+		const userId = locals.user!.id;
+		const data = await request.formData();
+		const denied = await confirmIdentity({ locals, cookies }, data, 'oidc');
+		if (denied) return denied;
+		const settings = oidcSettings();
+		const name = settings?.name ?? 'The provider';
+		const config = await oidcConfiguration(settings);
+		if (!config) {
+			return fail(503, { scope: 'oidc', message: oidcLinkMessage('unavailable', name)!.text });
+		}
+		if (await hasIdentityFor(db, userId, config.serverMetadata().issuer)) {
+			return fail(400, { scope: 'oidc', message: oidcLinkMessage('already_linked', name)!.text });
+		}
+		const { url: target, cookie } = await startOidcFlow(config, {
+			purpose: 'link',
+			userId,
+			redirectUri: oidcRedirectUri(publicOrigin(url)),
+			// A fresh sign-in at the provider, so a provider session someone else
+			// left open on this browser is not connected without a word.
+			extraParameters: { prompt: 'login' }
+		});
+		// The page sends the browser to this address, so it must be a web
+		// address at the provider, not some other kind of link.
+		if (!authorizationUrlAllowed(target)) {
+			return fail(503, { scope: 'oidc', message: oidcLinkMessage('unavailable', name)!.text });
+		}
+		cookies.set(OIDC_CHALLENGE_COOKIE, cookie, OIDC_COOKIE_OPTIONS);
+		// The page policy's form-action 'self' stops some browsers following a
+		// redirect off-site after a form post, so the page navigates there.
+		return { scope: 'oidc', continueTo: target.href };
+	},
+	disconnectOidc: async ({ request, locals, cookies }) => {
+		const userId = locals.user!.id;
+		const data = await request.formData();
+		// Guarded like removing a passkey: a borrowed session must not change how
+		// the account signs in.
+		const refused = await reconfirm({ locals, cookies }, data, 'oidc');
+		if (refused) return refused;
+		const id = formText(data, 'identityId');
+		const result = isUuid(id) ? await unlinkIdentity(db, userId, id) : null;
+		if (!result?.ok) {
+			return fail(400, {
+				scope: 'oidc',
+				message:
+					result?.reason === 'last_method'
+						? 'Set a password or add a passkey before you disconnect this, so you can still sign in.'
+						: 'That could not be disconnected.'
+			});
+		}
+		logEvent('info', 'oidc.unlinked', { userId, identityId: id, issuer: result.issuer });
+		return { scope: 'oidc', disconnected: true };
 	},
 	changeEmail: async ({ request, locals, url, cookies }) => {
 		const data = await request.formData();

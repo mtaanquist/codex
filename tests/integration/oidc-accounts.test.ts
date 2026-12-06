@@ -50,7 +50,8 @@ const { REAUTH_GRANT_COOKIE, reauthGrantExpiry } = await import('#lib/server/rea
 const { SIGNUP_LIMIT } = await import('#lib/server/signup');
 const startRoute = await import('../../src/routes/login/oidc/+server');
 const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
-const reauthRoute = await import('../../src/routes/account/reauth/+server');
+const { actions: accountActions } =
+	await import('../../src/routes/account/[[section]]/+page.server');
 const loginPage = await import('../../src/routes/login/+page.server');
 
 let provider: FakeProvider;
@@ -427,18 +428,30 @@ describe('confirming with the provider', () => {
 		return { userId, sessionId: session.id, locals };
 	}
 
+	// The account page's Confirm button: the provider address to go to, or why
+	// not.
+	async function startReauth(locals: Locals, jar: Jar, returnTo = '/account/security') {
+		const data = new FormData();
+		data.set('return', returnTo);
+		const action = accountActions.startReauth as unknown as (e: unknown) => Promise<unknown>;
+		const result = (await action({
+			...event('/account/security?/startReauth', jar, locals),
+			request: { formData: async () => data }
+		})) as { continueTo?: string; status?: number; data?: { message?: string } };
+		return { continueTo: result.continueTo, status: result.status, message: result.data?.message };
+	}
+
 	// Start from the account page, sign in at the provider as `claims`, and
 	// come back through the callback as `back` (the same person by default).
 	async function confirm(
 		locals: Locals,
 		claims: Record<string, unknown>,
-		opts: { back?: Locals; query?: string } = {}
+		opts: { back?: Locals; returnTo?: string } = {}
 	) {
 		const jar = cookieJar();
-		const authorizeUrl = await run(
-			reauthRoute.GET,
-			event(`/account/reauth${opts.query ?? ''}`, jar, locals)
-		);
+		const started = await startReauth(locals, jar, opts.returnTo);
+		if (!started.continueTo) throw new Error(`not started: ${started.message}`);
+		const authorizeUrl = started.continueTo;
 		const { code, state } = provider.authorize(authorizeUrl, claims);
 		const location = await run(
 			callbackRoute.GET,
@@ -472,12 +485,12 @@ describe('confirming with the provider', () => {
 	it('goes back to the account page it started from, and only to one', async () => {
 		const me = await signedInUser('apps@example.com', 'apps-sub');
 		const claims = { sub: 'apps-sub', auth_time: now() };
-		expect((await confirm(me.locals, claims, { query: '?return=/account/apps' })).location).toBe(
+		expect((await confirm(me.locals, claims, { returnTo: '/account/apps' })).location).toBe(
 			'/account/apps?reauth=ok'
 		);
-		expect(
-			(await confirm(me.locals, claims, { query: '?return=https://evil.example/' })).location
-		).toBe('/account/security?reauth=ok');
+		expect((await confirm(me.locals, claims, { returnTo: 'https://evil.example/' })).location).toBe(
+			'/account/security?reauth=ok'
+		);
 	});
 
 	it.each([
@@ -520,8 +533,10 @@ describe('confirming with the provider', () => {
 
 	it('is not offered to an account with no provider connected', async () => {
 		const me = await signedInUser('unlinked@example.com', null);
-		expect(await run(reauthRoute.GET, event('/account/reauth', cookieJar(), me.locals))).toBe(
-			'/account/security?reauth_error=unavailable'
-		);
+		expect(await startReauth(me.locals, cookieJar())).toMatchObject({
+			continueTo: undefined,
+			status: 503,
+			message: 'Test ID is not available right now. Try again later.'
+		});
 	});
 });

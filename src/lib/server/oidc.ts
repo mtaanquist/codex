@@ -1,12 +1,13 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import * as client from 'openid-client';
 import { gateAccount, type CredentialResult, type Database } from './auth.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
+import { isUniqueViolation } from './db-errors.ts';
 import { userIdentities, users } from './db/schema.ts';
+import { anotherMethodRemains, lockSignInMethods } from './sign-in-methods.ts';
 import { logEvent } from './log.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
 import { EMAIL_RE } from './signup.ts';
-import { isUniqueViolation } from './db-errors.ts';
 import { MAX_DISPLAY_NAME } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
 
@@ -57,6 +58,13 @@ export function oidcSettings(env: NodeJS.ProcessEnv = process.env): OidcSettings
 function issuerAllowed(issuer: URL): boolean {
 	if (issuer.protocol === 'https:') return true;
 	return issuer.protocol === 'http:' && isLoopback(issuer.hostname);
+}
+
+// Whether the authorization address the provider's discovery gave is one a
+// page may send the browser to: the same rule as the issuer, so never a
+// javascript: or other non-web link.
+export function authorizationUrlAllowed(url: URL): boolean {
+	return issuerAllowed(url);
 }
 
 function isLoopback(hostname: string): boolean {
@@ -521,10 +529,9 @@ export async function accountProvider(
 		.select({ issuer: userIdentities.issuer })
 		.from(userIdentities)
 		.where(eq(userIdentities.userId, userId));
-	const issuer = settings.issuer.href.replace(/\/$/, '');
 	return {
 		name: settings.name,
-		connected: rows.some((row) => row.issuer.replace(/\/$/, '') === issuer)
+		connected: rows.some((row) => isConfiguredIssuer(row.issuer, settings))
 	};
 }
 
@@ -538,6 +545,203 @@ export function signedInDuringFlow(challenge: OidcChallenge, authTime: number | 
 	if (authTime === null) return false;
 	const startedAt = (challenge.expiresAt - OIDC_CHALLENGE_TTL_MS) / 1000;
 	return authTime >= startedAt - AUTH_TIME_SKEW_SECONDS;
+}
+
+// ---------- Connecting an identity to an account ----------
+
+export type LinkResult =
+	| { ok: true; identityId: string }
+	// The identity already belongs to another account.
+	| { ok: false; reason: 'taken' }
+	// This account already has an identity from this provider.
+	| { ok: false; reason: 'already_linked' };
+
+// Whether the account already has an identity from this issuer.
+export async function hasIdentityFor(db: Database, userId: string, issuer: string) {
+	const [row] = await db
+		.select({ id: userIdentities.id })
+		.from(userIdentities)
+		.where(and(eq(userIdentities.userId, userId), eq(userIdentities.issuer, issuer)));
+	return Boolean(row);
+}
+
+// Stores the identity for the account. The two unique indexes settle a race;
+// the checks before the insert only pick the reason. Never says which account
+// holds a taken identity.
+export async function linkIdentity(
+	db: Database,
+	userId: string,
+	claims: Pick<OidcClaims, 'issuer' | 'subject' | 'email'>
+): Promise<LinkResult> {
+	const [owner] = await db
+		.select({ userId: userIdentities.userId })
+		.from(userIdentities)
+		.where(
+			and(eq(userIdentities.issuer, claims.issuer), eq(userIdentities.subject, claims.subject))
+		);
+	if (owner) return { ok: false, reason: owner.userId === userId ? 'already_linked' : 'taken' };
+	if (await hasIdentityFor(db, userId, claims.issuer))
+		return { ok: false, reason: 'already_linked' };
+	try {
+		const [row] = await db
+			.insert(userIdentities)
+			.values({ userId, issuer: claims.issuer, subject: claims.subject, email: claims.email })
+			.returning({ id: userIdentities.id });
+		return { ok: true, identityId: row.id };
+	} catch (err) {
+		if (isUniqueViolation(err, 'user_identities_issuer_subject_idx')) {
+			return { ok: false, reason: 'taken' };
+		}
+		if (isUniqueViolation(err, 'user_identities_user_issuer_idx')) {
+			return { ok: false, reason: 'already_linked' };
+		}
+		throw err;
+	}
+}
+
+export async function listIdentities(db: Database, userId: string) {
+	return await db
+		.select({
+			id: userIdentities.id,
+			issuer: userIdentities.issuer,
+			email: userIdentities.email,
+			createdAt: userIdentities.createdAt,
+			lastUsedAt: userIdentities.lastUsedAt
+		})
+		.from(userIdentities)
+		.where(eq(userIdentities.userId, userId))
+		.orderBy(desc(userIdentities.createdAt));
+}
+
+// Whether a stored issuer is the configured provider's. The ID token's iss is
+// stored; the setting may differ from it by a trailing slash.
+export function isConfiguredIssuer(issuer: string, settings: OidcSettings | null): boolean {
+	const trim = (value: string) => value.replace(/\/+$/, '');
+	return settings !== null && trim(settings.issuer.href) === trim(issuer);
+}
+
+// The name to show for an identity: the configured provider's name, or the
+// issuer's host for one left over from a provider no longer configured.
+export function identityProviderName(issuer: string, settings: OidcSettings | null): string {
+	if (isConfiguredIssuer(issuer, settings)) return settings!.name;
+	try {
+		return new URL(issuer).host;
+	} catch {
+		return issuer;
+	}
+}
+
+export type UnlinkResult =
+	{ ok: true; issuer: string } | { ok: false; reason: 'not_found' | 'last_method' };
+
+// Removes an identity from the account, but only while another way to sign in
+// remains: a password, a passkey, or another provider identity. Checked with
+// the account row locked (see lockSignInMethods), like every other removal of
+// a way to sign in.
+export async function unlinkIdentity(
+	db: Database,
+	userId: string,
+	identityId: string
+): Promise<UnlinkResult> {
+	return await db.transaction(async (tx) => {
+		const methods = await lockSignInMethods(tx, userId);
+		if (!methods || !methods.identityIds.includes(identityId)) {
+			return { ok: false, reason: 'not_found' } as const;
+		}
+		if (!anotherMethodRemains(methods, { identityId })) {
+			return { ok: false, reason: 'last_method' } as const;
+		}
+		const [removed] = await tx
+			.delete(userIdentities)
+			.where(and(eq(userIdentities.id, identityId), eq(userIdentities.userId, userId)))
+			.returning({ issuer: userIdentities.issuer });
+		return { ok: true, issuer: removed.issuer } as const;
+	});
+}
+
+// What the Security page says after a connect attempt comes back from the
+// provider. The callback leaves the code in a short-lived cookie that the
+// page reads once, so a link cannot put a result on the page; the cookie only
+// ever holds one of these codes.
+export type OidcLinkCode =
+	| 'linked'
+	| 'taken'
+	| 'already_linked'
+	| 'expired'
+	| 'cancelled'
+	| 'failed'
+	| 'unavailable'
+	| 'rate_limited';
+
+export const OIDC_LINK_RESULT_COOKIE = 'oidc_link_result';
+export const OIDC_LINK_RESULT_COOKIE_OPTIONS = {
+	path: '/account',
+	httpOnly: true,
+	sameSite: 'lax',
+	maxAge: 60
+} as const;
+
+const LINK_CODES: ReadonlySet<string> = new Set([
+	'linked',
+	'taken',
+	'already_linked',
+	'expired',
+	'cancelled',
+	'failed',
+	'unavailable',
+	'rate_limited'
+]);
+
+// Reads and clears the result cookie: the code, or null when there is none.
+export function takeOidcLinkResult(cookies: {
+	get(name: string): string | undefined;
+	delete(name: string, opts: { path: string }): void;
+}): OidcLinkCode | null {
+	const value = cookies.get(OIDC_LINK_RESULT_COOKIE);
+	if (value === undefined) return null;
+	cookies.delete(OIDC_LINK_RESULT_COOKIE, { path: OIDC_LINK_RESULT_COOKIE_OPTIONS.path });
+	return LINK_CODES.has(value) ? (value as OidcLinkCode) : null;
+}
+
+export function oidcLinkMessage(
+	code: string | null,
+	providerName: string
+): { ok: boolean; text: string } | null {
+	switch (code) {
+		case 'linked':
+			return { ok: true, text: `${providerName} is connected. You can now sign in with it.` };
+		case 'taken':
+			return {
+				ok: false,
+				text: `That ${providerName} account is already connected to another account here. To connect it to this account, sign in to the other account and disconnect it there first.`
+			};
+		case 'already_linked':
+			return {
+				ok: false,
+				text: `This account is already connected to ${providerName}. Disconnect it first to connect a different ${providerName} account.`
+			};
+		case 'expired':
+			return {
+				ok: false,
+				text: 'Connecting took too long or was started in another tab. Start again.'
+			};
+		case 'cancelled':
+			return { ok: false, text: `Connecting ${providerName} was cancelled.` };
+		case 'failed':
+			return { ok: false, text: `Connecting ${providerName} did not work. Try again.` };
+		case 'unavailable':
+			return {
+				ok: false,
+				text: `${providerName} is not available right now. Try again later.`
+			};
+		case 'rate_limited':
+			return {
+				ok: false,
+				text: 'Too many sign-in attempts. Wait a few minutes and try again.'
+			};
+		default:
+			return null;
+	}
 }
 
 // ---------- What the login page says ----------

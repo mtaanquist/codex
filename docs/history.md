@@ -36,11 +36,17 @@ seed script, export and the upgrade seed never read a null hash. Password
 reset stays open to an account with no password: it is proven by the inbox,
 and the emailed sign-in link already signs that account in on the same proof,
 so refusing reset would protect nothing. Reauth: every former
-`verifyAccountPassword` gate (eleven, counting passkey registration and the
-two outside-app gates) now calls `reconfirm` / `reauthConfirmed`, which take a
+`verifyAccountPassword` gate (thirteen, counting passkey registration, the
+two outside-app gates and lane 2's connect and disconnect) now calls `reconfirm` / `reauthConfirmed`, which take a
 live grant cookie or the password, after the shared throttle as before.
-`/account/reauth` starts a `reauth` round trip bound to the user id with
-`prompt=login` and `max_age=0` and a return page (`/account` sections only);
+The account page's `startReauth` action starts a `reauth` round trip bound to
+the user id with `prompt=login` and `max_age=0` and a return page (`/account`
+sections only), and answers with the provider address for the page to open, as
+lane 2's connect does, since `form-action 'self'` stops some browsers following
+a redirect off-site after a form post (a first version used a GET link, which
+the policy does not cover, but one pattern for both is simpler). Both check
+the address is `https:` (or `http:` on a loopback host) before handing it to
+the page (#2065 item 1);
 the callback checks the challenge's account is the signed-in one, the identity
 is connected to it, and `auth_time` falls inside the round trip (60 seconds of
 clock difference), then sets `reauth_grant`: sealed, `SameSite=Strict`, five
@@ -48,9 +54,43 @@ minutes, bound to the account and the session. A provider that ignores
 `prompt=login` and returns an old `auth_time` is refused with a message that
 says to sign out there and try again. Lane 1's polish (#2059): once a
 discovery has failed, the login page starts the retry in the background
-instead of waiting up to two seconds. Deferred: invite-code entry on the
-provider path, and lane 2's connect/disconnect gates (they join the same
-`reconfirm` when that lane merges).
+instead of waiting up to two seconds. Removing a way in (a passkey, or lane
+2's disconnect) now goes through `lockSignInMethods` (sign-in-methods.ts),
+which locks the users row, so two removals at once cannot leave an account
+with no password, passkey or identity; a test removes the last passkey and the
+identity at the same moment. A connect or re-confirmation callback that hits
+the per-address limit goes back to the account page instead of the login page.
+Deferred: invite-code entry on the provider path.
+
+v4.2.0 OIDC lane 2, connect and disconnect a provider (2026-12-06,
+`feat/oidc-connect`, #2045, part of #2043). Account > Security gains a Sign-in
+provider block, shown while a provider is configured or an identity is still
+connected, laid out like Passkeys. Connect is an enhanced form post to the
+`connectOidc` action, which runs `confirmIdentity` (the password through the
+shared reauth throttle, plus the authenticator code when two-factor is on, as
+for personal access tokens): a provider sign-in skips the code, so a borrowed
+session that knows the password must not be able to add one without it. The
+action then starts the lane 1 flow with purpose `link` and the account id in
+the sealed cookie and `prompt=login` (so a provider session left open on a
+shared browser is not connected silently), and answers with the provider's
+address, which the page opens: the page policy's `form-action 'self'` stops
+Chromium following a redirect off-site after a form post, the same reason the
+OAuth consent actions do it. The callback hands a `link` challenge to
+`finishLink` before the sign-in path, which refuses unless the signed-in
+account is the one in the challenge, and `linkIdentity` stores (issuer,
+subject, email) or says `taken` (another account holds it; the text names
+nobody) or `already_linked`; the unique indexes settle a race between the
+checks and the insert. The callback leaves the result code in a one-minute
+`oidc_link_result` cookie (path `/account`) and redirects to Security, which
+reads and clears it, so a crafted link cannot show a result. Disconnect asks
+for the password, like removing a passkey, and `unlinkIdentity` locks the
+account row and refuses while neither a password hash nor a passkey would
+remain, written that way so it holds once lane 3 makes `password_hash`
+nullable. Events are `oidc.linked`, `oidc.unlinked` and `oidc.link_failed`,
+with no codes or tokens. Deferred: passkey removal does not yet check for a
+remaining method (only reachable once accounts can lack a password, lane 3),
+and a callback over the per-address limit still lands on the login page in
+link mode.
 
 v4.2.0 OIDC lane 1, sign-in for connected accounts (2026-12-06,
 `feat/oidc-signin`, #2044, part of #2043). `openid-client` v6 does the

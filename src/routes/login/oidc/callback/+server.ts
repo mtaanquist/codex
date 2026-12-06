@@ -1,5 +1,5 @@
-import { redirect, type RequestEvent } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
+import { redirect, type Cookies } from '@sveltejs/kit';
+import type { RequestEvent, RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { queueEmail } from '#lib/server/jobs';
 import { logEvent } from '#lib/server/log';
@@ -21,16 +21,20 @@ import {
 	identityBelongsTo,
 	OIDC_CHALLENGE_COOKIE,
 	OIDC_CHALLENGE_COOKIE_PATH,
+	OIDC_LINK_RESULT_COOKIE,
+	OIDC_LINK_RESULT_COOKIE_OPTIONS,
 	oidcConfiguration,
 	oidcErrorFields,
 	oidcRedirectUri,
 	openOidcChallenge,
+	linkIdentity,
 	provisionIdentity,
 	signedInDuringFlow,
 	signInWithIdentity,
 	type OidcChallenge,
 	type OidcClaims,
 	type OidcErrorCode,
+	type OidcLinkCode,
 	type OidcNoticeCode
 } from '#lib/server/oidc';
 import { AuthorizationResponseError } from 'openid-client';
@@ -43,6 +47,60 @@ function noticeOnLogin(code: OidcNoticeCode): never {
 	redirect(303, `/login?oidc_notice=${code}`);
 }
 
+function backToSecurity(cookies: Cookies, code: OidcLinkCode): never {
+	cookies.set(OIDC_LINK_RESULT_COOKIE, code, OIDC_LINK_RESULT_COOKIE_OPTIONS);
+	redirect(303, '/account/security#security-provider');
+}
+
+// A connect started from Account > Security: the challenge names the account
+// it was started for, and only that account, signed in here, may finish it.
+async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promise<never> {
+	const { url, getClientAddress, locals, cookies } = event;
+	const ip = getClientAddress();
+	const userId = locals.user?.id ?? null;
+	if (!userId || !challengeIsFor(challenge, 'link', userId)) {
+		logEvent('warn', 'oidc.link_failed', { reason: 'wrong_user', userId, ip });
+		if (!userId) backToLogin('expired');
+		backToSecurity(cookies, 'expired');
+	}
+	const config = await oidcConfiguration();
+	if (!config) backToSecurity(cookies, 'unavailable');
+	let claims: OidcClaims;
+	try {
+		claims = await finishOidcFlow(config, challenge, oidcRedirectUri(publicOrigin(url)), url);
+	} catch (err) {
+		logEvent('info', 'oidc.link_failed', {
+			reason: 'provider_response',
+			userId,
+			ip,
+			...oidcErrorFields(err)
+		});
+		backToSecurity(
+			cookies,
+			err instanceof AuthorizationResponseError && err.error === 'access_denied'
+				? 'cancelled'
+				: 'failed'
+		);
+	}
+	const result = await linkIdentity(db, userId, claims);
+	if (!result.ok) {
+		logEvent('info', 'oidc.link_failed', {
+			reason: result.reason,
+			userId,
+			issuer: claims.issuer,
+			ip
+		});
+		backToSecurity(cookies, result.reason);
+	}
+	logEvent('info', 'oidc.linked', {
+		userId,
+		identityId: result.identityId,
+		issuer: claims.issuer,
+		ip
+	});
+	backToSecurity(cookies, 'linked');
+}
+
 // Step two: the provider sends the browser back here. The sealed cookie from
 // step one is used once, whatever happens next. Codes and tokens are never
 // logged.
@@ -52,20 +110,26 @@ export const GET: RequestHandler = async (event) => {
 	const sealed = cookies.get(OIDC_CHALLENGE_COOKIE);
 	cookies.delete(OIDC_CHALLENGE_COOKIE, { path: OIDC_CHALLENGE_COOKIE_PATH });
 
-	// The same per-address budget as the password form.
+	const challenge = openOidcChallenge(sealed);
+
+	// The same per-address budget as the password form. A connect or a
+	// re-confirmation goes back to the account page it came from.
 	if (!rateLimit(`login:ip:${ip}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed) {
-		logEvent('warn', 'login.rate_limited', { via: 'oidc', ip });
+		logEvent('warn', 'login.rate_limited', { via: 'oidc', ip, purpose: challenge?.purpose });
+		if (challenge?.purpose === 'link' && locals.user) backToSecurity(cookies, 'rate_limited');
+		if (challenge?.purpose === 'reauth' && locals.user) {
+			redirect(303, `${challenge.returnTo ?? '/account/security'}?reauth_error=rate_limited`);
+		}
 		backToLogin('rate_limited');
 	}
 
-	const challenge = openOidcChallenge(sealed);
 	if (!challenge) {
 		logEvent('info', 'login.failed', { via: 'oidc', reason: 'no_challenge', ip });
 		backToLogin('expired');
 	}
 	if (challenge.purpose === 'reauth') return await reauth(event, challenge);
-	// Connecting a provider from the account page comes back through here too,
-	// with its own purpose; until that exists, only a sign-in is accepted.
+	// Connecting a provider from the account page comes back through here too.
+	if (challenge.purpose === 'link') return await finishLink(event, challenge);
 	if (!challengeIsFor(challenge, 'signin', null)) {
 		logEvent('info', 'login.failed', { via: 'oidc', reason: 'wrong_purpose', ip });
 		backToLogin('expired');

@@ -49,6 +49,21 @@ passkey" and follow your browser's prompt; name it so you can tell your devices
 apart. Removing a passkey asks for your password. On the sign-in page, "Use a
 passkey instead" signs you in with any passkey registered to the account.
 
+## Sign-in provider
+
+If whoever runs this instance has set up an outside sign-in provider, the
+sign-in page shows a button for it, and the Security section has a Sign-in
+provider part. To use it with your account, enter your password (and your
+authenticator code if two-factor is on), select Connect followed by the
+provider's name, and sign in at the provider. Once connected, you can sign in
+with the provider's button instead of your password. Signing in through the
+provider does not ask for your authenticator code. Each account can connect one
+provider account, and a provider account can be connected to only one account
+here. To stop using it, confirm it is you (your password, or Confirm with the
+provider at the top of the section), then select Disconnect. Disconnecting, or
+removing a passkey, is refused while it is your only way to sign in: set a
+password or add a passkey first.
+
 ## Sign-in link
 
 If you do not have your password to hand, select "Email me a sign-in link

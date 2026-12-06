@@ -96,7 +96,7 @@
 	</p>
 </div>
 
-<ReauthPanel {reauth} section="apps" />
+<ReauthPanel {reauth} {form} section="apps" />
 
 <div class="admin-block">
 	<div class="admin-card">

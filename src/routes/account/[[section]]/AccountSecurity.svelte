@@ -4,6 +4,8 @@
 	import { refreshAll } from '$app/navigation';
 	import { formatDate, formatDateTime } from '#lib/format';
 	import ExportPanel from '#lib/components/ExportPanel.svelte';
+	import FormStatus from '#lib/components/FormStatus.svelte';
+	import { enhance } from '#lib/enhance';
 	import ReauthField from './ReauthField.svelte';
 	import ReauthPanel from './ReauthPanel.svelte';
 	import { reauthState } from './reauth.svelte';
@@ -11,6 +13,14 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
+	// Connecting answers with the provider's address rather than a redirect,
+	// which the page policy's form-action 'self' would stop in some browsers.
+	const oidcContinueTo = $derived(
+		form?.scope === 'oidc' && 'continueTo' in form ? form.continueTo : null
+	);
+	$effect(() => {
+		if (oidcContinueTo) window.location.assign(oidcContinueTo);
+	});
 	// The password the sensitive forms below ask for, or a fresh confirmation
 	// with the outside provider in its place.
 	const reauth = reauthState(() => data.reauth);
@@ -112,7 +122,7 @@
 	<p class="admin-lede">Your email, password, and the devices currently signed in.</p>
 </div>
 
-<ReauthPanel {reauth} section="security" />
+<ReauthPanel {reauth} {form} section="security" />
 
 <div class="admin-block" id="security-email">
 	<div class="settings-group">
@@ -522,6 +532,115 @@
 		{/if}
 	</div>
 </div>
+
+{#if data.oidc.name !== null || data.oidc.identities.length > 0}
+	<div class="admin-block" id="security-provider">
+		<div class="admin-block-head">
+			<h2 class="admin-block-title">Sign-in provider</h2>
+			<p class="admin-block-sub">
+				{#if data.oidc.name}
+					Sign in with your {data.oidc.name} account instead of typing your password. Signing in with
+					{data.oidc.name} does not ask for your authenticator code.
+				{:else}
+					This account is connected to a sign-in provider that this instance no longer uses.
+				{/if}
+			</p>
+		</div>
+		<div class="admin-card">
+			{#if data.oidc.identities.length > 0}
+				<div class="attn-list" style="margin-bottom:var(--space-4);">
+					{#each data.oidc.identities as identity (identity.id)}
+						<div class="user-row">
+							<div class="user-row-identity">
+								<p class="user-row-name">{identity.providerName}</p>
+								<p class="user-row-email">
+									{identity.email ? `${identity.email} - ` : ''}Connected {formatDate(
+										identity.createdAt,
+										page.data.timeZone
+									)}{identity.lastUsedAt
+										? ` - last used ${formatDateTime(identity.lastUsedAt, page.data.timeZone)}`
+										: ''}
+								</p>
+							</div>
+							<div class="user-row-actions">
+								{#if data.oidc.canDisconnect}
+									<form method="POST" action="?/disconnectOidc" class="tfa-guard">
+										<input type="hidden" name="identityId" value={identity.id} />
+										<ReauthField {reauth} inline />
+										<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
+											Disconnect
+										</button>
+									</form>
+								{:else}
+									<span class="field-hint">
+										Set a password or add a passkey to disconnect this.
+									</span>
+								{/if}
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+			{#if oidcContinueTo}
+				<p class="field-hint" role="status">
+					Taking you to {data.oidc.name}. If nothing happens,
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the provider's own address, outside this site -->
+					<a href={oidcContinueTo} rel="noreferrer">continue</a>.
+				</p>
+			{:else}
+				<FormStatus
+					block
+					error={form?.scope === 'oidc' && 'message' in form && form.message
+						? form.message
+						: data.oidc.notice && !data.oidc.notice.ok
+							? data.oidc.notice.text
+							: null}
+					success={form?.scope === 'oidc' && 'disconnected' in form && form.disconnected
+						? 'Disconnected.'
+						: data.oidc.notice?.ok
+							? data.oidc.notice.text
+							: null}
+				/>
+			{/if}
+			{#if data.oidc.canConnect}
+				<form
+					method="POST"
+					action="?/connectOidc"
+					use:enhance
+					class="settings-actions"
+					style="justify-content:flex-start;"
+				>
+					{#if reauth.needsPassword}
+						<input
+							class="input"
+							type="password"
+							name="password"
+							placeholder="Current password"
+							autocomplete="current-password"
+							aria-label="Current password"
+							required
+							style="max-width:240px;"
+						/>
+					{/if}
+					{#if data.oidc.needsCode}
+						<input
+							class="input"
+							type="text"
+							name="code"
+							inputmode="numeric"
+							autocomplete="one-time-code"
+							placeholder="Authenticator code"
+							aria-label="Authenticator code"
+							required
+							style="max-width:180px;"
+						/>
+					{/if}
+					<button type="submit" class="btn btn-primary">Connect {data.oidc.name}</button>
+				</form>
+			{/if}
+		</div>
+	</div>
+{/if}
 
 <div class="admin-block" id="security-sessions">
 	<div class="admin-block-head">
