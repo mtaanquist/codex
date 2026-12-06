@@ -95,6 +95,8 @@ export type JobIdHandler = (jobId: string | null, failure?: JobStartFailure) => 
 // How long starting a background job may take before the page gives up on
 // the answer. Queuing is quick; this only bounds a request that hangs.
 const START_TIME_LIMIT_MS = 30_000;
+export const UNCONFIRMED_START_MESSAGE =
+	'The site did not confirm that it started. If it did, it shows in Background jobs in a moment.';
 
 async function launchJob(opts: {
 	url: string;
@@ -113,7 +115,7 @@ async function launchJob(opts: {
 		flashActivity('failed', opts.failLabel, message);
 	};
 	let response: Response;
-	let body: { jobId?: string | null; title?: string | null };
+	let body: { jobId?: string | null; title?: string | null } = {};
 	try {
 		// Covers reading the reply too, so a caller waiting on onJobId (a prompt
 		// that stays open while it starts) is always answered.
@@ -123,10 +125,20 @@ async function launchJob(opts: {
 			body: JSON.stringify(opts.payload),
 			signal: AbortSignal.timeout(START_TIME_LIMIT_MS)
 		});
-		body = response.ok ? await response.json() : {};
 	} catch {
 		lost();
 		return;
+	}
+	if (response.ok) {
+		try {
+			body = await response.json();
+		} catch {
+			// The server said yes, so the job may well be running: its card is
+			// picked up from the jobs list rather than a failure shown.
+			opts.onJobId?.(null, { reason: 'network', message: UNCONFIRMED_START_MESSAGE });
+			void resumeRunningJobs();
+			return;
+		}
 	}
 	if (!response.ok) {
 		const message = await apiErrorMessage(response, opts.startFallback);

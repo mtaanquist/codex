@@ -18,7 +18,8 @@ const {
 	startNarration,
 	startSceneDraft,
 	resumeRunningJobs,
-	watchRunningJobs
+	watchRunningJobs,
+	UNCONFIRMED_START_MESSAGE
 } = await import('./assistant-actions');
 const { flashActivity, trackJob, labelJob } = await import('#lib/activity.svelte');
 
@@ -80,15 +81,25 @@ describe('startBackgroundReview job start reporting', () => {
 		expect(calls[0].message).toBe('Could not start the review. Try again.');
 	});
 
-	it('answers when the reply is not the JSON it expects', async () => {
-		vi.stubGlobal(
-			'fetch',
-			vi.fn(async () => new Response('<html>proxy page</html>', { status: 200 }))
+	it('answers when the reply is not the JSON it expects, and looks for the job', async () => {
+		vi.mocked(flashActivity).mockClear();
+		const fetch = vi.fn(async (url: string) =>
+			url === '/api/jobs'
+				? new Response(JSON.stringify({ jobs: [] }), { status: 200 })
+				: new Response('<html>proxy page</html>', { status: 200 })
 		);
+		vi.stubGlobal('fetch', fetch);
 		const { calls, onJobId } = collect();
 		await review(onJobId);
 		expect(calls).toHaveLength(1);
-		expect(calls[0]).toMatchObject({ jobId: null, reason: 'network' });
+		expect(calls[0]).toMatchObject({
+			jobId: null,
+			reason: 'network',
+			message: UNCONFIRMED_START_MESSAGE
+		});
+		// The job may be running, so no failure card; its card comes from the jobs list.
+		expect(flashActivity).not.toHaveBeenCalled();
+		expect(fetch.mock.calls.map(([url]) => url)).toContain('/api/jobs');
 	});
 
 	it('gives up on a start that never answers', async () => {

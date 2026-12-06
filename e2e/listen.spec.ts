@@ -274,6 +274,64 @@ test('Listen is not offered where the browser cannot read aloud', async ({ page 
 	await expect(page.getByRole('button', { name: 'Listen', exact: true })).toHaveCount(0);
 });
 
+test('without speech in the browser, a voice lookup that fails leaves nothing to read with', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true });
+	});
+	// The editor's lookup finds the service voice, so Listen is offered; the
+	// player's own lookup then fails.
+	let lookups = 0;
+	await page.route(/\/api\/speech(\?|$)/, (route) => {
+		lookups += 1;
+		if (lookups > 1) return route.fulfill({ status: 500, json: { message: 'Down.' } });
+		return route.fulfill({
+			json: {
+				service: {
+					service: 'ElevenLabs',
+					voiceId: 'voice-1',
+					voiceName: 'Narrator',
+					model: 'eleven_multilingual_v2',
+					format: 'mp3_44100_64',
+					limit: 10000
+				},
+				deviceVoiceName: null,
+				notice: null
+			}
+		});
+	});
+	await openNewScene(page, `No voice ${Date.now()}`);
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	await expect(player).toContainText(
+		'Your voice settings could not be reached, so there is no voice to read with.'
+	);
+	await expect(player.getByRole('button', { name: 'Play', exact: true })).toHaveAttribute(
+		'aria-disabled',
+		'true'
+	);
+});
+
+test('a voice lookup that fails reads with a device voice and says so', async ({ page }) => {
+	await stubSpeech(page);
+	await page.route(/\/api\/speech(\?|$)/, (route) =>
+		route.fulfill({ status: 500, json: { message: 'Down.' } })
+	);
+	await openNewScene(page, `Lookup failed ${Date.now()}`);
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('Read by the device.');
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	await expect(player).toContainText(
+		'Your voice settings could not be reached, so a voice on this device reads instead.'
+	);
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect
+		.poll(() => page.evaluate(() => window.spoken.at(-1)?.text))
+		.toBe('Read by the device.');
+});
+
 // A silent WAV of a few samples: enough for the audio element to load.
 function silentWav(): Buffer {
 	const samples = 8;

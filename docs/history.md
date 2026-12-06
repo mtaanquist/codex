@@ -10,6 +10,28 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 final low fixes (2026-12-06, `fix/v4-3-final-lows`, #2128 #2129
+#2130 #2131 #2132). Listening now detaches the browser's cancel before the
+usage is settled when the reply will be saved (`onAnswered`, as narration
+does), so a cancel during the settle no longer loses a paid reply. A
+narration whose story or chapter was deleted before the job started settles
+as failed with the deleted reason instead of finishing empty, and one whose
+scenes were all deleted while it ran says so rather than "narrated
+already". Narration reads the key-free voice config before each chunk, so a
+lower cap, a price change or a removed key applies at the next paragraph
+rather than the next scene, and checks the scene is not in the trash before
+each chunk and after its last one (a trashed scene saves without a
+foreign-key failure). For the overlap between a post-expiry read and the
+pg-boss retry, shortening the read was chosen over a lock: once the run is
+stopped a reply already arriving may take 45 seconds more
+(`STOPPED_READ_MS`), under the queue's 60-second first retry delay, which a
+test pins. This applies to a writer's Stop too; a cloud service streams a
+paragraph well within it, and a slow local server is usually free. The
+player model gained `lookupFailed`, so a failed voice lookup in a browser
+with voices says so; a removed service voice leaves the voice list; and an
+ok start reply that cannot be read picks up the job from the jobs list
+rather than reporting a lost connection.
+
 v4.3.0 review round 4 fixes (2026-12-06, `fix/v4-3-review-r4`, #2123
 #2124 #2125 #2126). Narration named the missing piece rather than asking
 for a voice service when only the key or the base URL was missing (two
