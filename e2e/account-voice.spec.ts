@@ -39,6 +39,59 @@ test('account voice: connect a service, save its settings, and disconnect', asyn
 
 	// Disconnecting clears the key and the price; the cap stays.
 	await service.selectOption('');
-	await expect(voice.getByRole('status')).toContainText('cleared because the service changed');
+	await expect(voice.getByRole('status')).toContainText(
+		'cleared because the service or its address changed'
+	);
 	await expect(voice.getByLabel('API key', { exact: true })).toHaveCount(0);
+});
+
+test('account voice: point Codex at an OpenAI-compatible speech server', async ({ page }) => {
+	await gotoReady(page, '/account/voice');
+	const voice = page.locator('#voice-service');
+	const service = voice.getByLabel('Voice service', { exact: true });
+	await acceptPrompts(page);
+	if ((await service.inputValue()) !== '') {
+		await service.selectOption('');
+		await expect(voice.getByRole('status')).toContainText('Saved');
+	}
+
+	await service.selectOption('openai-compatible');
+	await expect(voice.getByRole('status')).toContainText('Saved');
+	const baseUrl = voice.getByLabel('Base URL', { exact: true });
+	await expect(baseUrl).toHaveValue('');
+	await expect(voice.getByLabel('Model', { exact: true })).toHaveValue('tts-1');
+	await expect(voice.getByLabel('Audio format', { exact: true })).toHaveValue('mp3');
+
+	// The address applies on leaving the box.
+	await baseUrl.fill('http://speech-one.test:8880/v1');
+	await baseUrl.press('Enter');
+	await expect(voice.getByRole('status')).toContainText('Saved');
+
+	const voiceBox = voice.getByLabel('Default voice');
+	await voiceBox.fill('my_clone');
+	await voice.getByLabel('Audio format', { exact: true }).selectOption('wav');
+	await voice.getByLabel('API key', { exact: true }).fill('sk_e2e-not-a-real-key');
+	await voice.getByRole('button', { name: 'Save' }).click();
+	await expect(voice.getByRole('status')).toContainText('Saved');
+
+	await page.reload();
+	await expect(baseUrl).toHaveValue('http://speech-one.test:8880/v1');
+	await expect(voiceBox).toHaveValue('my_clone');
+	await expect(voice.getByLabel('Audio format', { exact: true })).toHaveValue('wav');
+
+	// Another server clears what was saved for the old one, after asking.
+	await baseUrl.fill('http://speech-two.test:8000/v1');
+	await baseUrl.press('Enter');
+	await expect(voice.getByRole('status')).toContainText(
+		'cleared because the service or its address changed'
+	);
+	await expect(baseUrl).toHaveValue('http://speech-two.test:8000/v1');
+	await expect(voiceBox).toHaveValue('');
+	await expect(voice.getByLabel('API key', { exact: true })).toHaveAttribute(
+		'placeholder',
+		'Leave blank if your server needs no key'
+	);
+
+	await service.selectOption('');
+	await expect(voice.getByLabel('Base URL', { exact: true })).toHaveCount(0);
 });

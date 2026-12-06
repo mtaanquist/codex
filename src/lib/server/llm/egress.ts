@@ -36,6 +36,30 @@ export class EgressDeniedError extends Error {
 	}
 }
 
+// A refusal in words a writer can act on: the host, and what to ask the site
+// admin to change in the admin AI panel. A URL that is not one keeps the
+// guard's own message.
+export function egressAdvice(
+	err: EgressDeniedError,
+	policy: EgressPolicy,
+	endpoint: string
+): string {
+	let host: string;
+	try {
+		host = normaliseHost(new URL(endpoint).hostname);
+	} catch {
+		return err.message;
+	}
+	if (!host) return err.message;
+	if (policy.policy === 'allowlist') {
+		return `Codex is not allowed to connect to ${host}. Ask your site admin to add ${host} to Allowed hosts in the admin panel, under AI.`;
+	}
+	if (policy.policy === 'block-private') {
+		return `Codex is not allowed to connect to ${host}, because it is on a private or local network. Ask your site admin to allow it: in the admin panel, under AI, set Outbound connections to "Only allow the hosts listed below" and add ${host} to Allowed hosts.`;
+	}
+	return err.message;
+}
+
 export type AddressClass =
 	'public' | 'loopback' | 'private' | 'link-local' | 'unique-local' | 'invalid';
 

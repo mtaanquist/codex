@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import {
 	classifyAddress,
 	decideEgress,
+	egressAdvice,
 	egressHttpRequest,
 	EgressDeniedError,
 	EgressTimeoutError,
@@ -158,5 +159,28 @@ describe('egressHttpRequest', () => {
 			server.closeAllConnections();
 			server.close();
 		}
+	});
+});
+
+describe('egressAdvice', () => {
+	const denied = new EgressDeniedError('Blocked egress to a loopback address (127.0.0.1).');
+
+	it('names the host and the admin setting to change under each policy', () => {
+		expect(
+			egressAdvice(denied, { policy: 'block-private', allowlist: [] }, 'http://kokoro.lan:8880/v1')
+		).toBe(
+			'Codex is not allowed to connect to kokoro.lan, because it is on a private or local network. Ask your site admin to allow it: in the admin panel, under AI, set Outbound connections to "Only allow the hosts listed below" and add kokoro.lan to Allowed hosts.'
+		);
+		expect(
+			egressAdvice(denied, { policy: 'allowlist', allowlist: ['x'] }, 'http://[::1]:8880')
+		).toBe(
+			'Codex is not allowed to connect to ::1. Ask your site admin to add ::1 to Allowed hosts in the admin panel, under AI.'
+		);
+	});
+
+	it("keeps the guard's message for an address that is not a URL", () => {
+		expect(egressAdvice(denied, { policy: 'block-private', allowlist: [] }, 'not a url')).toBe(
+			denied.message
+		);
 	});
 });

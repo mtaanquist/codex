@@ -1,6 +1,6 @@
 // Provider-neutral shapes for server-side speech (text-to-speech). Each adapter
-// (ElevenLabs today; an OpenAI-compatible /v1/audio/speech one can follow)
-// implements SpeechProvider. Browser speech is a client backend and not part of
+// (ElevenLabs, and the OpenAI-compatible /v1/audio/speech protocol) implements
+// SpeechProvider. Browser speech is a client backend and not part of
 // this interface.
 //
 // Like the Assistant adapters, every call takes the transport as an argument:
@@ -80,6 +80,24 @@ export type SpeechCredits = {
 	resetsAt: Date | null;
 };
 
+// What Test connection found on a service that is checked by trying it
+// rather than by listing an account's voices.
+export type SpeechProbe = {
+	// null when the service has no way to list its voices.
+	voices: SpeechVoice[] | null;
+	// The voice the sample was read with.
+	sampleVoice: string;
+	// Whether the sample arrived while it was being made (true) or as one
+	// whole file (false); null when no sample came back.
+	streams: boolean | null;
+	// The formats tried, in order, and whether each was accepted.
+	formats: { format: string; accepted: boolean }[];
+	// Why the sample failed, when it did for a reason other than the format.
+	failure?: SpeechProviderError;
+};
+
+export type ProbeRequest = { voice?: string; model?: string; format?: string };
+
 export interface SpeechProvider {
 	// Throws SpeechProviderError on a non-2xx reply or an unreachable service.
 	listVoices(
@@ -95,6 +113,15 @@ export interface SpeechProvider {
 		http: HttpRequest,
 		signal?: AbortSignal
 	): Promise<Synthesis>;
+	// Only for services that are checked by reading a short sample. Throws
+	// SpeechProviderError when the key is refused or the service cannot be
+	// reached.
+	probe?(
+		req: ProbeRequest,
+		conn: SpeechConnection,
+		http: HttpRequest,
+		signal?: AbortSignal
+	): Promise<SpeechProbe>;
 	// Only for services that report a balance.
 	remainingCredits?(
 		conn: SpeechConnection,

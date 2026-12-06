@@ -10,6 +10,49 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 OpenAI-compatible speech adapter (2026-12-06,
+`feat/tts-openai-compatible`, #1759). A second speech provider,
+`openai-compatible` (`src/lib/server/tts/openai-speech.ts`), named for the
+protocol rather than a vendor: POST `{base}/v1/audio/speech` with `model`,
+`input`, `voice`, `response_format` and an optional `speed`, Bearer key only
+when one is saved (an empty Authorization header makes some local servers
+refuse). The base URL is taken with or without the trailing `/v1`, since
+OpenAI-style clients disagree on it. No request ids and no reported count:
+`requestId` is null and the characters billed are the input length, flagged
+as not reported. The per-request limit is OpenAI's documented 4096
+characters (`OPENAI_SPEECH_CHARACTER_LIMIT`). Voice discovery tries
+`GET /v1/audio/voices` and reads the shapes found in the wild:
+Kokoro-FastAPI's current `{voices: [{id, name}], default_voice}` and its
+legacy `{voices: ["..."]}`, Speaches' `{voices: [{name, language, id}]}`,
+plus `{data: [...]}` and a bare array; a 404/405/501, a web page or an odd
+shape count as "no list", and a 401 is a refused key. Formats are the six the
+protocol names, mapped to content types for a reply that says only
+octet-stream; pcm is not offered in the settings because it has no header
+and an audio element cannot play it. The provider interface gained an
+optional `probe` for services checked by trying them: Test connection lists
+the voices, then reads one two-sentence sample (the chosen voice, else the
+server's default voice, else the first listed, else `alloy`) and reports
+whether more than one piece arrived with no length up front (streams) or
+the whole file came at once, and, when the chosen format is refused with a
+plain 4xx, tries mp3 once to tell a missing format from another fault (two
+samples at most). A failed sample still returns the voices found. Settings:
+the preset table says which services take a base URL, need a key, type the
+voice and fix the formats. The base URL is part of the connection, so it
+changes only through `switchVoiceConnection` (renamed from
+`switchVoiceProvider`), with the same shown-connection 409 and `mayClear`
+check as the provider switch. Moving to another origin clears the key,
+voice, model and format and price (unlike the Assistant, which keeps typed
+prices across a port change: another port is often another server program
+with other voice names); a first URL or a new path clears nothing; a URL
+with a user name or password is refused. `onRealChange` and `urlParts` moved
+from `AccountAssistant.svelte` into `#lib/saved-form.svelte` for the Voice
+form's base URL box. An egress refusal is turned into advice by
+`egressAdvice` (`llm/egress.ts`): the host, and which admin setting to
+change for the policy in force. The Assistant still shows the guard's own
+message; it could use the same helper. Not done here: the listen path's
+30-second idle timeout from #1754 may be short for a CPU-bound local server
+that sends a whole file for a long paragraph.
+
 v4.3.0 Voice settings on the account (2026-12-06, `feat/tts-voice-settings`,
 #1753). A new `users.voice_config` jsonb column (migration 0139 on this
 branch), beside `llm_config` rather than inside it, so the Assistant's switch

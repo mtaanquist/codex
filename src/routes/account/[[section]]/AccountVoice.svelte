@@ -10,8 +10,11 @@
 		heldBy,
 		keyBox,
 		onConnectionChange,
+		onRealChange,
 		savedForm,
 		statusOf,
+		urlParts,
+		type Connection,
 		type LeaveState
 	} from '#lib/saved-form.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
@@ -23,12 +26,14 @@
 	// The Voice form follows the account Assistant forms: it saves with its
 	// Save button, posts only the fields edited, and a change of service is its
 	// own step that asks first when it clears something (see #lib/saved-form).
+	// So is a change of base URL, for a server the writer points it at.
 
-	let changing = $state<{ provider: string } | null>(null);
+	let changing = $state<{ provider: string; endpoint: string } | null>(null);
 	const shownProvider = $derived(changing?.provider ?? data.voice.provider ?? '');
 	const preset = $derived(data.speechProviders.find((p) => p.id === shownProvider));
 	let voiceForm = $state<HTMLFormElement>();
 	let keyField = $state<HTMLInputElement>();
+	let endpointBox = $state<HTMLInputElement>();
 	const shown = () => ({ provider: data.voice.provider ?? '', endpoint: data.voice.endpoint });
 	const voiceKey = keyBox({
 		name: 'voiceApiKey',
@@ -52,10 +57,10 @@
 		voices: { id: string; name: string; category: string }[];
 	}>();
 	$effect(() => {
-		if (form?.scope === 'voice-test' && 'voices' in form && form.voices) {
-			const voices = form.voices;
-			untrack(() => (found = { provider: data.voice.provider ?? '', voices }));
-		}
+		if (form?.scope !== 'voice-test') return;
+		const voices =
+			'voices' in form && form.voices ? form.voices : 'found' in form ? form.found : undefined;
+		if (voices) untrack(() => (found = { provider: data.voice.provider ?? '', voices }));
 	});
 	const voices = $derived(found && found.provider === shownProvider ? found.voices : []);
 	// The saved voice stays listed before a test has found the others.
@@ -90,8 +95,8 @@
 	} as const;
 	type Clear = keyof typeof CLEAR_PHRASE;
 
-	// What a change of service clears, from the page data. The server refuses
-	// the change if it would clear anything else.
+	// What a change of service or server clears, from the page data. The
+	// server refuses the change if it would clear anything else.
 	function switchClears(): Clear[] {
 		const current = data.speechProviders.find((p) => p.id === data.voice.provider);
 		const clears: [Clear, boolean][] = [
@@ -107,6 +112,44 @@
 		return clears.filter(([, clears]) => clears).map(([kind]) => kind);
 	}
 
+	async function changeVoiceConnection(
+		provider: string,
+		endpoint: string,
+		before: Connection,
+		cleared: Clear[]
+	) {
+		changing = { provider, endpoint };
+		voiceSave.say(null);
+		let outcome: Awaited<ReturnType<typeof changeConnection>>;
+		try {
+			outcome = await changeConnection({
+				action: 'switchVoiceConnection',
+				scope: 'voice',
+				fields: { voiceProvider: provider, voiceEndpoint: endpoint },
+				shown: before,
+				shownFields: ['voiceShownProvider', 'voiceShownEndpoint'],
+				mayClear: cleared
+			});
+		} finally {
+			changing = null;
+		}
+		// The box shows the stored URL, or what was typed when it was refused,
+		// so it can be corrected.
+		await tick();
+		if (endpointBox) endpointBox.value = outcome === 'failed' ? endpoint : data.voice.endpoint;
+	}
+
+	function askClears(cleared: Clear[], title: string, confirmLabel: string) {
+		return (
+			cleared.length === 0 ||
+			askConfirm({
+				title,
+				body: `This clears ${listPhrase(cleared.map((kind) => CLEAR_PHRASE[kind]))}.`,
+				confirmLabel
+			})
+		);
+	}
+
 	async function switchService(event: Event & { currentTarget: HTMLSelectElement }) {
 		const select = event.currentTarget;
 		const provider = select.value;
@@ -118,31 +161,41 @@
 		}
 		const before = shown();
 		const cleared = switchClears();
-		const go =
-			cleared.length === 0 ||
-			(await askConfirm({
-				title: provider ? 'Switch voice service?' : 'Disconnect the voice service?',
-				body: `This clears ${listPhrase(cleared.map((kind) => CLEAR_PHRASE[kind]))}.`,
-				confirmLabel: provider ? 'Switch service' : 'Disconnect'
-			}));
+		const go = await askClears(
+			cleared,
+			provider ? 'Switch voice service?' : 'Disconnect the voice service?',
+			provider ? 'Switch service' : 'Disconnect'
+		);
 		if (!go) {
 			select.value = stored;
 			return;
 		}
-		changing = { provider };
-		voiceSave.say(null);
-		try {
-			await changeConnection({
-				action: 'switchVoiceProvider',
-				scope: 'voice',
-				fields: { voiceProvider: provider },
-				shown: before,
-				shownFields: ['voiceShownProvider', 'voiceShownEndpoint'],
-				mayClear: cleared
-			});
-		} finally {
-			changing = null;
-		}
+		await changeVoiceConnection(provider, '', before, cleared);
+	}
+
+	// A new base URL applies when the box loses focus. Another server (a new
+	// address or port) clears what was saved for the old one, so it asks first.
+	function changeEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
+		const box = event.currentTarget;
+		onRealChange(box, async () => {
+			const endpoint = box.value.trim();
+			const stored = data.voice.endpoint;
+			if (endpoint === stored || changing) return;
+			if (heldBy([{ saved: voiceSave, title: 'Voice' }], voiceSave, endpoint)) {
+				box.value = stored;
+				return;
+			}
+			const before = shown();
+			const from = urlParts(stored);
+			const to = urlParts(endpoint);
+			const moved = !!stored && !!from && !!to && from.origin !== to.origin;
+			const cleared = moved ? switchClears() : [];
+			if (!(await askClears(cleared, 'Change base URL?', 'Change base URL'))) {
+				box.value = stored;
+				return;
+			}
+			await changeVoiceConnection(data.voice.provider ?? '', endpoint, before, cleared);
+		});
 	}
 
 	// The voice's name goes with its id, so the page can show it without
@@ -203,12 +256,17 @@
 						<option value={option.id}>{option.label}</option>
 					{/each}
 				</select>
-				{#if preset}
+				{#if preset?.docsUrl}
 					<p class="field-hint">
 						<a href={preset.docsUrl} target="_blank" rel="external noopener noreferrer">
 							Get an API key
 						</a>
 						from {preset.label}.
+					</p>
+				{:else if preset}
+					<p class="field-hint">
+						A server that takes the same requests as OpenAI's speech service: OpenAI itself, or a
+						voice server you run yourself.
 					</p>
 				{:else}
 					<p class="field-hint">
@@ -216,6 +274,40 @@
 					</p>
 				{/if}
 			</div>
+			{#if preset && !preset.endpoint}
+				<div class="field">
+					<label for="voice_endpoint">Base URL</label>
+					<input
+						bind:this={endpointBox}
+						id="voice_endpoint"
+						type="url"
+						class="input"
+						spellcheck="false"
+						autocomplete="off"
+						value={changing?.endpoint ?? data.voice.endpoint}
+						disabled={changing !== null || voiceSave.saving}
+						placeholder="http://localhost:8880/v1"
+						onchange={changeEndpoint}
+						onkeydown={(event) => {
+							if (event.key === 'Enter') {
+								event.preventDefault();
+								event.currentTarget.blur();
+							}
+						}}
+					/>
+					<p class="field-hint">
+						The address of the server, for example
+						<code style="font-family: var(--font-mono); font-size: 12px;">
+							http://localhost:8880/v1
+						</code>
+						for a server on this machine, or
+						<code style="font-family: var(--font-mono); font-size: 12px;">
+							https://api.openai.com/v1
+						</code>
+						for OpenAI. The new address is used once you leave the box.
+					</p>
+				</div>
+			{/if}
 			{#if preset}
 				<div
 					class="settings-wait"
@@ -242,39 +334,70 @@
 									for the service shown above.
 								{:else if !data.secretsAvailable}
 									Keys cannot be saved until the server administrator sets APP_SECRET.
+								{:else if !preset.keyRequired && !data.voice.hasKey}
+									Many servers you run yourself need no key. Enter one if yours asks for it.
 								{:else}
 									Leave blank to keep your saved key.
 								{/if}
 							</p>
 						</div>
-						<div class="field">
-							<label for="voice_default">Default voice</label>
-							<select
-								id="voice_default"
-								name="voice"
-								class="select"
-								data-edits={JSON.stringify(['voice', 'voiceName'])}
-								value={data.voice.voice?.id ?? 'device'}
-							>
-								<option value="device" data-name="">Device voice</option>
-								{#if savedVoiceListed && data.voice.voice}
-									<option value={data.voice.voice.id} data-name={data.voice.voice.name}>
-										{data.voice.voice.name}
-									</option>
-								{/if}
-								{#each voices as voice (voice.id)}
-									<option value={voice.id} data-name={voice.name}>{voiceLabel(voice)}</option>
-								{/each}
-							</select>
-							<p class="field-hint">
-								{#if voices.length === 0}
-									Select Test connection to list the voices on your {preset.label} account, including
-									your own.
-								{:else}
-									Device voice reads with this device's own voice and costs nothing.
-								{/if}
-							</p>
-						</div>
+						{#if preset.voiceTyped}
+							<div class="field">
+								<label for="voice_default">Default voice</label>
+								<input
+									id="voice_default"
+									name="voice"
+									type="text"
+									class="input"
+									list="voice_found"
+									spellcheck="false"
+									autocomplete="off"
+									value={data.voice.voice?.id ?? ''}
+									placeholder="Device voice"
+								/>
+								<datalist id="voice_found">
+									{#each voices as voice (voice.id)}
+										<option value={voice.id}>{voiceLabel(voice)}</option>
+									{/each}
+								</datalist>
+								<p class="field-hint">
+									The voice's name as your server writes it, such as a voice you made with the
+									server's own tools. Leave it empty to use your device's voice.
+									{#if voices.length === 0}
+										Select Test connection to list the server's voices, if it offers a list.
+									{/if}
+								</p>
+							</div>
+						{:else}
+							<div class="field">
+								<label for="voice_default">Default voice</label>
+								<select
+									id="voice_default"
+									name="voice"
+									class="select"
+									data-edits={JSON.stringify(['voice', 'voiceName'])}
+									value={data.voice.voice?.id ?? 'device'}
+								>
+									<option value="device" data-name="">Device voice</option>
+									{#if savedVoiceListed && data.voice.voice}
+										<option value={data.voice.voice.id} data-name={data.voice.voice.name}>
+											{data.voice.voice.name}
+										</option>
+									{/if}
+									{#each voices as voice (voice.id)}
+										<option value={voice.id} data-name={voice.name}>{voiceLabel(voice)}</option>
+									{/each}
+								</select>
+								<p class="field-hint">
+									{#if voices.length === 0}
+										Select Test connection to list the voices on your {preset.label} account, including
+										your own.
+									{:else}
+										Device voice reads with this device's own voice and costs nothing.
+									{/if}
+								</p>
+							</div>
+						{/if}
 						<div class="field">
 							<label for="voice_model">Model</label>
 							<input
@@ -294,32 +417,57 @@
 								{/each}
 							</datalist>
 							<p class="field-hint">
-								The model's name as {preset.label} writes it. Leave it empty for {preset.defaultModel}.
+								{#if preset.voiceTyped}
+									The model's name as your server writes it. Leave it empty for {preset.defaultModel},
+									which most servers accept.
+								{:else}
+									The model's name as {preset.label} writes it. Leave it empty for {preset.defaultModel}.
+								{/if}
 							</p>
 						</div>
-						<div class="field">
-							<label for="voice_format">Audio format</label>
-							<input
-								id="voice_format"
-								name="voiceFormat"
-								type="text"
-								class="input"
-								list="voice_formats"
-								spellcheck="false"
-								autocomplete="off"
-								value={data.voice.format}
-								placeholder={preset.defaultFormat}
-							/>
-							<datalist id="voice_formats">
-								{#each preset.formats as format (format)}
-									<option value={format}></option>
-								{/each}
-							</datalist>
-							<p class="field-hint">
-								Leave it empty for {preset.defaultFormat}. Higher quality formats may need a paid
-								plan.
-							</p>
-						</div>
+						{#if preset.formatFixed}
+							<div class="field">
+								<label for="voice_format">Audio format</label>
+								<select
+									id="voice_format"
+									name="voiceFormat"
+									class="select"
+									value={data.voice.format}
+								>
+									{#each preset.formats as format (format)}
+										<option value={format}>{format}</option>
+									{/each}
+								</select>
+								<p class="field-hint">
+									mp3 works everywhere. Not every server takes every format: Test connection says if
+									yours does not.
+								</p>
+							</div>
+						{:else}
+							<div class="field">
+								<label for="voice_format">Audio format</label>
+								<input
+									id="voice_format"
+									name="voiceFormat"
+									type="text"
+									class="input"
+									list="voice_formats"
+									spellcheck="false"
+									autocomplete="off"
+									value={data.voice.format}
+									placeholder={preset.defaultFormat}
+								/>
+								<datalist id="voice_formats">
+									{#each preset.formats as format (format)}
+										<option value={format}></option>
+									{/each}
+								</datalist>
+								<p class="field-hint">
+									Leave it empty for {preset.defaultFormat}. Higher quality formats may need a paid
+									plan.
+								</p>
+							</div>
+						{/if}
 						<div class="field">
 							<label for="voice_price">Price per 1,000 characters (USD)</label>
 							<input
@@ -371,7 +519,9 @@
 							form?.scope === 'voice-test' &&
 								'voices' in form &&
 								form.voices &&
-								`Connected. Found ${form.voices.length} voice${pluralSuffix(form.voices.length)}.`
+								('summary' in form && form.summary
+									? `Connected. ${form.summary}`
+									: `Connected. Found ${form.voices.length} voice${pluralSuffix(form.voices.length)}.`)
 						)}
 					/>
 					<button

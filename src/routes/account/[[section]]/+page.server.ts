@@ -910,11 +910,13 @@ export const actions: Actions = {
 		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
 		return refused ?? { scope: 'voice', saved: true };
 	},
-	// A change of voice service, on its own, like switchAssistantConnection.
-	switchVoiceProvider: async ({ request, locals }) => {
+	// A change of voice service or base URL, on its own, like
+	// switchAssistantConnection.
+	switchVoiceConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const result = await saveVoiceSettings(db, locals.user!.id, {
 			provider: normaliseSpeechProviderId(data.get('voiceProvider')),
+			endpoint: data.has('voiceEndpoint') ? formText(data, 'voiceEndpoint') : undefined,
 			...shownVoiceConnection(data),
 			mayClear: mayClear(data, VOICE_CLEARS),
 			signal: request.signal
@@ -929,25 +931,35 @@ export const actions: Actions = {
 			saved: true,
 			...(cleared.length > 0
 				? {
-						message: `Saved. ${phrase[0].toUpperCase()}${phrase.slice(1)} ${cleared.length === 1 ? 'was' : 'were'} cleared because the service changed.`
+						message: `Saved. ${phrase[0].toUpperCase()}${phrase.slice(1)} ${cleared.length === 1 ? 'was' : 'were'} cleared because the service or its address changed.`
 					}
 				: {})
 		};
 	},
-	// Lists the service's voices, which also shows whether the key works.
+	// Lists the service's voices, which also shows whether the key works. A
+	// server checked by trying it also reads a short sample (see probeSummary).
 	testVoice: async ({ request, locals }) => {
 		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
 		if (refused) return refused;
 		const result = await testVoiceConnection(db, locals.user!.id, { signal: request.signal });
+		const voices = (result.voices ?? []).map((voice) => ({
+			id: voice.id,
+			name: voice.name,
+			category: voice.category ?? ''
+		}));
 		// Not a fail(): the save landed, and only a success reloads the page data.
-		if (!result.ok) return { scope: 'voice-test', message: result.reason };
+		// A failed sample still brings the voices the server listed.
+		if (!result.ok) {
+			return {
+				scope: 'voice-test',
+				message: result.reason,
+				...(voices.length > 0 ? { found: voices } : {})
+			};
+		}
 		return {
 			scope: 'voice-test',
-			voices: result.voices.map((voice) => ({
-				id: voice.id,
-				name: voice.name,
-				category: voice.category ?? ''
-			}))
+			voices,
+			...(result.summary ? { summary: result.summary } : {})
 		};
 	},
 	discoverAssistantModels: async ({ locals }) => {

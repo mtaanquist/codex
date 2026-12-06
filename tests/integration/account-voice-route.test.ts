@@ -40,12 +40,14 @@ let server: Server;
 let fakeEndpoint: string;
 let handler: Handler;
 const seenKeys: (string | undefined)[] = [];
+const seenAuth: (string | undefined)[] = [];
 
 beforeAll(async () => {
 	await ensureTestDatabase();
 	await migrate(db, { migrationsFolder: 'drizzle' });
 	server = createServer((req, res) => {
 		seenKeys.push(req.headers['xi-api-key'] as string | undefined);
+		seenAuth.push(req.headers.authorization);
 		handler(req, res);
 	});
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -68,6 +70,7 @@ beforeEach(async () => {
 		.returning({ id: users.id });
 	userId = user.id;
 	seenKeys.length = 0;
+	seenAuth.length = 0;
 	handler = (_req, res) => res.writeHead(500).end();
 });
 
@@ -95,7 +98,11 @@ async function shownFields(shown?: string) {
 	const stored = await voiceView(db, userId);
 	const provider = shown ?? stored.provider ?? '';
 	const endpoint =
-		provider === (stored.provider ?? '') ? stored.endpoint : provider ? ELEVENLABS_BASE_URL : '';
+		provider === (stored.provider ?? '')
+			? stored.endpoint
+			: provider === 'elevenlabs'
+				? ELEVENLABS_BASE_URL
+				: '';
 	return { voiceShownProvider: provider, voiceShownEndpoint: endpoint };
 }
 
@@ -104,7 +111,7 @@ async function save(fields: Record<string, string>, shown?: string) {
 }
 
 async function switchProvider(provider: string, shown: string, mayClear?: string) {
-	return call('switchVoiceProvider', {
+	return call('switchVoiceConnection', {
 		voiceProvider: provider,
 		...(await shownFields(shown)),
 		...(mayClear === undefined ? {} : { mayClear })
@@ -131,6 +138,7 @@ describe('Voice settings', () => {
 			provider: null,
 			endpoint: '',
 			hasKey: false,
+			connected: false,
 			voice: null,
 			model: '',
 			format: ''
@@ -193,6 +201,7 @@ describe('Voice settings', () => {
 			provider: 'elevenlabs',
 			endpoint: ELEVENLABS_BASE_URL,
 			hasKey: true,
+			connected: true,
 			voice: null,
 			model: 'eleven_multilingual_v2',
 			format: 'mp3_44100_64'
@@ -259,7 +268,7 @@ describe('Voice settings', () => {
 			message?: string;
 		};
 		expect(result.message).toBe(
-			'Saved. The saved API key, the default voice, the model and format, and the price you typed were cleared because the service changed.'
+			'Saved. The saved API key, the default voice, the model and format, and the price you typed were cleared because the service or its address changed.'
 		);
 		expect(await storedRaw()).toEqual({
 			provider: null,
@@ -428,5 +437,274 @@ describe('Test connection', () => {
 		await switchProvider('', 'elevenlabs', 'key');
 		await connectElevenLabs();
 		expect(await test()).toEqual({ scope: 'voice-test', message: 'Enter your API key first.' });
+	});
+});
+
+describe('an OpenAI-compatible speech server', () => {
+	async function connectServer(endpoint = fakeEndpoint + '/v1') {
+		expect(await switchProvider('openai-compatible', '')).toEqual({ scope: 'voice', saved: true });
+		return changeEndpoint(endpoint);
+	}
+
+	async function changeEndpoint(endpoint: string, mayClear?: string) {
+		const stored = await voiceView(db, userId);
+		return call('switchVoiceConnection', {
+			voiceProvider: stored.provider ?? '',
+			voiceEndpoint: endpoint,
+			voiceShownProvider: stored.provider ?? '',
+			voiceShownEndpoint: stored.endpoint,
+			...(mayClear === undefined ? {} : { mayClear })
+		});
+	}
+
+	function body(req: IncomingMessage): Promise<string> {
+		return new Promise((resolve) => {
+			const chunks: Buffer[] = [];
+			req.on('data', (c: Buffer) => chunks.push(c));
+			req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+		});
+	}
+
+	function json(res: ServerResponse, status: number, data: unknown) {
+		res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+	}
+
+	// A Kokoro-like server: lists voices, streams audio, refuses flac.
+	const kokoro: Handler = (req, res) => {
+		if (req.url === '/v1/audio/voices') return json(res, 200, { voices: ['af_bella', 'am_adam'] });
+		void body(req).then((text) => {
+			if (JSON.parse(text).response_format === 'flac') {
+				return json(res, 400, { detail: 'Unsupported format: flac' });
+			}
+			res.writeHead(200, { 'content-type': 'audio/mpeg' });
+			res.write(Buffer.from([1]));
+			setTimeout(() => res.end(Buffer.from([2])), 20);
+		});
+	};
+
+	it('starts with no base URL, and needs no key once it has one', async () => {
+		expect(await switchProvider('openai-compatible', '')).toEqual({ scope: 'voice', saved: true });
+		expect(await voiceView(db, userId)).toMatchObject({
+			provider: 'openai-compatible',
+			endpoint: '',
+			connected: false,
+			model: 'tts-1',
+			format: 'mp3'
+		});
+		expect((await resolveVoiceSettings(db, userId)).connection).toBeNull();
+		expect(await changeEndpoint('http://kokoro.lan:8880/v1')).toEqual({
+			scope: 'voice',
+			saved: true
+		});
+		expect(await voiceView(db, userId)).toMatchObject({
+			endpoint: 'http://kokoro.lan:8880/v1',
+			hasKey: false,
+			connected: true
+		});
+		expect((await resolveVoiceSettings(db, userId)).connection).toEqual({
+			endpoint: 'http://kokoro.lan:8880/v1',
+			apiKey: ''
+		});
+	});
+
+	it('refuses a base URL that is not a web address, or that holds a password', async () => {
+		await connectServer();
+		for (const bad of ['kokoro', 'ftp://kokoro.lan/', 'http://me:secret@kokoro.lan/v1']) {
+			const refused = (await changeEndpoint(bad)) as Refusal;
+			expect(refused.status).toBe(400);
+		}
+		expect(((await changeEndpoint('http://me:secret@x/v1')) as Refusal).data?.message).toBe(
+			'Put the key in the API key box, not in the base URL.'
+		);
+		expect((await voiceView(db, userId)).endpoint).toBe(fakeEndpoint + '/v1');
+	});
+
+	it('saves a typed voice, the model and a format from the list only', async () => {
+		await connectServer();
+		await save({ voice: 'my_clone', voiceModel: 'kokoro', voiceFormat: 'wav' });
+		expect(await resolveVoiceSettings(db, userId)).toMatchObject({
+			voice: { kind: 'provider', id: 'my_clone', name: 'my_clone' },
+			model: 'kokoro',
+			format: 'wav'
+		});
+		const odd = (await save({ voiceFormat: 'pcm' })) as Refusal;
+		expect(odd.status).toBe(400);
+		// An empty voice is the device voice.
+		await save({ voice: '' });
+		expect((await voiceView(db, userId)).voice).toBeNull();
+	});
+
+	it('clears what belonged to the old server when the address moves to another one', async () => {
+		await connectServer('http://one.lan:8880/v1');
+		await save({ voiceApiKey: KEY, voice: 'af_bella', voiceModel: 'kokoro', voicePrice: '0' });
+		// Another path on the same server keeps everything.
+		expect(await changeEndpoint('http://one.lan:8880')).toEqual({ scope: 'voice', saved: true });
+		expect((await voiceView(db, userId)).hasKey).toBe(true);
+		// Another server, when the page asked about less, is refused.
+		const refused = (await changeEndpoint('http://two.lan:8000/v1', 'key')) as Refusal;
+		expect(refused.status).toBe(409);
+		expect((await voiceView(db, userId)).endpoint).toBe('http://one.lan:8880');
+		const moved = (await changeEndpoint('http://two.lan:8000/v1', 'key,voice,model,price')) as {
+			message?: string;
+		};
+		expect(moved.message).toBe(
+			'Saved. The saved API key, the default voice, the model and format, and the price you typed were cleared because the service or its address changed.'
+		);
+		expect(await storedRaw()).toEqual({
+			provider: 'openai-compatible',
+			endpoint: 'http://two.lan:8000/v1',
+			apiKeyEnc: null
+		});
+	});
+
+	it('refuses a save or an address change made from a page showing another address', async () => {
+		await connectServer('http://one.lan:8880/v1');
+		const stale = (await call('saveVoice', {
+			voiceShownProvider: 'openai-compatible',
+			voiceShownEndpoint: 'http://old.lan/v1',
+			voiceApiKey: KEY
+		})) as Refusal;
+		expect(stale.status).toBe(409);
+		expect((await voiceView(db, userId)).hasKey).toBe(false);
+		const change = (await call('switchVoiceConnection', {
+			voiceProvider: 'openai-compatible',
+			voiceEndpoint: 'http://new.lan/v1',
+			voiceShownProvider: 'openai-compatible',
+			voiceShownEndpoint: 'http://old.lan/v1'
+		})) as Refusal;
+		expect(change.status).toBe(409);
+		expect((await voiceView(db, userId)).endpoint).toBe('http://one.lan:8880/v1');
+	});
+
+	it('ignores a base URL posted for a service with its own address', async () => {
+		const result = await call('switchVoiceConnection', {
+			voiceProvider: 'elevenlabs',
+			voiceEndpoint: 'http://evil.lan',
+			voiceShownProvider: '',
+			voiceShownEndpoint: ''
+		});
+		expect(result).toEqual({ scope: 'voice', saved: true });
+		expect((await voiceView(db, userId)).endpoint).toBe(ELEVENLABS_BASE_URL);
+	});
+
+	describe('Test connection', () => {
+		beforeEach(async () => {
+			await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
+		});
+
+		async function test(fields: Record<string, string> = {}) {
+			return call('testVoice', { ...(await shownFields()), ...fields });
+		}
+
+		it('says what it found in plain words, with no key sent', async () => {
+			await connectServer();
+			handler = kokoro;
+			expect(await test()).toEqual({
+				scope: 'voice-test',
+				voices: [
+					{ id: 'af_bella', name: 'af_bella', category: '' },
+					{ id: 'am_adam', name: 'am_adam', category: '' }
+				],
+				summary:
+					'The server listed 2 voices. It read a short sample with the voice af_bella. It sends audio while it is still making it, so playback starts quickly.'
+			});
+			expect(seenAuth).toEqual([undefined, undefined]);
+		});
+
+		it('names a format the server does not take, and one it does', async () => {
+			await connectServer();
+			await save({ voice: 'am_adam', voiceFormat: 'flac' });
+			handler = kokoro;
+			const result = (await test()) as { summary?: string };
+			expect(result.summary).toBe(
+				'The server listed 2 voices. It read a short sample with the voice am_adam. It sends audio while it is still making it, so playback starts quickly. It does not take the flac format, but it does take mp3. Choose mp3 under Audio format.'
+			);
+		});
+
+		it('says so for a server that lists no voices and sends whole files', async () => {
+			await connectServer();
+			await save({ voice: 'en_US-amy' });
+			handler = (req, res) => {
+				if (req.url === '/v1/audio/voices') return res.writeHead(404).end();
+				void body(req).then(() =>
+					res
+						.writeHead(200, { 'content-type': 'audio/wav', 'content-length': '3' })
+						.end(Buffer.from([1, 2, 3]))
+				);
+			};
+			expect(await test()).toEqual({
+				scope: 'voice-test',
+				voices: [],
+				summary:
+					'The server does not list its voices, so type the voice name its documentation gives. It read a short sample with the voice en_US-amy. It sends each paragraph only once all of it is ready, so there may be a pause before each one plays.'
+			});
+		});
+
+		it('sends the key, and reports one the server refuses', async () => {
+			await connectServer();
+			handler = (_req, res) => json(res, 401, { error: { message: 'Invalid API key' } });
+			const result = await test({ voiceApiKey: KEY });
+			expect(result).toEqual({
+				scope: 'voice-test',
+				message:
+					'The voice service did not accept your API key. Check the key in your Voice settings.'
+			});
+			expect(seenAuth).toEqual([`Bearer ${KEY}`]);
+			expect(JSON.stringify(result)).not.toContain(KEY);
+		});
+
+		it('asks for a key when the server wants one and none is saved', async () => {
+			await connectServer();
+			handler = (_req, res) => json(res, 401, { detail: 'Not authenticated' });
+			expect(await test()).toEqual({
+				scope: 'voice-test',
+				message: 'The server asks for an API key. Enter it in your Voice settings, then test again.'
+			});
+		});
+
+		it('keeps the voices found when the sample fails', async () => {
+			await connectServer();
+			await save({ voice: 'nobody' });
+			handler = (req, res) => {
+				if (req.url === '/v1/audio/voices') return json(res, 200, { voices: ['af_bella'] });
+				void body(req).then(() => json(res, 400, { detail: "Voice 'nobody' not found" }));
+			};
+			expect(await test()).toEqual({
+				scope: 'voice-test',
+				message:
+					'Reading a short sample with the voice nobody did not work. The voice service could not find the chosen voice. Pick another voice in your Voice settings.',
+				found: [{ id: 'af_bella', name: 'af_bella', category: '' }]
+			});
+		});
+
+		it('asks for the base URL first', async () => {
+			expect(await switchProvider('openai-compatible', '')).toEqual({
+				scope: 'voice',
+				saved: true
+			});
+			expect(await test()).toEqual({
+				scope: 'voice-test',
+				message: "Enter the server's base URL first."
+			});
+		});
+
+		it('tells the writer what to ask the site admin when the address is not allowed', async () => {
+			await connectServer();
+			handler = kokoro;
+			await saveEgressPolicy(db, { policy: 'allowlist', allowlist: ['speech.example.com'] });
+			expect(await test()).toEqual({
+				scope: 'voice-test',
+				message:
+					'Codex is not allowed to connect to 127.0.0.1. Ask your site admin to add 127.0.0.1 to Allowed hosts in the admin panel, under AI.'
+			});
+			await pool.query(`delete from app_settings where key = 'llm-egress'`);
+			expect(((await test()) as { message?: string }).message).toBe(
+				'Codex is not allowed to connect to 127.0.0.1, because it is on a private or local network. Ask your site admin to allow it: in the admin panel, under AI, set Outbound connections to "Only allow the hosts listed below" and add 127.0.0.1 to Allowed hosts.'
+			);
+			expect(seenAuth).toEqual([]);
+			// Once the host is on the list, it goes through.
+			await saveEgressPolicy(db, { policy: 'allowlist', allowlist: ['127.0.0.1'] });
+			expect(await test()).toMatchObject({ scope: 'voice-test', voices: expect.any(Array) });
+		});
 	});
 });

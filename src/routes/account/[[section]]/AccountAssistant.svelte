@@ -4,7 +4,7 @@
 	import type { ResolvedPathname } from '$app/types';
 	import { withQuery } from '#lib/href';
 	import { resolve } from '$app/paths';
-	import { enhance, focusIsBeingRestored } from '#lib/enhance';
+	import { enhance } from '#lib/enhance';
 	import { applyAction, type SubmitFunction } from '$app/forms';
 	import { tick, untrack } from 'svelte';
 	import { ownAction, PRESS_TIME_LIMIT_MS, reloadKeepingTyped } from '#lib/autosave-form';
@@ -14,6 +14,8 @@
 		heldBy,
 		keyBox,
 		onConnectionChange,
+		onRealChange,
+		urlParts,
 		savedForm,
 		statusOf,
 		type Connection,
@@ -52,38 +54,8 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	// A custom base URL box's change event also fires when kit's focus reset
-	// blurs it for a moment while another save lands; that is not the writer
-	// leaving the box, so the change waits for the real blur.
-	const heldBoxes = new WeakSet<HTMLInputElement>();
-	function onRealChange(box: HTMLInputElement, run: () => void) {
-		// A real change event covers a blur the box was waiting for.
-		heldBoxes.delete(box);
-		queueMicrotask(() => {
-			if (!focusIsBeingRestored(box)) {
-				run();
-				return;
-			}
-			if (heldBoxes.has(box)) return;
-			heldBoxes.add(box);
-			box.addEventListener('blur', () => heldBoxes.delete(box) && run(), { once: true });
-		});
-	}
-
 	function hasParams(params: Record<string, unknown> | undefined): boolean {
 		return !!params && Object.keys(params).length > 0;
-	}
-
-	// The origin and host of a URL; both empty for no URL, null for text that
-	// is not one (the server refuses it, so nothing is cleared).
-	function urlParts(url: string): { origin: string; host: string } | null {
-		if (!url) return { origin: '', host: '' };
-		try {
-			const parsed = new URL(url);
-			return { origin: parsed.origin, host: parsed.hostname };
-		} catch {
-			return null;
-		}
 	}
 
 	// The Assistant's kill switch reads inverted: engaged (checked) means off.

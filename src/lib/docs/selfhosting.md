@@ -19,6 +19,10 @@ If none of that sounds like something you want to do, use a hosted Codex instead
 
 People with an account can connect an AI app they use, such as Claude, so it can read their writing and leave suggestions; see [Connecting an app](/docs/connecting-apps). Apps that run on the internet connect from their own servers, so they can only reach a Codex that has a public web address starting with `https://`. A Codex that only answers on your own computer or your home network cannot be reached by them. If you run Codex for others and do not want this at all, turn it off in the admin panel.
 
+## Model and voice servers on your network
+
+Writers can connect a model for the Assistant, or a voice for listening, that runs on your own computer or network, such as Ollama or a self-hosted voice server. Codex blocks connections to private and local addresses by default, so it cannot be used to reach other machines on your network. To allow them, open the admin panel, go to AI, and under Outbound connections either choose "Only allow the hosts listed below" and add each server's host name or address (for example `kokoro.lan` or `192.168.1.20`), or choose "Allow any address" if you run Codex only for yourself. When a writer is refused, the message names the host to add.
+
 ## Running it for other people
 
 A Codex you run can hold accounts for other people, each with their own writing. Whoever runs it decides who gets in: nobody, invited people only, people who ask and get approved, or anybody who signs up. If you are the one running it, that setting is in the admin panel. The front page visitors see before signing in is short by default; to show the full introduction, set the type to Public service under Instance in the admin panel.
