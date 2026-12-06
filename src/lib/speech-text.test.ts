@@ -144,6 +144,10 @@ describe('speechChunkHash', () => {
 			speechChunkHash('She ran.', { ...voice, settings: { speed: 1.1, stability: 0.5 } })
 		).not.toBe(base);
 		expect(speechChunkHash('She ran.', { ...voice, format: 'opus' })).not.toBe(base);
+		expect(speechChunkHash('She ran.', { ...voice, provider: 'openai-compatible' })).not.toBe(base);
+		expect(speechChunkHash('She ran.', { ...voice, server: 'http://kokoro.lan:8880' })).not.toBe(
+			base
+		);
 	});
 
 	it('does not depend on the order of the settings keys', () => {

@@ -521,7 +521,8 @@ off.
 Your device's own voice needs no setup and costs nothing. To use voices from a
 voice service instead, such as ones you made yourself on ElevenLabs, connect the
 service with your own API key. The text you listen to is then sent to that
-service, and the service charges you for it.
+service, and the service charges you for it. You can also use a voice server
+you run yourself (see below).
 
 - **Voice service**: pick the service, or "None" to use only your device's
   voice. Switching to another service, or to None, clears the saved key, the
@@ -556,6 +557,45 @@ service, and the service charges you for it.
   spend cap, and voice costs are not counted against the Assistant's. Leave it
   empty for no cap. Under the cap, the page shows how many characters you have
   listened to this month and, with a price set, about what they cost.
+
+### Using your own voice server
+
+Pick "OpenAI-compatible speech server" to use any server that takes the same
+requests as OpenAI's speech service. That includes OpenAI itself and many voice
+servers you can run on your own computer or network, such as Kokoro-FastAPI,
+Speaches, LocalAI or openedai-speech. With a server on your own machine, your
+writing never leaves it, and listening costs nothing.
+
+- **Base URL**: the server's address, for example `http://localhost:8880/v1`
+  for a server on the same machine as Codex, or `https://api.openai.com/v1` for
+  OpenAI. Your server's own documentation gives its address and port. The
+  address is used once you leave the box. Moving to another server (another
+  address or port) clears the saved key, the default voice, the model and
+  format, and the price, so you are asked first.
+- **API key**: many servers you run yourself need none, so leave it blank.
+  Enter one if your server asks for it. OpenAI always needs one.
+- **Default voice**: type the voice's name as your server writes it. If the
+  server can list its voices, Test connection fills in suggestions as you type.
+  Leave it empty to use your device's voice.
+- **Model**: leave it empty for `tts-1`, which most servers accept, or type
+  the name your server gives.
+- **Audio format**: mp3 works everywhere. Not every server takes every format.
+- **Test connection**: saves your changes, asks the server for its voices,
+  then has it read one short sample. It tells you how many voices it found (or
+  that the server does not list them), whether the server sends audio while it
+  is still making it or only once each paragraph is ready, and whether it takes
+  the format you picked. The sample counts toward your monthly spend cap like
+  any listening (on OpenAI it costs a fraction of a cent), and none is read
+  once the cap is reached.
+
+To read with a voice of your own, such as a cloned voice, create it with the
+server's own tools first, then type its name under Default voice. Codex only
+uses the name.
+
+If Test connection says Codex is not allowed to connect to your server, the
+server is on a private or local network, which Codex blocks unless the site
+admin allows it. The message names the address to ask your site admin to
+allow. If you run Codex yourself, see [Running Codex yourself](/docs/selfhosting).
 
 ## Display
 

@@ -13,6 +13,8 @@ import { speechChunkHash } from './speech-text.ts';
 
 const VOICE: ServiceVoice = {
 	service: 'Test',
+	provider: 'elevenlabs',
+	server: 'https://speech.test',
 	voiceId: 'v1',
 	voiceName: 'Voice',
 	model: 'm',
@@ -110,7 +112,13 @@ function setup(paragraphs: string[], refreshVoice?: () => Promise<ServiceVoice |
 }
 
 const hashFor = (text: string) =>
-	speechChunkHash(text, { voice: VOICE.voiceId, model: VOICE.model, format: VOICE.format });
+	speechChunkHash(text, {
+		provider: VOICE.provider,
+		server: VOICE.server,
+		voice: VOICE.voiceId,
+		model: VOICE.model,
+		format: VOICE.format
+	});
 
 describe('server speech backend', () => {
 	it('asks for the chunk by index and the hash of its text, and plays it as it arrives', async () => {
@@ -288,7 +296,13 @@ describe('server speech backend', () => {
 		expect(t.errors).toEqual([]);
 		const retry = t.net.requests[1];
 		expect(retry.url.searchParams.get('hash')).toBe(
-			speechChunkHash('One.', { voice: 'v2', model: VOICE.model, format: VOICE.format })
+			speechChunkHash('One.', {
+				provider: VOICE.provider,
+				server: VOICE.server,
+				voice: 'v2',
+				model: VOICE.model,
+				format: VOICE.format
+			})
 		);
 		// A second mismatch is the real thing: no second retry.
 		retry.answer(Response.json({ message: 'Not saved yet.' }, { status: 409 }));

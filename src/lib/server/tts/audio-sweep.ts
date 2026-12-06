@@ -3,6 +3,7 @@ import type { Database } from '../auth.ts';
 import { sceneAudioChunks, scenes } from '../db/schema.ts';
 import { scheduleObjectDeletions } from '../assets.ts';
 import { errorFields, logEvent } from '../log.ts';
+import { originOf } from '../llm/config.ts';
 import { sceneChunkHashes, voiceKey, type SceneVoice } from './chunk-hash.ts';
 import { voiceView } from './settings.ts';
 
@@ -30,6 +31,7 @@ async function writerVoice(db: Database, userId: string): Promise<SceneVoice | n
 	if (!view.provider || !view.voice) return null;
 	return {
 		provider: view.provider,
+		server: originOf(view.endpoint),
 		voiceId: view.voice.id,
 		model: view.model,
 		format: view.format

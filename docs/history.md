@@ -16,7 +16,7 @@ object in the asset bucket under `<prefix>/speech/<uuid>`. Keyed per scene
 rather than per writer: the same paragraph in two scenes is rare, and per scene
 makes every purge a plain delete by scene id; within a scene a repeated
 paragraph shares one row, so there is no chunk index column. The hash already
-covers voice, model and format, so those are not stored either, and neither is
+covers provider, server, voice, model and format, so those are not stored either, and neither is
 a duration (not cheap to know for every format, and nothing reads it yet). On
 a miss the provider's stream is passed through a TransformStream that buffers
 it and hands the bytes over only from `flush`, which runs only when the
@@ -57,6 +57,63 @@ sweep keeps a queued key a chunk row points at again, and the bucket migration
 copies audio objects. The cost estimate does not exist yet; `savedChunkHashes`
 is the helper #1758 will use to count only unsaved chunks. Voice per universe
 or story (#1757) will need the sweep to cut each scene in that scene's voice.
+
+v4.3.0 OpenAI-compatible speech adapter (2026-12-06,
+`feat/tts-openai-compatible`, #1759). A second speech provider,
+`openai-compatible` (`src/lib/server/tts/openai-speech.ts`), named for the
+protocol rather than a vendor: POST `{base}/v1/audio/speech` with `model`,
+`input`, `voice`, `response_format` and an optional `speed`, Bearer key only
+when one is saved (an empty Authorization header makes some local servers
+refuse). The base URL is taken with or without the trailing `/v1`, since
+OpenAI-style clients disagree on it. No request ids and no reported count:
+`requestId` is null and the characters billed are the input length, flagged
+as not reported. The per-request limit is OpenAI's documented 4096
+characters (`OPENAI_SPEECH_CHARACTER_LIMIT`). Voice discovery tries
+`GET /v1/audio/voices` and reads the shapes found in the wild:
+Kokoro-FastAPI's current `{voices: [{id, name}], default_voice}` and its
+legacy `{voices: ["..."]}`, Speaches' `{voices: [{name, language, id}]}`,
+plus `{data: [...]}` and a bare array; a 404/405/501, a web page or an odd
+shape count as "no list", and a 401 is a refused key. Formats are the six the
+protocol names, mapped to content types for a reply that says only
+octet-stream; pcm is not offered in the settings because it has no header
+and an audio element cannot play it. The provider interface gained an
+optional `probe` for services checked by trying them: Test connection lists
+the voices, then reads one two-sentence sample (the chosen voice, else the
+server's default voice, else the first listed, else `alloy`) and reports
+whether more than one piece arrived with no length up front (streams) or
+the whole file came at once, and, when the chosen format is refused with a
+plain 4xx, tries mp3 once to tell a missing format from another fault (two
+samples at most). A failed sample still returns the voices found. Settings:
+the preset table says which services take a base URL, need a key, type the
+voice and fix the formats. The base URL is part of the connection, so it
+changes only through `switchVoiceConnection` (renamed from
+`switchVoiceProvider`), with the same shown-connection 409 and `mayClear`
+check as the provider switch. Moving to another origin clears the key,
+voice, model and format and price (unlike the Assistant, which keeps typed
+prices across a port change: another port is often another server program
+with other voice names); a first URL or a new path clears nothing; a URL
+with a user name or password is refused. `onRealChange` and `urlParts` moved
+from `AccountAssistant.svelte` into `#lib/saved-form.svelte` for the Voice
+form's base URL box. An egress refusal is turned into advice by
+`egressAdvice` (`llm/egress.ts`): the host, and which admin setting to
+change for the policy in force. The Assistant still shows the guard's own
+message; it could use the same helper. Through the listen path from #1754:
+`speechCharacterLimit` and a new `speechContentType` cover the provider,
+`serviceVoiceFor` checks `connected` rather than `hasKey` so a keyless
+server plays, and the egress refusal uses `egressAdvice`. After review: the
+idle timeout is five minutes for a server on a private or local network
+(`endpointIsPrivate`) and 30 seconds otherwise, keyed on the address rather
+than the provider, since a CPU-bound local server may send nothing until a
+long paragraph is done; the chunk hash (`speech-v2`) now covers the provider
+and the origin of its address on both sides, so saved audio (#1755) cannot
+serve one server's voice for another's of the same name; the Test
+connection sample is reserved and recorded as speech usage (no scene) and
+skipped once the cap is reached; a voice list that fails for any reason but
+the key or the connection is treated as no list; the streaming guess also
+needs the audio to keep arriving after its first piece, and the page words
+it as a guess; a base URL with a query or fragment is refused; and the
+block-private advice warns that the allowlist must also hold every public
+service writers use.
 
 v4.3.0 listening in a service voice, streamed (2026-12-06, `feat/tts-stream`,
 #1754). The endpoint is a GET per chunk

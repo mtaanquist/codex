@@ -163,7 +163,13 @@ afterAll(async () => {
 });
 
 const hashOf = (text: string, voice = 'voice-1') =>
-	speechChunkHash(text, { voice, model: MODEL, format: FORMAT });
+	speechChunkHash(text, {
+		provider: 'elevenlabs',
+		server: fakeEndpoint,
+		voice,
+		model: MODEL,
+		format: FORMAT
+	});
 const chunkHash = (index: number, body = BODY) =>
 	hashOf(speechChunks(body, 10_000)[index]?.text ?? '');
 

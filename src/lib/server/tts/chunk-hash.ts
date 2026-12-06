@@ -9,13 +9,22 @@ import { speechCharacterLimit, type SpeechProviderId } from './index.ts';
 
 export type SceneVoice = {
 	provider: SpeechProviderId;
+	// The origin of the service's endpoint, so the same voice name on two
+	// servers is not taken for one voice.
+	server: string;
 	voiceId: string;
 	model: string;
 	format: string;
 };
 
 export function serverChunkHash(text: string, voice: SceneVoice): string {
-	return speechChunkHash(text, { voice: voice.voiceId, model: voice.model, format: voice.format });
+	return speechChunkHash(text, {
+		provider: voice.provider,
+		server: voice.server,
+		voice: voice.voiceId,
+		model: voice.model,
+		format: voice.format
+	});
 }
 
 // The scene body's chunks in this voice, as listening cuts them.
