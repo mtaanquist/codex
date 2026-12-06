@@ -4,8 +4,9 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { sceneAudioChunks } from '../db/schema.ts';
 import {
+	assetMigrationSource,
 	effectiveAssetConfig,
-	getObjectOrNull,
+	ObjectNotFoundError,
 	s3AssetStore,
 	scheduleObjectDeletions,
 	type AssetObjectStore
@@ -41,30 +42,54 @@ export type SavedChunk = {
 	requestId: string | null;
 };
 
-// The saved audio for this chunk, or null when there is none. A row whose
-// object is missing (a restore from a dump taken after the object went) is
-// dropped, so the chunk is made and saved again.
+// A service request id older than this is not passed on for continuity. It is
+// not known whether ElevenLabs refuses an old one or only ignores it, so an
+// old saved chunk starts the next one afresh rather than risk a refusal.
+export const CONTINUITY_ID_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+// What looking for a saved chunk found. saved is null on a miss; mayStore is
+// false when the chunk made instead must not be saved: the bucket failed to
+// answer, or the object may still be in the bucket a migration copies from.
+export type SavedLookup = { saved: SavedChunk | null; mayStore: boolean };
+
+// The saved audio for this chunk. A row whose object is missing (a restore
+// from a dump taken after the object went) is dropped, so the chunk is made
+// and saved again, except while a bucket migration runs, when the object may
+// not have been copied yet: then the row stays and the chunk is made without
+// saving. A bucket that fails to answer is logged and treated as a miss, so
+// listening still works.
 export async function openSavedChunk(
 	db: Database,
 	audio: SpeechAudioStore,
 	sceneId: string,
 	hash: string
-): Promise<SavedChunk | null> {
+): Promise<SavedLookup> {
 	const [row] = await db
 		.update(sceneAudioChunks)
 		.set({ lastUsedAt: sql`now()` })
 		.where(and(eq(sceneAudioChunks.sceneId, sceneId), eq(sceneAudioChunks.hash, hash)))
 		.returning();
-	if (!row) return null;
-	const body = await getObjectOrNull(audio.store, row.storageKey);
-	if (!body) {
+	if (!row) return { saved: null, mayStore: true };
+	let body: Readable;
+	try {
+		body = await audio.store.get(row.storageKey);
+	} catch (error) {
+		if (!(error instanceof ObjectNotFoundError)) {
+			logEvent('warn', 'speech.saved_read_failed', { sceneId, ...errorFields(error) });
+			return { saved: null, mayStore: false };
+		}
+		if (await assetMigrationSource(db)) return { saved: null, mayStore: false };
 		await db.delete(sceneAudioChunks).where(eq(sceneAudioChunks.id, row.id));
-		return null;
+		return { saved: null, mayStore: true };
 	}
+	const fresh = Date.now() - row.createdAt.getTime() < CONTINUITY_ID_MAX_AGE_MS;
 	return {
-		body: Readable.toWeb(body as Readable) as ReadableStream<Uint8Array>,
-		contentType: row.contentType,
-		requestId: row.requestId
+		saved: {
+			body: Readable.toWeb(body) as ReadableStream<Uint8Array>,
+			contentType: row.contentType,
+			requestId: fresh ? row.requestId : null
+		},
+		mayStore: true
 	};
 }
 
@@ -72,6 +97,7 @@ export type ChunkToSave = {
 	userId: string;
 	sceneId: string;
 	hash: string;
+	voiceKey: string;
 	contentType: string;
 	requestId: string | null;
 	characters: number;
@@ -95,6 +121,7 @@ export async function saveChunk(
 				userId: chunk.userId,
 				sceneId: chunk.sceneId,
 				hash: chunk.hash,
+				voiceKey: chunk.voiceKey,
 				storageKey,
 				contentType: chunk.contentType,
 				byteSize: chunk.bytes.length,

@@ -25,7 +25,13 @@ import {
 import { encryptSecret } from '../../src/lib/server/crypto';
 import { saveEgressPolicy } from '../../src/lib/server/llm/egress';
 import { listenToChunk } from '../../src/lib/server/tts/listen';
-import { savedChunkHashes, type SpeechAudioStore } from '../../src/lib/server/tts/saved-audio';
+import {
+	keepWhole,
+	saveChunk as saveChunkDirect,
+	savedChunkHashes,
+	type SpeechAudioStore
+} from '../../src/lib/server/tts/saved-audio';
+import { writeSetting, clearSetting } from '../../src/lib/server/settings';
 import { sweepUnusedSpeechAudio } from '../../src/lib/server/tts/audio-sweep';
 import { destroyScene } from '../../src/lib/server/scene-lifecycle';
 import { purgeStory } from '../../src/lib/server/story-delete';
@@ -54,6 +60,8 @@ let handler: Handler;
 let calls = 0;
 
 const objects = new Map<string, Buffer>();
+// Set to make every read from the bucket fail as an unreachable bucket would.
+let bucketDown = false;
 const store: AssetObjectStore = {
 	async put(key, body) {
 		objects.set(key, body);
@@ -62,6 +70,7 @@ const store: AssetObjectStore = {
 		throw new Error('not used');
 	},
 	async get(key) {
+		if (bucketDown) throw new Error('bucket unreachable');
 		const body = objects.get(key);
 		if (!body) throw new ObjectNotFoundError(key);
 		return Readable.from([body]);
@@ -111,6 +120,7 @@ beforeEach(async () => {
 		'truncate table scene_audio_chunks, pending_object_deletions, speech_usage, scenes, chapters, stories, universes, users cascade'
 	);
 	objects.clear();
+	bucketDown = false;
 	await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
 	const [owner] = await db
 		.insert(users)
@@ -144,7 +154,9 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-	await pool.query(`delete from app_settings where key = 'llm-egress'`);
+	await pool.query(
+		`delete from app_settings where key in ('llm-egress', 'asset-storage-migration')`
+	);
 	server.closeAllConnections();
 	await new Promise<void>((resolve) => server.close(() => resolve()));
 	await pool.end();
@@ -277,6 +289,119 @@ describe('saving speech audio', () => {
 	});
 });
 
+describe('saved audio edge cases', () => {
+	const toSave = (bytes: string) => ({
+		userId: ownerId,
+		sceneId,
+		hash: chunkHash(0),
+		voiceKey: 'v',
+		contentType: 'audio/mpeg',
+		requestId: null,
+		characters: 1,
+		bytes: Buffer.from(bytes)
+	});
+
+	it('does not pass on a request id older than two hours', async () => {
+		await saveChunk(0);
+		await db.update(sceneAudioChunks).set({ createdAt: sql`now() - interval '3 hours'` });
+		const res = await listen(0);
+		expect(res.headers.get('x-speech-request-id')).toBeNull();
+		expect(await res.text()).toBe('AUDIO');
+		expect(calls).toBe(1);
+	});
+
+	it('makes the chunk without saving when the bucket fails to answer, keeping the row', async () => {
+		await saveChunk(0);
+		bucketDown = true;
+		const res = await listen(0);
+		expect(res.status).toBe(200);
+		expect(await res.text()).toBe('AUDIO');
+		expect(calls).toBe(2);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(await savedRows()).toHaveLength(1);
+		expect(objects.size).toBe(1);
+	});
+
+	it('keeps the row of a missing object while a bucket migration runs', async () => {
+		await saveChunk(0);
+		objects.clear();
+		await writeSetting(db, 'asset-storage-migration', {
+			endpoint: '',
+			region: 'auto',
+			bucket: 'old',
+			prefix: 'p',
+			accessKeyId: 'a',
+			secretAccessKeyEnc: encryptSecret('s')
+		});
+		try {
+			const res = await listen(0);
+			expect(await res.text()).toBe('AUDIO');
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(await savedRows()).toHaveLength(1);
+			expect(objects.size).toBe(0);
+		} finally {
+			await clearSetting(db, 'asset-storage-migration');
+		}
+	});
+
+	it('keeps one object when the same chunk is saved twice at once', async () => {
+		const results = await Promise.all([
+			saveChunkDirect(db, audio, toSave('ONE')),
+			saveChunkDirect(db, audio, toSave('TWO'))
+		]);
+		expect(results.sort()).toEqual([false, true]);
+		const rows = await savedRows();
+		expect(rows).toHaveLength(1);
+		expect([...objects.keys()]).toEqual([rows[0].storageKey]);
+	});
+
+	it('removes the object again when the scene was deleted meanwhile', async () => {
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		await destroyScene(db, ownerId, sceneId);
+		await expect(saveChunkDirect(db, audio, toSave('X'))).rejects.toThrow();
+		expect(objects.size).toBe(0);
+	});
+
+	it('does not save a reply the listener cancelled', async () => {
+		let finish!: () => void;
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'r' });
+			res.write('PART');
+			finish = () => res.end('REST');
+		};
+		const res = await listen(0);
+		const reader = res.body!.getReader();
+		await reader.read();
+		await reader.cancel();
+		finish?.();
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(await savedRows()).toHaveLength(0);
+		expect(objects.size).toBe(0);
+	});
+
+	it('does not keep a stream over the size limit', async () => {
+		const whole: Buffer[] = [];
+		const source = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array([1, 2, 3]));
+				controller.enqueue(new Uint8Array([4, 5, 6]));
+				controller.close();
+			}
+		});
+		const out = await new Response(keepWhole(source, 4, (b) => whole.push(b))).arrayBuffer();
+		expect(out.byteLength).toBe(6);
+		expect(whole).toEqual([]);
+		const small = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array([1, 2]));
+				controller.close();
+			}
+		});
+		await new Response(keepWhole(small, 4, (b) => whole.push(b))).arrayBuffer();
+		expect(whole).toEqual([Buffer.from([1, 2])]);
+	});
+});
+
 describe('sweeping unused speech audio', () => {
 	it('removes chunks of edited paragraphs and keeps the ones still read', async () => {
 		await saveChunk(0);
@@ -286,7 +411,7 @@ describe('sweeping unused speech audio', () => {
 		await ageChunks();
 		const before = await savedRows();
 		const result = await sweepUnusedSpeechAudio(db);
-		expect(result).toEqual({ count: 1, bytes: 5 });
+		expect(result).toEqual({ count: 1, bytes: 5, failed: 0 });
 		const after = await savedRows();
 		expect(after.map((row) => row.hash)).toEqual([chunkHash(1)]);
 		const gone = before.find((row) => row.hash === chunkHash(0))!;
@@ -305,6 +430,16 @@ describe('sweeping unused speech audio', () => {
 		await setVoice(ownerId, null);
 		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
 		expect(await savedRows()).toHaveLength(0);
+	});
+
+	it('does not cut a scene unchanged since its chunks were saved, in the same voice', async () => {
+		await saveChunk(0);
+		// A stray row whose text the scene no longer has, but the scene was not
+		// saved since: it is not looked at.
+		await db.update(sceneAudioChunks).set({ hash: 'stray' });
+		await ageChunks();
+		await db.update(sceneAudioChunks).set({ createdAt: sql`now()` });
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
 	});
 
 	it('keeps an unused chunk played within the last week', async () => {

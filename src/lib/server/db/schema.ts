@@ -1894,6 +1894,10 @@ export const sceneAudioChunks = pgTable(
 			.references(() => scenes.id, { onDelete: 'cascade' })
 			.notNull(),
 		hash: text('hash').notNull(),
+		// The voice the chunk was read in (voiceKey in tts/chunk-hash.ts), so the
+		// unused-audio sweep finds chunks of a voice no longer used without
+		// cutting every scene.
+		voiceKey: text('voice_key').notNull(),
 		storageKey: text('storage_key').notNull().unique(),
 		contentType: text('content_type').notNull(),
 		byteSize: integer('byte_size').notNull(),
@@ -1904,7 +1908,7 @@ export const sceneAudioChunks = pgTable(
 	},
 	(table) => [
 		uniqueIndex('scene_audio_chunks_scene_hash_idx').on(table.sceneId, table.hash),
-		index('scene_audio_chunks_user_idx').on(table.userId)
+		index('scene_audio_chunks_user_idx').on(table.userId, table.lastUsedAt)
 	]
 );
 

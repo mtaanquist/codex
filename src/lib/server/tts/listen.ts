@@ -8,7 +8,7 @@ import {
 } from '../llm/egress.ts';
 import { contentTypeFor } from './elevenlabs.ts';
 import { logEvent } from '../log.ts';
-import { sceneChunks, serverChunkHash } from './chunk-hash.ts';
+import { sceneChunks, serverChunkHash, voiceKey } from './chunk-hash.ts';
 import { speechCharacterLimit, speechProviderFor } from './index.ts';
 import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
 import { speechPreset } from './presets.ts';
@@ -144,10 +144,11 @@ export async function listenToChunk(
 		return refuse(409, 'changed', CHANGED_MESSAGE);
 	}
 
-	const audio = deps.audio === undefined ? await speechAudioStore(db) : deps.audio;
+	let audio = deps.audio === undefined ? await speechAudioStore(db) : deps.audio;
 	if (audio) {
-		const saved = await openSavedChunk(db, audio, scene.id, req.hash);
+		const { saved, mayStore } = await openSavedChunk(db, audio, scene.id, req.hash);
 		if (saved) return audioResponse(saved.body, saved.contentType, saved.requestId);
+		if (!mayStore) audio = null;
 	}
 
 	const reservation = await reserveSpeech(db, {
@@ -208,6 +209,7 @@ export async function listenToChunk(
 					userId: req.userId,
 					sceneId: scene.id,
 					hash: req.hash,
+					voiceKey: voiceKey(sceneVoice),
 					contentType,
 					requestId,
 					characters: synthesis.charactersBilled

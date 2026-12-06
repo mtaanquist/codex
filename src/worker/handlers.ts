@@ -1361,7 +1361,9 @@ export function createHandlers(deps: WorkerDeps) {
 			// is logged and leaves the image sweep to run.
 			try {
 				const audio = await sweepUnusedSpeechAudio(db);
-				if (audio.count > 0) logEvent('info', 'speech.unused_sweep', audio);
+				if (audio.count + audio.failed > 0) {
+					logEvent(audio.failed > 0 ? 'warn' : 'info', 'speech.unused_sweep', audio);
+				}
 			} catch (error) {
 				logEvent('error', 'speech.unused_sweep_failed', errorFields(error));
 			}
