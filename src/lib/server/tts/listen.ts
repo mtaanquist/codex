@@ -11,20 +11,29 @@ import {
 	type EgressPolicy
 } from '../llm/egress.ts';
 import { logEvent } from '../log.ts';
-import { speechChunkHash, speechChunks } from '../../speech-text.ts';
+import { sceneChunks, serverChunkHash, voiceKey } from './chunk-hash.ts';
 import { speechCharacterLimit, speechContentType, speechProviderFor } from './index.ts';
 import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
 import { speechPreset } from './presets.ts';
 import { SPEECH_REQUEST_ID_HEADER, type ServiceVoice } from '../../speech-server.ts';
 import { releaseSpeech, reserveSpeech, settleSpeech } from './usage.ts';
 import { SpeechProviderError, type HttpRequest } from './types.ts';
+import {
+	openSavedChunk,
+	speechAudioStore,
+	streamAndSave,
+	type SpeechAudioStore
+} from './saved-audio.ts';
 
 // Listening to one chunk of a saved scene in the writer's service voice. The
 // text comes from the stored scene, never from the browser, so the endpoint
 // cannot be used to read out anything else on the writer's credits. The
 // browser names the chunk by index and the hash it expects; a saved text that
 // differs (unsaved edits, or a change since Play) is refused with 409 so the
-// player can say so. Nothing is saved: the audio streams straight through.
+// player can say so. The audio streams straight through and, with an asset
+// bucket set up, is saved once it has arrived whole; a saved chunk is played
+// from the bucket with nothing sent to the service and nothing spent (see
+// saved-audio.ts).
 
 // A speech service answers within seconds; one silent for this long is stuck.
 // Far shorter than the egress default, which allows for slow local models.
@@ -95,6 +104,19 @@ function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string 
 	return `Listening has reached your monthly spend cap: about $${spentUsd.toFixed(2)} of $${capUsd.toFixed(2)} used this month. Raise the cap in your Voice settings, or choose a device voice here.`;
 }
 
+function audioResponse(
+	body: ReadableStream<Uint8Array>,
+	contentType: string,
+	requestId: string | null
+): Response {
+	const headers: Record<string, string> = {
+		'content-type': contentType,
+		'cache-control': 'no-store'
+	};
+	if (requestId) headers[SPEECH_REQUEST_ID_HEADER] = requestId;
+	return new Response(body, { headers });
+}
+
 function mayHaveBilled(err: unknown): boolean {
 	if (!(err instanceof SpeechProviderError)) return false;
 	return err.kind === 'bad-reply' || err.cause instanceof EgressTimeoutError;
@@ -107,7 +129,8 @@ function isAbort(err: unknown): boolean {
 export async function listenToChunk(
 	db: Database,
 	req: ListenRequest,
-	deps: { http?: HttpRequest } = {}
+	// audio: where saved audio lives; looked up when not given, null for none.
+	deps: { http?: HttpRequest; audio?: SpeechAudioStore | null } = {}
 ): Promise<Response> {
 	const index = /^\d{1,6}$/.test(req.chunk) ? Number(req.chunk) : NaN;
 	const previousIds = parsePreviousIds(req.previous);
@@ -130,16 +153,23 @@ export async function listenToChunk(
 		return refuse(400, 'no-service', NO_SERVICE_MESSAGE);
 	}
 
-	const chunk = speechChunks(scene.bodyMd, speechCharacterLimit(provider, model))[index];
-	const hashed = speechChunkHash(chunk?.text ?? '', {
+	const sceneVoice = {
 		provider,
 		server: originOf(connection.endpoint),
-		voice: voice.id,
+		voiceId: voice.id,
 		model,
 		format
-	});
-	if (!chunk || hashed !== req.hash) {
+	};
+	const chunk = sceneChunks(scene.bodyMd, sceneVoice)[index];
+	if (!chunk || serverChunkHash(chunk.text, sceneVoice) !== req.hash) {
 		return refuse(409, 'changed', CHANGED_MESSAGE);
+	}
+
+	let audio = deps.audio === undefined ? await speechAudioStore(db) : deps.audio;
+	if (audio) {
+		const { saved, mayStore } = await openSavedChunk(db, audio, scene.id, req.hash);
+		if (saved) return audioResponse(saved.body, saved.contentType, saved.requestId);
+		if (!mayStore) audio = null;
 	}
 
 	const reservation = await reserveSpeech(db, {
@@ -189,20 +219,27 @@ export async function listenToChunk(
 				error: err instanceof Error ? err.message : 'update failed'
 			});
 		}
-		const headers: Record<string, string> = {
-			// Only an audio type goes to the browser: a server of the writer's own
-			// could label its reply anything.
-			'content-type': /^audio\/[\w.+-]+/i.test(synthesis.contentType)
-				? synthesis.contentType
-				: speechContentType(provider, synthesis.format),
-			'cache-control': 'no-store'
-		};
-		if (synthesis.requestId && REQUEST_ID.test(synthesis.requestId)) {
-			headers[SPEECH_REQUEST_ID_HEADER] = synthesis.requestId;
-		}
+		// Only an audio type goes to the browser: a server of the writer's own
+		// could label its reply anything.
+		const contentType = /^audio\/[\w.+-]+/i.test(synthesis.contentType)
+			? synthesis.contentType
+			: speechContentType(provider, synthesis.format);
+		const requestId =
+			synthesis.requestId && REQUEST_ID.test(synthesis.requestId) ? synthesis.requestId : null;
 		// Errors partway make the stream error, so the browser sees a cut-off
-		// reply, never a short file passed off as whole.
-		return new Response(synthesis.audio, { headers });
+		// reply, never a short file passed off as whole, and nothing is saved.
+		const body = audio
+			? streamAndSave(db, audio, synthesis.audio, {
+					userId: req.userId,
+					sceneId: scene.id,
+					hash: req.hash,
+					voiceKey: voiceKey(sceneVoice),
+					contentType,
+					requestId,
+					characters: synthesis.charactersBilled
+				})
+			: synthesis.audio;
+		return audioResponse(body, contentType, requestId);
 	} catch (err) {
 		// A stop before the service answered may still have been billed, so the
 		// reservation stays. Every other failure was refused or never arrived.

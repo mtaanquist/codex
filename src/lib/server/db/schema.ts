@@ -1875,6 +1875,43 @@ export const speechUsage = pgTable(
 	(table) => [index('speech_usage_user_idx').on(table.userId, table.createdAt)]
 );
 
+// Audio a speech service made for one chunk of a scene, saved in the asset
+// bucket so listening again costs nothing (see tts/saved-audio.ts). Filed
+// under the chunk hash, which covers the prepared text, voice, model and
+// format; one row serves every place the same text appears in the scene.
+// Derived data: not exported, and a restore that finds the object gone makes
+// it again.
+export const sceneAudioChunks = pgTable(
+	'scene_audio_chunks',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		// Purges queue the object before the scene goes; the cascade only
+		// catches a path that forgot to.
+		sceneId: uuid('scene_id')
+			.references(() => scenes.id, { onDelete: 'cascade' })
+			.notNull(),
+		hash: text('hash').notNull(),
+		// The voice the chunk was read in (voiceKey in tts/chunk-hash.ts), so the
+		// unused-audio sweep finds chunks of a voice no longer used without
+		// cutting every scene.
+		voiceKey: text('voice_key').notNull(),
+		storageKey: text('storage_key').notNull().unique(),
+		contentType: text('content_type').notNull(),
+		byteSize: integer('byte_size').notNull(),
+		requestId: text('request_id'),
+		characters: integer('characters').notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		uniqueIndex('scene_audio_chunks_scene_hash_idx').on(table.sceneId, table.hash),
+		index('scene_audio_chunks_user_idx').on(table.userId, table.lastUsedAt)
+	]
+);
+
 // One degraded outcome in a review run: a scene whose pass threw, a scene the
 // gateway had to cut short, or the summary phase falling over. The scene fields
 // are unset for a failure that belongs to the run rather than a scene.

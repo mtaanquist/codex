@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import type { Database } from '../auth.ts';
+import { sceneAudioChunks } from '../db/schema.ts';
+import {
+	assetMigrationSource,
+	effectiveAssetConfig,
+	ObjectNotFoundError,
+	s3AssetStore,
+	scheduleObjectDeletions,
+	type AssetObjectStore
+} from '../assets.ts';
+import { errorFields, logEvent } from '../log.ts';
+
+// Saved speech audio: each chunk the speech service reads is kept in the
+// asset bucket, filed under the scene and the chunk hash (which covers the
+// prepared text, voice, model and format), so listening to it again sends
+// nothing to the service and costs nothing. Without a bucket nothing is saved.
+// Only a chunk that arrived whole is saved; a reply cut off partway is not.
+// A chunk no longer used (its paragraph edited, or the voice changed) is
+// removed by the nightly sweep (audio-sweep.ts), and a scene's audio goes when
+// the scene, its story, its universe or the account is deleted for good.
+
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+// Where saved audio goes: the asset bucket and its key prefix.
+export type SpeechAudioStore = { store: AssetObjectStore; prefix: string };
+
+export async function speechAudioStore(db: Database): Promise<SpeechAudioStore | null> {
+	const config = await effectiveAssetConfig(db);
+	return config ? { store: s3AssetStore(config), prefix: config.prefix } : null;
+}
+
+// A chunk longer than this is streamed but not saved, so one request cannot
+// hold an unbounded buffer. Ten minutes of 64 kbps audio is about 5 MB.
+export const MAX_SAVED_CHUNK_BYTES = 32 * 1024 * 1024;
+
+export type SavedChunk = {
+	body: ReadableStream<Uint8Array>;
+	contentType: string;
+	requestId: string | null;
+};
+
+// A service request id older than this is not passed on for continuity. It is
+// not known whether ElevenLabs refuses an old one or only ignores it, so an
+// old saved chunk starts the next one afresh rather than risk a refusal.
+export const CONTINUITY_ID_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+// What looking for a saved chunk found. saved is null on a miss; mayStore is
+// false when the chunk made instead must not be saved: the bucket failed to
+// answer, or the object may still be in the bucket a migration copies from.
+export type SavedLookup = { saved: SavedChunk | null; mayStore: boolean };
+
+// The saved audio for this chunk. A row whose object is missing (a restore
+// from a dump taken after the object went) is dropped, so the chunk is made
+// and saved again, except while a bucket migration runs, when the object may
+// not have been copied yet: then the row stays and the chunk is made without
+// saving. A bucket that fails to answer is logged and treated as a miss, so
+// listening still works.
+export async function openSavedChunk(
+	db: Database,
+	audio: SpeechAudioStore,
+	sceneId: string,
+	hash: string
+): Promise<SavedLookup> {
+	const [row] = await db
+		.update(sceneAudioChunks)
+		.set({ lastUsedAt: sql`now()` })
+		.where(and(eq(sceneAudioChunks.sceneId, sceneId), eq(sceneAudioChunks.hash, hash)))
+		.returning();
+	if (!row) return { saved: null, mayStore: true };
+	let body: Readable;
+	try {
+		body = await audio.store.get(row.storageKey);
+	} catch (error) {
+		if (!(error instanceof ObjectNotFoundError)) {
+			logEvent('warn', 'speech.saved_read_failed', { sceneId, ...errorFields(error) });
+			return { saved: null, mayStore: false };
+		}
+		if (await assetMigrationSource(db)) return { saved: null, mayStore: false };
+		await db.delete(sceneAudioChunks).where(eq(sceneAudioChunks.id, row.id));
+		return { saved: null, mayStore: true };
+	}
+	const fresh = Date.now() - row.createdAt.getTime() < CONTINUITY_ID_MAX_AGE_MS;
+	return {
+		saved: {
+			body: Readable.toWeb(body) as ReadableStream<Uint8Array>,
+			contentType: row.contentType,
+			requestId: fresh ? row.requestId : null
+		},
+		mayStore: true
+	};
+}
+
+export type ChunkToSave = {
+	userId: string;
+	sceneId: string;
+	hash: string;
+	voiceKey: string;
+	contentType: string;
+	requestId: string | null;
+	characters: number;
+	bytes: Buffer;
+};
+
+// Writes the object, then the row. When the row cannot land (the same chunk
+// was saved by another request, or the scene was deleted meanwhile) the
+// object is removed again, so no object is left without a row.
+export async function saveChunk(
+	db: Database,
+	audio: SpeechAudioStore,
+	chunk: ChunkToSave
+): Promise<boolean> {
+	const storageKey = `${audio.prefix}/speech/${randomUUID()}`;
+	await audio.store.put(storageKey, chunk.bytes, chunk.contentType);
+	try {
+		const inserted = await db
+			.insert(sceneAudioChunks)
+			.values({
+				userId: chunk.userId,
+				sceneId: chunk.sceneId,
+				hash: chunk.hash,
+				voiceKey: chunk.voiceKey,
+				storageKey,
+				contentType: chunk.contentType,
+				byteSize: chunk.bytes.length,
+				requestId: chunk.requestId,
+				characters: chunk.characters
+			})
+			.onConflictDoNothing({ target: [sceneAudioChunks.sceneId, sceneAudioChunks.hash] })
+			.returning({ id: sceneAudioChunks.id });
+		if (inserted.length > 0) return true;
+	} catch (error) {
+		await audio.store.remove(storageKey).catch(() => {});
+		throw error;
+	}
+	await audio.store.remove(storageKey).catch(() => {});
+	return false;
+}
+
+// Passes the stream through unchanged and hands the whole of it to onWhole
+// once it has ended normally. A stream that errors partway, or is cancelled,
+// never reaches onWhole, and neither does one over maxBytes.
+export function keepWhole(
+	stream: ReadableStream<Uint8Array>,
+	maxBytes: number,
+	onWhole: (bytes: Buffer) => void
+): ReadableStream<Uint8Array> {
+	const parts: Uint8Array[] = [];
+	let size = 0;
+	let over = false;
+	return stream.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(part, controller) {
+				if (!over) {
+					size += part.byteLength;
+					if (size > maxBytes) {
+						over = true;
+						parts.length = 0;
+					} else parts.push(part);
+				}
+				controller.enqueue(part);
+			},
+			flush() {
+				if (!over && size > 0) onWhole(Buffer.concat(parts));
+			}
+		})
+	);
+}
+
+// The stream to send the browser, saving the chunk once it has arrived whole.
+// The save runs after the last byte is passed on, so the listener never waits
+// for the bucket; a failed save is logged and the chunk is made again next time.
+export function streamAndSave(
+	db: Database,
+	audio: SpeechAudioStore,
+	stream: ReadableStream<Uint8Array>,
+	chunk: Omit<ChunkToSave, 'bytes'>
+): ReadableStream<Uint8Array> {
+	return keepWhole(stream, MAX_SAVED_CHUNK_BYTES, (bytes) => {
+		saveChunk(db, audio, { ...chunk, bytes }).catch((error) => {
+			logEvent('warn', 'speech.save_failed', { sceneId: chunk.sceneId, ...errorFields(error) });
+		});
+	});
+}
+
+// Of the given chunk hashes, the ones the scene has saved audio for. A cost
+// estimate counts only the others: a saved chunk is played from the bucket and
+// not billed. Only meaningful while a bucket is set up.
+export async function savedChunkHashes(
+	db: Database,
+	sceneId: string,
+	hashes: string[]
+): Promise<Set<string>> {
+	if (hashes.length === 0) return new Set();
+	const rows = await db
+		.select({ hash: sceneAudioChunks.hash })
+		.from(sceneAudioChunks)
+		.where(and(eq(sceneAudioChunks.sceneId, sceneId), inArray(sceneAudioChunks.hash, hashes)));
+	return new Set(rows.map((row) => row.hash));
+}
+
+// Deletes the scenes' saved audio rows and queues their objects for the
+// deferred object sweep. Run in the transaction that deletes the scenes, after
+// their rows are locked, so no chunk saved meanwhile is missed (its insert
+// waits on the scene lock and then fails its foreign key).
+export async function dropSceneAudio(tx: Tx | Database, sceneIds: string[]): Promise<void> {
+	if (sceneIds.length === 0) return;
+	const gone = await tx
+		.delete(sceneAudioChunks)
+		.where(inArray(sceneAudioChunks.sceneId, sceneIds))
+		.returning({ storageKey: sceneAudioChunks.storageKey, ownerId: sceneAudioChunks.userId });
+	await scheduleObjectDeletions(tx, gone);
+}
