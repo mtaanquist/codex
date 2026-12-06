@@ -10,6 +10,36 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.0 OIDC lane 2, connect and disconnect a provider (2026-12-06,
+`feat/oidc-connect`, #2045, part of #2043). Account > Security gains a Sign-in
+provider block, shown while a provider is configured or an identity is still
+connected, laid out like Passkeys. Connect is an enhanced form post to the
+`connectOidc` action, which runs `confirmIdentity` (the password through the
+shared reauth throttle, plus the authenticator code when two-factor is on, as
+for personal access tokens): a provider sign-in skips the code, so a borrowed
+session that knows the password must not be able to add one without it. The
+action then starts the lane 1 flow with purpose `link` and the account id in
+the sealed cookie and `prompt=login` (so a provider session left open on a
+shared browser is not connected silently), and answers with the provider's
+address, which the page opens: the page policy's `form-action 'self'` stops
+Chromium following a redirect off-site after a form post, the same reason the
+OAuth consent actions do it. The callback hands a `link` challenge to
+`finishLink` before the sign-in path, which refuses unless the signed-in
+account is the one in the challenge, and `linkIdentity` stores (issuer,
+subject, email) or says `taken` (another account holds it; the text names
+nobody) or `already_linked`; the unique indexes settle a race between the
+checks and the insert. The callback leaves the result code in a one-minute
+`oidc_link_result` cookie (path `/account`) and redirects to Security, which
+reads and clears it, so a crafted link cannot show a result. Disconnect asks
+for the password, like removing a passkey, and `unlinkIdentity` locks the
+account row and refuses while neither a password hash nor a passkey would
+remain, written that way so it holds once lane 3 makes `password_hash`
+nullable. Events are `oidc.linked`, `oidc.unlinked` and `oidc.link_failed`,
+with no codes or tokens. Deferred: passkey removal does not yet check for a
+remaining method (only reachable once accounts can lack a password, lane 3),
+and a callback over the per-address limit still lands on the login page in
+link mode.
+
 v4.2.0 OIDC lane 1, sign-in for connected accounts (2026-12-06,
 `feat/oidc-signin`, #2044, part of #2043). `openid-client` v6 does the
 protocol: discovery, the authorization URL, and the code exchange with its

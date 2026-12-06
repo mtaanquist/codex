@@ -1417,7 +1417,8 @@ describe('Connected apps while the instance switch is off', () => {
 					session: { id: sessionOf.get(userId) ?? 's' }
 				},
 				params: { section: 'apps' },
-				url: new URL(`${ORIGIN}/account/apps`)
+				url: new URL(`${ORIGIN}/account/apps`),
+				cookies: { get: () => undefined, delete: () => {} }
 			} as never)) as Loaded;
 		} catch (err) {
 			if (isHttpError(err)) return err.status;

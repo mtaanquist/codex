@@ -1,4 +1,4 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { error, fail, redirect, type Cookies } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions, PageServerLoad } from './$types';
@@ -96,6 +96,22 @@ import {
 } from '#lib/server/two-factor';
 import { listPasskeys, removePasskey } from '#lib/server/passkeys';
 import { reauthLimit } from '#lib/server/reauth';
+import { logEvent } from '#lib/server/log';
+import {
+	hasIdentityFor,
+	identityProviderName,
+	isConfiguredIssuer,
+	listIdentities,
+	OIDC_CHALLENGE_COOKIE,
+	OIDC_COOKIE_OPTIONS,
+	oidcConfiguration,
+	oidcLinkMessage,
+	oidcRedirectUri,
+	oidcSettings,
+	startOidcFlow,
+	takeOidcLinkResult,
+	unlinkIdentity
+} from '#lib/server/oidc';
 import QRCode from 'qrcode';
 import { formText } from '#lib/server/validation';
 import { accountLimits } from '#lib/server/quotas';
@@ -150,7 +166,7 @@ async function confirmIdentity(userId: string, data: FormData, scope: string) {
 	return null;
 }
 
-export const load: PageServerLoad = async ({ locals, params, url }) => {
+export const load: PageServerLoad = async ({ locals, params, url, cookies }) => {
 	// Profile rests on /account itself; the other sections have their own page.
 	if (
 		params.section !== undefined &&
@@ -257,6 +273,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		totpSetup,
 		passkeys: await listPasskeys(db, user.id),
 		passkeysAvailable: secretsAvailable(),
+		oidc: await oidcSecurityView(user.id, totp.status === 'on', cookies),
 		exports: await listUserExports(db, user.id, { scope: 'account' }),
 		// The Invites section: how many codes the admin has granted, and the
 		// ones already generated. The section hides while both are empty.
@@ -275,6 +292,33 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		}
 	};
 };
+
+// The provider block on Security: shown while a provider is configured or an
+// identity is still connected, so a left-over one can be disconnected.
+async function oidcSecurityView(userId: string, needsCode: boolean, cookies: Cookies) {
+	const settings = oidcSettings();
+	const identities = (await listIdentities(db, userId)).map((identity) => ({
+		...identity,
+		providerName: identityProviderName(identity.issuer, settings)
+	}));
+	const [account] = await db
+		.select({ passwordHash: users.passwordHash })
+		.from(users)
+		.where(eq(users.id, userId));
+	const otherMethod = Boolean(account?.passwordHash) || (await listPasskeys(db, userId)).length > 0;
+	return {
+		name: settings?.name ?? null,
+		// One identity per provider: connecting is offered until this one is.
+		canConnect:
+			settings !== null &&
+			!identities.some((identity) => isConfiguredIssuer(identity.issuer, settings)),
+		identities,
+		canDisconnect: otherMethod,
+		needsCode,
+		// Read once, even with no provider configured, so it does not linger.
+		notice: oidcLinkMessage(takeOidcLinkResult(cookies), settings?.name ?? 'The provider')
+	};
+}
 
 async function userInviteAllowance(dbc: typeof db, userId: string): Promise<number> {
 	const [row] = await dbc
@@ -986,6 +1030,60 @@ export const actions: Actions = {
 			return fail(400, { scope: 'passkeys', message: 'That passkey could not be removed.' });
 		}
 		return { scope: 'passkeys', removed: true };
+	},
+	// Connecting a provider adds a way in that skips the authenticator code, so
+	// it asks for the password, and the code when two-factor is on, before
+	// sending the browser to the provider.
+	connectOidc: async ({ request, locals, url, cookies }) => {
+		const userId = locals.user!.id;
+		const data = await request.formData();
+		const denied = await confirmIdentity(userId, data, 'oidc');
+		if (denied) return denied;
+		const settings = oidcSettings();
+		const name = settings?.name ?? 'The provider';
+		const config = await oidcConfiguration(settings);
+		if (!config) {
+			return fail(503, { scope: 'oidc', message: oidcLinkMessage('unavailable', name)!.text });
+		}
+		if (await hasIdentityFor(db, userId, config.serverMetadata().issuer)) {
+			return fail(400, { scope: 'oidc', message: oidcLinkMessage('already_linked', name)!.text });
+		}
+		const { url: target, cookie } = await startOidcFlow(config, {
+			purpose: 'link',
+			userId,
+			redirectUri: oidcRedirectUri(publicOrigin(url)),
+			// A fresh sign-in at the provider, so a provider session someone else
+			// left open on this browser is not connected without a word.
+			extraParameters: { prompt: 'login' }
+		});
+		cookies.set(OIDC_CHALLENGE_COOKIE, cookie, OIDC_COOKIE_OPTIONS);
+		// The page policy's form-action 'self' stops some browsers following a
+		// redirect off-site after a form post, so the page navigates there.
+		return { scope: 'oidc', continueTo: target.href };
+	},
+	disconnectOidc: async ({ request, locals }) => {
+		const userId = locals.user!.id;
+		const limited = reauthGuard(userId, 'oidc');
+		if (limited) return limited;
+		const data = await request.formData();
+		// Guarded like removing a passkey: a borrowed session must not change how
+		// the account signs in.
+		if (!(await verifyAccountPassword(db, userId, formText(data, 'password')))) {
+			return fail(400, { scope: 'oidc', message: 'That password is not right.' });
+		}
+		const id = formText(data, 'identityId');
+		const result = isUuid(id) ? await unlinkIdentity(db, userId, id) : null;
+		if (!result?.ok) {
+			return fail(400, {
+				scope: 'oidc',
+				message:
+					result?.reason === 'last_method'
+						? 'Set a password or add a passkey before you disconnect this, so you can still sign in.'
+						: 'That could not be disconnected.'
+			});
+		}
+		logEvent('info', 'oidc.unlinked', { userId, identityId: id, issuer: result.issuer });
+		return { scope: 'oidc', disconnected: true };
 	},
 	changeEmail: async ({ request, locals, url }) => {
 		const limited = reauthGuard(locals.user!.id, 'email');
