@@ -45,6 +45,10 @@ const REGISTRY: { slug: string; summary: string }[] = [
 	},
 	{ slug: 'account', summary: 'Your profile, public page, appearance, and editor defaults.' },
 	{ slug: 'security', summary: 'Password, two-factor, passkeys, sessions, export, and deletion.' },
+	{
+		slug: 'sign-in-provider',
+		summary: 'Signing in with an account from another service, when this instance offers one.'
+	},
 	{ slug: 'shortcuts', summary: 'The keyboard shortcuts worth knowing.' },
 	{
 		slug: 'selfhosting',

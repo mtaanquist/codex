@@ -9,20 +9,13 @@ your work out or close the account.
 Changing your email or password, turning two-factor on or off, new recovery
 codes, adding or removing a passkey, signing out everywhere else, deleting the
 account, and letting apps connect all ask you to confirm it is you first. Type
-your password into the form.
-
-If you sign in with an outside provider (the "Sign in with" button on the
-sign-in page), a "Confirm with" button at the top of the Security section takes
-you to that provider to sign in again. When you come back, the forms on the
-page skip the password for the next five minutes. If the provider does not ask
-you to sign in again, sign out of it and try once more.
+your password into the form. If you sign in with an outside provider, you can
+confirm with it instead; see [Signing in with a provider](/docs/sign-in-provider).
 
 ## Password and email
 
 If your account was made by signing in with an outside provider, it has no
-password. To add one, confirm with your provider, then enter a new password
-under Password and select "Set password". You can also use "Forgot your
-password?" on the sign-in page, which emails you a link to set one.
+password until you set one; see [Signing in with a provider](/docs/sign-in-provider).
 
 Change your password by entering your current one and the new one; this signs
 out your other sessions, disconnects every app listed under Connected apps, and revokes your personal access tokens. A password needs at least 8 characters. Changing your email sends a confirmation link to the
@@ -53,26 +46,14 @@ passkey instead" signs you in with any passkey registered to the account.
 
 If whoever runs this instance has set up an outside sign-in provider, the
 sign-in page shows a button for it, and the Security section has a Sign-in
-provider part. To use it with your account, enter your password (and your
-authenticator code if two-factor is on), select Connect followed by the
-provider's name, and sign in at the provider. Once connected, you can sign in
-with the provider's button instead of your password. Signing in through the
-provider does not ask for your authenticator code. Each account can connect one
-provider account, and a provider account can be connected to only one account
-here. To stop using it, confirm it is you (your password, or Confirm with the
-provider at the top of the section), then select Disconnect. Disconnecting, or
-removing a passkey, is refused while it is your only way to sign in: set a
-password or add a passkey first.
-
-If you do not have an account here yet, the provider's button can make one,
-when this instance lets people sign up on their own. The provider must have
-confirmed your email address. If it has not, confirm your email address at the
-provider and try again, or create an account with a password and connect the
-provider afterwards.
+provider part where you connect it to your account and disconnect it again. See
+[Signing in with a provider](/docs/sign-in-provider) for the steps, new
+accounts made through the provider, and confirming changes with it.
 
 When you set a new password with "Forgot your password?", the page that
 confirms it lists any provider account connected to yours. If you did not
-connect it, sign in and disconnect it under Sign-in provider.
+connect it, sign in and disconnect it under Sign-in provider in Account >
+Security.
 
 ## Sign-in link
 

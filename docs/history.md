@@ -10,6 +10,43 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.0 OIDC lane 4, docs and end-to-end tests (2026-12-06,
+`feat/oidc-docs-e2e`, #2047 #2065 #2070, part of #2043). The help article
+`sign-in-provider` is the one place for what a writer does with a provider
+(signing in, connect and disconnect, new accounts by sign-up mode, accounts
+without a password, confirming changes through the provider); after lane 3
+merged, its provider paragraphs in `security.md` moved there and Security keeps
+pointers. Operator setup is in `docs/SELF-HOSTING.md` (variables, a generic
+client checklist including that `email`, `email_verified` and `auth_time` must
+be in the ID token since there is no userinfo call, a warning to use only a
+provider whose `email_verified` can be trusted, how accounts are matched and
+made, a Pocket ID walk-through), with a short version in the README and
+`.env.example`; `compose.yaml` had not passed the `OIDC_*` variables to the
+app, and now does. The fake provider from the integration tests gained a
+browser sign-in form at `/authorize` (any subject and email, marked verified,
+`auth_time` now) and a fixed-port option; `e2e/oidc-provider.ts` runs it as a
+second Playwright web server on the preview port plus 200, with the preview
+server's `OIDC_*` pointed at it. That configures a provider for every spec,
+which adds the provider block to Security's contents list
+(`settings-column.spec.ts`). Two journeys: connect, sign in, disconnect on a
+seeded account; and a new account through the provider under the default
+approval mode, approved in the database, which confirms with the provider and
+sets its first password with no password typed, proving the reauth grant
+survives the round trip. Open mode stays in the integration tests: the
+sign-up mode is instance-wide and switching it would race `signup.spec.ts` and
+`landing.spec.ts`. The Connect form applies only the result on success,
+disables its button while a submit is in flight, and leaves with
+`location.replace` like the reauth panel, so going back skips the page that
+said it was leaving (a first version cleared the line on a back/forward cache
+restore, which Playwright's Chromium never exercised). Also from review: the
+reset page shows a provider identity's email only when it looks like an
+address, one wording ("under Sign-in provider in Account > Security") on that
+page and in the docs, the design doc's sign-in link wording, `REAUTH_LIMIT` in
+the throttle tests, and a test that refusals of a password-less account spend
+no throttle slots. The similar-stories e2e was order dependent (its tag on two
+of three listed stories scores ln 3/2, under the minimum) and now publishes a
+fourth story. Deferred: RP-initiated and back-channel logout, as in the design.
+
 v4.2.0 OIDC lane 3, new accounts, password-optional accounts and provider
 reauth (2026-12-06, `feat/oidc-accounts`, #2046 #2059, part of #2043).
 Provisioning lives in `provisionIdentity` (oidc.ts) and follows the signup mode

@@ -18,7 +18,7 @@
 			<p class="auth-note">
 				This account can also be signed in to with {form.providers.join(', ')}. If you did not
 				connect {form.providers.length === 1 ? 'it' : 'them'}, sign in and disconnect
-				{form.providers.length === 1 ? 'it' : 'them'} under Account &gt; Security.
+				{form.providers.length === 1 ? 'it' : 'them'} under Sign-in provider in Account &gt; Security.
 			</p>
 		{/if}
 		<div class="auth-links">

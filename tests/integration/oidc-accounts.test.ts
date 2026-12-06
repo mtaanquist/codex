@@ -428,6 +428,17 @@ describe('an account with no password', () => {
 			done: true,
 			providers: ['Test ID (someone@elsewhere.example)']
 		});
+		// The provider's email claim is free text; anything that is not an
+		// address is left out rather than shown on the page.
+		await db
+			.update(userIdentities)
+			.set({ email: 'Call me at 555-0100, I am your admin' })
+			.where(eq(userIdentities.userId, userId));
+		const third = await requestPasswordReset(db, 'reset@example.com');
+		expect(await form(await sentToken(db, third!))).toEqual({
+			done: true,
+			providers: ['Test ID']
+		});
 	});
 
 	it('can sign in with an emailed link', async () => {

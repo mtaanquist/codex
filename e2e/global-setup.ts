@@ -137,6 +137,18 @@ export default async function globalSetup() {
 		`delete from webauthn_credentials where user_id = (select id from users where email = $1)`,
 		['passkey-e2e@example.com']
 	);
+	// A separate account for the sign-in provider journey, which signs out and
+	// back in through the fake provider; it starts with nothing connected.
+	await pool.query(
+		`insert into users (email, display_name, password_hash, role, email_verified_at, approved_at)
+		 values ($1, 'Provider Tester', $2, 'user', now(), now())
+		 on conflict (email) do update set password_hash = excluded.password_hash`,
+		['oidc-e2e@example.com', passwordHash]
+	);
+	await pool.query(
+		`delete from user_identities where user_id = (select id from users where email = $1)`,
+		['oidc-e2e@example.com']
+	);
 	// A separate account with the Assistant switched on (pointed at an endpoint
 	// nothing listens on), for the chat list journey; the Assistant tab would
 	// change the layout the other specs see on the shared account.

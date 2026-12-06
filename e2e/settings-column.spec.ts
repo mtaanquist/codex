@@ -61,6 +61,8 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 		'Password',
 		'Two-factor authentication',
 		'Passkeys',
+		// The suite configures a sign-in provider (see playwright.config.ts).
+		'Sign-in provider',
 		'Sessions',
 		'Your data',
 		'Delete account'

@@ -40,7 +40,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { createSession, verifyCredentials } = await import('#lib/server/auth');
-const { REAUTH_GRANT_COOKIE, REAUTH_GRANT_TTL_MS, sealReauthGrant } =
+const { REAUTH_GRANT_COOKIE, REAUTH_GRANT_TTL_MS, REAUTH_LIMIT, sealReauthGrant } =
 	await import('#lib/server/reauth');
 const { beginEnrollment, confirmEnrollment, totpStatus } =
 	await import('../../src/lib/server/two-factor');
@@ -410,7 +410,7 @@ describe.each(GATES)('$name', (gate) => {
 describe('the shared throttle', () => {
 	it('counts password attempts', async () => {
 		const who = await account(true);
-		for (let i = 0; i < 10; i++) {
+		for (let i = 0; i < REAUTH_LIMIT; i++) {
 			const outcome = await runAction('revokeOthers', who, { password: 'wrong' }, jar());
 			expect(outcome, `attempt ${i + 1}`).toMatchObject({ ok: false, status: 400 });
 		}
@@ -424,9 +424,23 @@ describe('the shared throttle', () => {
 	it('does not count uses of a provider confirmation', async () => {
 		const who = await account(false);
 		const cookies = grantFor(who.userId, who.sessionId);
-		for (let i = 0; i < 12; i++) {
+		for (let i = 0; i < REAUTH_LIMIT + 2; i++) {
 			expect((await runAction('revokeOthers', who, {}, cookies)).ok, `attempt ${i + 1}`).toBe(true);
 		}
+	});
+
+	it('does not count refusals of an account with no password and no confirmation', async () => {
+		const who = await account(false);
+		for (let i = 0; i < REAUTH_LIMIT + 2; i++) {
+			const outcome = await runAction('revokeOthers', who, { password: 'anything' }, jar());
+			expect(outcome, `attempt ${i + 1}`).toMatchObject({ ok: false, status: 400 });
+		}
+		// No slot was spent: once it has a password, the right one goes through.
+		await db
+			.update(users)
+			.set({ passwordHash: await hashPassword(PASSWORD) })
+			.where(eq(users.id, who.userId));
+		expect((await runAction('revokeOthers', who, { password: PASSWORD }, jar())).ok).toBe(true);
 	});
 });
 

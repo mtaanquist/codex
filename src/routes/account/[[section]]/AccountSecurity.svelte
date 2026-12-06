@@ -6,6 +6,7 @@
 	import ExportPanel from '#lib/components/ExportPanel.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { enhance } from '#lib/enhance';
+	import { applyAction, type SubmitFunction } from '$app/forms';
 	import ReauthField from './ReauthField.svelte';
 	import ReauthPanel from './ReauthPanel.svelte';
 	import { reauthState } from './reauth.svelte';
@@ -15,12 +16,26 @@
 
 	// Connecting answers with the provider's address rather than a redirect,
 	// which the page policy's form-action 'self' would stop in some browsers.
+	// Replace, so going back from the provider does not land on a page that
+	// still says it is leaving.
+	let oidcConnecting = $state(false);
 	const oidcContinueTo = $derived(
 		form?.scope === 'oidc' && 'continueTo' in form ? form.continueTo : null
 	);
 	$effect(() => {
-		if (oidcContinueTo) window.location.assign(oidcContinueTo);
+		if (oidcContinueTo) window.location.replace(oidcContinueTo);
 	});
+	// On success the page leaves for the provider, so only the result is
+	// applied; reloading the account data first would be wasted.
+	const connectOidc: SubmitFunction = () => {
+		oidcConnecting = true;
+		return async ({ result, update }) => {
+			if (result.type === 'success') return applyAction(result);
+			oidcConnecting = false;
+			await update();
+		};
+	};
+
 	// The password the sensitive forms below ask for, or a fresh confirmation
 	// with the outside provider in its place.
 	const reauth = reauthState(() => data.reauth);
@@ -606,7 +621,7 @@
 				<form
 					method="POST"
 					action="?/connectOidc"
-					use:enhance
+					use:enhance={connectOidc}
 					class="settings-actions"
 					style="justify-content:flex-start;"
 				>
@@ -635,7 +650,9 @@
 							style="max-width:180px;"
 						/>
 					{/if}
-					<button type="submit" class="btn btn-primary">Connect {data.oidc.name}</button>
+					<button type="submit" class="btn btn-primary" disabled={oidcConnecting}>
+						Connect {data.oidc.name}
+					</button>
 				</form>
 			{/if}
 		</div>

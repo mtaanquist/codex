@@ -52,13 +52,25 @@ function configure(p: FakeProvider | null) {
 	oidc.resetOidcDiscovery();
 }
 
+// Keeps the options each cookie was last set and deleted with, so a test can
+// check the two match (a delete on another path leaves the cookie in place).
 function cookieJar() {
 	const store = new Map<string, string>();
+	const setWith = new Map<string, unknown>();
+	const deletedWith = new Map<string, unknown>();
 	return {
 		store,
+		setWith,
+		deletedWith,
 		get: (name: string) => store.get(name),
-		set: (name: string, value: string) => void store.set(name, value),
-		delete: (name: string) => void store.delete(name)
+		set: (name: string, value: string, options?: unknown) => {
+			store.set(name, value);
+			setWith.set(name, options);
+		},
+		delete: (name: string, options?: unknown) => {
+			store.delete(name);
+			deletedWith.set(name, options);
+		}
 	};
 }
 type Jar = ReturnType<typeof cookieJar>;
@@ -203,6 +215,24 @@ describe('connecting a provider', () => {
 		for (const secret of provider.issued) {
 			expect(logs.some((line) => line.includes(secret))).toBe(false);
 		}
+	});
+
+	it('leaves the result in a cookie the Security page can read and clear', async () => {
+		const userId = await makeUser('flash@example.com');
+		const { jar, authorizeUrl } = await startConnect(userId);
+		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-flash' });
+		await callback(jar, { code, state }, userId);
+		// Short-lived, script-proof, sent on the way back from the provider, and
+		// on the account pages only.
+		expect(jar.setWith.get(oidc.OIDC_LINK_RESULT_COOKIE)).toEqual({
+			path: '/account',
+			httpOnly: true,
+			sameSite: 'lax',
+			maxAge: 60
+		});
+		expect(oidc.takeOidcLinkResult(jar)).toBe('linked');
+		// Cleared on the path it was set on, or the browser would keep it.
+		expect(jar.deletedWith.get(oidc.OIDC_LINK_RESULT_COOKIE)).toEqual({ path: '/account' });
 	});
 
 	it('binds the challenge to the account and its purpose', async () => {
@@ -365,7 +395,9 @@ describe('linkIdentity', () => {
 		).toEqual({ ok: false, reason: 'already_linked' });
 	});
 
-	it('connects exactly one of two accounts racing for the same identity', async () => {
+	// Two plain concurrent calls rarely interleave at the insert, so this is a
+	// sanity check; the stale-view tests above drive the unique-index fallback.
+	it('sanity check: two concurrent links of one identity leave exactly one', async () => {
 		const a = await makeUser('race-a@example.com');
 		const b = await makeUser('race-b@example.com');
 		const claims = { issuer: 'https://id.test', subject: 'same', email: null };
