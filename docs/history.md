@@ -20,18 +20,20 @@ sign-in-methods.ts, the same row and order as `lockSignInMethods`, so no new
 deadlock), checks the identity (issuer, subject, user) or passkey (credential
 id, user) is still there, and only then inserts the session. Refused, the
 provider callback answers with the usual "failed" text and the passkey route
-with "That passkey was not recognised.", logged as `identity_removed` and
-`login.passkey_failed`. `continueSignIn` takes the identity as an optional
+with "That passkey was not recognised.", logged as `login.failed` reason
+`identity_removed` and `login.passkey_failed` reason `passkey_removed`. The
+check takes the row FOR NO KEY UPDATE, which still waits behind the
+removal's FOR UPDATE but not behind inserts that reference the users row. `continueSignIn` takes the identity as an optional
 fifth argument for the provider path only (an overload, so password and link
 callers are unchanged), and `createSession` now accepts a transaction.
 Password, link and the two-factor step are unchanged: neither removal touches
 them, and provider and passkey sign-in never defer to the two-factor step,
 so no session can come from a removed method later. The test
-(sign-in-removal-race.test.ts) holds the users row lock with the removal
-uncommitted on its own connection, waits until the real callback or passkey
-route is blocked behind it (polled from a second connection, since
-`pg_stat_activity` inside a transaction keeps its first snapshot), commits,
-and checks no session exists; it builds a real P-256 passkey assertion. Both
+(sign-in-removal-race.test.ts) holds only the users row lock on its own
+connection, waits until the real callback or passkey route has found its
+method and is blocked behind that lock (polled from a second connection,
+since `pg_stat_activity` inside a transaction keeps its first snapshot), then
+deletes the identity or passkey, commits, and checks no session exists; it builds a real P-256 passkey assertion. Both
 cases failed before the change.
 
 v4.2.0 OIDC staging review low findings (2026-12-06, `fix/oidc-lows`, #2082

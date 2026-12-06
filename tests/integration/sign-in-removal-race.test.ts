@@ -18,9 +18,9 @@ import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 // Removing a passkey or disconnecting a provider signs out every other
 // session. A sign-in with that passkey or identity that had already found it
 // when the removal took the account lock must not finish with a session once
-// the removal commits. Each test holds the account lock with the removal
-// uncommitted (as removePasskey and unlinkIdentity do), lets the sign-in run
-// into it, then commits.
+// the removal commits. Each test holds the users row lock (as removePasskey
+// and unlinkIdentity do), lets the sign-in find its method and run into the
+// lock, then deletes the method and commits.
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'sign-in-race-test-secret';
 const ORIGIN = 'https://codex.test';
@@ -100,8 +100,9 @@ async function sessionCount(userId: string) {
 	return (await db.select().from(sessions).where(eq(sessions.userId, userId))).length;
 }
 
-// Runs signIn while another connection holds the account lock with `remove`
-// done but not committed, waits until signIn is stuck behind it, then commits.
+// Runs signIn while another connection holds the account lock, waits until
+// signIn is stuck behind that lock, then runs `remove` and commits. Nothing
+// else is locked, so signIn can only be waiting on the users row.
 async function removeDuring<T>(
 	userId: string,
 	remove: string,
@@ -112,7 +113,6 @@ async function removeDuring<T>(
 	try {
 		await client.query('begin');
 		await client.query('select id from users where id = $1 for update', [userId]);
-		await client.query(remove, params);
 		let settled = false;
 		const pending = signIn().then(
 			(value) => ({ value }),
@@ -132,6 +132,7 @@ async function removeDuring<T>(
 				throw new Error('the sign-in never waited on the removal');
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		}
+		await client.query(remove, params);
 		await client.query('commit');
 		return await pending;
 	} catch (err) {

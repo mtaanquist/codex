@@ -47,7 +47,10 @@ export const POST: RequestHandler = async ({ cookies, getClientAddress, request,
 		{ userAgent: request.headers.get('user-agent'), ip: getClientAddress() }
 	);
 	if (!session) {
-		logEvent('info', 'login.passkey_failed', { ip: getClientAddress() });
+		logEvent('info', 'login.passkey_failed', {
+			reason: 'passkey_removed',
+			ip: getClientAddress()
+		});
 		error(400, 'That passkey was not recognised.');
 	}
 	logEvent('info', 'login.passkey_ok', { userId: result.user.id });

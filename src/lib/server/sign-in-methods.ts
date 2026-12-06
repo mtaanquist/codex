@@ -73,7 +73,9 @@ export type SignInMethodUsed =
 // read with the users row locked first, in the same order as
 // lockSignInMethods. A removal holds that lock until it commits, so a sign-in
 // that found the method before the removal sees it gone here and makes no
-// session that the removal's sign-out would have missed.
+// session that the removal's sign-out would have missed. FOR NO KEY UPDATE
+// still waits behind the removal's FOR UPDATE, without blocking inserts that
+// point at the users row (see lockUserForRevocation in mcp/oauth.ts).
 export async function lockedMethodRemains(
 	tx: Tx,
 	userId: string,
@@ -83,7 +85,7 @@ export async function lockedMethodRemains(
 		.select({ id: users.id })
 		.from(users)
 		.where(eq(users.id, userId))
-		.for('update');
+		.for('no key update');
 	if (!user) return false;
 	const rows =
 		'identity' in method
