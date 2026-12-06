@@ -520,8 +520,8 @@ primitive's own class too, but do not copy the pattern.
   plain save. A button without `formaction` posts to the form's own action
   and counts as a plain save.
 - The account Assistant forms (Identity, Endpoint, Models per role with its
-  Tune window, Embeddings) are the exception: they save with a Save button
-  (`savedForm` in `AccountAssistant.svelte`), because autosaving forms whose
+  Tune window, Embeddings) and the account Voice form are the exception: they
+  save with a Save button (`savedForm` in `#lib/saved-form.svelte`), because autosaving forms whose
   fields belong to a provider and base URL kept losing edits to timing races.
   A save posts only the fields edited (an `input` or `change` event) since the
   form last loaded or saved, plus the connection it was shown with in hidden
@@ -549,7 +549,7 @@ primitive's own class too, but do not copy the pattern.
   connection and press Save again." Discard changes (shown only with unsaved
   changes) builds the form again, after reloading the page data when the last
   save had no answer. Leaving the page or the section with unsaved changes
-  asks first (`holdsLeaving`, called before the page's autosave flush); a
+  asks first, once for all sections together (`leaveGuard` over each section's `leaveState`, called before the page's autosave flush); a
   link that changes only the query (the usage list's pages) does not. A save
   carrying a key posts the connection shown when the key box was first typed
   into (`keyBox`), so a key is only stored for the connection it was typed
@@ -558,7 +558,7 @@ primitive's own class too, but do not copy the pattern.
   Cancel, Escape and a click outside ask before discarding the window's
   changes. The provider select and the custom base URL box have no `name`: a
   change of either is its own step (`changeConnection`), posted to its own
-  action (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only
+  action (`switchAssistantConnection`, `switchEmbeddingsConnection`, `switchVoiceProvider`) with only
   the new provider and base URL and the ones the page showed (read before any
   question), and the server refuses it with a 409 if those are no longer
   stored. It is turned down while the forms it clears (Endpoint and Models;

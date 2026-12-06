@@ -1,8 +1,8 @@
 # Your account
 
 Open your account page from the avatar menu at the top right of any page. Its
-sections are Profile, Security, Connected apps, Assistant, Display, Editor,
-Notifications, and Page setup, plus Invites once an admin has given you invites.
+sections are Profile, Security, Connected apps, Assistant, Voice, Display,
+Editor, Notifications, and Page setup, plus Invites once an admin has given you invites.
 Connected apps is missing when the person who runs your Codex has turned it off.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
@@ -14,11 +14,11 @@ saving, or has failed, the link waits for the save (trying it again if it
 failed) and you stay on the page with your text if it does not go through. If
 you close the tab or reload first, your browser asks you to confirm.
 
-The Assistant section is different: each part of it (Identity, Endpoint, Models
-per role, Embeddings) has its own Save button. Make your changes, then press
-Save, or press Enter in a text box. While it saves, that part waits and the
-button says "Saving...". A "Saved." note confirms it. Discard changes puts
-back what is saved. If you leave the page, or go to another section, with
+The Assistant and Voice sections are different: each part of them (Identity,
+Endpoint, Models per role, Embeddings, Voice) has its own Save button. Make
+your changes, then press Save, or press Enter in a text box. While it saves,
+that part waits and the button says "Saving...". A "Saved." note confirms it.
+Discard changes puts back what is saved. If you leave the page, or go to another section, with
 changes you have not saved, you are asked first.
 
 - If a save cannot be made, for example because a value is not something Codex
@@ -30,8 +30,8 @@ changes you have not saved, you are asked first.
 - Saving only sends the settings you changed, so a page left open in another
   tab never puts back an older setting you did not touch there. If you change
   the same setting in two tabs, the one saved last is kept.
-- If the provider or base URL was changed somewhere else (in another tab, for
-  example), your save is not made. The page then shows the settings as they
+- If the provider or base URL (or the voice service) was changed somewhere
+  else (in another tab, for example), your save is not made. The page then shows the settings as they
   are saved now and says so; check them and make your change again. An API key
   you typed is emptied from its box, so enter it again if the new provider
   needs one. A key is only ever saved for the provider and base URL shown when
@@ -511,6 +511,45 @@ connected can do the same (see [Connecting an app](/docs/connecting-apps)). Each
 search sends your question, not your writing, to your embeddings model, and
 shows in the Usage list with the role "embeddings". The Assistant only offers
 this in a universe that reads "Up to date".
+
+## Voice
+
+Codex can read your writing aloud. The Voice section sets up the voice it uses.
+It does not depend on the Assistant: it works the same with the Assistant on or
+off.
+
+Your device's own voice needs no setup and costs nothing. To use voices from a
+voice service instead, such as ones you made yourself on ElevenLabs, connect the
+service with your own API key. The text you listen to is then sent to that
+service, and the service charges you for it.
+
+- **Voice service**: pick the service, or "None" to use only your device's
+  voice. Switching to another service, or to None, clears the saved key, the
+  default voice, the model and format, and the price, so you are asked first.
+  The spend cap stays.
+- **API key**: get one from the service (the link under the box goes to the
+  right page) and paste it in. It is kept encrypted and is never shown again;
+  the box says when a key is saved. Leave it blank to keep the saved key.
+- **Test connection**: saves your changes, then asks the service for your
+  voices. If it works, it says how many it found and lists them under Default
+  voice. If not, it says what went wrong, for example that the key was not
+  accepted.
+- **Default voice**: the voice that reads your writing. Pick Device voice to
+  use your device's own voice, or one of the voices Test connection found,
+  including voices you cloned on the service. Which of your device's voices
+  it uses is picked in the player on each device (see
+  [Listening to a scene](/docs/editor)).
+- **Model** and **Audio format**: leave them empty for the defaults
+  (eleven_multilingual_v2 and mp3_44100_64 on ElevenLabs). To use another,
+  type its name as the service writes it, or pick one from the suggestions.
+  Higher quality formats may need a paid plan with the service.
+- **Price per 1,000 characters**: what your plan charges, in US dollars. Look
+  it up on the service's pricing page. Every character counts, spaces and
+  punctuation included. Leave it empty if you do not know it.
+- **Monthly spend cap**: the most listening may cost in one calendar month,
+  in US dollars. Reading stops before it would go over. It needs a price to work. It is
+  separate from the Assistant's spend cap, and voice costs are not counted
+  against the Assistant's. Leave it empty for no cap.
 
 ## Display
 

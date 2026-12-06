@@ -370,11 +370,13 @@ async function writeEmbeddingsConfig(
 	let apiKeyEnc = existing.apiKeyEnc;
 	let keyServer = existing.apiKeyEnc ? (existing.keyServer ?? oldServer) : undefined;
 	if (keyServer === NO_CUSTOM_SERVER && !preset && endpoint) keyServer = server;
-	if (input.apiKey) {
+	// A key of only spaces is no key: the stored one stays.
+	const apiKey = input.apiKey?.trim();
+	if (apiKey) {
 		if (!secretsAvailable()) {
 			return { ok: false, reason: 'Set APP_SECRET on the server before storing an API key.' };
 		}
-		apiKeyEnc = encryptSecret(input.apiKey);
+		apiKeyEnc = encryptSecret(apiKey);
 		keyServer = server;
 	}
 

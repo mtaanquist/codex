@@ -479,6 +479,27 @@ describe('saveAssistantEndpoint writes only the fields posted', () => {
 	});
 });
 
+describe('a key of only spaces', () => {
+	async function storedKey(): Promise<string | null> {
+		const { decryptSecret } = await import('#lib/server/crypto');
+		const [row] = await db
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId));
+		const enc = (row.llmConfig as { apiKeyEnc?: string; embeddings?: { apiKeyEnc?: string } })
+			.apiKeyEnc;
+		return enc ? decryptSecret(enc) : null;
+	}
+
+	it('keeps the stored Assistant key, and a key with spaces around it is saved trimmed', async () => {
+		await storeConfig({ apiKeyEnc: encryptSecret('sk-real') });
+		await saveEndpoint({ apiKey: '   ' });
+		expect(await storedKey()).toBe('sk-real');
+		await saveEndpoint({ apiKey: ' sk-new ' });
+		expect(await storedKey()).toBe('sk-new');
+	});
+});
+
 describe('saveAssistantIdentity writes only the fields posted', () => {
 	it('keeps the name another tab saved when only the style is posted (#2014)', async () => {
 		await storeConfig({ assistantName: 'Renamed in tab 2', persona: 'balanced' });
@@ -1126,6 +1147,13 @@ describe('saveEmbeddings', () => {
 				embeddingsEndpoint: ''
 			});
 			expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
+		});
+
+		it('keeps the stored embeddings key', async () => {
+			await saveEmbeddings({ embeddingsApiKey: 'sk-local' });
+			await saveEmbeddings({ embeddingsApiKey: '  ' });
+			const { resolveEmbeddings } = await import('#lib/server/llm/embeddings');
+			expect((await resolveEmbeddings(db, userId)).apiKey).toBe('sk-local');
 		});
 
 		it('keeps the key with the server it was saved for', async () => {

@@ -113,6 +113,13 @@ import {
 	setMcpAccountEnabled
 } from '#lib/server/mcp/settings';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
+import {
+	saveVoiceSettings,
+	testVoiceConnection,
+	VOICE_CLEARS,
+	voiceView
+} from '#lib/server/tts/settings';
+import { normaliseSpeechProviderId, SPEECH_PRESETS } from '#lib/server/tts/presets';
 
 // The actions that re-verify the password share one throttle (see reauthLimit),
 // so a borrowed session cannot brute-force the password through them. Passkey
@@ -161,6 +168,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			'notifications',
 			'pagesetup',
 			'assistant',
+			'voice',
 			'invites',
 			'apps'
 		].includes(params.section)
@@ -238,6 +246,11 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		})),
 		embeddings,
 		embeddingProviders: EMBEDDING_PRESETS,
+		// The Voice section: the speech service settings without the key, and
+		// the services on offer.
+		voice: await voiceView(db, user.id),
+		speechProviders: SPEECH_PRESETS,
+		secretsAvailable: secretsAvailable(),
 		// The search index of each universe. With embeddings off, only the
 		// indexed ones, so their passages can still be deleted.
 		embeddingIndexes: (await embeddingIndexStatus(db, user.id)).filter(
@@ -462,6 +475,57 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 	}
 	return { notice: await embeddingsNotices(userId, result) };
 }
+
+// The service the Voice form was shown with ('' for none), as on the
+// Assistant forms.
+function shownVoiceConnection(data: FormData) {
+	return {
+		shownProvider: data.has('voiceShownProvider')
+			? formText(data, 'voiceShownProvider')
+			: undefined,
+		shownEndpoint: data.has('voiceShownEndpoint') ? formText(data, 'voiceShownEndpoint') : undefined
+	};
+}
+
+// Save the Voice form; null when it saved. Only the posted fields are
+// written. Test connection submits the same form and saves it first.
+async function saveVoiceForm(userId: string, data: FormData) {
+	// A blank box clears the figure; anything else must be an amount.
+	const usd = (name: string): number | null | undefined | 'invalid' => {
+		if (!data.has(name)) return undefined;
+		const raw = formText(data, name).trim();
+		if (!raw) return null;
+		const value = Number(raw);
+		return Number.isFinite(value) && value >= 0 ? value : 'invalid';
+	};
+	const price = usd('voicePrice');
+	const cap = usd('voiceSpendCap');
+	if (price === 'invalid' || cap === 'invalid') {
+		return fail(400, { scope: 'voice', message: 'Enter an amount in dollars, or leave it blank.' });
+	}
+	const posted = (name: string) => (data.has(name) ? formText(data, name) : undefined);
+	const result = await saveVoiceSettings(db, userId, {
+		apiKey: formText(data, 'voiceApiKey'),
+		voiceId: posted('voice'),
+		voiceName: posted('voiceName'),
+		model: posted('voiceModel'),
+		format: posted('voiceFormat'),
+		pricePer1kCharsUsd: price,
+		spendCapUsd: cap,
+		...shownVoiceConnection(data)
+	});
+	if (!result.ok) {
+		return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
+	}
+	return null;
+}
+
+const VOICE_CLEAR_PHRASE = {
+	key: 'the saved API key',
+	voice: 'the default voice',
+	model: 'the model and format',
+	price: 'the price you typed'
+} as const;
 
 export const actions: Actions = {
 	requestExport: async ({ locals }) => {
@@ -840,6 +904,50 @@ export const actions: Actions = {
 			scope: 'embeddings-test',
 			dimensions: result.dimensions,
 			...(saved.notice ? { message: saved.notice } : {})
+		};
+	},
+	saveVoice: async ({ request, locals }) => {
+		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
+		return refused ?? { scope: 'voice', saved: true };
+	},
+	// A change of voice service, on its own, like switchAssistantConnection.
+	switchVoiceProvider: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await saveVoiceSettings(db, locals.user!.id, {
+			provider: normaliseSpeechProviderId(data.get('voiceProvider')),
+			...shownVoiceConnection(data),
+			mayClear: mayClear(data, VOICE_CLEARS),
+			signal: request.signal
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
+		}
+		const cleared = (result.cleared ?? []).map((kind) => VOICE_CLEAR_PHRASE[kind]);
+		const phrase = listPhrase(cleared);
+		return {
+			scope: 'voice',
+			saved: true,
+			...(cleared.length > 0
+				? {
+						message: `Saved. ${phrase[0].toUpperCase()}${phrase.slice(1)} ${cleared.length === 1 ? 'was' : 'were'} cleared because the service changed.`
+					}
+				: {})
+		};
+	},
+	// Lists the service's voices, which also shows whether the key works.
+	testVoice: async ({ request, locals }) => {
+		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
+		if (refused) return refused;
+		const result = await testVoiceConnection(db, locals.user!.id, { signal: request.signal });
+		// Not a fail(): the save landed, and only a success reloads the page data.
+		if (!result.ok) return { scope: 'voice-test', message: result.reason };
+		return {
+			scope: 'voice-test',
+			voices: result.voices.map((voice) => ({
+				id: voice.id,
+				name: voice.name,
+				category: voice.category ?? ''
+			}))
 		};
 	},
 	discoverAssistantModels: async ({ locals }) => {

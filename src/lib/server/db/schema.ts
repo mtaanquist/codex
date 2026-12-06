@@ -89,6 +89,10 @@ export const users = pgTable('users', {
 	// The Assistant's BYO endpoint, key (encrypted at rest), and per-role
 	// models; see #lib/server/llm/config.ts.
 	llmConfig: jsonb('llm_config').notNull().default({}),
+	// The writer's own speech service (provider, key encrypted at rest), default
+	// voice, model, format, price and spend cap; see #lib/server/tts/settings.ts.
+	// Separate from llm_config: the Assistant's switch does not cover it.
+	voiceConfig: jsonb('voice_config').notNull().default({}),
 	// Theme, content width, autocomplete mode, entity underline toggle, etc.
 	preferences: jsonb('preferences').notNull().default({}),
 	// The account's default print/PDF page setup; stories may override per
