@@ -170,13 +170,13 @@
 					</p>
 				{/if}
 				{#if estimate.credits}
-					<p
-						class="narrate-line"
-						class:narrate-warn={estimate.credits.remaining < estimate.characters}
-					>
+					<!-- Credits per character differ by model, so this is only a hint. -->
+					<p class="narrate-line">
 						{estimate.service} says your account has {count(estimate.credits.remaining, 'credit')} left
-						this period{#if estimate.credits.remaining < estimate.characters}, which may not be
-							enough{/if}.
+						this period. Check on {estimate.service} that this covers about {count(
+							estimate.characters,
+							'character'
+						)} for your model.
 					</p>
 				{/if}
 			{/if}

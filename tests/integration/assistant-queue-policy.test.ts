@@ -254,11 +254,14 @@ describe('assistant queue policy', () => {
 		});
 		const jobId = id as string;
 		// Not running yet: nothing is written.
-		await saveNarrationProgress(db, jobId, { completed: 1, total: 4 });
+		await saveNarrationProgress(db, { id: jobId, retryCount: 0 }, { completed: 1, total: 4 });
 		expect(await narrationJobStatus(db, 'u1', jobId)).toEqual({});
 		const [running] = await boss.fetch(NARRATION_QUEUE);
 		expect(running.id).toBe(jobId);
-		await saveNarrationProgress(db, jobId, { completed: 2, total: 4 });
+		await saveNarrationProgress(db, { id: jobId, retryCount: 0 }, { completed: 2, total: 4 });
+		expect(await narrationJobStatus(db, 'u1', jobId)).toEqual({ completed: 2, total: 4 });
+		// Another attempt of the same job cannot write over this one's progress.
+		await saveNarrationProgress(db, { id: jobId, retryCount: 1 }, { completed: 0, total: 4 });
 		expect(await narrationJobStatus(db, 'u1', jobId)).toEqual({ completed: 2, total: 4 });
 		expect(await narrationJobStatus(db, 'u2', jobId)).toBeNull();
 		expect(await narrationJobStatus(db, 'u1', 'not-a-uuid')).toBeNull();

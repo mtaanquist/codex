@@ -822,7 +822,7 @@ export function createHandlers(deps: WorkerDeps) {
 						expect,
 						timeZone: timeZone ?? 'UTC',
 						signal,
-						onProgress: (progress) => saveNarrationProgress(db, job.id, progress)
+						onProgress: (progress) => saveNarrationProgress(db, job, progress)
 					})
 				);
 				const { message, ...counts } = result;

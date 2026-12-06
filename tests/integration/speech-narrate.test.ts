@@ -375,6 +375,80 @@ describe('narrate', () => {
 		expect(await savedRows()).toHaveLength(0);
 	});
 
+	// Runs the whole story, calling change once the first scene is done.
+	function runChanging(change: () => Promise<void>) {
+		return narrate(
+			db,
+			{
+				userId: ownerId,
+				scope: { storyId },
+				timeZone: 'UTC',
+				onProgress: async ({ completed }) => {
+					if (completed === 1) await change();
+				}
+			},
+			{ audio }
+		);
+	}
+
+	it('stops at the next scene when the cap is lowered while it runs', async () => {
+		await setVoice({ pricePer1kCharsUsd: 1, spendCapUsd: 100 });
+		const result = await runChanging(() => setVoice({ pricePer1kCharsUsd: 1, spendCapUsd: 0.01 }));
+		expect(result).toMatchObject({ outcome: 'cap', completed: 1, made: 3 });
+		expect(speechCalls()).toHaveLength(3);
+	});
+
+	it('stops at the next scene when the key is taken out while it runs', async () => {
+		const result = await runChanging(async () => {
+			await db
+				.update(users)
+				.set({
+					voiceConfig: {
+						provider: 'elevenlabs',
+						endpoint: fakeEndpoint,
+						voice: { id: 'voice-1', name: 'Narrator' },
+						pricePer1kCharsUsd: 1
+					}
+				})
+				.where(eq(users.id, ownerId));
+		});
+		expect(result).toMatchObject({
+			outcome: 'unavailable',
+			message: NO_SERVICE_MESSAGE,
+			completed: 1,
+			made: 3
+		});
+		expect(speechCalls()).toHaveLength(3);
+	});
+
+	it('stops at the next scene when the voice or price changes while it runs', async () => {
+		const result = await runChanging(() => setVoice({ pricePer1kCharsUsd: 2 }));
+		expect(result).toMatchObject({ outcome: 'changed', message: CHANGED_MESSAGE, made: 3 });
+	});
+
+	it('stops for good when the audio cannot be saved, rather than buying it again', async () => {
+		const put = store.put;
+		store.put = async () => {
+			throw new Error('bucket refused');
+		};
+		try {
+			const result = await run();
+			expect(result).toMatchObject({ outcome: 'failed', retryable: false, made: 0 });
+			expect(result.message).toMatch(/could not be saved/);
+			expect(speechCalls()).toHaveLength(1);
+		} finally {
+			store.put = put;
+		}
+	});
+
+	it('counts only scenes with something to read', async () => {
+		await db.insert(scenes).values({ storyId, globalPosition: 4, bodyMd: 'TODO: later' });
+		const estimate = await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio });
+		if (!estimate.available) throw new Error(estimate.message);
+		expect(estimate.scenes).toBe(3);
+		expect(await run()).toMatchObject({ outcome: 'done', scenes: 3, completed: 3 });
+	});
+
 	it('passes a service failure on in plain words', async () => {
 		handler = (_req, res) => {
 			res.writeHead(401, { 'content-type': 'application/json' });
@@ -455,6 +529,33 @@ describe('the narrate job', () => {
 		});
 		const [title] = await titles();
 		expect(title).toMatch(/^Narrating "Tides" stopped before the end\. /);
+	});
+
+	it('says nothing and records no failure when it is stopped', async () => {
+		const completed: unknown[] = [];
+		const boss = {
+			async complete(_queue: string, id: string, data: unknown) {
+				completed.push({ id, data });
+				return null;
+			},
+			async send() {
+				return null;
+			},
+			async getJobById() {
+				return { state: 'cancelled', startedOn: new Date() };
+			}
+		} as unknown as WorkerDeps['boss'];
+		const handlers = createHandlers({
+			db,
+			boss,
+			origin: 'https://codex.test',
+			services: {
+				narrate: async () => ({ outcome: 'stopped', scenes: 3, completed: 1, made: 2 })
+			}
+		});
+		await handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })]);
+		expect(completed).toEqual([]);
+		expect(await titles()).toEqual([]);
 	});
 
 	it('is run again when the service is busy, saying nothing yet', async () => {

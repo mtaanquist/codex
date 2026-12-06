@@ -74,7 +74,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	if (jobId === 'coalesced') {
 		error(
 			409,
-			'This story is already being narrated. That narration carries on, and nothing new was started.'
+			'Something in this story is already being narrated. Narrate this once it has finished. You can follow it in Background jobs.'
 		);
 	}
 	if (!jobId) error(503, 'Could not start narrating. Try again in a moment.');

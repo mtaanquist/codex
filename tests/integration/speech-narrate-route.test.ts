@@ -6,8 +6,9 @@ import { chapters, stories, universes, users } from '../../src/lib/server/db/sch
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 
-// The narrate endpoint against the test database, with no asset bucket set
-// up: it says why narrating is not offered, and never queues a job.
+// The narrate endpoint against the test database, with the queue stubbed:
+// without an asset bucket it says why narrating is not offered and queues
+// nothing; with one it queues the estimate the writer saw, and only that.
 
 vi.mock('#lib/server/db', async () => {
 	const { default: pgModule } = await import('pg');
@@ -17,8 +18,17 @@ vi.mock('#lib/server/db', async () => {
 	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
 	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
 });
-const queueNarration = vi.fn(async () => 'job-1');
+const queueNarration = vi.fn(async (): Promise<string | null> => 'job-1');
 vi.mock('#lib/server/jobs', () => ({ queueNarration }));
+// Whether an asset bucket is set up; the bucket itself is never reached.
+let bucket = false;
+vi.mock('#lib/server/tts/saved-audio', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('../../src/lib/server/tts/saved-audio')>();
+	return {
+		...actual,
+		speechAudioStore: async () => (bucket ? { store: {} as never, prefix: 'test' } : null)
+	};
+});
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'speech-narrate-route-secret';
 
@@ -42,6 +52,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	queueNarration.mockClear();
+	queueNarration.mockImplementation(async () => 'job-1');
+	bucket = false;
 	await pool.query('truncate table chapters, scenes, stories, universes, users cascade');
 	const [owner] = await db
 		.insert(users)
@@ -58,7 +70,8 @@ beforeEach(async () => {
 		.set({
 			voiceConfig: {
 				provider: 'elevenlabs',
-				endpoint: 'https://api.elevenlabs.io',
+				// Nothing listens here, so asking for credits fails at once.
+				endpoint: 'http://127.0.0.1:9',
 				apiKeyEnc: encryptSecret('sk-key'),
 				voice: { id: 'voice-1', name: 'Narrator' }
 			}
@@ -132,5 +145,42 @@ describe('/api/speech/narrate', () => {
 			404
 		);
 		expect(((await get({})) as { status: number }).status).toBe(400);
+	});
+
+	it('queues the narration the writer saw the estimate for', async () => {
+		bucket = true;
+		const estimate = await ((await get({ storyId })) as Response).json();
+		expect(estimate).toMatchObject({ available: true, voiceName: 'Narrator' });
+		const res = (await post({ storyId, expect: estimate.expect })) as Response;
+		expect(await res.json()).toEqual({ ok: true, jobId: 'job-1' });
+		expect(queueNarration).toHaveBeenCalledWith({
+			userId: ownerId,
+			storyId,
+			expect: estimate.expect,
+			timeZone: 'UTC'
+		});
+	});
+
+	it('refuses with 412 when the settings changed since the estimate', async () => {
+		bucket = true;
+		const estimate = await ((await get({ storyId })) as Response).json();
+		const refused = (await post({
+			storyId,
+			expect: { ...estimate.expect, price: 3 }
+		})) as { status: number; body: { message: string } };
+		expect(refused.status).toBe(412);
+		expect(queueNarration).not.toHaveBeenCalled();
+	});
+
+	it('refuses with 409 while something in the story is already being narrated', async () => {
+		bucket = true;
+		queueNarration.mockImplementation(async () => 'coalesced');
+		const estimate = await ((await get({ storyId })) as Response).json();
+		const refused = (await post({ storyId, expect: estimate.expect })) as {
+			status: number;
+			body: { message: string };
+		};
+		expect(refused.status).toBe(409);
+		expect(refused.body.message).toMatch(/^Something in this story is already being narrated\./);
 	});
 });

@@ -124,12 +124,14 @@ export function sameExpect(a: NarrationExpect, b: unknown): boolean {
 	return a.voiceKey === other.voiceKey && a.price === (other.price ?? null);
 }
 
-// The live scenes narrated, in story order.
-async function scopeSceneIds(
+// The live scenes narrated that have something to read, in story order.
+// The estimate and the job's progress both count these.
+async function scopeScenes(
 	db: Database,
 	userId: string,
-	scope: NarrationScope
-): Promise<string[]> {
+	scope: NarrationScope,
+	voice: SceneVoice
+): Promise<{ id: string; bodyMd: string }[]> {
 	const where = [
 		eq(scenes.storyId, scope.storyId),
 		eq(stories.ownerId, userId),
@@ -138,12 +140,12 @@ async function scopeSceneIds(
 	];
 	if (scope.chapterId) where.push(eq(scenes.chapterId, scope.chapterId));
 	const rows = await db
-		.select({ id: scenes.id })
+		.select({ id: scenes.id, bodyMd: scenes.bodyMd })
 		.from(scenes)
 		.innerJoin(stories, eq(scenes.storyId, stories.id))
 		.where(and(...where))
 		.orderBy(asc(scenes.globalPosition));
-	return rows.map((row) => row.id);
+	return rows.filter((row) => sceneChunks(row.bodyMd, voice).length > 0);
 }
 
 // The story's title, with the chapter's name when one is narrated, quoted for
@@ -258,11 +260,8 @@ export async function estimateNarration(
 	let chunks = 0;
 	let saved = 0;
 	let chars = 0;
-	for (const sceneId of await scopeSceneIds(db, userId, scope)) {
-		const scene = await ownedScene(db, userId, sceneId);
-		if (!scene) continue;
-		const plan = await planScene(db, sceneId, scene.bodyMd, ready.voice);
-		if (plan.length === 0) continue;
+	for (const scene of await scopeScenes(db, userId, scope, ready.voice)) {
+		const plan = await planScene(db, scene.id, scene.bodyMd, ready.voice);
 		sceneCount += 1;
 		chunks += plan.length;
 		for (const chunk of plan) {
@@ -356,29 +355,47 @@ export async function narrate(
 	deps: { http?: HttpRequest; audio?: SpeechAudioStore | null } = {}
 ): Promise<NarrationResult> {
 	const { userId, scope, signal } = input;
-	const sceneIds = await scopeSceneIds(db, userId, scope);
-	const result: NarrationResult = {
-		outcome: 'done',
-		scenes: sceneIds.length,
-		completed: 0,
-		made: 0
-	};
+	const result: NarrationResult = { outcome: 'done', scenes: 0, completed: 0, made: 0 };
 	const end = (outcome: NarrationResult['outcome'], extra: Partial<NarrationResult> = {}) =>
 		Object.assign(result, { outcome, ...extra });
 
-	const ready = await narrationSetup(db, userId, scope.storyId, { audio: deps.audio });
-	if (!ready.ok) return end('unavailable', { message: ready.message });
-	if (input.expect && !sameExpect(narrationExpect(ready), input.expect)) {
-		return end('changed', { message: CHANGED_MESSAGE });
-	}
+	// Read again before each scene, so a change made while it runs (a lower
+	// cap, a key taken out, another voice or price) takes effect at the next
+	// scene rather than after the whole story.
+	let expect = input.expect;
+	const setup = async (): Promise<Ready | NarrationResult> => {
+		const fresh = await narrationSetup(db, userId, scope.storyId, { audio: deps.audio });
+		if (!fresh.ok) {
+			const limit = fresh.message === AUDIO_FULL_MESSAGE || fresh.message === SAVING_OFF_MESSAGE;
+			return end(limit ? 'limit' : 'unavailable', {
+				message: fresh.message === AUDIO_FULL_MESSAGE ? LIMIT_MESSAGE : fresh.message
+			});
+		}
+		expect ??= narrationExpect(fresh);
+		if (!sameExpect(narrationExpect(fresh), expect)) {
+			return end('changed', { message: CHANGED_MESSAGE });
+		}
+		return fresh;
+	};
+
+	const first = await setup();
+	if (!('ok' in first)) return result;
+	const sceneIds = (await scopeScenes(db, userId, scope, first.voice)).map((scene) => scene.id);
+	result.scenes = sceneIds.length;
 	const report = () =>
 		input.onProgress?.({ completed: result.completed, total: result.scenes }).catch((error) => {
 			logEvent('warn', 'speech.narrate_progress', errorFields(error));
 		});
 	await report();
 
-	for (const sceneId of sceneIds) {
+	let ready: Ready = first;
+	for (const [index, sceneId] of sceneIds.entries()) {
 		if (signal?.aborted) return end('stopped');
+		if (index > 0) {
+			const fresh = await setup();
+			if (!('ok' in fresh)) return result;
+			ready = fresh;
+		}
 		// Read now, not when the run began: the saved text as it is.
 		const scene = await ownedScene(db, userId, sceneId);
 		const plan = scene ? await planScene(db, sceneId, scene.bodyMd, ready.voice) : [];
@@ -449,14 +466,19 @@ export async function narrate(
 						bytes
 					});
 				} catch (error) {
+					// Not tried again: each attempt would buy the chunk once more.
 					logEvent('warn', 'speech.save_failed', { sceneId, ...errorFields(error) });
 					return end('failed', {
-						message: 'Could not save the audio to the file storage of this site. Try again later.',
-						retryable: true
+						message:
+							'Narrating stopped because the audio could not be saved to the file storage of this site. Tell the person who runs this site, then narrate again.',
+						retryable: false
 					});
 				}
 				result.made += 1;
 			} else {
+				// Empty, or longer than a chunk may be saved: kept out of the
+				// bucket, so the estimate and a later run count it again. Rare
+				// enough (a chunk is a paragraph) not to track.
 				logEvent('warn', 'speech.narrate_not_saved', { sceneId, bytes: bytes?.length ?? null });
 			}
 			previousIds = spoken.spoken.requestId
@@ -473,14 +495,17 @@ export async function narrate(
 // so the status poll can read it without a table of its own. pg-boss writes
 // the row's output only when the job settles, which replaces this. The
 // integration test pins it to the installed pg-boss.
+// retryCount names the attempt, so one that is still running after the queue
+// gave up on it cannot write over the next attempt's progress.
 export async function saveNarrationProgress(
 	db: Database,
-	jobId: string,
+	job: { id: string; retryCount: number },
 	progress: NarrationProgress
 ): Promise<void> {
 	await db.execute(sql`
 		update pgboss.job set output = ${JSON.stringify(progress)}::jsonb
-		where name = ${NARRATION_QUEUE} and id = ${jobId}::uuid and state = 'active'
+		where name = ${NARRATION_QUEUE} and id = ${job.id}::uuid and state = 'active'
+			and retry_count = ${job.retryCount}
 	`);
 }
 
