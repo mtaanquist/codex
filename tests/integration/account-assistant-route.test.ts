@@ -1431,6 +1431,8 @@ describe('saveEmbeddings', () => {
 		// Not a fail(): the save landed, so the page must reload its data. The
 		// default egress policy refuses a loopback address before connecting.
 		expect(result.scope).toBe('embeddings-test');
-		expect(result.message).toMatch(/Blocked egress/);
+		expect(result.message).toMatch(
+			/^Codex is not allowed to connect to 127\.0\.0\.1, because it is on a private or local network\./
+		);
 	});
 });

@@ -16,7 +16,11 @@ import {
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { findRunningAssistantJobs, stopAssistantJob } from '../../src/lib/server/running-jobs';
+import {
+	findJobTitle,
+	findRunningAssistantJobs,
+	stopAssistantJob
+} from '../../src/lib/server/running-jobs';
 import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
@@ -133,6 +137,9 @@ describe('findRunningAssistantJobs', () => {
 		expect(await findRunningAssistantJobs(db, userId)).toMatchObject([
 			{ id, kind: 'narration', storyId, chapterId: chapter.id, title: 'Saltglass: The Tidewall' }
 		]);
+		// The start endpoint names the job the same way, so its card keeps one name.
+		expect(await findJobTitle(db, userId, id!)).toBe('Saltglass: The Tidewall');
+		expect(await findJobTitle(db, otherId, id!)).toBeNull();
 		// Stop in Background jobs cancels it.
 		await boss.fetch(NARRATION_QUEUE);
 		expect(await stopAssistantJob(db, boss, userId, id!)).toBe(true);

@@ -74,7 +74,7 @@ test('a scene draft is costed first, waits for the writer, and fills the empty s
 		]);
 		await route.fulfill({ response });
 	});
-	await page.route('**/api/assistant/job-status*', async (route) => {
+	await page.route('**/api/jobs/status*', async (route) => {
 		await route.fulfill({ json: { state: 'done' } });
 	});
 
@@ -553,8 +553,8 @@ test('a muted story lists its waiting drafts, and one being written can be stopp
 
 	// The job is the test's to answer for: running until Stop, then stopped.
 	let state = 'running';
-	await page.route('**/api/assistant/job-status*', (route) => route.fulfill({ json: { state } }));
-	await page.route('**/api/assistant/job-stop', async (route) => {
+	await page.route('**/api/jobs/status*', (route) => route.fulfill({ json: { state } }));
+	await page.route('**/api/jobs/stop', async (route) => {
 		await sql(
 			`update assistant_drafts set status = 'discarded',
 			   note = 'You stopped this draft before it finished.' where id = $1`,

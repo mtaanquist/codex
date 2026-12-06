@@ -34,6 +34,17 @@ test('command palette: search jumps to a story, commands create a scene', async 
 	await page.getByRole('option', { name: 'Command New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 
+	// Narrate opens the same prompt as the chapter menu, which says why it
+	// cannot start without a voice service.
+	await page.keyboard.press('ControlOrMeta+k');
+	await page.getByLabel('Search everything').fill('narrate');
+	await page.getByRole('option', { name: 'Command Narrate the story' }).click();
+	const narrate = page.getByRole('dialog', { name: `Narrate "${storyTitle}"` });
+	await expect(narrate.getByText(/needs a voice service/)).toBeVisible();
+	await expect(narrate.getByRole('button', { name: 'Narrate', exact: true })).toBeDisabled();
+	await narrate.getByRole('button', { name: 'Cancel' }).click();
+	await expect(narrate).toHaveCount(0);
+
 	// Focus mode toggles from the palette; Escape leaves it.
 	await page.keyboard.press('ControlOrMeta+k');
 	await page.getByLabel('Search everything').fill('focus');

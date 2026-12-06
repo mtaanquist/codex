@@ -7,7 +7,7 @@ import {
 	type ModelContextMap,
 	type ModelPricing
 } from './config';
-import { egressHttpRequest, egressPolicy } from './egress';
+import { advisedHttpRequest, egressHttpRequest, egressPolicy } from './egress';
 import { providerFor } from './providers';
 import type { ProviderId } from './providers/presets';
 import type { Connection, HttpRequest, ModelInfo, Provider } from './providers/types';
@@ -34,7 +34,7 @@ export async function listEndpointModels(
 ): Promise<ModelListResult> {
 	if (!conn.endpoint.trim()) return { ok: false, reason: 'Configure an endpoint first.' };
 	const policy = await egressPolicy(db);
-	const http = deps.http ?? egressHttpRequest(policy);
+	const http = deps.http ?? advisedHttpRequest(egressHttpRequest(policy), policy);
 	const provider = deps.provider ?? providerFor(providerId);
 	try {
 		return { ok: true, models: await provider.listModels(conn, http) };
@@ -107,7 +107,7 @@ export async function testEndpointConnection(
 	if (!conn.endpoint.trim()) return { ok: false, reason: 'Configure an endpoint first.' };
 	if (!model.trim()) return { ok: false, reason: 'Choose a model to test.' };
 	const policy = await egressPolicy(db);
-	const http = deps.http ?? egressHttpRequest(policy);
+	const http = deps.http ?? advisedHttpRequest(egressHttpRequest(policy), policy);
 	const provider = deps.provider ?? providerFor(providerId);
 	try {
 		const response = await provider.respond(

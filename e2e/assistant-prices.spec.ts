@@ -475,7 +475,7 @@ test('the search index list reloads when indexing found running after a reload e
 
 	// The page finds the index running, as after a reload, and it then ends.
 	let finished = false;
-	await page.route('**/api/assistant/jobs', (route) =>
+	await page.route('**/api/jobs', (route) =>
 		route.fulfill({
 			json: {
 				jobs: finished
@@ -484,7 +484,7 @@ test('the search index list reloads when indexing found running after a reload e
 			}
 		})
 	);
-	await page.route('**/api/assistant/job-status**', (route) =>
+	await page.route('**/api/jobs/status**', (route) =>
 		route.fulfill({ json: { state: finished ? 'done' : 'running' } })
 	);
 

@@ -63,8 +63,8 @@ test('with the Assistant off, a waiting draft can still be kept and nothing can 
 	}
 	// The job that writes it is the test's to answer for.
 	let state = 'running';
-	await page.route('**/api/assistant/job-status*', (route) => route.fulfill({ json: { state } }));
-	await page.route('**/api/assistant/job-stop', async (route) => {
+	await page.route('**/api/jobs/status*', (route) => route.fulfill({ json: { state } }));
+	await page.route('**/api/jobs/stop', async (route) => {
 		const stopping = new pg.Pool({ connectionString: e2eDatabaseUrl() });
 		try {
 			await stopping.query(

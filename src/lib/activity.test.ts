@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { activity, labelJob, trackJob, trackedJobs } from './activity.svelte';
 
-// trackJob polls the job-status endpoint; the replies are scripted per call.
+// trackJob polls the job status endpoint; the replies are scripted per call.
 function scriptStatus(replies: object[]) {
 	const fetch = vi.fn(async () => {
 		const body = replies.length > 1 ? replies.shift() : replies[0];
@@ -135,7 +135,7 @@ describe('trackJob', () => {
 			'fetch',
 			vi.fn(async (url: string) => {
 				calls.push(url);
-				if (url === '/api/assistant/job-stop') {
+				if (url === '/api/jobs/stop') {
 					cancelled = true;
 					return new Response(JSON.stringify({ ok: true }), { status: 200 });
 				}
@@ -154,7 +154,7 @@ describe('trackJob', () => {
 		// Stopped from the list, which carries the same stop as the card.
 		trackedJobs.list[0].stop?.();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(calls).toContain('/api/assistant/job-stop');
+		expect(calls).toContain('/api/jobs/stop');
 		expect(activity.items[0]).toMatchObject({ state: 'running', detail: 'Stopping...' });
 		expect(activity.items[0].stop).toBeUndefined();
 		expect(trackedJobs.list[0]).toMatchObject({ stopping: true });
@@ -171,7 +171,7 @@ describe('trackJob', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string) => {
-				if (url === '/api/assistant/job-stop') {
+				if (url === '/api/jobs/stop') {
 					stopped = stopStatus === 200;
 					return new Response('{}', { status: stopStatus });
 				}
@@ -207,7 +207,7 @@ describe('trackJob', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string) => {
-				if (url === '/api/assistant/job-stop') {
+				if (url === '/api/jobs/stop') {
 					finished = true;
 					return new Promise<Response>((resolve) => (answerStop = resolve));
 				}
@@ -232,7 +232,7 @@ describe('trackJob', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string) =>
-				url === '/api/assistant/job-stop'
+				url === '/api/jobs/stop'
 					? new Response(JSON.stringify({ ok: true }), { status: 200 })
 					: new Response(JSON.stringify({ state: calls++ === 0 ? 'running' : 'done' }), {
 							status: 200
@@ -251,7 +251,7 @@ describe('trackJob', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string) =>
-				url === '/api/assistant/job-stop'
+				url === '/api/jobs/stop'
 					? new Response('', { status: 503 })
 					: new Response(JSON.stringify({ state: 'running' }), { status: 200 })
 			)

@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { JobKind } from '../job-kinds.ts';
 import type { PgBoss } from 'pg-boss';
 import type { Database } from './auth.ts';
 import { isUuid } from '../slug.ts';
@@ -20,8 +21,7 @@ import {
 
 export type RunningAssistantJob = {
 	id: string;
-	kind:
-		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
+	kind: JobKind;
 	mode: 'full' | 'continuity';
 	storyId: string | null;
 	chapterId: string | null;
@@ -223,6 +223,19 @@ export async function findRunningAssistantJobs(
 		});
 	}
 	return out;
+}
+
+// The name the jobs list shows a job under, so the tab that starts it can
+// name it the same way from the start. Null when the job is not listed
+// (already settled, say).
+export async function findJobTitle(
+	db: Database,
+	userId: string,
+	jobId: string
+): Promise<string | null> {
+	return (
+		(await findRunningAssistantJobs(db, userId)).find((job) => job.id === jobId)?.title ?? null
+	);
 }
 
 // Stops one of the writer's unsettled Assistant jobs, so a run that hangs does

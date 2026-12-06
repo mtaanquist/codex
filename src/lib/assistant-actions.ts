@@ -16,6 +16,7 @@ import {
 } from '#lib/activity.svelte';
 import type { PatternScope, ReviewCategory } from '#lib/review-shape';
 import { withQuery } from '#lib/href';
+import type { JobKind } from '#lib/job-kinds';
 
 // Asks the Assistant to review one scene inline. Stages comments and suggested
 // edits, then opens the review page when anything was staged. An empty category
@@ -129,10 +130,16 @@ async function launchJob(opts: {
 		flashActivity('failed', opts.failLabel, message);
 		return;
 	}
-	const { jobId } = (await response.json()) as { jobId: string | null };
+	const { jobId, title } = (await response.json()) as {
+		jobId: string | null;
+		title?: string | null;
+	};
 	if (jobId) opts.onJobId?.(jobId);
 	else opts.onJobId?.(null, { reason: 'rejected', message: opts.startFallback });
-	await trackJob({ jobId, kind: opts.kind, ...opts.track });
+	// A job the server names is labelled as the jobs list labels it, so the card
+	// does not change name when the list is next read (see resumeRunningJobs).
+	const named = title ? jobLabels(opts.kind, opts.track.scope?.mode ?? 'full', `"${title}"`) : {};
+	await trackJob({ jobId, kind: opts.kind, ...opts.track, ...named });
 }
 
 // Queues a whole-chapter or whole-story review (a background job, too long to
@@ -440,8 +447,7 @@ export function followChapterDraft(opts: {
 // ("your story", or a quoted title for a job picked up after a reload); a
 // summary pass started from the panel needs none.
 function jobLabels(
-	kind:
-		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration',
+	kind: JobKind,
 	mode: 'full' | 'continuity',
 	label?: string
 ): { runningLabel: string; doneLabel: string; failedLabel: string } {
@@ -513,11 +519,10 @@ function jobLabels(
 	};
 }
 
-// A job the server still has queued or running (GET /api/assistant/jobs).
+// A job the server still has queued or running (GET /api/jobs).
 export type RunningJob = JobScope & {
 	id: string;
-	kind:
-		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
+	kind: JobKind;
 	mode: 'full' | 'continuity';
 	title: string;
 	startedAt?: string;
@@ -529,7 +534,7 @@ export type RunningJob = JobScope & {
 export async function resumeRunningJobs(): Promise<void> {
 	let jobs: RunningJob[];
 	try {
-		const response = await fetch('/api/assistant/jobs');
+		const response = await fetch('/api/jobs');
 		if (!response.ok) return;
 		jobs = ((await response.json()) as { jobs: RunningJob[] }).jobs;
 	} catch {

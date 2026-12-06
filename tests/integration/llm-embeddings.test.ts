@@ -399,7 +399,9 @@ describe('testEmbeddings', () => {
 		await setUp();
 		const result = await testEmbeddings(db, userId);
 		expect(result.ok).toBe(false);
-		expect(!result.ok && result.reason).toMatch(/Blocked egress/);
+		expect(!result.ok && result.reason).toMatch(
+			/^Codex is not allowed to connect to 127\.0\.0\.1, because it is on a private or local network\./
+		);
 	});
 });
 

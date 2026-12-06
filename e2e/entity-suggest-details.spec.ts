@@ -89,7 +89,7 @@ test('a large read is confirmed first, and the whole book can be read after', as
 		else await leaveSuggestion(characterId, 'detail', 'Eyes', 'grey');
 		await route.fulfill({ json: { ok: true, jobId: `job-${modes.length}` } });
 	});
-	await page.route('**/api/assistant/job-status*', async (route) => {
+	await page.route('**/api/jobs/status*', async (route) => {
 		await route.fulfill({ json: { state: 'done' } });
 	});
 

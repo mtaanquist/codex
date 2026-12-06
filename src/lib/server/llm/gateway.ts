@@ -17,7 +17,7 @@ import { loadStoryScope, loadUniverseScope } from './context/sources.ts';
 import { adapterKind, type ProviderId } from './providers/presets.ts';
 import { estimateTokens } from './context/assemble.ts';
 import { ceilingTokens } from './context/budgets.ts';
-import { egressHttpRequest, egressPolicy } from './egress.ts';
+import { advisedHttpRequest, egressHttpRequest, egressPolicy } from './egress.ts';
 import { providerFor } from './providers/index.ts';
 import { WEB_SEARCH_MAX_USES } from './providers/anthropic.ts';
 import { buildPersonaPrompt } from './prompts/persona.ts';
@@ -654,7 +654,7 @@ async function prepare(db: Database, req: GatewayRequest, deps: GatewayDeps): Pr
 		conn: { endpoint: resolved.config.endpoint, apiKey: resolved.config.apiKey },
 		model,
 		messages: [persona, ...req.messages],
-		http: deps.http ?? egressHttpRequest(policy),
+		http: deps.http ?? advisedHttpRequest(egressHttpRequest(policy), policy),
 		provider: deps.provider ?? providerFor(resolved.config.provider),
 		providerId: resolved.config.provider,
 		price: resolved.config.modelPricing?.[model],

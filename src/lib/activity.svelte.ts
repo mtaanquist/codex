@@ -7,6 +7,8 @@
 // Lives here like assistant.svelte.ts so any surface can raise an activity. The
 // ActivityCenter component renders the list from #lib/components.
 
+import type { JobKind } from '#lib/job-kinds';
+
 export type ActivityState = 'running' | 'done' | 'failed';
 
 export type ActivityItem = {
@@ -89,8 +91,7 @@ export type JobProgress = {
 
 export type TrackedJob = JobScope & {
 	id: string;
-	kind:
-		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
+	kind: JobKind;
 	progress?: JobProgress;
 	// What the job is doing, as its card says it ("Reviewing "Tides"").
 	label: string;
@@ -162,8 +163,7 @@ const following: Record<string, Promise<void>> = {};
 // follows is not tracked twice: the second call settles with the first.
 type TrackOptions = {
 	jobId: string | null;
-	kind:
-		'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings' | 'narration';
+	kind: JobKind;
 	scope?: JobScope;
 	runningLabel: string;
 	doneLabel: string;
@@ -197,7 +197,7 @@ async function followJob(opts: TrackOptions, jobId: string | null): Promise<void
 		if (jobId) updateJob(jobId, { stop: undefined, stopping: true, stopError: undefined });
 		let message: string;
 		try {
-			const response = await fetch('/api/assistant/job-stop', {
+			const response = await fetch('/api/jobs/stop', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ id: jobId })
@@ -251,7 +251,7 @@ async function followJob(opts: TrackOptions, jobId: string | null): Promise<void
 			let reason: string | undefined;
 			try {
 				const response = await fetch(
-					`/api/assistant/job-status?kind=${opts.kind}&id=${encodeURIComponent(jobId)}`
+					`/api/jobs/status?kind=${opts.kind}&id=${encodeURIComponent(jobId)}`
 				);
 				// Signed out, or the job is not this writer's: this page can no
 				// longer follow it, so stop rather than poll for good.
