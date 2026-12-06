@@ -3,8 +3,21 @@
 	import Icon from './Icon.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import { speakableParagraphs } from '#lib/speech-text';
-	import { createSpeechPlayer, initialQueue, type QueueState } from '#lib/speech-queue';
 	import {
+		createSpeechPlayer,
+		initialQueue,
+		type QueueState,
+		type SpeechBackend
+	} from '#lib/speech-queue';
+	import {
+		elementAudioOutput,
+		loadServiceVoice,
+		serverSpeechBackend,
+		type AudioOutput,
+		type ServiceVoice
+	} from '#lib/speech-server';
+	import {
+		deviceSpeechAvailable,
 		deviceSpeechBackend,
 		groupVoices,
 		rememberVoice,
@@ -14,14 +27,17 @@
 	} from '#lib/speech-device';
 
 	// Reads the open scene aloud, paragraph by paragraph, with the device's own
-	// voices. Opened from the editor toolbar; the parent renders it only while
-	// open, so switching scenes unmounts it and stops the voice. It only reads
-	// the text: nothing here changes the document.
+	// voices or the writer's service voice (Voice settings). Opened from the
+	// editor toolbar; the parent renders it only while open, so switching scenes
+	// unmounts it and stops the voice. It only reads the text: nothing here
+	// changes the document.
 	let {
+		sceneId,
 		getText,
 		language = '',
 		onClose
 	}: {
+		sceneId: string;
 		// The scene's text as it stands in the editor now, saved or not.
 		getText: () => string;
 		// The writing language, for the browser's default voice.
@@ -44,8 +60,48 @@
 	// A voice picked here before that this device no longer has.
 	const missing = $derived(voiceURI !== '' && voicesSettled && !chosen);
 
+	// The writer's service voice, when their default voice is one. Loaded on
+	// open; the service is then the starting choice, and a device voice can
+	// still be picked here.
+	const SERVICE = 'service';
+	let service = $state.raw<ServiceVoice | null>(null);
+	let serviceLoading = $state(true);
+	let useService = $state(false);
+	let serviceError = $state<string | null>(null);
+
+	// The parent shows Listen without the browser's speech API only when a
+	// service voice is set up; the device voices are then left out.
+	const deviceOk = deviceSpeechAvailable();
+	// Nothing to read with: each paragraph fails at once.
+	const silent: SpeechBackend = {
+		speak: (_text, done) => queueMicrotask(done.failed),
+		pause: () => {},
+		resume: () => {},
+		cancel: () => {}
+	};
+	const device = deviceOk
+		? deviceSpeechBackend({ voice: () => chosen, lang: () => language })
+		: silent;
+	let server: SpeechBackend | null = null;
+	let output: AudioOutput | null = null;
+	// Fixed at each start from idle, so one reading uses one voice throughout.
+	let active: SpeechBackend = device;
+	const backend: SpeechBackend = {
+		get resumable() {
+			return active.resumable ?? true;
+		},
+		prepare(paragraphs) {
+			active = useService && server ? server : device;
+			active.prepare?.(paragraphs);
+		},
+		speak: (text, done, index) => active.speak(text, done, index),
+		pause: () => active.pause(),
+		resume: () => active.resume(),
+		cancel: () => active.cancel()
+	};
+
 	const player = createSpeechPlayer({
-		backend: deviceSpeechBackend({ voice: () => chosen, lang: () => language }),
+		backend,
 		load: () => {
 			const paragraphs = speakableParagraphs(getText());
 			empty = paragraphs.length === 0;
@@ -55,14 +111,41 @@
 	});
 
 	onMount(() => {
+		const audio = new Audio();
+		const controller = new AbortController();
+		loadServiceVoice(controller.signal)
+			.then((found) => {
+				if (!found) return;
+				service = found;
+				useService = true;
+				output = elementAudioOutput(audio);
+				server = serverSpeechBackend({
+					sceneId,
+					voice: found,
+					output,
+					onError: (message) => (serviceError = message),
+					refreshVoice: async () => {
+						const fresh = await loadServiceVoice(controller.signal);
+						if (fresh) service = fresh;
+						return fresh;
+					}
+				});
+			})
+			.catch(() => {
+				// Without it the device voices still read.
+			})
+			.finally(() => (serviceLoading = false));
 		let settle: ReturnType<typeof setTimeout> | undefined;
-		const stopWatching = watchDeviceVoices((list) => {
-			voices = list;
-			voicesSettled = false;
-			clearTimeout(settle);
-			settle = setTimeout(() => (voicesSettled = true), VOICES_SETTLE_MS);
-		});
+		const stopWatching = deviceOk
+			? watchDeviceVoices((list) => {
+					voices = list;
+					voicesSettled = false;
+					clearTimeout(settle);
+					settle = setTimeout(() => (voicesSettled = true), VOICES_SETTLE_MS);
+				})
+			: () => {};
 		return () => {
+			controller.abort();
 			clearTimeout(settle);
 			stopWatching();
 			player.stop();
@@ -70,9 +153,31 @@
 	});
 
 	function pickVoice(event: Event) {
-		voiceURI = (event.currentTarget as HTMLSelectElement).value;
+		const value = (event.currentTarget as HTMLSelectElement).value;
+		const wantService = value === SERVICE;
+		// The device voice applies from the next paragraph; a change between the
+		// service and the device stops, since the two cannot hand over midway.
+		// When not reading, the next Play starts where the last one stopped.
+		if (wantService !== useService && queue.status !== 'idle') player.stop();
+		useService = wantService;
+		if (wantService) return;
+		voiceURI = value;
 		rememberVoice(voiceURI || null);
 	}
+
+	function play() {
+		if (serviceLoading) return;
+		serviceError = null;
+		if (useService) output?.unlock?.();
+		player.play();
+	}
+
+	const selected = $derived(useService ? SERVICE : chosen ? voiceURI : '');
+	const failure = $derived(
+		queue.failed
+			? (serviceError ?? 'This voice could not read the paragraph. Try another voice.')
+			: null
+	);
 
 	function close() {
 		player.stop();
@@ -103,7 +208,8 @@
 				type="button"
 				title={playing ? 'Pause' : 'Play'}
 				aria-label={playing ? 'Pause' : 'Play'}
-				onclick={playing ? player.pause : player.play}
+				aria-disabled={!playing && serviceLoading}
+				onclick={playing ? player.pause : play}
 			>
 				<Icon name={playing ? 'pause' : 'play'} size={15} />
 			</button>
@@ -133,8 +239,15 @@
 		</span>
 		<label class="player-voice">
 			<span class="visually-hidden">Voice</span>
-			<select class="select sm" value={chosen ? voiceURI : ''} onchange={pickVoice}>
-				<option value="">Default voice</option>
+			<select class="select sm" value={selected} onchange={pickVoice}>
+				{#if service}
+					<optgroup label={service.service}>
+						<option value={SERVICE}>{service.voiceName}</option>
+					</optgroup>
+				{/if}
+				{#if deviceOk}
+					<option value="">{service ? 'Device default voice' : 'Default voice'}</option>
+				{/if}
 				{#if grouped.local.length > 0}
 					<optgroup label="On this device">
 						{#each grouped.local as voice (voice.voiceURI)}
@@ -161,13 +274,18 @@
 			<Icon name="close" size={14} />
 		</button>
 	</div>
-	{#if chosen && !chosen.localService}
+	{#if useService && service}
+		<p class="field-hint player-note">
+			Reads the saved scene with {service.service}. Each paragraph is sent to the service and counts
+			toward your monthly voice spending.
+		</p>
+	{:else if chosen && !chosen.localService}
 		<p class="field-hint player-note">
 			This is an online voice: your text is sent to the voice's provider to be read aloud. Pick a
 			voice under "On this device" to keep it on this computer.
 		</p>
 	{/if}
-	{#if missing}
+	{#if missing && !useService}
 		<p class="field-hint player-note">
 			The voice you picked is not on this device, so the default voice reads instead.
 		</p>
@@ -175,10 +293,7 @@
 	{#if empty && !started}
 		<p class="field-hint player-note">This scene has no text to read yet.</p>
 	{/if}
-	<FormStatus
-		error={queue.failed ? 'This voice could not read the paragraph. Try another voice.' : null}
-		live
-	/>
+	<FormStatus error={failure} live />
 </div>
 
 <style>
