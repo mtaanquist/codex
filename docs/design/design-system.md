@@ -929,7 +929,10 @@ inline ad-hoc SVG in components.
   `.error` with `role="alert"` for a refusal, `.ok` (with a `.dot` and a
   `.v` line) with `role="status"` for a success, and `.warn` for a standing
   notice (a setting missing, files waiting to be copied). Do not inline
-  those colours.
+  those colours. The account area uses it too, for the provider
+  confirmation panel above the Security and Apps forms (`ReauthPanel.svelte`).
+  A banner that offers one step puts its button last with `.action`, which
+  pushes it to the right edge; the banner can be the `<form>` itself.
 
 ### Assistant text
 

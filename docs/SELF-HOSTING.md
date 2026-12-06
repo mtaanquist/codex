@@ -115,7 +115,7 @@ for the setup.
 
 | Variable             | Default           | Notes                                                                                                         |
 | -------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------- |
-| `OIDC_ISSUER`        | unset             | The provider's issuer URL. `https://` only, except `http://localhost` or `127.0.0.1` for trying it out.       |
+| `OIDC_ISSUER`        | unset             | The provider's issuer URL. `https://` only, except a loopback address (`localhost`, `127.x.x.x` or `[::1]`).  |
 | `OIDC_CLIENT_ID`     | unset             | The client ID the provider gave Codex. Sign-in through the provider is off until this and the issuer are set. |
 | `OIDC_CLIENT_SECRET` | unset             | The client secret, for a confidential client. Leave unset for a public client.                                |
 | `OIDC_NAME`          | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.               |
@@ -298,7 +298,13 @@ provider with these settings:
 - **Grant type:** authorization code, with PKCE (`S256`). Codex always sends a
   PKCE challenge, a `state` and a `nonce`.
 - **Scopes:** `openid email profile`. Codex reads `sub`, `email`,
-  `email_verified`, `name` and `preferred_username` from the ID token.
+  `email_verified`, `name`, `preferred_username` and `auth_time` from the ID
+  token only; it does not call the userinfo endpoint. Make sure the provider
+  puts `email` and `email_verified` in the ID token (most do with the `email`
+  scope), or new accounts cannot be made.
+- **Fresh sign-in:** to confirm sensitive changes, Codex sends `prompt=login`
+  and `max_age=0` and checks `auth_time`. The provider must honour these and
+  return `auth_time`, or confirming through the provider fails.
 - **Client type:** confidential (with a client secret) is the usual choice;
   Codex sends the secret with HTTP Basic authentication
   (`client_secret_basic`) at the token endpoint. A public client (no secret,
@@ -315,8 +321,8 @@ OIDC_NAME=Pocket ID
 
 `OIDC_ISSUER` is the issuer the provider names in its discovery document, the
 URL before `/.well-known/openid-configuration`. It must be `https://`; plain
-`http://` is accepted only for `localhost` or a `127.x.x.x` address, for
-trying it out on one machine. The bundled `compose.yaml` passes the four
+`http://` is accepted only for a loopback address (`localhost`, `127.x.x.x` or
+`[::1]`), for trying it out on one machine. The bundled `compose.yaml` passes the four
 variables to the app; with a compose file of your own, add them to the app
 service's `environment`. The worker does not need them.
 
@@ -344,14 +350,20 @@ after changing them.
   Account, Security, or with a password reset email. Changes that normally ask
   for the password (email, password, two-factor, passkeys, deletion and the
   like) can be confirmed by signing in again at the provider instead.
-- The email is treated as confirmed only when the provider sends
-  `email_verified: true`; otherwise Codex sends its usual confirmation email,
-  which needs SMTP (see [Email](#email)). The provider must share an email
-  address, or no account is made. An email that already belongs to an account
-  here is never connected automatically.
-- Signing in through the provider skips Codex's own two-factor step, as a
-  passkey does; set up multi-factor sign-in at the provider if you want it.
-  Signing out of Codex does not sign the person out of the provider.
+- A new account is made only when the ID token carries an email address with
+  `email_verified: true`. Without an email, or with an unverified one, the
+  person is told why and no account is made; they can confirm the address at
+  the provider and try again, or sign up with a password and connect the
+  provider afterwards. An email that already belongs to an account here is
+  never connected automatically.
+- **Codex trusts the provider's `email_verified`.** Use only a provider where
+  people cannot mark an address verified without proving they own it (an
+  admin-run directory, or a provider that sends a confirmation email).
+  Otherwise someone could claim another person's address there first and hold
+  the Codex account made for it.
+- Codex does not ask for its own authenticator code after a provider sign-in,
+  as with a passkey; set up multi-factor sign-in at the provider if you want
+  it. Signing out of Codex does not sign the person out of the provider.
 - Roles are not read from the provider: the first admin still comes from
   `scripts/seed-admin.ts`, and other roles are set in the admin panel.
 
@@ -372,6 +384,8 @@ at `https://codex.example.com`:
 5. In Codex's `.env`, set `OIDC_ISSUER=https://id.example.com`, the client ID
    and secret, and `OIDC_NAME=Pocket ID`, then restart the app.
 
+New Codex accounts need Pocket ID to report the person's email as verified,
+so check how your Pocket ID marks addresses verified before opening sign-ups.
 To let only some Pocket ID users into Codex, limit the client to a user group
 in Pocket ID. The menu names in Pocket ID can change between versions; the
 settings above are what matter. Authentik, Keycloak, Authelia and similar

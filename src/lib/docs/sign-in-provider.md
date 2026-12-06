@@ -12,9 +12,9 @@ button, this instance has no provider and you can skip this article.
 2. Sign in at the provider's page.
 3. You come back to Codex, signed in.
 
-Signing in this way does not ask for your Codex authenticator code; the
-provider takes care of that step. Signing out of Codex does not sign you out of
-the provider.
+Codex does not ask for your authenticator code after a provider sign-in, even
+if you use two-factor authentication. Signing out of Codex does not sign you
+out of the provider.
 
 If the page says that no account here is connected to that provider account,
 connect it to your account first (see the next part), or read "New accounts"
@@ -32,15 +32,19 @@ below if you do not have an account yet.
    on you can use the provider's button on the sign-in page.
 
 Each account here can connect one provider account, and a provider account can
-be connected to only one account here. Codex never connects them on its own,
-even when the email addresses match, so always connect from the Security page.
+be connected to only one account here. Codex never connects them
+on its own, even when the email addresses match, so always connect from the
+Security page.
 
 ## Disconnect the provider
 
-Under "Sign-in provider", type your current password next to the provider and
-select Disconnect. You can only disconnect while you have another way to sign
-in, a password or a passkey. If you have neither, the page says so: set a
-password or add a passkey first.
+Under "Sign-in provider", confirm it is you (type your current password next to
+the provider, or use "Confirm with" at the top of the page, see below) and
+select Disconnect.
+
+You can only disconnect while you still have another way to sign in: a
+password, a passkey, or another connected provider account. If you have none of
+these, the page says so. Set a password or add a passkey first.
 
 ## New accounts
 
@@ -54,8 +58,10 @@ one for you. What happens depends on how this instance takes new members:
 - **Invite only, or closed:** no account is made. If you have an invite code,
   sign up with it first, then connect the provider from the Security page.
 
-The provider has to share your email address. If it has not confirmed that
-address, Codex emails you a link to confirm it before you can sign in.
+The provider has to share your email address and say it has confirmed it. If
+the page says your email address is not confirmed, confirm it at the provider
+and try again, or sign up here with a password and connect the provider
+afterwards.
 
 If you already have an account with the same email address, the button does not
 sign you in to it. Sign in another way and connect the provider from the
@@ -65,17 +71,21 @@ Security page.
 
 An account made through the provider has no Codex password; you sign in with
 the provider's button. To also be able to sign in with your email and a
-password, set one: on the Security page, confirm with your provider (see the
-next part), type a new password under Password, and select "Set password". You
-can also select "Forgot your password?" on the sign-in page, which emails you a
-link to set one.
+password, set one:
+
+1. On the Security page, select "Confirm with" and the provider's name at the
+   top, and sign in at the provider (see the next part).
+2. Under Password, type a new password and select "Set password".
+
+You can also select "Forgot your password?" on the sign-in page, which emails
+you a link to set one.
 
 ## Confirming changes with the provider
 
 Some changes ask you to confirm it is you first: changing your email or
 password, turning two-factor on or off, new recovery codes, adding or removing a
-passkey, signing out other devices, deleting the account, letting apps connect,
-and personal access tokens.
+passkey, connecting or disconnecting a provider, signing out other devices,
+deleting the account, letting apps connect, and personal access tokens.
 
 With a provider connected, you can confirm with it instead of typing your
 password into each form:
@@ -83,7 +93,7 @@ password into each form:
 1. At the top of the Security section (or Connected apps), select "Confirm
    with" followed by the provider's name.
 2. Sign in again at the provider.
-3. Back in Codex, a note says you are confirmed. For the next few minutes, the
+3. Back in Codex, a note says you are confirmed. For the next five minutes, the
    changes on the page do not ask for your password.
 
 An account without a password always confirms this way. If the page says the

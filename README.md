@@ -174,11 +174,14 @@ Authentik, Keycloak, Authelia and similar.
    ```
    OIDC_ISSUER=https://id.example.com
    OIDC_CLIENT_ID=the-client-id
-   OIDC_CLIENT_SECRET=the-client-secret   # leave out for a public client
-   OIDC_NAME=Pocket ID                     # the name on the button
+   # Leave the secret out for a public client.
+   OIDC_CLIENT_SECRET=the-client-secret
+   # The name on the button.
+   OIDC_NAME=Pocket ID
    ```
 
-   The issuer must be `https://` (plain `http://` only for `localhost`). The
+   The issuer must be `https://` (plain `http://` only for a loopback
+   address: `localhost`, `127.x.x.x` or `[::1]`). The
    minimal compose file above does not pass these on; add them to the app
    service's `environment` the way `ORIGIN` is. The repository's
    `compose.yaml` already does.
@@ -187,7 +190,10 @@ Authentik, Keycloak, Authelia and similar.
    provider answers. People with an account connect the provider from Account,
    Security. Someone new gets an account by your sign-up setting in the admin
    panel: Open makes it, Require approval makes it and waits for you, Invite
-   only and No one refuse it.
+   only and No one refuse it. A new account is made only when the provider
+   puts the person's email in the ID token with `email_verified` true, and
+   Codex trusts that claim, so use a provider that only marks an address
+   verified once its owner has proved it.
 
 [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md#sign-in-through-an-openid-connect-provider)
 has the details, including step-by-step setup in Pocket ID.

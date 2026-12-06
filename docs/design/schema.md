@@ -45,7 +45,7 @@ users (
   profile_public      boolean not null default false,  -- whether the '@handle' shelf is listed publicly
   public_archive_enabled boolean not null default false,  -- admin grants this before a user may publish public pages
   hidden_from_browse  boolean not null default false,  -- keeps all their stories and their name off Browse
-  password_hash       text not null,
+  password_hash       text,                 -- null for an account made through the OpenID Connect provider that has not set a password (migration 0140)
   role                text not null,        -- 'admin' | 'moderator' | 'user'
   llm_config          jsonb not null default '{}',  -- Assistant config; '{}' until configured
   preferences         jsonb not null default '{}',  -- theme, content width, autocomplete mode, entity underline toggle, library view, etc.

@@ -11,31 +11,110 @@ version, date, branch or PR where it had one.
 ## Notes from the Open list
 
 v4.2.0 OIDC lane 4, docs and end-to-end tests (2026-12-06,
-`feat/oidc-docs-e2e`, #2047 and #2065 items 2 to 5, part of #2043). The help
-article `sign-in-provider` holds everything a writer does with a provider
+`feat/oidc-docs-e2e`, #2047 #2065 #2070, part of #2043). The help article
+`sign-in-provider` is the one place for what a writer does with a provider
 (signing in, connect and disconnect, new accounts by sign-up mode, accounts
-without a password, confirming changes through the provider); `security.md`
-keeps a pointer to it instead of its own copy. Operator setup is in
-`docs/SELF-HOSTING.md` (variables table, a generic client checklist, how
-accounts are matched and made, a Pocket ID walk-through), with a short version
-in the README and `.env.example`; `compose.yaml` had not passed the `OIDC_*`
-variables to the app, so a compose deployment could not turn it on, and now
-does. The fake provider from the integration tests gained a browser sign-in
-form at `/authorize` (any subject and email, a code back to `redirect_uri`) and
-a fixed-port option, and `e2e/oidc-provider.ts` runs it as a second Playwright
-web server on the preview port plus 200 (loopback http, which the issuer rule
-allows), with the preview server's `OIDC_*` pointed at it. That configures a
-provider for every spec, which only adds a link on the sign-in page and a block
-on Security. The journey connects from Security, signs out, signs in through
-the provider and disconnects, on its own seeded account. The Connect form now
-applies only the result on success (the page is leaving), disables its button
-while a submit is in flight, and on a back/forward cache restore sets the
-address it left for aside so the "Taking you to" line goes. Playwright's
-Chromium never restored the page from that cache, even with
-`--disable-back-forward-cache` left out, so the restore path has no automated
-test. Deferred: provisioning and provider reauth journeys in the e2e wait for
-lane 3 on staging; RP-initiated and back-channel logout stay out, as in the
-design.
+without a password, confirming changes through the provider); after lane 3
+merged, its provider paragraphs in `security.md` moved there and Security keeps
+pointers. Operator setup is in `docs/SELF-HOSTING.md` (variables, a generic
+client checklist including that `email`, `email_verified` and `auth_time` must
+be in the ID token since there is no userinfo call, a warning to use only a
+provider whose `email_verified` can be trusted, how accounts are matched and
+made, a Pocket ID walk-through), with a short version in the README and
+`.env.example`; `compose.yaml` had not passed the `OIDC_*` variables to the
+app, and now does. The fake provider from the integration tests gained a
+browser sign-in form at `/authorize` (any subject and email, marked verified,
+`auth_time` now) and a fixed-port option; `e2e/oidc-provider.ts` runs it as a
+second Playwright web server on the preview port plus 200, with the preview
+server's `OIDC_*` pointed at it. That configures a provider for every spec,
+which adds the provider block to Security's contents list
+(`settings-column.spec.ts`). Two journeys: connect, sign in, disconnect on a
+seeded account; and a new account through the provider under the default
+approval mode, approved in the database, which confirms with the provider and
+sets its first password with no password typed, proving the reauth grant
+survives the round trip. Open mode stays in the integration tests: the
+sign-up mode is instance-wide and switching it would race `signup.spec.ts` and
+`landing.spec.ts`. The Connect form applies only the result on success,
+disables its button while a submit is in flight, and leaves with
+`location.replace` like the reauth panel, so going back skips the page that
+said it was leaving (a first version cleared the line on a back/forward cache
+restore, which Playwright's Chromium never exercised). Also from review: the
+reset page shows a provider identity's email only when it looks like an
+address, one wording ("under Sign-in provider in Account > Security") on that
+page and in the docs, the design doc's sign-in link wording, `REAUTH_LIMIT` in
+the throttle tests, and a test that refusals of a password-less account spend
+no throttle slots. The similar-stories e2e was order dependent (its tag on two
+of three listed stories scores ln 3/2, under the minimum) and now publishes a
+fourth story. Deferred: RP-initiated and back-channel logout, as in the design.
+
+v4.2.0 OIDC lane 3, new accounts, password-optional accounts and provider
+reauth (2026-12-06, `feat/oidc-accounts`, #2046 #2059, part of #2043).
+Provisioning lives in `provisionIdentity` (oidc.ts) and follows the signup mode
+the way `registerUser` does; the account and its identity go in one
+transaction, and a unique violation is told apart by looking the identity up
+afterwards: present means a concurrent callback made it (sign in to that one),
+absent means the email is taken. Only an email the provider vouches for
+(`email_verified === true`) makes an account. The first version also made one
+for an unchecked email and sent the usual confirmation link, but review found
+a pre-hijack: someone claims the victim's address at a provider that does not
+check it, the account is made unconfirmed, and when the victim later confirms
+it (or resets the password) the attacker still signs in through their provider
+identity. The unchecked path is now refused (`email_unverified`) with a
+message to confirm the address at the provider or sign up with a password and
+connect later, and `.env.example` and the help say the provider must verify
+email addresses. As defence in depth, the page after a password reset lists
+the connected providers with a line to disconnect any the owner did not
+connect (there is no reset-confirmation email to put it in). An email that
+already has an account gets the lane 1 "sign in another way, then connect"
+text, which tells someone the provider vouches owns that inbox that it has an
+account; a password reset tells the inbox the same. The
+sign-up form's limits moved into `signupAllowed` (signup.ts) so both paths
+share one budget, and its admin notification text into `signupNotification`.
+Invite-only and closed modes refuse before any email check, so they say
+nothing about addresses. `users.password_hash` became nullable (migration
+0140). `verifyPassword` takes a null hash, verifies the dummy hash for even
+timing and answers false; the readers are `verifyCredentials`,
+`verifyAccountPassword`, and `changePassword` / `requestEmailChange`, now thin
+wrappers over `setAccountPassword` / `startEmailChange`, which check nothing
+and are called by the account actions after the reauth gate. Admin create, the
+seed script, export and the upgrade seed never read a null hash. Password
+reset stays open to an account with no password: it is proven by the inbox,
+and the emailed sign-in link already signs that account in on the same proof,
+so refusing reset would protect nothing. Reauth: every former
+`verifyAccountPassword` gate (thirteen, counting passkey registration, the
+two outside-app gates and lane 2's connect and disconnect) now calls `checkReauth` (through `reconfirm` on the account page), which takes
+a live grant cookie first and only then the password; the shared throttle
+counts password attempts only, so using a grant spends no slots. An account
+with no password and no grant gets "Confirm it is you with X first", and
+`startReauth` with no provider connected says so. "Has a password" is one
+helper, `isPasswordSet` (password.ts).
+The account page's `startReauth` action starts a `reauth` round trip bound to
+the user id with `prompt=login` and `max_age=0` and a return page (`/account`
+sections only), and answers with the provider address for the page to open, as
+lane 2's connect does, since `form-action 'self'` stops some browsers following
+a redirect off-site after a form post (a first version used a GET link, which
+the policy does not cover, but one pattern for both is simpler). Both check
+the address is `https:` (or `http:` on a loopback host) before handing it to
+the page (#2065 item 1);
+the callback checks the challenge's account is the signed-in one, the identity
+is connected to it, and `auth_time` falls inside the round trip (60 seconds of
+clock difference), then sets `reauth_grant`: sealed, five minutes, bound to
+the account and the session. It was `SameSite=Strict` at first, which review
+caught: the callback is reached by a navigation from the provider's site, and
+the redirect that follows stays cross-site, so the browser withheld the grant
+and the panel never saw it. It is `Lax` now (the Origin check guards the
+POSTs that spend it), with a unit test on the options; an end-to-end test
+needs lane 4's fake provider in Playwright. A provider that ignores
+`prompt=login` and returns an old `auth_time` is refused with a message that
+says to sign out there and try again. Lane 1's polish (#2059): once a
+discovery has failed, the login page starts the retry in the background
+instead of waiting up to two seconds. Removing a way in (a passkey, or lane
+2's disconnect) now goes through `lockSignInMethods` (sign-in-methods.ts),
+which locks the users row, so two removals at once cannot leave an account
+with no password, passkey or identity; a test removes the last passkey and the
+identity at the same moment. A connect or re-confirmation callback that hits
+the per-address limit goes back to the account page instead of the login page.
+Deferred: invite-code entry on the provider path.
 
 v4.2.0 OIDC lane 2, connect and disconnect a provider (2026-12-06,
 `feat/oidc-connect`, #2045, part of #2043). Account > Security gains a Sign-in

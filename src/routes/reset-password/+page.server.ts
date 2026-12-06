@@ -1,7 +1,9 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
+import { identityProviderName, listIdentities, oidcSettings } from '#lib/server/oidc';
 import { resetPassword } from '#lib/server/password-reset';
+import { EMAIL_RE } from '#lib/server/signup';
 import { formText } from '#lib/server/validation';
 
 export const load: PageServerLoad = async ({ url }) => {
@@ -20,6 +22,14 @@ export const actions: Actions = {
 		if (!result.ok) {
 			return fail(400, { message: result.reason });
 		}
-		return { done: true };
+		// A reset takes back an account, but a provider someone else connected
+		// still signs them in, so the owner is shown what is connected. The email
+		// is whatever the provider sent, so only an address is shown.
+		const settings = oidcSettings();
+		const providers = (await listIdentities(db, result.userId)).map((row) => {
+			const name = identityProviderName(row.issuer, settings);
+			return row.email && EMAIL_RE.test(row.email) ? `${name} (${row.email})` : name;
+		});
+		return { done: true, providers };
 	}
 };

@@ -10,6 +10,7 @@ import {
 } from '@simplewebauthn/server';
 import { gateAccount, type CredentialResult, type Database } from './auth';
 import { users, webauthnCredentials } from './db/schema';
+import { anotherMethodRemains, lockSignInMethods } from './sign-in-methods.ts';
 import { signToken, verifyToken } from './crypto';
 import { isUniqueViolation } from './db-errors.ts';
 
@@ -195,10 +196,22 @@ export async function listPasskeys(db: Database, userId: string) {
 		.orderBy(desc(webauthnCredentials.createdAt));
 }
 
-export async function removePasskey(db: Database, userId: string, id: string): Promise<boolean> {
-	const removed = await db
-		.delete(webauthnCredentials)
-		.where(and(eq(webauthnCredentials.id, id), eq(webauthnCredentials.userId, userId)))
-		.returning({ id: webauthnCredentials.id });
-	return removed.length > 0;
+export type RemovePasskeyResult = 'removed' | 'not_found' | 'last_method';
+
+// Removes a passkey, but only while another way to sign in remains: a
+// password, another passkey, or a connected outside provider.
+export async function removePasskey(
+	db: Database,
+	userId: string,
+	id: string
+): Promise<RemovePasskeyResult> {
+	return await db.transaction(async (tx) => {
+		const methods = await lockSignInMethods(tx, userId);
+		if (!methods || !methods.passkeyIds.includes(id)) return 'not_found';
+		if (!anotherMethodRemains(methods, { passkeyId: id })) return 'last_method';
+		await tx
+			.delete(webauthnCredentials)
+			.where(and(eq(webauthnCredentials.id, id), eq(webauthnCredentials.userId, userId)));
+		return 'removed';
+	});
 }

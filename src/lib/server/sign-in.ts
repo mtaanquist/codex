@@ -25,8 +25,9 @@ export const ACCOUNT_GATE_MESSAGES = {
 // or an outside provider) has checked out. With two-factor on, a password or
 // link is only half: a signed challenge goes in a short-lived cookie and a code
 // is asked for before any session exists. A provider sign-in skips the code,
-// the way a passkey does: the provider owns that step. Returns where to send the browser next: the two-factor
-// step, a page that was waiting on the sign-in (see return-to.ts), or home.
+// the way a passkey does: the provider owns that step. Returns where to send
+// the browser next: the two-factor step, a page that was waiting on the
+// sign-in (see return-to.ts), or home.
 export async function continueSignIn(
 	db: Database,
 	userId: string,
