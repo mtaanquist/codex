@@ -237,6 +237,7 @@ export async function listenToChunk(
 	// cannot close the connection while a read is waiting for the service.
 	const upstream = new AbortController();
 	const stop = () => upstream.abort(req.signal?.reason);
+	const detach = () => req.signal?.removeEventListener('abort', stop);
 	if (req.signal?.aborted) stop();
 	else req.signal?.addEventListener('abort', stop, { once: true });
 
@@ -255,11 +256,14 @@ export async function listenToChunk(
 			text: chunk.text,
 			previousIds,
 			timeZone: req.timeZone,
-			signal: upstream.signal
+			signal: upstream.signal,
+			// Detached before the usage is settled: a stop during it must not
+			// cut off a reply that is already paid for.
+			onAnswered: keep ? detach : undefined
 		},
 		{ http: deps.http }
 	);
-	if (keep || !result.ok) req.signal?.removeEventListener('abort', stop);
+	if (keep || !result.ok) detach();
 	if (!result.ok) {
 		if (result.kind === 'cap') {
 			return refuse(402, 'cap', capMessage(result.spentUsd, result.capUsd, result.overCap));

@@ -148,7 +148,8 @@
 						if (fresh.service) service = fresh.service;
 						else if (deviceOk) {
 							// The scene now reads with a device voice, the one the story
-							// or universe asks for.
+							// or universe asks for, and the removed one leaves the list.
+							service = null;
 							hint = fresh.deviceVoiceName || null;
 							notice = fresh.notice || null;
 						}
@@ -348,6 +349,11 @@
 		{/if}
 		{#if queue.noVoice}
 			<p class="field-hint player-note">{noVoiceMessage}</p>
+		{:else if queue.lookupFailed}
+			<p class="field-hint player-note">
+				Your voice settings could not be reached, so a voice on this device reads instead. Close the
+				player and open it again to try again.
+			</p>
 		{/if}
 	</div>
 	<FormStatus error={failure} live />

@@ -37,8 +37,11 @@ import {
 	NO_PRICE_MESSAGE,
 	NO_SERVICE_MESSAGE,
 	SAVING_OFF_MESSAGE,
+	STOPPED_READ_MS,
 	STORY_DELETED_MESSAGE
 } from '../../src/lib/server/tts/narrate';
+import { narrationSendOptions } from '../../src/lib/server/queues';
+import { WriterStopError } from '../../src/lib/server/llm/providers/types';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
 import { createHandlers, type WorkerDeps } from '../../src/worker/handlers';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -569,6 +572,130 @@ describe('narrate', () => {
 		expect(result).toMatchObject({ outcome: 'changed', message: CHANGED_MESSAGE, made: 3 });
 	});
 
+	// Changes the settings while the first paragraph is read.
+	function changeDuringFirst(change: () => Promise<unknown>) {
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 1) return reply(req, res);
+			void change().then(() => reply(req, res));
+		};
+	}
+
+	it('stops at the next paragraph when the cap is lowered partway through a scene', async () => {
+		await setVoice({ pricePer1kCharsUsd: 1, spendCapUsd: 100 });
+		changeDuringFirst(() => setVoice({ pricePer1kCharsUsd: 1, spendCapUsd: 0.01 }));
+		const result = await run();
+		expect(result).toMatchObject({ outcome: 'cap', completed: 0, made: 1 });
+		expect(speechCalls()).toHaveLength(1);
+	});
+
+	it('stops at the next paragraph when the key is taken out partway through a scene', async () => {
+		changeDuringFirst(() =>
+			db
+				.update(users)
+				.set({
+					voiceConfig: {
+						provider: 'elevenlabs',
+						endpoint: fakeEndpoint,
+						voice: { id: 'voice-1', name: 'Narrator' },
+						pricePer1kCharsUsd: 1
+					}
+				})
+				.where(eq(users.id, ownerId))
+		);
+		const result = await run();
+		expect(result).toMatchObject({ outcome: 'unavailable', message: NO_KEY_MESSAGE, made: 1 });
+		expect(speechCalls()).toHaveLength(1);
+	});
+
+	it('stops at the next paragraph when the price changes partway through a scene', async () => {
+		changeDuringFirst(() => setVoice({ pricePer1kCharsUsd: 2 }));
+		const result = await run();
+		expect(result).toMatchObject({ outcome: 'changed', message: CHANGED_MESSAGE, made: 1 });
+		expect(speechCalls()).toHaveLength(1);
+	});
+
+	it('buys nothing more for a scene moved to the trash while it is read, and does not count it', async () => {
+		changeDuringFirst(() =>
+			pool.query('update scenes set deleted_at = now() where id = $1', [sceneIds[0]])
+		);
+		const result = await run();
+		expect(result).toMatchObject({ outcome: 'done', scenes: 2, completed: 2 });
+		expect(speechCalls().map((call) => call.body.text)).toEqual([
+			texts(ONE)[0],
+			...texts(TWO),
+			...texts(THREE)
+		]);
+	});
+
+	it('does not count a scene moved to the trash while its last paragraph is read', async () => {
+		const reply = handler;
+		handler = (req, res) => {
+			if (speechCalls().length !== 6) return reply(req, res);
+			void pool
+				.query('update scenes set deleted_at = now() where id = $1', [sceneIds[2]])
+				.then(() => reply(req, res));
+		};
+		const result = await run();
+		expect(result).toMatchObject({ outcome: 'done', scenes: 2, completed: 2, made: 6 });
+	});
+
+	it('reads a reply for only a short while once it is stopped', async () => {
+		const controller = new AbortController();
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-1' });
+			const drip = setInterval(() => {
+				if (res.destroyed) clearInterval(drip);
+				else res.write('A');
+			}, 10);
+			res.on('close', () => clearInterval(drip));
+			setTimeout(() => controller.abort(), 50);
+		};
+		const result = await narrate(
+			db,
+			{ userId: ownerId, scope: { storyId }, timeZone: 'UTC', signal: controller.signal },
+			{ audio, idleMs: 60_000, deadlineMs: 60_000, stoppedMs: 100 }
+		);
+		expect(result).toMatchObject({ outcome: 'stopped', made: 0 });
+		expect(await savedRows()).toHaveLength(0);
+		expect(speechCalls()).toHaveLength(1);
+	});
+
+	it("still reads a slow reply to the end and saves it after a writer's Stop", async () => {
+		const controller = new AbortController();
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-1' });
+			res.write('SLOW-');
+			setTimeout(() => controller.abort(new WriterStopError()), 50);
+			setTimeout(() => res.end('REPLY'), 400);
+		};
+		const result = await narrate(
+			db,
+			{ userId: ownerId, scope: { storyId }, timeZone: 'UTC', signal: controller.signal },
+			{ audio, idleMs: 60_000, deadlineMs: 60_000, stoppedMs: 100 }
+		);
+		expect(result).toMatchObject({ outcome: 'stopped', made: 1 });
+		const rows = await savedRows();
+		expect(rows).toHaveLength(1);
+		expect(objects.get(rows[0].storageKey)?.toString()).toBe('SLOW-REPLY');
+	});
+
+	it('asks for a voice service when the service is cleared partway through a scene', async () => {
+		changeDuringFirst(() =>
+			db
+				.update(users)
+				.set({ voiceConfig: { provider: null } })
+				.where(eq(users.id, ownerId))
+		);
+		const result = await run();
+		expect(result).toMatchObject({ outcome: 'unavailable', message: NO_SERVICE_MESSAGE, made: 1 });
+		expect(speechCalls()).toHaveLength(1);
+	});
+
+	it('stops reading after a stop before the queue would retry', () => {
+		expect(STOPPED_READ_MS).toBeLessThan(narrationSendOptions('user').retryDelay * 1000);
+	});
+
 	it('stops for good when the audio cannot be saved, rather than buying it again', async () => {
 		const put = store.put;
 		store.put = async () => {
@@ -783,8 +910,32 @@ describe('the narrate job', () => {
 		await db.delete(scenes).where(eq(scenes.chapterId, chapterId));
 		const { handlers } = harness();
 		await handlers.narrate([job({ userId: ownerId, storyId, timeZone: 'UTC' })]);
+		expect(await titles()).toEqual(['Narrating "Tides" ended because its scenes were deleted.']);
+	});
+
+	it('settles as failed, saying why, when the story is deleted before it starts', async () => {
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		const { handlers, completed } = harness();
+		const queued = job({ userId: ownerId, storyId, timeZone: 'UTC' });
+		await handlers.narrate([queued]);
+		expect(completed).toEqual([
+			{ id: queued.id, data: { failed: true, reason: STORY_DELETED_MESSAGE } }
+		]);
+		expect(speechCalls()).toHaveLength(0);
+		expect(await titles()).toEqual(['Narrating did not start because the story was deleted.']);
+	});
+
+	it('settles as failed, saying why, when the chapter is deleted before it starts', async () => {
+		await deleteChapter(db, ownerId, chapterId);
+		const { handlers, completed } = harness();
+		const queued = job({ userId: ownerId, storyId, chapterId, timeZone: 'UTC' });
+		await handlers.narrate([queued]);
+		expect(completed).toEqual([
+			{ id: queued.id, data: { failed: true, reason: CHAPTER_DELETED_MESSAGE } }
+		]);
+		expect(speechCalls()).toHaveLength(0);
 		expect(await titles()).toEqual([
-			'Everything in "Tides" was narrated already, so nothing new was read.'
+			'Narrating a chapter of "Tides" did not start because the chapter was deleted.'
 		]);
 	});
 

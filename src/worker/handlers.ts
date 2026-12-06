@@ -43,6 +43,7 @@ import {
 	narrationLabel,
 	saveNarrationProgress,
 	CHAPTER_DELETED_MESSAGE,
+	STORY_DELETED_MESSAGE,
 	type NarrationExpect
 } from '../lib/server/tts/narrate.ts';
 import {
@@ -823,7 +824,20 @@ export function createHandlers(deps: WorkerDeps) {
 				const scope = chapterId ? { storyId, chapterId } : { storyId };
 				const label = await narrationLabel(db, userId, scope);
 				if (!label) {
+					// Deleted before the job started: settled as failed so the
+					// activity card says why rather than showing it finished.
 					logEvent('warn', 'speech.narrate_skipped', { userId, storyId, chapterId });
+					const storyLabel = chapterId && (await narrationLabel(db, userId, { storyId }));
+					await boss.complete(NARRATION_QUEUE, job.id, {
+						failed: true,
+						reason: storyLabel ? CHAPTER_DELETED_MESSAGE : STORY_DELETED_MESSAGE
+					});
+					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+						title: storyLabel
+							? `Narrating a chapter of ${storyLabel} did not start because the chapter was deleted.`
+							: 'Narrating did not start because the story was deleted.',
+						...(storyLabel ? { href: `/stories/${storyId}` } : {})
+					});
 					continue;
 				}
 				const href = `/stories/${storyId}`;
@@ -901,9 +915,11 @@ export function createHandlers(deps: WorkerDeps) {
 				if (result.outcome === 'done') {
 					title = result.empty
 						? `There was no text to narrate in ${label}, so nothing was read.`
-						: result.made === 0
-							? `Everything in ${label} was narrated already, so nothing new was read.`
-							: `Finished narrating ${label}. Press Play in a scene to listen.`;
+						: result.scenes === 0
+							? `Narrating ${label} ended because its scenes were deleted.`
+							: result.made === 0
+								? `Everything in ${label} was narrated already, so nothing new was read.`
+								: `Finished narrating ${label}. Press Play in a scene to listen.`;
 				} else {
 					await boss.complete(NARRATION_QUEUE, job.id, {
 						failed: true,

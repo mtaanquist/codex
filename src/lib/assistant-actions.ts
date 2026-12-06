@@ -74,11 +74,13 @@ export async function reviewSceneWithAssistant(
 // Why a job never got a job id. 'network' means the request never landed;
 // 'rejected' means the server refused to queue it (including the duplicate that
 // is coalesced into a run already going). The message is what the server said,
-// so a caller can show it rather than guessing.
+// so a caller can show it rather than guessing. unconfirmed: the server said
+// yes but its answer could not be read, so the job may be running.
 export type JobStartFailure = {
 	reason: 'network' | 'rejected';
 	status?: number;
 	message: string;
+	unconfirmed?: boolean;
 };
 
 // Handed the queued job id so a caller can follow the job's own progress
@@ -95,6 +97,11 @@ export type JobIdHandler = (jobId: string | null, failure?: JobStartFailure) => 
 // How long starting a background job may take before the page gives up on
 // the answer. Queuing is quick; this only bounds a request that hangs.
 const START_TIME_LIMIT_MS = 30_000;
+export const UNCONFIRMED_START_MESSAGE =
+	'The site did not confirm that it started. If it did, it shows in Background jobs in a moment.';
+export const START_NOT_CONFIRMED_LABEL = 'Start not confirmed';
+export const NOT_RUNNING_MESSAGE =
+	'The site did not confirm the start, and nothing like it is running now. Try again.';
 
 async function launchJob(opts: {
 	url: string;
@@ -113,7 +120,7 @@ async function launchJob(opts: {
 		flashActivity('failed', opts.failLabel, message);
 	};
 	let response: Response;
-	let body: { jobId?: string | null; title?: string | null };
+	let body: { jobId?: string | null; title?: string | null } = {};
 	try {
 		// Covers reading the reply too, so a caller waiting on onJobId (a prompt
 		// that stays open while it starts) is always answered.
@@ -123,10 +130,28 @@ async function launchJob(opts: {
 			body: JSON.stringify(opts.payload),
 			signal: AbortSignal.timeout(START_TIME_LIMIT_MS)
 		});
-		body = response.ok ? await response.json() : {};
 	} catch {
 		lost();
 		return;
+	}
+	if (response.ok) {
+		try {
+			body = await response.json();
+		} catch {
+			// The server said yes, so the job may well be running: its card is
+			// picked up from the jobs list rather than a failure shown. With no
+			// such job running, a card says the start was not confirmed.
+			opts.onJobId?.(null, {
+				reason: 'network',
+				message: UNCONFIRMED_START_MESSAGE,
+				unconfirmed: true
+			});
+			const running = await resumeRunningJobs();
+			if (!running.some((job) => job.kind === opts.kind)) {
+				flashActivity('done', START_NOT_CONFIRMED_LABEL, NOT_RUNNING_MESSAGE);
+			}
+			return;
+		}
 	}
 	if (!response.ok) {
 		const message = await apiErrorMessage(response, opts.startFallback);
@@ -554,15 +579,16 @@ export type RunningJob = JobScope & {
 
 // Picks up the writer's unfinished Assistant jobs after a page load, so their
 // activity cards and the story's run note come back. Jobs this tab already
-// follows are skipped by trackJob.
-export async function resumeRunningJobs(): Promise<void> {
+// follows are skipped by trackJob. Returns the jobs found (none when the list
+// could not be read).
+export async function resumeRunningJobs(): Promise<RunningJob[]> {
 	let jobs: RunningJob[];
 	try {
 		const response = await fetch('/api/jobs');
-		if (!response.ok) return;
+		if (!response.ok) return [];
 		jobs = ((await response.json()) as { jobs: RunningJob[] }).jobs;
 	} catch {
-		return;
+		return [];
 	}
 	for (const job of jobs) {
 		const { id, kind, mode, title, storyId, chapterId, sceneId, universeId } = job;
@@ -590,6 +616,7 @@ export async function resumeRunningJobs(): Promise<void> {
 		// One this tab started itself gets its title in the background jobs list.
 		labelJob(id, labels.runningLabel);
 	}
+	return jobs;
 }
 
 // How soon a tab coming back into view checks for new jobs again.

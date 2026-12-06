@@ -371,12 +371,28 @@ describe('stepPlayer: switching voice', () => {
 		).toBeNull();
 	});
 
+	it('reads with a device voice and says so when the lookup on open fails', () => {
+		const opening = initialPlayer({ loading: true });
+		const failedLookup = play(opening, [
+			{ type: 'serviceVoice', available: false, unreachable: true }
+		]).state;
+		expect(failedLookup).toMatchObject({
+			status: 'idle',
+			voice: 'device',
+			noVoice: null,
+			lookupFailed: true
+		});
+		expect(play(failedLookup, [ev('play')]).state.status).toBe('starting');
+		const none = play(opening, [{ type: 'serviceVoice', available: false }]).state;
+		expect(none.lookupFailed).toBe(false);
+	});
+
 	it('keeps the service voice when it goes away and the browser has no voices', () => {
 		const only = initialPlayer({ voice: 'service', deviceAvailable: false });
 		expect(play(only, [{ type: 'serviceVoice', available: false }]).state.voice).toBe('service');
 	});
 
-	it('waits for the voice lookup on open, then starts with what it found', () => {
+	it('ignores Play until the voice lookup on open answers, then starts with what it found', () => {
 		const opening = initialPlayer({ loading: true });
 		expect(play(opening, [ev('play'), ev('stop')]).state).toBe(opening);
 		const found = play(opening, [{ type: 'serviceVoice', available: true }]).state;

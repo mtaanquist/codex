@@ -5,6 +5,7 @@ import { chapterShown } from '../chapter-sql.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { ownedScene } from '../scene-access.ts';
 import { egressHttpRequest, egressPolicy } from '../llm/egress.ts';
+import { stoppedByWriter } from '../llm/providers/types.ts';
 import { isForeignKeyViolation } from '../db-errors.ts';
 import { errorFields, logEvent } from '../log.ts';
 import { NARRATION_QUEUE } from '../queues.ts';
@@ -18,7 +19,7 @@ import {
 } from './chunk-hash.ts';
 import { speechProviderFor, type SpeechProviderId } from './index.ts';
 import { speechPreset } from './presets.ts';
-import { resolveVoiceSettings, VoiceKeyError } from './settings.ts';
+import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
 import { speakChunk, speechIdleTimeoutMs } from './speak.ts';
 import { speechCostUsd, speechSpendThisMonth } from './usage.ts';
 import {
@@ -410,16 +411,39 @@ async function scopeDeleted(
 	return STORY_DELETED_MESSAGE;
 }
 
+// Whether the scene is still there and not in the trash.
+async function sceneIsLive(db: Database, sceneId: string): Promise<boolean> {
+	const rows = await db
+		.select({ id: scenes.id })
+		.from(scenes)
+		.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)));
+	return rows.length > 0;
+}
+
+// How long a reply already arriving may still be read once the queue ends
+// the run (an expiry, a shutdown). Shorter than the narration queue's first
+// retry delay (see narrationSendOptions), so the retry never buys a paragraph
+// this run is still reading. A writer's Stop is not retried, so its reply is
+// read to the end as usual.
+export const STOPPED_READ_MS = 45_000;
+
 const LIMIT_MESSAGE =
 	'Narrating stopped because your saved audio reached the limit on this site. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
 
 // Reads the whole stream, or null when it is longer than a chunk may be
 // saved. Errors partway (the service cut off) propagate, as does a reply that
-// goes silent for idleMs or is still arriving at deadlineMs: either closes the
-// connection through stopUpstream.
+// goes silent for idleMs or is still arriving at deadlineMs (or stoppedMs
+// after stopped aborts other than by the writer): each closes the connection
+// through stopUpstream.
 async function readWhole(
 	stream: ReadableStream<Uint8Array>,
-	limits: { idleMs: number; deadlineMs: number; stopUpstream: () => void }
+	limits: {
+		idleMs: number;
+		deadlineMs: number;
+		stopped?: AbortSignal;
+		stoppedMs: number;
+		stopUpstream: () => void;
+	}
 ): Promise<Buffer | null> {
 	const parts: Uint8Array[] = [];
 	let size = 0;
@@ -431,6 +455,13 @@ async function readWhole(
 		reader.cancel().catch(() => {});
 	};
 	const deadline = setTimeout(giveUp, limits.deadlineMs);
+	let stoppedTimer: ReturnType<typeof setTimeout> | undefined;
+	const onStopped = () => {
+		if (stoppedByWriter(limits.stopped)) return;
+		stoppedTimer = setTimeout(giveUp, limits.stoppedMs);
+	};
+	if (limits.stopped?.aborted) onStopped();
+	else limits.stopped?.addEventListener('abort', onStopped, { once: true });
 	try {
 		for (;;) {
 			const idle = setTimeout(giveUp, limits.idleMs);
@@ -451,6 +482,8 @@ async function readWhole(
 		}
 	} finally {
 		clearTimeout(deadline);
+		clearTimeout(stoppedTimer);
+		limits.stopped?.removeEventListener('abort', onStopped);
 	}
 	return Buffer.concat(parts);
 }
@@ -467,12 +500,14 @@ export async function narrate(
 		onProgress?: (progress: NarrationProgress) => Promise<void>;
 	},
 	// idleMs and deadlineMs: how long a reply may go silent, and take in all,
-	// once it has started (see readWhole).
+	// once it has started; stoppedMs: how long it may still take once the run
+	// is stopped (see readWhole).
 	deps: {
 		http?: HttpRequest;
 		audio?: SpeechAudioStore | null;
 		idleMs?: number;
 		deadlineMs?: number;
+		stoppedMs?: number;
 	} = {}
 ): Promise<NarrationResult> {
 	const { userId, scope, signal } = input;
@@ -480,9 +515,10 @@ export async function narrate(
 	const end = (outcome: NarrationResult['outcome'], extra: Partial<NarrationResult> = {}) =>
 		Object.assign(result, { outcome, ...extra });
 
-	// Read again before each scene, so a change made while it runs (a lower
-	// cap, a key taken out, another voice or price) takes effect at the next
-	// scene rather than after the whole story.
+	// Read again before each scene, so a change made while it runs (another
+	// voice, the bucket) takes effect at the next scene rather than after the
+	// whole story. The cap, the price and the key are also read before each
+	// paragraph bought (see below).
 	let expect = input.expect;
 	const setup = async (): Promise<Ready | NarrationResult> => {
 		const fresh = await narrationSetup(db, userId, scope.storyId, { audio: deps.audio });
@@ -553,9 +589,30 @@ export async function narrate(
 			// partway through a scene stops the buying at once.
 			const deleted = await scopeDeleted(db, userId, scope);
 			if (deleted) return end('deleted', { message: deleted });
+			// A trashed scene is saved to without a foreign-key failure, so it is
+			// looked for here.
+			if (!(await sceneIsLive(db, sceneId))) {
+				sceneGone = true;
+				break;
+			}
 			const saving = await audioSaving(db, userId);
 			if (saving !== 'save') {
 				return end('limit', { message: saving === 'off' ? SAVING_OFF_MESSAGE : LIMIT_MESSAGE });
+			}
+			// One read without the key, so a lower cap, a price changed or a key
+			// taken out stops the buying at the next paragraph, not the next scene.
+			const live = await voiceView(db, userId);
+			if (!live.connected) {
+				return end('unavailable', {
+					message: !live.provider
+						? NO_SERVICE_MESSAGE
+						: live.endpoint
+							? NO_KEY_MESSAGE
+							: NO_BASE_URL_MESSAGE
+				});
+			}
+			if ((live.pricePer1kCharsUsd ?? null) !== (ready.pricePer1kCharsUsd ?? null)) {
+				return end('changed', { message: CHANGED_MESSAGE });
 			}
 			// A Stop or an expiry closes the connection only until the service
 			// starts answering. The reply is paid for from then on, so it is read
@@ -579,7 +636,7 @@ export async function narrate(
 						model: ready.voice.model,
 						format: ready.voice.format,
 						pricePer1kCharsUsd: ready.pricePer1kCharsUsd,
-						spendCapUsd: ready.spendCapUsd,
+						spendCapUsd: live.spendCapUsd,
 						text: chunk.text,
 						previousIds,
 						timeZone: input.timeZone,
@@ -606,6 +663,8 @@ export async function narrate(
 				bytes = await readWhole(spoken.spoken.audio, {
 					idleMs: deps.idleMs ?? (await speechIdleTimeoutMs(ready.connection.endpoint)),
 					deadlineMs: deps.deadlineMs ?? DRAIN_DEADLINE_MS,
+					stopped: signal,
+					stoppedMs: deps.stoppedMs ?? STOPPED_READ_MS,
 					stopUpstream: () => upstream.abort()
 				});
 			} catch {
@@ -655,7 +714,8 @@ export async function narrate(
 			}
 			previousIds = nextIds(previousIds, spoken.spoken.requestId);
 		}
-		if (sceneGone) {
+		// Trashed while its last paragraph was read.
+		if (sceneGone || !(await sceneIsLive(db, sceneId))) {
 			await dropScene();
 			continue;
 		}

@@ -21,7 +21,9 @@
 //   to the first paragraph. It is offered whenever it would change something
 //   (see canStop).
 // - With no service voice found on open and no voices in the browser, there
-//   is nothing to read with: Play does nothing (noVoice).
+//   is nothing to read with: Play does nothing (noVoice). When the lookup on
+//   open failed but the browser has voices, a device voice reads and the
+//   player says the voice settings could not be reached (lookupFailed).
 // - A switch between the service voice and a device voice while reading or
 //   paused stops at the current paragraph (the two cannot hand over midway);
 //   the next Play starts that paragraph with the new voice. During the save
@@ -34,7 +36,8 @@
 
 export type Voice = 'service' | 'device';
 
-// loading: the service voice is being looked up on open; Play waits for it.
+// loading: the service voice is being looked up on open; Play does nothing
+// until the lookup answers.
 // saving: Play is waiting for the editor's pending save.
 // starting: reading the text in for a fresh start (within one dispatch).
 // failed: stopped at a paragraph that could not be spoken.
@@ -67,6 +70,8 @@ export type PlayerState = {
 	// of its own, so there is nothing to read with: 'unreachable' when the
 	// lookup failed, 'none' when it found none.
 	noVoice: 'unreachable' | 'none' | null;
+	// The lookup on open failed, so any service voice is left out.
+	lookupFailed: boolean;
 };
 
 export type PlayerEvent =
@@ -122,7 +127,8 @@ export function initialPlayer({
 		empty: false,
 		slowSave: false,
 		voicePicked: false,
-		noVoice: null
+		noVoice: null,
+		lookupFailed: false
 	};
 }
 
@@ -278,7 +284,8 @@ export function stepPlayer(
 								? null
 								: event.unreachable
 									? 'unreachable'
-									: 'none'
+									: 'none',
+						lookupFailed: !event.available && !!event.unreachable
 					},
 					effects: []
 				};

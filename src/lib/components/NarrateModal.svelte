@@ -5,6 +5,7 @@
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startNarration } from '#lib/assistant-actions';
 	import Icon from './Icon.svelte';
+	import FormStatus from './FormStatus.svelte';
 
 	// Asks before narrating a chapter or a whole story ahead of time: what it
 	// would send to the voice service and cost (only what is not saved yet),
@@ -152,7 +153,7 @@
 		</div>
 		<div class="modal-body" aria-live="polite">
 			{#if loadError}
-				<p class="form-error">{loadError}</p>
+				<FormStatus error={loadError} live />
 			{:else if !estimate}
 				<p class="narrate-line">Working out the cost...</p>
 			{:else if !estimate.available}
@@ -199,9 +200,7 @@
 					</p>
 				{/if}
 			{/if}
-			{#if note}
-				<p class="form-error">{note}</p>
-			{/if}
+			<FormStatus error={note || null} live />
 		</div>
 		<div class="modal-foot">
 			<div class="modal-foot-note">Follow it in Background jobs.</div>

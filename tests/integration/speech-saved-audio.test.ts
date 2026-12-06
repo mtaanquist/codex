@@ -457,6 +457,31 @@ describe('saved audio edge cases', () => {
 		expect(calls).toBe(1);
 	});
 
+	it('saves a reply when the listener goes away while the usage is settled', async () => {
+		const controller = new AbortController();
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'r' });
+			res.write('PART');
+			setTimeout(() => controller.abort(), 100);
+			setTimeout(() => res.end('REST'), 500);
+		};
+		// Settling takes a while, so the listener leaves during it.
+		await pool.query(`create function test_slow_settle() returns trigger language plpgsql as $$
+			begin perform pg_sleep(0.3); return new; end $$`);
+		await pool.query(`create trigger test_slow_settle before update on speech_usage
+			for each row execute function test_slow_settle()`);
+		try {
+			const res = await listen(0, { signal: controller.signal });
+			await res.body!.cancel();
+			await vi.waitFor(async () => expect(await savedRows()).toHaveLength(1), { timeout: 3000 });
+			expect([...objects.values()].map(String)).toEqual(['PARTREST']);
+			expect(calls).toBe(1);
+		} finally {
+			await pool.query('drop trigger if exists test_slow_settle on speech_usage');
+			await pool.query('drop function if exists test_slow_settle()');
+		}
+	});
+
 	it('closes the request when the listener goes away before any reply', async () => {
 		let closed = false;
 		const controller = new AbortController();
