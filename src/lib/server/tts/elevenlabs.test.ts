@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { EgressDeniedError, egressHttpRequest } from '../llm/egress';
+import { EgressDeniedError, EgressTimeoutError, egressHttpRequest } from '../llm/egress';
 import {
 	ELEVENLABS_DEFAULT_FORMAT,
 	ELEVENLABS_DEFAULT_MODEL,
@@ -190,6 +190,69 @@ describe('elevenLabsProvider.synthesize', () => {
 		await upstreamClosed;
 	});
 
+	it('reports a stop after the audio started as the abort, not a fault', async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg' });
+			res.write(Buffer.from([1]));
+		};
+		const controller = new AbortController();
+		const result = await elevenLabsProvider.synthesize(
+			{ text: 'Hi', voice: 'v' },
+			conn,
+			http,
+			controller.signal
+		);
+		const reader = result.audio.getReader();
+		await reader.read();
+		const stop = new Error('stopped');
+		stop.name = 'AbortError';
+		controller.abort(stop);
+		const err = await reader.read().then(
+			() => null,
+			(e: unknown) => e
+		);
+		expect(err).toBe(stop);
+	});
+
+	it('reports a service that goes silent partway as interrupted', async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg' });
+			res.write(Buffer.from([1]));
+		};
+		const result = await elevenLabsProvider.synthesize(
+			{ text: 'Hi', voice: 'v' },
+			conn,
+			egressHttpRequest({ policy: 'open', allowlist: [] }, 100)
+		);
+		const err = await rejection(readAll(result.audio));
+		expect(err.kind).toBe('interrupted');
+		expect(err.cause).toBeInstanceOf(EgressTimeoutError);
+	});
+
+	it('reads the request id from x-request-id when request-id is missing', async () => {
+		handler = (_req, res) =>
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'x-request-id': 'x-1' }).end('x');
+		const result = await elevenLabsProvider.synthesize({ text: 'Hi', voice: 'v' }, conn, http);
+		await readAll(result.audio);
+		expect(result.requestId).toBe('x-1');
+	});
+
+	it('sends no continuity ids to Eleven v3', async () => {
+		handler = (_req, res) => res.writeHead(200, { 'content-type': 'audio/mpeg' }).end('x');
+		const result = await elevenLabsProvider.synthesize(
+			{
+				text: 'Hi',
+				voice: 'v',
+				options: { model: 'eleven_v3' },
+				continuity: { previousRequestIds: ['p1'], nextRequestIds: ['n1'] }
+			},
+			conn,
+			http
+		);
+		await readAll(result.audio);
+		expect(JSON.parse(seen[0].body)).toEqual({ text: 'Hi', model_id: 'eleven_v3' });
+	});
+
 	it('refuses a 200 that is not audio', async () => {
 		handler = (_req, res) => json(res, 200, { detail: 'nope' });
 		const err = await rejection(
@@ -319,6 +382,29 @@ describe('elevenLabsProvider.listVoices', () => {
 		expect(seen[0].headers['xi-api-key']).toBe('xi-test-key');
 	});
 
+	it('refuses a voices reply that is not a list', async () => {
+		handler = (_req, res) => json(res, 200, { voices: 'none' });
+		expect((await rejection(elevenLabsProvider.listVoices(conn, http))).kind).toBe('bad-reply');
+		handler = (_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<html>');
+		expect((await rejection(elevenLabsProvider.listVoices(conn, http))).kind).toBe('bad-reply');
+	});
+
+	it('reports a stop while reading the list as the abort', async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'application/json' });
+			res.write('{"voices": [');
+		};
+		const controller = new AbortController();
+		const pending = elevenLabsProvider.listVoices(conn, http, controller.signal);
+		setTimeout(() => controller.abort(), 30);
+		const err = await pending.then(
+			() => null,
+			(e: unknown) => e
+		);
+		expect(err).not.toBeInstanceOf(SpeechProviderError);
+		expect((err as Error).name).toBe('AbortError');
+	});
+
 	it('maps a bad key to auth', async () => {
 		handler = (_req, res) => json(res, 401, { detail: { status: 'invalid_api_key' } });
 		const err = await rejection(elevenLabsProvider.listVoices(conn, http));
@@ -345,6 +431,12 @@ describe('elevenLabsProvider.remainingCredits', () => {
 		expect(seen[0].method).toBe('GET');
 		expect(seen[0].url).toBe('/v1/user/subscription');
 		expect(seen[0].headers['xi-api-key']).toBe('xi-test-key');
+	});
+
+	it('refuses a null limit rather than reading it as zero', async () => {
+		handler = (_req, res) => json(res, 200, { character_count: 0, character_limit: null });
+		const err = await rejection(elevenLabsProvider.remainingCredits!(conn, http));
+		expect(err.kind).toBe('bad-reply');
 	});
 
 	it('refuses a reply without the counts', async () => {

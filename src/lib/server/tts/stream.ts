@@ -14,6 +14,17 @@ function passesThrough(err: unknown): boolean {
 	);
 }
 
+// After an abort Node reports the cut connection as a plain reset, which
+// would read as the service failing. Report it as the abort it was, so a
+// writer's stop is never taken for a fault worth retrying.
+export function abortReason(signal: AbortSignal | undefined): unknown {
+	if (!signal?.aborted) return undefined;
+	if (signal.reason !== undefined) return signal.reason;
+	const err = new Error('The request was cancelled.');
+	err.name = 'AbortError';
+	return err;
+}
+
 // Send through the given (egress-guarded) transport, turning a failure to
 // connect into an 'unreachable' error.
 export async function sendRequest(
@@ -24,6 +35,7 @@ export async function sendRequest(
 	try {
 		return await http(url, init);
 	} catch (err) {
+		if (init.signal?.aborted) throw abortReason(init.signal);
 		if (passesThrough(err)) throw err;
 		throw new SpeechProviderError('unreachable', { cause: err });
 	}
@@ -33,7 +45,10 @@ export async function sendRequest(
 // slow consumer applies backpressure upstream. A body that fails partway makes
 // the stream error rather than end, so a cut-off file is never taken for a
 // whole one; cancelling the stream closes the upstream response.
-export function audioStream(body: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+export function audioStream(
+	body: AsyncIterable<Uint8Array>,
+	signal?: AbortSignal
+): ReadableStream<Uint8Array> {
 	const iterator = body[Symbol.asyncIterator]();
 	return new ReadableStream<Uint8Array>({
 		async pull(controller) {
@@ -42,9 +57,11 @@ export function audioStream(body: AsyncIterable<Uint8Array>): ReadableStream<Uin
 				if (done) controller.close();
 				else controller.enqueue(value instanceof Uint8Array ? value : new Uint8Array(value));
 			} catch (err) {
-				controller.error(
-					passesThrough(err) ? err : new SpeechProviderError('interrupted', { cause: err })
-				);
+				if (signal?.aborted) controller.error(abortReason(signal));
+				else
+					controller.error(
+						passesThrough(err) ? err : new SpeechProviderError('interrupted', { cause: err })
+					);
 			}
 		},
 		async cancel() {

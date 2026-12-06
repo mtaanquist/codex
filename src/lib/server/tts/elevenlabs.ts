@@ -9,7 +9,7 @@ import {
 	type Synthesis,
 	type SynthesisRequest
 } from './types.ts';
-import { audioStream, sendRequest } from './stream.ts';
+import { abortReason, audioStream, sendRequest } from './stream.ts';
 
 // The ElevenLabs adapter. The endpoint comes from the connection like the
 // Assistant adapters, so the settings layer stores ELEVENLABS_BASE_URL and
@@ -42,8 +42,12 @@ export function elevenLabsCharacterLimit(model: string): number {
 // hours are ignored by the service.
 const MAX_CONTINUITY_IDS = 3;
 
-// /v2/voices pages at 100 at most. The cap only stops a misbehaving server
-// from looping forever; 50 pages is 5,000 voices.
+const NO_STITCHING_MODELS: ReadonlySet<string> = new Set(['eleven_v3']);
+
+// /v2/voices pages at 100 at most. The cap stops a misbehaving server from
+// looping forever; 50 pages is 5,000 voices. A workspace past that gets the
+// first 5,000 on purpose: a picker that long is unusable anyway, and failing
+// the whole list would leave the writer with none.
 const VOICES_PAGE_SIZE = 100;
 const MAX_VOICE_PAGES = 50;
 
@@ -111,21 +115,27 @@ export function errorFromReply(
 	return new SpeechProviderError(kind, { status, detail: message });
 }
 
-async function failIfNotOk(res: HttpResponse, context: 'voice' | 'account'): Promise<void> {
+async function failIfNotOk(
+	res: HttpResponse,
+	context: 'voice' | 'account',
+	signal?: AbortSignal
+): Promise<void> {
 	if (res.status >= 200 && res.status < 300) return;
 	let text = '';
 	try {
 		text = await res.text();
 	} catch {
-		// The status alone is enough to classify.
+		if (signal?.aborted) throw abortReason(signal);
+		// Otherwise the status alone is enough to classify.
 	}
 	throw errorFromReply(res.status, text, context);
 }
 
-async function readJson<T>(res: HttpResponse): Promise<T> {
+async function readJson<T>(res: HttpResponse, signal?: AbortSignal): Promise<T> {
 	try {
 		return JSON.parse(await res.text()) as T;
 	} catch (cause) {
+		if (signal?.aborted) throw abortReason(signal);
 		throw new SpeechProviderError('bad-reply', { status: res.status, cause });
 	}
 }
@@ -202,12 +212,12 @@ export const elevenLabsProvider: SpeechProvider = {
 				headers: headers(conn),
 				signal
 			});
-			await failIfNotOk(res, 'account');
+			await failIfNotOk(res, 'account', signal);
 			const body = await readJson<{
 				voices?: unknown;
 				has_more?: unknown;
 				next_page_token?: unknown;
-			}>(res);
+			}>(res, signal);
 			if (!Array.isArray(body.voices)) throw new SpeechProviderError('bad-reply');
 			for (const raw of body.voices as VoiceWire[]) {
 				const voice = toVoice(raw);
@@ -222,8 +232,11 @@ export const elevenLabsProvider: SpeechProvider = {
 	async synthesize(req: SynthesisRequest, conn, http, signal): Promise<Synthesis> {
 		const model = req.options?.model || ELEVENLABS_DEFAULT_MODEL;
 		const format = req.options?.format || ELEVENLABS_DEFAULT_FORMAT;
-		const previous = lastIds(req.continuity?.previousRequestIds);
-		const next = firstIds(req.continuity?.nextRequestIds);
+		// Request stitching is not listed for Eleven v3, so its ids are not sent
+		// there rather than risk a refused request.
+		const stitch = !NO_STITCHING_MODELS.has(model);
+		const previous = stitch ? lastIds(req.continuity?.previousRequestIds) : undefined;
+		const next = stitch ? firstIds(req.continuity?.nextRequestIds) : undefined;
 		const body = JSON.stringify({
 			text: req.text,
 			model_id: model,
@@ -240,14 +253,14 @@ export const elevenLabsProvider: SpeechProvider = {
 			body,
 			signal
 		});
-		await failIfNotOk(res, 'voice');
+		await failIfNotOk(res, 'voice', signal);
 		const replyType = res.headers['content-type'];
 		if (!looksLikeAudio(replyType)) {
 			let detail: string | undefined;
 			try {
 				detail = (await res.text()).slice(0, 300);
 			} catch {
-				// Nothing more to report.
+				if (signal?.aborted) throw abortReason(signal);
 			}
 			throw new SpeechProviderError('bad-reply', { status: res.status, detail });
 		}
@@ -255,11 +268,11 @@ export const elevenLabsProvider: SpeechProvider = {
 		const reported = costHeader ? Number(costHeader) : NaN;
 		const charactersReported = Number.isInteger(reported) && reported >= 0;
 		return {
-			audio: audioStream(res.body),
+			audio: audioStream(res.body, signal),
 			contentType: replyType || contentTypeFor(format),
 			model,
 			format,
-			requestId: res.headers['request-id'] || null,
+			requestId: res.headers['request-id'] || res.headers['x-request-id'] || null,
 			charactersBilled: charactersReported ? reported : countCharacters(req.text),
 			charactersReported
 		};
@@ -271,23 +284,33 @@ export const elevenLabsProvider: SpeechProvider = {
 			headers: headers(conn),
 			signal
 		});
-		await failIfNotOk(res, 'account');
+		await failIfNotOk(res, 'account', signal);
 		const body = await readJson<{
 			character_count?: unknown;
 			character_limit?: unknown;
 			next_character_count_reset_unix?: unknown;
-		}>(res);
-		const used = Number(body.character_count);
-		const limit = Number(body.character_limit);
-		if (!Number.isFinite(used) || !Number.isFinite(limit)) {
+		}>(res, signal);
+		// Checked as numbers, not coerced: Number(null) is 0, which would read a
+		// missing limit as no credits left.
+		const used = body.character_count;
+		const limit = body.character_limit;
+		if (
+			typeof used !== 'number' ||
+			typeof limit !== 'number' ||
+			!Number.isFinite(used) ||
+			!Number.isFinite(limit)
+		) {
 			throw new SpeechProviderError('bad-reply', { status: res.status });
 		}
-		const reset = Number(body.next_character_count_reset_unix);
+		const reset = body.next_character_count_reset_unix;
 		return {
 			used,
 			limit,
 			remaining: Math.max(0, limit - used),
-			resetsAt: Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000) : null
+			resetsAt:
+				typeof reset === 'number' && Number.isFinite(reset) && reset > 0
+					? new Date(reset * 1000)
+					: null
 		};
 	}
 };

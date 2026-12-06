@@ -56,7 +56,8 @@ export type SynthesisRequest = {
 export type Synthesis = {
 	// The audio bytes as they arrive. Errors partway through (the service
 	// dropped the connection) make the stream error with a SpeechProviderError
-	// of kind 'interrupted'; it never just ends short. Cancelling it closes the
+	// of kind 'interrupted'; it never just ends short. Aborting the signal
+	// errors it with the abort reason instead. Cancelling it closes the
 	// upstream request.
 	audio: ReadableStream<Uint8Array>;
 	contentType: string;
@@ -126,7 +127,7 @@ const MESSAGES: Record<SpeechErrorKind, string> = {
 		'The voice service could not find the chosen voice. Pick another voice in your Voice settings.',
 	'too-long': 'The text is too long for one request to this voice model.',
 	rejected: 'The voice service refused the request.',
-	'bad-reply': 'The voice service sent back something that is not audio.',
+	'bad-reply': 'The voice service sent back an answer that could not be read.',
 	interrupted: 'The voice service stopped partway through the audio. Try again.'
 };
 
