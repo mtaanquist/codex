@@ -4,9 +4,20 @@
 	import { refreshAll } from '$app/navigation';
 	import { formatDate, formatDateTime } from '#lib/format';
 	import ExportPanel from '#lib/components/ExportPanel.svelte';
+	import FormStatus from '#lib/components/FormStatus.svelte';
+	import { enhance } from '#lib/enhance';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// Connecting answers with the provider's address rather than a redirect,
+	// which the page policy's form-action 'self' would stop in some browsers.
+	const oidcContinueTo = $derived(
+		form?.scope === 'oidc' && 'continueTo' in form ? form.continueTo : null
+	);
+	$effect(() => {
+		if (oidcContinueTo) window.location.assign(oidcContinueTo);
+	});
 
 	// Adding a passkey is a browser ceremony, not a form post: fetch the
 	// creation options, hand them to the authenticator, post the result back.
@@ -596,23 +607,32 @@
 					{/each}
 				</div>
 			{/if}
-			{#if form?.scope === 'oidc' && form.message}
-				<p class="field-hint" role="alert" style="color:var(--danger-ink);">{form.message}</p>
-			{:else if form?.scope === 'oidc' && 'disconnected' in form && form.disconnected}
-				<p class="field-hint" role="status" style="color:var(--status-final-ink);">Disconnected.</p>
-			{:else if data.oidc.notice}
-				<p
-					class="field-hint"
-					role={data.oidc.notice.ok ? 'status' : 'alert'}
-					style:color={data.oidc.notice.ok ? 'var(--status-final-ink)' : 'var(--danger-ink)'}
-				>
-					{data.oidc.notice.text}
+			{#if oidcContinueTo}
+				<p class="field-hint" role="status">
+					Taking you to {data.oidc.name}. If nothing happens,
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the provider's own address, outside this site -->
+					<a href={oidcContinueTo} rel="noreferrer">continue</a>.
 				</p>
+			{:else}
+				<FormStatus
+					block
+					error={form?.scope === 'oidc' && 'message' in form && form.message
+						? form.message
+						: data.oidc.notice && !data.oidc.notice.ok
+							? data.oidc.notice.text
+							: null}
+					success={form?.scope === 'oidc' && 'disconnected' in form && form.disconnected
+						? 'Disconnected.'
+						: data.oidc.notice?.ok
+							? data.oidc.notice.text
+							: null}
+				/>
 			{/if}
 			{#if data.oidc.canConnect}
 				<form
 					method="POST"
 					action="?/connectOidc"
+					use:enhance
 					class="settings-actions"
 					style="justify-content:flex-start;"
 				>

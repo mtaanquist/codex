@@ -1,4 +1,4 @@
-import { redirect } from '@sveltejs/kit';
+import { redirect, type Cookies } from '@sveltejs/kit';
 import type { RequestEvent, RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { logEvent } from '#lib/server/log';
@@ -10,6 +10,8 @@ import {
 	finishOidcFlow,
 	OIDC_CHALLENGE_COOKIE,
 	OIDC_CHALLENGE_COOKIE_PATH,
+	OIDC_LINK_RESULT_COOKIE,
+	OIDC_LINK_RESULT_COOKIE_OPTIONS,
 	oidcConfiguration,
 	oidcErrorFields,
 	oidcRedirectUri,
@@ -27,23 +29,24 @@ function backToLogin(code: OidcErrorCode): never {
 	redirect(303, `/login?oidc_error=${code}`);
 }
 
-function backToSecurity(code: OidcLinkCode): never {
-	redirect(303, `/account/security?oidc=${code}#security-provider`);
+function backToSecurity(cookies: Cookies, code: OidcLinkCode): never {
+	cookies.set(OIDC_LINK_RESULT_COOKIE, code, OIDC_LINK_RESULT_COOKIE_OPTIONS);
+	redirect(303, '/account/security#security-provider');
 }
 
 // A connect started from Account > Security: the challenge names the account
 // it was started for, and only that account, signed in here, may finish it.
 async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promise<never> {
-	const { url, getClientAddress, locals } = event;
+	const { url, getClientAddress, locals, cookies } = event;
 	const ip = getClientAddress();
 	const userId = locals.user?.id ?? null;
 	if (!userId || !challengeIsFor(challenge, 'link', userId)) {
 		logEvent('warn', 'oidc.link_failed', { reason: 'wrong_user', userId, ip });
 		if (!userId) backToLogin('expired');
-		backToSecurity('expired');
+		backToSecurity(cookies, 'expired');
 	}
 	const config = await oidcConfiguration();
-	if (!config) backToSecurity('unavailable');
+	if (!config) backToSecurity(cookies, 'unavailable');
 	let claims: OidcClaims;
 	try {
 		claims = await finishOidcFlow(config, challenge, oidcRedirectUri(publicOrigin(url)), url);
@@ -55,6 +58,7 @@ async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promis
 			...oidcErrorFields(err)
 		});
 		backToSecurity(
+			cookies,
 			err instanceof AuthorizationResponseError && err.error === 'access_denied'
 				? 'cancelled'
 				: 'failed'
@@ -68,7 +72,7 @@ async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promis
 			issuer: claims.issuer,
 			ip
 		});
-		backToSecurity(result.reason);
+		backToSecurity(cookies, result.reason);
 	}
 	logEvent('info', 'oidc.linked', {
 		userId,
@@ -76,7 +80,7 @@ async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promis
 		issuer: claims.issuer,
 		ip
 	});
-	backToSecurity('linked');
+	backToSecurity(cookies, 'linked');
 }
 
 // Step two: the provider sends the browser back here. The sealed cookie from

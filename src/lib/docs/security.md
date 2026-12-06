@@ -33,14 +33,15 @@ passkey instead" signs you in with any passkey registered to the account.
 
 ## Sign-in provider
 
-If whoever runs this instance has set up an outside sign-in provider, the sign-in
-page shows a button for it, and the Security section has a Sign-in provider part.
-To use it with your account, enter your password (and your authenticator code if
-two-factor is on), select Connect followed by the provider's name, and sign in at the provider. Once connected,
-you can sign in with the provider's button instead of your password. Signing in
-through the provider does not ask for your authenticator code. Each account can
-connect one provider account, and a provider account can be connected to only one
-account here. To stop using it, select Disconnect and enter your password.
+If whoever runs this instance has set up an outside sign-in provider, the
+sign-in page shows a button for it, and the Security section has a Sign-in
+provider part. To use it with your account, enter your password (and your
+authenticator code if two-factor is on), select Connect followed by the
+provider's name, and sign in at the provider. Once connected, you can sign in
+with the provider's button instead of your password. Signing in through the
+provider does not ask for your authenticator code. Each account can connect one
+provider account, and a provider account can be connected to only one account
+here. To stop using it, select Disconnect and enter your password.
 
 ## Sign-in link
 

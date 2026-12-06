@@ -460,7 +460,9 @@ export type UnlinkResult =
 
 // Removes an identity from the account, but only while another way to sign in
 // remains: a password or a passkey. The account row is locked so two removals
-// at once cannot both pass the check.
+// at once cannot both pass the check; anything else that removes a way to sign
+// in (a passkey, the password) must lock the same users row before its own
+// check.
 export async function unlinkIdentity(
 	db: Database,
 	userId: string,
@@ -498,9 +500,40 @@ export async function unlinkIdentity(
 }
 
 // What the Security page says after a connect attempt comes back from the
-// provider. Only these codes are shown, as on the login page.
+// provider. The callback leaves the code in a short-lived cookie that the
+// page reads once, so a link cannot put a result on the page; the cookie only
+// ever holds one of these codes.
 export type OidcLinkCode =
 	'linked' | 'taken' | 'already_linked' | 'expired' | 'cancelled' | 'failed' | 'unavailable';
+
+export const OIDC_LINK_RESULT_COOKIE = 'oidc_link_result';
+export const OIDC_LINK_RESULT_COOKIE_OPTIONS = {
+	path: '/account',
+	httpOnly: true,
+	sameSite: 'lax',
+	maxAge: 60
+} as const;
+
+const LINK_CODES: ReadonlySet<string> = new Set([
+	'linked',
+	'taken',
+	'already_linked',
+	'expired',
+	'cancelled',
+	'failed',
+	'unavailable'
+]);
+
+// Reads and clears the result cookie: the code, or null when there is none.
+export function takeOidcLinkResult(cookies: {
+	get(name: string): string | undefined;
+	delete(name: string, opts: { path: string }): void;
+}): OidcLinkCode | null {
+	const value = cookies.get(OIDC_LINK_RESULT_COOKIE);
+	if (value === undefined) return null;
+	cookies.delete(OIDC_LINK_RESULT_COOKIE, { path: OIDC_LINK_RESULT_COOKIE_OPTIONS.path });
+	return LINK_CODES.has(value) ? (value as OidcLinkCode) : null;
+}
 
 export function oidcLinkMessage(
 	code: string | null,
@@ -517,7 +550,7 @@ export function oidcLinkMessage(
 		case 'already_linked':
 			return {
 				ok: false,
-				text: `A ${providerName} account is already connected. Disconnect it first to connect a different one.`
+				text: `This account is already connected to ${providerName}. Disconnect it first to connect a different ${providerName} account.`
 			};
 		case 'expired':
 			return {

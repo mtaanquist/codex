@@ -1,4 +1,4 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { error, fail, redirect, type Cookies } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions, PageServerLoad } from './$types';
@@ -109,6 +109,7 @@ import {
 	oidcRedirectUri,
 	oidcSettings,
 	startOidcFlow,
+	takeOidcLinkResult,
 	unlinkIdentity
 } from '#lib/server/oidc';
 import QRCode from 'qrcode';
@@ -165,7 +166,7 @@ async function confirmIdentity(userId: string, data: FormData, scope: string) {
 	return null;
 }
 
-export const load: PageServerLoad = async ({ locals, params, url }) => {
+export const load: PageServerLoad = async ({ locals, params, url, cookies }) => {
 	// Profile rests on /account itself; the other sections have their own page.
 	if (
 		params.section !== undefined &&
@@ -272,7 +273,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		totpSetup,
 		passkeys: await listPasskeys(db, user.id),
 		passkeysAvailable: secretsAvailable(),
-		oidc: await oidcSecurityView(user.id, totp.status === 'on', url),
+		oidc: await oidcSecurityView(user.id, totp.status === 'on', cookies),
 		exports: await listUserExports(db, user.id, { scope: 'account' }),
 		// The Invites section: how many codes the admin has granted, and the
 		// ones already generated. The section hides while both are empty.
@@ -294,7 +295,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 
 // The provider block on Security: shown while a provider is configured or an
 // identity is still connected, so a left-over one can be disconnected.
-async function oidcSecurityView(userId: string, needsCode: boolean, url: URL) {
+async function oidcSecurityView(userId: string, needsCode: boolean, cookies: Cookies) {
 	const settings = oidcSettings();
 	const identities = (await listIdentities(db, userId)).map((identity) => ({
 		...identity,
@@ -314,7 +315,8 @@ async function oidcSecurityView(userId: string, needsCode: boolean, url: URL) {
 		identities,
 		canDisconnect: otherMethod,
 		needsCode,
-		notice: settings ? oidcLinkMessage(url.searchParams.get('oidc'), settings.name) : null
+		// Read once, even with no provider configured, so it does not linger.
+		notice: oidcLinkMessage(takeOidcLinkResult(cookies), settings?.name ?? 'The provider')
 	};
 }
 
@@ -1049,11 +1051,15 @@ export const actions: Actions = {
 		const { url: target, cookie } = await startOidcFlow(config, {
 			purpose: 'link',
 			userId,
-			redirectUri: oidcRedirectUri(publicOrigin(url))
+			redirectUri: oidcRedirectUri(publicOrigin(url)),
+			// A fresh sign-in at the provider, so a provider session someone else
+			// left open on this browser is not connected without a word.
+			extraParameters: { prompt: 'login' }
 		});
 		cookies.set(OIDC_CHALLENGE_COOKIE, cookie, OIDC_COOKIE_OPTIONS);
-		// The provider's own authorization endpoint, from its discovery document.
-		redirect(303, target.href, { external: true });
+		// The page policy's form-action 'self' stops some browsers following a
+		// redirect off-site after a form post, so the page navigates there.
+		return { scope: 'oidc', continueTo: target.href };
 	},
 	disconnectOidc: async ({ request, locals }) => {
 		const userId = locals.user!.id;

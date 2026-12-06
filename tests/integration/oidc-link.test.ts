@@ -101,7 +101,10 @@ async function callback(jar: Jar, params: Record<string, string>, userId: string
 			request: { headers: new Headers({ 'user-agent': 'vitest' }) }
 		});
 	} catch (err) {
-		if (isRedirect(err)) return err.location;
+		// Where the browser goes, and the result left for the Security page.
+		if (isRedirect(err)) {
+			return { location: err.location, result: jar.get(oidc.OIDC_LINK_RESULT_COOKIE) };
+		}
 		throw err;
 	}
 	throw new Error('expected a redirect');
@@ -111,9 +114,11 @@ async function callback(jar: Jar, params: Record<string, string>, userId: string
 async function startConnect(userId: string) {
 	const jar = cookieJar();
 	const { location, result } = await action('connectOidc', userId, { password: PASSWORD }, jar);
-	expect(result).toBeUndefined();
-	expect(location?.startsWith(`${provider.issuer}/authorize?`)).toBe(true);
-	return { jar, authorizeUrl: location! };
+	// Answered with the address, not a redirect: the page navigates there.
+	expect(location).toBeUndefined();
+	const continueTo = (result as { continueTo?: string } | undefined)?.continueTo;
+	expect(continueTo?.startsWith(`${provider.issuer}/authorize?`)).toBe(true);
+	return { jar, authorizeUrl: continueTo! };
 }
 
 // The whole connect: start as `userId`, sign in at the provider as `claims`,
@@ -128,7 +133,11 @@ async function connectAs(
 	return await callback(jar, { code, state }, sessionUserId);
 }
 
-const linked = (code: string) => `/account/security?oidc=${code}#security-provider`;
+const linked = (code: string) => ({
+	location: '/account/security#security-provider',
+	result: code
+});
+const toLogin = (code: string) => ({ location: `/login?oidc_error=${code}`, result: undefined });
 
 async function makeUser(email: string, overrides: Partial<typeof users.$inferInsert> = {}) {
 	const [user] = await db
@@ -180,8 +189,8 @@ afterEach(() => {
 describe('connecting a provider', () => {
 	it('stores the identity for the signed-in account, which can then sign in with it', async () => {
 		const userId = await makeUser('writer@example.com');
-		const location = await connectAs(userId, { sub: 'sub-1', email: 'me@provider.test' });
-		expect(location).toBe(linked('linked'));
+		const outcome = await connectAs(userId, { sub: 'sub-1', email: 'me@provider.test' });
+		expect(outcome).toEqual(linked('linked'));
 		const [identity] = await identitiesOf(userId);
 		expect(identity).toMatchObject({
 			issuer: provider.issuer,
@@ -198,9 +207,11 @@ describe('connecting a provider', () => {
 
 	it('binds the challenge to the account and its purpose', async () => {
 		const userId = await makeUser('bound@example.com');
-		const { jar } = await startConnect(userId);
+		const { jar, authorizeUrl } = await startConnect(userId);
 		const challenge = oidc.openOidcChallenge(jar.get(oidc.OIDC_CHALLENGE_COOKIE))!;
 		expect(challenge).toMatchObject({ purpose: 'link', userId });
+		// A fresh sign-in at the provider, not a session left open there.
+		expect(new URL(authorizeUrl).searchParams.get('prompt')).toBe('login');
 	});
 
 	it('asks for the password first, through the shared re-auth throttle', async () => {
@@ -241,7 +252,7 @@ describe('connecting a provider', () => {
 			.insert(userIdentities)
 			.values({ userId: ownerId, issuer: provider.issuer, subject: 'sub-taken' });
 		const userId = await makeUser('second@example.com');
-		expect(await connectAs(userId, { sub: 'sub-taken' })).toBe(linked('taken'));
+		expect(await connectAs(userId, { sub: 'sub-taken' })).toEqual(linked('taken'));
 		expect(await identitiesOf(userId)).toHaveLength(0);
 		expect(await identitiesOf(ownerId)).toHaveLength(1);
 		const text = oidc.oidcLinkMessage('taken', 'Test ID')!.text;
@@ -264,7 +275,7 @@ describe('connecting a provider', () => {
 			.insert(userIdentities)
 			.values({ userId, issuer: provider.issuer, subject: 'sub-other-tab' });
 		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-new' });
-		expect(await callback(jar, { code, state }, userId)).toBe(linked('already_linked'));
+		expect(await callback(jar, { code, state }, userId)).toEqual(linked('already_linked'));
 		const rows = await identitiesOf(userId);
 		expect(rows.map((row) => row.subject)).toEqual(['sub-other-tab']);
 	});
@@ -272,7 +283,7 @@ describe('connecting a provider', () => {
 	it('refuses a connect finished by a different signed-in account', async () => {
 		const starter = await makeUser('starter@example.com');
 		const other = await makeUser('other@example.com');
-		expect(await connectAs(starter, { sub: 'sub-x' }, other)).toBe(linked('expired'));
+		expect(await connectAs(starter, { sub: 'sub-x' }, other)).toEqual(linked('expired'));
 		expect(await identitiesOf(starter)).toHaveLength(0);
 		expect(await identitiesOf(other)).toHaveLength(0);
 		expect(logs.some((line) => line.includes('wrong_user'))).toBe(true);
@@ -280,7 +291,7 @@ describe('connecting a provider', () => {
 
 	it('refuses a connect finished with no one signed in', async () => {
 		const starter = await makeUser('signedout@example.com');
-		expect(await connectAs(starter, { sub: 'sub-y' }, null)).toBe('/login?oidc_error=expired');
+		expect(await connectAs(starter, { sub: 'sub-y' }, null)).toEqual(toLogin('expired'));
 		expect(await identitiesOf(starter)).toHaveLength(0);
 	});
 
@@ -288,7 +299,7 @@ describe('connecting a provider', () => {
 		const userId = await makeUser('cancel@example.com');
 		const { jar } = await startConnect(userId);
 		const { state } = oidc.openOidcChallenge(jar.get(oidc.OIDC_CHALLENGE_COOKIE))!;
-		expect(await callback(jar, { error: 'access_denied', state }, userId)).toBe(
+		expect(await callback(jar, { error: 'access_denied', state }, userId)).toEqual(
 			linked('cancelled')
 		);
 	});
@@ -300,8 +311,57 @@ describe('connecting a provider', () => {
 		// A signed-out browser holding a link challenge, for an identity that
 		// would sign in to the account.
 		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-z' });
-		expect(await callback(jar, { code, state }, null)).toBe('/login?oidc_error=expired');
+		expect(await callback(jar, { code, state }, null)).toEqual(toLogin('expired'));
 		expect(logs.some((line) => line.includes('login.ok'))).toBe(false);
+	});
+});
+
+describe('linkIdentity', () => {
+	// The checks before the insert can both pass for two requests at once; the
+	// unique indexes then decide. A database whose lookups find nothing stands
+	// in for the second request's stale view.
+	function staleView(): Database {
+		const nothing = { from: () => ({ where: async () => [] }) };
+		return Object.create(db, { select: { value: () => nothing } }) as Database;
+	}
+
+	it('says taken when the insert meets an identity another account just stored', async () => {
+		const ownerId = await makeUser('first@example.com');
+		const userId = await makeUser('late@example.com');
+		await db
+			.insert(userIdentities)
+			.values({ userId: ownerId, issuer: 'https://id.test', subject: 's' });
+		expect(
+			await oidc.linkIdentity(staleView(), userId, {
+				issuer: 'https://id.test',
+				subject: 's',
+				email: null
+			})
+		).toEqual({ ok: false, reason: 'taken' });
+	});
+
+	it('says already linked when the account just stored one from the provider', async () => {
+		const userId = await makeUser('twotabs@example.com');
+		await db.insert(userIdentities).values({ userId, issuer: 'https://id.test', subject: 'a' });
+		expect(
+			await oidc.linkIdentity(staleView(), userId, {
+				issuer: 'https://id.test',
+				subject: 'b',
+				email: null
+			})
+		).toEqual({ ok: false, reason: 'already_linked' });
+	});
+
+	it('connects exactly one of two accounts racing for the same identity', async () => {
+		const a = await makeUser('race-a@example.com');
+		const b = await makeUser('race-b@example.com');
+		const claims = { issuer: 'https://id.test', subject: 'same', email: null };
+		const results = await Promise.all([
+			oidc.linkIdentity(db, a, claims),
+			oidc.linkIdentity(db, b, claims)
+		]);
+		expect(results.filter((r) => r.ok)).toHaveLength(1);
+		expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, reason: 'taken' }]);
 	});
 });
 
@@ -315,11 +375,12 @@ describe('the Security page', () => {
 			notice: { ok: boolean; text: string } | null;
 		};
 	};
-	async function view(userId: string, query = '') {
+	async function view(userId: string, query = '', jar: Jar = cookieJar()) {
 		const data = (await accountPage.load({
 			locals: { user: { id: userId, email: 'x@example.com', role: 'user' }, session: { id: 's' } },
 			params: { section: 'security' },
-			url: new URL(`/account/security${query}`, ORIGIN)
+			url: new URL(`/account/security${query}`, ORIGIN),
+			cookies: jar
 		} as never)) as View;
 		return data.oidc;
 	}
@@ -333,11 +394,24 @@ describe('the Security page', () => {
 			subject: 'sub-page',
 			email: 'p@provider.test'
 		});
-		const shown = await view(userId, '?oidc=linked');
+		const jar = cookieJar();
+		jar.set(oidc.OIDC_LINK_RESULT_COOKIE, 'linked');
+		const shown = await view(userId, '', jar);
 		expect(shown.canConnect).toBe(false);
 		expect(shown.canDisconnect).toBe(true);
 		expect(shown.identities).toMatchObject([{ providerName: 'Test ID', email: 'p@provider.test' }]);
 		expect(shown.notice?.ok).toBe(true);
+		// Shown once.
+		expect(jar.get(oidc.OIDC_LINK_RESULT_COOKIE)).toBeUndefined();
+		expect((await view(userId, '', jar)).notice).toBeNull();
+	});
+
+	it('shows no result that only the address claims', async () => {
+		const userId = await makeUser('crafted@example.com');
+		expect((await view(userId, '?oidc=linked')).notice).toBeNull();
+		const jar = cookieJar();
+		jar.set(oidc.OIDC_LINK_RESULT_COOKIE, 'made up text');
+		expect((await view(userId, '', jar)).notice).toBeNull();
 	});
 
 	it('shows nothing about a provider when none is configured or connected', async () => {
