@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import * as client from 'openid-client';
+import { endOtherAccess } from './account.ts';
 import { gateAccount, type CredentialResult, type Database } from './auth.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
 import { isUniqueViolation } from './db-errors.ts';
@@ -110,7 +111,13 @@ function discoveryKey(settings: OidcSettings): string {
 }
 
 async function discover(settings: OidcSettings): Promise<client.Configuration> {
-	const execute = settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [];
+	// openid-client checks an ID token's issuer, audience, expiry and nonce on
+	// its own, but its signature (against the provider's published keys) only
+	// with enableNonRepudiationChecks.
+	const execute = [
+		client.enableNonRepudiationChecks,
+		...(settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [])
+	];
 	return await client.discovery(
 		settings.issuer,
 		settings.clientId,
@@ -376,7 +383,8 @@ export async function finishOidcFlow(
 	});
 	const claims = tokens.claims();
 	if (!claims) throw new Error('The provider returned no ID token.');
-	const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+	const text = (value: unknown) =>
+		typeof value === 'string' && value.trim() ? value.trim() : null;
 	let email = text(claims.email);
 	let emailVerified = claims.email_verified === true;
 	// Some providers put the email only in userinfo. Asked only when the ID
@@ -487,8 +495,8 @@ export async function provisionIdentity(
 ): Promise<ProvisionResult> {
 	if (mode === 'none') return { status: 'closed' };
 	if (mode === 'invite') return { status: 'invite_only' };
-	const email = claims.email?.trim().toLowerCase() ?? '';
-	if (providerEmail(email) === null) return { status: 'no_email' };
+	const email = providerEmail(claims.email);
+	if (email === null) return { status: 'no_email' };
 	if (!claims.emailVerified) return { status: 'email_unverified' };
 	const displayName = provisionedDisplayName(claims);
 	const approved = mode === 'open';
@@ -648,11 +656,12 @@ export async function linkIdentity(
 const MAX_EMAIL_LENGTH = 254;
 
 // A provider's email claim as it may be shown or stored: an address of at
-// most 254 characters, or null. The claim is whatever the provider sent, so
-// anything else is left out rather than put on a page.
+// most 254 characters, trimmed and lowercased as sign-up does, or null. The
+// claim is whatever the provider sent, so anything else is left out rather
+// than put on a page.
 export function providerEmail(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
-	const email = value.trim();
+	const email = value.trim().toLowerCase();
 	return email.length <= MAX_EMAIL_LENGTH && EMAIL_RE.test(email) ? email : null;
 }
 
@@ -694,11 +703,14 @@ export type UnlinkResult =
 // remains (a password, a passkey, or an identity at the configured provider),
 // and never the last one at the configured provider of an account with no
 // password (see identityRemoval). Checked with the account row locked (see
-// lockSignInMethods), like every other removal of a way to sign in.
+// lockSignInMethods), like every other removal of a way to sign in. Whoever
+// signed in with the identity is signed out: every session but keepSessionId,
+// and outside access too (see endOtherAccess).
 export async function unlinkIdentity(
 	db: Database,
 	userId: string,
 	identityId: string,
+	keepSessionId: string | null,
 	settings: OidcSettings | null = oidcSettings()
 ): Promise<UnlinkResult> {
 	return await db.transaction(async (tx) => {
@@ -712,6 +724,7 @@ export async function unlinkIdentity(
 			.delete(userIdentities)
 			.where(and(eq(userIdentities.id, identityId), eq(userIdentities.userId, userId)))
 			.returning({ issuer: userIdentities.issuer });
+		await endOtherAccess(tx, userId, keepSessionId);
 		return { ok: true, issuer: removed.issuer } as const;
 	});
 }
@@ -723,6 +736,7 @@ export async function unlinkIdentity(
 export type OidcLinkCode =
 	| 'linked'
 	| 'stale'
+	| 'no_auth_time'
 	| 'taken'
 	| 'already_linked'
 	| 'expired'
@@ -742,6 +756,7 @@ export const OIDC_LINK_RESULT_COOKIE_OPTIONS = {
 const LINK_CODES: ReadonlySet<string> = new Set([
 	'linked',
 	'stale',
+	'no_auth_time',
 	'taken',
 	'already_linked',
 	'expired',
@@ -781,6 +796,11 @@ export function oidcLinkMessage(
 			return {
 				ok: false,
 				text: `${providerName} did not ask you to sign in again, so it was not connected. Sign out of ${providerName}, then try again.`
+			};
+		case 'no_auth_time':
+			return {
+				ok: false,
+				text: `${providerName} did not say when you signed in, so it was not connected. Ask whoever runs this instance to check the ${providerName} settings.`
 			};
 		case 'taken':
 			return {

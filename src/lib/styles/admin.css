@@ -1156,6 +1156,16 @@ a.nav-item {
 .tfa-guard .btn {
 	flex: none;
 }
+/* The "I understand" tick that stands in for the password while a provider
+   confirmation is good (ReauthField). */
+.tfa-guard label.check-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12.5px;
+	white-space: nowrap;
+	cursor: pointer;
+}
 
 /* setup flow */
 .tfa-setup {

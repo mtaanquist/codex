@@ -158,6 +158,7 @@ beforeEach(async () => {
 	configure(provider);
 	provider.discoveryStatus = 0;
 	provider.issParameterSupported = false;
+	provider.signWithUnknownKey = false;
 	logs = [];
 	vi.spyOn(console, 'log').mockImplementation((line: string) => void logs.push(String(line)));
 	vi.spyOn(console, 'error').mockImplementation((line: string) => void logs.push(String(line)));
@@ -430,6 +431,18 @@ describe('refusals', () => {
 		oidc.resetOidcDiscovery();
 		expect((await roundTrip({ sub: 'sub-ip' })).location).toBe('/login?oidc_error=failed');
 		expect(await sessionCount(userId)).toBe(0);
+	});
+
+	it('refuses an ID token not signed with one of the provider keys', async () => {
+		const userId = await makeUser('forged@example.com');
+		await connect(userId, 'sub-forged');
+		provider.signWithUnknownKey = true;
+		const { location, jar } = await roundTrip({ sub: 'sub-forged' });
+		expect(location).toBe('/login?oidc_error=failed');
+		expect(jar.get(SESSION_COOKIE)).toBeUndefined();
+		expect(await sessionCount(userId)).toBe(0);
+		const failed = logs.map((l) => JSON.parse(l)).find((l) => l.event === 'login.failed');
+		expect(failed).toMatchObject({ via: 'oidc', reason: 'provider_response' });
 	});
 
 	it('refuses a code exchanged without the matching PKCE verifier', async () => {

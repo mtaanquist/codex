@@ -303,9 +303,13 @@ provider with these settings:
   endpoint for `email` and `email_verified`, and uses the answer only when its
   `sub` matches the ID token's. Without an email from either, new accounts
   cannot be made.
-- **Fresh sign-in:** to confirm sensitive changes, Codex sends `prompt=login`
-  and `max_age=0` and checks `auth_time`. The provider must honour these and
-  return `auth_time`, or confirming through the provider fails.
+- **Fresh sign-in:** to connect the provider to an account and to confirm
+  sensitive changes, Codex sends `prompt=login` and `max_age=0` and checks
+  `auth_time`. The provider must honour these and return `auth_time` (OpenID
+  Connect requires it when `max_age` is sent), or both connecting and confirming
+  fail; the app logs `oidc.link_failed` or `reauth.failed` with the reason
+  `no_auth_time` when the claim is missing, and `stale` when the sign-in was
+  not fresh.
 - **Client type:** confidential (with a client secret) is the usual choice;
   Codex sends the secret with HTTP Basic authentication
   (`client_secret_basic`) at the token endpoint. A public client (no secret,
@@ -356,8 +360,9 @@ after changing them.
   cannot disconnect the provider, since it is the account's only way to
   confirm changes. If you change or remove `OIDC_ISSUER`, identities at the old
   issuer no longer sign in or confirm anything; owners of accounts with no
-  password then need the password reset email (which needs SMTP) to get back
-  in. Changes that normally ask
+  password then need a password reset link to get back in. Without SMTP set
+  up, the link is written to the worker log instead of sent, so find it there
+  and pass it on. Changes that normally ask
   for the password (email, password, two-factor, passkeys, deletion and the
   like) can be confirmed by signing in again at the provider instead.
 - A new account is made only when the ID token carries an email address with

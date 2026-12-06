@@ -98,10 +98,13 @@ import { listPasskeys, removePasskey } from '#lib/server/passkeys';
 import {
 	checkReauth,
 	REAUTH_GRANT_COOKIE,
+	REAUTH_GRANT_COOKIE_OPTIONS,
 	reauthGrantExpiry,
-	reauthRefusal
+	reauthRefusal,
+	takeReauthError
 } from '#lib/server/reauth';
 import { MIN_PASSWORD } from '#lib/password';
+import { NO_WAY_TO_CONFIRM } from '#lib/reauth';
 import { logEvent } from '#lib/server/log';
 import {
 	accountProvider,
@@ -140,10 +143,6 @@ import {
 } from '#lib/server/mcp/settings';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
 
-// Shown to an account with no password and no usable provider, which has no
-// way to confirm a change here.
-const NO_WAY_TO_CONFIRM =
-	'This account has no password and no sign-in provider. To set a password, sign out, choose "Forgot your password?" on the sign-in page, and follow the link in the email.';
 const NEEDS_PASSWORD_TO_DISCONNECT = 'Set a password first, then you can disconnect this.';
 
 type ReauthEvent = {
@@ -158,21 +157,33 @@ type ReauthEvent = {
 // session cannot brute-force the password through them; passkey registration
 // is gated the same way in its own API endpoint. Returns the failure to answer
 // with, or null to go on.
+// With `acknowledge`, a form sent on a provider confirmation must also carry
+// the "I understand" tick (see ReauthField): the confirm dialog that stands
+// between one click and the action needs JavaScript.
 async function reconfirm(
 	event: ReauthEvent,
 	data: FormData,
 	scope: string,
-	field = 'password'
+	{ field = 'password', acknowledge = false }: { field?: string; acknowledge?: boolean } = {}
 ): Promise<ActionFailure<{ scope: string; message: string }> | null> {
 	const userId = event.locals.user!.id;
 	const outcome = await checkReauth(db, {
 		userId,
 		sessionId: event.locals.session!.id,
 		cookies: event.cookies,
-		password: formText(data, field)
+		password: formText(data, field),
+		usedGrant: formText(data, 'reauthGrant') === '1'
 	});
-	if (outcome.status === 'ok') return null;
-	const provider = outcome.status === 'needs_provider' ? await accountProvider(db, userId) : null;
+	if (outcome.status === 'ok') {
+		if (acknowledge && outcome.via === 'grant' && formText(data, 'understood') !== 'on') {
+			return fail(400, { scope, message: 'Tick "I understand" to go on.' });
+		}
+		return null;
+	}
+	const provider =
+		outcome.status === 'needs_provider' || outcome.status === 'grant_expired'
+			? await accountProvider(db, userId)
+			: null;
 	return fail(outcome.status === 'limited' ? 429 : 400, {
 		scope,
 		message: reauthRefusal(
@@ -338,14 +349,16 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 	};
 };
 
-async function reauthView(userId: string, sessionId: string, cookies: Pick<Cookies, 'get'>) {
+async function reauthView(userId: string, sessionId: string, cookies: Cookies) {
 	const provider = await accountProvider(db, userId);
 	return {
 		hasPassword: await accountHasPassword(db, userId),
 		// Only an identity at the configured provider can confirm; with neither
 		// it nor a password, the page points to the password reset email.
 		provider: provider?.connected ? provider.name : null,
-		grantExpiresAt: reauthGrantExpiry(cookies.get(REAUTH_GRANT_COOKIE), userId, sessionId)
+		grantExpiresAt: reauthGrantExpiry(cookies.get(REAUTH_GRANT_COOKIE), userId, sessionId),
+		// Why the last confirmation with the provider failed, read once.
+		error: takeReauthError(cookies)
 	};
 }
 
@@ -1050,7 +1063,7 @@ export const actions: Actions = {
 	},
 	disableTotp: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'totp');
+		const refused = await reconfirm({ locals, cookies }, data, 'totp', { acknowledge: true });
 		if (refused) return refused;
 		await disableTotp(db, locals.user!.id);
 		return { scope: 'totp', disabled: true };
@@ -1070,7 +1083,9 @@ export const actions: Actions = {
 		const refused = await reconfirm({ locals, cookies }, data, 'passkeys');
 		if (refused) return refused;
 		const id = formText(data, 'passkeyId');
-		const removed = isUuid(id) ? await removePasskey(db, locals.user!.id, id) : 'not_found';
+		const removed = isUuid(id)
+			? await removePasskey(db, locals.user!.id, id, locals.session!.id)
+			: 'not_found';
 		if (removed === 'last_method') {
 			return fail(400, {
 				scope: 'passkeys',
@@ -1166,7 +1181,7 @@ export const actions: Actions = {
 		const refused = await reconfirm({ locals, cookies }, data, 'oidc');
 		if (refused) return refused;
 		const id = formText(data, 'identityId');
-		const result = isUuid(id) ? await unlinkIdentity(db, userId, id) : null;
+		const result = isUuid(id) ? await unlinkIdentity(db, userId, id, locals.session!.id) : null;
 		if (!result?.ok) {
 			return fail(400, {
 				scope: 'oidc',
@@ -1179,6 +1194,8 @@ export const actions: Actions = {
 			});
 		}
 		logEvent('info', 'oidc.unlinked', { userId, identityId: id, issuer: result.issuer });
+		// A confirmation from the provider no longer counts once it is gone.
+		cookies.delete(REAUTH_GRANT_COOKIE, { path: REAUTH_GRANT_COOKIE_OPTIONS.path });
 		return { scope: 'oidc', disconnected: true };
 	},
 	changeEmail: async ({ request, locals, url, cookies }) => {
@@ -1201,7 +1218,9 @@ export const actions: Actions = {
 				message: `Use a password of at least ${MIN_PASSWORD} characters.`
 			});
 		}
-		const refused = await reconfirm({ locals, cookies }, data, 'password', 'currentPassword');
+		const refused = await reconfirm({ locals, cookies }, data, 'password', {
+			field: 'currentPassword'
+		});
 		if (refused) return refused;
 		const result = await setAccountPassword(db, locals.user!.id, locals.session!.id, newPassword);
 		if (!result.ok) return fail(400, { scope: 'password', message: result.reason });
@@ -1227,7 +1246,7 @@ export const actions: Actions = {
 	},
 	deleteAccount: async ({ request, locals, url, cookies }) => {
 		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'delete');
+		const refused = await reconfirm({ locals, cookies }, data, 'delete', { acknowledge: true });
 		if (refused) return refused;
 		const tokenId = await scheduleAccountDeletion(db, locals.user!.id);
 		await queueEmail({ tokenId, to: locals.user!.email, origin: publicOrigin(url) });

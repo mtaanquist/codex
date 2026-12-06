@@ -29,6 +29,8 @@ export type FakeProvider = {
 	discoveryStatus: number;
 	// Whether the metadata says the provider sends the RFC 9207 iss parameter.
 	issParameterSupported: boolean;
+	// Sign ID tokens with a key the JWKS does not publish, as a forger would.
+	signWithUnknownKey: boolean;
 	// Every id_token and code issued, so a test can check none were logged.
 	issued: string[];
 	// userinfo: what the userinfo endpoint answers for the access token this
@@ -87,6 +89,7 @@ export async function startFakeProvider(
 	const clientId = options.clientId ?? 'codex-test';
 	const clientSecret = options.clientSecret === undefined ? 'test-secret' : options.clientSecret;
 	const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+	const forgerKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
 	// A fresh key id with each fresh key, so a client that cached the keys of
 	// an earlier run fetches the new ones rather than failing the signature.
 	const kid = `test-key-${b64url(randomBytes(6))}`;
@@ -101,6 +104,7 @@ export async function startFakeProvider(
 		hits,
 		discoveryStatus: 0,
 		issParameterSupported: false,
+		signWithUnknownKey: false,
 		issued: [],
 		authorize: (authorizationUrl, claims, userinfo) =>
 			issueCode(new URL(authorizationUrl).searchParams, claims, userinfo),
@@ -213,7 +217,11 @@ export async function startFakeProvider(
 			if (challenge !== pending.codeChallenge) {
 				return json(400, { error: 'invalid_grant', error_description: 'pkce' });
 			}
-			const idToken = signJwt(privateKey, kid, pending.claims);
+			const idToken = signJwt(
+				provider.signWithUnknownKey ? forgerKey : privateKey,
+				kid,
+				pending.claims
+			);
 			const accessToken = b64url(randomBytes(16));
 			accessTokens.set(accessToken, pending.userinfo ?? pending.claims);
 			provider.issued.push(idToken, accessToken);

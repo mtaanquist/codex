@@ -41,8 +41,13 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { createSession, verifyCredentials } = await import('#lib/server/auth');
-const { REAUTH_GRANT_COOKIE, REAUTH_GRANT_TTL_MS, REAUTH_LIMIT, sealReauthGrant } =
-	await import('#lib/server/reauth');
+const {
+	REAUTH_GRANT_COOKIE,
+	REAUTH_GRANT_TTL_MS,
+	REAUTH_LIMIT,
+	REAUTH_RESULT_COOKIE,
+	sealReauthGrant
+} = await import('#lib/server/reauth');
 const { beginEnrollment, confirmEnrollment, totpStatus } =
 	await import('../../src/lib/server/two-factor');
 const { mcpAccountEnabled, setMcpAccountEnabled } = await import('#lib/server/mcp/settings');
@@ -133,6 +138,8 @@ type Gate = {
 	setup?: (account: Account) => Promise<Fields>;
 	fields?: Fields;
 	happened: (account: Account) => Promise<boolean>;
+	// Sent on a provider confirmation, it also needs the "I understand" tick.
+	acknowledge?: boolean;
 	run?: (account: Account, password: string, cookies: ReturnType<typeof jar>) => Promise<Outcome>;
 };
 
@@ -169,6 +176,7 @@ const GATES: Gate[] = [
 	},
 	{
 		name: 'disableTotp',
+		acknowledge: true,
 		setup: async (a) => {
 			await enrol(a);
 			return {};
@@ -217,6 +225,7 @@ const GATES: Gate[] = [
 	},
 	{
 		name: 'deleteAccount',
+		acknowledge: true,
 		happened: async (a) => (await row(a)).deletionScheduledAt !== null
 	},
 	{
@@ -322,7 +331,11 @@ async function attempt(
 	password: string,
 	cookies: ReturnType<typeof jar>
 ) {
-	const fields = { ...(gate.fields ?? {}), ...((await gate.setup?.(who)) ?? {}) };
+	const fields: Fields = {
+		...(gate.fields ?? {}),
+		...(gate.acknowledge ? { understood: 'on' } : {}),
+		...((await gate.setup?.(who)) ?? {})
+	};
 	const outcome = gate.run
 		? await gate.run(who, password, cookies)
 		: await runAction(
@@ -451,6 +464,62 @@ describe('the shared throttle', () => {
 	});
 });
 
+describe('a form sent on a provider confirmation', () => {
+	const expired = (a: Account) =>
+		grantFor(a.userId, a.sessionId, Date.now() - REAUTH_GRANT_TTL_MS - 1);
+
+	it.each(['deleteAccount', 'disableTotp'] as const)(
+		'%s needs the "I understand" tick, but only in place of the password',
+		async (name) => {
+			const who = await account(true);
+			await enrol(who);
+			const refused = await runAction(name, who, {}, grantFor(who.userId, who.sessionId));
+			expect(refused).toMatchObject({
+				ok: false,
+				status: 400,
+				message: 'Tick "I understand" to go on.'
+			});
+			expect((await row(who)).deletionScheduledAt).toBeNull();
+			expect((await totpStatus(db, who.userId)).status).toBe('on');
+			// With the password typed, the confirm dialog is the check.
+			expect((await runAction(name, who, { password: PASSWORD }, jar())).ok).toBe(true);
+		}
+	);
+
+	it('says the confirmation ran out, without spending a password attempt', async () => {
+		const who = await account(true);
+		for (let i = 0; i < REAUTH_LIMIT + 2; i++) {
+			const outcome = await runAction('revokeOthers', who, { reauthGrant: '1' }, expired(who));
+			expect(outcome, `attempt ${i + 1}`).toMatchObject({
+				ok: false,
+				status: 400,
+				message: 'Your confirmation ran out. Type your password or confirm with Test ID again.'
+			});
+		}
+		expect((await runAction('revokeOthers', who, { password: PASSWORD }, jar())).ok).toBe(true);
+	});
+
+	it('says so to an account with no password too', async () => {
+		const who = await account(false);
+		expect(await runAction('revokeOthers', who, { reauthGrant: '1' }, jar())).toMatchObject({
+			ok: false,
+			message: 'Your confirmation ran out. Confirm it is you with Test ID again, then try again.'
+		});
+	});
+
+	it('does not spend a password attempt on an empty password', async () => {
+		const who = await account(true);
+		for (let i = 0; i < REAUTH_LIMIT + 2; i++) {
+			const outcome = await runAction('revokeOthers', who, { password: '' }, jar());
+			expect(outcome, `attempt ${i + 1}`).toMatchObject({
+				ok: false,
+				message: 'That password is not right.'
+			});
+		}
+		expect((await runAction('revokeOthers', who, { password: PASSWORD }, jar())).ok).toBe(true);
+	});
+});
+
 describe('setting a first password', () => {
 	it('lets an account with no password set one after confirming with the provider', async () => {
 		const who = await account(false);
@@ -502,8 +571,13 @@ describe('the Security page', () => {
 		expect(await view(jar())).toEqual({
 			hasPassword: false,
 			provider: 'Test ID',
-			grantExpiresAt: null
+			grantExpiresAt: null,
+			error: null
 		});
+		// Why the last confirmation failed, once.
+		const failed = jar({ [REAUTH_RESULT_COOKIE]: 'stale' });
+		expect(await view(failed)).toMatchObject({ error: 'stale' });
+		expect(await view(failed)).toMatchObject({ error: null });
 		expect(await view(grantFor(who.userId, who.sessionId))).toMatchObject({
 			grantExpiresAt: expect.any(Number)
 		});

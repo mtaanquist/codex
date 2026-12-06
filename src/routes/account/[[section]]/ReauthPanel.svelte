@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
+	import { NO_WAY_TO_CONFIRM } from '#lib/reauth';
 	import type { ReauthState } from './reauth.svelte';
 
 	// At the top of a section with sensitive forms, for an account with an
@@ -31,12 +31,12 @@
 	$effect(() => {
 		if (answer?.continueTo) window.location.replace(answer.continueTo);
 	});
-	const result = $derived(page.url.searchParams.get('reauth_error'));
-
 	function errorText(code: string | null, name: string): string | null {
 		switch (code) {
 			case 'stale':
 				return `${name} did not ask you to sign in again, so it could not confirm it is you. Sign out of ${name}, then try again.`;
+			case 'no_auth_time':
+				return `${name} did not say when you signed in, so it could not confirm it is you. Ask whoever runs this instance to check the ${name} settings.`;
 			case 'cancelled':
 				return `Confirming with ${name} was cancelled.`;
 			case 'expired':
@@ -55,14 +55,12 @@
 
 {#if reauth.stranded}
 	<div class="status-banner warn" role="status">
-		<span class="x">
-			This account has no password and no sign-in provider, so the changes below cannot be
-			confirmed. To set a password, sign out, choose "Forgot your password?" on the sign-in page,
-			and follow the link in the email.
-		</span>
+		<span class="x">{NO_WAY_TO_CONFIRM}</span>
 	</div>
 {:else if reauth.provider}
-	{@const error = reauth.granted ? null : (answer?.message ?? errorText(result, reauth.provider))}
+	{@const error = reauth.granted
+		? null
+		: (answer?.message ?? errorText(reauth.error, reauth.provider))}
 	{#if error}
 		<div class="status-banner error" role="alert">
 			<span class="x">{error}</span>

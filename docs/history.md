@@ -10,6 +10,37 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.0 OIDC staging review low findings (2026-12-06, `fix/oidc-lows`, #2082
+#2083, part of #2043). openid-client 6 checks an ID token's signature only
+after `enableNonRepudiationChecks`, which the earlier notes and comments
+assumed it always did; discovery now passes it in `execute`, and the fake
+provider can sign with a key its JWKS does not publish, which a test shows is
+refused (and was accepted before). Disconnecting a provider and removing a
+passkey now end, in the removal's transaction, what a password change ends:
+every other session, sign-in links, outside apps and personal tokens. That
+moved into `endOtherAccess` (account.ts), which `setAccountPassword` and
+`resetPassword` use too; disconnecting also deletes this browser's reauth
+grant, so connecting again always asks for the password and the help articles
+can say so in one sentence. A missing `auth_time` (required by OIDC when
+`max_age` is sent) is told apart from a stale one: reason and code
+`no_auth_time`, with text that sends the person to whoever runs the instance.
+A failed provider confirmation now leaves its code in a one-time
+`reauth_result` cookie (path `/account`) instead of `?reauth_error=`, so it
+does not come back on a reload, and the success redirect lost its `?reauth=ok`,
+which nothing read. ReauthField sends `reauthGrant=1` while it hides the
+password for a grant, so a grant that ran out before the form was sent gets
+"Your confirmation ran out" instead of a wrong-password answer; that and an
+empty password spend no throttle slot. With a grant, Delete my account and
+Turn off two-factor show a required "I understand" tick in place of the
+password (the confirm dialog needs JavaScript), and `reconfirm` refuses a
+grant-confirmed request without it. Provider emails are trimmed and
+lowercased by `providerEmail`, and a blank ID token email falls back to
+userinfo. The stranded-account text is one constant in `#lib/reauth`.
+Deferred: a shorter timeout for the userinfo request (openid-client sets one
+timeout per configuration, five seconds from discovery, and a per-call one
+would need a custom fetch), and showing "No password" in the admin user list
+(both #2094).
+
 v4.2.0 OIDC staging review round 1 fixes (2026-12-06, `fix/oidc-round1`,
 #2074 #2075 #2076 #2077, part of #2043). The main one (#2075): a passkey
 counted as a way in when disconnecting the provider, but the account actions
@@ -184,7 +215,9 @@ v4.2.0 OIDC lane 1, sign-in for connected accounts (2026-12-06,
 `feat/oidc-signin`, #2044, part of #2043). `openid-client` v6 does the
 protocol: discovery, the authorization URL, and the code exchange with its
 checks (state, the RFC 9207 `iss` parameter when sent or promised, PKCE, the
-ID token's signature, issuer, audience, expiry and nonce). Discovery is cached
+ID token's issuer, audience, expiry and nonce; its signature only once the
+staging round 2 fixes turned on `enableNonRepudiationChecks`, see above).
+Discovery is cached
 in the process; a failure is logged and hides the button for a minute before
 the next try, and the login page waits at most two seconds for a first answer.
 The token request names `${ORIGIN}/login/oidc/callback` rather than the request

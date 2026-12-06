@@ -10,8 +10,11 @@ Changing your email or password, turning two-factor on or off, new recovery
 codes, adding or removing a passkey, connecting or disconnecting a sign-in
 provider, signing out everywhere else, deleting the account, letting apps
 connect, and making a personal access token all ask you to confirm it is you
-first. Type your password into the form. If you sign in with an outside provider, you can
-confirm with it instead; see [Signing in with a provider](/docs/sign-in-provider).
+first. Type your password into the form. If you sign in with an outside
+provider, you can confirm with it instead; see
+[Signing in with a provider](/docs/sign-in-provider). Connecting a provider asks for your password, and your authenticator code
+if you use two-factor authentication, since there is no provider to confirm
+with until it is connected.
 
 ## Password and email
 
@@ -30,7 +33,8 @@ turn it on, select Set up, scan the QR code (or type the key) into your app,
 then enter a code and your password to confirm. You are shown a set of recovery
 codes once: save them somewhere safe, as each one signs you in if you lose the
 app. When it is on, you can regenerate the recovery codes or turn it off; both
-ask for your password first, and turning it off asks you to confirm once more.
+ask for your password first, and turning it off asks you to confirm once more
+(or to tick "I understand", if you confirmed with a sign-in provider).
 
 After your password at sign-in, you are asked for a code. If you have lost both
 the app and your recovery codes, an admin can reset two-factor on your account.
@@ -40,21 +44,25 @@ the app and your recovery codes, an admin can reset two-factor on your account.
 A passkey signs you in with your device's own check (a fingerprint, face, or PIN)
 instead of a password, and skips the two-factor step. Add one with "Add a
 passkey" and follow your browser's prompt; name it so you can tell your devices
-apart. Removing a passkey asks for your password. On the sign-in page, "Use a
+apart. Removing a passkey asks for your password, and signs out your other
+devices and disconnects your connected apps and personal access tokens, as a
+password change does. On the sign-in page, "Use a
 passkey instead" signs you in with any passkey registered to the account.
 
 ## Sign-in provider
 
 If whoever runs this instance has set up an outside sign-in provider, the
 sign-in page shows a button for it, and the Security section has a Sign-in
-provider part where you connect it to your account and disconnect it again. See
+provider part where you connect it to your account and disconnect it again.
+Disconnecting signs out your other devices and disconnects your connected apps
+and personal access tokens, as a password change does. See
 [Signing in with a provider](/docs/sign-in-provider) for the steps, new
 accounts made through the provider, and confirming changes with it.
 
 When you set a new password with "Forgot your password?", the page that
 confirms it lists any provider account connected to yours. If you did not
 connect it, sign in and disconnect it under Sign-in provider in Account >
-Security.
+Security, which also signs out any device that signed in with it.
 
 ## Sign-in link
 
@@ -87,7 +95,8 @@ run before deleting your account.
 
 ## Delete your account
 
-Delete asks for your password and then asks you to confirm. It deactivates the
+Delete asks for your password and then asks you to confirm (or to tick "I
+understand", if you confirmed with a sign-in provider). It deactivates the
 account at once and takes down anything you published. The full removal
 happens after a short grace period, during which an emailed link can cancel it
 and bring the account back.

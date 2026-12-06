@@ -7,6 +7,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import { users, webauthnCredentials } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { giveAccess, liveAccess } from './outside-access';
 
 // The challenge tokens are signed with APP_SECRET; the value only needs to be
 // consistent within the run.
@@ -154,28 +155,48 @@ describe('list and remove', () => {
 		expect(listed).toHaveLength(1);
 		expect(listed[0].name).toBe('laptop');
 
-		expect(await removePasskey(db, crypto.randomUUID(), credential.id)).toBe('not_found');
-		expect(await removePasskey(db, userId, credential.id)).toBe('removed');
+		expect(await removePasskey(db, crypto.randomUUID(), credential.id, null)).toBe('not_found');
+		expect(await removePasskey(db, userId, credential.id, null)).toBe('removed');
 		expect(await listPasskeys(db, userId)).toHaveLength(0);
+	});
+
+	it('signs out other devices and outside apps on removal, keeping this session', async () => {
+		const credential = await insertCredential('lost phone');
+		const { currentSessionId, otherSessionId } = await giveAccess(db, userId);
+		expect(await removePasskey(db, userId, credential.id, currentSessionId)).toBe('removed');
+		const live = await liveAccess(db, userId);
+		expect(live.sessions).toEqual([currentSessionId]);
+		expect(live.sessions).not.toContain(otherSessionId);
+		expect(live).toMatchObject({ grants: 0, tokens: 0 });
+	});
+
+	it('changes nothing when the removal is refused', async () => {
+		await db.update(users).set({ passwordHash: null }).where(eq(users.id, userId));
+		const only = await insertCredential('only');
+		const { currentSessionId } = await giveAccess(db, userId);
+		expect(await removePasskey(db, userId, only.id, currentSessionId)).toBe('last_method');
+		const live = await liveAccess(db, userId);
+		expect(live.sessions).toHaveLength(2);
+		expect(live).toMatchObject({ grants: 1, tokens: 1 });
 	});
 
 	it('keeps the last way in for an account with no password', async () => {
 		await db.update(users).set({ passwordHash: null }).where(eq(users.id, userId));
 		const first = await insertCredential('first');
 		const second = await insertCredential('second');
-		expect(await removePasskey(db, userId, first.id)).toBe('removed');
-		expect(await removePasskey(db, userId, second.id)).toBe('last_method');
+		expect(await removePasskey(db, userId, first.id, null)).toBe('removed');
+		expect(await removePasskey(db, userId, second.id, null)).toBe('last_method');
 		expect(await listPasskeys(db, userId)).toHaveLength(1);
 		// A connected provider is a way in too, but only while it is the one
 		// configured.
 		await db
 			.insert(schema.userIdentities)
 			.values({ userId, issuer: 'https://id.example', subject: 's', email: 'e@example.com' });
-		expect(await removePasskey(db, userId, second.id)).toBe('last_method');
+		expect(await removePasskey(db, userId, second.id, null)).toBe('last_method');
 		process.env.OIDC_ISSUER = 'https://id.example';
 		process.env.OIDC_CLIENT_ID = 'codex';
 		try {
-			expect(await removePasskey(db, userId, second.id)).toBe('removed');
+			expect(await removePasskey(db, userId, second.id, null)).toBe('removed');
 		} finally {
 			delete process.env.OIDC_ISSUER;
 			delete process.env.OIDC_CLIENT_ID;
@@ -187,8 +208,8 @@ describe('list and remove', () => {
 		const a = await insertCredential('a');
 		const b = await insertCredential('b');
 		const results = await Promise.all([
-			removePasskey(db, userId, a.id),
-			removePasskey(db, userId, b.id)
+			removePasskey(db, userId, a.id, null),
+			removePasskey(db, userId, b.id, null)
 		]);
 		expect(results.sort()).toEqual(['last_method', 'removed']);
 		expect(await listPasskeys(db, userId)).toHaveLength(1);

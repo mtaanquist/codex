@@ -213,9 +213,10 @@ export async function changePassword(
 
 // Sets the password, or a first one for an account that has none. Checks
 // nothing about who is asking: the caller must already have confirmed it (the
-// current password, or a fresh sign-in with the outside provider). Revokes
-// every other session so a device that still held the old password is signed
-// out; the caller's own session is kept so they are not logged out mid-change.
+// current password, or a fresh sign-in with the outside provider). Ends every
+// other session and outside access (see endOtherAccess), so a device that still
+// held the old password is signed out; the caller's own session is kept so they
+// are not logged out mid-change.
 export async function setAccountPassword(
 	db: Database,
 	userId: string,
@@ -234,23 +235,34 @@ export async function setAccountPassword(
 		// A deliberate password change also kills any outstanding reset links, so
 		// one issued before the change cannot take the account over afterwards.
 		await revokeTokens(tx, userId, 'password_reset');
-		// A sign-in link stands in for the old password, so it dies with it.
-		await revokeTokens(tx, userId, 'sign_in');
-		// Outside apps are signed out with the other devices; each has to be
-		// connected again.
-		await revokeAllGrants(tx, userId);
-		await tx
-			.update(sessions)
-			.set({ revokedAt: sql`now()` })
-			.where(
-				and(
-					eq(sessions.userId, userId),
-					ne(sessions.id, currentSessionId),
-					isNull(sessions.revokedAt)
-				)
-			);
+		await endOtherAccess(tx, userId, currentSessionId);
 	});
 	return { ok: true };
+}
+
+// What a change to how the account signs in ends (a new password, a
+// disconnected provider, a removed passkey): every session but `keepSessionId`
+// (all of them when null), sign-in links, and outside apps and personal access
+// tokens, which each have to be connected or made again. Whoever held the old
+// way in is then out everywhere. Call it inside the change's transaction.
+export async function endOtherAccess(
+	tx: Database,
+	userId: string,
+	keepSessionId: string | null
+): Promise<void> {
+	// A sign-in link still in an inbox would open a new session afterwards.
+	await revokeTokens(tx, userId, 'sign_in');
+	await revokeAllGrants(tx, userId);
+	await tx
+		.update(sessions)
+		.set({ revokedAt: sql`now()` })
+		.where(
+			and(
+				eq(sessions.userId, userId),
+				keepSessionId === null ? undefined : ne(sessions.id, keepSessionId),
+				isNull(sessions.revokedAt)
+			)
+		);
 }
 
 // Whether the account has a password at all. One made through an outside
