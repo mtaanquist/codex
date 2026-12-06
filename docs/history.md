@@ -10,6 +10,36 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 a voice per universe and story (2026-12-06, `feat/tts-scope-voice`,
+#1757). Stored as `{ voice }` in new `voice_config` columns on universes and
+stories (migration 0142) rather than under `llm_config`, since voice is
+independent of the Assistant and its mute. Resolution is a pure
+`layerVoice` beside the reads (`tts/scope-voice.ts`), story over universe over
+account like `layerModels`, but the whole voice wins rather than per field. A
+service voice remembers its service id, so one left behind when the account
+switches service is passed over to the next usable level (not straight to the
+account, so a universe voice set after the switch still counts), and the
+player shows why. The account's endpoint is stored with the voice and compared too (trailing
+slash and case ignored, a missing one read as the preset's), so a voice id is
+never sent to another server once the writer changes the base URL.
+Picking the stale placeholder or "Type a voice ID" with no id yet saves
+nothing (the action answers `saved: false`) rather than cancelling the
+submit client-side, which would drop a queued resend. A scene whose voice
+became a device voice while a service is connected gets a 409 from the chunk
+endpoint, so the player reads `/api/speech` again. `GET /api/speech` takes
+`?scene=` and the chunk endpoint resolves from the scene's story, so both
+agree and the hash check stays the 409 contract. A device voice choice is a
+name hint matched by name (then voiceURI) once the browser's list settles;
+it overrides the player's remembered pick until the writer picks in the
+player. The settings pickers list voices live through `GET /api/speech/voices`
+(the account's Test connection, not a stored list), with a typed id as the
+fallback; a voice kept from a service the account left shows as its own
+placeholder option, so choosing the inherit option is a change that clears
+it. Missing-key service voices fall back to the device voice with a
+notice, which the account-level default did silently before. The saved-audio
+sweep resolves each story's voice the same way (once per story), so audio
+saved in a story's or universe's voice is kept while that voice is chosen.
+
 v4.3.0 per-writer limit on saved audio (2026-12-06, `feat/tts-saved-audio-cap`,
 #1756). One instance-wide figure in `app_settings` (`saved_audio_limit`, bytes),
 set in Admin > Usage & storage beside the bucket it fills, with the plan

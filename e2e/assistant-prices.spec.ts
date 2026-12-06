@@ -333,12 +333,12 @@ test('switching provider asks first when only universe choices and extra setting
 	page
 }) => {
 	await seed();
+	const name = `Chosen ${Date.now()}`;
 	await withDb(async (pool) => {
 		const { rows } = await pool.query<{ id: string }>(
 			`update users set llm_config = llm_config || $2::jsonb where email = $1 returning id`,
 			[EMAIL, JSON.stringify({ tuning: { chat: { extraParams: { top_k: 20 } } } })]
 		);
-		const name = `Chosen ${Date.now()}`;
 		await pool.query(
 			`insert into universes (owner_id, name, slug, llm_config) values ($1, $2, $3, $4)`,
 			[
@@ -361,10 +361,13 @@ test('switching provider asks first when only universe choices and extra setting
 	await expect(page.locator('#assistant-endpoint .fs-ok')).toContainText(
 		'The models chosen for your universes and stories, and your extra request settings were cleared'
 	);
+	// Only the universe made here: others of this account (a character arc's,
+	// left by a run before a retry) hold rows that block a delete.
 	await withDb((pool) =>
-		pool.query(`delete from universes where owner_id = (select id from users where email = $1)`, [
-			EMAIL
-		])
+		pool.query(
+			`delete from universes where name = $2 and owner_id = (select id from users where email = $1)`,
+			[EMAIL, name]
+		)
 	);
 });
 
@@ -1149,8 +1152,12 @@ test('after a landed switch and a 409 the provider shows what is stored', async 
 	const section = page.locator('#assistant-endpoint');
 	const provider = section.getByLabel('Provider', { exact: true });
 	const switched = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	// The switch reloads the page data after it lands; the other tab's change
+	// must come after that reload, or the reload already shows it.
+	const reloaded = page.waitForResponse((response) => response.url().includes('__data.json'));
 	await provider.selectOption('openai');
 	await switched;
+	await reloaded;
 	await expect(provider).toHaveValue('openai');
 	// Another tab goes back to a custom endpoint.
 	await withDb((pool) =>

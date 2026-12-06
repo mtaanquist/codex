@@ -440,6 +440,61 @@ describe('sweeping unused speech audio', () => {
 		expect(await savedRows()).toHaveLength(0);
 	});
 
+	const scopeVoice = (id: string, endpoint = fakeEndpoint) => ({
+		voice: { kind: 'provider', provider: 'elevenlabs', endpoint, id, name: id }
+	});
+	// Listens to the first chunk in the story's voice and waits for it to be saved.
+	async function saveInStoryVoice(id: string) {
+		await db
+			.update(stories)
+			.set({ voiceConfig: scopeVoice(id) })
+			.where(eq(stories.id, storyId));
+		const res = await listen(0, { hash: hashOf(speechChunks(BODY, 10_000)[0].text, id) });
+		expect(res.status).toBe(200);
+		await res.arrayBuffer();
+		await vi.waitFor(async () => expect(await savedRows()).toHaveLength(1));
+	}
+
+	it("keeps a story voice's chunks, and removes them once the story's voice changes", async () => {
+		await saveInStoryVoice('story-v');
+		await ageChunks();
+		// The scene was saved since, so it is cut, but the chunk is still read.
+		await db
+			.update(scenes)
+			.set({ bodyMd: BODY, updatedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
+		expect(await savedRows()).toHaveLength(1);
+
+		// A universe voice under the story's changes nothing; the story's own does.
+		await db
+			.update(universes)
+			.set({ voiceConfig: scopeVoice('uni-v') })
+			.where(eq(universes.id, universeId));
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
+		await db
+			.update(stories)
+			.set({ voiceConfig: scopeVoice('story-v2') })
+			.where(eq(stories.id, storyId));
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
+	});
+
+	it("removes a story voice's chunks once the account points at another server", async () => {
+		await saveInStoryVoice('story-v');
+		await ageChunks();
+		await db
+			.update(users)
+			.set({
+				voiceConfig: {
+					provider: 'elevenlabs',
+					endpoint: 'https://speech.example.com',
+					voice: { id: 'voice-1', name: 'voice-1' }
+				}
+			})
+			.where(eq(users.id, ownerId));
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
+	});
+
 	it('does not cut a scene unchanged since its chunks were saved, in the same voice', async () => {
 		await saveChunk(0);
 		// A stray row whose text the scene no longer has, but the scene was not

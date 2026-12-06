@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import pg from 'pg';
+import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 
@@ -156,6 +158,91 @@ test('a scene is read aloud paragraph by paragraph with a device voice', async (
 	await expect(page.getByLabel('Voice')).toHaveValue('cloud-1');
 });
 
+test('a story can choose the device voice that reads it', async ({ page }) => {
+	await stubSpeech(page);
+	await openNewScene(page, `Story voice ${Date.now()}`);
+	const storyPath = new URL(page.url()).pathname;
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('One paragraph.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	async function chooseDeviceVoice(name: string) {
+		await gotoReady(page, `${storyPath}/settings/voice`);
+		const select = page.getByLabel('Voice', { exact: true });
+		await expect(select.locator('option').first()).toHaveText(
+			/Use the voice from the universe or your account/
+		);
+		if ((await select.inputValue()) !== 'device') {
+			await select.selectOption('device');
+			await expect(page.getByText('Saved.')).toBeVisible();
+		}
+		const box = page.getByLabel('Device voice name (optional)');
+		await box.fill(name);
+		await box.blur();
+		await expect(page.getByText('Saved.')).toBeVisible();
+	}
+
+	await chooseDeviceVoice('Cloud Voice');
+	// Leaving Device voice and coming back keeps the name, and saves it with
+	// the pick, before the name box is even shown again.
+	const select = page.getByLabel('Voice', { exact: true });
+	const box = page.getByLabel('Device voice name (optional)');
+	const save = async (action: () => Promise<unknown>) => {
+		const answered = page.waitForResponse((res) => res.url().includes('saveVoice'));
+		await action();
+		await answered;
+	};
+	await expect(box).toHaveValue('Cloud Voice');
+	await save(() => select.selectOption(''));
+	await expect(box).toBeHidden();
+	await save(() => select.selectOption('device'));
+	await page.reload();
+	await expect(box).toHaveValue('Cloud Voice');
+	await gotoReady(page, storyPath);
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	await expect(player.getByLabel('Voice')).toHaveValue('cloud-1');
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	expect(await page.evaluate(() => window.spoken.at(-1)?.voice)).toBe('cloud-1');
+
+	// A voice this device does not have: its own voice reads, and the player
+	// says so.
+	await chooseDeviceVoice('Missing Voice');
+	await gotoReady(page, storyPath);
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	await expect(player).toContainText('"Missing Voice", is not on this device');
+});
+
+test('a voice from a service the account no longer uses can be cleared', async ({ page }) => {
+	const name = `Stale voice ${Date.now()}`;
+	await openNewScene(page, name);
+	const storyPath = new URL(page.url()).pathname;
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
+	try {
+		await pool.query(
+			`update stories set voice_config = $1 where universe_id =
+			 (select id from universes where name = $2)`,
+			[
+				JSON.stringify({
+					voice: { kind: 'provider', provider: 'elevenlabs', id: 'old', name: 'Old' }
+				}),
+				name
+			]
+		);
+	} finally {
+		await pool.end();
+	}
+	await gotoReady(page, `${storyPath}/settings/voice`);
+	const select = page.getByLabel('Voice', { exact: true });
+	await expect(select).toHaveValue('stale');
+	await expect(page.getByText('belongs to a voice service you no longer use')).toBeVisible();
+	await select.selectOption('');
+	await expect(page.getByText('Saved.')).toBeVisible();
+	await page.reload();
+	await expect(select).toHaveValue('');
+	await expect(page.getByText('belongs to a voice service you no longer use')).toBeHidden();
+});
+
 test('Listen is not offered where the browser cannot read aloud', async ({ page }) => {
 	await page.addInitScript(() => {
 		Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true });
@@ -200,7 +287,7 @@ test('a scene is read in the service voice, and a refusal is said in plain words
 		HTMLMediaElement.prototype.pause = function () {};
 		Object.defineProperty(window, 'MediaSource', { value: undefined, configurable: true });
 	});
-	await page.route('**/api/speech', (route) =>
+	await page.route(/\/api\/speech(\?|$)/, (route) =>
 		route.fulfill({
 			json: {
 				service: {
@@ -210,7 +297,9 @@ test('a scene is read in the service voice, and a refusal is said in plain words
 					model: 'eleven_multilingual_v2',
 					format: 'mp3_44100_64',
 					limit: 10000
-				}
+				},
+				deviceVoiceName: null,
+				notice: null
 			}
 		})
 	);

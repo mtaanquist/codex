@@ -15,6 +15,9 @@ import { listUserExports, markExportFailed, requestExport } from '#lib/server/us
 import { queueUserExport } from '#lib/server/jobs';
 import { exportLimit, importLimit } from '#lib/server/rate-limit';
 import { formText } from '#lib/server/validation';
+import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
+import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
+import { voiceView } from '#lib/server/tts/settings';
 import { assistantLayout, saveUniverseModels } from '#lib/server/llm/config';
 import { modelsFromForm, scopeModelSettings } from '#lib/server/llm/scope-models';
 import { decideEntityProposal, decideSplitProposal, listProposals } from '#lib/server/proposals';
@@ -65,9 +68,15 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	// their own page.
 	if (
 		params.section !== undefined &&
-		!['preferences', 'categories', 'suggestions', 'assistant', 'history', 'export'].includes(
-			params.section
-		)
+		![
+			'preferences',
+			'categories',
+			'suggestions',
+			'assistant',
+			'voice',
+			'history',
+			'export'
+		].includes(params.section)
 	)
 		error(404, 'Not found');
 	const universe = await ownedUniverse(params.id, locals.user!.id);
@@ -96,6 +105,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 			? await scopeModelSettings(db, locals.user!.id, { universeId: universe.id })
 			: null,
 		assistantPreferencesShown: preferencesShown,
+		// The Voice section's picker.
+		voiceSettings:
+			params.section === 'voice'
+				? await scopeVoiceSettings(db, locals.user!.id, { universeId: universe.id })
+				: null,
 		// The content warnings the preferences set a limit on, in list order.
 		contentWarnings: preferencesShown
 			? (await liveWarnings(db)).map(({ slug, name, merged }) => ({ slug, name, merged }))
@@ -237,6 +251,15 @@ export const actions: Actions = {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
 		await saveUniverseModels(db, universe.id, modelsFromForm(await request.formData()));
 		return { action: 'assistant-models' as const, saved: true };
+	},
+	saveVoice: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const read = scopeVoiceFromForm(await request.formData(), await voiceView(db, locals.user!.id));
+		if (!read.ok) return fail(400, { action: 'voice' as const, message: read.reason });
+		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
+		if ('unchanged' in read) return { action: 'voice' as const, saved: false };
+		await saveScopeVoice(db, { universeId: universe.id }, read.voice);
+		return { action: 'voice' as const, saved: true };
 	},
 	delete: async ({ params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);

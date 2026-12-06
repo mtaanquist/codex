@@ -234,6 +234,10 @@ export const universes = pgTable(
 		// and under a story's own: { models }. Normalised in
 		// #lib/server/llm/config.ts.
 		llmConfig: jsonb('llm_config').notNull().default({}),
+		// The voice chosen to read this universe, laid over the account's
+		// default and under a story's own: { voice }. Normalised in
+		// #lib/server/tts/scope-voice.ts.
+		voiceConfig: jsonb('voice_config').notNull().default({}),
 		// The auto-created home for one-off stories outside any universe; at
 		// most one per owner, made lazily the first time it is needed.
 		standalone: boolean('standalone').notNull().default(false),
@@ -334,6 +338,9 @@ export const stories = pgTable(
 		// Per-story Assistant overrides (the mute, model choices); merged over
 		// users.llm_config in #lib/server/llm/config.ts.
 		llmConfig: jsonb('llm_config').notNull().default({}),
+		// The voice chosen to read this story, laid over the universe's and the
+		// account's: { voice }. See #lib/server/tts/scope-voice.ts.
+		voiceConfig: jsonb('voice_config').notNull().default({}),
 		// Per-story overrides of the owner's editor preferences; keys absent
 		// here fall back to users.preferences at load time.
 		preferences: jsonb('preferences').notNull().default({}),

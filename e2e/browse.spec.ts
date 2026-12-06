@@ -225,8 +225,10 @@ test('a reading page shows similar stories, with adult work once the reader chos
 	await page.getByRole('button', { name: 'Create universe' }).click();
 	const plainPath = await publishListed(page, universe, `Plain ${stamp}`, `bells ${stamp}`);
 	const adultPath = await publishListed(page, universe, `Grown ${stamp}`, `bells ${stamp}`, true);
-	// A third listed story, so the shared tag is not on every listed story.
+	// Two more listed stories without the shared tag, so it is rare enough to
+	// count (on 2 of 4 listed stories) even when no other spec listed any.
 	await publishListed(page, universe, `Other ${stamp}`, `ships ${stamp}`);
+	await publishListed(page, universe, `Another ${stamp}`, `lanterns ${stamp}`);
 
 	const anonymous = await browser.newContext({ storageState: { cookies: [], origins: [] } });
 	const reader = await anonymous.newPage();

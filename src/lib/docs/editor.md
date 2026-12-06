@@ -86,7 +86,7 @@ Pick a voice in the list on the player. The voices come from your device and bro
 
 ### Listening with a voice service
 
-When your default voice (under Voice on your account page) is a voice from a service such as ElevenLabs, the player starts with that voice, shown at the top of the voice list under the service's name. You can still pick one of your device's voices in the list instead; the next Play uses it.
+When your default voice (under Voice on your account page), or the voice chosen for the scene's universe or story (see below), is a voice from a service such as ElevenLabs, the player starts with that voice, shown at the top of the voice list under the service's name. You can still pick one of your device's voices in the list instead; the next Play uses it.
 
 A service voice works a little differently:
 
@@ -96,6 +96,16 @@ A service voice works a little differently:
 - While one paragraph plays, the player already asks the service for the next one, so it plays without a gap. If you press Stop then, that next paragraph may still count toward your spend, since the service may already have charged for it.
 - Each paragraph's audio is saved once it has arrived whole, if the person who runs your Codex has set up file storage and allows saving audio (some sites save none). Listening to the same paragraph again then plays the saved audio: nothing is sent to the service and nothing counts toward your spend. Editing a paragraph, or changing the voice, model or format under Voice, makes it read afresh the next time. Saved audio nobody has played for a week, for a paragraph that has since changed or in a voice you no longer use, is deleted, and so is any saved audio not played for 90 days (it is made again the next time you listen). When audio is not saved, listening again sends the paragraph to the service again. The person who runs your Codex can also limit how much saved audio each writer may have: once yours reaches it, the player says so, and new paragraphs are still read but not saved until older audio is cleared or the limit is raised.
 - In a browser that cannot read aloud with its own voices, Listen still shows when you have a service voice set up, and only the service voice is offered.
+
+### A voice for a universe or a story
+
+A universe or a story can have its own voice, so each one is read the way you want. Open the universe's or the story's settings and pick a voice under Voice:
+
+- "Use the voice from..." reads with the voice from the universe (for a story) or from your account. This is where every universe and story starts.
+- "Device voice" reads with your device's own voice. You can type the name of one of your device's voices (the box suggests the ones on the device you are using). A device that does not have that voice reads with the voice picked in the player on that device (or the default voice), and the player says so.
+- A voice listed under your voice service's name reads with that voice. The list comes from the service you connected under Voice on your account page. If the list does not load, or your service has no list, pick "Type a voice ID" and type it.
+
+A story's choice wins over its universe's, and a universe's over your account's. The player picks up the voice for the scene you open. If a universe or story was set to a voice from a service you have since switched away from, the voice from the level above reads instead, and the player says so; pick a new voice in its settings. The voice saves as soon as you pick it.
 
 Select Close (x) or Listen again to stop and hide the player. Moving to another scene also stops it. Listen only shows in browsers that can read text aloud.
 

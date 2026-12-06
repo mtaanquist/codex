@@ -47,6 +47,8 @@ let seen: { url: string; body: Record<string, unknown> }[] = [];
 let ownerId: string;
 let strangerId: string;
 let sceneId: string;
+let storyId: string;
+let universeId: string;
 
 beforeAll(async () => {
 	await ensureTestDatabase();
@@ -105,6 +107,8 @@ beforeEach(async () => {
 		.values({ storyId: story.id, globalPosition: 1, bodyMd: BODY })
 		.returning();
 	sceneId = scene.id;
+	storyId = story.id;
+	universeId = universe.id;
 	await setVoice(ownerId, { pricePer1kCharsUsd: 1, spendCapUsd: 1 });
 	seen = [];
 	handler = (_req, res) => {
@@ -400,7 +404,10 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 
 describe('GET /api/speech', () => {
 	it('gives the service voice without the key, or null for the device voice', async () => {
-		const res = await speechInfo.GET({ locals: { user: { id: ownerId } } } as never);
+		const res = await speechInfo.GET({
+			locals: { user: { id: ownerId } },
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
+		} as never);
 		const text = await res.text();
 		expect(text).not.toContain(KEY);
 		expect(JSON.parse(text).service).toEqual({
@@ -417,8 +424,109 @@ describe('GET /api/speech', () => {
 			.update(users)
 			.set({ voiceConfig: voiceConfig({ voice: undefined }) })
 			.where(eq(users.id, ownerId));
-		const device = await speechInfo.GET({ locals: { user: { id: ownerId } } } as never);
+		const device = await speechInfo.GET({
+			locals: { user: { id: ownerId } },
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
+		} as never);
 		expect((await device.json()).service).toBeNull();
+	});
+});
+
+describe('the voice chosen for the story or universe', () => {
+	const info = async (scene?: string, user = ownerId) => {
+		const url = new URL('http://codex.test/api/speech');
+		if (scene) url.searchParams.set('scene', scene);
+		return speechInfo.GET({ locals: { user: { id: user } }, url } as never);
+	};
+	const setScopeVoice = async (
+		table: typeof stories | typeof universes,
+		id: string,
+		voice: Record<string, unknown>
+	) => {
+		await db.update(table).set({ voiceConfig: { voice } }).where(eq(table.id, id));
+	};
+	const storyVoice = () => ({
+		kind: 'provider',
+		provider: 'elevenlabs',
+		endpoint: fakeEndpoint,
+		id: 'story-v',
+		name: 'Teller'
+	});
+
+	it('gives the player the voice chosen for the scene, and the chunk endpoint reads with it', async () => {
+		await setScopeVoice(universes, universeId, {
+			kind: 'provider',
+			provider: 'elevenlabs',
+			endpoint: fakeEndpoint,
+			id: 'uni-v',
+			name: 'Uni'
+		});
+		expect((await (await info(sceneId)).json()).service).toMatchObject({ voiceId: 'uni-v' });
+		await setScopeVoice(stories, storyId, storyVoice());
+		const body = await (await info(sceneId)).json();
+		expect(body).toMatchObject({
+			service: { voiceId: 'story-v', voiceName: 'Teller' },
+			deviceVoiceName: null,
+			notice: null
+		});
+
+		// The account voice's hash no longer matches: the player reads again.
+		expect((await listen(0)).status).toBe(409);
+		const res = await listen(0, { hash: hashOf(chunkTexts()[0], 'story-v') });
+		expect(res.status).toBe(200);
+		await res.text();
+		expect(seen[0].url).toContain('/v1/text-to-speech/story-v/');
+	});
+
+	it('gives a device voice by name, and the chunk endpoint sends the player back to read it', async () => {
+		await setScopeVoice(stories, storyId, { kind: 'device', name: 'Samantha' });
+		expect(await (await info(sceneId)).json()).toEqual({
+			service: null,
+			deviceVoiceName: 'Samantha',
+			notice: null
+		});
+		const res = await listen(0, { hash: hashOf(chunkTexts()[0]) });
+		expect(res.status).toBe(409);
+		expect((await res.json()).kind).toBe('voice-changed');
+		expect(seen).toHaveLength(0);
+	});
+
+	it('falls back to the account voice when the chosen one is from another service', async () => {
+		await setScopeVoice(stories, storyId, { ...storyVoice(), provider: 'retired-service' });
+		const body = await (await info(sceneId)).json();
+		expect(body.service).toMatchObject({ voiceId: 'voice-1' });
+		// A voice from an unknown service does not parse at all, so it reads
+		// as no choice; one from a known service the account left is named.
+		expect(body.notice).toBeNull();
+	});
+
+	it('passes over a voice saved for another server of the same service', async () => {
+		await setScopeVoice(stories, storyId, {
+			...storyVoice(),
+			endpoint: 'https://speech.example.com'
+		});
+		const body = await (await info(sceneId)).json();
+		expect(body.service).toMatchObject({ voiceId: 'voice-1' });
+		expect(body.notice).toMatch(/no longer use/);
+		// The chunk endpoint agrees: the story's voice is not sent anywhere.
+		expect((await listen(0, { hash: hashOf(chunkTexts()[0], 'story-v') })).status).toBe(409);
+		expect(seen).toHaveLength(0);
+	});
+
+	it('names a story voice passed over after the account left its service', async () => {
+		await setScopeVoice(stories, storyId, storyVoice());
+		await db.update(users).set({ voiceConfig: {} }).where(eq(users.id, ownerId));
+		const body = await (await info(sceneId)).json();
+		expect(body.service).toBeNull();
+		expect(body.notice).toMatch(
+			/chosen for this story belongs to a voice service you no longer use/
+		);
+	});
+
+	it('refuses a scene the writer cannot open', async () => {
+		expect((await info(sceneId, strangerId)).status).toBe(404);
+		expect((await info('not-a-uuid')).status).toBe(404);
+		expect((await info()).status).toBe(404);
 	});
 });
 
@@ -452,7 +560,10 @@ describe('listening through an OpenAI-compatible speech server', () => {
 
 	it('is offered with no key, cut to the protocol limit', async () => {
 		await setServer();
-		const res = await speechInfo.GET({ locals: { user: { id: ownerId } } } as never);
+		const res = await speechInfo.GET({
+			locals: { user: { id: ownerId } },
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
+		} as never);
 		expect((await res.json()).service).toEqual({
 			service: 'OpenAI-compatible speech server',
 			provider: 'openai-compatible',
@@ -545,7 +656,10 @@ describe('listening through an OpenAI-compatible speech server', () => {
 
 	it('is not offered without a base URL', async () => {
 		await setServer({ endpoint: '' });
-		const res = await speechInfo.GET({ locals: { user: { id: ownerId } } } as never);
+		const res = await speechInfo.GET({
+			locals: { user: { id: ownerId } },
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
+		} as never);
 		expect((await res.json()).service).toBeNull();
 	});
 });

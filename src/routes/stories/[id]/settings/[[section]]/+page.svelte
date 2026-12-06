@@ -21,6 +21,7 @@
 	import SettingsHistory from './SettingsHistory.svelte';
 	import SettingsDanger from './SettingsDanger.svelte';
 	import ScopeModels from '#lib/components/ScopeModels.svelte';
+	import ScopeVoice from '#lib/components/ScopeVoice.svelte';
 	import AssistantPreferences from '#lib/components/AssistantPreferences.svelte';
 	import type { ActionData, PageData } from './$types';
 
@@ -39,6 +40,7 @@
 		review: 'reviewing',
 		preferences: 'reviewing',
 		assistant: 'account',
+		voice: 'editor',
 		editor: 'editor',
 		goals: 'planning',
 		drafts: 'drafts'
@@ -72,6 +74,7 @@
 			{ id: 'publish', label: 'Publish' },
 			{ id: 'review', label: 'Review' },
 			{ id: 'assistant', label: 'Assistant' },
+			{ id: 'voice', label: 'Voice' },
 			{ id: 'export', label: 'Export' },
 			{ id: 'drafts', label: 'Saved drafts' },
 			{ id: 'history', label: 'History' },
@@ -200,6 +203,20 @@
 					modelsQuery="storyId={data.story.id}"
 					active={active === 'assistant'}
 					saved={form?.action === 'assistant-models' && form.saved === true}
+				/>
+			{/key}
+		</div>
+	{/if}
+
+	{#if data.voiceSettings}
+		<div class="admin-block" class:active={active === 'voice'} id="voice">
+			{#key data.story.id}
+				<ScopeVoice
+					level="story"
+					settings={data.voiceSettings}
+					active={active === 'voice'}
+					error={form?.action === 'voice' && 'message' in form ? (form.message ?? null) : null}
+					saved={form?.action === 'voice' && 'saved' in form && form.saved === true}
 				/>
 			{/key}
 		</div>

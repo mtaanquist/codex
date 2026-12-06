@@ -540,7 +540,9 @@ you run yourself (see below).
   including voices you cloned on the service. Which of your device's voices
   it uses is picked in the player on each device (see
   [Listening to a scene](/docs/editor)). With a service voice here, the player
-  starts with it, and you can still pick a device voice there.
+  starts with it, and you can still pick a device voice there. A universe or a
+  story can use another voice: pick it under Voice in the universe's or the
+  story's settings.
 - **Model** and **Audio format**: leave them empty for the defaults
   (eleven_multilingual_v2 and mp3_44100_64 on ElevenLabs). To use another,
   type its name as the service writes it, or pick one from the suggestions.

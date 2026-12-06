@@ -12,6 +12,7 @@ import {
 } from '../llm/egress.ts';
 import { speechProviderFor, type SpeechProviderId } from './index.ts';
 import { normaliseSpeechProviderId, speechPreset } from './presets.ts';
+import { layerVoice, scopeVoices, type LayeredVoice, type VoiceScope } from './scope-voice.ts';
 import { PROBE_TEXT } from './openai-speech.ts';
 import { releaseSpeech, reserveSpeech, settleSpeech } from './usage.ts';
 import {
@@ -148,12 +149,16 @@ export class VoiceKeyError extends Error {
 // What playback runs with. The key is plaintext here and must not leave the
 // server. connection is null while no service is connected, or it has no
 // base URL, or no key is saved for a service that needs one (its apiKey is
-// empty for a server that takes none), and voice says the device voice is the default when no service
-// voice is chosen.
+// empty for a server that takes none), and voice says the device voice is the
+// default when no service voice is chosen. With a scope, voice is the one
+// chosen for that universe or story (see scope-voice.ts), and from and
+// skipped say where it came from.
 export type ResolvedVoiceSettings = {
 	provider: SpeechProviderId | null;
 	connection: SpeechConnection | null;
-	voice: { kind: 'device' } | { kind: 'provider'; id: string; name: string };
+	voice: LayeredVoice['voice'];
+	from: LayeredVoice['from'];
+	skipped?: LayeredVoice['skipped'];
 	model: string;
 	format: string;
 	pricePer1kCharsUsd?: number;
@@ -163,9 +168,13 @@ export type ResolvedVoiceSettings = {
 // Throws VoiceKeyError when the stored key cannot be decrypted.
 export async function resolveVoiceSettings(
 	db: Database,
-	userId: string
+	userId: string,
+	scope?: VoiceScope
 ): Promise<ResolvedVoiceSettings> {
-	const config = await readConfig(db, userId);
+	const [config, chosen] = await Promise.all([
+		readConfig(db, userId),
+		scope ? scopeVoices(db, userId, scope) : { universe: null, story: null }
+	]);
 	const preset = config.provider ? speechPreset(config.provider) : null;
 	let connection: SpeechConnection | null = null;
 	if (isConnected(config)) {
@@ -179,10 +188,19 @@ export async function resolveVoiceSettings(
 		}
 		connection = { endpoint: config.endpoint, apiKey };
 	}
+	const layered = layerVoice(
+		{
+			provider: config.provider,
+			endpoint: config.endpoint,
+			voice: config.voice ? { kind: 'provider', ...config.voice } : { kind: 'device' }
+		},
+		chosen.universe,
+		chosen.story
+	);
 	return {
 		provider: config.provider,
 		connection,
-		voice: config.voice ? { kind: 'provider', ...config.voice } : { kind: 'device' },
+		...layered,
 		model: config.model ?? preset?.defaultModel ?? '',
 		format: config.format ?? preset?.defaultFormat ?? '',
 		pricePer1kCharsUsd: config.pricePer1kCharsUsd,
