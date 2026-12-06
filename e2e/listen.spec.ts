@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import pg from 'pg';
+import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 
@@ -181,6 +183,21 @@ test('a story can choose the device voice that reads it', async ({ page }) => {
 	}
 
 	await chooseDeviceVoice('Cloud Voice');
+	// Leaving Device voice and coming back keeps the name, and saves it with
+	// the pick, before the name box is even shown again.
+	const select = page.getByLabel('Voice', { exact: true });
+	const box = page.getByLabel('Device voice name (optional)');
+	const save = async (action: () => Promise<unknown>) => {
+		const answered = page.waitForResponse((res) => res.url().includes('saveVoice'));
+		await action();
+		await answered;
+	};
+	await expect(box).toHaveValue('Cloud Voice');
+	await save(() => select.selectOption(''));
+	await expect(box).toBeHidden();
+	await save(() => select.selectOption('device'));
+	await page.reload();
+	await expect(box).toHaveValue('Cloud Voice');
 	await gotoReady(page, storyPath);
 	await page.getByRole('button', { name: 'Listen', exact: true }).click();
 	const player = page.getByRole('region', { name: 'Listen to this scene' });
@@ -194,6 +211,36 @@ test('a story can choose the device voice that reads it', async ({ page }) => {
 	await gotoReady(page, storyPath);
 	await page.getByRole('button', { name: 'Listen', exact: true }).click();
 	await expect(player).toContainText('"Missing Voice", is not on this device');
+});
+
+test('a voice from a service the account no longer uses can be cleared', async ({ page }) => {
+	const name = `Stale voice ${Date.now()}`;
+	await openNewScene(page, name);
+	const storyPath = new URL(page.url()).pathname;
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
+	try {
+		await pool.query(
+			`update stories set voice_config = $1 where universe_id =
+			 (select id from universes where name = $2)`,
+			[
+				JSON.stringify({
+					voice: { kind: 'provider', provider: 'elevenlabs', id: 'old', name: 'Old' }
+				}),
+				name
+			]
+		);
+	} finally {
+		await pool.end();
+	}
+	await gotoReady(page, `${storyPath}/settings/voice`);
+	const select = page.getByLabel('Voice', { exact: true });
+	await expect(select).toHaveValue('stale');
+	await expect(page.getByText('belongs to a voice service you no longer use')).toBeVisible();
+	await select.selectOption('');
+	await expect(page.getByText('Saved.')).toBeVisible();
+	await page.reload();
+	await expect(select).toHaveValue('');
+	await expect(page.getByText('belongs to a voice service you no longer use')).toBeHidden();
 });
 
 test('Listen is not offered where the browser cannot read aloud', async ({ page }) => {

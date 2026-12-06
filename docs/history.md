@@ -19,16 +19,23 @@ account like `layerModels`, but the whole voice wins rather than per field. A
 service voice remembers its service id, so one left behind when the account
 switches service is passed over to the next usable level (not straight to the
 account, so a universe voice set after the switch still counts), and the
-player shows why. Only the provider is compared, not the endpoint; once the
-OpenAI-compatible adapter lets the writer change the base URL, a voice id from
-the old server would be sent to the new one. `GET /api/speech` takes
+player shows why. The account's endpoint is stored with the voice and compared too (trailing
+slash and case ignored, a missing one read as the preset's), so a voice id is
+never sent to another server once the writer changes the base URL.
+Picking the stale placeholder or "Type a voice ID" with no id yet saves
+nothing (the action answers `saved: false`) rather than cancelling the
+submit client-side, which would drop a queued resend. A scene whose voice
+became a device voice while a service is connected gets a 409 from the chunk
+endpoint, so the player reads `/api/speech` again. `GET /api/speech` takes
 `?scene=` and the chunk endpoint resolves from the scene's story, so both
 agree and the hash check stays the 409 contract. A device voice choice is a
 name hint matched by name (then voiceURI) once the browser's list settles;
 it overrides the player's remembered pick until the writer picks in the
 player. The settings pickers list voices live through `GET /api/speech/voices`
 (the account's Test connection, not a stored list), with a typed id as the
-fallback. Missing-key service voices fall back to the device voice with a
+fallback; a voice kept from a service the account left shows as its own
+placeholder option, so choosing the inherit option is a change that clears
+it. Missing-key service voices fall back to the device voice with a
 notice, which the account-level default did silently before.
 
 v4.3.0 listening in a service voice, streamed (2026-12-06, `feat/tts-stream`,

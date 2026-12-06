@@ -248,7 +248,7 @@ stories (
 
 `llm_config` on both `users` and `stories` holds the **Assistant's configuration** (`src/lib/server/llm/config.ts`). The per-user column holds the endpoint, the encrypted key, the master switch, budget, and model-per-role mappings, plus the writer's embeddings model under an `embeddings` key (`src/lib/server/llm/embeddings/config.ts`); the per-story column holds overrides merged at request time, which can only subtract (mute, or pick a different model). Both stay `{}` until the writer configures the Assistant. They were reserved on the tables in v1 so the feature landed without migrating live data.
 
-`voice_config` on `universes` and `stories` (#1757, migration 0141) holds the **voice chosen to read that universe or story**, laid over `users.voice_config` story over universe over account: `{ voice: { kind: 'device', name? } }` or `{ voice: { kind: 'provider', provider, id, name } }`. It names a voice only; the service, key, model and format stay on the account, and a service voice for a service the account no longer uses is passed over.
+`voice_config` on `universes` and `stories` (#1757, migration 0141) holds the **voice chosen to read that universe or story**, laid over `users.voice_config` story over universe over account: `{ voice: { kind: 'device', name? } }` or `{ voice: { kind: 'provider', provider, endpoint, id, name } }`. It names a voice only; the key, model and format stay on the account, and a service voice whose service or endpoint the account no longer uses is passed over.
 
 ### Chapters and scenes
 

@@ -29,6 +29,8 @@ const universePage = await import('../../src/routes/universes/[id]/[[section]]/+
 const storySettings =
 	await import('../../src/routes/stories/[id]/settings/[[section]]/+page.server');
 
+const EL = 'https://api.elevenlabs.io';
+
 let user: { id: string; displayName: string };
 let other: { id: string; displayName: string };
 let universeId: string;
@@ -101,7 +103,7 @@ describe('saving the voice for a universe and a story', () => {
 			saved: true
 		});
 		expect(await scopeVoices(db, user.id, { storyId })).toEqual({
-			universe: { kind: 'provider', provider: 'elevenlabs', id: 'uni', name: 'Uni' },
+			universe: { kind: 'provider', provider: 'elevenlabs', endpoint: EL, id: 'uni', name: 'Uni' },
 			story: null
 		});
 		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toEqual({
@@ -143,7 +145,13 @@ describe('saving the voice for a universe and a story', () => {
 			.from(stories)
 			.where(eq(stories.id, storyId));
 		expect(row.voiceConfig).toEqual({
-			voice: { kind: 'provider', provider: 'elevenlabs', id: 'my-clone', name: 'my-clone' }
+			voice: {
+				kind: 'provider',
+				provider: 'elevenlabs',
+				endpoint: EL,
+				id: 'my-clone',
+				name: 'my-clone'
+			}
 		});
 	});
 
@@ -175,11 +183,72 @@ describe('saving the voice for a universe and a story', () => {
 			skipped: 'story'
 		});
 		expect(await scopeVoiceSettings(db, user.id, { storyId })).toEqual({
-			saved: { kind: 'provider', provider: 'elevenlabs', id: 'old', name: 'Old' },
+			saved: { kind: 'provider', provider: 'elevenlabs', endpoint: EL, id: 'old', name: 'Old' },
 			inherited: 'Device voice',
 			service: null,
 			savedStale: true
 		});
+	});
+
+	it('passes over a saved voice once the account points at another server', async () => {
+		await saveStory({ voice: 'service:clone', voiceName: 'Clone' });
+		await setAccountVoice({
+			provider: 'elevenlabs',
+			endpoint: 'https://speech.example.com',
+			apiKeyEnc: null,
+			voice: { id: 'acct', name: 'Account' }
+		});
+		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			voice: { kind: 'provider', id: 'acct' },
+			from: 'account',
+			skipped: 'story'
+		});
+		expect((await scopeVoiceSettings(db, user.id, { storyId })).savedStale).toBe(true);
+		// A voice chosen now keeps the new address, and counts again.
+		await saveStory({ voice: 'service:clone', voiceName: 'Clone' });
+		expect((await scopeVoices(db, user.id, { storyId })).story).toMatchObject({
+			endpoint: 'https://speech.example.com'
+		});
+		expect((await resolveVoiceSettings(db, user.id, { storyId })).from).toBe('story');
+	});
+
+	it('clears a stale voice, and leaves the voice alone while it is only shown', async () => {
+		await saveStory({ voice: 'service:old', voiceName: 'Old' });
+		await setAccountVoice({});
+		expect(await saveStory({ voice: 'stale' })).toEqual({ action: 'voice', saved: false });
+		expect((await scopeVoices(db, user.id, { storyId })).story).toMatchObject({ id: 'old' });
+		expect(await saveStory({ voice: '' })).toEqual({ action: 'voice', saved: true });
+		expect((await scopeVoices(db, user.id, { storyId })).story).toBeNull();
+	});
+
+	it('leaves the voice alone while the voice id box is still empty', async () => {
+		await saveStory({ voice: 'device', deviceVoiceName: 'Samantha' });
+		expect(await saveStory({ voice: 'typed', typedVoiceId: '' })).toEqual({
+			action: 'voice',
+			saved: false
+		});
+		expect((await scopeVoices(db, user.id, { storyId })).story).toEqual({
+			kind: 'device',
+			name: 'Samantha'
+		});
+	});
+
+	it('does not touch the story or universe updated time', async () => {
+		const at = new Date('2020-01-01T00:00:00Z');
+		await db.update(stories).set({ updatedAt: at }).where(eq(stories.id, storyId));
+		await pool.query('update universes set updated_at = $1 where id = $2', [at, universeId]);
+		await saveStory({ voice: 'device' });
+		await saveUniverse({ voice: 'device' });
+		const [story] = await db
+			.select({ updatedAt: stories.updatedAt })
+			.from(stories)
+			.where(eq(stories.id, storyId));
+		const [universe] = await db
+			.select({ updatedAt: universes.updatedAt })
+			.from(universes)
+			.where(eq(universes.id, universeId));
+		expect(story.updatedAt).toEqual(at);
+		expect(universe.updatedAt).toEqual(at);
 	});
 
 	it('shows the settings page what the level above reads with', async () => {

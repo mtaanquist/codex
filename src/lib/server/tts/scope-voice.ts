@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { stories, universes } from '../db/schema.ts';
 import type { SpeechProviderId } from './index.ts';
-import { normaliseSpeechProviderId } from './presets.ts';
+import { normaliseSpeechProviderId, speechPreset } from './presets.ts';
 
 // The voice a universe or a story is read in, laid over the account's default
 // voice the way Assistant models are (story over universe over account). An
@@ -12,19 +12,37 @@ import { normaliseSpeechProviderId } from './presets.ts';
 
 // A device voice may name the voice it would like; voices differ per device,
 // so the name is only a hint the player looks for. A service voice remembers
-// which service it belongs to, so one chosen before the account moved to
-// another service is never sent to the new one.
+// which service and address it belongs to, so one chosen before the account
+// moved to another service or server is never sent to the new one.
 export type ScopeVoice =
 	| { kind: 'device'; name?: string }
-	| { kind: 'provider'; provider: SpeechProviderId; id: string; name: string };
+	| { kind: 'provider'; provider: SpeechProviderId; endpoint: string; id: string; name: string };
 
 export type ScopeLevel = 'account' | 'universe' | 'story';
 
+// The account's speech service, as an override is matched against it.
+export type AccountService = { provider: SpeechProviderId | null; endpoint: string };
+
 // The voice the account settings give, before any override.
-export type AccountVoice = {
-	provider: SpeechProviderId | null;
+export type AccountVoice = AccountService & {
 	voice: { kind: 'device' } | { kind: 'provider'; id: string; name: string };
 };
+
+function sameEndpoint(a: string, b: string): boolean {
+	const clean = (url: string) => url.trim().replace(/\/+$/, '').toLowerCase();
+	return clean(a) === clean(b);
+}
+
+// Whether a saved service voice belongs to the account's service as it is now.
+export function voiceOnService(
+	voice: Extract<ScopeVoice, { kind: 'provider' }>,
+	account: AccountService
+): boolean {
+	return (
+		voice.provider === account.provider &&
+		sameEndpoint(voice.endpoint, account.endpoint || speechPreset(voice.provider).endpoint)
+	);
+}
 
 export type LayeredVoice = {
 	voice: { kind: 'device'; name?: string } | { kind: 'provider'; id: string; name: string };
@@ -52,14 +70,19 @@ export function normaliseScopeVoice(raw: unknown): ScopeVoice | null {
 		const provider = normaliseSpeechProviderId(value.provider);
 		const id = text(value.id);
 		if (!provider || !id) return null;
-		return { kind: 'provider', provider, id, name: text(value.name) || id };
+		// Saved before the address was kept: the service's own address.
+		const endpoint =
+			typeof value.endpoint === 'string' && value.endpoint.trim()
+				? value.endpoint.trim()
+				: speechPreset(provider).endpoint;
+		return { kind: 'provider', provider, endpoint, id, name: text(value.name) || id };
 	}
 	return null;
 }
 
 // The most specific usable choice wins: the story's, then the universe's, then
-// the account's. A service voice for another service than the account's is
-// passed over, and the result says which level it came from.
+// the account's. A service voice for another service or address than the
+// account's is passed over, and the result says which level it came from.
 export function layerVoice(
 	account: AccountVoice,
 	universe: ScopeVoice | null,
@@ -78,7 +101,7 @@ export function layerVoice(
 				...(skipped ? { skipped } : {})
 			};
 		}
-		if (choice.provider === account.provider) {
+		if (voiceOnService(choice, account)) {
 			return {
 				voice: { kind: 'provider', id: choice.id, name: choice.name },
 				from,
@@ -157,7 +180,8 @@ export async function saveScopeVoice(
 			.set({
 				voiceConfig: clean
 					? sql`${stories.voiceConfig} || ${JSON.stringify({ voice: clean })}::jsonb`
-					: sql`${stories.voiceConfig} - 'voice'`
+					: sql`${stories.voiceConfig} - 'voice'`,
+				updatedAt: sql`${stories.updatedAt}`
 			})
 			.where(eq(stories.id, scope.storyId));
 		return;
@@ -176,17 +200,25 @@ export async function saveScopeVoice(
 // The voice a settings form posted, in `voice`: '' to use the level above,
 // 'device' (with an optional `deviceVoiceName`), 'service:<id>' for a voice
 // listed from the account's service (with its `voiceName`), or 'typed' with
-// the id in `typedVoiceId`.
+// the id in `typedVoiceId`. 'stale' (a voice from a service the account
+// left, shown as it is) and 'typed' with no id yet leave the stored voice
+// alone: unchanged.
 export function scopeVoiceFromForm(
 	data: FormData,
-	accountProvider: SpeechProviderId | null
-): { ok: true; voice: ScopeVoice | null } | { ok: false; reason: string } {
+	account: AccountService
+):
+	| { ok: true; voice: ScopeVoice | null }
+	| { ok: true; unchanged: true }
+	| { ok: false; reason: string } {
 	const field = (name: string) => {
 		const value = data.get(name);
 		return typeof value === 'string' ? value.trim() : '';
 	};
 	const choice = field('voice');
 	if (choice === '') return { ok: true, voice: null };
+	if (choice === 'stale' || (choice === 'typed' && !field('typedVoiceId'))) {
+		return { ok: true, unchanged: true };
+	}
 	if (choice === 'device') {
 		const name = field('deviceVoiceName');
 		if (name.length > MAX_NAME_LENGTH) return { ok: false, reason: 'That voice name is too long.' };
@@ -194,14 +226,15 @@ export function scopeVoiceFromForm(
 	}
 	const listed = choice.startsWith('service:');
 	if (!listed && choice !== 'typed') return { ok: false, reason: 'Pick a voice from the list.' };
-	if (!accountProvider) {
+	if (!account.provider) {
 		return { ok: false, reason: 'Connect a voice service in your Voice settings first.' };
 	}
 	const id = listed ? choice.slice('service:'.length).trim() : field('typedVoiceId');
 	const name = (listed && field('voiceName')) || id;
-	if (!id) return { ok: false, reason: 'Type the voice ID.' };
+	if (!id) return { ok: false, reason: 'Pick a voice from the list.' };
 	if (id.length > MAX_NAME_LENGTH || name.length > MAX_NAME_LENGTH) {
 		return { ok: false, reason: 'That voice name is too long.' };
 	}
-	return { ok: true, voice: { kind: 'provider', provider: accountProvider, id, name } };
+	const endpoint = account.endpoint || speechPreset(account.provider).endpoint;
+	return { ok: true, voice: { kind: 'provider', provider: account.provider, endpoint, id, name } };
 }

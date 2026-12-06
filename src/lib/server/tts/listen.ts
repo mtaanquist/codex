@@ -42,20 +42,18 @@ export function parsePreviousIds(raw: string | null): string[] | null {
 
 // The voice the player reads with: the service voice, or null for a device
 // voice (the default is the device voice, or no key is saved, so the service
-// cannot be used). With a scope, the voice chosen for the story or universe
-// counts (see scope-voice.ts).
+// cannot be used). The voice chosen for the story or universe counts (see
+// scope-voice.ts).
 export async function playerVoiceFor(
 	db: Database,
 	userId: string,
-	scope?: VoiceScope
+	scope: VoiceScope
 ): Promise<PlayerVoice> {
-	const [view, chosen] = await Promise.all([
-		voiceView(db, userId),
-		scope ? scopeVoices(db, userId, scope) : { universe: null, story: null }
-	]);
+	const [view, chosen] = await Promise.all([voiceView(db, userId), scopeVoices(db, userId, scope)]);
 	const layered = layerVoice(
 		{
 			provider: view.provider,
+			endpoint: view.endpoint,
 			voice: view.voice ? { kind: 'provider', ...view.voice } : { kind: 'device' }
 		},
 		chosen.universe,
@@ -96,6 +94,8 @@ export type ListenRequest = {
 
 export const CHANGED_MESSAGE =
 	'This paragraph is not saved yet, or the scene changed after you pressed Play. Wait a moment for the scene to save, then press Play again.';
+export const VOICE_CHANGED_MESSAGE =
+	'The voice for this scene changed since you pressed Play. Press Play again.';
 export const NO_SERVICE_MESSAGE =
 	'Pick a voice service and a voice in your Voice settings, or choose a device voice here.';
 
@@ -142,6 +142,11 @@ export async function listenToChunk(
 		throw err;
 	}
 	const { provider, connection, voice, model, format } = settings;
+	// The scene's story or universe now reads with a device voice: a 409 makes
+	// the player read the voice again and move over to it.
+	if (provider && connection && voice.kind === 'device') {
+		return refuse(409, 'voice-changed', VOICE_CHANGED_MESSAGE);
+	}
 	if (!provider || !connection || voice.kind !== 'provider') {
 		return refuse(400, 'no-service', NO_SERVICE_MESSAGE);
 	}

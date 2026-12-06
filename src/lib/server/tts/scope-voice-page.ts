@@ -5,7 +5,8 @@ import {
 	scopeVoices,
 	type LayeredVoice,
 	type ScopeVoice,
-	type VoiceScope
+	type VoiceScope,
+	voiceOnService
 } from './scope-voice.ts';
 import { voiceView } from './settings.ts';
 
@@ -35,6 +36,7 @@ export async function scopeVoiceSettings(
 	const [view, chosen] = await Promise.all([voiceView(db, userId), scopeVoices(db, userId, scope)]);
 	const account = {
 		provider: view.provider,
+		endpoint: view.endpoint,
 		voice: view.voice ? { kind: 'provider' as const, ...view.voice } : { kind: 'device' as const }
 	};
 	const forStory = 'storyId' in scope;
@@ -45,6 +47,6 @@ export async function scopeVoiceSettings(
 		saved,
 		inherited: voiceLabel(above.voice, serviceLabel),
 		service: serviceLabel ? { label: serviceLabel, hasKey: view.hasKey } : null,
-		savedStale: saved?.kind === 'provider' && saved.provider !== view.provider
+		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account)
 	};
 }

@@ -167,6 +167,7 @@ export async function resolveVoiceSettings(
 	const layered = layerVoice(
 		{
 			provider: config.provider,
+			endpoint: config.endpoint,
 			voice: config.voice ? { kind: 'provider', ...config.voice } : { kind: 'device' }
 		},
 		chosen.universe,

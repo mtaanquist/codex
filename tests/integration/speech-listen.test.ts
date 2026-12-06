@@ -400,7 +400,7 @@ describe('GET /api/speech', () => {
 	it('gives the service voice without the key, or null for the device voice', async () => {
 		const res = await speechInfo.GET({
 			locals: { user: { id: ownerId } },
-			url: new URL('http://codex.test/api/speech')
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
 		} as never);
 		const text = await res.text();
 		expect(text).not.toContain(KEY);
@@ -418,7 +418,7 @@ describe('GET /api/speech', () => {
 			.where(eq(users.id, ownerId));
 		const device = await speechInfo.GET({
 			locals: { user: { id: ownerId } },
-			url: new URL('http://codex.test/api/speech')
+			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
 		} as never);
 		expect((await device.json()).service).toBeNull();
 	});
@@ -437,25 +437,30 @@ describe('the voice chosen for the story or universe', () => {
 	) => {
 		await db.update(table).set({ voiceConfig: { voice } }).where(eq(table.id, id));
 	};
-	const storyVoice = { kind: 'provider', provider: 'elevenlabs', id: 'story-v', name: 'Teller' };
+	const storyVoice = () => ({
+		kind: 'provider',
+		provider: 'elevenlabs',
+		endpoint: fakeEndpoint,
+		id: 'story-v',
+		name: 'Teller'
+	});
 
 	it('gives the player the voice chosen for the scene, and the chunk endpoint reads with it', async () => {
 		await setScopeVoice(universes, universeId, {
 			kind: 'provider',
 			provider: 'elevenlabs',
+			endpoint: fakeEndpoint,
 			id: 'uni-v',
 			name: 'Uni'
 		});
 		expect((await (await info(sceneId)).json()).service).toMatchObject({ voiceId: 'uni-v' });
-		await setScopeVoice(stories, storyId, storyVoice);
+		await setScopeVoice(stories, storyId, storyVoice());
 		const body = await (await info(sceneId)).json();
 		expect(body).toMatchObject({
 			service: { voiceId: 'story-v', voiceName: 'Teller' },
 			deviceVoiceName: null,
 			notice: null
 		});
-		// Without a scene, the account's own voice.
-		expect((await (await info()).json()).service).toMatchObject({ voiceId: 'voice-1' });
 
 		// The account voice's hash no longer matches: the player reads again.
 		expect((await listen(0)).status).toBe(409);
@@ -465,7 +470,7 @@ describe('the voice chosen for the story or universe', () => {
 		expect(seen[0].url).toContain('/v1/text-to-speech/story-v/');
 	});
 
-	it('gives a device voice by name, which the chunk endpoint will not send', async () => {
+	it('gives a device voice by name, and the chunk endpoint sends the player back to read it', async () => {
 		await setScopeVoice(stories, storyId, { kind: 'device', name: 'Samantha' });
 		expect(await (await info(sceneId)).json()).toEqual({
 			service: null,
@@ -473,13 +478,13 @@ describe('the voice chosen for the story or universe', () => {
 			notice: null
 		});
 		const res = await listen(0, { hash: hashOf(chunkTexts()[0]) });
-		expect(res.status).toBe(400);
-		expect((await res.json()).kind).toBe('no-service');
+		expect(res.status).toBe(409);
+		expect((await res.json()).kind).toBe('voice-changed');
 		expect(seen).toHaveLength(0);
 	});
 
 	it('falls back to the account voice when the chosen one is from another service', async () => {
-		await setScopeVoice(stories, storyId, { ...storyVoice, provider: 'retired-service' });
+		await setScopeVoice(stories, storyId, { ...storyVoice(), provider: 'retired-service' });
 		const body = await (await info(sceneId)).json();
 		expect(body.service).toMatchObject({ voiceId: 'voice-1' });
 		// A voice from an unknown service does not parse at all, so it reads
@@ -487,8 +492,21 @@ describe('the voice chosen for the story or universe', () => {
 		expect(body.notice).toBeNull();
 	});
 
+	it('passes over a voice saved for another server of the same service', async () => {
+		await setScopeVoice(stories, storyId, {
+			...storyVoice(),
+			endpoint: 'https://speech.example.com'
+		});
+		const body = await (await info(sceneId)).json();
+		expect(body.service).toMatchObject({ voiceId: 'voice-1' });
+		expect(body.notice).toMatch(/no longer use/);
+		// The chunk endpoint agrees: the story's voice is not sent anywhere.
+		expect((await listen(0, { hash: hashOf(chunkTexts()[0], 'story-v') })).status).toBe(409);
+		expect(seen).toHaveLength(0);
+	});
+
 	it('names a story voice passed over after the account left its service', async () => {
-		await setScopeVoice(stories, storyId, storyVoice);
+		await setScopeVoice(stories, storyId, storyVoice());
 		await db.update(users).set({ voiceConfig: {} }).where(eq(users.id, ownerId));
 		const body = await (await info(sceneId)).json();
 		expect(body.service).toBeNull();
@@ -500,5 +518,6 @@ describe('the voice chosen for the story or universe', () => {
 	it('refuses a scene the writer cannot open', async () => {
 		expect((await info(sceneId, strangerId)).status).toBe(404);
 		expect((await info('not-a-uuid')).status).toBe(404);
+		expect((await info()).status).toBe(404);
 	});
 });

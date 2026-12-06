@@ -314,8 +314,8 @@
 	{/if}
 	{#if hintMissing && !useService}
 		<p class="field-hint player-note">
-			The voice chosen for this scene, "{hint}", is not on this device, so this device's own voice
-			reads instead.
+			The voice chosen for this scene, "{hint}", is not on this device, so the voice picked in the
+			list here reads instead.
 		</p>
 	{:else if missing && !useService}
 		<p class="field-hint player-note">

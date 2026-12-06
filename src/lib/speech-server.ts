@@ -164,7 +164,7 @@ export interface AudioOutput {
 }
 
 export const VOICE_REMOVED_MESSAGE =
-	'Your Voice settings no longer have a service voice. Choose a device voice here, or pick a voice in your Voice settings.';
+	'This scene is no longer read with a service voice. Choose a device voice here, or pick a voice in your Voice settings or in the story or universe settings.';
 
 function sameVoice(a: ServiceVoice, b: ServiceVoice): boolean {
 	return (

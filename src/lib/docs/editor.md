@@ -102,7 +102,7 @@ A service voice works a little differently:
 A universe or a story can have its own voice, so each one is read the way you want. Open the universe's or the story's settings and pick a voice under Voice:
 
 - "Use the voice from..." reads with the voice from the universe (for a story) or from your account. This is where every universe and story starts.
-- "Device voice" reads with your device's own voice. You can type the name of one of your device's voices (the box suggests the ones on the device you are using). A device that does not have that voice reads with its own voice instead, and the player says so.
+- "Device voice" reads with your device's own voice. You can type the name of one of your device's voices (the box suggests the ones on the device you are using). A device that does not have that voice reads with the voice picked in the player on that device (or the default voice), and the player says so.
 - A voice listed under your voice service's name reads with that voice. The list comes from the service you connected under Voice on your account page. If the list does not load, or your service has no list, pick "Type a voice ID" and type it.
 
 A story's choice wins over its universe's, and a universe's over your account's. The player picks up the voice for the scene you open. If a universe or story was set to a voice from a service you have since switched away from, the voice from the level above reads instead, and the player says so; pick a new voice in its settings. The voice saves as soon as you pick it.

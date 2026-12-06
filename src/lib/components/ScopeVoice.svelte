@@ -34,6 +34,9 @@
 
 	const DEVICE = 'device';
 	const TYPED = 'typed';
+	// Shown while the saved voice belongs to a service the account left, so
+	// picking "use the voice from above" is a change that clears it.
+	const STALE = 'stale';
 	const SERVICE_PREFIX = 'service:';
 
 	// The form owns the pick once shown; the page reloads its data after a save.
@@ -42,7 +45,13 @@
 	// svelte-ignore state_referenced_locally
 	const startsOnService = start?.kind === 'provider' && !settings.savedStale;
 	let choice = $state(
-		start?.kind === 'device' ? DEVICE : startsOnService ? `${SERVICE_PREFIX}${start.id}` : ''
+		start?.kind === 'device'
+			? DEVICE
+			: startsOnService
+				? `${SERVICE_PREFIX}${start.id}`
+				: start?.kind === 'provider'
+					? STALE
+					: ''
 	);
 	let deviceName = $state(start?.kind === 'device' ? (start.name ?? '') : '');
 	let typedId = $state('');
@@ -88,15 +97,16 @@
 	});
 
 	// The voice's name goes with its id, so the player can show it without
-	// asking the service. "Type a voice ID" saves once an id is typed.
+	// asking the service. Picking Device voice saves before its name box is
+	// shown, so a name kept from before goes with it. A queued save replaces
+	// these fields with the ones it was made with (see autosaveSubmit).
 	const submit: SubmitFunction = (input) => {
 		const select = input.formElement.elements.namedItem('voice');
 		if (select instanceof HTMLSelectElement) {
-			if (select.value === TYPED && !String(input.formData.get('typedVoiceId') ?? '').trim()) {
-				input.cancel();
-				return;
-			}
 			input.formData.set('voiceName', select.selectedOptions[0]?.dataset.name ?? '');
+			if (select.value === DEVICE && !input.formData.has('deviceVoiceName')) {
+				input.formData.set('deviceVoiceName', deviceName);
+			}
 		}
 		return autosaveSubmit(input);
 	};
@@ -130,6 +140,9 @@
 		<div class="field">
 			<label for="scope-voice">Voice</label>
 			<select id="scope-voice" name="voice" class="select" bind:value={choice}>
+				{#if choice === STALE}
+					<option value={STALE}>Voice from a service you no longer use</option>
+				{/if}
 				<option value="">Use the voice from {above} ({settings.inherited})</option>
 				<option value={DEVICE}>Device voice</option>
 				{#if settings.service}
@@ -183,7 +196,7 @@
 				</datalist>
 				<p class="field-hint">
 					Leave it empty to use the voice picked in the player on each device. A device that does
-					not have the voice named here reads with its own voice instead.
+					not have the voice named here uses the voice picked in its player instead.
 				</p>
 			</div>
 		{:else if choice === TYPED}
