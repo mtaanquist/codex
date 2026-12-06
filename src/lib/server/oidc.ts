@@ -114,13 +114,13 @@ function discoveryKey(settings: OidcSettings): string {
 }
 
 async function discover(settings: OidcSettings): Promise<client.Configuration> {
-	// openid-client checks an ID token's issuer, audience, expiry and nonce on
-	// its own, but its signature (against the provider's published keys) only
-	// with enableNonRepudiationChecks.
-	const execute = [
-		client.enableNonRepudiationChecks,
-		...(settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [])
-	];
+	// The ID token's signature is not checked: it comes straight from the
+	// token endpoint over TLS, which OpenID Connect Core 3.1.3.7 lets the code
+	// flow rely on. openid-client checks it only with
+	// enableNonRepudiationChecks, which also refuses tokens signed with the
+	// client secret (HS256) and fails on any trouble fetching the keys, so a
+	// provider that signs that way would stop signing anyone in.
+	const execute = settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [];
 	const config = await client.discovery(
 		settings.issuer,
 		settings.clientId,
@@ -388,8 +388,8 @@ export type OidcClaims = {
 };
 
 // Checks the provider's answer and trades the code for tokens: state, the RFC
-// 9207 iss parameter when sent, the PKCE verifier, and the ID token's
-// signature, issuer, audience, expiry and nonce. Throws when any of it fails.
+// 9207 iss parameter when sent, the PKCE verifier, and the ID token's issuer,
+// audience, expiry and nonce (not its signature, see discover). Throws when any of it fails.
 // The tokens themselves are dropped; only the identity claims come back.
 export async function finishOidcFlow(
 	config: client.Configuration,

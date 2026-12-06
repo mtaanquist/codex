@@ -1,4 +1,11 @@
-import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import {
+	createHash,
+	createHmac,
+	generateKeyPairSync,
+	randomBytes,
+	sign,
+	type KeyObject
+} from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -29,8 +36,9 @@ export type FakeProvider = {
 	discoveryStatus: number;
 	// Whether the metadata says the provider sends the RFC 9207 iss parameter.
 	issParameterSupported: boolean;
-	// Sign ID tokens with a key the JWKS does not publish, as a forger would.
-	signWithUnknownKey: boolean;
+	// Sign ID tokens with HS256 and the client secret, as some providers do
+	// when they have no signing key of their own.
+	signWithClientSecret: boolean;
 	// Hold the userinfo answer back this long (0 for at once).
 	userinfoDelayMs: number;
 	// Every id_token and code issued, so a test can check none were logged.
@@ -54,6 +62,13 @@ function signJwt(privateKey: KeyObject, kid: string, claims: IdTokenClaims): str
 	const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid }));
 	const payload = b64url(JSON.stringify(claims));
 	const signature = sign('sha256', Buffer.from(`${header}.${payload}`), privateKey);
+	return `${header}.${payload}.${b64url(signature)}`;
+}
+
+function signHs256(secret: string, claims: IdTokenClaims): string {
+	const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+	const payload = b64url(JSON.stringify(claims));
+	const signature = createHmac('sha256', secret).update(`${header}.${payload}`).digest();
 	return `${header}.${payload}.${b64url(signature)}`;
 }
 
@@ -91,7 +106,6 @@ export async function startFakeProvider(
 	const clientId = options.clientId ?? 'codex-test';
 	const clientSecret = options.clientSecret === undefined ? 'test-secret' : options.clientSecret;
 	const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-	const forgerKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
 	// A fresh key id with each fresh key, so a client that cached the keys of
 	// an earlier run fetches the new ones rather than failing the signature.
 	const kid = `test-key-${b64url(randomBytes(6))}`;
@@ -106,7 +120,7 @@ export async function startFakeProvider(
 		hits,
 		discoveryStatus: 0,
 		issParameterSupported: false,
-		signWithUnknownKey: false,
+		signWithClientSecret: false,
 		userinfoDelayMs: 0,
 		issued: [],
 		authorize: (authorizationUrl, claims, userinfo) =>
@@ -153,7 +167,9 @@ export async function startFakeProvider(
 				jwks_uri: `${provider.issuer}/jwks`,
 				response_types_supported: ['code'],
 				subject_types_supported: ['public'],
-				id_token_signing_alg_values_supported: ['RS256'],
+				id_token_signing_alg_values_supported: provider.signWithClientSecret
+					? ['HS256']
+					: ['RS256'],
 				code_challenge_methods_supported: ['S256'],
 				authorization_response_iss_parameter_supported: provider.issParameterSupported
 			});
@@ -220,11 +236,10 @@ export async function startFakeProvider(
 			if (challenge !== pending.codeChallenge) {
 				return json(400, { error: 'invalid_grant', error_description: 'pkce' });
 			}
-			const idToken = signJwt(
-				provider.signWithUnknownKey ? forgerKey : privateKey,
-				kid,
-				pending.claims
-			);
+			const idToken =
+				provider.signWithClientSecret && clientSecret
+					? signHs256(clientSecret, pending.claims)
+					: signJwt(privateKey, kid, pending.claims);
 			const accessToken = b64url(randomBytes(16));
 			accessTokens.set(accessToken, pending.userinfo ?? pending.claims);
 			provider.issued.push(idToken, accessToken);

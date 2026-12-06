@@ -12,9 +12,9 @@ provider, signing out everywhere else, deleting the account, letting apps
 connect, and making a personal access token all ask you to confirm it is you
 first. Type your password into the form. If you sign in with an outside
 provider, you can confirm with it instead; see
-[Signing in with a provider](/docs/sign-in-provider). Connecting a provider asks for your password, and your authenticator code
-if you use two-factor authentication, since there is no provider to confirm
-with until it is connected.
+[Signing in with a provider](/docs/sign-in-provider). Connecting a provider
+always asks for your password, and your authenticator code if you use
+two-factor authentication.
 
 ## Password and email
 

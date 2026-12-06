@@ -12,10 +12,17 @@ version, date, branch or PR where it had one.
 
 v4.2.0 OIDC staging review low findings (2026-12-06, `fix/oidc-lows`, #2082
 #2083, part of #2043). openid-client 6 checks an ID token's signature only
-after `enableNonRepudiationChecks`, which the earlier notes and comments
-assumed it always did; discovery now passes it in `execute`, and the fake
-provider can sign with a key its JWKS does not publish, which a test shows is
-refused (and was accepted before). Disconnecting a provider and removing a
+with `enableNonRepudiationChecks`, which the earlier notes and comments
+assumed it always did. Turning it on was tried and backed out in review: it
+refuses ID tokens signed with the client secret (HS256, as Authentik without
+a signing key and some Keycloak setups send) and fails outright on trouble
+fetching the keys, a missing `kid` among several keys or a small RSA key, so
+such a provider would stop signing anyone in, provider-only accounts
+included. The ID token comes straight from the token endpoint over TLS, which
+OpenID Connect Core 3.1.3.7 lets the code flow rely on instead, so the
+signature stays unchecked and the comments now say so; the fake provider can
+sign with HS256 and the client secret, and a test shows such a provider signs
+in. Disconnecting a provider and removing a
 passkey now end, in the removal's transaction, what a password change ends:
 every other session, sign-in links, outside apps and personal tokens. That
 moved into `endOtherAccess` (account.ts), which `setAccountPassword` and
@@ -35,7 +42,13 @@ Turn off two-factor show a required "I understand" tick in place of the
 password (the confirm dialog needs JavaScript), and `reconfirm` refuses a
 grant-confirmed request without it. Provider emails are trimmed and
 lowercased by `providerEmail`, and a blank ID token email falls back to
-userinfo. The stranded-account text is one constant in `#lib/reauth`.
+userinfo. Left open: a provider or passkey sign-in that had already found the
+identity or credential when it was removed can still finish and create a
+session just after `endOtherAccess` ran (and a two-factor step in progress can
+too). Closing it would mean re-checking the identity or credential inside
+`continueSignIn`, which password, link and two-factor sign-in share; the
+window is the length of one request, and the person can sign that session
+out from Sessions. The stranded-account text is one constant in `#lib/reauth`.
 The two optional items went in too (#2094): the admin user list shows a "No
 password" pill (`hasPassword` from `listAllUsers`, the same test as
 `isPasswordSet`), and the userinfo request gives up after two seconds.
@@ -219,8 +232,8 @@ v4.2.0 OIDC lane 1, sign-in for connected accounts (2026-12-06,
 `feat/oidc-signin`, #2044, part of #2043). `openid-client` v6 does the
 protocol: discovery, the authorization URL, and the code exchange with its
 checks (state, the RFC 9207 `iss` parameter when sent or promised, PKCE, the
-ID token's issuer, audience, expiry and nonce; its signature only once the
-staging round 2 fixes turned on `enableNonRepudiationChecks`, see above).
+ID token's issuer, audience, expiry and nonce; not its signature, which
+needs `enableNonRepudiationChecks`, see the low findings note above).
 Discovery is cached
 in the process; a failure is logged and hides the button for a minute before
 the next try, and the login page waits at most two seconds for a first answer.

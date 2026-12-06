@@ -158,7 +158,7 @@ beforeEach(async () => {
 	configure(provider);
 	provider.discoveryStatus = 0;
 	provider.issParameterSupported = false;
-	provider.signWithUnknownKey = false;
+	provider.signWithClientSecret = false;
 	logs = [];
 	vi.spyOn(console, 'log').mockImplementation((line: string) => void logs.push(String(line)));
 	vi.spyOn(console, 'error').mockImplementation((line: string) => void logs.push(String(line)));
@@ -433,16 +433,17 @@ describe('refusals', () => {
 		expect(await sessionCount(userId)).toBe(0);
 	});
 
-	it('refuses an ID token not signed with one of the provider keys', async () => {
-		const userId = await makeUser('forged@example.com');
-		await connect(userId, 'sub-forged');
-		provider.signWithUnknownKey = true;
-		const { location, jar } = await roundTrip({ sub: 'sub-forged' });
-		expect(location).toBe('/login?oidc_error=failed');
-		expect(jar.get(SESSION_COOKIE)).toBeUndefined();
-		expect(await sessionCount(userId)).toBe(0);
-		const failed = logs.map((l) => JSON.parse(l)).find((l) => l.event === 'login.failed');
-		expect(failed).toMatchObject({ via: 'oidc', reason: 'provider_response' });
+	// The ID token comes straight from the token endpoint over TLS, so its
+	// signature is not checked (OpenID Connect Core 3.1.3.7), and a provider
+	// that signs with the client secret works like one with its own keys.
+	it('signs in with a provider that signs ID tokens with the client secret', async () => {
+		const userId = await makeUser('hs256@example.com');
+		await connect(userId, 'sub-hs256');
+		provider.signWithClientSecret = true;
+		const { location, jar } = await roundTrip({ sub: 'sub-hs256' });
+		expect(location).toBe('/');
+		expect(jar.get(SESSION_COOKIE)).toBeTruthy();
+		expect(await sessionCount(userId)).toBe(1);
 	});
 
 	it('refuses a code exchanged without the matching PKCE verifier', async () => {

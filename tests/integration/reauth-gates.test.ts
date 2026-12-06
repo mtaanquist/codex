@@ -481,7 +481,28 @@ describe('a form sent on a provider confirmation', () => {
 			});
 			expect((await row(who)).deletionScheduledAt).toBeNull();
 			expect((await totpStatus(db, who.userId)).status).toBe('on');
-			// With the password typed, the confirm dialog is the check.
+			// Sent in grant mode with a password left over, the tick is still needed.
+			expect(
+				await runAction(
+					name,
+					who,
+					{ reauthGrant: '1', password: PASSWORD },
+					grantFor(who.userId, who.sessionId)
+				)
+			).toMatchObject({ ok: false, message: 'Tick "I understand" to go on.' });
+			// With the password typed, the confirm dialog is the check, even when
+			// the server still holds a grant the browser thought had run out.
+			expect(
+				(await runAction(name, who, { password: PASSWORD }, grantFor(who.userId, who.sessionId))).ok
+			).toBe(true);
+		}
+	);
+
+	it.each(['deleteAccount', 'disableTotp'] as const)(
+		'%s goes ahead on the password alone, with no grant and no tick',
+		async (name) => {
+			const who = await account(true);
+			await enrol(who);
 			expect((await runAction(name, who, { password: PASSWORD }, jar())).ok).toBe(true);
 		}
 	);

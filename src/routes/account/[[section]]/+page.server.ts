@@ -157,9 +157,12 @@ type ReauthEvent = {
 // session cannot brute-force the password through them; passkey registration
 // is gated the same way in its own API endpoint. Returns the failure to answer
 // with, or null to go on.
-// With `acknowledge`, a form sent on a provider confirmation must also carry
-// the "I understand" tick (see ReauthField): the confirm dialog that stands
-// between one click and the action needs JavaScript.
+// With `acknowledge`, a form sent in place of the password on a provider
+// confirmation (reauthGrant, or no password typed) must also carry the "I
+// understand" tick (see ReauthField): the confirm dialog that stands between
+// one click and the action needs JavaScript. A typed password is a deliberate
+// step of its own, so a form that shows the password field (the browser's
+// clock may run out the grant before the server does) needs no tick.
 async function reconfirm(
 	event: ReauthEvent,
 	data: FormData,
@@ -167,15 +170,18 @@ async function reconfirm(
 	{ field = 'password', acknowledge = false }: { field?: string; acknowledge?: boolean } = {}
 ): Promise<ActionFailure<{ scope: string; message: string }> | null> {
 	const userId = event.locals.user!.id;
+	const password = formText(data, field);
+	const usedGrant = formText(data, 'reauthGrant') === '1';
 	const outcome = await checkReauth(db, {
 		userId,
 		sessionId: event.locals.session!.id,
 		cookies: event.cookies,
-		password: formText(data, field),
-		usedGrant: formText(data, 'reauthGrant') === '1'
+		password,
+		usedGrant
 	});
 	if (outcome.status === 'ok') {
-		if (acknowledge && outcome.via === 'grant' && formText(data, 'understood') !== 'on') {
+		const inPlaceOfPassword = outcome.via === 'grant' && (usedGrant || !password);
+		if (acknowledge && inPlaceOfPassword && formText(data, 'understood') !== 'on') {
 			return fail(400, { scope, message: 'Tick "I understand" to go on.' });
 		}
 		return null;

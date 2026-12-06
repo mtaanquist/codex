@@ -513,7 +513,17 @@
 								</p>
 							</div>
 							<div class="user-row-actions">
-								<form method="POST" action="?/removePasskey" class="tfa-guard">
+								<form
+									method="POST"
+									action="?/removePasskey"
+									class="tfa-guard"
+									onsubmit={confirmSubmit({
+										title: 'Remove this passkey?',
+										body: 'Your other devices are signed out, and connected apps and personal access tokens stop working. You stay signed in here.',
+										confirmLabel: 'Remove',
+										danger: true
+									})}
+								>
 									<input type="hidden" name="passkeyId" value={passkey.id} />
 									<ReauthField {reauth} inline />
 									<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
@@ -529,7 +539,8 @@
 				<p class="field-hint" role="alert" style="color:var(--danger-ink);">{form.message}</p>
 			{:else if form?.scope === 'passkeys' && 'removed' in form && form.removed}
 				<p class="field-hint" role="status" style="color:var(--status-final-ink);">
-					Passkey removed. Other devices and connected apps were signed out.
+					Passkey removed. Other devices were signed out, and connected apps and personal access
+					tokens were revoked.
 				</p>
 			{/if}
 			{#if passkeyError}
@@ -605,7 +616,17 @@
 								{#if reauth.stranded}
 									<span class="field-hint">See the note at the top of this page.</span>
 								{:else if identity.removal === 'ok'}
-									<form method="POST" action="?/disconnectOidc" class="tfa-guard">
+									<form
+										method="POST"
+										action="?/disconnectOidc"
+										class="tfa-guard"
+										onsubmit={confirmSubmit({
+											title: `Disconnect ${identity.providerName}?`,
+											body: 'Your other devices are signed out, and connected apps and personal access tokens stop working. You stay signed in here.',
+											confirmLabel: 'Disconnect',
+											danger: true
+										})}
+									>
 										<input type="hidden" name="identityId" value={identity.id} />
 										<ReauthField {reauth} inline />
 										<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
@@ -639,7 +660,7 @@
 							? data.oidc.notice.text
 							: null}
 					success={form?.scope === 'oidc' && 'disconnected' in form && form.disconnected
-						? 'Disconnected. Other devices and connected apps were signed out.'
+						? 'Disconnected. Other devices were signed out, and connected apps and personal access tokens were revoked.'
 						: data.oidc.notice?.ok
 							? data.oidc.notice.text
 							: null}

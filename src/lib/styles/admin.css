@@ -1163,7 +1163,6 @@ a.nav-item {
 	align-items: center;
 	gap: 6px;
 	font-size: 12.5px;
-	white-space: nowrap;
 	cursor: pointer;
 }
 

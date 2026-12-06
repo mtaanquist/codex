@@ -99,9 +99,9 @@ passkey, disconnecting a provider, signing out other devices, deleting the
 account, letting apps connect, and personal access tokens.
 
 With a provider connected, you can confirm any of these with it instead of
-typing your password into each form. Connecting a provider asks for your password, and your authenticator code
-if you use two-factor authentication, since there is no provider to confirm
-with until it is connected.
+typing your password into each form. Connecting a provider always asks for
+your password, and your authenticator code if you use two-factor
+authentication.
 
 To confirm with the provider:
 
