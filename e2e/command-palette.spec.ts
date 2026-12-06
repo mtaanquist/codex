@@ -82,8 +82,9 @@ test('command palette: search jumps to a story, commands create a scene', async 
 	const busy = narrate.getByRole('button', { name: 'Starting...' });
 	await expect(busy).toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Escape');
-	await narrate.getByRole('button', { name: 'Cancel' }).click();
-	await narrate.getByRole('button', { name: 'Close' }).click();
+	// Forced: Playwright waits for an aria-disabled button to be enabled.
+	await narrate.getByRole('button', { name: 'Cancel' }).click({ force: true });
+	await narrate.getByRole('button', { name: 'Close' }).click({ force: true });
 	await expect(narrate).toHaveCount(1);
 	release();
 	await expect(narrate.getByText('Your Voice settings changed.')).toBeVisible();
