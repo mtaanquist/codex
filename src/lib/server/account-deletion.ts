@@ -146,27 +146,10 @@ export async function purgeAccount(
 			.select({ storageKey: userExports.storageKey })
 			.from(userExports)
 			.where(and(eq(userExports.ownerId, userId), isNotNull(userExports.storageKey)));
-		// Saved speech audio is derived from the account's scenes and goes with
-		// them; its rows go first so the scene purges below queue nothing.
-		const audioRows = await tx
-			.delete(sceneAudioChunks)
-			.where(eq(sceneAudioChunks.userId, userId))
-			.returning({ storageKey: sceneAudioChunks.storageKey });
-		// Files of the account's already deleted images and editions, still
-		// waiting out their delay in the queue: they go now too. Left queued
-		// when there is no store to remove them from.
-		const queuedRows = store
-			? await tx
-					.delete(pendingObjectDeletions)
-					.where(eq(pendingObjectDeletions.ownerId, userId))
-					.returning({ storageKey: pendingObjectDeletions.storageKey })
-			: [];
 		const keys = [
 			...assetRows.map((row) => row.storageKey),
 			...artifactRows.map((row) => row.storageKey),
-			...userExportRows.flatMap((row) => (row.storageKey ? [row.storageKey] : [])),
-			...audioRows.map((row) => row.storageKey),
-			...queuedRows.map((row) => row.storageKey)
+			...userExportRows.flatMap((row) => (row.storageKey ? [row.storageKey] : []))
 		];
 
 		// Each universe purges through the shared cascade (stories first, then
@@ -176,6 +159,25 @@ export async function purgeAccount(
 			.from(universes)
 			.where(eq(universes.ownerId, userId));
 		for (const universe of universeRows) await purgeUniverseWithin(tx, universe.id);
+
+		// Saved speech audio: the scene purges above queued their chunks (after
+		// locking the scenes, so none saved meanwhile is missed); any row left
+		// goes here too.
+		const audioRows = await tx
+			.delete(sceneAudioChunks)
+			.where(eq(sceneAudioChunks.userId, userId))
+			.returning({ storageKey: sceneAudioChunks.storageKey });
+		keys.push(...audioRows.map((row) => row.storageKey));
+		// Files waiting out their delay in the queue (already deleted images and
+		// editions, and the audio just queued): they go now too. Left queued
+		// when there is no store to remove them from.
+		if (store) {
+			const queuedRows = await tx
+				.delete(pendingObjectDeletions)
+				.where(eq(pendingObjectDeletions.ownerId, userId))
+				.returning({ storageKey: pendingObjectDeletions.storageKey });
+			keys.push(...queuedRows.map((row) => row.storageKey));
+		}
 
 		// Account-level assets (avatars) sit outside any universe.
 		await tx.delete(assets).where(eq(assets.ownerId, userId));

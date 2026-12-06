@@ -41,17 +41,31 @@ after the last byte is passed on, so the listener never waits for the bucket.
 A hit still runs every check up to the 409 (access, voice, hash), then plays
 from the bucket with the stored request id and no reservation; a row whose
 object is gone (a restore) is dropped and the chunk made again, which is why
-audio does not need the backup retention guarantee. Unused chunks: sweeping on
+audio does not need the backup retention guarantee. Two exceptions keep the
+row: a bucket that fails to answer (logged; the chunk is made and not saved,
+so a bucket outage costs credits but never blocks listening), and a missing
+object while a bucket migration is pending (the copy may not have reached it
+yet; the chunk is made without saving rather than reading from the old
+bucket, which is simpler and only costs during the migration). A stored
+request id older than two hours is not passed on: it is unverified whether
+ElevenLabs refuses an old one or ignores it. Unused chunks: sweeping on
 save would put work on the autosave path, so the nightly unused-asset job
 runs `sweepUnusedSpeechAudio` first: for every scene with a chunk not played
 for 7 days, it cuts the scene's saved text in the writer's current voice and
 deletes those of its old chunks whose hash is not among them, queuing their
 objects in `pending_object_deletions`. The 7 days also cover a chunk saved for
 text newer than the body the sweep read, and a writer trying another voice
-for a few days. Purges: `dropSceneAudio` runs in `destroyScene` and
+for a few days. To avoid cutting every scene every night, only scenes saved
+since one of their stale chunks was made (`scenes.updated_at` past the chunk's
+`created_at`) or holding a chunk with another `voice_key` than the writer's
+current one are cut; `voice_key` is the hash of an empty text in the voice,
+so it changes with anything besides the text that the hash covers. A body
+change that keeps `updated_at` is not seen. Each writer and each scene is
+swept in its own try, so one failure does not stop the run. Purges: `dropSceneAudio` runs in `destroyScene` and
 `deleteStoryWithin` (which story, universe and account purges all go through)
-after the scene rows are locked; the account purge deletes the account's rows
-up front and removes their objects at once with its other keys. The scene
+after the scene rows are locked; the account purge reads the queued audio
+(and any row left) after its universe purges, so a chunk saved while it
+waited is not missed, and removes those objects at once with its other keys. The scene
 foreign key cascades too, as a net for a path that forgets. The deleted-object
 sweep keeps a queued key a chunk row points at again, and the bucket migration
 copies audio objects. The cost estimate does not exist yet; `savedChunkHashes`

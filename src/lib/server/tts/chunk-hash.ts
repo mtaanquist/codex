@@ -23,6 +23,13 @@ export function sceneChunks(bodyMd: string, voice: SceneVoice) {
 	return speechChunks(bodyMd, speechCharacterLimit(voice.provider, voice.model));
 }
 
+// The voice alone, as the hash of an empty text: equal for every chunk read in
+// the same voice, and different whenever anything the hash covers besides the
+// text changes.
+export function voiceKey(voice: SceneVoice): string {
+	return serverChunkHash('', voice);
+}
+
 export function sceneChunkHashes(bodyMd: string, voice: SceneVoice): string[] {
 	return sceneChunks(bodyMd, voice).map((chunk) => serverChunkHash(chunk.text, voice));
 }
