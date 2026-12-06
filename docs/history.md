@@ -10,6 +10,14 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 follow-up (2026-12-06, `fix/v4-3-2134`, #2134). The "Start not
+confirmed" card now looks for a running job of the same kind over the same
+story, chapter, scene or universe (`sameScope`), so a job running elsewhere
+no longer hides it. The second point of #2134 (the player keeping its first
+service voice after a refused chunk) was checked and is not a bug:
+`serverSpeechBackend` replaces its voice with the refreshed one on the 409
+retry, which a unit test already covers.
+
 v4.3.0 final low fixes (2026-12-06, `fix/v4-3-final-lows`, #2128 #2129
 #2130 #2131 #2132). Listening now detaches the browser's cancel before the
 usage is settled when the reply will be saved (`onAnswered`, as narration

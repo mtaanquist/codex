@@ -103,6 +103,14 @@ export const START_NOT_CONFIRMED_LABEL = 'Start not confirmed';
 export const NOT_RUNNING_MESSAGE =
 	'The site did not confirm the start, and nothing like it is running now. Try again.';
 
+// Whether a running job is over what a start asked for: each story, chapter,
+// scene or universe the request names matches the job's, where the job
+// carries one (some jobs record only part of their scope).
+export function sameScope(job: JobScope, scope: JobScope | undefined): boolean {
+	const keys = ['storyId', 'chapterId', 'sceneId', 'universeId'] as const;
+	return keys.every((key) => !scope?.[key] || !job[key] || job[key] === scope[key]);
+}
+
 async function launchJob(opts: {
 	url: string;
 	payload: unknown;
@@ -147,7 +155,7 @@ async function launchJob(opts: {
 				unconfirmed: true
 			});
 			const running = await resumeRunningJobs();
-			if (!running.some((job) => job.kind === opts.kind)) {
+			if (!running.some((job) => job.kind === opts.kind && sameScope(job, opts.track.scope))) {
 				flashActivity('done', START_NOT_CONFIRMED_LABEL, NOT_RUNNING_MESSAGE);
 			}
 			return;
