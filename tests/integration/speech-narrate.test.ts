@@ -41,6 +41,7 @@ import {
 	STORY_DELETED_MESSAGE
 } from '../../src/lib/server/tts/narrate';
 import { narrationSendOptions } from '../../src/lib/server/queues';
+import { WriterStopError } from '../../src/lib/server/llm/providers/types';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
 import { createHandlers, type WorkerDeps } from '../../src/worker/handlers';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -660,6 +661,37 @@ describe('narrate', () => {
 		expect(speechCalls()).toHaveLength(1);
 	});
 
+	it("still reads a slow reply to the end and saves it after a writer's Stop", async () => {
+		const controller = new AbortController();
+		handler = (_req, res) => {
+			res.writeHead(200, { 'content-type': 'audio/mpeg', 'request-id': 'req-1' });
+			res.write('SLOW-');
+			setTimeout(() => controller.abort(new WriterStopError()), 50);
+			setTimeout(() => res.end('REPLY'), 400);
+		};
+		const result = await narrate(
+			db,
+			{ userId: ownerId, scope: { storyId }, timeZone: 'UTC', signal: controller.signal },
+			{ audio, idleMs: 60_000, deadlineMs: 60_000, stoppedMs: 100 }
+		);
+		expect(result).toMatchObject({ outcome: 'stopped', made: 1 });
+		const rows = await savedRows();
+		expect(rows).toHaveLength(1);
+		expect(objects.get(rows[0].storageKey)?.toString()).toBe('SLOW-REPLY');
+	});
+
+	it('asks for a voice service when the service is cleared partway through a scene', async () => {
+		changeDuringFirst(() =>
+			db
+				.update(users)
+				.set({ voiceConfig: { provider: null } })
+				.where(eq(users.id, ownerId))
+		);
+		const result = await run();
+		expect(result).toMatchObject({ outcome: 'unavailable', message: NO_SERVICE_MESSAGE, made: 1 });
+		expect(speechCalls()).toHaveLength(1);
+	});
+
 	it('stops reading after a stop before the queue would retry', () => {
 		expect(STOPPED_READ_MS).toBeLessThan(narrationSendOptions('user').retryDelay * 1000);
 	});
@@ -890,6 +922,7 @@ describe('the narrate job', () => {
 			{ id: queued.id, data: { failed: true, reason: STORY_DELETED_MESSAGE } }
 		]);
 		expect(speechCalls()).toHaveLength(0);
+		expect(await titles()).toEqual(['Narrating did not start because the story was deleted.']);
 	});
 
 	it('settles as failed, saying why, when the chapter is deleted before it starts', async () => {
@@ -901,6 +934,9 @@ describe('the narrate job', () => {
 			{ id: queued.id, data: { failed: true, reason: CHAPTER_DELETED_MESSAGE } }
 		]);
 		expect(speechCalls()).toHaveLength(0);
+		expect(await titles()).toEqual([
+			'Narrating a chapter of "Tides" did not start because the chapter was deleted.'
+		]);
 	});
 
 	it('says the story was deleted rather than finished', async () => {

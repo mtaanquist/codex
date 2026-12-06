@@ -153,7 +153,7 @@
 		</div>
 		<div class="modal-body" aria-live="polite">
 			{#if loadError}
-				<FormStatus error={loadError} block />
+				<FormStatus error={loadError} live />
 			{:else if !estimate}
 				<p class="narrate-line">Working out the cost...</p>
 			{:else if !estimate.available}
@@ -200,7 +200,7 @@
 					</p>
 				{/if}
 			{/if}
-			<FormStatus error={note || null} block />
+			<FormStatus error={note || null} live />
 		</div>
 		<div class="modal-foot">
 			<div class="modal-foot-note">Follow it in Background jobs.</div>

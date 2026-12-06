@@ -827,10 +827,16 @@ export function createHandlers(deps: WorkerDeps) {
 					// Deleted before the job started: settled as failed so the
 					// activity card says why rather than showing it finished.
 					logEvent('warn', 'speech.narrate_skipped', { userId, storyId, chapterId });
-					const storyLive = chapterId && (await narrationLabel(db, userId, { storyId }));
+					const storyLabel = chapterId && (await narrationLabel(db, userId, { storyId }));
 					await boss.complete(NARRATION_QUEUE, job.id, {
 						failed: true,
-						reason: storyLive ? CHAPTER_DELETED_MESSAGE : STORY_DELETED_MESSAGE
+						reason: storyLabel ? CHAPTER_DELETED_MESSAGE : STORY_DELETED_MESSAGE
+					});
+					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+						title: storyLabel
+							? `Narrating a chapter of ${storyLabel} did not start because the chapter was deleted.`
+							: 'Narrating did not start because the story was deleted.',
+						...(storyLabel ? { href: `/stories/${storyId}` } : {})
 					});
 					continue;
 				}

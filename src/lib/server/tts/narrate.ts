@@ -5,6 +5,7 @@ import { chapterShown } from '../chapter-sql.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { ownedScene } from '../scene-access.ts';
 import { egressHttpRequest, egressPolicy } from '../llm/egress.ts';
+import { stoppedByWriter } from '../llm/providers/types.ts';
 import { isForeignKeyViolation } from '../db-errors.ts';
 import { errorFields, logEvent } from '../log.ts';
 import { NARRATION_QUEUE } from '../queues.ts';
@@ -419,10 +420,11 @@ async function sceneIsLive(db: Database, sceneId: string): Promise<boolean> {
 	return rows.length > 0;
 }
 
-// How long a reply already arriving may still be read once the run is
-// stopped. Shorter than the narration queue's first retry delay (see
-// narrationSendOptions), so a retry after an expiry never buys a paragraph
-// this run is still reading.
+// How long a reply already arriving may still be read once the queue ends
+// the run (an expiry, a shutdown). Shorter than the narration queue's first
+// retry delay (see narrationSendOptions), so the retry never buys a paragraph
+// this run is still reading. A writer's Stop is not retried, so its reply is
+// read to the end as usual.
 export const STOPPED_READ_MS = 45_000;
 
 const LIMIT_MESSAGE =
@@ -431,7 +433,8 @@ const LIMIT_MESSAGE =
 // Reads the whole stream, or null when it is longer than a chunk may be
 // saved. Errors partway (the service cut off) propagate, as does a reply that
 // goes silent for idleMs or is still arriving at deadlineMs (or stoppedMs
-// after stopped aborts): each closes the connection through stopUpstream.
+// after stopped aborts other than by the writer): each closes the connection
+// through stopUpstream.
 async function readWhole(
 	stream: ReadableStream<Uint8Array>,
 	limits: {
@@ -454,6 +457,7 @@ async function readWhole(
 	const deadline = setTimeout(giveUp, limits.deadlineMs);
 	let stoppedTimer: ReturnType<typeof setTimeout> | undefined;
 	const onStopped = () => {
+		if (stoppedByWriter(limits.stopped)) return;
 		stoppedTimer = setTimeout(giveUp, limits.stoppedMs);
 	};
 	if (limits.stopped?.aborted) onStopped();
@@ -600,7 +604,11 @@ export async function narrate(
 			const live = await voiceView(db, userId);
 			if (!live.connected) {
 				return end('unavailable', {
-					message: live.endpoint ? NO_KEY_MESSAGE : NO_BASE_URL_MESSAGE
+					message: !live.provider
+						? NO_SERVICE_MESSAGE
+						: live.endpoint
+							? NO_KEY_MESSAGE
+							: NO_BASE_URL_MESSAGE
 				});
 			}
 			if ((live.pricePer1kCharsUsd ?? null) !== (ready.pricePer1kCharsUsd ?? null)) {

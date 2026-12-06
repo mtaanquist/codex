@@ -22,15 +22,17 @@ lower cap, a price change or a removed key applies at the next paragraph
 rather than the next scene, and checks the scene is not in the trash before
 each chunk and after its last one (a trashed scene saves without a
 foreign-key failure). For the overlap between a post-expiry read and the
-pg-boss retry, shortening the read was chosen over a lock: once the run is
-stopped a reply already arriving may take 45 seconds more
-(`STOPPED_READ_MS`), under the queue's 60-second first retry delay, which a
-test pins. This applies to a writer's Stop too; a cloud service streams a
-paragraph well within it, and a slow local server is usually free. The
+pg-boss retry, shortening the read was chosen over a lock: once the queue
+ends the run (expiry, shutdown) a reply already arriving may take 45 seconds
+more (`STOPPED_READ_MS`), under the queue's 60-second first retry delay,
+which a test pins. A writer's Stop is not retried, so it keeps the full read
+(applying the limit there too was tried first and dropped in review: it
+lost slow replies already paid for). The
 player model gained `lookupFailed`, so a failed voice lookup in a browser
 with voices says so; a removed service voice leaves the voice list; and an
 ok start reply that cannot be read picks up the job from the jobs list
-rather than reporting a lost connection.
+rather than reporting a lost connection, and shows a "Start not confirmed"
+card when no job of that kind is running.
 
 v4.3.0 review round 4 fixes (2026-12-06, `fix/v4-3-review-r4`, #2123
 #2124 #2125 #2126). Narration named the missing piece rather than asking

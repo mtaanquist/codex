@@ -87,6 +87,8 @@
 		// running comes back as.
 		message?: string;
 		refused?: boolean;
+		// The server said yes, but its answer could not be read.
+		unconfirmed?: boolean;
 		completed?: number;
 		total?: number;
 		currentSceneTitle?: string | null;
@@ -340,7 +342,8 @@
 			progress = {
 				state: 'notstarted',
 				message: failure?.message,
-				refused: failure?.reason === 'rejected' && failure?.status !== 409
+				refused: failure?.reason === 'rejected' && failure?.status !== 409,
+				unconfirmed: failure?.unconfirmed
 			};
 		};
 		if (level === 'chapter' && chapterId && chapter) {
@@ -396,7 +399,11 @@
 								Check the Assistant endpoint on your account page, then try again.
 							</p>
 						{:else if progress.state === 'notstarted'}
-							<p class="rm-phase">The review could not be started.</p>
+							<p class="rm-phase">
+								{progress.unconfirmed
+									? 'The review may have started.'
+									: 'The review could not be started.'}
+							</p>
 							<p class="rm-note">{progress.message ?? 'Try again in a moment.'}</p>
 							{#if progress.refused}
 								<p class="rm-note">
