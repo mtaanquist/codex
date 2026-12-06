@@ -304,6 +304,19 @@ describe('connecting a provider', () => {
 		);
 	});
 
+	it('goes back to Security when the address has used up its sign-in attempts', async () => {
+		const { rateLimit } = await import('#lib/server/rate-limit');
+		const { LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } = await import('#lib/server/sign-in');
+		const userId = await makeUser('limited@example.com');
+		const { jar, authorizeUrl } = await startConnect(userId);
+		for (let i = 0; i < LOGIN_IP_LIMIT; i++) {
+			rateLimit('login:ip:203.0.113.20', LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
+		}
+		const { code, state } = provider.authorize(authorizeUrl, { sub: 'sub-limited' });
+		expect(await callback(jar, { code, state }, userId)).toEqual(linked('rate_limited'));
+		expect(await identitiesOf(userId)).toHaveLength(0);
+	});
+
 	it('does not let a link challenge sign anyone in', async () => {
 		const userId = await makeUser('nosignin@example.com');
 		const { jar, authorizeUrl } = await startConnect(userId);
@@ -458,10 +471,8 @@ describe('disconnecting a provider', () => {
 		expect(await identitiesOf(owner.userId)).toHaveLength(1);
 	});
 
-	// An empty hash stands in for an account with no password, which cannot be
-	// stored as null until password_hash is nullable.
 	it('keeps the last way to sign in', async () => {
-		const { userId, identityId } = await connected('last@example.com', { passwordHash: '' });
+		const { userId, identityId } = await connected('last@example.com', { passwordHash: null });
 		expect(await oidc.unlinkIdentity(db, userId, identityId)).toEqual({
 			ok: false,
 			reason: 'last_method'
@@ -470,7 +481,7 @@ describe('disconnecting a provider', () => {
 	});
 
 	it('allows it when a passkey remains', async () => {
-		const { userId, identityId } = await connected('passkey@example.com', { passwordHash: '' });
+		const { userId, identityId } = await connected('passkey@example.com', { passwordHash: null });
 		await db.insert(webauthnCredentials).values({
 			userId,
 			credentialId: 'cred-1',
@@ -480,5 +491,25 @@ describe('disconnecting a provider', () => {
 			ok: true,
 			issuer: provider.issuer
 		});
+	});
+
+	it('leaves a way in when the last passkey and the identity go at the same moment', async () => {
+		const { removePasskey } = await import('../../src/lib/server/passkeys');
+		const { userId, identityId } = await connected('both-go@example.com', { passwordHash: null });
+		const [passkey] = await db
+			.insert(webauthnCredentials)
+			.values({ userId, credentialId: 'cred-race', publicKey: 'key' })
+			.returning({ id: webauthnCredentials.id });
+		const [unlinked, removed] = await Promise.all([
+			oidc.unlinkIdentity(db, userId, identityId),
+			removePasskey(db, userId, passkey.id)
+		]);
+		// Exactly one of them went ahead.
+		expect([unlinked.ok, removed === 'removed'].filter(Boolean)).toHaveLength(1);
+		const left =
+			(await identitiesOf(userId)).length +
+			(await db.select().from(webauthnCredentials).where(eq(webauthnCredentials.userId, userId)))
+				.length;
+		expect(left).toBe(1);
 	});
 });

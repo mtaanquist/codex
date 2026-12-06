@@ -981,6 +981,13 @@
 			"when": 1796552869071,
 			"tag": "0139_oidc-identities",
 			"breakpoints": true
+		},
+		{
+			"idx": 140,
+			"version": "7",
+			"when": 1796556068343,
+			"tag": "0140_password-optional",
+			"breakpoints": true
 		}
 	]
 }

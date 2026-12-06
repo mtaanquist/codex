@@ -826,6 +826,10 @@ a.nav-item {
 	color: var(--text-faint);
 	font-size: 12px;
 }
+.status-banner .action {
+	margin-left: auto;
+	flex: none;
+}
 
 @media (max-width: 1000px) {
 	.admin-stat-grid {

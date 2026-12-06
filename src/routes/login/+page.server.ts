@@ -9,7 +9,12 @@ import {
 	LOGIN_WINDOW_MS
 } from '#lib/server/sign-in';
 import { signupMode } from '#lib/server/settings';
-import { oidcErrorMessage, oidcLoginOption, oidcSettings } from '#lib/server/oidc';
+import {
+	oidcErrorMessage,
+	oidcLoginOption,
+	oidcNoticeMessage,
+	oidcSettings
+} from '#lib/server/oidc';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
@@ -27,7 +32,9 @@ export const load: PageServerLoad = async ({ url }) => {
 		url.searchParams.get('oidc_error'),
 		oidc?.name ?? oidcSettings()?.name ?? 'your sign-in provider'
 	);
-	return { signupMode: mode, oidc, oidcError };
+	// Or with what happens next for an account it has just made.
+	const oidcNotice = oidcNoticeMessage(url.searchParams.get('oidc_notice'));
+	return { signupMode: mode, oidc, oidcError, oidcNotice };
 };
 
 export const actions: Actions = {

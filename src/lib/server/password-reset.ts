@@ -24,7 +24,7 @@ export async function requestPasswordReset(db: Database, email: string): Promise
 	});
 }
 
-export type ResetResult = { ok: true } | { ok: false; reason: string };
+export type ResetResult = { ok: true; userId: string } | { ok: false; reason: string };
 
 // Sets a new password if the token is valid. The length is checked before the
 // token is consumed, so a too-short attempt does not burn the link. On success
@@ -63,5 +63,5 @@ export async function resetPassword(
 			.set({ revokedAt: sql`now()` })
 			.where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
 	});
-	return { ok: true };
+	return { ok: true, userId };
 }

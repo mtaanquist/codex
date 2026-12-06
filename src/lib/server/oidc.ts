@@ -3,9 +3,13 @@ import * as client from 'openid-client';
 import { gateAccount, type CredentialResult, type Database } from './auth.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
 import { isUniqueViolation } from './db-errors.ts';
-import { userIdentities, users, webauthnCredentials } from './db/schema.ts';
+import { userIdentities, users } from './db/schema.ts';
+import { anotherMethodRemains, lockSignInMethods } from './sign-in-methods.ts';
 import { logEvent } from './log.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
+import { EMAIL_RE } from './signup.ts';
+import { MAX_DISPLAY_NAME } from './validation.ts';
+import type { SignupMode } from '../signup-mode.ts';
 
 // Signing in through an outside OpenID Connect provider (Pocket ID, Authentik,
 // Keycloak and the like). One provider, configured from the environment. The
@@ -56,6 +60,13 @@ function issuerAllowed(issuer: URL): boolean {
 	return issuer.protocol === 'http:' && isLoopback(issuer.hostname);
 }
 
+// Whether the authorization address the provider's discovery gave is one a
+// page may send the browser to: the same rule as the issuer, so never a
+// javascript: or other non-web link.
+export function authorizationUrlAllowed(url: URL): boolean {
+	return issuerAllowed(url);
+}
+
 function isLoopback(hostname: string): boolean {
 	return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(hostname);
 }
@@ -89,6 +100,10 @@ export function resetOidcDiscovery(): void {
 	discovery = null;
 }
 
+function discoveryKey(settings: OidcSettings): string {
+	return `${settings.issuer.href}\n${settings.clientId}\n${settings.clientSecret ?? ''}`;
+}
+
 async function discover(settings: OidcSettings): Promise<client.Configuration> {
 	const execute = settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [];
 	return await client.discovery(
@@ -107,7 +122,7 @@ export async function oidcConfiguration(
 	settings: OidcSettings | null = oidcSettings()
 ): Promise<client.Configuration | null> {
 	if (!settings) return null;
-	const key = `${settings.issuer.href}\n${settings.clientId}\n${settings.clientSecret ?? ''}`;
+	const key = discoveryKey(settings);
 	if (discovery?.key !== key) discovery = { key };
 	const state = discovery;
 	if (state.config) return state.config;
@@ -134,12 +149,18 @@ export async function oidcConfiguration(
 
 // What the login page needs to offer the provider button, or null to hide it.
 // A slow first discovery does not hold the page up: it carries on in the
-// background and the button shows on a later view.
+// background and the button shows on a later view. Once a discovery has
+// failed, the retry always runs in the background, so a provider that is down
+// never slows the page.
 export async function oidcLoginOption(
 	waitMs = LOGIN_PAGE_WAIT_MS
 ): Promise<{ name: string } | null> {
 	const settings = oidcSettings();
 	if (!settings) return null;
+	if (discovery?.key === discoveryKey(settings) && !discovery.config && discovery.failedAt) {
+		void oidcConfiguration(settings);
+		return null;
+	}
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const config = await Promise.race([
 		oidcConfiguration(settings),
@@ -188,7 +209,9 @@ export function oidcRedirectUri(origin: string): string {
 export const OIDC_CHALLENGE_COOKIE = 'oidc_challenge';
 // Only the callback needs to see it.
 export const OIDC_CHALLENGE_COOKIE_PATH = '/login/oidc';
-const CHALLENGE_TTL_MS = 10 * 60 * 1000;
+// How long a challenge lives; a re-confirmation's sign-in must happen inside it.
+export const OIDC_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const CHALLENGE_TTL_MS = OIDC_CHALLENGE_TTL_MS;
 const CHALLENGE_KIND = 'oidc-challenge';
 
 // What a provider round trip is for. 'signin' belongs to no one yet; the
@@ -203,7 +226,15 @@ export type OidcChallenge = {
 	nonce: string;
 	codeVerifier: string;
 	expiresAt: number;
+	// Where a re-confirmation goes back to: an account page (see
+	// accountReturnPath).
+	returnTo?: string;
 };
+
+// The account page a re-confirmation returns to, or null for anything else.
+export function accountReturnPath(value: unknown): string | null {
+	return typeof value === 'string' && /^\/account(\/[a-z]+)?$/.test(value) ? value : null;
+}
 
 const PURPOSES: ReadonlySet<string> = new Set(['signin', 'link', 'reauth']);
 
@@ -235,13 +266,15 @@ export function openOidcChallenge(
 	if (typeof v.nonce !== 'string' || !v.nonce) return null;
 	if (typeof v.codeVerifier !== 'string' || !v.codeVerifier) return null;
 	if (typeof v.expiresAt !== 'number' || !(now <= v.expiresAt)) return null;
+	const returnTo = accountReturnPath(v.returnTo);
 	return {
 		purpose: v.purpose as OidcPurpose,
 		userId: v.userId as string | null,
 		state: v.state,
 		nonce: v.nonce,
 		codeVerifier: v.codeVerifier,
-		expiresAt: v.expiresAt
+		expiresAt: v.expiresAt,
+		...(returnTo ? { returnTo } : {})
 	};
 }
 
@@ -275,6 +308,7 @@ export async function startOidcFlow(
 		userId: string | null;
 		redirectUri: string;
 		extraParameters?: Record<string, string>;
+		returnTo?: string;
 	},
 	now = Date.now()
 ): Promise<{ url: URL; cookie: string }> {
@@ -288,7 +322,8 @@ export async function startOidcFlow(
 		state: client.randomState(),
 		nonce: client.randomNonce(),
 		codeVerifier,
-		expiresAt: now + CHALLENGE_TTL_MS
+		expiresAt: now + CHALLENGE_TTL_MS,
+		...(options.returnTo ? { returnTo: options.returnTo } : {})
 	};
 	const url = client.buildAuthorizationUrl(config, {
 		...options.extraParameters,
@@ -309,6 +344,9 @@ export type OidcClaims = {
 	emailVerified: boolean;
 	name: string | null;
 	preferredUsername: string | null;
+	// When the person last signed in at the provider (seconds since the epoch),
+	// if it said.
+	authTime: number | null;
 };
 
 // Checks the provider's answer and trades the code for tokens: state, the RFC
@@ -340,7 +378,8 @@ export async function finishOidcFlow(
 		email: text(claims.email),
 		emailVerified: claims.email_verified === true,
 		name: text(claims.name),
-		preferredUsername: text(claims.preferred_username)
+		preferredUsername: text(claims.preferred_username),
+		authTime: typeof claims.auth_time === 'number' ? claims.auth_time : null
 	};
 }
 
@@ -369,6 +408,148 @@ export async function signInWithIdentity(
 			.where(eq(userIdentities.id, row.identityId));
 	}
 	return result;
+}
+
+// The display name for a new account: the provider's name, else its user
+// name, else the part of the email before the @.
+export function provisionedDisplayName(claims: OidcClaims): string {
+	const candidates = [claims.name, claims.preferredUsername, claims.email?.split('@')[0]];
+	for (const candidate of candidates) {
+		const name = candidate?.trim().slice(0, MAX_DISPLAY_NAME).trim();
+		if (name) return name;
+	}
+	return 'New writer';
+}
+
+export type ProvisionResult =
+	// A new account and its identity. approved: it skipped the approval queue.
+	| { status: 'created'; userId: string; email: string; displayName: string; approved: boolean }
+	// The signup mode takes no accounts without an invite code, or none at all.
+	| { status: 'invite_only' }
+	| { status: 'closed' }
+	// The provider sent no usable email address.
+	| { status: 'no_email' }
+	// The provider has not checked that the address is the person's.
+	| { status: 'email_unverified' }
+	// Another account already uses that email. Nothing was made or linked.
+	| { status: 'email_taken' }
+	// A callback running at the same moment connected this identity first.
+	| { status: 'exists' };
+
+// A new account for a provider identity no account is connected to, following
+// the signup mode the way the sign-up form does: open creates it approved,
+// approval creates it waiting for an admin, invite and closed refuse (there is
+// no way to give an invite code on this path). There is no password. Only an
+// email the provider says it checked (email_verified) makes an account:
+// otherwise someone could claim another person's address at the provider and
+// hold an account the owner later takes up, still signed in to it through
+// their own provider account. An email that already has an account is never
+// linked to it.
+export async function provisionIdentity(
+	db: Database,
+	claims: OidcClaims,
+	mode: SignupMode
+): Promise<ProvisionResult> {
+	if (mode === 'none') return { status: 'closed' };
+	if (mode === 'invite') return { status: 'invite_only' };
+	const email = claims.email?.trim().toLowerCase() ?? '';
+	if (!EMAIL_RE.test(email)) return { status: 'no_email' };
+	if (!claims.emailVerified) return { status: 'email_unverified' };
+	const displayName = provisionedDisplayName(claims);
+	const approved = mode === 'open';
+	try {
+		// One transaction, so an account never exists without the identity that
+		// signs in to it.
+		const userId = await db.transaction(async (tx) => {
+			const [user] = await tx
+				.insert(users)
+				.values({
+					email,
+					displayName,
+					passwordHash: null,
+					role: 'user',
+					emailVerifiedAt: sql`now()`,
+					approvedAt: approved ? sql`now()` : null
+				})
+				.returning({ id: users.id });
+			await tx.insert(userIdentities).values({
+				userId: user.id,
+				issuer: claims.issuer,
+				subject: claims.subject,
+				email,
+				lastUsedAt: sql`now()`
+			});
+			return user.id;
+		});
+		return { status: 'created', userId, email, displayName, approved };
+	} catch (err) {
+		if (!isUniqueViolation(err)) throw err;
+		// Two callbacks for the same new identity: the second waits on the
+		// first's row and fails once it commits. Tell that apart from an email
+		// some other account holds.
+		const [existing] = await db
+			.select({ id: userIdentities.id })
+			.from(userIdentities)
+			.where(
+				and(eq(userIdentities.issuer, claims.issuer), eq(userIdentities.subject, claims.subject))
+			);
+		return existing ? { status: 'exists' } : { status: 'email_taken' };
+	}
+}
+
+// Whether this provider identity is connected to this account.
+export async function identityBelongsTo(
+	db: Database,
+	userId: string,
+	issuer: string,
+	subject: string
+): Promise<boolean> {
+	const [row] = await db
+		.select({ id: userIdentities.id })
+		.from(userIdentities)
+		.where(
+			and(
+				eq(userIdentities.userId, userId),
+				eq(userIdentities.issuer, issuer),
+				eq(userIdentities.subject, subject)
+			)
+		);
+	if (!row) return false;
+	await db
+		.update(userIdentities)
+		.set({ lastUsedAt: sql`now()` })
+		.where(eq(userIdentities.id, row.id));
+	return true;
+}
+
+// The provider identities of an account at the configured provider, for the
+// account page. Null when OIDC is not set up.
+export async function accountProvider(
+	db: Database,
+	userId: string,
+	settings: OidcSettings | null = oidcSettings()
+): Promise<{ name: string; connected: boolean } | null> {
+	if (!settings) return null;
+	const rows = await db
+		.select({ issuer: userIdentities.issuer })
+		.from(userIdentities)
+		.where(eq(userIdentities.userId, userId));
+	return {
+		name: settings.name,
+		connected: rows.some((row) => isConfiguredIssuer(row.issuer, settings))
+	};
+}
+
+// Clock difference allowed between Codex and the provider.
+const AUTH_TIME_SKEW_SECONDS = 60;
+
+// Whether the provider says the person signed in during this round trip, not
+// earlier: a re-confirmation asks for a fresh sign-in (prompt=login,
+// max_age=0), and a provider that skips it must not count.
+export function signedInDuringFlow(challenge: OidcChallenge, authTime: number | null): boolean {
+	if (authTime === null) return false;
+	const startedAt = (challenge.expiresAt - OIDC_CHALLENGE_TTL_MS) / 1000;
+	return authTime >= startedAt - AUTH_TIME_SKEW_SECONDS;
 }
 
 // ---------- Connecting an identity to an account ----------
@@ -459,43 +640,27 @@ export type UnlinkResult =
 	{ ok: true; issuer: string } | { ok: false; reason: 'not_found' | 'last_method' };
 
 // Removes an identity from the account, but only while another way to sign in
-// remains: a password or a passkey. The account row is locked so two removals
-// at once cannot both pass the check; anything else that removes a way to sign
-// in (a passkey, the password) must lock the same users row before its own
-// check.
+// remains: a password, a passkey, or another provider identity. Checked with
+// the account row locked (see lockSignInMethods), like every other removal of
+// a way to sign in.
 export async function unlinkIdentity(
 	db: Database,
 	userId: string,
 	identityId: string
 ): Promise<UnlinkResult> {
 	return await db.transaction(async (tx) => {
-		const [user] = await tx
-			.select({ passwordHash: users.passwordHash })
-			.from(users)
-			.where(eq(users.id, userId))
-			.for('update');
-		if (!user) return { ok: false, reason: 'not_found' } as const;
-		const [identity] = await tx
-			.select({ issuer: userIdentities.issuer })
-			.from(userIdentities)
-			.where(and(eq(userIdentities.id, identityId), eq(userIdentities.userId, userId)));
-		if (!identity) return { ok: false, reason: 'not_found' } as const;
-		// Written as "password OR passkey" so it holds once accounts may have no
-		// password.
-		let otherMethod = Boolean(user.passwordHash);
-		if (!otherMethod) {
-			const [passkey] = await tx
-				.select({ id: webauthnCredentials.id })
-				.from(webauthnCredentials)
-				.where(eq(webauthnCredentials.userId, userId))
-				.limit(1);
-			otherMethod = Boolean(passkey);
+		const methods = await lockSignInMethods(tx, userId);
+		if (!methods || !methods.identityIds.includes(identityId)) {
+			return { ok: false, reason: 'not_found' } as const;
 		}
-		if (!otherMethod) return { ok: false, reason: 'last_method' } as const;
-		await tx
+		if (!anotherMethodRemains(methods, { identityId })) {
+			return { ok: false, reason: 'last_method' } as const;
+		}
+		const [removed] = await tx
 			.delete(userIdentities)
-			.where(and(eq(userIdentities.id, identityId), eq(userIdentities.userId, userId)));
-		return { ok: true, issuer: identity.issuer } as const;
+			.where(and(eq(userIdentities.id, identityId), eq(userIdentities.userId, userId)))
+			.returning({ issuer: userIdentities.issuer });
+		return { ok: true, issuer: removed.issuer } as const;
 	});
 }
 
@@ -504,7 +669,14 @@ export async function unlinkIdentity(
 // page reads once, so a link cannot put a result on the page; the cookie only
 // ever holds one of these codes.
 export type OidcLinkCode =
-	'linked' | 'taken' | 'already_linked' | 'expired' | 'cancelled' | 'failed' | 'unavailable';
+	| 'linked'
+	| 'taken'
+	| 'already_linked'
+	| 'expired'
+	| 'cancelled'
+	| 'failed'
+	| 'unavailable'
+	| 'rate_limited';
 
 export const OIDC_LINK_RESULT_COOKIE = 'oidc_link_result';
 export const OIDC_LINK_RESULT_COOKIE_OPTIONS = {
@@ -521,7 +693,8 @@ const LINK_CODES: ReadonlySet<string> = new Set([
 	'expired',
 	'cancelled',
 	'failed',
-	'unavailable'
+	'unavailable',
+	'rate_limited'
 ]);
 
 // Reads and clears the result cookie: the code, or null when there is none.
@@ -566,12 +739,30 @@ export function oidcLinkMessage(
 				ok: false,
 				text: `${providerName} is not available right now. Try again later.`
 			};
+		case 'rate_limited':
+			return {
+				ok: false,
+				text: 'Too many sign-in attempts. Wait a few minutes and try again.'
+			};
 		default:
 			return null;
 	}
 }
 
 // ---------- What the login page says ----------
+
+// After a new account is made through the provider and waits for approval,
+// the login page says so.
+export type OidcNoticeCode = 'approval';
+
+export function oidcNoticeMessage(code: string | null): string | null {
+	switch (code) {
+		case 'approval':
+			return 'Your account has been created. An administrator reviews it before you can sign in.';
+		default:
+			return null;
+	}
+}
 
 // The callback sends the browser back to the login page with one of these
 // codes and the page shows the matching text. Only these codes are shown, so
@@ -583,6 +774,9 @@ export type OidcErrorCode =
 	| 'failed'
 	| 'unknown'
 	| 'rate_limited'
+	| 'invite_only'
+	| 'no_email'
+	| 'email_unverified'
 	| keyof typeof ACCOUNT_GATE_MESSAGES;
 
 export function oidcErrorMessage(code: string | null, providerName: string): string | null {
@@ -601,6 +795,12 @@ export function oidcErrorMessage(code: string | null, providerName: string): str
 			return `No account here is connected to that ${providerName} account. If you already have an account, sign in another way, then connect ${providerName} from Account > Security.`;
 		case 'rate_limited':
 			return 'Too many sign-in attempts. Wait a few minutes and try again.';
+		case 'invite_only':
+			return `No account here is connected to that ${providerName} account, and new accounts need an invite code. Sign up with your invite code first, then connect ${providerName} from Account > Security. If you already have an account, sign in another way and connect it there.`;
+		case 'email_unverified':
+			return `${providerName} has not confirmed your email address, so no account could be made. Confirm your email address at ${providerName} and try again, or create an account with a password and connect ${providerName} from Account > Security afterwards.`;
+		case 'no_email':
+			return `${providerName} did not share an email address, so no account could be made. Allow it to share your email address and try again.`;
 		case 'unverified':
 		case 'unapproved':
 		case 'suspended':

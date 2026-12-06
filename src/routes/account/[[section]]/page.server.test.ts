@@ -7,7 +7,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('#lib/server/db', () => ({ db: {} }));
 vi.mock('#lib/server/account', async (importActual) => ({
 	...(await importActual<typeof import('#lib/server/account')>()),
-	changePassword: vi.fn(async () => ({ ok: true })),
+	setAccountPassword: vi.fn(async () => ({ ok: true })),
+	accountHasPassword: vi.fn(async () => true),
 	verifyAccountPassword: vi.fn(
 		async (_db: unknown, _userId: string, password: string) => password === 'right-password'
 	),
@@ -24,10 +25,11 @@ const { confirmEnrollment } = await import('#lib/server/two-factor');
 
 function changePasswordEvent(userId: string) {
 	const form = new FormData();
-	form.set('currentPassword', 'current-password');
+	form.set('currentPassword', 'right-password');
 	form.set('newPassword', 'a-new-password');
 	return {
 		request: { formData: async () => form },
+		cookies: { get: () => undefined },
 		locals: { user: { id: userId }, session: { id: 'session-1' } }
 	};
 }
@@ -38,7 +40,7 @@ describe('changePassword action', () => {
 		// shared bucket allows 10 attempts per 15 minutes; the 11th is refused
 		// before the password is ever checked.
 		const userId = 'reauth-guard-test-user';
-		const call = actions.changePassword as (
+		const call = actions.changePassword as unknown as (
 			event: ReturnType<typeof changePasswordEvent>
 		) => Promise<unknown>;
 
@@ -61,6 +63,7 @@ function formEvent(userId: string, fields: Record<string, string>) {
 	for (const [key, value] of Object.entries(fields)) form.set(key, value);
 	return {
 		request: { formData: async () => form },
+		cookies: { get: () => undefined },
 		locals: { user: { id: userId, email: 'a@example.com' }, session: { id: 'session-1' } }
 	};
 }

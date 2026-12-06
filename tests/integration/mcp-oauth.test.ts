@@ -1476,6 +1476,7 @@ function accountEvent(userId: string, fields: Record<string, string>) {
 	for (const [key, value] of Object.entries(fields)) data.set(key, value);
 	return {
 		request: { formData: async () => data },
+		cookies: { get: () => undefined },
 		locals: { user: { id: userId }, session: { id: 's' } }
 	};
 }
