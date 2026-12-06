@@ -4,7 +4,7 @@
 	import { enhance } from '#lib/enhance';
 	import { ownAction } from '#lib/autosave-form';
 	import { askConfirm } from '#lib/confirm.svelte';
-	import { listPhrase, pluralSuffix } from '#lib/format';
+	import { formatNumber, listPhrase, pluralSuffix, spentPhrase } from '#lib/format';
 	import {
 		changeConnection,
 		heldBy,
@@ -501,6 +501,12 @@
 								The most listening may cost in one calendar month. Reading stops before it would go
 								over. Leave it empty for no cap. This is separate from the Assistant's spend cap.
 							</p>
+							{#if data.voiceSpend.characters > 0}
+								<p class="field-hint">
+									This month so far: {formatNumber(data.voiceSpend.characters)} characters{#if data.voiceSpend.costUsd > 0},
+										{spentPhrase(data.voiceSpend.costUsd)}{/if}.
+								</p>
+							{/if}
 						</div>
 					{/key}
 				</div>

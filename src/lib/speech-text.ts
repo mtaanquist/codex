@@ -85,6 +85,12 @@ export function chunkParagraphs(paragraphs: string[], limit: number): SpeechChun
 	);
 }
 
+// The chunks of a scene body, in order. The player and the server both cut
+// the text this way, so a chunk index and hash mean the same on each side.
+export function speechChunks(body: string, limit: number): SpeechChunk[] {
+	return chunkParagraphs(speakableParagraphs(body), limit);
+}
+
 // What a voice reads a chunk with. settings holds whatever the provider takes
 // (speed, stability and so on); key order does not matter.
 export type SpeechVoiceOptions = {

@@ -119,6 +119,8 @@ import {
 	VOICE_CLEARS,
 	voiceView
 } from '#lib/server/tts/settings';
+import { speechSpendThisMonth } from '#lib/server/tts/usage';
+import { requestTimeZone } from '#lib/server/timezone';
 import { normaliseSpeechProviderId, SPEECH_PRESETS } from '#lib/server/tts/presets';
 
 // The actions that re-verify the password share one throttle (see reauthLimit),
@@ -157,7 +159,7 @@ async function confirmIdentity(userId: string, data: FormData, scope: string) {
 	return null;
 }
 
-export const load: PageServerLoad = async ({ locals, params, url }) => {
+export const load: PageServerLoad = async ({ locals, params, url, cookies }) => {
 	// Profile rests on /account itself; the other sections have their own page.
 	if (
 		params.section !== undefined &&
@@ -249,6 +251,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		// The Voice section: the speech service settings without the key, and
 		// the services on offer.
 		voice: await voiceView(db, user.id),
+		// What listening has cost this calendar month, in the writer's zone.
+		voiceSpend: await speechSpendThisMonth(db, user.id, requestTimeZone(cookies)),
 		speechProviders: SPEECH_PRESETS,
 		secretsAvailable: secretsAvailable(),
 		// The search index of each universe. With embeddings off, only the

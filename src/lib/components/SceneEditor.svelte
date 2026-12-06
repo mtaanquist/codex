@@ -43,6 +43,7 @@
 	import CoauthorPanel from './CoauthorPanel.svelte';
 	import ScenePlayer from './ScenePlayer.svelte';
 	import { deviceSpeechAvailable } from '#lib/speech-device';
+	import { loadServiceVoice } from '#lib/speech-server';
 	import SceneConflictBanner from './SceneConflictBanner.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
@@ -198,8 +199,10 @@
 		coauthorOpen = !coauthorOpen;
 	}
 
-	// Listen: the player that reads the scene aloud with the device's voices.
-	// Offered only where the browser has a speech API, which is known after mount.
+	// Listen: the player that reads the scene aloud with the device's voices or
+	// the writer's service voice.
+	// Offered where the browser has a speech API, which is known after mount, or
+	// failing that where the writer has a service voice set up.
 	let speechAvailable = $state(false);
 	let listenOpen = $state(false);
 	let listenButton = $state<HTMLButtonElement>();
@@ -653,6 +656,13 @@
 
 	onMount(() => {
 		speechAvailable = !compact && deviceSpeechAvailable();
+		if (!compact && !speechAvailable) {
+			loadServiceVoice()
+				.then((service) => {
+					if (service && !tornDown) speechAvailable = true;
+				})
+				.catch(() => {});
+		}
 		view = new EditorView({
 			parent: editorEl,
 			state: EditorState.create({
@@ -774,6 +784,7 @@
 		/>
 		{#if listenOpen}
 			<ScenePlayer
+				{sceneId}
 				getText={() => (view ? storedText(view.state).text : '')}
 				language={writingLanguage}
 				onClose={() => {

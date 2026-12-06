@@ -10,6 +10,7 @@ declare global {
 		spoken: { text: string; voice: string | null }[];
 		speechPaused: boolean;
 		finishParagraph: () => void;
+		finishAudio: () => void;
 	}
 }
 
@@ -162,4 +163,111 @@ test('Listen is not offered where the browser cannot read aloud', async ({ page 
 	await openNewScene(page, `No speech ${Date.now()}`);
 	await expect(page.getByRole('button', { name: 'Bold (Ctrl+B)' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Listen', exact: true })).toHaveCount(0);
+});
+
+// A silent WAV of a few samples: enough for the audio element to load.
+function silentWav(): Buffer {
+	const samples = 8;
+	const buffer = Buffer.alloc(44 + samples * 2);
+	buffer.write('RIFF', 0);
+	buffer.writeUInt32LE(36 + samples * 2, 4);
+	buffer.write('WAVEfmt ', 8);
+	buffer.writeUInt32LE(16, 16);
+	buffer.writeUInt16LE(1, 20);
+	buffer.writeUInt16LE(1, 22);
+	buffer.writeUInt32LE(8000, 24);
+	buffer.writeUInt32LE(16000, 28);
+	buffer.writeUInt16LE(2, 32);
+	buffer.writeUInt16LE(16, 34);
+	buffer.write('data', 36);
+	buffer.writeUInt32LE(samples * 2, 40);
+	return buffer;
+}
+
+test('a scene is read in the service voice, and a refusal is said in plain words', async ({
+	page
+}) => {
+	await stubSpeech(page);
+	// Playback is the browser's job: the stub "plays" a chunk until the test
+	// ends it, and the chunk is handed over whole (no streaming source).
+	await page.addInitScript(() => {
+		const played: HTMLMediaElement[] = [];
+		window.finishAudio = () => played.at(-1)?.dispatchEvent(new Event('ended'));
+		HTMLMediaElement.prototype.play = function () {
+			played.push(this);
+			return Promise.resolve();
+		};
+		HTMLMediaElement.prototype.pause = function () {};
+		Object.defineProperty(window, 'MediaSource', { value: undefined, configurable: true });
+	});
+	await page.route('**/api/speech', (route) =>
+		route.fulfill({
+			json: {
+				service: {
+					service: 'ElevenLabs',
+					voiceId: 'voice-1',
+					voiceName: 'Narrator',
+					model: 'eleven_multilingual_v2',
+					format: 'mp3_44100_64',
+					limit: 10000
+				}
+			}
+		})
+	);
+	const asked: URL[] = [];
+	await page.route('**/api/scenes/*/speech/*', (route) => {
+		const url = new URL(route.request().url());
+		if (route.request().headers()['x-codex-speech'] !== '1') {
+			return route.fulfill({ status: 403, json: { message: 'No player header.' } });
+		}
+		asked.push(url);
+		if (url.pathname.endsWith('/speech/0')) {
+			return route.fulfill({
+				body: silentWav(),
+				headers: { 'content-type': 'audio/wav', 'x-speech-request-id': 'req-0' }
+			});
+		}
+		return route.fulfill({
+			status: 402,
+			json: { kind: 'cap', message: 'Listening has reached your monthly spend cap.' }
+		});
+	});
+	await openNewScene(page, `Service voice ${Date.now()}`);
+
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('The first paragraph.');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('The second paragraph.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	const voice = player.getByLabel('Voice');
+	await expect(voice.locator('optgroup[label="ElevenLabs"] option')).toHaveText(['Narrator']);
+	await expect(voice).toHaveValue('service');
+	await expect(player).toContainText('Reads the saved scene with ElevenLabs');
+
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect(player).toContainText('Paragraph 1 of 2');
+	// The first chunk, then the next fetched ahead with the first one's id.
+	await expect.poll(() => asked.length).toBe(2);
+	expect(asked[0].pathname).toMatch(/\/api\/scenes\/[0-9a-f-]+\/speech\/0$/);
+	expect(asked[0].searchParams.get('hash')).toMatch(/^[0-9a-f]{64}$/);
+	expect(asked[1].pathname).toMatch(/\/speech\/1$/);
+	expect(asked[1].searchParams.get('prev')).toBe('req-0');
+	expect(await page.evaluate(() => window.spoken.length)).toBe(0);
+
+	// The second paragraph was refused: the player stops there and says why.
+	await page.evaluate(() => window.finishAudio());
+	await expect(player.getByRole('status')).toHaveText(
+		'Listening has reached your monthly spend cap.'
+	);
+	await expect(player).not.toContainText('Paragraph 2 of 2');
+
+	// The device voice can still be picked, and carries on from there.
+	await voice.selectOption('local-1');
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	await expect
+		.poll(() => page.evaluate(() => window.spoken.at(-1)?.text))
+		.toBe('The second paragraph.');
 });

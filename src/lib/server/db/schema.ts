@@ -1844,6 +1844,37 @@ export const assistantUsage = pgTable(
 	(table) => [index('assistant_usage_user_idx').on(table.userId, table.createdAt)]
 );
 
+// One row per request sent to the writer's speech service (listening to a
+// scene in a service voice). Written before the request goes out, as a
+// reservation the monthly spend cap counts, and settled with the billed count
+// once the service answers; an error reply removes it. Metadata only: the text
+// read is never stored.
+export const speechUsage = pgTable(
+	'speech_usage',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		sceneId: uuid('scene_id').references(() => scenes.id, { onDelete: 'set null' }),
+		provider: text('provider').notNull(),
+		model: text('model').notNull(),
+		voiceId: text('voice_id').notNull(),
+		characters: integer('characters').notNull(),
+		// True until the service reported its own count: the count is the text
+		// length sent.
+		estimated: boolean('estimated').notNull().default(true),
+		// The writer's price per 1,000 characters when the request was sent, and
+		// the cost at it. Null when no price was set: the characters still count,
+		// but nothing is priced.
+		pricePer1kCharsUsd: doublePrecision('price_per_1k_chars_usd'),
+		costUsd: doublePrecision('cost_usd'),
+		requestId: text('request_id'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [index('speech_usage_user_idx').on(table.userId, table.createdAt)]
+);
+
 // One degraded outcome in a review run: a scene whose pass threw, a scene the
 // gateway had to cut short, or the summary phase falling over. The scene fields
 // are unset for a failure that belongs to the run rather than a scene.

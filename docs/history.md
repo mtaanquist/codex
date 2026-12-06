@@ -49,9 +49,55 @@ from `AccountAssistant.svelte` into `#lib/saved-form.svelte` for the Voice
 form's base URL box. An egress refusal is turned into advice by
 `egressAdvice` (`llm/egress.ts`): the host, and which admin setting to
 change for the policy in force. The Assistant still shows the guard's own
-message; it could use the same helper. Not done here: the listen path's
-30-second idle timeout from #1754 may be short for a CPU-bound local server
-that sends a whole file for a long paragraph.
+message; it could use the same helper. Through the listen path from #1754:
+`speechCharacterLimit` and a new `speechContentType` cover the provider,
+`serviceVoiceFor` checks `connected` rather than `hasKey` so a keyless
+server plays, the egress refusal uses `egressAdvice`, and the idle timeout
+is five minutes for this provider instead of 30 seconds, since a CPU-bound
+local server may send nothing until a long paragraph is done.
+
+v4.3.0 listening in a service voice, streamed (2026-12-06, `feat/tts-stream`,
+#1754). The endpoint is a GET per chunk
+(`/api/scenes/[id]/speech/[chunk]?hash=&prev=`) and the server cuts the saved
+scene itself with the shared text prep, so it only ever synthesizes stored
+text; the browser's hash of the chunk it expects doubles as the check for
+unsaved edits (409, which the player words as "not saved yet"). Forcing a save
+before listening was the other option; the hash check was simpler, needs no
+hook into the autosave, and never touches the document. Collaborators are not
+a case here: scenes are owner-only (`ownedScene`), so the listener is always
+the owner and uses their own key and cap. Spend got its own small table
+(`speech_usage`, migration 0140) rather than a kind column on
+`assistant_usage`, whose columns are all token-shaped. The cap is monthly, in
+the writer's time zone from the `codex-tz` cookie as insights do, and the
+check is a reservation: under a per-account advisory lock the month's cost is
+summed and the request's row inserted before the request goes out, then
+settled with the `character-cost` count (or removed when the service refuses
+or is unreachable; a stop before the reply keeps it, since it may have been
+billed). The integration test holds the race open with a slow insert trigger,
+and fails with the lock taken out. On the client, fetch was chosen over
+pointing the audio element at the URL, because an element's error says
+nothing about why (cap, key, quota), and the messages had to be in plain
+words; playback then goes through Media Source Extensions where the browser
+supports the format (Chrome, Firefox, desktop Safari for MP3), else a Blob
+once the chunk is in (iOS Safari). That MSE path is not covered by the e2e
+test, which stubs playback and forces the Blob path. The next chunk is fetched
+once the current one has fully arrived, so it carries the current one's
+request id; a skip drops the fetched-ahead chunk and the continuity ids. The
+speech queue gained an optional `prepare(paragraphs)` and a paragraph index on
+`speak`, since one paragraph can be several server chunks. The egress idle
+timeout for speech is 30 seconds. Not verified: the `request-id` and
+`character-cost` headers on a live ElevenLabs reply (the docs were not
+reachable from the sandbox). `character-cost` may count credits rather than
+characters on Flash and Turbo (which bill fewer credits per character), so
+the figure stored and priced as characters needs checking against a live
+reply on each model. Review fixes in the same PR: a pause now holds a chunk
+that arrives or follows while paused; a 409 re-reads the Voice settings and
+retries once (a settings change in another tab otherwise read as "not
+saved"); the chunk GET needs an `x-codex-speech` header against cross-site
+navigation; only audio content types pass through; continuity ids are keyed
+by chunk hash so they survive a new Play; the account page shows this month's
+speech spend; Listen shows without the browser speech API when a service
+voice is set up.
 
 v4.3.0 Voice settings on the account (2026-12-06, `feat/tts-voice-settings`,
 #1753). A new `users.voice_config` jsonb column (migration 0139 on this

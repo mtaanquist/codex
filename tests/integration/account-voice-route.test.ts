@@ -318,7 +318,8 @@ describe('the key stays on the server', () => {
 				session: { id: 'no-session' }
 			},
 			params: { section: 'voice' },
-			url: new URL('http://localhost/account/voice')
+			url: new URL('http://localhost/account/voice'),
+			cookies: { get: () => undefined }
 		});
 		const text = JSON.stringify(data);
 		expect(text).not.toContain(KEY);
@@ -328,6 +329,8 @@ describe('the key stays on the server', () => {
 			hasKey: true,
 			voice: { id: 'v-1', name: 'Mine' }
 		});
+		// Nothing listened to yet this month.
+		expect((data as { voiceSpend: unknown }).voiceSpend).toEqual({ costUsd: 0, characters: 0 });
 		handler = (_req, res) =>
 			res
 				.writeHead(200, { 'content-type': 'application/json' })
