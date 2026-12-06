@@ -2,6 +2,10 @@ import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { acceptPrompts } from './confirm';
 
+// Runs as an account of its own: connecting a voice service on the shared
+// account would change what the listening and palette specs see.
+test.use({ storageState: 'e2e/.auth/voice.json' });
+
 test('account voice: connect a service, save its settings, and disconnect', async ({ page }) => {
 	await gotoReady(page, '/account/voice');
 	const voice = page.locator('#voice-service');

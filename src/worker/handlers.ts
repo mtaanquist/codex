@@ -42,6 +42,7 @@ import {
 	narrate,
 	narrationLabel,
 	saveNarrationProgress,
+	CHAPTER_DELETED_MESSAGE,
 	type NarrationExpect
 } from '../lib/server/tts/narrate.ts';
 import {
@@ -199,6 +200,11 @@ export type AssistantChapterDraftData = {
 	draftIds: string[];
 	brief: string;
 };
+
+// Why a narration that failed in an unexpected way stopped, for the activity
+// card and the notice.
+const NARRATION_FAILED_REASON =
+	'Something went wrong on this site. What was read by then is kept, so narrate again to carry on where it stopped.';
 
 // The first distinct thing that went wrong in a run, for the notification
 // title. The whole list rides on the job status the review modal polls.
@@ -815,18 +821,42 @@ export function createHandlers(deps: WorkerDeps) {
 					logEvent('warn', 'speech.narrate_skipped', { userId, storyId, chapterId });
 					continue;
 				}
+				const href = `/stories/${storyId}`;
 				let runSignal: AbortSignal | undefined;
-				const result = await withJobRunSignal(boss, job, (signal) => {
-					runSignal = signal;
-					return services.narrate(db, {
-						userId,
-						scope,
-						expect,
-						timeZone: timeZone ?? 'UTC',
-						signal,
-						onProgress: (progress) => saveNarrationProgress(db, job, progress)
+				let result: Awaited<ReturnType<WorkerServices['narrate']>>;
+				try {
+					result = await withJobRunSignal(boss, job, (signal) => {
+						runSignal = signal;
+						return services.narrate(db, {
+							userId,
+							scope,
+							expect,
+							timeZone: timeZone ?? 'UTC',
+							signal,
+							onProgress: (progress) => saveNarrationProgress(db, job, progress)
+						});
 					});
-				});
+				} catch (error) {
+					// Something unexpected (the database, the account deleted while it
+					// ran). pg-boss runs it again, and the retry skips what was saved;
+					// the last try settles as failed and says so.
+					logEvent('error', 'speech.narrate_failed', {
+						userId,
+						storyId,
+						...(chapterId ? { chapterId } : {}),
+						...errorFields(error)
+					});
+					if (job.retryCount < job.retryLimit) throw error;
+					await boss.complete(NARRATION_QUEUE, job.id, {
+						failed: true,
+						reason: NARRATION_FAILED_REASON
+					});
+					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+						title: `Narrating ${label} stopped before the end. ${NARRATION_FAILED_REASON}`,
+						href
+					});
+					continue;
+				}
 				const { message, ...counts } = result;
 				logEvent(result.outcome === 'done' ? 'info' : 'warn', 'speech.narrate', {
 					userId,
@@ -834,7 +864,6 @@ export function createHandlers(deps: WorkerDeps) {
 					...(chapterId ? { chapterId } : {}),
 					...counts
 				});
-				const href = `/stories/${storyId}`;
 				if (result.outcome === 'stopped') {
 					// A Stop says nothing: the writer asked for it. The queue also
 					// ends a run that took too long (or the worker shutting down);
@@ -863,7 +892,10 @@ export function createHandlers(deps: WorkerDeps) {
 						completed: result.completed,
 						total: result.scenes
 					});
-					title = `Narrating ${label} stopped before the end. ${message ?? ''}`.trim();
+					title =
+						result.outcome === 'deleted'
+							? `Narrating ${label} stopped because the ${message === CHAPTER_DELETED_MESSAGE ? 'chapter' : 'story'} was deleted.`
+							: `Narrating ${label} stopped before the end. ${message ?? ''}`.trim();
 				}
 				await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', { title, href });
 			}

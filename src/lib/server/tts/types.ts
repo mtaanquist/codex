@@ -169,6 +169,9 @@ const MESSAGES: Record<SpeechErrorKind, string> = {
 	interrupted: 'The voice service stopped partway through the audio. Try again.'
 };
 
+// Also the message for an unexpected failure while talking to the service.
+export const UNREACHABLE_MESSAGE = MESSAGES.unreachable;
+
 const RETRYABLE: ReadonlySet<SpeechErrorKind> = new Set([
 	'rate-limit',
 	'unavailable',

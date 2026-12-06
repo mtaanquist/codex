@@ -52,6 +52,13 @@ export type NarrationExpect = { voiceKey: string; price: number | null };
 
 const MAX_PREVIOUS_IDS = 3;
 
+// The ids passed on after a chunk with this id: a chunk with none (a gap)
+// starts afresh. A repeated paragraph's id is not passed on twice.
+function nextIds(previousIds: string[], requestId: string | null): string[] {
+	if (!requestId) return [];
+	return [...previousIds.filter((id) => id !== requestId), requestId].slice(-MAX_PREVIOUS_IDS);
+}
+
 export const NO_SERVICE_MESSAGE =
 	'Narrating ahead of time needs a voice service, because a device voice reads aloud only while you listen. Pick a voice service and a voice in your Voice settings, or choose a service voice for this story.';
 export const NO_BUCKET_MESSAGE =
@@ -60,6 +67,8 @@ export const SAVING_OFF_MESSAGE =
 	'This site does not keep narrated audio. The person who runs this site can change that in the admin panel.';
 export const AUDIO_FULL_MESSAGE =
 	'Your saved audio has reached the limit on this site. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
+export const NO_PRICE_MESSAGE =
+	'You have a monthly spend cap but no price per 1,000 characters, so the cost of narrating is unknown. Enter the price in your Voice settings (0 for a free server), or empty the cap, then narrate again.';
 export const CHANGED_MESSAGE =
 	'Your voice settings changed after you started, so nothing more was narrated. Narrate again to see the new estimate.';
 
@@ -95,6 +104,11 @@ export async function narrationSetup(
 	const { provider, connection, voice } = settings;
 	if (!provider || !connection || voice.kind !== 'provider') {
 		return { ok: false, message: NO_SERVICE_MESSAGE };
+	}
+	// Without a price the cap could not be held, so nothing is bought (see
+	// reserveSpeech).
+	if (settings.spendCapUsd !== undefined && settings.pricePer1kCharsUsd === undefined) {
+		return { ok: false, message: NO_PRICE_MESSAGE };
 	}
 	const audio = deps.audio === undefined ? await speechAudioStore(db) : deps.audio;
 	if (!audio) return { ok: false, message: NO_BUCKET_MESSAGE };
@@ -175,9 +189,18 @@ export async function narrationLabel(
 	return chapter ? `"${story.title}: ${chapter.title}"` : null;
 }
 
-type PlannedChunk = { text: string; hash: string; saved: boolean; requestId: string | null };
+// repeat: the same text as an earlier chunk of the scene. It is saved under
+// the same hash, so it is read once and never bought twice.
+type PlannedChunk = {
+	text: string;
+	hash: string;
+	saved: boolean;
+	repeat: boolean;
+	requestId: string | null;
+};
 
-// The scene's chunks in this voice, each marked saved or not.
+// The scene's chunks in this voice, each marked saved or not. A repeat counts
+// as saved: the first one's audio plays for it.
 async function planScene(
 	db: Database,
 	sceneId: string,
@@ -193,11 +216,17 @@ async function planScene(
 		sceneId,
 		chunks.map((chunk) => chunk.hash)
 	);
-	return chunks.map((chunk) => ({
-		...chunk,
-		saved: saved.has(chunk.hash),
-		requestId: saved.get(chunk.hash) ?? null
-	}));
+	const seen = new Set<string>();
+	return chunks.map((chunk) => {
+		const repeat = seen.has(chunk.hash);
+		seen.add(chunk.hash);
+		return {
+			...chunk,
+			saved: repeat || saved.has(chunk.hash),
+			repeat,
+			requestId: saved.get(chunk.hash) ?? null
+		};
+	});
 }
 
 function characters(text: string): number {
@@ -271,6 +300,8 @@ export async function estimateNarration(
 		sceneCount += 1;
 		chunks += plan.length;
 		for (const chunk of plan) {
+			// A repeat is neither sent nor one of the parts already saved.
+			if (chunk.repeat) continue;
 			if (chunk.saved) saved += 1;
 			else chars += characters(chunk.text);
 		}
@@ -304,7 +335,8 @@ export type NarrationResult = {
 	// done: every scene narrated. stopped: the job was stopped (by the writer,
 	// or the queue, which runs it again). The rest end the run early, with
 	// message saying why in plain words.
-	outcome: 'done' | 'stopped' | 'cap' | 'limit' | 'unavailable' | 'changed' | 'failed';
+	// deleted: the story or the chapter was deleted while it ran.
+	outcome: 'done' | 'stopped' | 'cap' | 'limit' | 'unavailable' | 'changed' | 'failed' | 'deleted';
 	message?: string;
 	// For 'failed': whether trying again later might work.
 	retryable?: boolean;
@@ -322,6 +354,23 @@ function capMessage(spentUsd: number, capUsd: number, overCap: boolean): string 
 		return `One paragraph would cost more than your monthly spend cap of $${capUsd.toFixed(2)} on its own. Raise the cap in your Voice settings, then narrate again.`;
 	}
 	return `Narrating stopped at your monthly spend cap: about $${spentUsd.toFixed(2)} of $${capUsd.toFixed(2)} used this month. Raise the cap in your Voice settings, then narrate again to carry on where it stopped.`;
+}
+
+export const STORY_DELETED_MESSAGE = 'The story was deleted, so narrating stopped.';
+export const CHAPTER_DELETED_MESSAGE = 'The chapter was deleted, so narrating stopped.';
+
+// The message for a story or chapter deleted since the run began, or null
+// while both are still there.
+async function scopeDeleted(
+	db: Database,
+	userId: string,
+	scope: NarrationScope
+): Promise<string | null> {
+	if (await narrationLabel(db, userId, scope)) return null;
+	if (scope.chapterId && (await narrationLabel(db, userId, { storyId: scope.storyId }))) {
+		return CHAPTER_DELETED_MESSAGE;
+	}
+	return STORY_DELETED_MESSAGE;
 }
 
 const LIMIT_MESSAGE =
@@ -407,15 +456,23 @@ export async function narrate(
 		}
 		// Read now, not when the run began: the saved text as it is.
 		const scene = await ownedScene(db, userId, sceneId);
+		if (!scene) {
+			const deleted = await scopeDeleted(db, userId, scope);
+			if (deleted) return end('deleted', { message: deleted });
+		}
 		const plan = scene ? await planScene(db, sceneId, scene.bodyMd, ready.voice) : [];
 		// The ids of the chunks just before, for a continuous voice; a gap (a
 		// saved chunk too old to pass on) starts afresh, as the player does.
 		let previousIds: string[] = [];
+		// The request ids of the chunks read in this run, by hash, for a repeat.
+		const readIds = new Map<string, string | null>();
 		for (const chunk of plan) {
 			if (chunk.saved) {
-				previousIds = chunk.requestId
-					? [...previousIds, chunk.requestId].slice(-MAX_PREVIOUS_IDS)
-					: [];
+				const requestId =
+					chunk.repeat && readIds.has(chunk.hash)
+						? (readIds.get(chunk.hash) ?? null)
+						: chunk.requestId;
+				previousIds = nextIds(previousIds, requestId);
 				continue;
 			}
 			if (signal?.aborted) return end('stopped');
@@ -448,6 +505,7 @@ export async function narrate(
 						message: capMessage(spoken.spentUsd, spoken.capUsd, spoken.overCap)
 					});
 				}
+				if (spoken.kind === 'no-price') return end('unavailable', { message: NO_PRICE_MESSAGE });
 				if (spoken.kind === 'cancelled') return end('stopped');
 				return end('failed', { message: spoken.message, retryable: spoken.retryable });
 			}
@@ -462,9 +520,11 @@ export async function narrate(
 					retryable: true
 				});
 			}
+			readIds.set(chunk.hash, spoken.spoken.requestId);
 			if (bytes && bytes.length > 0) {
+				let inserted: boolean;
 				try {
-					await saveChunk(db, ready.audio, {
+					inserted = await saveChunk(db, ready.audio, {
 						userId,
 						sceneId,
 						hash: chunk.hash,
@@ -486,20 +546,22 @@ export async function narrate(
 						retryable: false
 					});
 				}
-				result.made += 1;
+				// False: saved meanwhile by a listener, so not made by this run.
+				if (inserted) result.made += 1;
 			} else {
 				// Empty, or longer than a chunk may be saved: kept out of the
 				// bucket, so the estimate and a later run count it again. Rare
 				// enough (a chunk is a paragraph) not to track.
 				logEvent('warn', 'speech.narrate_not_saved', { sceneId, bytes: bytes?.length ?? null });
 			}
-			previousIds = spoken.spoken.requestId
-				? [...previousIds, spoken.spoken.requestId].slice(-MAX_PREVIOUS_IDS)
-				: [];
+			previousIds = nextIds(previousIds, spoken.spoken.requestId);
 		}
 		result.completed += 1;
 		await report();
 	}
+	// Deleted while the last scene was read: not "finished".
+	const deleted = await scopeDeleted(db, userId, scope);
+	if (deleted) return end('deleted', { message: deleted });
 	return result;
 }
 

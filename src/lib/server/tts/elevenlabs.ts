@@ -9,7 +9,7 @@ import {
 	type Synthesis,
 	type SynthesisRequest
 } from './types.ts';
-import { abortReason, audioStream, sendRequest } from './stream.ts';
+import { abortReason, audioStream, readErrorBody, sendRequest } from './stream.ts';
 
 // The ElevenLabs adapter. The endpoint comes from the connection like the
 // Assistant adapters, so the settings layer stores ELEVENLABS_BASE_URL and
@@ -123,7 +123,7 @@ async function failIfNotOk(
 	if (res.status >= 200 && res.status < 300) return;
 	let text = '';
 	try {
-		text = await res.text();
+		text = await readErrorBody(res);
 	} catch {
 		if (signal?.aborted) throw abortReason(signal);
 		// Otherwise the status alone is enough to classify.
@@ -258,7 +258,7 @@ export const elevenLabsProvider: SpeechProvider = {
 		if (!looksLikeAudio(replyType)) {
 			let detail: string | undefined;
 			try {
-				detail = (await res.text()).slice(0, 300);
+				detail = (await readErrorBody(res)).slice(0, 300);
 			} catch {
 				if (signal?.aborted) throw abortReason(signal);
 			}

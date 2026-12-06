@@ -549,13 +549,17 @@ you run yourself (see below).
   Higher quality formats may need a paid plan with the service.
 - **Price per 1,000 characters**: what your plan charges, in US dollars. Look
   it up on the service's pricing page. Every character counts, spaces and
-  punctuation included. Leave it empty if you do not know it.
+  punctuation included. Leave it empty if you do not know it and have no
+  spend cap. For a server that costs nothing, enter 0.
 - **Monthly spend cap**: the most listening may cost in one calendar month,
   in US dollars. Before each paragraph is sent, Codex adds its cost to what
   listening has cost so far this month, and the player stops instead of going
-  over. The month starts on the 1st in your own time zone. It needs a price to
-  work: without one, Codex counts the characters you listen to but cannot put
-  a cost on them, so nothing is stopped. It is separate from the Assistant's
+  over. The month starts on the 1st in your own time zone. It needs a price:
+  while a cap is set and the price is empty, nothing new is read in a service
+  voice and narrating is not offered, until you enter a price or empty the
+  cap. Switching to another service or server clears the price, so enter the
+  new one afterwards. A paragraph counts once it has been sent to the service,
+  even if you stop before its audio arrives. It is separate from the Assistant's
   spend cap, and voice costs are not counted against the Assistant's. Leave it
   empty for no cap. With a price set, enter 0 to stop anything new being
   read in a service voice; paragraphs already saved still play. Under the cap, the page shows
@@ -598,7 +602,7 @@ writing never leaves it, and listening costs nothing.
   is still making it or only once each paragraph is ready, and whether it takes
   the format you picked. The sample counts toward your monthly spend cap like
   any listening (on OpenAI it costs a fraction of a cent), and none is read
-  once the cap is reached. The voice lists on universe and story settings
+  once the cap is reached, or while a cap is set and the price is empty. The voice lists on universe and story settings
   only ask for the voices and never read a sample.
 
 To read with a voice of your own, such as a cloned voice, create it with the

@@ -489,7 +489,7 @@
 							/>
 							<p class="field-hint">
 								Look it up on your plan's pricing page. Spaces and punctuation count as characters.
-								The spend cap needs a price to work.
+								Enter 0 for a server that costs nothing.
 							</p>
 						</div>
 						<div class="field">
@@ -507,6 +507,7 @@
 							<p class="field-hint">
 								The most listening may cost in one calendar month. Reading stops before it would go
 								over. Leave it empty for no cap. With a price set, enter 0 to stop paid reading.
+								While a cap is set and the price is empty, nothing new is read in a service voice.
 								This is separate from the Assistant's spend cap.
 							</p>
 							{#if data.voiceSpend.characters > 0}
