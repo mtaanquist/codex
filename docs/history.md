@@ -32,6 +32,29 @@ start from idle; edits made while it reads are heard after Stop and Play.
 Deferred on purpose: following along in the editor (the `boundary` event),
 starting from the cursor, and the server backend.
 
+v4.3.0 speech provider interface and ElevenLabs adapter (2026-12-06,
+`feat/tts-provider`, #1752). Server only, under `src/lib/server/tts/`. The
+interface follows the Assistant adapters: the connection (endpoint and key)
+and the egress-guarded transport are arguments, so nothing reaches the network
+around the guard and tests point the endpoint at a local fake server.
+`synthesize` resolves once the reply has started, with the audio as a web
+`ReadableStream`, the request id and the billed characters, read from the
+`request-id` (or `x-request-id`) and `character-cost` reply headers (falling
+back to the text length, flagged, when the count is missing). A connection
+that drops partway errors the stream with an `interrupted` error rather than
+ending it short, so a cut-off chunk can never be cached as whole; a stop the
+caller asked for surfaces as its abort instead, so it is never retried as a
+fault. Voices come from `/v2/voices`, paged, rather than `/v1/voices`, which
+stops answering past 500 voices in a workspace. ElevenLabs answers an
+exhausted quota with a 401, the same as a bad key, so the error code in the
+body is read before the status. Continuity ids are not sent to Eleven v3,
+which is not listed for request stitching. The ElevenLabs docs could not be
+fetched from the build sandbox. The endpoints and fields come from the
+official SDK package, but the SDK never names the success headers: the
+`request-id` and `character-cost` names come from search results quoting the
+docs and are unverified against a live reply, as are the per-model character
+limits. Check them once a key is set up.
+
 v4.1.0 account page, Save buttons on the Assistant forms (2026-12-01,
 `feat/account-assistant-save-buttons`, #2031 #2032 #2033). Identity, Endpoint,
 Models per role (with Tune) and Embeddings saved on every change, and every
