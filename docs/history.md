@@ -56,6 +56,7 @@ it. Missing-key service voices fall back to the device voice with a
 notice, which the account-level default did silently before. The saved-audio
 sweep resolves each story's voice the same way (once per story), so audio
 saved in a story's or universe's voice is kept while that voice is chosen.
+
 v4.3.0 per-writer limit on saved audio (2026-12-06, `feat/tts-saved-audio-cap`,
 #1756). One instance-wide figure in `app_settings` (`saved_audio_limit`, bytes),
 set in Admin > Usage & storage beside the bucket it fills, with the plan
