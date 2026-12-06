@@ -160,9 +160,9 @@ type ReauthEvent = {
 // With `acknowledge`, a form sent in place of the password on a provider
 // confirmation (reauthGrant, or no password typed) must also carry the "I
 // understand" tick (see ReauthField): the confirm dialog that stands between
-// one click and the action needs JavaScript. A typed password is a deliberate
-// step of its own, so a form that shows the password field (the browser's
-// clock may run out the grant before the server does) needs no tick.
+// one click and the action needs JavaScript. A typed password is checked as
+// usual instead and needs no tick, so a form that shows the password field
+// (the browser's clock may run out the grant before the server does) works.
 async function reconfirm(
 	event: ReauthEvent,
 	data: FormData,
@@ -170,18 +170,17 @@ async function reconfirm(
 	{ field = 'password', acknowledge = false }: { field?: string; acknowledge?: boolean } = {}
 ): Promise<ActionFailure<{ scope: string; message: string }> | null> {
 	const userId = event.locals.user!.id;
-	const password = formText(data, field);
-	const usedGrant = formText(data, 'reauthGrant') === '1';
 	const outcome = await checkReauth(db, {
 		userId,
 		sessionId: event.locals.session!.id,
 		cookies: event.cookies,
-		password,
-		usedGrant
+		password: formText(data, field),
+		usedGrant: formText(data, 'reauthGrant') === '1'
 	});
 	if (outcome.status === 'ok') {
-		const inPlaceOfPassword = outcome.via === 'grant' && (usedGrant || !password);
-		if (acknowledge && inPlaceOfPassword && formText(data, 'understood') !== 'on') {
+		// A grant only counts when no password was typed in its place (see
+		// checkReauth), so a grant here always stands in for the password.
+		if (acknowledge && outcome.via === 'grant' && formText(data, 'understood') !== 'on') {
 			return fail(400, { scope, message: 'Tick "I understand" to go on.' });
 		}
 		return null;

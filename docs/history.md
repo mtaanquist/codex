@@ -40,7 +40,10 @@ password for a grant, so a grant that ran out before the form was sent gets
 empty password spend no throttle slot. With a grant, Delete my account and
 Turn off two-factor show a required "I understand" tick in place of the
 password (the confirm dialog needs JavaScript), and `reconfirm` refuses a
-grant-confirmed request without it. Provider emails are trimmed and
+grant-confirmed request without it. A password typed into a form that showed
+the field (not in grant mode) is checked through the throttle even while a
+grant is live, so a wrong one is refused and the tick cannot be skipped by
+typing anything; the right one needs no tick. Provider emails are trimmed and
 lowercased by `providerEmail`, and a blank ID token email falls back to
 userinfo. Left open: a provider or passkey sign-in that had already found the
 identity or credential when it was removed can still finish and create a

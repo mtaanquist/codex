@@ -490,8 +490,15 @@ describe('a form sent on a provider confirmation', () => {
 					grantFor(who.userId, who.sessionId)
 				)
 			).toMatchObject({ ok: false, message: 'Tick "I understand" to go on.' });
-			// With the password typed, the confirm dialog is the check, even when
-			// the server still holds a grant the browser thought had run out.
+			// With a password typed, it is checked even while the server still
+			// holds a grant the browser thought had run out: a wrong one is
+			// refused rather than let through on the grant, the right one needs
+			// no tick.
+			expect(
+				await runAction(name, who, { password: 'not it' }, grantFor(who.userId, who.sessionId))
+			).toMatchObject({ ok: false, status: 400 });
+			expect((await row(who)).deletionScheduledAt).toBeNull();
+			expect((await totpStatus(db, who.userId)).status).toBe('on');
 			expect(
 				(await runAction(name, who, { password: PASSWORD }, grantFor(who.userId, who.sessionId))).ok
 			).toBe(true);
@@ -506,6 +513,20 @@ describe('a form sent on a provider confirmation', () => {
 			expect((await runAction(name, who, { password: PASSWORD }, jar())).ok).toBe(true);
 		}
 	);
+
+	it('checks a typed password even with a live grant, on any gated form', async () => {
+		const who = await account(true);
+		const grant = grantFor(who.userId, who.sessionId);
+		expect(await runAction('revokeOthers', who, { password: 'not it' }, grant)).toMatchObject({
+			ok: false,
+			message: 'That password is not right.'
+		});
+		expect((await runAction('revokeOthers', who, { password: PASSWORD }, grant)).ok).toBe(true);
+		// In grant mode the grant stands, and a password left in the form is not read.
+		expect(
+			(await runAction('revokeOthers', who, { reauthGrant: '1', password: 'not it' }, grant)).ok
+		).toBe(true);
+	});
 
 	it('says the confirmation ran out, without spending a password attempt', async () => {
 		const who = await account(true);

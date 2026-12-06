@@ -132,17 +132,21 @@ export type ReauthOutcome =
 	| { status: 'wrong_password' };
 
 // Whether the person re-confirmed who they are: a live provider grant for
-// this account and session, or the right password. Only a password attempt
-// counts against the shared throttle; using a grant does not, and neither
-// does an empty password, which can never be right.
+// this account and session (when no password was typed in its place), or the
+// right password. Only a password attempt counts against the shared throttle;
+// using a grant does not, and neither does an empty password, which can never
+// be right.
 export async function checkReauth(db: Database, attempt: ReauthAttempt): Promise<ReauthOutcome> {
 	const grant = reauthGrantExpiry(
 		attempt.cookies.get(REAUTH_GRANT_COOKIE),
 		attempt.userId,
 		attempt.sessionId
 	);
-	if (grant !== null) return { status: 'ok', via: 'grant' };
 	const hasPassword = await accountHasPassword(db, attempt.userId);
+	// A password typed into a form that showed the field is checked, live grant
+	// or not, so a mistyped one is never let through on the grant.
+	const typed = hasPassword && !attempt.usedGrant && attempt.password !== '';
+	if (grant !== null && !typed) return { status: 'ok', via: 'grant' };
 	if (attempt.usedGrant && !attempt.password) return { status: 'grant_expired', hasPassword };
 	if (!hasPassword) return { status: 'needs_provider' };
 	if (!attempt.password) return { status: 'wrong_password' };
