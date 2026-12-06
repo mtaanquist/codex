@@ -1,5 +1,5 @@
 {
-	"id": "08af64f1-8c70-4687-a639-b0b594c3da29",
+	"id": "fa2d19b7-18da-491b-8790-92c64231f847",
 	"prevId": "a44d714e-245c-4f7f-a65c-a569ff39ea3a",
 	"version": "7",
 	"dialect": "postgresql",
@@ -6051,6 +6051,162 @@
 			"checkConstraints": {},
 			"isRLSEnabled": false
 		},
+		"public.scene_audio_chunks": {
+			"name": "scene_audio_chunks",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "uuid",
+					"primaryKey": true,
+					"notNull": true,
+					"default": "gen_random_uuid()"
+				},
+				"user_id": {
+					"name": "user_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"scene_id": {
+					"name": "scene_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"hash": {
+					"name": "hash",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"voice_key": {
+					"name": "voice_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"storage_key": {
+					"name": "storage_key",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"content_type": {
+					"name": "content_type",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"byte_size": {
+					"name": "byte_size",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"request_id": {
+					"name": "request_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"characters": {
+					"name": "characters",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"last_used_at": {
+					"name": "last_used_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {
+				"scene_audio_chunks_scene_hash_idx": {
+					"name": "scene_audio_chunks_scene_hash_idx",
+					"columns": [
+						{
+							"expression": "scene_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "hash",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
+				"scene_audio_chunks_user_idx": {
+					"name": "scene_audio_chunks_user_idx",
+					"columns": [
+						{
+							"expression": "user_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "last_used_at",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {
+				"scene_audio_chunks_user_id_users_id_fk": {
+					"name": "scene_audio_chunks_user_id_users_id_fk",
+					"tableFrom": "scene_audio_chunks",
+					"tableTo": "users",
+					"columnsFrom": ["user_id"],
+					"columnsTo": ["id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				},
+				"scene_audio_chunks_scene_id_scenes_id_fk": {
+					"name": "scene_audio_chunks_scene_id_scenes_id_fk",
+					"tableFrom": "scene_audio_chunks",
+					"tableTo": "scenes",
+					"columnsFrom": ["scene_id"],
+					"columnsTo": ["id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {
+				"scene_audio_chunks_storage_key_unique": {
+					"name": "scene_audio_chunks_storage_key_unique",
+					"nullsNotDistinct": false,
+					"columns": ["storage_key"]
+				}
+			},
+			"policies": {},
+			"checkConstraints": {},
+			"isRLSEnabled": false
+		},
 		"public.scene_chunks": {
 			"name": "scene_chunks",
 			"schema": "",
@@ -7235,13 +7391,6 @@
 					"notNull": true,
 					"default": "'{}'::jsonb"
 				},
-				"voice_config": {
-					"name": "voice_config",
-					"type": "jsonb",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "'{}'::jsonb"
-				},
 				"preferences": {
 					"name": "preferences",
 					"type": "jsonb",
@@ -7787,13 +7936,6 @@
 				},
 				"llm_config": {
 					"name": "llm_config",
-					"type": "jsonb",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "'{}'::jsonb"
-				},
-				"voice_config": {
-					"name": "voice_config",
 					"type": "jsonb",
 					"primaryKey": false,
 					"notNull": true,

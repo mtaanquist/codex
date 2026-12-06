@@ -12,7 +12,7 @@ version, date, branch or PR where it had one.
 
 v4.3.0 a voice per universe and story (2026-12-06, `feat/tts-scope-voice`,
 #1757). Stored as `{ voice }` in new `voice_config` columns on universes and
-stories (migration 0141) rather than under `llm_config`, since voice is
+stories (migration 0142) rather than under `llm_config`, since voice is
 independent of the Assistant and its mute. Resolution is a pure
 `layerVoice` beside the reads (`tts/scope-voice.ts`), story over universe over
 account like `layerModels`, but the whole voice wins rather than per field. A
@@ -36,7 +36,57 @@ player. The settings pickers list voices live through `GET /api/speech/voices`
 fallback; a voice kept from a service the account left shows as its own
 placeholder option, so choosing the inherit option is a change that clears
 it. Missing-key service voices fall back to the device voice with a
-notice, which the account-level default did silently before.
+notice, which the account-level default did silently before. The saved-audio
+sweep resolves each story's voice the same way (once per story), so audio
+saved in a story's or universe's voice is kept while that voice is chosen.
+
+v4.3.0 saved speech audio (2026-12-06, `feat/tts-saved-chunks`, #1755). One
+row per (scene, chunk hash) in `scene_audio_chunks` (migration 0141), the
+object in the asset bucket under `<prefix>/speech/<uuid>`. Keyed per scene
+rather than per writer: the same paragraph in two scenes is rare, and per scene
+makes every purge a plain delete by scene id; within a scene a repeated
+paragraph shares one row, so there is no chunk index column. The hash already
+covers provider, server, voice, model and format, so those are not stored either, and neither is
+a duration (not cheap to know for every format, and nothing reads it yet). On
+a miss the provider's stream is passed through a TransformStream that buffers
+it and hands the bytes over only from `flush`, which runs only when the
+upstream ended normally: an `interrupted` error, an abort or a cancel never
+reaches it, so a cut-off reply is never saved. The save (object, then row with
+on-conflict-do-nothing, object removed again if the row does not land) runs
+after the last byte is passed on, so the listener never waits for the bucket.
+A hit still runs every check up to the 409 (access, voice, hash), then plays
+from the bucket with the stored request id and no reservation; a row whose
+object is gone (a restore) is dropped and the chunk made again, which is why
+audio does not need the backup retention guarantee. Two exceptions keep the
+row: a bucket that fails to answer (logged; the chunk is made and not saved,
+so a bucket outage costs credits but never blocks listening), and a missing
+object while a bucket migration is pending (the copy may not have reached it
+yet; the chunk is made without saving rather than reading from the old
+bucket, which is simpler and only costs during the migration). A stored
+request id older than two hours is not passed on: it is unverified whether
+ElevenLabs refuses an old one or ignores it. Unused chunks: sweeping on
+save would put work on the autosave path, so the nightly unused-asset job
+runs `sweepUnusedSpeechAudio` first: for every scene with a chunk not played
+for 7 days, it cuts the scene's saved text in the writer's current voice and
+deletes those of its old chunks whose hash is not among them, queuing their
+objects in `pending_object_deletions`. The 7 days also cover a chunk saved for
+text newer than the body the sweep read, and a writer trying another voice
+for a few days. To avoid cutting every scene every night, only scenes saved
+since one of their stale chunks was made (`scenes.updated_at` past the chunk's
+`created_at`) or holding a chunk with another `voice_key` than the writer's
+current one are cut; `voice_key` is the hash of an empty text in the voice,
+so it changes with anything besides the text that the hash covers. A body
+change that keeps `updated_at` is not seen. Each writer and each scene is
+swept in its own try, so one failure does not stop the run. Purges: `dropSceneAudio` runs in `destroyScene` and
+`deleteStoryWithin` (which story, universe and account purges all go through)
+after the scene rows are locked; the account purge reads the queued audio
+(and any row left) after its universe purges, so a chunk saved while it
+waited is not missed, and removes those objects at once with its other keys. The scene
+foreign key cascades too, as a net for a path that forgets. The deleted-object
+sweep keeps a queued key a chunk row points at again, and the bucket migration
+copies audio objects. The cost estimate does not exist yet; `savedChunkHashes`
+is the helper #1758 will use to count only unsaved chunks. Voice per universe
+or story (#1757) will need the sweep to cut each scene in that scene's voice.
 
 v4.3.0 OpenAI-compatible speech adapter (2026-12-06,
 `feat/tts-openai-compatible`, #1759). A second speech provider,
