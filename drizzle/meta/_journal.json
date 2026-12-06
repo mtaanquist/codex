@@ -988,6 +988,13 @@
 			"when": 1796560674536,
 			"tag": "0140_speech-usage",
 			"breakpoints": true
+		},
+		{
+			"idx": 141,
+			"version": "7",
+			"when": 1796565451651,
+			"tag": "0141_scope-voice",
+			"breakpoints": true
 		}
 	]
 }

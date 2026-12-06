@@ -43,7 +43,7 @@
 	import CoauthorPanel from './CoauthorPanel.svelte';
 	import ScenePlayer from './ScenePlayer.svelte';
 	import { deviceSpeechAvailable } from '#lib/speech-device';
-	import { loadServiceVoice } from '#lib/speech-server';
+	import { loadPlayerVoice } from '#lib/speech-server';
 	import SceneConflictBanner from './SceneConflictBanner.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
@@ -657,8 +657,8 @@
 	onMount(() => {
 		speechAvailable = !compact && deviceSpeechAvailable();
 		if (!compact && !speechAvailable) {
-			loadServiceVoice()
-				.then((service) => {
+			loadPlayerVoice(sceneId)
+				.then(({ service }) => {
 					if (service && !tornDown) speechAvailable = true;
 				})
 				.catch(() => {});

@@ -156,6 +156,46 @@ test('a scene is read aloud paragraph by paragraph with a device voice', async (
 	await expect(page.getByLabel('Voice')).toHaveValue('cloud-1');
 });
 
+test('a story can choose the device voice that reads it', async ({ page }) => {
+	await stubSpeech(page);
+	await openNewScene(page, `Story voice ${Date.now()}`);
+	const storyPath = new URL(page.url()).pathname;
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('One paragraph.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	async function chooseDeviceVoice(name: string) {
+		await gotoReady(page, `${storyPath}/settings/voice`);
+		const select = page.getByLabel('Voice', { exact: true });
+		await expect(select.locator('option').first()).toHaveText(
+			/Use the voice from the universe or your account/
+		);
+		if ((await select.inputValue()) !== 'device') {
+			await select.selectOption('device');
+			await expect(page.getByText('Saved.')).toBeVisible();
+		}
+		const box = page.getByLabel('Device voice name (optional)');
+		await box.fill(name);
+		await box.blur();
+		await expect(page.getByText('Saved.')).toBeVisible();
+	}
+
+	await chooseDeviceVoice('Cloud Voice');
+	await gotoReady(page, storyPath);
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	const player = page.getByRole('region', { name: 'Listen to this scene' });
+	await expect(player.getByLabel('Voice')).toHaveValue('cloud-1');
+	await player.getByRole('button', { name: 'Play', exact: true }).click();
+	expect(await page.evaluate(() => window.spoken.at(-1)?.voice)).toBe('cloud-1');
+
+	// A voice this device does not have: its own voice reads, and the player
+	// says so.
+	await chooseDeviceVoice('Missing Voice');
+	await gotoReady(page, storyPath);
+	await page.getByRole('button', { name: 'Listen', exact: true }).click();
+	await expect(player).toContainText('"Missing Voice", is not on this device');
+});
+
 test('Listen is not offered where the browser cannot read aloud', async ({ page }) => {
 	await page.addInitScript(() => {
 		Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true });
@@ -200,7 +240,7 @@ test('a scene is read in the service voice, and a refusal is said in plain words
 		HTMLMediaElement.prototype.pause = function () {};
 		Object.defineProperty(window, 'MediaSource', { value: undefined, configurable: true });
 	});
-	await page.route('**/api/speech', (route) =>
+	await page.route(/\/api\/speech(\?|$)/, (route) =>
 		route.fulfill({
 			json: {
 				service: {
@@ -210,7 +250,9 @@ test('a scene is read in the service voice, and a refusal is said in plain words
 					model: 'eleven_multilingual_v2',
 					format: 'mp3_44100_64',
 					limit: 10000
-				}
+				},
+				deviceVoiceName: null,
+				notice: null
 			}
 		})
 	);

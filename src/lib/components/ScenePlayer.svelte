@@ -11,7 +11,7 @@
 	} from '#lib/speech-queue';
 	import {
 		elementAudioOutput,
-		loadServiceVoice,
+		loadPlayerVoice,
 		serverSpeechBackend,
 		type AudioOutput,
 		type ServiceVoice
@@ -59,6 +59,27 @@
 	let voicesSettled = $state(false);
 	// A voice picked here before that this device no longer has.
 	const missing = $derived(voiceURI !== '' && voicesSettled && !chosen);
+
+	// The device voice the scene's story or universe asks for, by name, and why
+	// the voice chosen there is not used, both from the server. A name this
+	// device does not have leaves the device's own voice reading.
+	let hint = $state<string | null>(null);
+	let notice = $state<string | null>(null);
+	// Set once a voice is picked here, so the hint no longer overrides it.
+	let picked = false;
+	const hintVoice = $derived.by(() => {
+		const wanted = hint?.toLowerCase();
+		if (!wanted) return null;
+		return (
+			voices.find((voice) => voice.name.toLowerCase() === wanted) ??
+			voices.find((voice) => voice.voiceURI.toLowerCase() === wanted) ??
+			null
+		);
+	});
+	const hintMissing = $derived(hint !== null && voicesSettled && !hintVoice);
+	$effect(() => {
+		if (hintVoice && !picked) voiceURI = hintVoice.voiceURI;
+	});
 
 	// The writer's service voice, when their default voice is one. Loaded on
 	// open; the service is then the starting choice, and a device voice can
@@ -113,8 +134,10 @@
 	onMount(() => {
 		const audio = new Audio();
 		const controller = new AbortController();
-		loadServiceVoice(controller.signal)
-			.then((found) => {
+		loadPlayerVoice(sceneId, controller.signal)
+			.then(({ service: found, deviceVoiceName, notice: why }) => {
+				hint = deviceVoiceName || null;
+				notice = why || null;
 				if (!found) return;
 				service = found;
 				useService = true;
@@ -125,7 +148,7 @@
 					output,
 					onError: (message) => (serviceError = message),
 					refreshVoice: async () => {
-						const fresh = await loadServiceVoice(controller.signal);
+						const fresh = (await loadPlayerVoice(sceneId, controller.signal)).service;
 						if (fresh) service = fresh;
 						return fresh;
 					}
@@ -161,6 +184,7 @@
 		if (wantService !== useService && queue.status !== 'idle') player.stop();
 		useService = wantService;
 		if (wantService) return;
+		picked = true;
 		voiceURI = value;
 		rememberVoice(voiceURI || null);
 	}
@@ -285,7 +309,15 @@
 			voice under "On this device" to keep it on this computer.
 		</p>
 	{/if}
-	{#if missing && !useService}
+	{#if notice}
+		<p class="field-hint player-note">{notice}</p>
+	{/if}
+	{#if hintMissing && !useService}
+		<p class="field-hint player-note">
+			The voice chosen for this scene, "{hint}", is not on this device, so this device's own voice
+			reads instead.
+		</p>
+	{:else if missing && !useService}
 		<p class="field-hint player-note">
 			The voice you picked is not on this device, so the default voice reads instead.
 		</p>

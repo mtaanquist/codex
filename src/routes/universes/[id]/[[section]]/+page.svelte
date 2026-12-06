@@ -26,6 +26,7 @@
 	import { universePath } from '#lib/chrome';
 	import SettingsShell from '#lib/components/SettingsShell.svelte';
 	import ScopeModels from '#lib/components/ScopeModels.svelte';
+	import ScopeVoice from '#lib/components/ScopeVoice.svelte';
 	import UniverseSuggestions from '#lib/components/UniverseSuggestions.svelte';
 	import { dayKey, formatLongDate, formatNumber, formatTime } from '#lib/format';
 	import type { ActionData, PageData } from './$types';
@@ -59,7 +60,14 @@
 	// a plain /universes/<slug> is the details. Forms post to the section
 	// they sit on, so a reload lands where the form lives.
 	type Section =
-		'details' | 'preferences' | 'categories' | 'suggestions' | 'assistant' | 'history' | 'export';
+		| 'details'
+		| 'preferences'
+		| 'categories'
+		| 'suggestions'
+		| 'assistant'
+		| 'voice'
+		| 'history'
+		| 'export';
 	const waiting = $derived(
 		data.proposals.entities.length + data.proposals.splits.length + data.proposals.drafts.length
 	);
@@ -74,6 +82,7 @@
 				label: waiting > 0 ? `Suggestions (${waiting})` : 'Suggestions'
 			},
 			{ id: 'assistant' as const, label: 'Assistant' },
+			{ id: 'voice' as const, label: 'Voice' },
 			{ id: 'history' as const, label: 'History' },
 			{ id: 'export' as const, label: 'Import and export' }
 		]
@@ -223,7 +232,9 @@
 				? 'getting-started'
 				: active === 'preferences'
 					? 'reviewing'
-					: 'planning'}
+					: active === 'voice'
+						? 'editor'
+						: 'planning'}
 			helpLabel="universe settings"
 		/>
 	{/snippet}
@@ -570,6 +581,22 @@
 						modelsQuery="universeId={data.universe.id}"
 						active={active === 'assistant'}
 						saved={form?.action === 'assistant-models' && form.saved}
+					/>
+				{/key}
+			</div>
+		</section>
+	{/if}
+
+	{#if data.voiceSettings}
+		<section class="admin-section" class:active={active === 'voice'}>
+			<div class="admin-block">
+				{#key data.universe.id}
+					<ScopeVoice
+						level="universe"
+						settings={data.voiceSettings}
+						active={active === 'voice'}
+						error={form?.action === 'voice' && 'message' in form ? (form.message ?? null) : null}
+						saved={form?.action === 'voice' && 'saved' in form && form.saved === true}
 					/>
 				{/key}
 			</div>

@@ -211,6 +211,7 @@ universes (
   name            text not null,
   description_md  text,
   fandom_id       uuid references tags on delete set null, -- a fandom from the curated list; its stories carry it
+  voice_config    jsonb not null default '{}',  -- the voice that reads this universe: { voice }; '{}' uses the account's (tts/scope-voice.ts)
   deleted_at      timestamptz,      -- set while in the trash; null means live
   created_at      timestamptz not null,
   updated_at      timestamptz not null
@@ -236,6 +237,7 @@ stories (
   cover_asset_id      uuid references assets(id),       -- null renders a default cover from title and author
   cover_color         text,                             -- palette token tinting the default cover; random on insert, null on rows from before it
   llm_config          jsonb not null default '{}',  -- Assistant config; '{}' until configured
+  voice_config        jsonb not null default '{}',  -- the voice that reads this story: { voice }; '{}' uses the universe's or account's
   deleted_at          timestamptz,      -- set while in the trash; null means live
   created_at          timestamptz not null,
   updated_at          timestamptz not null
@@ -245,6 +247,8 @@ stories (
 **Universe and story trash.** Deleting a universe or a story only stamps its `deleted_at`. Every listing and by-id lookup treats a trashed row, and everything under it, as gone: the library, search, the Assistant, exports, and review links. A trashed story's published edition also leaves the public page; a trashed universe's editions stay up, frozen, until the purge. The library lists trashed universes and stories (a story only while its universe is live) with Restore and Delete forever. After 30 days the worker purges the row for good with the same hard delete that "Delete forever" runs; purging a universe takes all its stories, trashed or not. Only live rows reserve a slug (the owner-slug unique indexes are partial on `deleted_at is null`), so a trashed universe's or story's name and URL can be reused at once. A restore that finds its slug taken by a live row comes back under a fresh one, as on a rename; ids keep working either way. A live story inside a trashed universe still holds its slug until the universe is restored or purged (#827).
 
 `llm_config` on both `users` and `stories` holds the **Assistant's configuration** (`src/lib/server/llm/config.ts`). The per-user column holds the endpoint, the encrypted key, the master switch, budget, and model-per-role mappings, plus the writer's embeddings model under an `embeddings` key (`src/lib/server/llm/embeddings/config.ts`); the per-story column holds overrides merged at request time, which can only subtract (mute, or pick a different model). Both stay `{}` until the writer configures the Assistant. They were reserved on the tables in v1 so the feature landed without migrating live data.
+
+`voice_config` on `universes` and `stories` (#1757, migration 0141) holds the **voice chosen to read that universe or story**, laid over `users.voice_config` story over universe over account: `{ voice: { kind: 'device', name? } }` or `{ voice: { kind: 'provider', provider, id, name } }`. It names a voice only; the service, key, model and format stay on the account, and a service voice for a service the account no longer uses is passed over.
 
 ### Chapters and scenes
 

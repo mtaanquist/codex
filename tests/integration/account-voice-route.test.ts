@@ -175,6 +175,7 @@ describe('Voice settings', () => {
 			provider: 'elevenlabs',
 			connection: { endpoint: ELEVENLABS_BASE_URL, apiKey: KEY },
 			voice: { kind: 'provider', id: 'v-1', name: 'Mine' },
+			from: 'account',
 			model: 'eleven_flash_v2_5',
 			format: 'mp3_44100_128',
 			pricePer1kCharsUsd: 0.05,

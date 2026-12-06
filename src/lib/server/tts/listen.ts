@@ -12,7 +12,8 @@ import { speechChunkHash, speechChunks } from '../../speech-text.ts';
 import { speechCharacterLimit, speechProviderFor } from './index.ts';
 import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
 import { speechPreset } from './presets.ts';
-import { SPEECH_REQUEST_ID_HEADER, type ServiceVoice } from '../../speech-server.ts';
+import { layerVoice, scopeVoices, voiceNotice, type VoiceScope } from './scope-voice.ts';
+import { SPEECH_REQUEST_ID_HEADER, type PlayerVoice } from '../../speech-server.ts';
 import { releaseSpeech, reserveSpeech, settleSpeech } from './usage.ts';
 import { SpeechProviderError, type HttpRequest } from './types.ts';
 
@@ -39,18 +40,47 @@ export function parsePreviousIds(raw: string | null): string[] | null {
 	return ids;
 }
 
-// The service voice the player reads with, or null when the writer's default
-// is the device voice (or no key is saved, so the service cannot be used).
-export async function serviceVoiceFor(db: Database, userId: string): Promise<ServiceVoice | null> {
-	const view = await voiceView(db, userId);
-	if (!view.provider || !view.hasKey || !view.voice) return null;
+// The voice the player reads with: the service voice, or null for a device
+// voice (the default is the device voice, or no key is saved, so the service
+// cannot be used). With a scope, the voice chosen for the story or universe
+// counts (see scope-voice.ts).
+export async function playerVoiceFor(
+	db: Database,
+	userId: string,
+	scope?: VoiceScope
+): Promise<PlayerVoice> {
+	const [view, chosen] = await Promise.all([
+		voiceView(db, userId),
+		scope ? scopeVoices(db, userId, scope) : { universe: null, story: null }
+	]);
+	const layered = layerVoice(
+		{
+			provider: view.provider,
+			voice: view.voice ? { kind: 'provider', ...view.voice } : { kind: 'device' }
+		},
+		chosen.universe,
+		chosen.story
+	);
+	const usable = !!view.provider && view.hasKey;
+	const notice = voiceNotice(layered, usable);
+	if (layered.voice.kind === 'device' || !usable || !view.provider) {
+		return {
+			service: null,
+			deviceVoiceName: layered.voice.kind === 'device' ? (layered.voice.name ?? null) : null,
+			notice
+		};
+	}
 	return {
-		service: speechPreset(view.provider).label,
-		voiceId: view.voice.id,
-		voiceName: view.voice.name,
-		model: view.model,
-		format: view.format,
-		limit: speechCharacterLimit(view.provider, view.model)
+		service: {
+			service: speechPreset(view.provider).label,
+			voiceId: layered.voice.id,
+			voiceName: layered.voice.name,
+			model: view.model,
+			format: view.format,
+			limit: speechCharacterLimit(view.provider, view.model)
+		},
+		deviceVoiceName: null,
+		notice
 	};
 }
 
@@ -105,7 +135,8 @@ export async function listenToChunk(
 
 	let settings;
 	try {
-		settings = await resolveVoiceSettings(db, req.userId);
+		// The scene's story and universe may choose their own voice.
+		settings = await resolveVoiceSettings(db, req.userId, { storyId: scene.storyId });
 	} catch (err) {
 		if (err instanceof VoiceKeyError) return refuse(400, 'key', err.message);
 		throw err;

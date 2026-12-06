@@ -21,6 +21,16 @@ export type ServiceVoice = {
 	limit: number;
 };
 
+// What GET /api/speech gives for a scene: the service voice, or null to read
+// with a device voice, then the device voice's name when the scene's story or
+// universe chose one (only a hint: voices differ per device), and a note for
+// the player when the voice chosen there cannot be used.
+export type PlayerVoice = {
+	service: ServiceVoice | null;
+	deviceVoiceName: string | null;
+	notice: string | null;
+};
+
 // The reply header carrying the service's request id for a chunk.
 export const SPEECH_REQUEST_ID_HEADER = 'x-speech-request-id';
 
@@ -38,13 +48,12 @@ export const UNREACHABLE_MESSAGE =
 	'Could not reach Codex to read this paragraph. Check your connection, then press Play to try again.';
 export const PLAYBACK_MESSAGE = 'This browser could not play the audio from the voice service.';
 
-// The writer's service voice from the server, or null when their default is
-// the device voice. Throws when the server cannot be reached.
-export async function loadServiceVoice(signal?: AbortSignal): Promise<ServiceVoice | null> {
-	const res = await fetch('/api/speech', { signal });
-	if (!res.ok) return null;
-	const body = (await res.json()) as { service: ServiceVoice | null };
-	return body.service;
+// The voice the server says this scene is read in. Throws when the server
+// cannot be reached.
+export async function loadPlayerVoice(sceneId: string, signal?: AbortSignal): Promise<PlayerVoice> {
+	const res = await fetch(`/api/speech?${new URLSearchParams({ scene: sceneId })}`, { signal });
+	if (!res.ok) return { service: null, deviceVoiceName: null, notice: null };
+	return (await res.json()) as PlayerVoice;
 }
 
 export function chunkUrl(sceneId: string, index: number, hash: string, previous: string[]): string {

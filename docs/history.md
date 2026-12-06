@@ -10,6 +10,27 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 a voice per universe and story (2026-12-06, `feat/tts-scope-voice`,
+#1757). Stored as `{ voice }` in new `voice_config` columns on universes and
+stories (migration 0141) rather than under `llm_config`, since voice is
+independent of the Assistant and its mute. Resolution is a pure
+`layerVoice` beside the reads (`tts/scope-voice.ts`), story over universe over
+account like `layerModels`, but the whole voice wins rather than per field. A
+service voice remembers its service id, so one left behind when the account
+switches service is passed over to the next usable level (not straight to the
+account, so a universe voice set after the switch still counts), and the
+player shows why. Only the provider is compared, not the endpoint; once the
+OpenAI-compatible adapter lets the writer change the base URL, a voice id from
+the old server would be sent to the new one. `GET /api/speech` takes
+`?scene=` and the chunk endpoint resolves from the scene's story, so both
+agree and the hash check stays the 409 contract. A device voice choice is a
+name hint matched by name (then voiceURI) once the browser's list settles;
+it overrides the player's remembered pick until the writer picks in the
+player. The settings pickers list voices live through `GET /api/speech/voices`
+(the account's Test connection, not a stored list), with a typed id as the
+fallback. Missing-key service voices fall back to the device voice with a
+notice, which the account-level default did silently before.
+
 v4.3.0 listening in a service voice, streamed (2026-12-06, `feat/tts-stream`,
 #1754). The endpoint is a GET per chunk
 (`/api/scenes/[id]/speech/[chunk]?hash=&prev=`) and the server cuts the saved

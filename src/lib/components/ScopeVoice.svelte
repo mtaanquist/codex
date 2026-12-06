@@ -1,0 +1,210 @@
+<script lang="ts">
+	import type { SubmitFunction } from '$app/forms';
+	import { enhance } from '#lib/enhance';
+	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
+	import { deviceSpeechAvailable, watchDeviceVoices } from '#lib/speech-device';
+	import FormStatus from './FormStatus.svelte';
+
+	// The voice picker on a universe's or a story's settings page: use the voice
+	// from the level above, a device voice (optionally by name), or a voice on
+	// the account's voice service. Saves on change through the page's
+	// saveVoice action.
+	type Saved =
+		| { kind: 'device'; name?: string }
+		| { kind: 'provider'; provider: string; id: string; name: string };
+	let {
+		level,
+		settings,
+		active,
+		error = null,
+		saved = false
+	}: {
+		level: 'universe' | 'story';
+		settings: {
+			saved: Saved | null;
+			inherited: string;
+			service: { label: string; hasKey: boolean } | null;
+			savedStale: boolean;
+		};
+		// Whether the section is the one on screen; the voice list is fetched then.
+		active: boolean;
+		error?: string | null;
+		saved?: boolean;
+	} = $props();
+
+	const DEVICE = 'device';
+	const TYPED = 'typed';
+	const SERVICE_PREFIX = 'service:';
+
+	// The form owns the pick once shown; the page reloads its data after a save.
+	// svelte-ignore state_referenced_locally
+	const start = settings.saved;
+	// svelte-ignore state_referenced_locally
+	const startsOnService = start?.kind === 'provider' && !settings.savedStale;
+	let choice = $state(
+		start?.kind === 'device' ? DEVICE : startsOnService ? `${SERVICE_PREFIX}${start.id}` : ''
+	);
+	let deviceName = $state(start?.kind === 'device' ? (start.name ?? '') : '');
+	let typedId = $state('');
+
+	type Listed = { id: string; name: string; category: string };
+	let listed = $state<Listed[]>([]);
+	let listError = $state<string | null>(null);
+	let asked = false;
+	$effect(() => {
+		if (!active || asked || !settings.service?.hasKey) return;
+		asked = true;
+		const controller = new AbortController();
+		fetch('/api/speech/voices', { signal: controller.signal })
+			.then(async (response) => {
+				if (!response.ok) throw new Error('failed');
+				const body = (await response.json()) as { voices: Listed[]; message?: string };
+				listed = body.voices;
+				listError = body.message ?? null;
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) listError = 'The voice list could not be loaded.';
+			});
+	});
+
+	// The saved service voice stays listed before (or without) the list.
+	const voices = $derived.by(() => {
+		const all = [...listed];
+		if (startsOnService && start?.kind === 'provider' && !all.some((v) => v.id === start.id)) {
+			all.unshift({ id: start.id, name: start.name, category: '' });
+		}
+		return all;
+	});
+
+	// The device's own voices, as suggestions for the name box.
+	let deviceVoices = $state<string[]>([]);
+	$effect(() => {
+		if (!active || !deviceSpeechAvailable()) return;
+		return watchDeviceVoices((list) => {
+			deviceVoices = [...new Set(list.map((voice) => voice.name))].sort((a, b) =>
+				a.localeCompare(b)
+			);
+		});
+	});
+
+	// The voice's name goes with its id, so the player can show it without
+	// asking the service. "Type a voice ID" saves once an id is typed.
+	const submit: SubmitFunction = (input) => {
+		const select = input.formElement.elements.namedItem('voice');
+		if (select instanceof HTMLSelectElement) {
+			if (select.value === TYPED && !String(input.formData.get('typedVoiceId') ?? '').trim()) {
+				input.cancel();
+				return;
+			}
+			input.formData.set('voiceName', select.selectedOptions[0]?.dataset.name ?? '');
+		}
+		return autosaveSubmit(input);
+	};
+
+	const above = $derived(level === 'story' ? 'the universe or your account' : 'your account');
+
+	function voiceLabel(voice: Listed): string {
+		return voice.category ? `${voice.name} (${voice.category})` : voice.name;
+	}
+</script>
+
+<div class="admin-block-head">
+	<h2 class="admin-block-title">Voice</h2>
+	<p class="admin-block-sub">
+		{#if level === 'universe'}
+			Choose the voice that reads the scenes in this universe aloud. A story can choose its own in
+			its settings.
+		{:else}
+			Choose the voice that reads this story's scenes aloud.
+		{/if}
+		The voice service, its key and the spend cap are set in your Voice settings.
+	</p>
+</div>
+<div class="settings-group">
+	<form
+		method="POST"
+		action={ownAction('saveVoice')}
+		use:enhance={submit}
+		onchange={autosubmitForm}
+	>
+		<div class="field">
+			<label for="scope-voice">Voice</label>
+			<select id="scope-voice" name="voice" class="select" bind:value={choice}>
+				<option value="">Use the voice from {above} ({settings.inherited})</option>
+				<option value={DEVICE}>Device voice</option>
+				{#if settings.service}
+					<optgroup label={settings.service.label}>
+						{#each voices as voice (voice.id)}
+							<option value="{SERVICE_PREFIX}{voice.id}" data-name={voice.name}>
+								{voiceLabel(voice)}
+							</option>
+						{/each}
+						<option value={TYPED}>Type a voice ID</option>
+					</optgroup>
+				{/if}
+			</select>
+			{#if settings.savedStale}
+				<p class="field-hint">
+					The voice chosen here belongs to a voice service you no longer use, so the voice from
+					{above} reads instead. Choose another voice.
+				</p>
+			{:else if settings.service && !settings.service.hasKey}
+				<p class="field-hint">
+					Enter your {settings.service.label} API key in your Voice settings to list its voices.
+				</p>
+			{:else if listError && settings.service}
+				<p class="field-hint">
+					{listError} You can still type a voice ID.
+				</p>
+			{:else if !settings.service}
+				<p class="field-hint">
+					To choose a voice from a voice service, connect one in your Voice settings first.
+				</p>
+			{/if}
+		</div>
+		{#if choice === DEVICE}
+			<div class="field">
+				<label for="scope-device-voice">Device voice name (optional)</label>
+				<input
+					id="scope-device-voice"
+					name="deviceVoiceName"
+					class="input"
+					type="text"
+					list="scope-device-voices"
+					autocomplete="off"
+					spellcheck="false"
+					maxlength="200"
+					bind:value={deviceName}
+				/>
+				<datalist id="scope-device-voices">
+					{#each deviceVoices as name (name)}
+						<option value={name}></option>
+					{/each}
+				</datalist>
+				<p class="field-hint">
+					Leave it empty to use the voice picked in the player on each device. A device that does
+					not have the voice named here reads with its own voice instead.
+				</p>
+			</div>
+		{:else if choice === TYPED}
+			<div class="field">
+				<label for="scope-voice-id">Voice ID</label>
+				<input
+					id="scope-voice-id"
+					name="typedVoiceId"
+					class="input"
+					type="text"
+					autocomplete="off"
+					spellcheck="false"
+					maxlength="200"
+					required
+					bind:value={typedId}
+				/>
+				<p class="field-hint">The voice's ID as {settings.service?.label} writes it.</p>
+			</div>
+		{/if}
+		<div class="settings-actions">
+			<FormStatus {error} success={saved ? 'Saved.' : null} />
+		</div>
+	</form>
+</div>
