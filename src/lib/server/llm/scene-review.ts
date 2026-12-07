@@ -85,8 +85,10 @@ const FOCUSED_PASS_BUDGET_PER_AREA = 64;
 // The tool budget a pass over these areas asks for; none for the sparing pass,
 // which runs on the account's own limit. A later pass on a scene whose last
 // pass stopped on the budget (resumed) only finishes what is left, so it gets
-// one area's worth: a full-review scene then costs at most 192 + 64 + 64 calls
-// rather than three times 192.
+// one area's worth. With L the account limit (the gateway takes the larger),
+// a full-review scene costs at most max(192, L) + 2 x max(64, L) calls, halved
+// under the minimal profile. The bound is per edit: a scene edited since its
+// stopped pass (accepting a suggestion counts) starts its count over.
 export function focusedPassBudget(
 	categories: ReviewCategory[],
 	resumed = false

@@ -652,11 +652,27 @@ describe('pattern pass prompts', () => {
 			1000,
 			NO_LANGUAGE,
 			NO_PREFERENCES,
-			[{ quote: 'Mara sighed.', replacement: 'Mara paused.' }]
+			{ staged: [{ quote: 'Mara sighed.', replacement: 'Mara paused.' }], rejected: [] }
 		);
 		expect(message).toContain('You already staged these edits in this scene');
 		expect(message).toContain('- replace "Mara sighed." with "Mara paused."');
+		expect(message).not.toContain('turned down');
 		// Listed before the scene text, which stays last.
 		expect(message.indexOf('already staged')).toBeLessThan(message.indexOf('(id: s1)'));
+	});
+
+	it('shows the apply stage the edits the writer turned down in the scene', () => {
+		const message = buildPatternApplyMessage(
+			pattern,
+			scenes[0],
+			1000,
+			NO_LANGUAGE,
+			NO_PREFERENCES,
+			{ staged: [], rejected: [{ quote: 'Mara sighed.', replacement: 'Mara exhaled.' }] }
+		);
+		expect(message).toContain('The writer turned down these edits in this scene');
+		expect(message).toContain('- replace "Mara sighed." with "Mara exhaled."');
+		expect(message).not.toContain('already staged');
+		expect(message.indexOf('turned down')).toBeLessThan(message.indexOf('(id: s1)'));
 	});
 });

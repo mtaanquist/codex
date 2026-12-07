@@ -29,6 +29,7 @@ import {
 	splitPatternChunks,
 	type FoundPattern,
 	type KnownPattern,
+	type PatternEditsSoFar,
 	type PatternScene,
 	type PriorNote
 } from './prompts/review.ts';
@@ -755,7 +756,7 @@ export async function runPatternPass(
 						bodyChars,
 						language,
 						preferences,
-						await stagedPatternEdits(db, pattern.threadId, sceneId)
+						await earlierPatternEdits(db, pattern.threadId, sceneId)
 					)
 				};
 				try {
@@ -823,20 +824,23 @@ export async function runPatternPass(
 	return { notes, failures, capped, prior };
 }
 
-// The edits for this pattern still pending in a scene. Normally none: a scene
-// is asked about once. A round the spend cap stopped part-way leaves the scene
-// unmarked with some edits staged, and the continuation that asks again is
-// shown them so it does not stage them twice.
-async function stagedPatternEdits(
+// The edits for this pattern a scene already has: those still pending and
+// those the writer rejected. Normally none: a scene is asked about once. A
+// round the spend cap stopped part-way leaves the scene unmarked with some
+// edits staged (and the writer may reject some before the run goes on), and
+// the continuation that asks again is shown them so it neither stages one
+// twice nor suggests a turned-down edit again.
+async function earlierPatternEdits(
 	db: Database,
 	patternThreadId: string,
 	sceneId: string
-): Promise<{ quote: string; replacement: string }[]> {
+): Promise<PatternEditsSoFar> {
 	const rows = await db
 		.select({
 			rangeStart: reviewSuggestions.rangeStart,
 			rangeEnd: reviewSuggestions.rangeEnd,
 			replacement: reviewSuggestions.replacement,
+			status: reviewSuggestions.status,
 			baseBody: revisions.bodyMd
 		})
 		.from(reviewSuggestions)
@@ -845,12 +849,16 @@ async function stagedPatternEdits(
 			and(
 				eq(reviewSuggestions.patternThreadId, patternThreadId),
 				eq(reviewSuggestions.sceneId, sceneId),
-				eq(reviewSuggestions.status, 'pending')
+				inArray(reviewSuggestions.status, ['pending', 'rejected'])
 			)
 		)
 		.orderBy(asc(reviewSuggestions.rangeStart));
-	return rows.map((row) => ({
+	const edit = (row: (typeof rows)[number]) => ({
 		quote: row.baseBody.slice(row.rangeStart, row.rangeEnd),
 		replacement: row.replacement
-	}));
+	});
+	return {
+		staged: rows.filter((row) => row.status === 'pending').map(edit),
+		rejected: rows.filter((row) => row.status === 'rejected').map(edit)
+	};
 }

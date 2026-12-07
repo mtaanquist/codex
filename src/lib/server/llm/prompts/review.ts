@@ -897,15 +897,21 @@ export function patternNoteBody(
 
 // Stage B: one pattern and one scene's full text. Only suggest_edit is
 // offered, and every edit it stages is linked to the pattern's note.
+// The edits a pattern already has in one scene (see buildPatternApplyMessage).
+export type PatternEditsSoFar = {
+	staged: { quote: string; replacement: string }[];
+	rejected: { quote: string; replacement: string }[];
+};
+
 export function buildPatternApplyMessage(
 	pattern: FoundPattern,
 	scene: PatternScene,
 	bodyChars: number,
 	language: LanguageSetting = NO_LANGUAGE,
 	preferences: PreferenceSetting = NO_PREFERENCES,
-	// Edits already staged for this pattern in this scene, by an earlier round
-	// the spend cap stopped part-way.
-	staged: { quote: string; replacement: string }[] = []
+	// Edits this pattern already has in this scene, from an earlier round the
+	// spend cap stopped part-way: still pending, or rejected by the writer.
+	earlier: PatternEditsSoFar = { staged: [], rejected: [] }
 ): string {
 	const body = scene.bodyMd.trim();
 	const text =
@@ -929,10 +935,18 @@ export function buildPatternApplyMessage(
 		`Below is the full text of one scene where it shows; it is all you need, so do not call get_scene. Stage a suggest_edit for each instance in this scene that you would change, keeping each change minimal and in the author's voice, ${withReason(preferences)}. Keep some variety on purpose: leave an instance alone where it helps the rhythm or clarity. Change nothing else.`,
 		'If no instance in this scene needs changing, reply with the single word "none" and stage nothing.'
 	);
-	if (staged.length) {
+	const editLine = (edit: { quote: string; replacement: string }) =>
+		`- replace "${clamp(edit.quote)}" with "${clamp(edit.replacement)}"`;
+	if (earlier.staged.length) {
 		lines.push(
 			'You already staged these edits in this scene and they are still open. Do not stage them again or change the same passages:',
-			...staged.map((edit) => `- replace "${clamp(edit.quote)}" with "${clamp(edit.replacement)}"`)
+			...earlier.staged.map(editLine)
+		);
+	}
+	if (earlier.rejected.length) {
+		lines.push(
+			'The writer turned down these edits in this scene. Do not suggest them again:',
+			...earlier.rejected.map(editLine)
 		);
 	}
 	lines.push(patternSceneBlock({ ...scene, bodyMd: text }));

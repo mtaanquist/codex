@@ -1773,10 +1773,12 @@ count of a scene edited since its stopped pass, so it starts fresh. A pass that 
 or a scene's third stopped pass, is reported as stopped early as before. A
 focused or full pass asks for 64 tool calls per area it checks (192 for a full
 review, under the gateway's 200), halved under the minimal tool profile; a
-later pass on a budget-stopped scene asks for one area's 64, so a full-review
-scene's worst case is 192 + 64 + 64 = 320 calls (or three times the account
-limit, if that is higher). A retry of the same job also drops the count of a
-scene edited since its stopped pass. A
+later pass on a budget-stopped scene asks for one area's 64. The gateway takes
+the larger of that and the account limit L, so a full-review scene's worst
+case is max(192, L) + 2 x max(64, L) calls, halved under the minimal profile.
+A retry of the same job also drops the count of a scene edited since its
+stopped pass, so the bound is per edit: accepting one of the scene's
+suggestions and continuing starts the count over. A
 failure to read or adopt the earlier run fails the
 attempt for pg-boss to retry rather than starting over. A copyedit capped
 under the key from before v3.21.3 (no categories in it) is not continued; it
