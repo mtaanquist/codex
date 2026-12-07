@@ -415,11 +415,13 @@ describe('resuming a run', () => {
 // A reviewer with a fixed list of comments to leave on one scene. Each round it
 // stages up to perRound of them, skipping the ones its prompt lists as already
 // open and the ones it called for earlier in the same pass, and answers once
-// none are left. passes holds the first request of each pass.
+// none are left. passes holds the first request of each pass. onRequest sees
+// each request with the number of passes so far, and may throw to fail it.
 function noteReviewer(
 	sceneId: string,
 	wanted: string[],
-	perRound: number
+	perRound: number,
+	onRequest?: (req: { toolChoice?: 'none' }, passes: number) => void
 ): { provider: Provider; passes: ChatMessage[][] } {
 	const passes: ChatMessage[][] = [];
 	let call = 0;
@@ -431,6 +433,7 @@ function noteReviewer(
 			},
 			async respond(req) {
 				if (!req.messages.some((m) => m.role === 'assistant')) passes.push(req.messages);
+				onRequest?.(req, passes.length);
 				const prompt = req.messages
 					.filter((m) => m.role === 'user')
 					.map((m) => m.content)
@@ -504,6 +507,8 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		);
 
 		expect(passes).toHaveLength(2);
+		expect(asked(passes[0])).not.toContain('ran out of lookups');
+		expect(asked(passes[1])).toContain('ran out of lookups');
 		expect(asked(passes[1])).toContain(`[comment] ${wanted[0]}`);
 		expect(await stagedComments()).toEqual(wanted);
 		expect(result.failures).toEqual([]);
@@ -591,5 +596,154 @@ describe('the tool budget of a scene pass (#2187)', () => {
 
 		expect(passes).toHaveLength(1);
 		expect(result.failures[0].message).toContain('Stopped early');
+	});
+
+	it('does not repeat a pass that stopped on the budget without staging anything', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		let passes = 0;
+		let call = 0;
+		const p: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				if (!req.messages.some((m) => m.role === 'assistant')) passes += 1;
+				// Reads, never a note, until the budget runs out.
+				return {
+					content: '',
+					toolCalls: Array.from({ length: 4 }, () => ({
+						id: `r${++call}`,
+						name: 'get_scene',
+						arguments: JSON.stringify({ sceneId })
+					}))
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'budget-empty' },
+			{ provider: p }
+		);
+
+		expect(passes).toBe(1);
+		expect(result.notes).toBe(0);
+		expect(result.failures[0].message).toContain('Stopped early');
+		expect((await loadReviewRun(db, 'budget-empty'))?.completed).toEqual([sceneId]);
+	});
+
+	it('a cancel between passes leaves the scene unfinished with its count saved', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const controller = new AbortController();
+		// Cancelled during the first pass's last request, after its notes.
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(100), 4, (req) => {
+			if (req.toolChoice === 'none') controller.abort();
+		});
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'budget-abort', signal: controller.signal },
+			{ provider: p }
+		);
+
+		expect(passes).toHaveLength(1);
+		expect(result.aborted).toBe(true);
+		expect(result.notes).toBe(8);
+		const run = await loadReviewRun(db, 'budget-abort');
+		expect(run?.completed).toEqual([]);
+		expect(run?.budgetStops).toEqual({ [sceneId]: 1 });
+		expect(run?.notes).toBe(8);
+	});
+
+	it('a retry of the same job resumes a scene at its saved count', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const wanted = notesList(100);
+		for (const body of wanted.slice(0, 8)) {
+			await createThread(db, { storyId, sceneId, anchor: null, author: { assistant: true }, body });
+		}
+		await saveReviewRun(db, {
+			jobId: 'budget-retry',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId }),
+				phase: 'scenes',
+				total: 1,
+				notes: 8,
+				budgetStops: { [sceneId]: 1 }
+			}
+		});
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'budget-retry' },
+			{ provider: p }
+		);
+
+		// Passes two and three of three, the first of them told to carry on.
+		expect(passes).toHaveLength(2);
+		expect(asked(passes[0])).toContain('ran out of lookups');
+		expect(result.notes).toBe(24);
+		expect(result.failures[0].message).toContain('Stopped early');
+		expect(await stagedComments()).toEqual(wanted.slice(0, 24));
+	});
+
+	it('a pass that fails after a stopped one clears the count and lists the scene', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(100), 4, (_req, count) => {
+			if (count >= 2) throw new Error('The endpoint refused the request.');
+		});
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'budget-throw' },
+			{ provider: p }
+		);
+
+		// The gateway may resend the failed request, so the second pass can be
+		// asked more than once.
+		expect(passes.length).toBeGreaterThanOrEqual(2);
+		expect(result.failed).toBe(1);
+		expect(result.reviewed).toBe(0);
+		expect(result.notes).toBe(8);
+		expect(result.failures[0].message).toBe('The endpoint refused the request.');
+		const run = await loadReviewRun(db, 'budget-throw');
+		expect(run?.failedScenes).toEqual([sceneId]);
+		expect(run?.completed).toEqual([sceneId]);
+		expect(run?.budgetStops).toEqual({});
+	});
+
+	it('a continuation starts the count over for a scene edited since its stopped pass', async () => {
+		const storyId = await seedStory(2);
+		const [edited, untouched] = await sceneIds(storyId);
+		const { rows } = await pool.query<{ at: string }>(`select clock_timestamp()::text as at`);
+		const stamp = rows[0].at;
+		await pool.query(
+			`update scenes set updated_at = $1::timestamptz + interval '1 second' where id = $2`,
+			[stamp, edited]
+		);
+		await pool.query(
+			`update scenes set updated_at = $1::timestamptz - interval '1 second' where id = $2`,
+			[stamp, untouched]
+		);
+		await saveReviewRun(db, {
+			jobId: 'budget-edited',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: 'scope-2187',
+				capped: true,
+				reviewedAt: { [edited]: stamp, [untouched]: stamp },
+				budgetStops: { [edited]: 2, [untouched]: 1 }
+			}
+		});
+
+		const adopted = await adoptCappedRun(db, { userId, scope: 'scope-2187' });
+
+		expect(adopted?.budgetStops).toEqual({ [untouched]: 1 });
 	});
 });

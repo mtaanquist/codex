@@ -17,10 +17,17 @@ the minimal tool profile still halves it. A pass that stops on the tool
 budget with notes staged no longer counts as done: the run reviews the scene
 again straight away, and since a pass already reads the scene's open
 Assistant notes as prior notes (`openAssistantNotes`), the staged ones are
-not repeated. The count of stopped passes per unfinished scene lives in the
-run state (`budgetStops`, jsonb, no migration) and is carried forward by
-`adoptCappedRun`, so a job retry or a continuation of a capped run picks the
-scene up under the same bound. The bound is three passes in all
+not repeated; the later pass is also told the last one ran out of lookups
+and to carry on with what it had not covered (`resumed` on
+`buildReviewMessage`). The count of stopped passes per unfinished scene lives
+in the run state (`budgetStops`, jsonb, no migration) and is carried forward
+by `adoptCappedRun`, so a job retry or a continuation of a capped run picks
+the scene up under the same bound; a continuation drops the count of a scene
+edited since its stopped pass. Notes staged by a later pass that then hits
+the spend cap part-way are left out of the reported count, as they already
+were for a first pass: the gateway keeps the running count inside the agent
+loop and a SpendCapError does not carry it, so fixing it would need a new
+gateway hook. The bound is three passes in all
 (`MAX_BUDGET_PASSES`); a pass that stopped without staging anything is not
 repeated, since another would likely loop the same way. Either case is then
 reported as stopped early as before. Retrying in the same run was chosen over

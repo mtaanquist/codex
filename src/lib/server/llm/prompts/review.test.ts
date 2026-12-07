@@ -20,6 +20,8 @@ import {
 } from './review';
 import type { ReviewCategory } from '../../../review-shape';
 import { NO_PREFERENCES } from '../../../assistant-preferences';
+import { NO_LANGUAGE } from '../../../writing-languages';
+import { IN_CONTEXT } from './format';
 
 // The capped-run settings key keys on the native language only where this
 // says the prompts read it, so it must match what a scene's review says.
@@ -190,6 +192,21 @@ describe('buildReviewMessage', () => {
 		);
 		expect(message).toContain('Do not repeat or rephrase them');
 		expect(message).toContain('If you have nothing new to add, leave no notes.');
+	});
+
+	it('tells a pass after one that ran out of lookups to carry on from its notes (#2187)', () => {
+		const prior = [{ kind: 'comment' as const, body: 'The flashback timing is unclear.' }];
+		const args = [false, false, IN_CONTEXT, NO_LANGUAGE, NO_PREFERENCES] as const;
+		const message = buildReviewMessage({ id: 's1', title: null }, prior, [], ...args, true);
+		expect(message).toContain('ran out of lookups before it finished');
+		expect(message).toContain('- [comment] The flashback timing is unclear.');
+		expect(message).toContain('Carry on with the parts of the scene');
+		expect(message).toContain('Do not repeat or rephrase these notes');
+		expect(message).not.toContain('reviewed this scene before');
+		// With no notes left open there is nothing to carry on from.
+		const empty = buildReviewMessage({ id: 's1', title: null }, [], [], ...args, true);
+		expect(empty).not.toContain('ran out of lookups');
+		expect(empty).toContain('already strong');
 	});
 
 	it('clamps long carried notes and collapses their whitespace', () => {

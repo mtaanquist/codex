@@ -286,6 +286,9 @@ export async function reviewOneScene(
 		// The run's language and preferences, read once when it opened; read
 		// here when unset (a single inline review).
 		settings?: ReviewSettings;
+		// The last pass over this scene stopped on the tool budget, so this one
+		// is told to carry on from the notes it left.
+		resumed?: boolean;
 	},
 	deps: GatewayDeps = {}
 ): Promise<ScenePassResult> {
@@ -340,7 +343,8 @@ export async function reviewOneScene(
 				IN_CONTEXT,
 				opts.settings?.language ?? (await storyLanguage(db, opts.storyId, opts.userId)),
 				opts.settings?.preferences ??
-					(await storyAssistantPreferences(db, opts.storyId, opts.userId))
+					(await storyAssistantPreferences(db, opts.storyId, opts.userId)),
+				opts.resumed
 			)
 	};
 	const messages: ChatMessage[] = system ? [system, task] : [task];
@@ -1311,7 +1315,8 @@ export async function reviewStoryScenes(
 						signal: opts.signal,
 						patternTool: offersPatternTool(resolved.config),
 						extraPrior: scenePrior.get(scene.id),
-						settings
+						settings,
+						resumed: (run.state.budgetStops?.[scene.id] ?? 0) > 0
 					},
 					deps
 				);
