@@ -230,7 +230,10 @@ export function buildReviewMessage(
 	patternTool = false,
 	source: WorldSource = IN_CONTEXT,
 	language: LanguageSetting = NO_LANGUAGE,
-	preferences: PreferenceSetting = NO_PREFERENCES
+	preferences: PreferenceSetting = NO_PREFERENCES,
+	// Set when the last pass over this scene ran out of tool calls before it
+	// finished, so this pass carries on from the notes it left.
+	resumed = false
 ): string {
 	const title = (scene.title ?? '').trim();
 	const sparing = categories.length === 0;
@@ -259,7 +262,13 @@ export function buildReviewMessage(
 		wording ? leaveAloneLine(preferences, 'check') : '',
 		wording ? habitNotesLine(preferences, 'review') : ''
 	].filter(Boolean);
-	if (prior.length === 0) {
+	if (resumed && prior.length > 0) {
+		lines.push(
+			'Your last pass over this scene ran out of lookups before it finished. These notes are from that pass and are still open:',
+			...prior.map(priorLine),
+			'Carry on with the parts of the scene and the checks you had not covered yet. Do not repeat or rephrase these notes, and do not leave a new note on a passage one of them already covers.'
+		);
+	} else if (prior.length === 0) {
 		lines.push(
 			'If it is already strong, say so in one brief comment rather than inventing problems.'
 		);
