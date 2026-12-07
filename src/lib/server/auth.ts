@@ -3,7 +3,7 @@ import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { sessions, users } from './db/schema.ts';
 import type * as schema from './db/schema.ts';
-import { verifyPassword } from './password.ts';
+import { DUMMY_HASH, verifyPassword } from './password.ts';
 import { hashToken } from './tokens.ts';
 import type { Role } from '../roles.ts';
 
@@ -18,10 +18,6 @@ const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 // Refresh last_seen_at at most this often, to avoid a write per request.
 const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
 
-// A valid hash of a throwaway password, verified when the email is unknown so
-// that lookups take the same time whether or not the account exists.
-const DUMMY_HASH =
-	'$argon2id$v=19$m=19456,t=2,p=1$9kz8Iw6tXEkTYPTKrCUt0g$zuCnbUeMW0FRTmdH6eCAKsIQqZg72Sl6chFf/O2cFbw';
 export type SessionUser = {
 	id: string;
 	email: string;
@@ -49,6 +45,12 @@ export async function verifyCredentials(
 	if (!(await verifyPassword(user.passwordHash, password))) {
 		return { status: 'invalid' };
 	}
+	return gateAccount(user);
+}
+
+// The account gates every first factor applies once the factor itself has
+// checked out: password, passkey, and an outside provider alike.
+export function gateAccount(user: typeof users.$inferSelect): CredentialResult {
 	if (!user.emailVerifiedAt) return { status: 'unverified' };
 	if (!user.approvedAt) return { status: 'unapproved' };
 	// A pending self-deletion deactivates the account the same way a
@@ -61,7 +63,7 @@ export async function verifyCredentials(
 }
 
 export async function createSession(
-	db: Database,
+	db: Pick<Database, 'insert' | 'update'>,
 	userId: string,
 	meta: { userAgent?: string | null; ip?: string | null } = {}
 ) {

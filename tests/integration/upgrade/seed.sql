@@ -77,7 +77,7 @@ update users set storage_used_bytes = 3845 where id = '00000000-0000-4000-8000-0
 
 -- A published edition of The Long Tide, public, that shows the chart. Its
 -- two untitled chapters predate chapter roles (no role key); v4.0.0's publish
--- left empty chapters out, so both have scenes.
+-- left empty chapters out (v4.1.0's does too), so both have scenes.
 update users set handle = 'upgrader' where id = '00000000-0000-4000-8000-0000000000a1';
 update stories set visibility = 'public' where id = '00000000-0000-4000-8000-0000000000c1';
 insert into publications (id, story_id, owner_id, handle, title, content, published_at) values

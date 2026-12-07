@@ -145,6 +145,27 @@ describe('handle without a session', () => {
 		expect(resolve).not.toHaveBeenCalled();
 	});
 
+	it("passes the provider's logout post to its route without reading the session", async () => {
+		const { event, resolve, cookies } = request(
+			'/login/oidc/backchannel-logout',
+			'some-session-token',
+			undefined,
+			{
+				method: 'POST',
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					origin: 'https://id.example'
+				},
+				body: 'logout_token=x'
+			}
+		);
+		const response: Response = await handle({ event, resolve } as never);
+		expect(response.status).toBe(200);
+		expect(resolve).toHaveBeenCalledTimes(1);
+		expect(validateSession).not.toHaveBeenCalled();
+		expect(cookies.get).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		['a data request', { isDataRequest: true }],
 		['a form post', { method: 'POST' }]

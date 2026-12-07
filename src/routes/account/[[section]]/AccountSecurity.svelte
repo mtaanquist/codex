@@ -4,9 +4,42 @@
 	import { refreshAll } from '$app/navigation';
 	import { formatDate, formatDateTime } from '#lib/format';
 	import ExportPanel from '#lib/components/ExportPanel.svelte';
+	import FormStatus from '#lib/components/FormStatus.svelte';
+	import { enhance } from '#lib/enhance';
+	import { confirmSubmit } from '#lib/confirm.svelte';
+	import { applyAction, type SubmitFunction } from '$app/forms';
+	import ReauthField from './ReauthField.svelte';
+	import ReauthPanel from './ReauthPanel.svelte';
+	import { reauthState } from './reauth.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// Connecting answers with the provider's address rather than a redirect,
+	// which the page policy's form-action 'self' would stop in some browsers.
+	// Replace, so going back from the provider does not land on a page that
+	// still says it is leaving.
+	let oidcConnecting = $state(false);
+	const oidcContinueTo = $derived(
+		form?.scope === 'oidc' && 'continueTo' in form ? form.continueTo : null
+	);
+	$effect(() => {
+		if (oidcContinueTo) window.location.replace(oidcContinueTo);
+	});
+	// On success the page leaves for the provider, so only the result is
+	// applied; reloading the account data first would be wasted.
+	const connectOidc: SubmitFunction = () => {
+		oidcConnecting = true;
+		return async ({ result, update }) => {
+			if (result.type === 'success') return applyAction(result);
+			oidcConnecting = false;
+			await update();
+		};
+	};
+
+	// The password the sensitive forms below ask for, or a fresh confirmation
+	// with the outside provider in its place.
+	const reauth = reauthState(() => data.reauth);
 
 	// Adding a passkey is a browser ceremony, not a form post: fetch the
 	// creation options, hand them to the authenticator, post the result back.
@@ -20,8 +53,9 @@
 		passkeyError = null;
 		passkeyAdded = false;
 		try {
-			// Adding a passkey re-checks the current password, the same as removing
-			// one, so a borrowed session cannot plant a durable credential.
+			// Adding a passkey re-checks the current password (or a fresh provider
+			// confirmation), the same as removing one, so a borrowed session cannot
+			// plant a durable credential.
 			const optionsResponse = await fetch('/api/passkeys/register-options', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
@@ -104,6 +138,8 @@
 	<p class="admin-lede">Your email, password, and the devices currently signed in.</p>
 </div>
 
+<ReauthPanel {reauth} {form} section="security" />
+
 <div class="admin-block" id="security-email">
 	<div class="settings-group">
 		<header class="settings-group-header">
@@ -125,17 +161,7 @@
 					autocomplete="email"
 				/>
 			</div>
-			<div class="field">
-				<label for="email-password">Confirm your password</label>
-				<input
-					id="email-password"
-					class="input"
-					type="password"
-					name="password"
-					required
-					autocomplete="current-password"
-				/>
-			</div>
+			<ReauthField {reauth} id="email-password" />
 			<div class="settings-actions">
 				{#if form?.scope === 'email' && form.message}
 					<span class="field-hint" role="alert" style="color:var(--danger-ink);">
@@ -146,7 +172,7 @@
 						Check your new inbox for a confirmation link.
 					</span>
 				{/if}
-				<button type="submit" class="btn btn-primary">Change email</button>
+				<button type="submit" class="btn btn-primary" disabled={reauth.locked}>Change email</button>
 			</div>
 		</form>
 	</div>
@@ -156,20 +182,19 @@
 	<div class="settings-group">
 		<header class="settings-group-header">
 			<h2 class="settings-group-title">Password</h2>
-			<p class="settings-group-subtitle">Change the password you use to sign in.</p>
+			<p class="settings-group-subtitle">
+				{#if data.reauth.hasPassword}
+					Change the password you use to sign in.
+				{:else if data.reauth.provider}
+					You sign in with {data.reauth.provider} and have no password here. Set one to also sign in with
+					your email and a password.
+				{:else}
+					You have no password here.
+				{/if}
+			</p>
 		</header>
 		<form method="POST" action="?/changePassword">
-			<div class="field">
-				<label for="current-password">Current password</label>
-				<input
-					id="current-password"
-					class="input"
-					type="password"
-					name="currentPassword"
-					required
-					autocomplete="current-password"
-				/>
-			</div>
+			<ReauthField {reauth} id="current-password" name="currentPassword" label="Current password" />
 			<div class="field">
 				<label for="new-password">New password</label>
 				<input
@@ -193,10 +218,12 @@
 					</span>
 				{:else if form?.scope === 'password' && form.saved}
 					<span class="field-hint" role="status" style="color:var(--status-final-ink);">
-						Password changed. Other devices were signed out.
+						Password saved. Other devices were signed out.
 					</span>
 				{/if}
-				<button type="submit" class="btn btn-primary">Update password</button>
+				<button type="submit" class="btn btn-primary" disabled={reauth.locked}>
+					{data.reauth.hasPassword ? 'Update password' : 'Set password'}
+				</button>
 			</div>
 		</form>
 	</div>
@@ -206,8 +233,16 @@
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Two-factor authentication</h2>
 		<p class="admin-block-sub">
-			Add a one-time code from an authenticator app on top of your password. Codex uses standard
-			TOTP, so any app works - Aegis, Ente Auth, 1Password, Google Authenticator.
+			{#if data.reauth.hasPassword}
+				Add a one-time code from an authenticator app on top of your password.
+			{:else}
+				Add a one-time code from an authenticator app, asked for when you sign in with an emailed
+				sign-in link.
+			{/if}
+			{#if data.reauth.provider}
+				Signing in with {data.reauth.provider} or a passkey does not ask for the code.
+			{/if}
+			Codex uses standard TOTP, so any app works - Aegis, Ente Auth, 1Password, Google Authenticator.
 		</p>
 	</div>
 
@@ -255,14 +290,17 @@
 								data.twoFactor.confirmedAt,
 								page.data.timeZone
 							)} -
-						{/if}you'll be asked for a code on new devices. {data.twoFactor.recoveryRemaining} recovery
-						codes remain.
+						{/if}you are asked for a code each time you sign in with {data.reauth.hasPassword
+							? 'your password or'
+							: ''} an emailed link. {data.twoFactor.recoveryRemaining} recovery codes remain.
 					{:else if data.twoFactor.status === 'pending'}
-						Scan the code, then enter a code and your password to confirm.
+						Scan the code, then enter a code to confirm.
 					{:else if !data.twoFactor.available}
 						Two-factor authentication is not set up on this instance.
-					{:else}
+					{:else if data.reauth.hasPassword}
 						Not enabled. Anyone with your password can sign in.
+					{:else}
+						Not enabled.
 					{/if}
 				</p>
 			</div>
@@ -270,26 +308,26 @@
 				{#if data.twoFactor.status === 'on'}
 					<div class="tfa-on-actions">
 						<form method="POST" action="?/regenerateRecovery" class="tfa-guard">
-							<input
-								type="password"
-								name="password"
-								placeholder="Current password"
-								autocomplete="current-password"
-								aria-label="Current password"
-								required
-							/>
-							<button type="submit" class="btn btn-secondary btn-sm">Recovery codes</button>
+							<ReauthField {reauth} inline />
+							<button type="submit" class="btn btn-secondary btn-sm" disabled={reauth.locked}>
+								Recovery codes
+							</button>
 						</form>
-						<form method="POST" action="?/disableTotp" class="tfa-guard">
-							<input
-								type="password"
-								name="password"
-								placeholder="Current password"
-								autocomplete="current-password"
-								aria-label="Current password"
-								required
-							/>
-							<button type="submit" class="btn btn-ghost btn-sm danger"> Turn off </button>
+						<form
+							method="POST"
+							action="?/disableTotp"
+							class="tfa-guard"
+							onsubmit={confirmSubmit({
+								title: 'Turn off two-factor authentication?',
+								body: 'Signing in will no longer ask for a code from your authenticator app.',
+								confirmLabel: 'Turn off',
+								danger: true
+							})}
+						>
+							<ReauthField {reauth} inline acknowledge />
+							<button type="submit" class="btn btn-ghost btn-sm danger" disabled={reauth.locked}>
+								Turn off
+							</button>
 						</form>
 					</div>
 				{:else if data.twoFactor.status === 'pending'}
@@ -370,17 +408,11 @@
 									/>
 								{/each}
 							</div>
-							<div class="field" style="margin-top:var(--space-3);">
-								<label for="totp-password">Confirm your password</label>
-								<input
-									id="totp-password"
-									class="input"
-									type="password"
-									name="password"
-									required
-									autocomplete="current-password"
-								/>
-							</div>
+							{#if reauth.needsPassword}
+								<div style="margin-top:var(--space-3);">
+									<ReauthField {reauth} id="totp-password" />
+								</div>
+							{/if}
 						</form>
 					</div>
 				</div>
@@ -388,7 +420,12 @@
 					<form method="POST" action="?/cancelTotp">
 						<button type="submit" class="btn btn-ghost">Cancel</button>
 					</form>
-					<button type="submit" form="totp-confirm" class="btn btn-primary">
+					<button
+						type="submit"
+						form="totp-confirm"
+						class="btn btn-primary"
+						disabled={reauth.locked}
+					>
 						Verify and turn on
 					</button>
 				</div>
@@ -438,15 +475,10 @@
 						class="tfa-guard"
 						style="margin-left:auto;"
 					>
-						<input
-							type="password"
-							name="password"
-							placeholder="Current password"
-							autocomplete="current-password"
-							aria-label="Current password"
-							required
-						/>
-						<button type="submit" class="btn btn-ghost btn-sm">Regenerate</button>
+						<ReauthField {reauth} inline />
+						<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
+							Regenerate
+						</button>
 					</form>
 				</div>
 			</div>
@@ -469,7 +501,7 @@
 			</p>
 		{:else}
 			{#if data.passkeys.length > 0}
-				<div class="attn-list" style="margin-bottom:var(--space-4);">
+				<div class="attn-list">
 					{#each data.passkeys as passkey (passkey.id)}
 						<div class="user-row">
 							<div class="user-row-identity">
@@ -481,17 +513,22 @@
 								</p>
 							</div>
 							<div class="user-row-actions">
-								<form method="POST" action="?/removePasskey" class="tfa-guard">
+								<form
+									method="POST"
+									action="?/removePasskey"
+									class="tfa-guard"
+									onsubmit={confirmSubmit({
+										title: 'Remove this passkey?',
+										body: 'Your other devices are signed out, and connected apps and personal access tokens stop working. You stay signed in here.',
+										confirmLabel: 'Remove',
+										danger: true
+									})}
+								>
 									<input type="hidden" name="passkeyId" value={passkey.id} />
-									<input
-										type="password"
-										name="password"
-										placeholder="Current password"
-										autocomplete="current-password"
-										aria-label="Current password"
-										required
-									/>
-									<button type="submit" class="btn btn-ghost btn-sm">Remove</button>
+									<ReauthField {reauth} inline />
+									<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
+										Remove
+									</button>
 								</form>
 							</div>
 						</div>
@@ -502,7 +539,8 @@
 				<p class="field-hint" role="alert" style="color:var(--danger-ink);">{form.message}</p>
 			{:else if form?.scope === 'passkeys' && 'removed' in form && form.removed}
 				<p class="field-hint" role="status" style="color:var(--status-final-ink);">
-					Passkey removed.
+					Passkey removed. Other devices were signed out, and connected apps and personal access
+					tokens were revoked.
 				</p>
 			{/if}
 			{#if passkeyError}
@@ -512,28 +550,28 @@
 					Passkey added.
 				</p>
 			{/if}
-			<div class="settings-actions" style="justify-content:flex-start;">
+			<div class="settings-actions start">
 				<input
-					class="input"
+					class="input short"
 					type="text"
 					placeholder="Name this passkey, e.g. laptop"
 					aria-label="Passkey name"
 					bind:value={passkeyName}
-					style="max-width:240px;"
 				/>
-				<input
-					class="input"
-					type="password"
-					placeholder="Current password"
-					autocomplete="current-password"
-					aria-label="Current password"
-					bind:value={passkeyPassword}
-					style="max-width:240px;"
-				/>
+				{#if reauth.needsPassword}
+					<input
+						class="input short"
+						type="password"
+						placeholder="Current password"
+						autocomplete="current-password"
+						aria-label="Current password"
+						bind:value={passkeyPassword}
+					/>
+				{/if}
 				<button
 					type="button"
 					class="btn btn-primary"
-					disabled={passkeyBusy || !passkeyPassword}
+					disabled={passkeyBusy || reauth.locked || (reauth.needsPassword && !passkeyPassword)}
 					onclick={addPasskey}
 				>
 					{passkeyBusy ? 'Waiting for your device...' : 'Add passkey'}
@@ -542,6 +580,130 @@
 		{/if}
 	</div>
 </div>
+
+{#if data.oidc.name !== null || data.oidc.identities.length > 0}
+	<div class="admin-block" id="security-provider">
+		<div class="admin-block-head">
+			<h2 class="admin-block-title">Sign-in provider</h2>
+			<p class="admin-block-sub">
+				{#if data.oidc.name}
+					{data.reauth.hasPassword
+						? `Sign in with your ${data.oidc.name} account instead of typing your password.`
+						: `Sign in with your ${data.oidc.name} account.`}
+					Signing in with {data.oidc.name} does not ask for your authenticator code.
+				{:else}
+					This account is connected to a sign-in provider that this instance no longer uses.
+				{/if}
+			</p>
+		</div>
+		<div class="admin-card">
+			{#if data.oidc.identities.length > 0}
+				<div class="attn-list">
+					{#each data.oidc.identities as identity (identity.id)}
+						<div class="user-row">
+							<div class="user-row-identity">
+								<p class="user-row-name">{identity.providerName}</p>
+								<p class="user-row-email">
+									{identity.email ? `${identity.email} - ` : ''}Connected {formatDate(
+										identity.createdAt,
+										page.data.timeZone
+									)}{identity.lastUsedAt
+										? ` - last used ${formatDateTime(identity.lastUsedAt, page.data.timeZone)}`
+										: ''}
+								</p>
+							</div>
+							<div class="user-row-actions">
+								{#if reauth.stranded}
+									<span class="field-hint">See the note at the top of this page.</span>
+								{:else if identity.removal === 'ok'}
+									<form
+										method="POST"
+										action="?/disconnectOidc"
+										class="tfa-guard"
+										onsubmit={confirmSubmit({
+											title: `Disconnect ${identity.providerName}?`,
+											body: 'Your other devices are signed out, and connected apps and personal access tokens stop working. You stay signed in here.',
+											confirmLabel: 'Disconnect',
+											danger: true
+										})}
+									>
+										<input type="hidden" name="identityId" value={identity.id} />
+										<ReauthField {reauth} inline />
+										<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
+											Disconnect
+										</button>
+									</form>
+								{:else if identity.removal === 'needs_password'}
+									<span class="field-hint">Set a password above to disconnect this.</span>
+								{:else}
+									<span class="field-hint">
+										Set a password or add a passkey to disconnect this.
+									</span>
+								{/if}
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+			{#if oidcContinueTo}
+				<p class="field-hint" role="status">
+					Taking you to {data.oidc.name}. If nothing happens,
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the provider's own address, outside this site -->
+					<a href={oidcContinueTo} rel="noreferrer">continue</a>.
+				</p>
+			{:else}
+				<FormStatus
+					block
+					error={form?.scope === 'oidc' && 'message' in form && form.message
+						? form.message
+						: data.oidc.notice && !data.oidc.notice.ok
+							? data.oidc.notice.text
+							: null}
+					success={form?.scope === 'oidc' && 'disconnected' in form && form.disconnected
+						? 'Disconnected. Other devices were signed out, and connected apps and personal access tokens were revoked.'
+						: data.oidc.notice?.ok
+							? data.oidc.notice.text
+							: null}
+				/>
+			{/if}
+			{#if data.oidc.canConnect}
+				<form
+					method="POST"
+					action="?/connectOidc"
+					use:enhance={connectOidc}
+					class="settings-actions start"
+				>
+					{#if reauth.needsPassword}
+						<input
+							class="input short"
+							type="password"
+							name="password"
+							placeholder="Current password"
+							autocomplete="current-password"
+							aria-label="Current password"
+							required
+						/>
+					{/if}
+					{#if data.oidc.needsCode}
+						<input
+							class="input short"
+							type="text"
+							name="code"
+							inputmode="numeric"
+							autocomplete="one-time-code"
+							placeholder="Authenticator code"
+							aria-label="Authenticator code"
+							required
+						/>
+					{/if}
+					<button type="submit" class="btn btn-primary" disabled={oidcConnecting || reauth.locked}>
+						Connect {data.oidc.name}
+					</button>
+				</form>
+			{/if}
+		</div>
+	</div>
+{/if}
 
 <div class="admin-block" id="security-sessions">
 	<div class="admin-block-head">
@@ -599,15 +761,10 @@
 				<span class="field-hint" role="status" style="color:var(--status-final-ink);">Done.</span>
 			{/if}
 			<form method="POST" action="?/revokeOthers" class="tfa-guard">
-				<input
-					type="password"
-					name="password"
-					placeholder="Current password"
-					autocomplete="current-password"
-					aria-label="Current password"
-					required
-				/>
-				<button type="submit" class="btn btn-danger">Sign out all other sessions</button>
+				<ReauthField {reauth} inline />
+				<button type="submit" class="btn btn-danger" disabled={reauth.locked}>
+					Sign out all other sessions
+				</button>
 			</form>
 		</div>
 	{/if}
@@ -642,25 +799,31 @@
 				link to cancel if you change your mind. Download your work above first if you want a copy.
 			</p>
 		</header>
-		<form method="POST" action="?/deleteAccount">
-			<div class="field">
-				<label for="delete-password">Confirm your password to continue</label>
-				<input
-					id="delete-password"
-					class="input"
-					type="password"
-					name="password"
-					required
-					autocomplete="current-password"
-				/>
-			</div>
+		<form
+			method="POST"
+			action="?/deleteAccount"
+			onsubmit={confirmSubmit({
+				title: 'Delete your account?',
+				body: `Your public pages come down straight away, and you are signed out. After ${data.graceDays} days everything you have written is removed for good.`,
+				confirmLabel: 'Delete my account',
+				danger: true
+			})}
+		>
+			<ReauthField
+				{reauth}
+				id="delete-password"
+				label="Confirm your password to continue"
+				acknowledge
+			/>
 			<div class="settings-actions">
 				{#if form?.scope === 'delete' && form.message}
 					<span class="field-hint" role="alert" style="color:var(--danger-ink);">
 						{form.message}
 					</span>
 				{/if}
-				<button type="submit" class="btn btn-danger">Delete my account</button>
+				<button type="submit" class="btn btn-danger" disabled={reauth.locked}>
+					Delete my account
+				</button>
 			</div>
 		</form>
 	</div>

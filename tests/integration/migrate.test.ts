@@ -98,7 +98,8 @@ describe('runMigrations during a long read', () => {
 		for (let i = 0; i < 50; i++) {
 			const { rows } = await query(
 				`select count(*)::int as n from pg_stat_activity
-				where application_name = '${CANCEL_ON_MIGRATE_APP_NAME}' and query like '%pg_sleep%'`
+				where application_name = '${CANCEL_ON_MIGRATE_APP_NAME}' and query like '%pg_sleep%'
+				and datname = current_database()`
 			);
 			if (rows[0].n > 0) break;
 			await new Promise((resolve) => setTimeout(resolve, 20));
@@ -106,7 +107,7 @@ describe('runMigrations during a long read', () => {
 		const end = async () => {
 			await query(
 				`select pg_cancel_backend(pid) from pg_stat_activity
-				where application_name = '${CANCEL_ON_MIGRATE_APP_NAME}'`
+				where application_name = '${CANCEL_ON_MIGRATE_APP_NAME}' and datname = current_database()`
 			);
 			await client.end().catch(() => {});
 		};

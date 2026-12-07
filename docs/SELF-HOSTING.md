@@ -72,7 +72,8 @@ admins from the admin panel.
 ## Environment variables
 
 Two things read `.env`: the dev tooling, and Docker Compose for variable
-substitution in `compose.yaml`. The app and worker receive the values Compose
+substitution in `compose.yaml`. Start a deployment from `.env.example` and a
+development checkout from `.env.dev.example`. The app and worker receive the values Compose
 passes through. Settings saved in the admin panel (SMTP, asset storage, backup
 storage) win over the matching environment variables, which act as the initial
 seed.
@@ -84,10 +85,11 @@ seed.
 | `DATABASE_URL`      | yes              | dev local db            | PostgreSQL connection string. The bundled stack builds it from `POSTGRES_PASSWORD`.                                                                                                                                                                                                                                                                                                                                 |
 | `POSTGRES_PASSWORD` | yes (bundled db) | `codex`                 | Database password for the bundled `db` service. Set something strong.                                                                                                                                                                                                                                                                                                                                               |
 | `ORIGIN`            | yes (prod)       | `http://localhost:3000` | The public URL, scheme and any non-standard port included. Form posts that do not match it are rejected, and emailed links use it. The app and worker will not start without it (the bundled compose file sets the default for both). The app takes its address from `ORIGIN` alone: adapter-node's `PROTOCOL_HEADER`, `HOST_HEADER` and `PORT_HEADER` are set by the image's `server.js` and cannot be overridden. |
-| `APP_SECRET`        | recommended      | unset                   | Encrypts secrets at rest (SMTP password, two-factor secrets) and signs two-factor and passkey challenges. Keep it stable; changing it makes stored secrets unreadable and breaks two-factor until re-enrolled. Without it, two-factor and passkeys are unavailable and the panel cannot store an SMTP password.                                                                                                     |
+| `APP_SECRET`        | recommended      | unset                   | Encrypts secrets at rest (SMTP password, two-factor secrets) and signs two-factor, passkey and sign-in provider challenges. Use a long random value and keep it stable; changing it makes stored secrets unreadable and breaks two-factor until re-enrolled. Without it, two-factor, passkeys and sign-in through a provider are unavailable and the panel cannot store an SMTP password.                           |
 | `APP_PORT`          | no               | `3000`                  | Host port the app publishes. The container always listens on 3000.                                                                                                                                                                                                                                                                                                                                                  |
-| `APP_BIND`          | no               | `127.0.0.1`             | Host address the app port is published on. Loopback lets only a proxy on the same host reach it. Change it only for a proxy on another machine, to an address that proxy alone can reach.                                                                                                                                                                                                                           |
+| `APP_BIND`          | no               | `127.0.0.1`             | Host address the app port is published on. Loopback lets only a proxy on the same host reach it. Change it only for a proxy on another machine, to an address that proxy alone can reach. Never publish the app port to the internet while `ADDRESS_HEADER` is set.                                                                                                                                                 |
 | `BODY_SIZE_LIMIT`   | no               | `15M`                   | Upload cap for the Node adapter. Images are capped at 10 MB regardless.                                                                                                                                                                                                                                                                                                                                             |
+| `WORKER_MEM_LIMIT`  | no               | `2g`                    | Memory cap for the worker container, which renders PDF exports. Raise it if PDF exports of long stories fail.                                                                                                                                                                                                                                                                                                       |
 
 ### Reverse proxy
 
@@ -107,50 +109,75 @@ seed.
 | `SMTP_PASSWORD` | unset                        | Stored encrypted when set from the admin panel.                       |
 | `SMTP_FROM`     | `Codex <no-reply@localhost>` | The From header.                                                      |
 
+### Sign-in provider (OpenID Connect)
+
+Environment only; there is no admin panel setting. See
+[Sign-in through an OpenID Connect provider](#sign-in-through-an-openid-connect-provider)
+for the setup.
+
+| Variable                         | Default           | Notes                                                                                                                                                      |
+| -------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OIDC_ISSUER`                    | unset             | The provider's issuer URL. `https://` only, except a loopback address (`localhost`, `127.x.x.x` or `[::1]`).                                               |
+| `OIDC_CLIENT_ID`                 | unset             | The client ID the provider gave Codex. Sign-in through the provider is off until this and the issuer are set.                                              |
+| `OIDC_CLIENT_SECRET`             | unset             | The client secret, for a confidential client. Leave unset for a public client.                                                                             |
+| `OIDC_NAME`                      | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.                                                            |
+| `OIDC_VERIFY_ID_TOKEN_SIGNATURE` | `true`            | Set to `false` to skip the ID token signature check, for a provider whose tokens cannot be checked. See [the ID token signature](#the-id-token-signature). |
+| `OIDC_LINK_BY_EMAIL`             | `false`           | Set to `true` to connect a provider sign-in to the account with the same verified email. See below.                                                        |
+
+The two on/off variables take `true`, `yes`, `on` or `1` for on, and `false`,
+`no`, `off` or `0` for off, in upper or lower case. Any other value is ignored:
+`OIDC_LINK_BY_EMAIL` stays off and `OIDC_VERIFY_ID_TOKEN_SIGNATURE` stays on,
+and the app logs `oidc.config_switch_unrecognised` once, naming the variable.
+
 ### Image storage (assets)
 
 Uploaded images go to an S3-compatible bucket and are served back through the
-app. Off until the endpoint, bucket, and both keys are set, here or in the
-admin panel's Usage and storage section. **Use a different bucket from the
+app. Off until the bucket and both keys are set, here or in the admin panel's
+Usage and storage section. **Use a different bucket from the
 backups** (see the warning below).
 
-| Variable                     | Default        | Notes                                                |
-| ---------------------------- | -------------- | ---------------------------------------------------- |
-| `ASSET_S3_ENDPOINT`          | unset          | Include the scheme. Empty disables uploads entirely. |
-| `ASSET_S3_REGION`            | `auto`         |                                                      |
-| `ASSET_S3_BUCKET`            | unset          | Required when the endpoint is set.                   |
-| `ASSET_S3_PREFIX`            | `codex-assets` | Key prefix inside the bucket.                        |
-| `ASSET_S3_ACCESS_KEY_ID`     | unset          | Required when the endpoint is set.                   |
-| `ASSET_S3_SECRET_ACCESS_KEY` | unset          | Required when the endpoint is set.                   |
+| Variable                     | Default        | Notes                                       |
+| ---------------------------- | -------------- | ------------------------------------------- |
+| `ASSET_S3_ENDPOINT`          | unset          | Include the scheme. Leave empty for AWS S3. |
+| `ASSET_S3_REGION`            | `auto`         |                                             |
+| `ASSET_S3_BUCKET`            | unset          | Required.                                   |
+| `ASSET_S3_PREFIX`            | `codex-assets` | Key prefix inside the bucket.               |
+| `ASSET_S3_ACCESS_KEY_ID`     | unset          | Required.                                   |
+| `ASSET_S3_SECRET_ACCESS_KEY` | unset          | Required.                                   |
 
 ### Off-site backups
 
-Scheduled database dumps to any S3-compatible bucket. Off until the endpoint,
-bucket, and both keys are set. The schedule and retention are below; the bucket
+Scheduled database dumps to any S3-compatible bucket. Off until the bucket and
+both keys are set. The schedule and retention are below; the bucket
 details can also be set in the admin panel's Backups section.
 
-| Variable                      | Default         | Notes                                      |
-| ----------------------------- | --------------- | ------------------------------------------ |
-| `BACKUP_S3_ENDPOINT`          | unset           | Include the scheme.                        |
-| `BACKUP_S3_REGION`            | `auto`          |                                            |
-| `BACKUP_S3_BUCKET`            | unset           | Required when the endpoint is set.         |
-| `BACKUP_S3_PREFIX`            | `codex-backups` | Key prefix inside the bucket.              |
-| `BACKUP_S3_ACCESS_KEY_ID`     | unset           | Required when the endpoint is set.         |
-| `BACKUP_S3_SECRET_ACCESS_KEY` | unset           | Required when the endpoint is set.         |
-| `BACKUP_CRON`                 | `0 * * * *`     | Schedule in UTC. Environment only.         |
-| `BACKUP_KEEP_RECENT_HOURS`    | `48`            | Keep every dump from the last N hours.     |
-| `BACKUP_KEEP_DAYS`            | `30`            | Then keep the newest per day, back N days. |
+| Variable                      | Default         | Notes                                       |
+| ----------------------------- | --------------- | ------------------------------------------- |
+| `BACKUP_S3_ENDPOINT`          | unset           | Include the scheme. Leave empty for AWS S3. |
+| `BACKUP_S3_REGION`            | `auto`          |                                             |
+| `BACKUP_S3_BUCKET`            | unset           | Required.                                   |
+| `BACKUP_S3_PREFIX`            | `codex-backups` | Key prefix inside the bucket.               |
+| `BACKUP_S3_ACCESS_KEY_ID`     | unset           | Required.                                   |
+| `BACKUP_S3_SECRET_ACCESS_KEY` | unset           | Required.                                   |
+| `BACKUP_CRON`                 | `0 * * * *`     | Schedule in UTC. Environment only.          |
+| `BACKUP_KEEP_RECENT_HOURS`    | `48`            | Keep every dump from the last N hours.      |
+| `BACKUP_KEEP_DAYS`            | `30`            | Then keep the newest per day, back N days.  |
 
 ### Optional bundled services
 
-| Variable            | Default               | Notes                                                                                   |
-| ------------------- | --------------------- | --------------------------------------------------------------------------------------- |
-| `COMPOSE_PROFILES`  | empty                 | `caddy` runs the bundled TLS proxy; `rustfs` runs a local bucket. Combine with a comma. |
-| `SITE_ADDRESS`      | `:80`                 | Caddy: a bare domain obtains TLS; `:80` serves plain HTTP.                              |
-| `HTTP_PORT`         | `80`                  | Caddy HTTP port.                                                                        |
-| `HTTPS_PORT`        | `443`                 | Caddy HTTPS port.                                                                       |
-| `RUSTFS_ACCESS_KEY` | `codex-rustfs`        | Credentials for the bundled RustFS; it creates the two buckets on first start.          |
-| `RUSTFS_SECRET_KEY` | `codex-rustfs-secret` |                                                                                         |
+| Variable            | Default               | Notes                                                                                                         |
+| ------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_PROFILES`  | empty                 | `caddy` runs the bundled TLS proxy; `rustfs` runs a local bucket. Combine with a comma.                       |
+| `SITE_ADDRESS`      | `:80`                 | Caddy: a bare domain obtains TLS; `:80` serves plain HTTP. Set `ORIGIN` to match (`https://your.domain`).     |
+| `HTTP_PORT`         | `80`                  | Caddy HTTP port.                                                                                              |
+| `HTTPS_PORT`        | `443`                 | Caddy HTTPS port.                                                                                             |
+| `RUSTFS_ACCESS_KEY` | `codex-rustfs`        | Credentials for the bundled RustFS; it creates the `codex-assets` and `codex-backups` buckets on first start. |
+| `RUSTFS_SECRET_KEY` | `codex-rustfs-secret` |                                                                                                               |
+
+To store images in the bundled RustFS, add `rustfs` to `COMPOSE_PROFILES` and
+set `ASSET_S3_ENDPOINT=http://rustfs:9000`, `ASSET_S3_BUCKET=codex-assets`, and
+the two `ASSET_S3_*` keys to the `RUSTFS_*` values. It keeps images on the same
+host, so use an external bucket for a real deployment.
 
 > **Keep assets and backups in separate buckets.** A restore writes the whole
 > database back, including the rows that point at uploaded images. If the
@@ -160,6 +187,18 @@ details can also be set in the admin panel's Backups section.
 > production. The bundled RustFS keeps data on the same host, so it is for
 > testing, not disaster recovery; use an external provider (S3, B2, R2) for a
 > real deployment.
+
+### Development only
+
+`compose.dev.yaml` reads these; they are in `.env.dev.example`. The test suites
+need nothing in `.env`; the README's Develop section lists their command-line
+overrides.
+
+| Variable                  | Default | Notes                                                                       |
+| ------------------------- | ------- | --------------------------------------------------------------------------- |
+| `DEV_DB_PORT`             | `5432`  | Host port of the dev database. If you change it, update `DATABASE_URL` too. |
+| `DEV_RUSTFS_PORT`         | `9000`  | Host port of the dev RustFS API. Update `ASSET_S3_ENDPOINT` to match.       |
+| `DEV_RUSTFS_CONSOLE_PORT` | `9001`  | Host port of the dev RustFS web console.                                    |
 
 ## Reverse proxy and TLS
 
@@ -265,6 +304,270 @@ What a deployment needs for it to work:
 - Requests to `/api/mcp` are short and each gets a complete answer; no
   long-lived connection or sticky routing is needed.
 
+## Sign-in through an OpenID Connect provider
+
+Codex can let people sign in with an account at one OpenID Connect provider
+that you run or use, such as Pocket ID, Authentik, Keycloak, Authelia or
+Zitadel. Any provider that publishes a discovery document
+(`/.well-known/openid-configuration`) and supports the authorization code flow
+with PKCE works the same way. Passwords, passkeys and sign-in links keep
+working alongside it.
+
+### Register Codex with the provider
+
+Create a client (sometimes called an application or relying party) at the
+provider with these settings:
+
+- **Redirect URI (callback URL):** `${ORIGIN}/login/oidc/callback`, for
+  example `https://codex.example.com/login/oidc/callback`. It must match
+  exactly, so use the same scheme, host and port as `ORIGIN`.
+- **Grant type:** authorization code, with PKCE (`S256`). Codex always sends a
+  PKCE challenge, a `state` and a `nonce`.
+- **Scopes:** `openid email profile`. Codex reads `sub`, `email`,
+  `email_verified`, `name`, `preferred_username` and `auth_time` from the ID
+  token. When the ID token has no `email`, Codex asks the provider's userinfo
+  endpoint for `email` and `email_verified`, and uses the answer only when its
+  `sub` matches the ID token's, waiting at most two seconds for it. Without an
+  email from either, new accounts cannot be made.
+- **Fresh sign-in:** to connect the provider to an account and to confirm
+  sensitive changes, Codex sends `prompt=login` and `max_age=0` and checks
+  `auth_time`. The provider must honour these and return `auth_time` (OpenID
+  Connect requires it when `max_age` is sent), or both connecting and confirming
+  fail; the app logs `oidc.link_failed` or `reauth.failed` with the reason
+  `no_auth_time` when the claim is missing, and `stale` when the sign-in was
+  not fresh.
+- **Client type:** confidential (with a client secret) is the usual choice;
+  Codex sends the secret with HTTP Basic authentication
+  (`client_secret_basic`) at the token endpoint. A public client (no secret,
+  PKCE only) works too: leave `OIDC_CLIENT_SECRET` unset.
+
+Then set the variables in `.env` and restart the app. `APP_SECRET` must be set
+as well (see the table above): it seals the cookie that carries a sign-in to
+the provider and back, so without it the provider is turned off and
+`oidc.config_invalid` is logged.
+
+```
+OIDC_ISSUER=https://id.example.com
+OIDC_CLIENT_ID=the-client-id
+OIDC_CLIENT_SECRET=the-client-secret
+OIDC_NAME=Pocket ID
+```
+
+`OIDC_ISSUER` is the issuer the provider names in its discovery document, the
+URL before `/.well-known/openid-configuration`. It must be `https://`; plain
+`http://` is accepted only for a loopback address (`localhost`, `127.x.x.x` or
+`[::1]`), for trying it out on one machine. The bundled `compose.yaml` passes
+these variables to the app; with a compose file of your own, add them to the
+app service's `environment`. The worker does not need them.
+
+The app fetches the provider's discovery document the first time someone
+opens the sign-in page, and the "Sign in with ..." button appears once it
+answers. The app talks to the provider directly (discovery, keys, the token
+exchange), so the provider must be reachable from the app container, not only
+from people's browsers. If the provider cannot be reached, the button stays
+hidden, a `oidc.discovery_failed` warning goes to the app log, and the app
+tries again a minute later; a half-set or invalid configuration logs
+`oidc.config_invalid` once. Settings are read at start, so restart the app
+after changing them.
+
+#### The ID token signature
+
+Codex checks the signature of every ID token:
+
+- A token signed with the provider's own keys (RS256, ES256, EdDSA and the
+  like) is checked against the key list at the discovery document's
+  `jwks_uri`. That address must be reachable from the app, must be `https://`
+  (plain `http://` only when both it and `OIDC_ISSUER` are loopback
+  addresses), and must answer `200` directly, without a redirect. The keys are cached for ten
+  minutes and fetched again when a token names a key Codex has not seen. If
+  the key list cannot be fetched, Codex keeps using the keys from the last
+  fetch that worked for up to an hour after that fetch, and asks for the list
+  again at most every 30 seconds. Past that hour, sign-ins through the
+  provider are refused until it answers again.
+- Codex takes public RSA keys of 2048 bits or more, EC keys on P-256, P-384
+  or P-521, and Ed25519 keys. Ed448 and secp256k1 (ES256K) keys are not
+  supported, and a shorter RSA key is refused.
+- A token signed with the client secret (HS256, HS384 or HS512) needs
+  `OIDC_CLIENT_SECRET` set to the same secret. Some providers sign HS256
+  tokens with a key of their own rather than the client secret (Keycloak
+  does); give such a provider an RS256 signing key instead.
+- Only the algorithms the provider lists in
+  `id_token_signing_alg_values_supported` are accepted (RS256 when it lists
+  none).
+
+When the check fails, the sign-in is refused and the app logs `login.failed`
+(`oidc.link_failed` when connecting an account) with `code` set to
+`bad_signature`, `jwks_unavailable` (the key list cannot be read),
+`unusable_key` (the key list was read, but the key the token names cannot be
+used, such as an RSA key under 2048 bits), `alg_not_allowed` or `invalid_claims`, and a `hint` saying what to
+change. The app also logs `oidc.id_token_uncheckable` once, when it first
+reads the discovery document (the first time someone opens the sign-in page
+after a start), when it can tell the check will fail: with
+`reason` set to `no_client_secret` when the provider lists only HS algorithms
+and `OIDC_CLIENT_SECRET` is unset, and to `no_key_list` when the provider
+lists a public-key algorithm but its `jwks_uri` is missing or is a plain
+`http://` address Codex will not use.
+
+If the provider's tokens cannot be checked (it signs with a secret Codex does
+not have, or publishes no key list), set `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false`
+and restart the app. The token still comes straight from the provider over
+TLS, and every other check (issuer, audience, expiry, nonce, PKCE, state)
+stays on. Prefer fixing the provider's signing setup where you can.
+
+People whose account was made through the provider have no Codex password,
+so while sign-in through the provider is refused they cannot get in that way.
+They can use "Forgot your password?" on the sign-in page to set a password by
+email (without SMTP, the link is written to the worker log; find it there and
+pass it on), or you can turn the check off as above while you fix the
+provider.
+
+### Signing out at the provider (back-channel logout)
+
+Codex can sign people out when their session at the provider ends, using
+OpenID Connect Back-Channel Logout 1.0. At the provider, set the client's
+**back-channel logout URI** to `${ORIGIN}/login/oidc/backchannel-logout`, for
+example `https://codex.example.com/login/oidc/backchannel-logout`. Nothing
+needs setting in Codex; the address answers once sign-in through the provider
+is on. While it is off (the provider variables or `APP_SECRET` unset, or an
+invalid setting), the address answers `404`.
+
+- The provider calls this address from its own server, so the app must be
+  reachable from the provider, not only from people's browsers.
+- When a logout arrives, Codex signs that account out of **every** browser
+  where it signed in before the provider issued the logout, not just the one
+  that signed in through the provider: Codex does not record which provider
+  session a Codex session came from. A sign-in after that is left alone, so a
+  logout that arrives late does not end it, even one sent seconds after
+  someone signs in again. Keep the provider's clock and this server's in
+  step: with the provider's clock behind, a session made just before the
+  logout can be left signed in, and with it ahead, a sign-in just after the
+  logout can be ended. Connected apps and personal access tokens keep
+  working, as they do when someone signs out.
+- The logout token must include the person's `sub` (most providers send it).
+  A token with only a `sid` is refused with `400`, so the provider can show
+  the logout as failed. A "session required" (`backchannel_logout_session_required`)
+  setting at the provider can stay either way; Codex ignores the `sid`.
+- Codex checks the token's signature as it checks ID tokens (the key list or
+  the client secret, see above), always, even with
+  `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false`. A provider whose tokens Codex cannot
+  check (no key list, or signed with a secret Codex does not have) has every
+  logout refused. Codex also checks the issuer, the audience (with several
+  audiences, `azp` must be Codex's client ID), the logout event, and that the
+  token is at most five minutes old (from `iat`).
+- A token that comes again within that time (the same `jti`) gets `200` and
+  nothing more is done, since the logout already happened. That memory is per
+  app process, so with several app replicas a repeated token may be acted on
+  once per replica, which only signs the same account out again.
+- Each logout is logged as `oidc.backchannel_logout` with an `outcome`:
+  `ended` (with the account id, how many sessions ended, and the token's
+  `iat`),
+  `unknown_subject` (no account here is connected to that provider account;
+  the answer is still `200`), `replayed` (also `200`), or a refusal
+  (`invalid_token` with a `code`, `no_subject`, `invalid_request`,
+  `unavailable`). Anyone can post to this address, so a refusal is logged at
+  `warn` level only the first time in a minute for each kind, and at `info`
+  after that.
+
+Signing out of Codex does not sign the person out of the provider
+(RP-initiated logout is not supported).
+
+### How accounts are matched and made
+
+- An account is found by the provider's issuer and subject (`sub`), not by
+  email (unless `OIDC_LINK_BY_EMAIL` is on, see below). Someone with an
+  existing account connects the provider from Account > Security (after
+  entering their password, and their authenticator code when two-factor is
+  on), and can then sign in with it.
+- An unknown provider account follows the sign-up setting in the admin panel
+  (Users): **Open** makes the account and signs the person in, **Require
+  approval** makes it and waits for an admin to approve it, **Invite only** and
+  **No one** refuse it (there is no invite code entry on this path; such a
+  person signs up with their code first and connects the provider after).
+- An account made this way has no Codex password. Its owner can set one from
+  Account > Security, or with a password reset email. Until they do, they
+  cannot disconnect the provider, since it is the account's only way to
+  confirm changes. If you change or remove `OIDC_ISSUER`, identities at the old
+  issuer no longer sign in or confirm anything; owners of accounts with no
+  password then need a password reset link to get back in. Without SMTP set
+  up, the link is written to the worker log instead of sent, so find it there
+  and pass it on. Changes that normally ask
+  for the password (email, password, two-factor, passkeys, deletion and the
+  like) can be confirmed by signing in again at the provider instead.
+- A new account is made only when the ID token carries an email address with
+  `email_verified: true`. Without an email, or with an unverified one, the
+  person is told why and no account is made; they can confirm the address at
+  the provider and try again, or sign up with a password and connect the
+  provider afterwards. An email that already belongs to an account here is
+  not connected automatically unless `OIDC_LINK_BY_EMAIL` is on.
+- **Codex trusts the provider's `email_verified`.** Use only a provider where
+  people cannot mark an address verified without proving they own it (an
+  admin-run directory, or a provider that sends a confirmation email).
+  Otherwise someone could claim another person's address there first and hold
+  the Codex account made for it.
+- **Connecting existing accounts by email (`OIDC_LINK_BY_EMAIL=true`).** Off
+  by default, and only an on value (`true`, `yes`, `on` or `1`, see above)
+  turns it on. When on,
+  a provider sign-in that no account is connected to, and whose email the
+  provider marks verified (`email_verified: true`), is connected to the
+  account here with the same email (compared without regard to case; an
+  address with characters outside plain ASCII is never matched), and the
+  person is signed in. Every other session of that account, its connected apps
+  and personal access tokens, and any sign-in links are ended at the same
+  moment, and a pending email change is dropped. This saves each existing
+  member connecting the provider by hand. It never matches on a user name.
+  Admin accounts, accounts with two-factor turned on, accounts that cannot
+  sign in (waiting for approval, unconfirmed, suspended or scheduled for
+  deletion), and accounts that already have an identity at this provider are
+  left alone: their owners still connect by hand from Account > Security, and
+  the sign-in page tells them so. When mail is set up, the account's owner
+  gets an email saying the provider was connected, and the app logs
+  `oidc.linked` with `"via":"email"` (or `oidc.email_link_skipped` with the
+  reason when an account matched but was left alone). The sign-up setting does
+  not apply, since no account is made. Only the admin role and two-factor keep
+  an account out: passkeys and the moderator role do not.
+- **Turn `OIDC_LINK_BY_EMAIL` on only with a provider where people cannot set a
+  verified address they do not own**, such as a directory you run yourself.
+  Connecting this way skips the account's Codex password and two-factor, so
+  anyone who can get a verified address at the provider can sign in to the
+  Codex account with that address.
+- **An address you approved or confirmed by hand counts as verified here.**
+  Approving an account in the admin panel, or confirming its email there,
+  marks the address confirmed without any proof that it belongs to the person.
+  With `OIDC_LINK_BY_EMAIL` on, the owner of that address at the provider is
+  then connected to that account. Ending the account's other sessions does not
+  take it back from whoever registered it: their password and passkeys keep
+  working. The only protection is to approve or confirm only addresses you
+  know belong to the person who signed up.
+- Codex does not ask for its own authenticator code after a provider sign-in,
+  as with a passkey; set up multi-factor sign-in at the provider if you want
+  it.
+- Roles are not read from the provider: the first admin still comes from
+  `scripts/seed-admin.ts`, and other roles are set in the admin panel.
+
+### Example: Pocket ID
+
+[Pocket ID](https://pocket-id.org) is a small self-hosted provider that signs
+people in with passkeys. With Pocket ID at `https://id.example.com` and Codex
+at `https://codex.example.com`:
+
+1. Sign in to Pocket ID as an admin and open the OIDC clients page in the
+   administration area. Add a client.
+2. Name it `Codex`, and add the callback URL
+   `https://codex.example.com/login/oidc/callback`.
+3. Leave it a confidential client (not public). Turning on PKCE is fine;
+   Codex always uses it.
+4. Save, then copy the client ID and the client secret. The secret is shown
+   only once.
+5. In Codex's `.env`, set `OIDC_ISSUER=https://id.example.com`, the client ID
+   and secret, and `OIDC_NAME=Pocket ID`, then restart the app.
+
+New Codex accounts need Pocket ID to report the person's email as verified,
+so check how your Pocket ID marks addresses verified before opening sign-ups.
+To let only some Pocket ID users into Codex, limit the client to a user group
+in Pocket ID. The menu names in Pocket ID can change between versions; the
+settings above are what matter. Authentik, Keycloak, Authelia and similar
+providers follow the same steps under their own names.
+
 ## Email
 
 With no SMTP configured, the worker writes the body of every message it would
@@ -288,6 +591,13 @@ To take one immediately from the command line:
 docker compose exec app node scripts/run-backup.ts
 ```
 
+A manual dump also deletes old dumps by the same retention rules, using the
+retention saved in the admin panel or else `BACKUP_KEEP_RECENT_HOURS` and
+`BACKUP_KEEP_DAYS`. Give the app service the same `BACKUP_*` variables as the
+worker, as the repository's `compose.yaml` does; if the app has no
+`BACKUP_KEEP_*` values, the manual dump uses the defaults (48 hours and 30
+days) and can delete dumps you meant to keep.
+
 ### Restore drill
 
 Practice this before you need it. The restore replaces the current database, so
@@ -304,6 +614,49 @@ take a fresh dump first if there is anything live worth keeping.
    ```bash
    docker compose run --rm app node scripts/restore-backup.ts latest
    ```
+
+   The script reads the bucket from the backup settings saved in the admin
+   panel, or from the `BACKUP_S3_*` variables when the panel has none (or
+   the database cannot be reached). It prints the bucket and prefix it reads
+   before it looks for dumps; check that line names the bucket you expect.
+   To read a different bucket or prefix, such as the old server's bucket
+   when restoring onto a new server, pass `--from-env`: the script then
+   ignores the panel settings and uses only the `BACKUP_S3_*` variables,
+   which you can set for this one run. A bare `-e NAME` passes the value
+   from your shell, so the secret key stays out of your shell history. The
+   snippet is for bash or zsh. The
+   parentheses run it all in a subshell, so the key is gone from your shell
+   afterwards: Compose prefers a shell variable over `.env`, and a later
+   `docker compose up -d` in the same shell would otherwise give the app and
+   worker the old bucket's secret key, and every backup would fail.
+
+   ```bash
+   (
+     read -rs BACKUP_S3_SECRET_ACCESS_KEY  # type the secret key, then Enter
+     export BACKUP_S3_SECRET_ACCESS_KEY
+     docker compose run --rm \
+       -e BACKUP_S3_ENDPOINT=https://s3.example.com -e BACKUP_S3_REGION=auto \
+       -e BACKUP_S3_BUCKET=old-bucket -e BACKUP_S3_PREFIX=codex-backups \
+       -e BACKUP_S3_ACCESS_KEY_ID=old-key-id -e BACKUP_S3_SECRET_ACCESS_KEY \
+       app node scripts/restore-backup.ts --from-env latest
+   )
+   ```
+
+   With the repository's `compose.yaml`, any `BACKUP_S3_*` variable you leave
+   out comes from your `.env`; if your compose file does not pass them to the
+   app (the minimal file in the README does not), pass all of them.
+
+   The restore also replaces the backup settings saved in the admin panel
+   with those of the server the dump came from. If that server set none in
+   its panel, settings saved only in this server's panel are gone, and
+   backups stay off unless the `BACKUP_S3_*` variables are set. After
+   restoring another server's dump, start the app without the worker
+   (`docker compose up -d app caddy` if you use the bundled Caddy, or
+   `docker compose up -d app` and your own proxy), open **Admin > Backups**
+   at your `ORIGIN`, and set this server's own bucket and prefix again if it
+   shows the old server's, or none. The app alone
+   listens only on `127.0.0.1:3000`, and signing in there fails the `ORIGIN`
+   check, so go through the proxy. Then start the worker.
 
    This downloads the dump from the bucket, then replaces the application
    data in `DATABASE_URL` with it in one transaction: if anything fails, the
@@ -361,6 +714,114 @@ deleted. Plans and their limits (universes, stories, image storage, and the
 size of one image) are set in **Admin > Plans** and assigned per account in
 **Admin > Usage & storage**; the default plan has no limits.
 
+### Moving to a new server
+
+To move Codex to another host, prepare a fresh install on the new server and
+restore a dump from the old server's backup bucket into it. Do not run
+`docker compose up -d` on the new server until step 5.
+
+1. On the old server, stop the app and worker, then take a last dump so
+   nothing written since the previous one is lost. Run it in a service that
+   has your `BACKUP_*` variables, so the dump keeps your retention when it
+   deletes old dumps. In the repository's `compose.yaml` the app and the
+   worker both have them, so either works:
+
+   ```bash
+   docker compose stop app worker
+   docker compose run --rm worker node scripts/run-backup.ts
+   ```
+
+2. Keep the old worker stopped for good once the new server is live. Its
+   database still holds the old backup settings, so it would back up to, and
+   delete old dumps from, the same bucket and prefix, and `latest` would name
+   whichever server wrote last, so a later restore could bring back the wrong
+   one. It also runs the nightly image sweeps and account deletions against
+   its out-of-date database: with a shared asset bucket it can delete images
+   that are in use again on the new server, and delete accounts whose
+   deletion was cancelled there. It also sends digest emails from the old
+   data. If the old app must keep running, give it its own asset and backup
+   buckets, or run it without a worker.
+
+3. Clone or copy your compose file and the old `.env` to the new server, and
+   keep `APP_SECRET` exactly the same. The database holds secrets encrypted
+   with it: S3 keys and the SMTP password saved in the admin panel, writers'
+   saved Assistant API keys, and two-factor secrets. With a different value
+   those cannot be read: images fail to load and backups fail when their
+   bucket was set in the panel, the panel's email relay stops sending,
+   writers' Assistant keys stop working, and people with two-factor turned on
+   cannot sign in. Links in emails already sent, such as digest opt-out
+   links, also stop working. Keep `ORIGIN` the same too: passkeys belong to
+   the domain, so a new domain means everyone signs in another way and adds
+   their passkeys again, and a sign-in provider needs the new redirect URI
+   (and back-channel logout URI, if you set one) registered.
+
+4. Move the images. They live in the asset bucket, not in the dump. An
+   external bucket (S3, B2, R2) needs no copy: point the new server at the
+   same bucket. If the old server used the bundled RustFS (`rustfs-data`
+   volume), stop it after step 1 and copy the volume across. It holds the
+   bundled backup bucket too. With the bundled compose file the volume is
+   `codex_rustfs-data`; on the old server:
+
+   ```bash
+   docker compose stop rustfs
+   docker run --rm -v codex_rustfs-data:/data -v "$PWD":/backup alpine \
+     tar -C /data -czf /backup/codex-rustfs.tgz .
+   ```
+
+   Copy `codex-rustfs.tgz` to the new server, then, in the folder with its
+   compose file:
+
+   ```bash
+   docker volume create codex_rustfs-data
+   docker run --rm -v codex_rustfs-data:/data -v "$PWD":/backup alpine \
+     tar -C /data -xzpf /backup/codex-rustfs.tgz
+   ```
+
+   A 3.x server on 3.19.0 or earlier bundled MinIO instead (`codex_minio-data`
+   volume). Its files do not work in RustFS, so do not copy that volume: on
+   the old server, first follow the MinIO to RustFS steps under "Updating"
+   below, or copy the buckets to an external bucket with `rclone`.
+
+5. On the new server, start only the database, restore, then start the app
+   without the worker:
+
+   ```bash
+   docker compose up -d db
+   docker compose run --rm app node scripts/restore-backup.ts latest
+   docker compose up -d app caddy
+   ```
+
+   Leave out `caddy` if you do not use the bundled Caddy, and start your own
+   proxy instead: the app alone listens only on `127.0.0.1:3000`, and signing
+   in there fails the `ORIGIN` check.
+
+   If your backups are in the bundled bucket, start it with the database
+   (`docker compose up -d db rustfs`). On a database the app has not started
+   on yet, the script first prints "Could not read configuration from the
+   database (...); falling back to the BACKUP_S3_* environment variables."
+   That is expected: the tables do not exist until the app starts.
+
+   Then, as at the end of the restore drill, open **Admin > Backups** and set
+   this server's own bucket and prefix again if it shows the old server's, or
+   none (the restore replaced this server's panel settings with the old
+   server's, so backups can be off). Only then start everything else with
+   `docker compose up -d`.
+
+   If you already started the new server, run `docker compose stop app worker`
+   first. A running worker with the old `BACKUP_S3_*` values can back up the
+   empty database into the old server's bucket on its next hourly run, and
+   `latest` would then pick that dump. The script reads the bucket from
+   `BACKUP_S3_*` here. If the old server's backups were set in the admin
+   panel instead, or the new server is already set up with its own backup
+   bucket in the panel, pass the old bucket's `BACKUP_S3_*` values and
+   `--from-env` as shown in the restore drill. Check that the bucket and
+   prefix the script prints are the old server's.
+
+A dump holds the data, not the database files, so moving from a 3.x install
+this way skips the database image and locale steps of "Updating to 4.0.0":
+restore the 3.x dump into a fresh 4.x install and it is brought up to date on
+the next start.
+
 ## Health checks and monitoring
 
 `GET /healthz` is public and runs a `select 1`. It returns `200` with
@@ -388,7 +849,9 @@ logged there and shown in the admin panel's run history.
 
 ## Updating
 
-Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" below first.
+Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" below first. Updating
+to 4.2.1 or later with sign-in through a provider? Read "Updating to 4.2.x"
+below first.
 
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are
@@ -444,6 +907,43 @@ your objects across before switching, or uploaded images will not load:
    `docker compose up -d --remove-orphans` to stop MinIO.
 4. Once images load, remove the old volume with
    `docker volume rm codex_minio-data`.
+
+### Updating to 4.2.x: ID token signatures are checked
+
+From 4.2.1, Codex checks the signature of the ID token the provider sends at
+every sign-in (see [the ID token signature](#the-id-token-signature)). This is
+on by default. Most providers pass the check with no change, but two setups
+that worked on 4.2.0 are refused:
+
+- a public client (no `OIDC_CLIENT_SECRET`) whose provider signs ID tokens
+  with HS256, and
+- a provider that signs HS256 ID tokens with a key of its own rather than the
+  client secret, as Keycloak does with a realm HMAC key.
+
+Sign-in is also refused when the provider signs ID tokens with a key type
+Codex does not take: an RSA key shorter than 2048 bits, or an Ed448 or
+secp256k1 (ES256K) key.
+
+People whose account was made through the provider have no password, so
+check this before you update: at the provider, look up which algorithm it
+signs ID tokens with for this client (RS256, ES256, HS256 and so on) and,
+for a public-key algorithm, which key it uses and that the key is one listed
+above. After updating, sign in once through the provider. If it is refused,
+the app logs `login.failed` with a `code` and a `hint`, and the first time
+someone opens the sign-in page it may log `oidc.id_token_uncheckable`. Give the provider an
+RS256 signing key (or set `OIDC_CLIENT_SECRET` when the provider signs with
+the client secret), or set `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false` while you
+fix it.
+
+4.2.1 also adds `OIDC_LINK_BY_EMAIL` (off unless set) and back-channel logout.
+The repository's `compose.yaml` passes the new variables to the app. With a
+compose file of your own, such as the minimal one in the README, add the ones
+you set to the app service's `environment`:
+
+```yaml
+OIDC_VERIFY_ID_TOKEN_SIGNATURE: ${OIDC_VERIFY_ID_TOKEN_SIGNATURE:-}
+OIDC_LINK_BY_EMAIL: ${OIDC_LINK_BY_EMAIL:-}
+```
 
 ### Updating to 4.0.0: change the database image first
 

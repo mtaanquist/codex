@@ -29,6 +29,10 @@ const PUBLIC_PATHS = new Set([
 	'/login/totp',
 	// Asking for a sign-in link by email, and using one.
 	'/login/link',
+	// Signing in through an outside provider, and its return; the callback
+	// guards itself on the sealed challenge cookie.
+	'/login/oidc',
+	'/login/oidc/callback',
 	'/signup',
 	'/verify-email',
 	'/forgot-password',
@@ -53,9 +57,16 @@ const PUBLIC_PATHS = new Set([
 // Routes that other programs call with their own credential, or with none:
 // the MCP endpoint (bearer token only, checked by the route itself) and
 // the OAuth endpoints an outside app talks to before and after a writer allows
-// it. The session cookie is not read for these at all, so a browser session
-// can never stand in for the credential they ask for.
-const NO_SESSION_PATHS = new Set(['/api/mcp', '/oauth/register', '/oauth/token', '/oauth/revoke']);
+// it, and the sign-in provider's back-channel logout (a signed logout token).
+// The session cookie is not read for these at all, so a browser session can
+// never stand in for the credential they ask for.
+const NO_SESSION_PATHS = new Set([
+	'/api/mcp',
+	'/oauth/register',
+	'/oauth/token',
+	'/oauth/revoke',
+	'/login/oidc/backchannel-logout'
+]);
 const NO_SESSION_PREFIXES = [
 	'/.well-known/oauth-authorization-server',
 	'/.well-known/oauth-protected-resource'
@@ -69,7 +80,9 @@ function ignoresSession(pathname: string): boolean {
 }
 
 // Pages a signed-in user has no reason to see; bounce them home instead.
-const AUTH_PATHS = new Set(['/login', '/login/link', '/signup']);
+// The provider callback is not one: connecting a provider from the account
+// page returns through it while signed in.
+const AUTH_PATHS = new Set(['/login', '/login/link', '/login/oidc', '/signup']);
 // Reader pages are public; assets and export downloads check publication
 // state themselves, and review pages guard on the magic-link token.
 const PUBLIC_PREFIXES = ['/@', '/assets/', '/artifacts/', '/review/', '/docs/'];

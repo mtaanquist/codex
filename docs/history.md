@@ -10,6 +10,501 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.x staging review, round 2 (2026-12-07, `fix/v4-2-x-round2`, #2176 to
+#2179). The back-channel logout cutoff drops the 30-second tolerance round 1
+added: it now ends sessions made up to the end of the second `iat` names, so
+a provider that ends the old session when someone signs in again, and sends
+the logout a few seconds later, no longer ends the new Codex session. The
+cost is clock agreement in both directions, which SELF-HOSTING.md now says.
+A set OIDC switch that is not an on or off word is logged once
+(`oidc.config_switch_unrecognised`, with the variable, value and accepted
+words); `envSwitch` stays pure and a small `switchFromEnv` does the logging.
+jose checks an RSA key's length and an EC key's curve only while verifying,
+throwing a TypeError that was read as `bad_signature`; a TypeError for a
+public-key algorithm is now `unusable_key`, also when every kid-less key
+tried fails that way. Unlike round 1's `unusable_key` from reading the key,
+this one keeps the one throttled re-read of the list (`keyMayBeStale`), so a
+key fixed under the same kid is picked up at once rather than after jose's
+cache runs out. The logout cutoff compares with `lt` against the start of the
+next second, since Postgres keeps microseconds. Smaller items: back-channel refusals log at `warn` once a
+minute per kind and `info` after that, since anyone can post there; the
+link-by-email notice says to set or change the password before
+disconnecting (an account with no password cannot drop its last provider);
+the restore drill and move steps say a restore can leave Admin > Backups
+empty and backups off; the move's last dump runs in either service; two
+wall-clock waits in parallel test files got longer limits rather than
+moving to the serial project; new tests cover a database failure in the
+logout route (thrown, token not remembered, a resend acts) and a password
+reset link surviving a link by email.
+
+v4.2.x staging review, round 1 (2026-12-07, `fix/v4-2-x-round1`, #2164,
+#2169 to #2174). A back-channel logout now ends only the sessions made up to
+the token's `iat` plus the 30-second clock tolerance (`revokeAllSessions`
+takes a `createdBy`), so a token delivered late (a provider retrying, or
+ending the old session when the person signs in again with `prompt=login`)
+leaves the newer sign-in alone. The logout body is read with a running count
+and refused past 64 KiB, so a chunked body with no Content-Length is no
+longer read up to `BODY_SIZE_LIMIT`. Telling a failed key list read from a
+key that cannot be used no longer compares a per-set fetch counter, which a
+concurrent request's fetch could move: the key list `customFetch` now checks
+the answer the way jose would (status 200, JSON, a key set) and throws a
+`KeyListError` for any failure, and jose hands that same error to every call
+waiting on the read, so the error alone says which it was. A key that cannot
+be used (private, malformed, an unsupported curve) gets its own reason,
+`unusable_key`, with a hint about key types, instead of `jwks_unavailable`
+and "make the key list reachable"; it does not trigger the one-off re-read,
+which is kept for `bad_signature`. Discovery also warns (`no_key_list`) when
+the provider lists a public-key algorithm and its `jwks_uri` is missing or
+plain http away from this machine. `OIDC_LINK_BY_EMAIL` and
+`OIDC_VERIFY_ID_TOKEN_SIGNATURE` now share one parser, `envSwitch` (true, yes,
+on, 1 and false, no, off, 0, any case; anything else is null), each falling
+back to its safe default, so `OIDC_LINK_BY_EMAIL=1` or `TRUE` now turns
+linking on where #2145 took only the exact `true`. Docs: the restore drill
+runs the secret key prompt in a subshell, since Compose prefers a shell
+variable over `.env` and a later `up -d` gave the app the old bucket's key;
+SELF-HOSTING.md gains "Updating to 4.2.x" for the signature check (on by
+default, refusing a public client with HS256 and Keycloak's realm-key HS256);
+the move steps start the app alone first to fix Admin > Backups. Not done:
+restart-free switching (the issue suggested saying no restart is needed, but
+the switches are environment variables, which a container only picks up when
+it is recreated).
+
+v4.2.x back-channel logout (2026-12-07, `feat/oidc-backchannel-logout`,
+#2142, #2163). The provider posts a logout token to
+`/login/oidc/backchannel-logout` (OpenID Connect Back-Channel Logout 1.0).
+The patch line takes no migrations, so there is no session-to-`sid` link:
+the token is matched on (issuer, `sub`) in `user_identities` and every live
+session of that account is revoked. Revoking outside apps and personal tokens
+too (`endOtherAccess`) was considered and left out: a provider logout ends a
+browser sign-in, and those credentials were never tied to it, so the logout
+does what a sign-out does. A `sid`-only token gets 400, not a silent 200,
+since the spec's 200 means the logout was done; registering
+`backchannel_logout_session_required` makes no difference, as the `sid` is
+ignored whenever a `sub` is present. The token's `typ` may be `logout+jwt`,
+`JWT` or absent (section 2.6 does not require explicit typing, and an ID
+token is kept out by the events and `nonce` checks); an explicit other type
+is refused. `exp` is optional in older providers, so `iat` must be at most
+five minutes old, and a `jti` already acted on within that window gets 200
+with nothing done (a 400 at first, but a provider that lost the first 200 and
+resent would then mark a done logout failed), from an in-memory map capped at
+10,000 entries, remembered for the age plus twice the clock tolerance and a
+minute (per process; a repeat on another
+replica only signs the same account out again). A `jti` is remembered only
+after the logout is done, so a provider can resend after a failure. No rate
+limit: one would risk dropping real logouts, and the key list refetch is
+bounded instead. That is #2163, from the #2160 review: jose keeps no failure
+time and stops using its keys after ten minutes even when a refetch fails, so
+while the key list was down every post would have made the app fetch it.
+`keySet` now records the last failure and does not fetch again for 30
+seconds, and while the list is down it verifies with the keys of the last
+fetch that worked, for up to an hour after that fetch. Whether a call fetched
+is read from jose itself: a counting `customFetch` for an attempt, and
+`coolingDown` turning on for a fetch that worked, so a key that cannot be
+imported from a fresh cache, or a cache hit, neither marks a failure nor
+moves the hour. With several audiences the token must carry `azp` naming the
+client, as an ID token must. The same review's other point:
+the `alg_not_allowed` hint now says to set `OIDC_CLIENT_SECRET` only when it
+is unset. RP-initiated logout (signing out of Codex also ending the provider
+session) stays out of scope.
+
+Provider sign-in linked to an existing account by verified email (2026-12-07,
+`feat/oidc-link-by-email`, #2145, follow-up to #2043). Opt-in
+`OIDC_LINK_BY_EMAIL=true` (only that exact value turns it on). The callback
+tries it after `signInWithIdentity` finds no identity and before `provision`,
+so linking ignores the signup mode (it makes no account).
+`linkByVerifiedEmail` normalises the claim with `providerEmail` (trim,
+lowercase, as sign-up stores it), needs `emailVerified === true` (already a
+strict boolean from `finishOidcFlow`, including the userinfo fallback for the
+same `sub`), refuses accounts that fail `gateAccount` before writing anything,
+then asks `emailLinkExclusion` (admin role, confirmed TOTP), and reuses
+`linkIdentity`, which already refuses a second identity at the same issuer and
+settles races with the unique indexes. Anything skipped falls through to the
+old path, so an excluded account sees the same "sign in another way, then
+connect" message. The owner is emailed (`providerConnectedEmail`) only when
+`effectiveSmtp` finds mail set up; a failed queue is logged and the sign-in
+goes on. There is no security event table, so the record is the `oidc.linked`
+log line with `"via":"email"`, plus `oidc.email_link_skipped` when an account
+matched but was left alone. Deferred: excluding moderators too, and an admin
+panel toggle (the provider is environment only). Passkeys do not count as
+two-factor for the exclusion. Review hardening in the same PR: an admin's
+approval or "confirm email" marks an address verified without proof, so an
+account someone registered under another person's address could be handed that
+person's provider identity. A link by email runs with the users row locked
+and, in the same transaction, calls `endOtherAccess(tx, userId, null)`
+(sessions, app grants, personal tokens, sign-in links), revokes `email_change`
+tokens and clears `pending_email`. That does not take such an account back:
+its password and passkeys keep working, and wiping them was rejected because
+rightful members would lose them. The real control is the SELF-HOSTING.md
+warning to approve or confirm only addresses known to be the person's (no
+column was added, since 4.2.x takes no migrations). A claim with any non-ASCII
+character is never matched (reason `non_ascii`), since lowercasing turns
+U+212A into k. A callback that loses the race to a concurrent one for the same
+identity looks the identity up again rather than falling through to sign-up.
+
+v4.2.x ID token signatures checked (2026-12-07,
+`feat/oidc-id-token-signatures`, #2136, follow-up to #2043). openid-client's
+own check (`enableNonRepudiationChecks`) was backed out in #2095 because it
+refuses tokens signed with the client secret (HS256) and fails outright on
+trouble fetching the keys, so `finishOidcFlow` now calls `verifyProviderJwt`
+(oidc.ts), built on `jose` (now a direct dependency, the same 6.3.0
+openid-client pulls in). Public-key algorithms are checked against a
+`createRemoteJWKSet` for the discovered `jwks_uri`, one per discovered
+configuration in a WeakMap (jose caches ten minutes and refetches on an
+unknown `kid`, at most every thirty seconds; five-second timeout, the same as
+discovery). A plain-http `jwks_uri` is taken only when the issuer is itself
+plain http on a loopback address. HS256/384/512 use the client secret, which
+`discover` now also passes as client metadata so the configuration carries it
+(the token endpoint still gets it by Basic auth). Only algorithms in
+`id_token_signing_alg_values_supported` (RS256 when absent) are taken, never
+`none`, and the logged alg is cut to 32 characters. Edge cases a real key
+list throws up: a token with no `kid` against several fitting keys tries each,
+skipping a key that fails for any reason other than a claim (jose checks
+claims only after the signature holds), so a too-short RSA key before the
+right one does not refuse the token; a token naming a `kid` the list does not
+have is tried against the list's keys that carry no `kid`; and a signature
+failure re-reads the list once when jose is not cooling down, for a provider
+that replaced its one kid-less key or reused a `kid`. Refusals throw
+`ProviderJwtError` with a `reason` (`bad_signature`, `jwks_unavailable`,
+`alg_not_allowed`, `invalid_claims`), which `oidcErrorFields` logs as `code`,
+with a `hint` naming the fix (set `OIDC_CLIENT_SECRET`, give the provider a
+signing key, or the switch), on the existing `login.failed` and
+`oidc.link_failed` lines; the person sees the usual "failed" text.
+
+Review (MEDIUM) found the check would lock out two setups that worked before,
+whose provider-made accounts have no password: a public client (no
+`OIDC_CLIENT_SECRET`) whose provider signs with HS256, and Keycloak with HS256
+ID tokens, which it signs with a realm HMAC key rather than the client secret
+(answers on the Keycloak forum and mailing list say so). So
+`OIDC_VERIFY_ID_TOKEN_SIGNATURE=false` turns the check off; it is on by
+default and lives in `idTokenSignatureCheckOn` and its one caller, so it is
+easy to drop. Discovery warns once (`oidc.id_token_uncheckable`) when the
+provider lists only HS algorithms and no secret is set. The fake provider now
+takes a key list (several keys, optional `kid`, RSA, P-256 and Ed25519) and
+HS384/HS512, and the round trips cover each case above, including rotation
+(the clock is moved past jose's thirty-second cooldown). openid-client already
+checks the algorithm against the provider's list for ID tokens, so the list
+check in the verifier matters mostly for the logout tokens #2142 will pass
+through it. Serving the last good keys while the key list is down came with
+#2163 (see the back-channel logout note above). jose refuses RSA keys under 2048
+bits, so a provider with only such a key fails sign-in with `bad_signature`.
+
+Restore from the environment's bucket (v4.2.x, `fix/restore-source-bucket`,
+#2064). `scripts/restore-backup.ts` reads the same config as the backup job,
+so panel settings win over `BACKUP_S3_*`; on a new server whose panel already
+names its own bucket, there was no way to restore the old server's dumps
+short of clearing the panel. A `--from-env` flag now skips the database and
+reads only the environment, and the script always prints the bucket, endpoint
+and prefix before listing. Argument parsing, the config choice and that line
+live in `backups.ts` (`parseRestoreArgs`, `restoreBackupConfig`,
+`describeBackupSource`) so they have tests; the script itself stays thin.
+Review found (#2161) that `compose.yaml` gave `BACKUP_KEEP_*` to the worker
+only, so `run-backup.ts` in the app container pruned with the 48-hour and
+30-day defaults; the app now gets them too.
+
+Timing tests run on their own (2026-12-07, `fix/parallel-test-timing`, #2158).
+After #2149, tests that assert wall-clock time (mcp-endpoint, markers,
+marker-remap, oidc-link, the import tests) and the pg_dump round trip in backups failed
+under the load of four files at once. A second Vitest project, `serial`, runs
+those files one at a time once the parallel group is done (`sequence.groupOrder`),
+which adds about a minute. A new test that asserts a time limit goes in
+`serialFiles` in vite.config.ts. The backup test also empties what earlier
+files left in its worker's database, since it dumps and restores all of it.
+
+CI test job sped up (2026-12-07, `ci/faster-quality-job`, #2148). The
+"Lint, check, unit, build" job had grown to 15-19 minutes, 15 of them in
+Vitest running one file at a time because every integration file shared one
+test database. Each Vitest worker now gets its own database (the worker id is
+appended to the name in `tests/integration/test-db.ts`), so files run in
+parallel; creating them at once can hit Postgres refusing to copy a template
+that another creation is copying, so that refusal is retried. Two test
+queries that counted or cancelled backends by application name alone now also
+match on the current database, so a parallel file cannot see another's. The
+job is split into "Lint, check, build" and "Unit and integration tests", the
+CI database runs without fsync, and Vitest's file durations are cached so the
+slowest files start first. In lock-order, most of the time was spent seeding
+each scenario, and most of that went on four mention rebuilds that each
+reloaded the same universe context; they now share one. No test was removed:
+the slow files cover lock ordering, writer text and MCP behaviour. Watch for:
+a few mcp-endpoint tests assert wall-clock time (under 400 or 1000 ms), and
+one went over with six workers locally; the default worker count passed every
+run.
+
+v4.2.0 sign-in racing a passkey removal or provider disconnect (2026-12-06,
+`fix/oidc-signin-race`, #2109, part of #2043). A provider or passkey sign-in
+that found its identity or credential before a removal committed could still
+make its session just after the removal signed out every other one. Both now
+make the session through `createSessionIfMethodRemains` (sign-in.ts): one
+transaction that locks the users row (`lockedMethodRemains` in
+sign-in-methods.ts, the same row and order as `lockSignInMethods`, so no new
+deadlock), checks the identity (issuer, subject, user) or passkey (credential
+id, user) is still there, and only then inserts the session. Refused, the
+provider callback answers with the usual "failed" text and the passkey route
+with "That passkey was not recognised.", logged as `login.failed` reason
+`identity_removed` and `login.passkey_failed` reason `passkey_removed`. The
+check takes the row FOR NO KEY UPDATE, which still waits behind the
+removal's FOR UPDATE but not behind inserts that reference the users row. `continueSignIn` takes the identity as an optional
+fifth argument for the provider path only (an overload, so password and link
+callers are unchanged), and `createSession` now accepts a transaction.
+Password, link and the two-factor step are unchanged: neither removal touches
+them, and provider and passkey sign-in never defer to the two-factor step,
+so no session can come from a removed method later. The test
+(sign-in-removal-race.test.ts) holds only the users row lock on its own
+connection, waits until the real callback or passkey route has found its
+method and is blocked behind that lock (polled from a second connection,
+since `pg_stat_activity` inside a transaction keeps its first snapshot), then
+deletes the identity or passkey, commits, and checks no session exists; it builds a real P-256 passkey assertion. Both
+cases failed before the change.
+
+v4.2.0 OIDC staging review low findings (2026-12-06, `fix/oidc-lows`, #2082
+#2083, part of #2043). openid-client 6 checks an ID token's signature only
+with `enableNonRepudiationChecks`, which the earlier notes and comments
+assumed it always did. Turning it on was tried and backed out in review: it
+refuses ID tokens signed with the client secret (HS256, as Authentik without
+a signing key and some Keycloak setups send) and fails outright on trouble
+fetching the keys, a missing `kid` among several keys or a small RSA key, so
+such a provider would stop signing anyone in, provider-only accounts
+included. The ID token comes straight from the token endpoint over TLS, which
+OpenID Connect Core 3.1.3.7 lets the code flow rely on instead, so the
+signature stays unchecked and the comments now say so; the fake provider can
+sign with HS256 and the client secret, and a test shows such a provider signs
+in. Disconnecting a provider and removing a
+passkey now end, in the removal's transaction, what a password change ends:
+every other session, sign-in links, outside apps and personal tokens. That
+moved into `endOtherAccess` (account.ts), which `setAccountPassword` and
+`resetPassword` use too; disconnecting also deletes this browser's reauth
+grant, so connecting again always asks for the password and the help articles
+can say so in one sentence. A missing `auth_time` (required by OIDC when
+`max_age` is sent) is told apart from a stale one: reason and code
+`no_auth_time`, with text that sends the person to whoever runs the instance.
+A failed provider confirmation now leaves its code in a one-time
+`reauth_result` cookie (path `/account`) instead of `?reauth_error=`, so it
+does not come back on a reload, and the success redirect lost its `?reauth=ok`,
+which nothing read. ReauthField sends `reauthGrant=1` while it hides the
+password for a grant, so a grant that ran out before the form was sent gets
+"Your confirmation ran out" instead of a wrong-password answer; that and an
+empty password spend no throttle slot. With a grant, Delete my account and
+Turn off two-factor show a required "I understand" tick in place of the
+password (the confirm dialog needs JavaScript), and `reconfirm` refuses a
+grant-confirmed request without it. A password typed into a form that showed
+the field (not in grant mode) is checked through the throttle even while a
+grant is live, so a wrong one is refused and the tick cannot be skipped by
+typing anything; the right one needs no tick. Provider emails are trimmed and
+lowercased by `providerEmail`, and a blank ID token email falls back to
+userinfo. A provider or passkey sign-in that had already found the identity
+or credential when it was removed could still finish and create a session
+just after `endOtherAccess` ran; that was closed later the same day (#2109,
+see the note above). The stranded-account text is one constant in `#lib/reauth`.
+The two optional items went in too (#2094): the admin user list shows a "No
+password" pill (`hasPassword` from `listAllUsers`, the same test as
+`isPasswordSet`), and the userinfo request gives up after two seconds.
+openid-client takes a fetch per configuration, not per call, so
+`userinfoTimeoutFetch` is set on the configuration after discovery and adds
+`AbortSignal.timeout` only for a URL equal to the userinfo endpoint, combined
+with the request's own signal; every other request keeps the five-second
+configuration timeout.
+
+v4.2.0 OIDC staging review round 1 fixes (2026-12-06, `fix/oidc-round1`,
+#2074 #2075 #2076 #2077, part of #2043). The main one (#2075): a passkey
+counted as a way in when disconnecting the provider, but the account actions
+confirm only with a password or a fresh provider sign-in, so an account with
+no password that disconnected its provider (or whose `OIDC_ISSUER` the admin
+changed) kept every protected form disabled. `sign-in-methods.ts` now reads
+identities with a `usable` flag (issuer is the configured one; it took
+`isConfiguredIssuer` from oidc.ts to avoid a cycle, and callers pass the
+settings in), `anotherMethodRemains` counts only usable identities, and
+`identityRemoval` refuses the last usable identity of an account with no
+password ("Set a password first") whatever passkeys it has. The row lock
+stays. Security shows per identity whether it can go, and `ReauthPanel` shows
+a notice pointing to "Forgot your password?" when an account has neither a
+password nor a usable provider, instead of silently disabled forms; the
+Connect button is disabled then too. Delete my account and Turn off two-factor
+take the shared `confirmSubmit` danger dialog (plain forms, so they still post
+without JavaScript); Sign out all other sessions was left as it is (#2076).
+Connecting now sends `max_age=0` and the callback refuses a sign-in whose
+`auth_time` is outside the round trip (new link code `stale`), and the linked
+message names the provider email. `oidcSettings` is null with a logged
+`oidc.config_invalid` (`app_secret`) when `APP_SECRET` is unset, since the
+challenge cookie is sealed with it. With no `email` in the ID token the
+callback asks userinfo (`fetchUserInfo` with the ID token's `sub`, checked
+again by hand); a failed call is logged and read as no email rather than
+failing the sign-in, which an existing account does not need. One helper,
+`providerEmail` (address check, 254 character cap), cleans the email when an
+identity is linked and when identities are listed, which covers the reset page
+and Security. The fake provider gained a userinfo endpoint and a random key id
+per start. Wording that assumed a password (two-factor off line, the admin
+Reset 2FA dialog), the help articles, SELF-HOSTING, README, `.env.example` and
+the design doc were brought in line, and the provider and passkey rows on
+Security lost their inline styles for `.settings-actions.start` and
+`.input.short`.
+
+v4.2.0 OIDC lane 4, docs and end-to-end tests (2026-12-06,
+`feat/oidc-docs-e2e`, #2047 #2065 #2070, part of #2043). The help article
+`sign-in-provider` is the one place for what a writer does with a provider
+(signing in, connect and disconnect, new accounts by sign-up mode, accounts
+without a password, confirming changes through the provider); after lane 3
+merged, its provider paragraphs in `security.md` moved there and Security keeps
+pointers. Operator setup is in `docs/SELF-HOSTING.md` (variables, a generic
+client checklist including that `email`, `email_verified` and `auth_time` must
+be in the ID token since there is no userinfo call, a warning to use only a
+provider whose `email_verified` can be trusted, how accounts are matched and
+made, a Pocket ID walk-through), with a short version in the README and
+`.env.example`; `compose.yaml` had not passed the `OIDC_*` variables to the
+app, and now does. The fake provider from the integration tests gained a
+browser sign-in form at `/authorize` (any subject and email, marked verified,
+`auth_time` now) and a fixed-port option; `e2e/oidc-provider.ts` runs it as a
+second Playwright web server on the preview port plus 200, with the preview
+server's `OIDC_*` pointed at it. That configures a provider for every spec,
+which adds the provider block to Security's contents list
+(`settings-column.spec.ts`). Two journeys: connect, sign in, disconnect on a
+seeded account; and a new account through the provider under the default
+approval mode, approved in the database, which confirms with the provider and
+sets its first password with no password typed, proving the reauth grant
+survives the round trip. Open mode stays in the integration tests: the
+sign-up mode is instance-wide and switching it would race `signup.spec.ts` and
+`landing.spec.ts`. The Connect form applies only the result on success,
+disables its button while a submit is in flight, and leaves with
+`location.replace` like the reauth panel, so going back skips the page that
+said it was leaving (a first version cleared the line on a back/forward cache
+restore, which Playwright's Chromium never exercised). Also from review: the
+reset page shows a provider identity's email only when it looks like an
+address, one wording ("under Sign-in provider in Account > Security") on that
+page and in the docs, the design doc's sign-in link wording, `REAUTH_LIMIT` in
+the throttle tests, and a test that refusals of a password-less account spend
+no throttle slots. The similar-stories e2e was order dependent (its tag on two
+of three listed stories scores ln 3/2, under the minimum) and now publishes a
+fourth story. Deferred: RP-initiated and back-channel logout, as in the design.
+
+v4.2.0 OIDC lane 3, new accounts, password-optional accounts and provider
+reauth (2026-12-06, `feat/oidc-accounts`, #2046 #2059, part of #2043).
+Provisioning lives in `provisionIdentity` (oidc.ts) and follows the signup mode
+the way `registerUser` does; the account and its identity go in one
+transaction, and a unique violation is told apart by looking the identity up
+afterwards: present means a concurrent callback made it (sign in to that one),
+absent means the email is taken. Only an email the provider vouches for
+(`email_verified === true`) makes an account. The first version also made one
+for an unchecked email and sent the usual confirmation link, but review found
+a pre-hijack: someone claims the victim's address at a provider that does not
+check it, the account is made unconfirmed, and when the victim later confirms
+it (or resets the password) the attacker still signs in through their provider
+identity. The unchecked path is now refused (`email_unverified`) with a
+message to confirm the address at the provider or sign up with a password and
+connect later, and `.env.example` and the help say the provider must verify
+email addresses. As defence in depth, the page after a password reset lists
+the connected providers with a line to disconnect any the owner did not
+connect (there is no reset-confirmation email to put it in). An email that
+already has an account gets the lane 1 "sign in another way, then connect"
+text, which tells someone the provider vouches owns that inbox that it has an
+account; a password reset tells the inbox the same. The
+sign-up form's limits moved into `signupAllowed` (signup.ts) so both paths
+share one budget, and its admin notification text into `signupNotification`.
+Invite-only and closed modes refuse before any email check, so they say
+nothing about addresses. `users.password_hash` became nullable (migration
+0140). `verifyPassword` takes a null hash, verifies the dummy hash for even
+timing and answers false; the readers are `verifyCredentials`,
+`verifyAccountPassword`, and `changePassword` / `requestEmailChange`, now thin
+wrappers over `setAccountPassword` / `startEmailChange`, which check nothing
+and are called by the account actions after the reauth gate. Admin create, the
+seed script, export and the upgrade seed never read a null hash. Password
+reset stays open to an account with no password: it is proven by the inbox,
+and the emailed sign-in link already signs that account in on the same proof,
+so refusing reset would protect nothing. Reauth: every former
+`verifyAccountPassword` gate (thirteen, counting passkey registration, the
+two outside-app gates and lane 2's connect and disconnect) now calls `checkReauth` (through `reconfirm` on the account page), which takes
+a live grant cookie first and only then the password; the shared throttle
+counts password attempts only, so using a grant spends no slots. An account
+with no password and no grant gets "Confirm it is you with X first", and
+`startReauth` with no provider connected says so. "Has a password" is one
+helper, `isPasswordSet` (password.ts).
+The account page's `startReauth` action starts a `reauth` round trip bound to
+the user id with `prompt=login` and `max_age=0` and a return page (`/account`
+sections only), and answers with the provider address for the page to open, as
+lane 2's connect does, since `form-action 'self'` stops some browsers following
+a redirect off-site after a form post (a first version used a GET link, which
+the policy does not cover, but one pattern for both is simpler). Both check
+the address is `https:` (or `http:` on a loopback host) before handing it to
+the page (#2065 item 1);
+the callback checks the challenge's account is the signed-in one, the identity
+is connected to it, and `auth_time` falls inside the round trip (60 seconds of
+clock difference), then sets `reauth_grant`: sealed, five minutes, bound to
+the account and the session. It was `SameSite=Strict` at first, which review
+caught: the callback is reached by a navigation from the provider's site, and
+the redirect that follows stays cross-site, so the browser withheld the grant
+and the panel never saw it. It is `Lax` now (the Origin check guards the
+POSTs that spend it), with a unit test on the options; an end-to-end test
+needs lane 4's fake provider in Playwright. A provider that ignores
+`prompt=login` and returns an old `auth_time` is refused with a message that
+says to sign out there and try again. Lane 1's polish (#2059): once a
+discovery has failed, the login page starts the retry in the background
+instead of waiting up to two seconds. Removing a way in (a passkey, or lane
+2's disconnect) now goes through `lockSignInMethods` (sign-in-methods.ts),
+which locks the users row, so two removals at once cannot leave an account
+with no password, passkey or identity; a test removes the last passkey and the
+identity at the same moment. A connect or re-confirmation callback that hits
+the per-address limit goes back to the account page instead of the login page.
+Deferred: invite-code entry on the provider path.
+
+v4.2.0 OIDC lane 2, connect and disconnect a provider (2026-12-06,
+`feat/oidc-connect`, #2045, part of #2043). Account > Security gains a Sign-in
+provider block, shown while a provider is configured or an identity is still
+connected, laid out like Passkeys. Connect is an enhanced form post to the
+`connectOidc` action, which runs `confirmIdentity` (the password through the
+shared reauth throttle, plus the authenticator code when two-factor is on, as
+for personal access tokens): a provider sign-in skips the code, so a borrowed
+session that knows the password must not be able to add one without it. The
+action then starts the lane 1 flow with purpose `link` and the account id in
+the sealed cookie and `prompt=login` (so a provider session left open on a
+shared browser is not connected silently), and answers with the provider's
+address, which the page opens: the page policy's `form-action 'self'` stops
+Chromium following a redirect off-site after a form post, the same reason the
+OAuth consent actions do it. The callback hands a `link` challenge to
+`finishLink` before the sign-in path, which refuses unless the signed-in
+account is the one in the challenge, and `linkIdentity` stores (issuer,
+subject, email) or says `taken` (another account holds it; the text names
+nobody) or `already_linked`; the unique indexes settle a race between the
+checks and the insert. The callback leaves the result code in a one-minute
+`oidc_link_result` cookie (path `/account`) and redirects to Security, which
+reads and clears it, so a crafted link cannot show a result. Disconnect asks
+for the password, like removing a passkey, and `unlinkIdentity` locks the
+account row and refuses while neither a password hash nor a passkey would
+remain, written that way so it holds once lane 3 makes `password_hash`
+nullable. Events are `oidc.linked`, `oidc.unlinked` and `oidc.link_failed`,
+with no codes or tokens. Deferred: passkey removal does not yet check for a
+remaining method (only reachable once accounts can lack a password, lane 3),
+and a callback over the per-address limit still lands on the login page in
+link mode.
+
+v4.2.0 OIDC lane 1, sign-in for connected accounts (2026-12-06,
+`feat/oidc-signin`, #2044, part of #2043). `openid-client` v6 does the
+protocol: discovery, the authorization URL, and the code exchange with its
+checks (state, the RFC 9207 `iss` parameter when sent or promised, PKCE, the
+ID token's issuer, audience, expiry and nonce; not its signature, which
+needs `enableNonRepudiationChecks`, see the low findings note above).
+Discovery is cached
+in the process; a failure is logged and hides the button for a minute before
+the next try, and the login page waits at most two seconds for a first answer.
+The token request names `${ORIGIN}/login/oidc/callback` rather than the request
+URL, so it matches the registered address behind a proxy. The issuer must be
+HTTPS except on a loopback host. The challenge cookie is sealed with
+`encryptSecret` (AES-GCM) rather than only signed, which keeps the PKCE
+verifier out of view; it carries a purpose and a user id, and the callback
+accepts only `signin` with no user for now, so the connect (lane 2) and reauth
+(lane 3) flows add their branch there. Its path is `/login/oidc`, so the start
+of a connect flow on the account page can still set it. Return-to rides on the
+existing `return_to` cookie, which survives the round trip. The account gates
+moved into `gateAccount` (auth.ts) and their messages into
+`ACCOUNT_GATE_MESSAGES` (sign-in.ts), now shared by the password form, the
+passkey endpoint and the callback; the per-address limit is the same
+`login:ip:` budget as the password form. An unknown identity gets one message
+whether or not its email belongs to an account here, so the callback is no
+email oracle; provisioning (lane 3) will have to decide what it says when the
+email is taken. `user_identities` cascades on account delete and has its
+`clear_asset_marks` trigger (the unused-image sweep refuses to run without
+one). Identities stay out of the account export, which holds authored content
+only. Tests run against a small loopback provider
+(`tests/integration/fake-oidc-provider.ts`, node:http and node:crypto) that
+later lanes can reuse. Deferred to the other lanes: connecting and
+disconnecting, provisioning, provider reauth, the help article.
+
 v4.1.0 account page, Save buttons on the Assistant forms (2026-12-01,
 `feat/account-assistant-save-buttons`, #2031 #2032 #2033). Identity, Endpoint,
 Models per role (with Tune) and Embeddings saved on every change, and every
