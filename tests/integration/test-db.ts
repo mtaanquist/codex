@@ -46,7 +46,8 @@ export async function ensureBuiltInRelationTypes(pool: pg.Pool) {
 // against any Postgres the environment provides without extra setup. Every
 // integration test file calls this in beforeAll. Workers create their own
 // databases at the same time, and Postgres refuses to copy the template while
-// another creation is copying it, so that refusal is retried. The end-to-end
+// another creation is copying it, so that refusal is retried (see
+// createDatabase). The end-to-end
 // global setup passes its own database in (see e2e/database.ts).
 export async function ensureTestDatabase(connectionString: string = TEST_DATABASE_URL) {
 	const url = new URL(connectionString);
@@ -55,21 +56,27 @@ export async function ensureTestDatabase(connectionString: string = TEST_DATABAS
 	const admin = new pg.Client({ connectionString: url.toString() });
 	await admin.connect();
 	try {
-		for (let attempt = 0; ; attempt++) {
-			const exists = await admin.query('select 1 from pg_database where datname = $1', [dbName]);
-			if (exists.rowCount !== 0) return;
-			try {
-				await admin.query(`create database "${dbName}"`);
-				return;
-			} catch (error) {
-				const code = (error as { code?: string }).code;
-				// 42P04: created meanwhile; 55006: template in use by another creation.
-				if (code === '42P04') return;
-				if (code !== '55006' || attempt >= 50) throw error;
-				await new Promise((resolve) => setTimeout(resolve, 100 + Math.random() * 200));
-			}
-		}
+		const exists = await admin.query('select 1 from pg_database where datname = $1', [dbName]);
+		if (exists.rowCount === 0) await createDatabase(admin, dbName);
 	} finally {
 		await admin.end();
+	}
+}
+
+// CREATE DATABASE, retried while another worker's creation is copying the
+// template (55006). A database created meanwhile under the same name (42P04)
+// counts as done.
+export async function createDatabase(admin: pg.ClientBase, name: string, owner?: string) {
+	const statement = `create database "${name}"${owner ? ` owner "${owner}"` : ''}`;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await admin.query(statement);
+			return;
+		} catch (error) {
+			const code = (error as { code?: string }).code;
+			if (code === '42P04') return;
+			if (code !== '55006' || attempt >= 30) throw error;
+			await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 150));
+		}
 	}
 }

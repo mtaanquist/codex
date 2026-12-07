@@ -37,7 +37,9 @@ export default defineConfig({
 		// under Playwright (see playwright.config.ts) and are excluded here.
 		include: ['src/**/*.{test,spec}.ts', 'tests/integration/**/*.{test,spec}.ts'],
 		// Test files run in parallel; each worker has its own test database (see
-		// tests/integration/test-db.ts), so their truncates do not race.
-		environment: 'node'
+		// tests/integration/test-db.ts), so their truncates do not race. Capped so
+		// a many-core machine stays inside Postgres's default 100 connections.
+		environment: 'node',
+		maxWorkers: 4
 	}
 });
