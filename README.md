@@ -138,7 +138,8 @@ instead of pulled, with every optional service wired up: bundled Caddy for
 TLS (`COMPOSE_PROFILES=caddy`), a local RustFS for image uploads
 (`COMPOSE_PROFILES=rustfs`), and off-site backups. `.env.example` lists
 every variable: SMTP for outgoing email, `ASSET_S3_*` for image uploads,
-`BACKUP_S3_*` for hourly database dumps to any S3-compatible bucket.
+`BACKUP_S3_*` for hourly database dumps to any S3-compatible bucket. The
+operator guide below explains each one.
 
 For the full operator guide - every variable, reverse-proxy examples for
 Caddy, nginx, and Traefik, email and storage setup, the backup and restore

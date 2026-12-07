@@ -84,7 +84,7 @@ seed.
 | `DATABASE_URL`      | yes              | dev local db            | PostgreSQL connection string. The bundled stack builds it from `POSTGRES_PASSWORD`.                                                                                                                                                                                                                                                                                                                                 |
 | `POSTGRES_PASSWORD` | yes (bundled db) | `codex`                 | Database password for the bundled `db` service. Set something strong.                                                                                                                                                                                                                                                                                                                                               |
 | `ORIGIN`            | yes (prod)       | `http://localhost:3000` | The public URL, scheme and any non-standard port included. Form posts that do not match it are rejected, and emailed links use it. The app and worker will not start without it (the bundled compose file sets the default for both). The app takes its address from `ORIGIN` alone: adapter-node's `PROTOCOL_HEADER`, `HOST_HEADER` and `PORT_HEADER` are set by the image's `server.js` and cannot be overridden. |
-| `APP_SECRET`        | recommended      | unset                   | Encrypts secrets at rest (SMTP password, two-factor secrets) and signs two-factor, passkey and sign-in provider challenges. Keep it stable; changing it makes stored secrets unreadable and breaks two-factor until re-enrolled. Without it, two-factor, passkeys and sign-in through a provider are unavailable and the panel cannot store an SMTP password.                                                       |
+| `APP_SECRET`        | recommended      | unset                   | Encrypts secrets at rest (SMTP password, two-factor secrets) and signs two-factor, passkey and sign-in provider challenges. Use a long random value and keep it stable; changing it makes stored secrets unreadable and breaks two-factor until re-enrolled. Without it, two-factor, passkeys and sign-in through a provider are unavailable and the panel cannot store an SMTP password.                           |
 | `APP_PORT`          | no               | `3000`                  | Host port the app publishes. The container always listens on 3000.                                                                                                                                                                                                                                                                                                                                                  |
 | `APP_BIND`          | no               | `127.0.0.1`             | Host address the app port is published on. Loopback lets only a proxy on the same host reach it. Change it only for a proxy on another machine, to an address that proxy alone can reach. Never publish the app port to the internet while `ADDRESS_HEADER` is set.                                                                                                                                                 |
 | `BODY_SIZE_LIMIT`   | no               | `15M`                   | Upload cap for the Node adapter. Images are capped at 10 MB regardless.                                                                                                                                                                                                                                                                                                                                             |
@@ -124,47 +124,52 @@ for the setup.
 ### Image storage (assets)
 
 Uploaded images go to an S3-compatible bucket and are served back through the
-app. Off until the endpoint, bucket, and both keys are set, here or in the
-admin panel's Usage and storage section. **Use a different bucket from the
+app. Off until the bucket and both keys are set, here or in the admin panel's
+Usage and storage section. **Use a different bucket from the
 backups** (see the warning below).
 
-| Variable                     | Default        | Notes                                                |
-| ---------------------------- | -------------- | ---------------------------------------------------- |
-| `ASSET_S3_ENDPOINT`          | unset          | Include the scheme. Empty disables uploads entirely. |
-| `ASSET_S3_REGION`            | `auto`         |                                                      |
-| `ASSET_S3_BUCKET`            | unset          | Required when the endpoint is set.                   |
-| `ASSET_S3_PREFIX`            | `codex-assets` | Key prefix inside the bucket.                        |
-| `ASSET_S3_ACCESS_KEY_ID`     | unset          | Required when the endpoint is set.                   |
-| `ASSET_S3_SECRET_ACCESS_KEY` | unset          | Required when the endpoint is set.                   |
+| Variable                     | Default        | Notes                                       |
+| ---------------------------- | -------------- | ------------------------------------------- |
+| `ASSET_S3_ENDPOINT`          | unset          | Include the scheme. Leave empty for AWS S3. |
+| `ASSET_S3_REGION`            | `auto`         |                                             |
+| `ASSET_S3_BUCKET`            | unset          | Required.                                   |
+| `ASSET_S3_PREFIX`            | `codex-assets` | Key prefix inside the bucket.               |
+| `ASSET_S3_ACCESS_KEY_ID`     | unset          | Required.                                   |
+| `ASSET_S3_SECRET_ACCESS_KEY` | unset          | Required.                                   |
 
 ### Off-site backups
 
-Scheduled database dumps to any S3-compatible bucket. Off until the endpoint,
-bucket, and both keys are set. The schedule and retention are below; the bucket
+Scheduled database dumps to any S3-compatible bucket. Off until the bucket and
+both keys are set. The schedule and retention are below; the bucket
 details can also be set in the admin panel's Backups section.
 
-| Variable                      | Default         | Notes                                      |
-| ----------------------------- | --------------- | ------------------------------------------ |
-| `BACKUP_S3_ENDPOINT`          | unset           | Include the scheme.                        |
-| `BACKUP_S3_REGION`            | `auto`          |                                            |
-| `BACKUP_S3_BUCKET`            | unset           | Required when the endpoint is set.         |
-| `BACKUP_S3_PREFIX`            | `codex-backups` | Key prefix inside the bucket.              |
-| `BACKUP_S3_ACCESS_KEY_ID`     | unset           | Required when the endpoint is set.         |
-| `BACKUP_S3_SECRET_ACCESS_KEY` | unset           | Required when the endpoint is set.         |
-| `BACKUP_CRON`                 | `0 * * * *`     | Schedule in UTC. Environment only.         |
-| `BACKUP_KEEP_RECENT_HOURS`    | `48`            | Keep every dump from the last N hours.     |
-| `BACKUP_KEEP_DAYS`            | `30`            | Then keep the newest per day, back N days. |
+| Variable                      | Default         | Notes                                       |
+| ----------------------------- | --------------- | ------------------------------------------- |
+| `BACKUP_S3_ENDPOINT`          | unset           | Include the scheme. Leave empty for AWS S3. |
+| `BACKUP_S3_REGION`            | `auto`          |                                             |
+| `BACKUP_S3_BUCKET`            | unset           | Required.                                   |
+| `BACKUP_S3_PREFIX`            | `codex-backups` | Key prefix inside the bucket.               |
+| `BACKUP_S3_ACCESS_KEY_ID`     | unset           | Required.                                   |
+| `BACKUP_S3_SECRET_ACCESS_KEY` | unset           | Required.                                   |
+| `BACKUP_CRON`                 | `0 * * * *`     | Schedule in UTC. Environment only.          |
+| `BACKUP_KEEP_RECENT_HOURS`    | `48`            | Keep every dump from the last N hours.      |
+| `BACKUP_KEEP_DAYS`            | `30`            | Then keep the newest per day, back N days.  |
 
 ### Optional bundled services
 
-| Variable            | Default               | Notes                                                                                                     |
-| ------------------- | --------------------- | --------------------------------------------------------------------------------------------------------- |
-| `COMPOSE_PROFILES`  | empty                 | `caddy` runs the bundled TLS proxy; `rustfs` runs a local bucket. Combine with a comma.                   |
-| `SITE_ADDRESS`      | `:80`                 | Caddy: a bare domain obtains TLS; `:80` serves plain HTTP. Set `ORIGIN` to match (`https://your.domain`). |
-| `HTTP_PORT`         | `80`                  | Caddy HTTP port.                                                                                          |
-| `HTTPS_PORT`        | `443`                 | Caddy HTTPS port.                                                                                         |
-| `RUSTFS_ACCESS_KEY` | `codex-rustfs`        | Credentials for the bundled RustFS; it creates the two buckets on first start.                            |
-| `RUSTFS_SECRET_KEY` | `codex-rustfs-secret` |                                                                                                           |
+| Variable            | Default               | Notes                                                                                                         |
+| ------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_PROFILES`  | empty                 | `caddy` runs the bundled TLS proxy; `rustfs` runs a local bucket. Combine with a comma.                       |
+| `SITE_ADDRESS`      | `:80`                 | Caddy: a bare domain obtains TLS; `:80` serves plain HTTP. Set `ORIGIN` to match (`https://your.domain`).     |
+| `HTTP_PORT`         | `80`                  | Caddy HTTP port.                                                                                              |
+| `HTTPS_PORT`        | `443`                 | Caddy HTTPS port.                                                                                             |
+| `RUSTFS_ACCESS_KEY` | `codex-rustfs`        | Credentials for the bundled RustFS; it creates the `codex-assets` and `codex-backups` buckets on first start. |
+| `RUSTFS_SECRET_KEY` | `codex-rustfs-secret` |                                                                                                               |
+
+To store images in the bundled RustFS, add `rustfs` to `COMPOSE_PROFILES` and
+set `ASSET_S3_ENDPOINT=http://rustfs:9000`, `ASSET_S3_BUCKET=codex-assets`, and
+the two `ASSET_S3_*` keys to the `RUSTFS_*` values. It keeps images on the same
+host, so use an external bucket for a real deployment.
 
 > **Keep assets and backups in separate buckets.** A restore writes the whole
 > database back, including the rows that point at uploaded images. If the

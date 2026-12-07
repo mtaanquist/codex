@@ -65,6 +65,14 @@ describe('effectiveSmtp', () => {
 		expect((await smtpView(db)).source).toBe('environment');
 	});
 
+	it('uses the defaults when compose passes port and from as empty strings', async () => {
+		process.env.SMTP_HOST = 'mail.env.test';
+		process.env.SMTP_PORT = '';
+		process.env.SMTP_FROM = '';
+		const config = await effectiveSmtp(db);
+		expect(config).toMatchObject({ port: 587, from: 'Codex <no-reply@localhost>' });
+	});
+
 	it('prefers stored settings over the environment and decrypts the password', async () => {
 		process.env.SMTP_HOST = 'mail.env.test';
 		await saveSmtp(db, {
