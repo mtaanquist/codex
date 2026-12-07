@@ -1,6 +1,21 @@
 import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
+
+// Files that assert how long something takes, or that time out under a
+// loaded machine (pg_dump, a held lock). They run one at a time after the
+// rest, so other files running alongside cannot slow them past their limits.
+const serialFiles = [
+	'tests/integration/backups.test.ts',
+	'tests/integration/import-story.test.ts',
+	'tests/integration/marker-remap.test.ts',
+	'tests/integration/markers.test.ts',
+	'tests/integration/mcp-endpoint.test.ts',
+	'tests/integration/oidc-link.test.ts',
+	'src/lib/import-markdown.test.ts',
+	'src/lib/server/import-ao3.test.ts',
+	'src/lib/server/import-document.test.ts'
+];
 
 export default defineConfig({
 	plugins: [
@@ -35,11 +50,29 @@ export default defineConfig({
 		// Unit tests live next to the code; integration tests (against a real
 		// throwaway Postgres) live under tests/integration. End-to-end tests run
 		// under Playwright (see playwright.config.ts) and are excluded here.
-		include: ['src/**/*.{test,spec}.ts', 'tests/integration/**/*.{test,spec}.ts'],
 		// Test files run in parallel; each worker has its own test database (see
 		// tests/integration/test-db.ts), so their truncates do not race. Capped so
 		// a many-core machine stays inside Postgres's default 100 connections.
 		environment: 'node',
-		maxWorkers: 4
+		maxWorkers: 4,
+		projects: [
+			{
+				extends: true,
+				test: {
+					name: 'parallel',
+					include: ['src/**/*.{test,spec}.ts', 'tests/integration/**/*.{test,spec}.ts'],
+					exclude: [...configDefaults.exclude, ...serialFiles]
+				}
+			},
+			{
+				extends: true,
+				test: {
+					name: 'serial',
+					include: serialFiles,
+					fileParallelism: false,
+					sequence: { groupOrder: 1 }
+				}
+			}
+		]
 	}
 });

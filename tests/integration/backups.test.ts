@@ -14,7 +14,12 @@ import {
 	type BackupStore
 } from '../../src/lib/server/backups';
 import type { Database } from '../../src/lib/server/auth';
-import { createDatabase, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import {
+	createDatabase,
+	ensureBuiltInRelationTypes,
+	ensureTestDatabase,
+	TEST_DATABASE_URL
+} from './test-db';
 
 let pool: pg.Pool;
 let db: Database;
@@ -60,6 +65,10 @@ beforeAll(async () => {
 	pool = new pg.Pool({ connectionString: TEST_DATABASE_URL });
 	db = drizzle(pool, { schema });
 	await migrate(db, { migrationsFolder: 'drizzle' });
+	// The round trip dumps and restores the whole database; what earlier files
+	// in this worker left behind only makes that slower.
+	await pool.query('truncate table users cascade');
+	await ensureBuiltInRelationTypes(pool);
 });
 
 beforeEach(async () => {
