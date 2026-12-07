@@ -10,6 +10,53 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.x ID token signatures checked (2026-12-07,
+`feat/oidc-id-token-signatures`, #2136, follow-up to #2043). openid-client's
+own check (`enableNonRepudiationChecks`) was backed out in #2095 because it
+refuses tokens signed with the client secret (HS256) and fails outright on
+trouble fetching the keys, so `finishOidcFlow` now calls `verifyProviderJwt`
+(oidc.ts), built on `jose` (now a direct dependency, the same 6.3.0
+openid-client pulls in). Public-key algorithms are checked against a
+`createRemoteJWKSet` for the discovered `jwks_uri`, one per discovered
+configuration in a WeakMap (jose caches ten minutes and refetches on an
+unknown `kid`, at most every thirty seconds; five-second timeout, the same as
+discovery). A plain-http `jwks_uri` is taken only when the issuer is itself
+plain http on a loopback address. HS256/384/512 use the client secret, which
+`discover` now also passes as client metadata so the configuration carries it
+(the token endpoint still gets it by Basic auth). Only algorithms in
+`id_token_signing_alg_values_supported` (RS256 when absent) are taken, never
+`none`, and the logged alg is cut to 32 characters. Edge cases a real key
+list throws up: a token with no `kid` against several fitting keys tries each,
+skipping a key that fails for any reason other than a claim (jose checks
+claims only after the signature holds), so a too-short RSA key before the
+right one does not refuse the token; a token naming a `kid` the list does not
+have is tried against the list's keys that carry no `kid`; and a signature
+failure re-reads the list once when jose is not cooling down, for a provider
+that replaced its one kid-less key or reused a `kid`. Refusals throw
+`ProviderJwtError` with a `reason` (`bad_signature`, `jwks_unavailable`,
+`alg_not_allowed`, `invalid_claims`), which `oidcErrorFields` logs as `code`,
+with a `hint` naming the fix (set `OIDC_CLIENT_SECRET`, give the provider a
+signing key, or the switch), on the existing `login.failed` and
+`oidc.link_failed` lines; the person sees the usual "failed" text.
+
+Review (MEDIUM) found the check would lock out two setups that worked before,
+whose provider-made accounts have no password: a public client (no
+`OIDC_CLIENT_SECRET`) whose provider signs with HS256, and Keycloak with HS256
+ID tokens, which it signs with a realm HMAC key rather than the client secret
+(answers on the Keycloak forum and mailing list say so). So
+`OIDC_VERIFY_ID_TOKEN_SIGNATURE=false` turns the check off; it is on by
+default and lives in `idTokenSignatureCheckOn` and its one caller, so it is
+easy to drop. Discovery warns once (`oidc.id_token_uncheckable`) when the
+provider lists only HS algorithms and no secret is set. The fake provider now
+takes a key list (several keys, optional `kid`, RSA, P-256 and Ed25519) and
+HS384/HS512, and the round trips cover each case above, including rotation
+(the clock is moved past jose's thirty-second cooldown). openid-client already
+checks the algorithm against the provider's list for ID tokens, so the list
+check in the verifier matters mostly for the logout tokens #2142 will pass
+through it. Not done: serving stale keys while the key list is down (beyond
+the ten-minute cache, sign-ins are refused). jose refuses RSA keys under 2048
+bits, so a provider with only such a key fails sign-in with `bad_signature`.
+
 Restore from the environment's bucket (v4.2.x, `fix/restore-source-bucket`,
 #2064). `scripts/restore-backup.ts` reads the same config as the backup job,
 so panel settings win over `BACKUP_S3_*`; on a new server whose panel already

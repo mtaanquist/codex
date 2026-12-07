@@ -223,6 +223,19 @@ describe('connecting a provider', () => {
 		}
 	});
 
+	it('refuses an ID token whose signature does not hold, and logs why', async () => {
+		const userId = await makeUser('forged-link@example.com');
+		provider.forgeIdTokens = 'other-key';
+		try {
+			expect(await connectAs(userId, { sub: 'sub-forged' })).toEqual(linked('failed'));
+		} finally {
+			provider.forgeIdTokens = null;
+		}
+		expect(await identitiesOf(userId)).toEqual([]);
+		const failed = logs.map((l) => JSON.parse(l)).find((l) => l.event === 'oidc.link_failed');
+		expect(failed).toMatchObject({ reason: 'provider_response', code: 'bad_signature' });
+	});
+
 	it('leaves the result in a cookie the Security page can read and clear', async () => {
 		const userId = await makeUser('flash@example.com');
 		const { jar, authorizeUrl } = await startConnect(userId);

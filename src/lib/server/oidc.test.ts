@@ -3,6 +3,7 @@ import {
 	accountReturnPath,
 	authorizationUrlAllowed,
 	challengeIsFor,
+	idTokenSignatureCheckOn,
 	OIDC_CHALLENGE_TTL_MS,
 	oidcErrorMessage,
 	oidcLinkMessage,
@@ -332,5 +333,17 @@ describe('userinfoTimeoutFetch', () => {
 		const { seen, base } = capture();
 		await userinfoTimeoutFetch(undefined, base)('https://id.example/userinfo', options);
 		expect(seen[0].signal).toBeUndefined();
+	});
+});
+
+describe('idTokenSignatureCheckOn', () => {
+	it('is on unless turned off in so many words', () => {
+		expect(idTokenSignatureCheckOn({})).toBe(true);
+		for (const value of ['', 'true', '1', 'yes', 'flase']) {
+			expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: value })).toBe(true);
+		}
+		for (const value of ['false', 'FALSE', ' 0 ', 'no', 'off']) {
+			expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: value })).toBe(false);
+		}
 	});
 });
