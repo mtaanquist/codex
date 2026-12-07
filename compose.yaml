@@ -4,8 +4,8 @@
 # let this stack terminate TLS instead.
 #
 # Defaults run out of the box on http://localhost:3000. Every variable is
-# documented in .env.example. Editor-hosted development uses
-# compose.dev.yaml (database only) instead.
+# listed in .env.example and explained in docs/SELF-HOSTING.md.
+# Editor-hosted development uses compose.dev.yaml (database only) instead.
 name: codex
 
 # Docker keeps container logs forever by default; cap each service at three

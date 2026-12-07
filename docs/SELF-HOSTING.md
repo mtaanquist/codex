@@ -86,8 +86,9 @@ seed.
 | `ORIGIN`            | yes (prod)       | `http://localhost:3000` | The public URL, scheme and any non-standard port included. Form posts that do not match it are rejected, and emailed links use it. The app and worker will not start without it (the bundled compose file sets the default for both). The app takes its address from `ORIGIN` alone: adapter-node's `PROTOCOL_HEADER`, `HOST_HEADER` and `PORT_HEADER` are set by the image's `server.js` and cannot be overridden. |
 | `APP_SECRET`        | recommended      | unset                   | Encrypts secrets at rest (SMTP password, two-factor secrets) and signs two-factor, passkey and sign-in provider challenges. Keep it stable; changing it makes stored secrets unreadable and breaks two-factor until re-enrolled. Without it, two-factor, passkeys and sign-in through a provider are unavailable and the panel cannot store an SMTP password.                                                       |
 | `APP_PORT`          | no               | `3000`                  | Host port the app publishes. The container always listens on 3000.                                                                                                                                                                                                                                                                                                                                                  |
-| `APP_BIND`          | no               | `127.0.0.1`             | Host address the app port is published on. Loopback lets only a proxy on the same host reach it. Change it only for a proxy on another machine, to an address that proxy alone can reach.                                                                                                                                                                                                                           |
+| `APP_BIND`          | no               | `127.0.0.1`             | Host address the app port is published on. Loopback lets only a proxy on the same host reach it. Change it only for a proxy on another machine, to an address that proxy alone can reach. Never publish the app port to the internet while `ADDRESS_HEADER` is set.                                                                                                                                                 |
 | `BODY_SIZE_LIMIT`   | no               | `15M`                   | Upload cap for the Node adapter. Images are capped at 10 MB regardless.                                                                                                                                                                                                                                                                                                                                             |
+| `WORKER_MEM_LIMIT`  | no               | `2g`                    | Memory cap for the worker container, which renders PDF exports. Raise it if PDF exports of long stories fail.                                                                                                                                                                                                                                                                                                       |
 
 ### Reverse proxy
 
@@ -156,14 +157,14 @@ details can also be set in the admin panel's Backups section.
 
 ### Optional bundled services
 
-| Variable            | Default               | Notes                                                                                   |
-| ------------------- | --------------------- | --------------------------------------------------------------------------------------- |
-| `COMPOSE_PROFILES`  | empty                 | `caddy` runs the bundled TLS proxy; `rustfs` runs a local bucket. Combine with a comma. |
-| `SITE_ADDRESS`      | `:80`                 | Caddy: a bare domain obtains TLS; `:80` serves plain HTTP.                              |
-| `HTTP_PORT`         | `80`                  | Caddy HTTP port.                                                                        |
-| `HTTPS_PORT`        | `443`                 | Caddy HTTPS port.                                                                       |
-| `RUSTFS_ACCESS_KEY` | `codex-rustfs`        | Credentials for the bundled RustFS; it creates the two buckets on first start.          |
-| `RUSTFS_SECRET_KEY` | `codex-rustfs-secret` |                                                                                         |
+| Variable            | Default               | Notes                                                                                                     |
+| ------------------- | --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_PROFILES`  | empty                 | `caddy` runs the bundled TLS proxy; `rustfs` runs a local bucket. Combine with a comma.                   |
+| `SITE_ADDRESS`      | `:80`                 | Caddy: a bare domain obtains TLS; `:80` serves plain HTTP. Set `ORIGIN` to match (`https://your.domain`). |
+| `HTTP_PORT`         | `80`                  | Caddy HTTP port.                                                                                          |
+| `HTTPS_PORT`        | `443`                 | Caddy HTTPS port.                                                                                         |
+| `RUSTFS_ACCESS_KEY` | `codex-rustfs`        | Credentials for the bundled RustFS; it creates the two buckets on first start.                            |
+| `RUSTFS_SECRET_KEY` | `codex-rustfs-secret` |                                                                                                           |
 
 > **Keep assets and backups in separate buckets.** A restore writes the whole
 > database back, including the rows that point at uploaded images. If the
@@ -173,6 +174,17 @@ details can also be set in the admin panel's Backups section.
 > production. The bundled RustFS keeps data on the same host, so it is for
 > testing, not disaster recovery; use an external provider (S3, B2, R2) for a
 > real deployment.
+
+### Development only
+
+`compose.dev.yaml` reads these. The test suites need nothing in `.env`; the
+README's Develop section lists their command-line overrides.
+
+| Variable                  | Default | Notes                                                                       |
+| ------------------------- | ------- | --------------------------------------------------------------------------- |
+| `DEV_DB_PORT`             | `5432`  | Host port of the dev database. If you change it, update `DATABASE_URL` too. |
+| `DEV_RUSTFS_PORT`         | `9000`  | Host port of the dev RustFS API. Update `ASSET_S3_ENDPOINT` to match.       |
+| `DEV_RUSTFS_CONSOLE_PORT` | `9001`  | Host port of the dev RustFS web console.                                    |
 
 ## Reverse proxy and TLS
 
