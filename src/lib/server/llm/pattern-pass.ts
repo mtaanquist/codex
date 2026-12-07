@@ -7,7 +7,9 @@ import type { Database } from '../auth.ts';
 import {
 	chapters,
 	reviewComments,
+	reviewSuggestions,
 	reviewThreads,
+	revisions,
 	scenes,
 	type PatternUnitState,
 	type ReviewFailure
@@ -747,7 +749,14 @@ export async function runPatternPass(
 				const scene = { ...byId.get(sceneId)!, ...current };
 				const task: ChatMessage = {
 					role: 'user',
-					content: buildPatternApplyMessage(pattern, scene, bodyChars, language, preferences)
+					content: buildPatternApplyMessage(
+						pattern,
+						scene,
+						bodyChars,
+						language,
+						preferences,
+						await stagedPatternEdits(db, pattern.threadId, sceneId)
+					)
 				};
 				try {
 					const result = await completeDetailed(
@@ -812,4 +821,36 @@ export async function runPatternPass(
 		}
 	}
 	return { notes, failures, capped, prior };
+}
+
+// The edits for this pattern still pending in a scene. Normally none: a scene
+// is asked about once. A round the spend cap stopped part-way leaves the scene
+// unmarked with some edits staged, and the continuation that asks again is
+// shown them so it does not stage them twice.
+async function stagedPatternEdits(
+	db: Database,
+	patternThreadId: string,
+	sceneId: string
+): Promise<{ quote: string; replacement: string }[]> {
+	const rows = await db
+		.select({
+			rangeStart: reviewSuggestions.rangeStart,
+			rangeEnd: reviewSuggestions.rangeEnd,
+			replacement: reviewSuggestions.replacement,
+			baseBody: revisions.bodyMd
+		})
+		.from(reviewSuggestions)
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewSuggestions.patternThreadId, patternThreadId),
+				eq(reviewSuggestions.sceneId, sceneId),
+				eq(reviewSuggestions.status, 'pending')
+			)
+		)
+		.orderBy(asc(reviewSuggestions.rangeStart));
+	return rows.map((row) => ({
+		quote: row.baseBody.slice(row.rangeStart, row.rangeEnd),
+		replacement: row.replacement
+	}));
 }

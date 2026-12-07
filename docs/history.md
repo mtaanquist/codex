@@ -10,6 +10,21 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review and index staging, review round 1 (2026-12-07, `fix/round1-review`).
+The resumed passes from #2187 asked for the full scaled budget each time, so
+a full-review scene could take 3 x 192 = 576 tool calls. A later pass on a
+budget-stopped scene now asks for one area's 64 (`focusedPassBudget(...,
+resumed)`, still halved by the minimal profile), so the worst case is 192 +
+64 + 64 = 320, or three times the account limit where that is higher. The
+resumed prompt no longer says every open note came from the stopped pass
+(earlier runs and the pattern pass add to it) and keeps the "leave no notes"
+line. A retry of the same job now drops the count of a scene edited since
+its stopped pass, as a continuation already did (`currentBudgetStops`). A
+pattern fix round the cap stopped part-way leaves its scene unmarked, and the
+continuation that asks again is now shown the edits already staged for that
+pattern in that scene (`stagedPatternEdits`), so it does not stage them
+twice. The account help says focused reviews get room of their own.
+
 Review note count at the spend cap (2026-12-07, `fix/review-spend-cap-count`,
 #2190). A pass that the spend cap stopped part-way had its staged notes left
 on the scene but out of the run's count. `SpendCapError` now carries `notes`,

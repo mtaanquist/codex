@@ -140,8 +140,11 @@ contacts a model on its own.
   in your work (read a scene, check a character, run a search) before it has
   to answer. The default is 20. A question about a whole chapter needs one
   lookup per scene, so raise it if replies say they ran out of lookups. Lower
-  it if your endpoint charges per request. It also applies to reviews. With
-  Fewer tools picked, the Assistant gets half this number.
+  it if your endpoint charges per request. It also applies to reviews, except
+  that a review checking Spelling and grammar, Prose and style, or Entities
+  and lore gets more room of its own: 64 lookups for each thing it checks, or
+  this number if it is higher. With Fewer tools picked, the Assistant gets half
+  this number, and half that room.
 - **Spend cap per background run**: the most one background review, summary
   update, pass suggesting details for the entries, or character arc may spend. Before
   each request to the model it works out what that request could cost with its

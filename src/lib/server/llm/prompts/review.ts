@@ -264,9 +264,9 @@ export function buildReviewMessage(
 	].filter(Boolean);
 	if (resumed && prior.length > 0) {
 		lines.push(
-			'Your last pass over this scene ran out of lookups before it finished. These notes are from that pass and are still open:',
+			'Your last pass over this scene ran out of lookups before it finished. These notes are still open on this scene, including the ones that pass left:',
 			...prior.map(priorLine),
-			'Carry on with the parts of the scene and the checks you had not covered yet. Do not repeat or rephrase these notes, and do not leave a new note on a passage one of them already covers.'
+			'Carry on with the parts of the scene and the checks you had not covered yet. Do not repeat or rephrase these notes, and do not leave a new note on a passage one of them already covers. If you have nothing new to add, leave no notes.'
 		);
 	} else if (prior.length === 0) {
 		lines.push(
@@ -902,7 +902,10 @@ export function buildPatternApplyMessage(
 	scene: PatternScene,
 	bodyChars: number,
 	language: LanguageSetting = NO_LANGUAGE,
-	preferences: PreferenceSetting = NO_PREFERENCES
+	preferences: PreferenceSetting = NO_PREFERENCES,
+	// Edits already staged for this pattern in this scene, by an earlier round
+	// the spend cap stopped part-way.
+	staged: { quote: string; replacement: string }[] = []
 ): string {
 	const body = scene.bodyMd.trim();
 	const text =
@@ -924,8 +927,14 @@ export function buildPatternApplyMessage(
 	}
 	lines.push(
 		`Below is the full text of one scene where it shows; it is all you need, so do not call get_scene. Stage a suggest_edit for each instance in this scene that you would change, keeping each change minimal and in the author's voice, ${withReason(preferences)}. Keep some variety on purpose: leave an instance alone where it helps the rhythm or clarity. Change nothing else.`,
-		'If no instance in this scene needs changing, reply with the single word "none" and stage nothing.',
-		patternSceneBlock({ ...scene, bodyMd: text })
+		'If no instance in this scene needs changing, reply with the single word "none" and stage nothing.'
 	);
+	if (staged.length) {
+		lines.push(
+			'You already staged these edits in this scene and they are still open. Do not stage them again or change the same passages:',
+			...staged.map((edit) => `- replace "${clamp(edit.quote)}" with "${clamp(edit.replacement)}"`)
+		);
+	}
+	lines.push(patternSceneBlock({ ...scene, bodyMd: text }));
 	return lines.join('\n');
 }
