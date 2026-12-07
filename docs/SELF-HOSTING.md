@@ -400,7 +400,8 @@ When the check fails, the sign-in is refused and the app logs `login.failed`
 `unusable_key` (the key list was read, but the key the token names cannot be
 used), `alg_not_allowed` or `invalid_claims`, and a `hint` saying what to
 change. The app also logs `oidc.id_token_uncheckable` once, when it first
-reads the discovery document, when it can tell the check will fail: with
+reads the discovery document (the first time someone opens the sign-in page
+after a start), when it can tell the check will fail: with
 `reason` set to `no_client_secret` when the provider lists only HS algorithms
 and `OIDC_CLIENT_SECRET` is unset, and to `no_key_list` when the provider
 lists a public-key algorithm but its `jwks_uri` is missing or is a plain
@@ -436,7 +437,9 @@ invalid setting), the address answers `404`.
   seconds for clock drift), not just the one that signed in through the
   provider: Codex does not record which provider session a Codex session came
   from. A sign-in after that is left alone, so a logout that arrives late
-  does not end it. Connected apps and
+  does not end it. Keep the provider's clock and this server's within 30
+  seconds of each other: with the provider's clock further behind, a
+  session made just before the logout can be left signed in. Connected apps and
   personal access tokens keep working, as they do when someone signs out.
 - The logout token must include the person's `sub` (most providers send it).
   A token with only a `sid` is refused with `400`, so the provider can show
@@ -454,7 +457,8 @@ invalid setting), the address answers `404`.
   app process, so with several app replicas a repeated token may be acted on
   once per replica, which only signs the same account out again.
 - Each logout is logged as `oidc.backchannel_logout` with an `outcome`:
-  `ended` (with the account id and how many sessions ended),
+  `ended` (with the account id, how many sessions ended, and the token's
+  `iat`),
   `unknown_subject` (no account here is connected to that provider account;
   the answer is still `200`), `replayed` (also `200`), or a refusal
   (`invalid_token` with a `code`, `no_subject`, `invalid_request`,
@@ -615,6 +619,7 @@ take a fresh dump first if there is anything live worth keeping.
    ignores the panel settings and uses only the `BACKUP_S3_*` variables,
    which you can set for this one run. A bare `-e NAME` passes the value
    from your shell, so the secret key stays out of your shell history. The
+   snippet is for bash or zsh. The
    parentheses run it all in a subshell, so the key is gone from your shell
    afterwards: Compose prefers a shell variable over `.env`, and a later
    `docker compose up -d` in the same shell would otherwise give the app and
@@ -638,9 +643,12 @@ take a fresh dump first if there is anything live worth keeping.
 
    The restore also brings back the backup settings saved in the admin panel
    of the server the dump came from. After restoring another server's dump,
-   start only the app (`docker compose up -d app`), open **Admin > Backups**,
-   and set this server's own bucket and prefix again if it shows the old
-   server's. Then start the worker.
+   start the app without the worker (`docker compose up -d app caddy` if you
+   use the bundled Caddy, or `docker compose up -d app` and your own proxy),
+   open **Admin > Backups** at your `ORIGIN`, and set this server's own
+   bucket and prefix again if it shows the old server's. The app alone
+   listens only on `127.0.0.1:3000`, and signing in there fails the `ORIGIN`
+   check, so go through the proxy. Then start the worker.
 
    This downloads the dump from the bucket, then replaces the application
    data in `DATABASE_URL` with it in one transaction: if anything fails, the
@@ -767,19 +775,23 @@ restore a dump from the old server's backup bucket into it. Do not run
    below, or copy the buckets to an external bucket with `rclone`.
 
 5. On the new server, start only the database, restore, then start the app
-   on its own:
+   without the worker:
 
    ```bash
    docker compose up -d db
    docker compose run --rm app node scripts/restore-backup.ts latest
-   docker compose up -d app
+   docker compose up -d app caddy
    ```
+
+   Leave out `caddy` if you do not use the bundled Caddy, and start your own
+   proxy instead: the app alone listens only on `127.0.0.1:3000`, and signing
+   in there fails the `ORIGIN` check.
 
    If your backups are in the bundled bucket, start it with the database
    (`docker compose up -d db rustfs`). On a database the app has not started
-   on yet, the script first prints `Could not read configuration from the database (...);
-falling back to the BACKUP_S3_* environment variables.` That is expected:
-   the tables do not exist until the app starts.
+   on yet, the script first prints "Could not read configuration from the
+   database (...); falling back to the BACKUP_S3_* environment variables."
+   That is expected: the tables do not exist until the app starts.
 
    Then, as at the end of the restore drill, open **Admin > Backups** and set
    this server's own bucket and prefix again if it shows the old server's.
@@ -898,10 +910,17 @@ that worked on 4.2.0 are refused:
 - a provider that signs HS256 ID tokens with a key of its own rather than the
   client secret, as Keycloak does with a realm HMAC key.
 
+Sign-in is also refused when the provider signs ID tokens with a key type
+Codex does not take: an RSA key shorter than 2048 bits, or an Ed448 or
+secp256k1 (ES256K) key.
+
 People whose account was made through the provider have no password, so
-check this before you update. After updating, sign in once through the
-provider. If it is refused, the app logs `login.failed` with a `code` and a
-`hint`, and at start may log `oidc.id_token_uncheckable`. Give the provider an
+check this before you update: at the provider, look up which algorithm it
+signs ID tokens with for this client (RS256, ES256, HS256 and so on) and,
+for a public-key algorithm, which key it uses and that the key is one listed
+above. After updating, sign in once through the provider. If it is refused,
+the app logs `login.failed` with a `code` and a `hint`, and the first time
+someone opens the sign-in page it may log `oidc.id_token_uncheckable`. Give the provider an
 RS256 signing key (or set `OIDC_CLIENT_SECRET` when the provider signs with
 the client secret), or set `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false` while you
 fix it.

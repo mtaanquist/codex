@@ -209,7 +209,9 @@ describe('a valid logout token', () => {
 		const revoked = new Map(rows.map((row) => [row.id, row.revokedAt !== null]));
 		expect(revoked.get(before.id)).toBe(true);
 		expect(revoked.get(after.id)).toBe(false);
-		expect(logoutLogs()).toEqual([expect.objectContaining({ outcome: 'ended', sessions: 1 })]);
+		expect(logoutLogs()).toEqual([
+			expect.objectContaining({ outcome: 'ended', sessions: 1, iat: now - 120 })
+		]);
 	});
 
 	it('ends a session made within the clock allowance after its iat', async () => {

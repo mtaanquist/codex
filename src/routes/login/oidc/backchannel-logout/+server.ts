@@ -34,7 +34,10 @@ const NO_STORE = { 'cache-control': 'no-store' };
 // soon as that much has been read.
 const MAX_BODY_BYTES = 64 * 1024;
 
-// The body as text, or null when it is longer than MAX_BODY_BYTES.
+// The body as text, or null when it is longer than MAX_BODY_BYTES. On
+// adapter-node, cancelling the stream of an oversized body drops the
+// connection (the client sees a reset, not the 400); the log line is still
+// written.
 async function readCapped(request: Request): Promise<string | null> {
 	const declared = request.headers.get('content-length');
 	if (declared !== null && !(Number(declared) <= MAX_BODY_BYTES)) return null;
@@ -120,7 +123,11 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (result.status === 'unknown_subject') {
 		log('info', 'unknown_subject', { sessions: 0 });
 	} else {
-		log('info', 'ended', { userId: result.userId, sessions: result.sessions });
+		log('info', 'ended', {
+			userId: result.userId,
+			sessions: result.sessions,
+			iat: logout.issuedAt
+		});
 	}
 	return new Response(null, { status: 200, headers: NO_STORE });
 };
