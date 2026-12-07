@@ -14,7 +14,7 @@ import {
 	type BackupStore
 } from '../../src/lib/server/backups';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { createDatabase, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 let pool: pg.Pool;
 let db: Database;
@@ -229,7 +229,7 @@ describe('pg_dump round trip', () => {
 		const restoreName = restoreUrl.pathname.slice(1);
 		try {
 			await admin.query(`drop database if exists "${restoreName}"`);
-			await admin.query(`create database "${restoreName}"`);
+			await createDatabase(admin, restoreName);
 			await restoreDumpFile(restoreUrl.toString(), dumpFile);
 			const restoredPool = new pg.Pool({ connectionString: restoreUrl.toString() });
 			// end() resolves before its clients finish closing, and the forced drop
@@ -378,7 +378,7 @@ describe('pg_dump round trip', () => {
 			await admin.query(`drop database if exists "${name}" with (force)`);
 			await admin.query(`drop role if exists "${role}"`);
 			await admin.query(`create role "${role}" login password 'restore'`);
-			await admin.query(`create database "${name}" owner "${role}"`);
+			await createDatabase(admin, name, role);
 			const superUrl = new URL(TEST_DATABASE_URL);
 			superUrl.pathname = `/${name}`;
 			const superClient = new pg.Client({ connectionString: superUrl.toString() });

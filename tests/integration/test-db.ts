@@ -2,10 +2,18 @@ import pg from 'pg';
 import { checkoutId } from '../checkout-id';
 
 // The name carries the checkout id so two worktrees running the suite at once
-// do not truncate each other's tables between tests.
-export const TEST_DATABASE_URL =
-	process.env.TEST_DATABASE_URL ??
-	`postgres://codex:codex@localhost:5432/codex_test_${checkoutId()}`;
+// do not truncate each other's tables between tests, and the Vitest worker id
+// so test files running in parallel each get a database of their own.
+function testDatabaseUrl(): string {
+	const url = new URL(
+		process.env.TEST_DATABASE_URL ??
+			`postgres://codex:codex@localhost:5432/codex_test_${checkoutId()}`
+	);
+	const worker = process.env.VITEST_POOL_ID;
+	if (worker) url.pathname = `${url.pathname}_w${worker}`;
+	return url.toString();
+}
+export const TEST_DATABASE_URL = testDatabaseUrl();
 
 // The built-in relation types are seeded by migration 0008, but any test
 // file that truncates universes with cascade wipes relation_types too (the
@@ -36,9 +44,11 @@ export async function ensureBuiltInRelationTypes(pool: pg.Pool) {
 
 // Create the throwaway test database if it is missing, so the suite runs
 // against any Postgres the environment provides without extra setup. Every
-// integration test file calls this in beforeAll; test files run serially
-// (see vite.config.ts), so there is no creation race. The end-to-end global
-// setup passes its own database in (see e2e/database.ts).
+// integration test file calls this in beforeAll. Workers create their own
+// databases at the same time, and Postgres refuses to copy the template while
+// another creation is copying it, so that refusal is retried (see
+// createDatabase). The end-to-end
+// global setup passes its own database in (see e2e/database.ts).
 export async function ensureTestDatabase(connectionString: string = TEST_DATABASE_URL) {
 	const url = new URL(connectionString);
 	const dbName = url.pathname.slice(1);
@@ -47,10 +57,26 @@ export async function ensureTestDatabase(connectionString: string = TEST_DATABAS
 	await admin.connect();
 	try {
 		const exists = await admin.query('select 1 from pg_database where datname = $1', [dbName]);
-		if (exists.rowCount === 0) {
-			await admin.query(`create database "${dbName}"`);
-		}
+		if (exists.rowCount === 0) await createDatabase(admin, dbName);
 	} finally {
 		await admin.end();
+	}
+}
+
+// CREATE DATABASE, retried while another worker's creation is copying the
+// template (55006). A database created meanwhile under the same name (42P04)
+// counts as done.
+export async function createDatabase(admin: pg.ClientBase, name: string, owner?: string) {
+	const statement = `create database "${name}"${owner ? ` owner "${owner}"` : ''}`;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await admin.query(statement);
+			return;
+		} catch (error) {
+			const code = (error as { code?: string }).code;
+			if (code === '42P04') return;
+			if (code !== '55006' || attempt >= 30) throw error;
+			await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 150));
+		}
 	}
 }

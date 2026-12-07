@@ -261,6 +261,10 @@ E2E_PORT=4173                     npm run test:e2e
 E2E_OIDC_PORT=4373                npm run test:e2e
 ```
 
+Unit and integration test files run in parallel, and each test worker adds its
+own suffix (`_w1`, `_w2`, ...) to the test database name, so the database user
+needs permission to create databases.
+
 The end-to-end run also starts a fake OpenID Connect provider
 (`e2e/oidc-provider.ts`) on its own port, 200 above the preview port unless
 `E2E_OIDC_PORT` says otherwise, and points the preview server's `OIDC_*`
