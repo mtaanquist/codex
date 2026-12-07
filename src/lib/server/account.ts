@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { sessions, users } from './db/schema';
 import { hashPassword, isPasswordSet, verifyPassword } from './password';
@@ -411,6 +411,30 @@ export async function revokeOwnSession(
 		.where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId), isNull(sessions.revokedAt)))
 		.returning({ id: sessions.id });
 	return Boolean(row);
+}
+
+// Signs the account out of every browser, as signing out on each one would.
+// Outside apps and personal access tokens are left alone. createdBefore: only
+// the sessions made before that time. Returns how many live sessions it
+// ended.
+export async function revokeAllSessions(
+	db: Database,
+	userId: string,
+	createdBefore?: Date
+): Promise<number> {
+	const rows = await db
+		.update(sessions)
+		.set({ revokedAt: sql`now()` })
+		.where(
+			and(
+				eq(sessions.userId, userId),
+				isNull(sessions.revokedAt),
+				sql`${sessions.expiresAt} > now()`,
+				createdBefore ? lt(sessions.createdAt, createdBefore) : undefined
+			)
+		)
+		.returning({ id: sessions.id });
+	return rows.length;
 }
 
 // "Sign out everywhere else": revokes all of the user's sessions but the one

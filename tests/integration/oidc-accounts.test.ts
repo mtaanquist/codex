@@ -569,6 +569,43 @@ describe('confirming with the provider', () => {
 		expect(jar.get(SESSION_COOKIE)).toBeUndefined();
 	});
 
+	it('refuses a confirmation whose ID token signature does not hold', async () => {
+		const me = await signedInUser('forged-reauth@example.com', 'forged-sub');
+		provider.forgeIdTokens = 'other-key';
+		try {
+			const { location, jar } = await confirm(me.locals, { sub: 'forged-sub', auth_time: now() });
+			expect(location).toBe('/account/security');
+			expect(jar.get(REAUTH_GRANT_COOKIE)).toBeUndefined();
+			expect(jar.get(REAUTH_RESULT_COOKIE)).toBe('failed');
+		} finally {
+			provider.forgeIdTokens = null;
+		}
+		const failed = logs.map((l) => JSON.parse(l)).find((l) => l.event === 'login.failed');
+		expect(failed).toMatchObject({ reason: 'provider_response', code: 'bad_signature' });
+	});
+
+	it('with the check turned off, confirms on a forged token while the key list is down', async () => {
+		const me = await signedInUser('switch-off-reauth@example.com', 'switch-off-sub');
+		process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE = 'false';
+		provider.forgeIdTokens = 'other-key';
+		provider.jwksStatus = 503;
+		try {
+			const { location, jar } = await confirm(me.locals, {
+				sub: 'switch-off-sub',
+				auth_time: now()
+			});
+			expect(location).toBe('/account/security');
+			expect(jar.get(REAUTH_RESULT_COOKIE)).toBeUndefined();
+			expect(
+				reauthGrantExpiry(jar.get(REAUTH_GRANT_COOKIE), me.userId, me.sessionId)
+			).not.toBeNull();
+		} finally {
+			delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
+			provider.forgeIdTokens = null;
+			provider.jwksStatus = 0;
+		}
+	});
+
 	it('goes back to the account page it started from, and only to one', async () => {
 		const me = await signedInUser('apps@example.com', 'apps-sub');
 		const claims = { sub: 'apps-sub', auth_time: now() };

@@ -8,7 +8,13 @@ import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
 import { ensureTestDatabase } from './test-db';
-import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
+import {
+	makeSigningKey,
+	startFakeProvider,
+	type FakeProvider,
+	type SigningKey
+} from './fake-oidc-provider';
+import { generateKeyPair, SignJWT, UnsecuredJWT } from 'jose';
 
 // Signing in through an outside OpenID Connect provider, end to end against a
 // fake provider on a loopback port and the test database: the start route,
@@ -42,10 +48,12 @@ const callbackRoute = await import('../../src/routes/login/oidc/callback/+server
 const loginPage = await import('../../src/routes/login/+page.server');
 
 let provider: FakeProvider;
+let firstKey: SigningKey;
 const ENV_KEYS = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_NAME'] as const;
 
 function configure(p: FakeProvider | null, name = 'Test ID') {
 	for (const key of ENV_KEYS) delete process.env[key];
+	delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
 	if (p) {
 		process.env.OIDC_ISSUER = p.issuer;
 		process.env.OIDC_CLIENT_ID = p.clientId;
@@ -141,6 +149,7 @@ beforeAll(async () => {
 	await ensureTestDatabase();
 	await migrate(db, { migrationsFolder: 'drizzle' });
 	provider = await startFakeProvider();
+	firstKey = provider.signingKey;
 });
 
 afterAll(async () => {
@@ -159,6 +168,16 @@ beforeEach(async () => {
 	provider.discoveryStatus = 0;
 	provider.issParameterSupported = false;
 	provider.signWithClientSecret = false;
+	provider.forgeIdTokens = null;
+	provider.signingAlgs = null;
+	provider.jwksStatus = 0;
+	provider.hmacAlg = 'HS256';
+	provider.hmacSecret = null;
+	provider.keys = [firstKey];
+	provider.signingKey = firstKey;
+	provider.omitKidFromToken = false;
+	provider.extraJwks = [];
+	provider.jwksUri = undefined;
 	logs = [];
 	vi.spyOn(console, 'log').mockImplementation((line: string) => void logs.push(String(line)));
 	vi.spyOn(console, 'error').mockImplementation((line: string) => void logs.push(String(line)));
@@ -433,9 +452,8 @@ describe('refusals', () => {
 		expect(await sessionCount(userId)).toBe(0);
 	});
 
-	// The ID token comes straight from the token endpoint over TLS, so its
-	// signature is not checked (OpenID Connect Core 3.1.3.7), and a provider
-	// that signs with the client secret works like one with its own keys.
+	// openid-client's own signature check refuses this; verifyProviderJwt
+	// checks it with the client secret instead.
 	it('signs in with a provider that signs ID tokens with the client secret', async () => {
 		const userId = await makeUser('hs256@example.com');
 		await connect(userId, 'sub-hs256');
@@ -502,5 +520,435 @@ describe('user_identities', () => {
 		await connect(a, 'sub-gone');
 		await db.delete(users).where(eq(users.id, a));
 		expect(await db.select().from(userIdentities)).toHaveLength(0);
+	});
+});
+
+describe('the ID token signature', () => {
+	function failure() {
+		return logs.map((l) => JSON.parse(l)).find((l) => l.event === 'login.failed');
+	}
+
+	async function signsIn(email: string, subject: string) {
+		const userId = await makeUser(email);
+		await connect(userId, subject);
+		const { location } = await roundTrip({ sub: subject });
+		expect(location).toBe('/');
+		expect(await sessionCount(userId)).toBe(1);
+	}
+
+	async function refused(email: string, subject: string) {
+		const userId = await makeUser(email);
+		await connect(userId, subject);
+		expect((await roundTrip({ sub: subject })).location).toBe('/login?oidc_error=failed');
+		expect(await sessionCount(userId)).toBe(0);
+		return failure();
+	}
+
+	// Moves the clock past jose's thirty seconds between key list fetches.
+	function laterBy(ms: number) {
+		const later = Date.now() + ms;
+		vi.spyOn(Date, 'now').mockReturnValue(later);
+	}
+
+	it('signs in with a token signed by a key in the published list', async () => {
+		await signsIn('rs256@example.com', 'sub-rs');
+		expect(provider.hits.get('/jwks')).toBeGreaterThan(0);
+	});
+
+	it('takes RS256 when the provider lists no algorithms', async () => {
+		provider.signingAlgs = [];
+		await signsIn('default-alg@example.com', 'sub-da');
+	});
+
+	it.each([
+		['ES256', 'es256'],
+		['EdDSA', 'eddsa']
+	] as const)('signs in with a %s key', async (alg, name) => {
+		provider.signingKey = makeSigningKey(alg);
+		provider.keys = [provider.signingKey];
+		await signsIn(`${name}@example.com`, `sub-${name}`);
+	});
+
+	it.each(['HS384', 'HS512'] as const)('signs in with %s and the client secret', async (alg) => {
+		provider.signWithClientSecret = true;
+		provider.hmacAlg = alg;
+		await signsIn(`${alg.toLowerCase()}@example.com`, `sub-${alg}`);
+	});
+
+	it('signs in with a client secret longer than the hash block', async () => {
+		const main = provider;
+		provider = await startFakeProvider({ clientSecret: 's'.repeat(200) });
+		try {
+			configure(provider);
+			provider.signWithClientSecret = true;
+			provider.hmacAlg = 'HS512';
+			await signsIn('long-secret@example.com', 'sub-ls');
+		} finally {
+			await provider.close();
+			provider = main;
+		}
+	});
+
+	it('signs in with a token with no key id against a list of one key', async () => {
+		provider.signingKey = makeSigningKey('RS256', null);
+		provider.keys = [provider.signingKey];
+		await signsIn('kidless-one@example.com', 'sub-k1');
+	});
+
+	it('signs in with a token with no key id against several keys, by trying each', async () => {
+		provider.keys = [makeSigningKey(), provider.signingKey, makeSigningKey('RS256', null)];
+		provider.omitKidFromToken = true;
+		await signsIn('kidless-many@example.com', 'sub-km');
+	});
+
+	it('skips a key too short to use and goes on to the next one', async () => {
+		const good = makeSigningKey('RS256', null);
+		provider.keys = [makeSigningKey('RS256', null, 1024), good];
+		provider.signingKey = good;
+		await signsIn('short-key@example.com', 'sub-sk');
+	});
+
+	it('calls a single key too short to use unusable, without reading the list again (#2178)', async () => {
+		provider.signingKey = makeSigningKey('RS256', 'short-key', 1024);
+		provider.keys = [provider.signingKey];
+		const fetched = provider.hits.get('/jwks') ?? 0;
+		laterBy(31_000);
+		expect(await refused('short-only@example.com', 'sub-so')).toMatchObject({
+			reason: 'provider_response',
+			code: 'unusable_key'
+		});
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+	});
+
+	it('reads the list again once when a key too short to use is fixed under the same key id', async () => {
+		provider.signingKey = makeSigningKey('RS256', 'fixed-key', 1024);
+		provider.keys = [provider.signingKey];
+		laterBy(31_000);
+		expect(await refused('short-fixed@example.com', 'sub-sf')).toMatchObject({
+			code: 'unusable_key'
+		});
+		const fetched = provider.hits.get('/jwks') ?? 0;
+		provider.signingKey = makeSigningKey('RS256', 'fixed-key');
+		provider.keys = [provider.signingKey];
+		laterBy(62_000);
+		expect((await roundTrip({ sub: 'sub-sf' })).location).toBe('/');
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+	});
+
+	it('calls several keys with no key id unusable when none of them can be used', async () => {
+		provider.signingKey = makeSigningKey('RS256', null, 1024);
+		provider.keys = [makeSigningKey('RS256', null, 1024), provider.signingKey];
+		provider.omitKidFromToken = true;
+		expect(await refused('short-many@example.com', 'sub-sm')).toMatchObject({
+			code: 'unusable_key'
+		});
+	});
+
+	it('signs in with a token naming a key id the list leaves out', async () => {
+		const key = makeSigningKey('RS256', null);
+		provider.keys = [key];
+		provider.signingKey = { ...key, kid: 'named-only-in-the-token' };
+		await signsIn('kid-not-listed@example.com', 'sub-knl');
+	});
+
+	it('fetches the list again for a new key id after the provider rotates its key', async () => {
+		await signsIn('rotate@example.com', 'sub-rot');
+		const fetched = provider.hits.get('/jwks') ?? 0;
+		provider.signingKey = makeSigningKey();
+		provider.keys = [provider.signingKey];
+		laterBy(31_000);
+		const { location } = await roundTrip({ sub: 'sub-rot' });
+		expect(location).toBe('/');
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+	});
+
+	it('fetches the list again when a provider with one key and no key id replaces it', async () => {
+		provider.signingKey = makeSigningKey('RS256', null);
+		provider.keys = [provider.signingKey];
+		await signsIn('rotate-kidless@example.com', 'sub-rk');
+		provider.signingKey = makeSigningKey('RS256', null);
+		provider.keys = [provider.signingKey];
+		laterBy(31_000);
+		expect((await roundTrip({ sub: 'sub-rk' })).location).toBe('/');
+	});
+
+	it('refuses a token signed with a key that is not in the list', async () => {
+		provider.forgeIdTokens = 'other-key';
+		expect(await refused('forged@example.com', 'sub-f')).toMatchObject({
+			reason: 'provider_response',
+			code: 'bad_signature'
+		});
+	});
+
+	it('reads the list again at most once for a bad signature, then not for 30 seconds', async () => {
+		await signsIn('reload-limit@example.com', 'sub-rl');
+		const fetched = provider.hits.get('/jwks') ?? 0;
+		laterBy(31_000);
+		provider.forgeIdTokens = 'other-key';
+		const userId = await makeUser('reload-limit-2@example.com');
+		await connect(userId, 'sub-rl2');
+		expect((await roundTrip({ sub: 'sub-rl2' })).location).toBe('/login?oidc_error=failed');
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+		expect((await roundTrip({ sub: 'sub-rl2' })).location).toBe('/login?oidc_error=failed');
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+	});
+
+	it.each([
+		['for encryption', { use: 'enc' }],
+		['for another algorithm', { alg: 'RS384' }]
+	])(
+		'does not try a key listed without a key id but %s',
+		async (_label, listed: Record<string, string>) => {
+			const key = makeSigningKey('RS256', null);
+			provider.keys = [makeSigningKey()];
+			provider.extraJwks = [{ ...key.publicKey.export({ format: 'jwk' }), use: 'sig', ...listed }];
+			provider.signingKey = { ...key, kid: 'named-only-in-the-token' };
+			try {
+				expect(
+					await refused(`kidless-${listed.use ?? listed.alg}@example.com`, 'sub-ke')
+				).toMatchObject({ code: 'bad_signature' });
+			} finally {
+				provider.extraJwks = [];
+			}
+		}
+	);
+
+	it('refuses an unsigned token', async () => {
+		provider.forgeIdTokens = 'unsigned';
+		await refused('unsigned@example.com', 'sub-u');
+	});
+
+	// openid-client refuses these first, so the log does not carry our code.
+	it('refuses a token signed with an algorithm the provider does not list', async () => {
+		provider.signingAlgs = ['ES256'];
+		await refused('alg@example.com', 'sub-a');
+	});
+
+	it('refuses a client-secret token when the provider lists no algorithms', async () => {
+		provider.signWithClientSecret = true;
+		provider.signingAlgs = [];
+		await refused('hs-default@example.com', 'sub-hd');
+	});
+
+	it('refuses a client-secret token signed with a secret of the provider own', async () => {
+		provider.signWithClientSecret = true;
+		provider.hmacSecret = 'a key only the provider has';
+		const logged = await refused('own-secret@example.com', 'sub-os');
+		expect(logged).toMatchObject({ code: 'bad_signature' });
+		expect(logged.hint).toContain('OIDC_VERIFY_ID_TOKEN_SIGNATURE=false');
+	});
+
+	describe('a key list the app cannot use', () => {
+		const main = () => provider;
+		let saved: FakeProvider;
+		let other: FakeProvider;
+
+		beforeEach(async () => {
+			saved = main();
+			other = await startFakeProvider();
+			provider = other;
+			configure(provider);
+		});
+		afterEach(async () => {
+			provider = saved;
+			await other.close();
+		});
+
+		function warnings() {
+			return logs.map((l) => JSON.parse(l)).filter((l) => l.event === 'oidc.id_token_uncheckable');
+		}
+
+		it.each([
+			['missing', null],
+			['on plain http away from this machine', 'http://keys.example.com/jwks']
+		])('warns at discovery when it is %s, and refuses the sign-in', async (_label, uri) => {
+			provider.jwksUri = uri;
+			const logged = await refused(`jwks-${uri === null}@example.com`, 'sub-nk');
+			expect(logged).toMatchObject({ code: 'jwks_unavailable' });
+			expect(logged.hint).toContain('https://');
+			expect(warnings()).toEqual([expect.objectContaining({ reason: 'no_key_list' })]);
+		});
+
+		it('says nothing when the provider signs with the client secret, which is set', async () => {
+			provider.jwksUri = null;
+			provider.signWithClientSecret = true;
+			await signsIn('jwks-hs@example.com', 'sub-nkhs');
+			expect(warnings()).toEqual([]);
+		});
+	});
+
+	it('does not warn at discovery about a secret-only provider when the secret is set', async () => {
+		provider.signWithClientSecret = true;
+		await signsIn('hs-secret-set@example.com', 'sub-hss');
+		expect(logs.some((l) => l.includes('oidc.id_token_uncheckable'))).toBe(false);
+	});
+
+	it('refuses the sign-in when the key list cannot be read', async () => {
+		provider.jwksStatus = 503;
+		const logged = await refused('nojwks@example.com', 'sub-nj');
+		expect(logged).toMatchObject({ reason: 'provider_response', code: 'jwks_unavailable' });
+		expect(logged.hint).toContain('jwks_uri');
+	});
+
+	describe('for a public client and a provider that signs with a secret', () => {
+		const main = () => provider;
+		let publicProvider: FakeProvider;
+		let saved: FakeProvider;
+
+		beforeAll(async () => {
+			publicProvider = await startFakeProvider({ clientSecret: null });
+		});
+		afterAll(async () => {
+			await publicProvider.close();
+		});
+		beforeEach(() => {
+			saved = main();
+			provider = publicProvider;
+			provider.signWithClientSecret = true;
+			provider.hmacSecret = 'the provider secret';
+			configure(provider);
+		});
+		afterEach(() => {
+			provider = saved;
+			delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
+		});
+
+		// The discovery warning is logged once per process, so it is checked in
+		// this, the first discovery of such a provider.
+		it('warns at discovery, refuses the sign-in and names the fixes', async () => {
+			const logged = await refused('public-hs@example.com', 'sub-phs');
+			const warning = logs
+				.map((l) => JSON.parse(l))
+				.find((l) => l.event === 'oidc.id_token_uncheckable');
+			expect(warning).toMatchObject({ reason: 'no_client_secret' });
+			expect(logged).toMatchObject({ code: 'alg_not_allowed' });
+			expect(logged.hint).toContain('OIDC_CLIENT_SECRET');
+			expect(logged.hint).toContain('OIDC_VERIFY_ID_TOKEN_SIGNATURE=false');
+		});
+
+		it('signs in with the check turned off', async () => {
+			process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE = 'false';
+			await signsIn('public-hs-off@example.com', 'sub-phso');
+		});
+	});
+
+	it('does not warn at discovery about a public client when the provider lists RS256 too', async () => {
+		const main = provider;
+		provider = await startFakeProvider({ clientSecret: null });
+		try {
+			configure(provider);
+			provider.signingAlgs = ['HS256', 'RS256'];
+			await signsIn('public-rs@example.com', 'sub-prs');
+			expect(logs.some((l) => l.includes('oidc.id_token_uncheckable'))).toBe(false);
+		} finally {
+			await provider.close();
+			provider = main;
+		}
+	});
+
+	it('with the check turned off, takes a forged signature but keeps the other checks', async () => {
+		process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE = 'false';
+		try {
+			provider.forgeIdTokens = 'other-key';
+			await signsIn('switch-off@example.com', 'sub-so');
+			const userId = await makeUser('switch-off-nonce@example.com');
+			await connect(userId, 'sub-so-n');
+			expect((await roundTrip({ sub: 'sub-so-n', nonce: 'replayed' })).location).toBe(
+				'/login?oidc_error=failed'
+			);
+		} finally {
+			delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
+		}
+	});
+});
+
+describe('verifyProviderJwt', () => {
+	const now = () => Math.floor(Date.now() / 1000);
+	const claims = () => ({
+		iss: provider.issuer,
+		aud: provider.clientId,
+		sub: 's',
+		exp: now() + 60
+	});
+
+	async function config() {
+		const found = await oidc.oidcConfiguration();
+		if (!found) throw new Error('no configuration');
+		return found;
+	}
+
+	async function reason(promise: Promise<unknown>) {
+		try {
+			await promise;
+		} catch (err) {
+			expect(err).toBeInstanceOf(oidc.ProviderJwtError);
+			return (err as InstanceType<typeof oidc.ProviderJwtError>).reason;
+		}
+		throw new Error('expected a refusal');
+	}
+
+	function hs(alg: string, secret: string) {
+		return new SignJWT(claims()).setProtectedHeader({ alg }).sign(new TextEncoder().encode(secret));
+	}
+
+	it('returns the payload of a token signed with the client secret', async () => {
+		provider.signWithClientSecret = true;
+		const payload = await oidc.verifyProviderJwt(await config(), await hs('HS256', 'test-secret'));
+		expect(payload.sub).toBe('s');
+	});
+
+	it('refuses a client-secret token signed with another secret', async () => {
+		provider.signWithClientSecret = true;
+		expect(await reason(oidc.verifyProviderJwt(await config(), await hs('HS256', 'guess')))).toBe(
+			'bad_signature'
+		);
+	});
+
+	it('refuses alg none, even when the provider lists it', async () => {
+		provider.signingAlgs = ['RS256', 'none'];
+		const token = new UnsecuredJWT(claims()).encode();
+		expect(await reason(oidc.verifyProviderJwt(await config(), token))).toBe('alg_not_allowed');
+	});
+
+	it('refuses an algorithm the provider does not list', async () => {
+		const token = await hs('HS384', 'test-secret');
+		expect(await reason(oidc.verifyProviderJwt(await config(), token))).toBe('alg_not_allowed');
+	});
+
+	it('refuses a client-secret token for a client with no secret', async () => {
+		configure({ ...provider, clientSecret: null });
+		provider.signWithClientSecret = true;
+		const token = await hs('HS256', 'test-secret');
+		expect(await reason(oidc.verifyProviderJwt(await config(), token))).toBe('alg_not_allowed');
+	});
+
+	it('refuses a token that is not a JWT', async () => {
+		expect(await reason(oidc.verifyProviderJwt(await config(), 'not-a-token'))).toBe(
+			'bad_signature'
+		);
+	});
+
+	it('says when the key list cannot be reached', async () => {
+		const { privateKey } = await generateKeyPair('RS256');
+		const token = await new SignJWT(claims())
+			.setProtectedHeader({ alg: 'RS256', kid: 'k' })
+			.sign(privateKey);
+		const found = await config();
+		await provider.close();
+		try {
+			expect(await reason(oidc.verifyProviderJwt(found, token))).toBe('jwks_unavailable');
+		} finally {
+			provider = await startFakeProvider();
+		}
+	});
+
+	it('passes claim checks through, and reports a failed one', async () => {
+		provider.signWithClientSecret = true;
+		const token = await hs('HS256', 'test-secret');
+		expect(
+			await reason(
+				oidc.verifyProviderJwt(await config(), token, { claims: { audience: 'someone-else' } })
+			)
+		).toBe('invalid_claims');
 	});
 });

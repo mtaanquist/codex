@@ -77,6 +77,22 @@ export function accountDeletionEmail(to: string, cancelLink: string, days: numbe
 	};
 }
 
+// Sent when a provider sign-in was connected to the account because the
+// provider confirmed the same email address (OIDC_LINK_BY_EMAIL).
+export function providerConnectedEmail(to: string, providerName: string): EmailMessage {
+	return {
+		to,
+		subject: `${providerName} was connected to your account`,
+		text: [
+			`Someone signed in to Codex with a ${providerName} account that uses this email address, so that ${providerName} account was connected to your Codex account. You can now sign in with ${providerName}.`,
+			'',
+			'To keep your account safe, Codex also signed it out on your other devices, disconnected the apps connected to it, and ended its personal access tokens and sign-in links.',
+			'',
+			`If this was you, sign in again on your other devices and connect your apps again. If it was not, sign in another way ("Forgot your password?" on the sign-in page sends a link that works even if you have no password), set or change your password in Account > Security, then disconnect ${providerName} there, and tell whoever runs this instance.`
+		].join('\n')
+	};
+}
+
 export function signInLinkEmail(to: string, link: string, minutes: number): EmailMessage {
 	return {
 		to,

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Readable } from 'node:stream';
@@ -8,8 +8,10 @@ import {
 	backupKey,
 	latestBackupKey,
 	listRecentBackupRuns,
+	restoreBackupConfig,
 	restoreDumpFile,
 	runBackup,
+	saveBackupStorage,
 	type BackupConfig,
 	type BackupStore
 } from '../../src/lib/server/backups';
@@ -439,5 +441,91 @@ describe('latestBackupKey', () => {
 		expect(latestBackupKey([older, probe, newer])).toBe(newer);
 		expect(latestBackupKey([probe])).toBeNull();
 		expect(latestBackupKey([])).toBeNull();
+	});
+});
+
+describe('restoreBackupConfig', () => {
+	const env = {
+		BACKUP_S3_BUCKET: 'old-server',
+		BACKUP_S3_PREFIX: 'nightly',
+		BACKUP_S3_ACCESS_KEY_ID: 'env-id',
+		BACKUP_S3_SECRET_ACCESS_KEY: 'env-secret'
+	};
+
+	beforeEach(async () => {
+		process.env.APP_SECRET ||= 'restore-config-test-secret';
+		const saved = await saveBackupStorage(db, {
+			endpoint: '',
+			region: 'auto',
+			bucket: 'this-server',
+			prefix: 'codex-backups',
+			accessKeyId: 'panel-id',
+			secretAccessKey: 'panel-secret',
+			keepRecentHours: 48,
+			keepDays: 30
+		});
+		expect(saved.ok).toBe(true);
+	});
+
+	afterEach(async () => {
+		await pool.query(`delete from app_settings where key = 'backup-storage'`);
+	});
+
+	it('reads the panel settings by default', async () => {
+		const { config } = await restoreBackupConfig(db, false, env);
+		expect(config).toMatchObject({ bucket: 'this-server', secretAccessKey: 'panel-secret' });
+	});
+
+	it('reads only the environment with fromEnv, even with panel settings saved', async () => {
+		const { config, messages } = await restoreBackupConfig(db, true, env);
+		expect(config).toMatchObject({
+			bucket: 'old-server',
+			prefix: 'nightly',
+			accessKeyId: 'env-id',
+			secretAccessKey: 'env-secret'
+		});
+		expect(messages.join(' ')).toContain('--from-env');
+	});
+
+	it('reads the environment when the panel has no settings', async () => {
+		await pool.query(`delete from app_settings where key = 'backup-storage'`);
+		const { config, messages } = await restoreBackupConfig(db, false, env);
+		expect(config).toMatchObject({ bucket: 'old-server', secretAccessKey: 'env-secret' });
+		expect(messages.join(' ')).toContain('from the database (or its environment fallback)');
+	});
+
+	it('falls back to the environment when the database cannot be reached', async () => {
+		const down = new pg.Pool({
+			connectionString: 'postgres://codex:codex@127.0.0.1:1/nowhere',
+			connectionTimeoutMillis: 1000
+		});
+		try {
+			const { config, messages } = await restoreBackupConfig(drizzle(down, { schema }), false, env);
+			expect(config).toMatchObject({ bucket: 'old-server' });
+			expect(messages[0]).toMatch(/^Could not read configuration from the database/);
+			expect(messages.at(-1)).toContain('BACKUP_S3_* environment variables');
+		} finally {
+			await down.end();
+		}
+	});
+
+	it('falls back to the environment on a database with no tables yet', async () => {
+		// The test database seen through an empty search path has no tables, as
+		// a database the app has not started on yet.
+		const empty = new pg.Pool({
+			connectionString: TEST_DATABASE_URL,
+			options: '-c search_path=no_such_schema'
+		});
+		try {
+			const { config, messages } = await restoreBackupConfig(
+				drizzle(empty, { schema }),
+				false,
+				env
+			);
+			expect(config).toMatchObject({ bucket: 'old-server' });
+			expect(messages[0]).toMatch(/^Could not read configuration from the database/);
+		} finally {
+			await empty.end();
+		}
 	});
 });
