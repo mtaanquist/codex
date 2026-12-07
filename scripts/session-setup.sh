@@ -37,10 +37,10 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-# A fresh clone has no .env; the defaults in the example match the dev stack.
-if [ ! -f .env ] && [ -f .env.example ]; then
-  cp .env.example .env
-  echo "Created .env from .env.example."
+# A fresh clone has no .env; the dev example matches the dev stack.
+if [ ! -f .env ] && [ -f .env.dev.example ]; then
+  cp .env.dev.example .env
+  echo "Created .env from .env.dev.example."
 fi
 
 # Bring up Postgres and the asset storage the export and upload paths need.

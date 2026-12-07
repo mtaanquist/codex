@@ -72,7 +72,8 @@ admins from the admin panel.
 ## Environment variables
 
 Two things read `.env`: the dev tooling, and Docker Compose for variable
-substitution in `compose.yaml`. The app and worker receive the values Compose
+substitution in `compose.yaml`. Start a deployment from `.env.example` and a
+development checkout from `.env.dev.example`. The app and worker receive the values Compose
 passes through. Settings saved in the admin panel (SMTP, asset storage, backup
 storage) win over the matching environment variables, which act as the initial
 seed.
@@ -182,8 +183,9 @@ host, so use an external bucket for a real deployment.
 
 ### Development only
 
-`compose.dev.yaml` reads these. The test suites need nothing in `.env`; the
-README's Develop section lists their command-line overrides.
+`compose.dev.yaml` reads these; they are in `.env.dev.example`. The test suites
+need nothing in `.env`; the README's Develop section lists their command-line
+overrides.
 
 | Variable                  | Default | Notes                                                                       |
 | ------------------------- | ------- | --------------------------------------------------------------------------- |
