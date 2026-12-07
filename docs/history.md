@@ -10,6 +10,50 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Automatic first index (2026-12-07, `feat/auto-index-universe`, #2185). A
+universe's first search index now starts on its own once the writer has
+embeddings ready; there is no setting of its own (the decision on the issue's
+open question). The decision lives in one function, `startAutoIndex`, asked by
+the five-minute `reconcile-embeddings` sweep for every candidate
+(`universesToAutoIndex`) and by `runImport` for the universe it just filled.
+The sweep alone covers every case (first scene text, embeddings set up later,
+an import); hooks in every scene write path were considered and dropped as more
+places to keep right for a few minutes saved, and the import call stays only
+because "import, then ask the Assistant" is the case the issue opened with.
+The `embedding_indexes` row is the once-only marker: the row goes in before the
+job is queued (and is taken out again if the queue refuses), so a stopped,
+capped, cancelled or too-large index stays with the writer instead of being
+started again every five minutes. Too large is the existing hand-back: a row
+with no `completed_at` and no job, read as "Not finished" with Continue, which
+asks with the estimate. The job is marked `auto` so the worker checks its size
+again before running, since the manual path's estimate is something the writer
+saw and the automatic one is not. Remembering a deleted index needed state that
+did not exist; rather than a migration (staging/v4.3.0 holds 0141 to 0145), it
+is a jsonb array of universe ids under `users.llm_config.embeddingIndexDeleted`,
+which the Assistant and embeddings saves leave alone (both merge into the
+column, and embeddings replace only their own key). Delete index writes the
+mark before dropping the row, and the automatic start holds the users row `FOR
+SHARE` while it checks the mark and adds the row, so the two cannot cross. A
+model or server change does not start anything new: those universes keep their
+"Indexed with another embeddings model or server" state and wait for the
+writer, since a full re-embed is a cost they should see first.
+Review round 1: CI ran out of Postgres connections, because `runImport` called
+the automatic start through the app's own pool (a second pool per test file
+that imports); it now passes its own connection, and the new test caps its
+pg-boss pools. Writers who used Delete index on v4.1 or v4.2 had nothing
+recorded, so their universes would have been indexed again on their own and
+charged; the first sweep that meets a ready writer without
+`embeddingAutoIndexSince` puts every universe of theirs with no index row on the
+deleted list when they have any index row (they indexed by hand, so a missing
+one may be a deletion), then sets the marker. This is one function,
+`settleAutoIndexStart`, so it is easy to change if the rule should be different.
+Also: each universe in the sweep is tried on its own; the cleanup after a
+refused queue matches the claim's `created_at`, which Index now moves, so it
+cannot take away a row the writer turned on; an `auto` job that grew too large
+settles as failed with a reason pointing at Continue; a deleted index reads
+"Index deleted" on the account page; and the deleted list drops universes that
+no longer exist.
+
 Review tool budget (2026-12-07, `fix/review-tool-budget`, #2187). A focused
 or full scene pass now asks for 64 tool calls per area it checks
 (`focusedPassBudget`), so a full review gets 192, under the gateway's 200;

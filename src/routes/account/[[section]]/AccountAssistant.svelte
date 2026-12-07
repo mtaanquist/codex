@@ -1240,6 +1240,7 @@
 		const of = `${formatNumber(index.indexed)} of ${formatNumber(index.scenes)} scene${pluralSuffix(index.scenes)} indexed`;
 		if (indexing(index.universeId)) return `Indexing: ${of}.`;
 		if (index.state === 'off') return 'Not indexed.';
+		if (index.state === 'deleted') return 'Index deleted. Select Index to build it again.';
 		if (index.state === 'model-changed') {
 			return 'Indexed with another embeddings model or server. Index it again to search it.';
 		}
@@ -2243,8 +2244,10 @@
 						Search index <HelpLink topic="account" label="the search index" />
 					</h2>
 					<p class="settings-group-subtitle">
-						Index a universe so Codex can find passages in your stories there by what they mean.
-						Each scene is sent to your embeddings model once, and again when you change it.
+						Codex indexes each universe so it can find passages in your stories there by what they
+						mean. A universe is indexed on its own once it has scene text, unless indexing it would
+						send a lot, or you deleted its index. Each scene is sent to your embeddings model once,
+						and again when you change it.
 					</p>
 					{#if !data.embeddings.ready}
 						<p class="field-hint">
@@ -2296,14 +2299,14 @@
 												disabled={indexBusy === index.universeId}
 												onclick={() => askIndex(index)}
 											>
-												{index.state === 'off'
+												{index.state === 'off' || index.state === 'deleted'
 													? 'Index'
 													: index.state === 'partial'
 														? 'Continue'
 														: 'Index again'}
 											</button>
 										{/if}
-										{#if index.state !== 'off'}
+										{#if index.state !== 'off' && index.state !== 'deleted'}
 											<button
 												type="button"
 												class="btn btn-ghost btn-sm danger"
