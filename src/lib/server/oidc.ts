@@ -19,6 +19,8 @@ import { identityRemoval, isConfiguredIssuer, lockSignInMethods } from './sign-i
 import { logEvent } from './log.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
 import { EMAIL_RE } from './signup.ts';
+import { revokeTokens } from './tokens.ts';
+import { isTotpEnabled } from './two-factor.ts';
 import { MAX_DISPLAY_NAME } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
 
@@ -26,8 +28,9 @@ import type { SignupMode } from '../signup-mode.ts';
 // Keycloak and the like). One provider, configured from the environment. The
 // flow is the authorization code grant with PKCE, a state and a nonce, carried
 // between the redirect out and the callback in a sealed cookie bound to what
-// the flow is for. Accounts are found by the provider's (issuer, subject),
-// never by email.
+// the flow is for. Accounts are found by the provider's (issuer, subject);
+// only with OIDC_LINK_BY_EMAIL on does a verified email connect a new identity
+// to an existing account (see linkByVerifiedEmail).
 
 export type OidcSettings = {
 	issuer: URL;
@@ -36,6 +39,9 @@ export type OidcSettings = {
 	clientSecret: string | null;
 	// The button label: "Sign in with <name>".
 	name: string;
+	// OIDC_LINK_BY_EMAIL: connect a new identity to the account with the same
+	// verified email (see linkByVerifiedEmail).
+	linkByEmail: boolean;
 };
 
 // The provider settings, or null when OIDC is not set up. A half-set or
@@ -66,7 +72,8 @@ export function oidcSettings(env: NodeJS.ProcessEnv = process.env): OidcSettings
 		issuer,
 		clientId,
 		clientSecret: env.OIDC_CLIENT_SECRET?.trim() || null,
-		name: env.OIDC_NAME?.trim() || issuer.host
+		name: env.OIDC_NAME?.trim() || issuer.host,
+		linkByEmail: env.OIDC_LINK_BY_EMAIL?.trim() === 'true'
 	};
 }
 
@@ -1038,6 +1045,95 @@ export async function linkIdentity(
 			return { ok: false, reason: 'already_linked' };
 		}
 		throw err;
+	}
+}
+
+// ---------- Connecting by a verified email (OIDC_LINK_BY_EMAIL) ----------
+
+// Why an account never takes a provider identity by a matching email and its
+// owner connects the provider by hand from Account > Security instead. A
+// provider sign-in skips Codex two-factor, so an account that turned it on
+// keeps it; an admin account is the one most worth taking over through a
+// provider that gets an address wrong. The one place this rule lives.
+export async function emailLinkExclusion(
+	db: Database,
+	user: Pick<typeof users.$inferSelect, 'id' | 'role'>
+): Promise<'admin' | 'two_factor' | null> {
+	if (user.role === 'admin') return 'admin';
+	if (await isTotpEnabled(db, user.id)) return 'two_factor';
+	return null;
+}
+
+export type EmailLinkResult =
+	| { status: 'linked'; userId: string; email: string; identityId: string }
+	// Nothing was linked. Only a reason with an account behind it names it.
+	| { status: 'skipped'; reason: 'no_email' | 'email_unverified' | 'non_ascii' | 'no_account' }
+	| {
+			status: 'skipped';
+			userId: string;
+			reason:
+				| 'admin'
+				| 'two_factor'
+				| 'already_linked'
+				| 'taken'
+				| Exclude<CredentialResult['status'], 'ok'>;
+	  };
+
+// With OIDC_LINK_BY_EMAIL on, a provider identity no account is connected to
+// is connected to the account whose email matches the one the provider says it
+// checked (email_verified exactly true), when that account could sign in now,
+// is not excluded (emailLinkExclusion) and has no identity from this provider
+// yet. Never matched on a user name: preferred_username can change and is not
+// unique (OpenID Connect Core 5.7). A claim with anything but ASCII in it is
+// never matched, since lowercasing can turn such a character into an ASCII
+// letter (the Kelvin sign becomes k). The account is checked and linked with
+// its row locked. In the same transaction every other session, app grant and
+// sign-in link ends, and any pending email change is dropped, as when a
+// provider is connected by hand. That does not take back an account someone
+// else registered under the address and an admin approved or confirmed
+// without proof: its password and passkeys keep working. Only approving
+// addresses known to be the person's prevents that (see SELF-HOSTING.md).
+export async function linkByVerifiedEmail(
+	db: Database,
+	claims: Pick<OidcClaims, 'issuer' | 'subject' | 'email' | 'emailVerified'>
+): Promise<EmailLinkResult> {
+	const email = providerEmail(claims.email);
+	if (email === null) return { status: 'skipped', reason: 'no_email' };
+	if (claims.emailVerified !== true) return { status: 'skipped', reason: 'email_unverified' };
+	if (!/^[\x20-\x7e]*$/.test(String(claims.email).trim())) {
+		return { status: 'skipped', reason: 'non_ascii' };
+	}
+	try {
+		return await db.transaction(async (tx): Promise<EmailLinkResult> => {
+			const [user] = await tx.select().from(users).where(eq(users.email, email)).for('update');
+			if (!user) return { status: 'skipped', reason: 'no_account' };
+			const gate = gateAccount(user);
+			if (gate.status !== 'ok') return { status: 'skipped', userId: user.id, reason: gate.status };
+			const excluded = await emailLinkExclusion(tx, user);
+			if (excluded) return { status: 'skipped', userId: user.id, reason: excluded };
+			const result = await linkIdentity(tx, user.id, claims);
+			// Thrown so the transaction rolls back: a refused insert may have
+			// aborted it.
+			if (!result.ok) throw new EmailLinkRefused(user.id, result.reason);
+			await endOtherAccess(tx, user.id, null);
+			await revokeTokens(tx, user.id, 'email_change');
+			await tx.update(users).set({ pendingEmail: null }).where(eq(users.id, user.id));
+			return { status: 'linked', userId: user.id, email, identityId: result.identityId };
+		});
+	} catch (err) {
+		if (err instanceof EmailLinkRefused) {
+			return { status: 'skipped', userId: err.userId, reason: err.reason };
+		}
+		throw err;
+	}
+}
+
+class EmailLinkRefused extends Error {
+	constructor(
+		readonly userId: string,
+		readonly reason: 'taken' | 'already_linked'
+	) {
+		super(reason);
 	}
 }
 
