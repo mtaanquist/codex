@@ -97,6 +97,28 @@ export async function effectiveBackupConfig(db: Database): Promise<BackupConfig 
 	return backupConfig();
 }
 
+export const RESTORE_USAGE =
+	'Usage: node scripts/restore-backup.ts [--from-env] <object key | latest>';
+
+// Arguments of scripts/restore-backup.ts. --from-env reads the bucket from the
+// BACKUP_S3_* environment only, ignoring settings saved in the admin panel, so
+// a new server can restore from the old server's bucket.
+export function parseRestoreArgs(
+	args: string[]
+): { target: string; fromEnv: boolean } | { error: string } {
+	const fromEnv = args.includes('--from-env');
+	const rest = args.filter((arg) => arg !== '--from-env');
+	const unknown = rest.find((arg) => arg.startsWith('--'));
+	if (unknown) return { error: `Unknown option ${unknown}. ${RESTORE_USAGE}` };
+	if (rest.length !== 1) return { error: RESTORE_USAGE };
+	return { target: rest[0], fromEnv };
+}
+
+export function describeBackupSource(config: BackupConfig) {
+	const where = config.endpoint ? ` at ${config.endpoint}` : '';
+	return `Reading backups from bucket ${config.bucket}${where}, prefix ${config.prefix}/.`;
+}
+
 export async function backupStorageView(
 	db: Database
 ): Promise<S3SettingsView & { keepRecentHours: number; keepDays: number }> {

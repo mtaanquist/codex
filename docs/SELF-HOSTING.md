@@ -465,6 +465,24 @@ take a fresh dump first if there is anything live worth keeping.
    docker compose run --rm app node scripts/restore-backup.ts latest
    ```
 
+   The script reads the bucket from the backup settings saved in the admin
+   panel, or from the `BACKUP_S3_*` variables when the panel has none (or
+   the database cannot be reached). It prints the bucket and prefix it reads
+   before it looks for dumps; check that line names the bucket you expect.
+   To read a different bucket or prefix, such as the old server's bucket
+   when restoring onto a new server, pass `--from-env`: the script then
+   ignores the panel settings and uses only the `BACKUP_S3_*` variables,
+   which you can set for this one run:
+
+   ```bash
+   docker compose run --rm \
+     -e BACKUP_S3_BUCKET=old-bucket -e BACKUP_S3_PREFIX=codex-backups \
+     app node scripts/restore-backup.ts --from-env latest
+   ```
+
+   Set the other `BACKUP_S3_*` variables (endpoint, region, keys) the same
+   way if they differ from the ones in your `.env`.
+
    This downloads the dump from the bucket, then replaces the application
    data in `DATABASE_URL` with it in one transaction: if anything fails, the
    database is left as it was. Tables from a newer version of Codex than the

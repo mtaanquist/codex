@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { backupConfig, backupKey, backupKeyTime, selectPrunable } from './backups.ts';
+import {
+	backupConfig,
+	backupKey,
+	backupKeyTime,
+	describeBackupSource,
+	parseRestoreArgs,
+	RESTORE_USAGE,
+	selectPrunable
+} from './backups.ts';
 
 describe('backupConfig', () => {
 	it('is off until the bucket and keys are set', () => {
@@ -79,5 +87,51 @@ describe('selectPrunable', () => {
 
 	it('never deletes keys it cannot parse', () => {
 		expect(selectPrunable(['p/manual-snapshot.dump'], now, 48, 30)).toEqual([]);
+	});
+});
+
+describe('parseRestoreArgs', () => {
+	it('takes a key or latest, reading the database config by default', () => {
+		expect(parseRestoreArgs(['latest'])).toEqual({ target: 'latest', fromEnv: false });
+		expect(parseRestoreArgs(['codex-backups/x.dump'])).toEqual({
+			target: 'codex-backups/x.dump',
+			fromEnv: false
+		});
+	});
+
+	it('accepts --from-env before or after the target', () => {
+		expect(parseRestoreArgs(['--from-env', 'latest'])).toEqual({ target: 'latest', fromEnv: true });
+		expect(parseRestoreArgs(['latest', '--from-env'])).toEqual({ target: 'latest', fromEnv: true });
+	});
+
+	it('rejects a missing or extra target and unknown options', () => {
+		expect(parseRestoreArgs([])).toEqual({ error: RESTORE_USAGE });
+		expect(parseRestoreArgs(['--from-env'])).toEqual({ error: RESTORE_USAGE });
+		expect(parseRestoreArgs(['a', 'b'])).toEqual({ error: RESTORE_USAGE });
+		expect(parseRestoreArgs(['--from-envv', 'latest'])).toMatchObject({
+			error: expect.stringContaining('Unknown option --from-envv')
+		});
+	});
+});
+
+describe('describeBackupSource', () => {
+	const config = backupConfig({
+		BACKUP_S3_BUCKET: 'old-server',
+		BACKUP_S3_ACCESS_KEY_ID: 'key-id',
+		BACKUP_S3_SECRET_ACCESS_KEY: 'key-secret',
+		BACKUP_S3_PREFIX: 'nightly/'
+	})!;
+
+	it('names the bucket and prefix, and the endpoint when set', () => {
+		expect(describeBackupSource(config)).toBe(
+			'Reading backups from bucket old-server, prefix nightly/.'
+		);
+		expect(describeBackupSource({ ...config, endpoint: 'https://s3.example.com' })).toBe(
+			'Reading backups from bucket old-server at https://s3.example.com, prefix nightly/.'
+		);
+	});
+
+	it('never prints the keys', () => {
+		expect(describeBackupSource(config)).not.toMatch(/key-id|key-secret/);
 	});
 });
