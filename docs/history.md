@@ -28,6 +28,13 @@ two-stage run, so its confirm rounds get passages too. The pattern pass was
 left alone: it reads whole chapters or the whole book for habits of style, and
 passages tuned to one scene would not help it.
 
+Review note count at the spend cap (2026-12-07, `fix/review-spend-cap-count`,
+#2190). A pass that the spend cap stopped part-way had its staged notes left
+on the scene but out of the run's count. `SpendCapError` now carries `notes`,
+set by the gateway's agent loop when a round is held at the cap. The scene
+loop and the consistency confirm rounds in `scene-review.ts` and the pattern
+pass's fix rounds add it to their counts.
+
 Automatic first index (2026-12-07, `feat/auto-index-universe`, #2185). A
 universe's first search index now starts on its own once the writer has
 embeddings ready; there is no setting of its own (the decision on the issue's

@@ -712,6 +712,7 @@ async function runConsistencyPass(
 			);
 		} catch (err) {
 			if (!(err instanceof SpendCapError)) throw err;
+			notes += err.notes;
 			spendCapped = true;
 			break;
 		}
@@ -1484,7 +1485,9 @@ export async function reviewStoryScenes(
 					break sceneLoop;
 				}
 				// Left out of done, so a continuation reviews it (see adoptCappedRun).
+				// What the pass staged first stays on the scene, so it counts.
 				if (err instanceof SpendCapError) {
+					notes += err.notes;
 					capped = true;
 					break sceneLoop;
 				}
