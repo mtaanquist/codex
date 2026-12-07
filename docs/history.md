@@ -28,6 +28,7 @@ the slow files cover lock ordering, writer text and MCP behaviour. Watch for:
 a few mcp-endpoint tests assert wall-clock time (under 400 or 1000 ms), and
 one went over with six workers locally; the default worker count passed every
 run.
+
 v4.2.0 sign-in racing a passkey removal or provider disconnect (2026-12-06,
 `fix/oidc-signin-race`, #2109, part of #2043). A provider or passkey sign-in
 that found its identity or credential before a removal committed could still
