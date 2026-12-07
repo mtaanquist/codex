@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import {
 	createLocalJWKSet,
 	createRemoteJWKSet,
+	customFetch as joseCustomFetch,
 	decodeProtectedHeader,
 	errors as joseErrors,
 	jwtVerify,
@@ -489,7 +490,7 @@ const PUBLIC_KEY_ALGS: ReadonlySet<string> = new Set([
 	...['ES256', 'ES384', 'ES512', 'EdDSA', 'Ed25519']
 ]);
 // The same allowance for clock drift that openid-client gives the ID token.
-const JWT_CLOCK_TOLERANCE_SECONDS = 30;
+export const JWT_CLOCK_TOLERANCE_SECONDS = 30;
 
 // The algorithms the provider says it signs ID tokens with; RS256 when it
 // lists none, as OpenID Connect says.
@@ -513,14 +514,32 @@ function jwksUrlAllowed(url: URL, issuer: string): boolean {
 type KeySet = {
 	remote: ReturnType<typeof createRemoteJWKSet>;
 	// The remote set, with a failure to read the list turned into
-	// jwks_unavailable.
+	// jwks_unavailable, and no fetch at all for a while after one failed (see
+	// getKey in keySet).
 	getKey: JWTVerifyGetKey;
+	// How many times the list has been asked for, so a call can tell whether
+	// it made a request.
+	fetches: number;
+	// When asking for the list last failed.
+	failedAt?: number;
+	// The keys from the last fetch that worked, and when it was.
+	lastGood?: { at: number; keys: ReturnType<typeof createLocalJWKSet> };
 };
 
 // One cached key list per discovered configuration. jose keeps the keys for
 // ten minutes and fetches them again sooner when a token names a key id it
 // does not have (at most every thirty seconds).
 const keySets = new WeakMap<client.Configuration, KeySet>();
+
+// After the key list fails to load, it is not asked for again for this long:
+// jose keeps no record of a failure, and the logout endpoint takes requests
+// from anyone, so without this each request would wait on the provider.
+export const JWKS_FAILURE_COOLDOWN_MS = 30 * 1000;
+// While the list cannot be read, the keys from the last fetch that worked are
+// still used for this long after that fetch, so a short outage at the
+// provider does not refuse every sign-in. jose stops using them after ten
+// minutes.
+export const JWKS_GRACE_MS = 60 * 60 * 1000;
 
 function unavailable(err: unknown): ProviderJwtError {
 	const detail = err instanceof Error ? err.message : String(err);
@@ -529,6 +548,30 @@ function unavailable(err: unknown): ProviderJwtError {
 		`The provider's key list could not be read: ${detail}`,
 		{ cause: err }
 	);
+}
+
+function failedRecently(set: KeySet, now = Date.now()): boolean {
+	return set.failedAt !== undefined && now - set.failedAt < JWKS_FAILURE_COOLDOWN_MS;
+}
+
+// Records a fetch of the list that worked.
+function fetchedNow(set: KeySet): void {
+	const listed = set.remote.jwks();
+	if (listed) set.lastGood = { at: Date.now(), keys: createLocalJWKSet(listed) };
+	set.failedAt = undefined;
+}
+
+// The keys from the last fetch that worked, while inside the grace period;
+// else the error.
+async function lastGoodKey(
+	set: KeySet,
+	header: Parameters<JWTVerifyGetKey>[0],
+	token: Parameters<JWTVerifyGetKey>[1],
+	err: unknown
+) {
+	const good = set.lastGood;
+	if (!good || Date.now() - good.at >= JWKS_GRACE_MS) throw unavailable(err);
+	return await good.keys(header, token);
 }
 
 function keySet(config: client.Configuration): KeySet {
@@ -540,11 +583,32 @@ function keySet(config: client.Configuration): KeySet {
 	if (!url || !jwksUrlAllowed(url, metadata.issuer)) {
 		throw new ProviderJwtError('jwks_unavailable', 'The provider names no usable key list.');
 	}
-	const remote = createRemoteJWKSet(url, { timeoutDuration: DISCOVERY_TIMEOUT_SECONDS * 1000 });
-	const getKey: JWTVerifyGetKey = async (header, token) => {
+	const set = { fetches: 0 } as KeySet;
+	set.remote = createRemoteJWKSet(url, {
+		timeoutDuration: DISCOVERY_TIMEOUT_SECONDS * 1000,
+		[joseCustomFetch]: (url, options) => {
+			set.fetches++;
+			return fetch(url, options);
+		}
+	});
+	const remote = set.remote;
+	set.getKey = async (header, token) => {
+		// Unless jose fetched moments ago (and so will not fetch now), a recent
+		// failure means the last good keys or nothing.
+		if (failedRecently(set) && !remote.coolingDown) {
+			return await lastGoodKey(set, header, token, new Error('it failed moments ago'));
+		}
+		// jose is cooling down only just after a fetch that worked, so a change
+		// from not cooling down to cooling down means this call fetched the list.
+		const coolingBefore = remote.coolingDown;
+		const fetchesBefore = set.fetches;
+		const fetched = () => !coolingBefore && remote.coolingDown;
 		try {
-			return await remote(header, token);
+			const key = await remote(header, token);
+			if (fetched()) fetchedNow(set);
+			return key;
 		} catch (err) {
+			if (fetched()) fetchedNow(set);
 			// No key or several keys that fit are about the token, not the list.
 			if (
 				err instanceof joseErrors.JWKSNoMatchingKey ||
@@ -552,10 +616,13 @@ function keySet(config: client.Configuration): KeySet {
 			) {
 				throw err;
 			}
-			throw unavailable(err);
+			// A key in a list read earlier that cannot be used (a type jose does
+			// not take, say) is not a failure to read the list.
+			if (set.fetches === fetchesBefore) throw unavailable(err);
+			set.failedAt = Date.now();
+			return await lastGoodKey(set, header, token, err);
 		}
 	};
-	const set = { remote, getKey };
 	keySets.set(config, set);
 	return set;
 }
@@ -693,10 +760,12 @@ export async function verifyProviderJwt(
 		// key with no key id: read the list again once, no more often than jose
 		// would for an unknown key id.
 		if (!(err instanceof ProviderJwtError) || err.reason !== 'bad_signature') throw err;
-		if (set.remote.coolingDown) throw err;
+		if (set.remote.coolingDown || failedRecently(set)) throw err;
 		try {
 			await set.remote.reload();
+			fetchedNow(set);
 		} catch (reloadErr) {
+			set.failedAt = Date.now();
 			throw unavailable(reloadErr);
 		}
 		return await verifyWithKeySet(token, set, verifyOptions, alg, header.kid);
@@ -716,11 +785,13 @@ export function idTokenSignatureCheckOn(env: NodeJS.ProcessEnv = process.env): b
 
 const SWITCH_HINT = 'or set OIDC_VERIFY_ID_TOKEN_SIGNATURE=false';
 
-function idTokenHint(err: ProviderJwtError): string | undefined {
+// hasSecret: whether OIDC_CLIENT_SECRET is set. An HS token refused only
+// because the provider does not list its algorithm needs no secret set.
+export function idTokenHint(err: ProviderJwtError, hasSecret: boolean): string | undefined {
 	const secret = err.alg !== undefined && HMAC_ALGS.has(err.alg);
 	switch (err.reason) {
 		case 'alg_not_allowed':
-			return secret
+			return secret && !hasSecret
 				? `Set OIDC_CLIENT_SECRET, give the provider a signing key of its own (RS256), ${SWITCH_HINT}.`
 				: `Check the algorithms the provider lists, ${SWITCH_HINT}.`;
 		case 'bad_signature':
@@ -739,7 +810,9 @@ async function checkIdTokenSignature(config: client.Configuration, idToken: stri
 	try {
 		await verifyProviderJwt(config, idToken);
 	} catch (err) {
-		if (err instanceof ProviderJwtError) err.hint = idTokenHint(err);
+		if (err instanceof ProviderJwtError) {
+			err.hint = idTokenHint(err, Boolean(config.clientMetadata().client_secret));
+		}
 		throw err;
 	}
 }
