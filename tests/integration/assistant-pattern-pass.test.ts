@@ -327,6 +327,36 @@ describe('the chapter pattern pass', () => {
 		expect(result.failures).toHaveLength(0);
 	});
 
+	it('counts the edit a fix round staged before the cap stopped it (#2190)', async () => {
+		await saveAccountLlmConfig(db, userId, {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { reviewer: MODEL },
+			toolCallBudget: 8,
+			// The survey and the first fix round spend $2; the round after is held.
+			spendCapUsd: 2.001
+		});
+		await saveModelPricing(db, userId, { [MODEL]: { prompt: 0.00001, completion: 0 } });
+		const { provider, seen } = patternProvider();
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter' },
+			{ provider }
+		);
+		expect(result.capped).toBe(true);
+		expect(seen.map(isApply)).toEqual([false, true]);
+		const edits = await db
+			.select({ id: reviewSuggestions.id })
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.sceneId, sceneIds[0]));
+		expect(edits).toHaveLength(1);
+		// The pattern note and the edit staged before the hold.
+		expect(result.notes).toBe(2);
+	});
+
 	it('continues a capped run under a new job without surveying again', async () => {
 		const capTo = async (spendCapUsd: number) => {
 			await saveAccountLlmConfig(db, userId, {
