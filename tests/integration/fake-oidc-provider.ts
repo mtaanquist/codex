@@ -19,6 +19,39 @@ import type { AddressInfo } from 'node:net';
 
 export type IdTokenClaims = Record<string, unknown>;
 
+export type SigningKey = {
+	alg: 'RS256' | 'ES256' | 'EdDSA';
+	// Published with the key and named in the token header; null for neither.
+	kid: string | null;
+	privateKey: KeyObject;
+	publicKey: KeyObject;
+};
+
+// A fresh signing key. A fresh key id with each key, so a client that cached
+// the keys of an earlier run fetches the new ones.
+export function makeSigningKey(
+	alg: SigningKey['alg'] = 'RS256',
+	kid: string | null = `test-key-${b64url(randomBytes(6))}`,
+	rsaBits = 2048
+): SigningKey {
+	const pair =
+		alg === 'RS256'
+			? generateKeyPairSync('rsa', { modulusLength: rsaBits })
+			: alg === 'ES256'
+				? generateKeyPairSync('ec', { namedCurve: 'P-256' })
+				: generateKeyPairSync('ed25519');
+	return { alg, kid, ...pair };
+}
+
+function publicJwk(key: SigningKey) {
+	return {
+		...key.publicKey.export({ format: 'jwk' }),
+		...(key.kid === null ? {} : { kid: key.kid }),
+		alg: key.alg,
+		use: 'sig'
+	};
+}
+
 type PendingCode = {
 	redirectUri: string;
 	codeChallenge: string;
@@ -36,9 +69,27 @@ export type FakeProvider = {
 	discoveryStatus: number;
 	// Whether the metadata says the provider sends the RFC 9207 iss parameter.
 	issParameterSupported: boolean;
-	// Sign ID tokens with HS256 and the client secret, as some providers do
+	// Sign ID tokens with an HMAC and the client secret, as some providers do
 	// when they have no signing key of their own.
 	signWithClientSecret: boolean;
+	hmacAlg: 'HS256' | 'HS384' | 'HS512';
+	// Sign HMAC tokens with this instead of the client secret, as a provider
+	// with a secret of its own would (null for the client secret).
+	hmacSecret: string | null;
+	// The published key list, and the key that signs ID tokens (which need not
+	// be in the list). The list starts with one RSA key, which also signs.
+	keys: SigningKey[];
+	signingKey: SigningKey;
+	// Leave the key id out of the token header even when the key has one.
+	omitKidFromToken: boolean;
+	// Hand out ID tokens the app must refuse: signed with a key that is not in
+	// the published list (under the listed key id), or not signed at all.
+	forgeIdTokens: 'other-key' | 'unsigned' | null;
+	// The algorithms discovery lists for ID tokens; null for the one in use.
+	// An empty list leaves the field out.
+	signingAlgs: string[] | null;
+	// Answer the key list with this status instead of the keys (0 for normal).
+	jwksStatus: number;
 	// Hold the userinfo answer back this long (0 for at once).
 	userinfoDelayMs: number;
 	// Every id_token and code issued, so a test can check none were logged.
@@ -58,17 +109,29 @@ function b64url(value: Buffer | string): string {
 	return Buffer.from(value).toString('base64url');
 }
 
-function signJwt(privateKey: KeyObject, kid: string, claims: IdTokenClaims): string {
-	const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid }));
+function signJwt(key: SigningKey, claims: IdTokenClaims, withKid: boolean): string {
+	const kid = withKid && key.kid !== null ? { kid: key.kid } : {};
+	const header = b64url(JSON.stringify({ alg: key.alg, typ: 'JWT', ...kid }));
 	const payload = b64url(JSON.stringify(claims));
-	const signature = sign('sha256', Buffer.from(`${header}.${payload}`), privateKey);
+	const data = Buffer.from(`${header}.${payload}`);
+	const signature =
+		key.alg === 'RS256'
+			? sign('sha256', data, key.privateKey)
+			: key.alg === 'ES256'
+				? sign('sha256', data, { key: key.privateKey, dsaEncoding: 'ieee-p1363' })
+				: sign(null, data, key.privateKey);
 	return `${header}.${payload}.${b64url(signature)}`;
 }
 
-function signHs256(secret: string, claims: IdTokenClaims): string {
-	const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+function unsignedJwt(claims: IdTokenClaims): string {
+	return `${b64url(JSON.stringify({ alg: 'none', typ: 'JWT' }))}.${b64url(JSON.stringify(claims))}.`;
+}
+
+function signHmac(alg: string, secret: string, claims: IdTokenClaims): string {
+	const header = b64url(JSON.stringify({ alg, typ: 'JWT' }));
 	const payload = b64url(JSON.stringify(claims));
-	const signature = createHmac('sha256', secret).update(`${header}.${payload}`).digest();
+	const hash = `sha${alg.slice(2)}`;
+	const signature = createHmac(hash, secret).update(`${header}.${payload}`).digest();
 	return `${header}.${payload}.${b64url(signature)}`;
 }
 
@@ -105,10 +168,7 @@ export async function startFakeProvider(
 ): Promise<FakeProvider> {
 	const clientId = options.clientId ?? 'codex-test';
 	const clientSecret = options.clientSecret === undefined ? 'test-secret' : options.clientSecret;
-	const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-	// A fresh key id with each fresh key, so a client that cached the keys of
-	// an earlier run fetches the new ones rather than failing the signature.
-	const kid = `test-key-${b64url(randomBytes(6))}`;
+	const firstKey = makeSigningKey();
 	const codes = new Map<string, PendingCode>();
 	const accessTokens = new Map<string, IdTokenClaims>();
 	const hits = new Map<string, number>();
@@ -121,6 +181,14 @@ export async function startFakeProvider(
 		discoveryStatus: 0,
 		issParameterSupported: false,
 		signWithClientSecret: false,
+		hmacAlg: 'HS256',
+		hmacSecret: null,
+		keys: [firstKey],
+		signingKey: firstKey,
+		omitKidFromToken: false,
+		forgeIdTokens: null,
+		signingAlgs: null,
+		jwksStatus: 0,
 		userinfoDelayMs: 0,
 		issued: [],
 		authorize: (authorizationUrl, claims, userinfo) =>
@@ -167,9 +235,13 @@ export async function startFakeProvider(
 				jwks_uri: `${provider.issuer}/jwks`,
 				response_types_supported: ['code'],
 				subject_types_supported: ['public'],
-				id_token_signing_alg_values_supported: provider.signWithClientSecret
-					? ['HS256']
-					: ['RS256'],
+				...(provider.signingAlgs?.length === 0
+					? {}
+					: {
+							id_token_signing_alg_values_supported:
+								provider.signingAlgs ??
+								(provider.signWithClientSecret ? [provider.hmacAlg] : [provider.signingKey.alg])
+						}),
 				code_challenge_methods_supported: ['S256'],
 				authorization_response_iss_parameter_supported: provider.issParameterSupported
 			});
@@ -204,9 +276,8 @@ export async function startFakeProvider(
 			return res.end();
 		}
 		if (path === '/jwks') {
-			return json(200, {
-				keys: [{ ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' }]
-			});
+			if (provider.jwksStatus) return json(provider.jwksStatus, { error: 'down' });
+			return json(200, { keys: provider.keys.map(publicJwk) });
 		}
 		if (path === '/token' && req.method === 'POST') {
 			const form = new URLSearchParams(await readBody(req));
@@ -236,10 +307,20 @@ export async function startFakeProvider(
 			if (challenge !== pending.codeChallenge) {
 				return json(400, { error: 'invalid_grant', error_description: 'pkce' });
 			}
+			const withKid = !provider.omitKidFromToken;
+			const hmacSecret = provider.hmacSecret ?? clientSecret;
 			const idToken =
-				provider.signWithClientSecret && clientSecret
-					? signHs256(clientSecret, pending.claims)
-					: signJwt(privateKey, kid, pending.claims);
+				provider.forgeIdTokens === 'unsigned'
+					? unsignedJwt(pending.claims)
+					: provider.forgeIdTokens === 'other-key'
+						? signJwt(
+								{ ...makeSigningKey(), kid: provider.signingKey.kid },
+								pending.claims,
+								withKid
+							)
+						: provider.signWithClientSecret && hmacSecret
+							? signHmac(provider.hmacAlg, hmacSecret, pending.claims)
+							: signJwt(provider.signingKey, pending.claims, withKid);
 			const accessToken = b64url(randomBytes(16));
 			accessTokens.set(accessToken, pending.userinfo ?? pending.claims);
 			provider.issued.push(idToken, accessToken);

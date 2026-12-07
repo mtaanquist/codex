@@ -115,13 +115,14 @@ Environment only; there is no admin panel setting. See
 [Sign-in through an OpenID Connect provider](#sign-in-through-an-openid-connect-provider)
 for the setup.
 
-| Variable             | Default           | Notes                                                                                                         |
-| -------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------- |
-| `OIDC_ISSUER`        | unset             | The provider's issuer URL. `https://` only, except a loopback address (`localhost`, `127.x.x.x` or `[::1]`).  |
-| `OIDC_CLIENT_ID`     | unset             | The client ID the provider gave Codex. Sign-in through the provider is off until this and the issuer are set. |
-| `OIDC_CLIENT_SECRET` | unset             | The client secret, for a confidential client. Leave unset for a public client.                                |
-| `OIDC_NAME`          | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.               |
-| `OIDC_LINK_BY_EMAIL` | `false`           | `true` (lower case) connects a provider sign-in to the account with the same verified email. See below.       |
+| Variable                         | Default           | Notes                                                                                                                                                      |
+| -------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OIDC_ISSUER`                    | unset             | The provider's issuer URL. `https://` only, except a loopback address (`localhost`, `127.x.x.x` or `[::1]`).                                               |
+| `OIDC_CLIENT_ID`                 | unset             | The client ID the provider gave Codex. Sign-in through the provider is off until this and the issuer are set.                                              |
+| `OIDC_CLIENT_SECRET`             | unset             | The client secret, for a confidential client. Leave unset for a public client.                                                                             |
+| `OIDC_NAME`                      | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.                                                            |
+| `OIDC_VERIFY_ID_TOKEN_SIGNATURE` | `true`            | Set to `false` to skip the ID token signature check, for a provider whose tokens cannot be checked. See [the ID token signature](#the-id-token-signature). |
+| `OIDC_LINK_BY_EMAIL`             | `false`           | `true` (lower case) connects a provider sign-in to the account with the same verified email. See below.                                                    |
 
 ### Image storage (assets)
 
@@ -350,9 +351,9 @@ OIDC_NAME=Pocket ID
 `OIDC_ISSUER` is the issuer the provider names in its discovery document, the
 URL before `/.well-known/openid-configuration`. It must be `https://`; plain
 `http://` is accepted only for a loopback address (`localhost`, `127.x.x.x` or
-`[::1]`), for trying it out on one machine. The bundled `compose.yaml` passes these
-variables to the app; with a compose file of your own, add them to the app
-service's `environment`. The worker does not need them.
+`[::1]`), for trying it out on one machine. The bundled `compose.yaml` passes
+these variables to the app; with a compose file of your own, add them to the
+app service's `environment`. The worker does not need them.
 
 The app fetches the provider's discovery document the first time someone
 opens the sign-in page, and the "Sign in with ..." button appears once it
@@ -363,6 +364,47 @@ hidden, a `oidc.discovery_failed` warning goes to the app log, and the app
 tries again a minute later; a half-set or invalid configuration logs
 `oidc.config_invalid` once. Settings are read at start, so restart the app
 after changing them.
+
+#### The ID token signature
+
+Codex checks the signature of every ID token:
+
+- A token signed with the provider's own keys (RS256, ES256, EdDSA and the
+  like) is checked against the key list at the discovery document's
+  `jwks_uri`. That address must be reachable from the app, must be `https://`
+  (plain `http://` only when `OIDC_ISSUER` is itself a loopback address), and
+  must answer `200` directly, without a redirect. The keys are cached for ten
+  minutes and fetched again when a token names a key Codex has not seen. If
+  the key list cannot be fetched for longer than the cache lasts, sign-ins
+  through the provider are refused until it answers again.
+- RSA keys shorter than 2048 bits are refused.
+- A token signed with the client secret (HS256, HS384 or HS512) needs
+  `OIDC_CLIENT_SECRET` set to the same secret. Some providers sign HS256
+  tokens with a key of their own rather than the client secret (Keycloak
+  does); give such a provider an RS256 signing key instead.
+- Only the algorithms the provider lists in
+  `id_token_signing_alg_values_supported` are accepted (RS256 when it lists
+  none).
+
+When the check fails, the sign-in is refused and the app logs `login.failed`
+(`oidc.link_failed` when connecting an account) with `code` set to
+`bad_signature`, `jwks_unavailable`, `alg_not_allowed` or `invalid_claims`,
+and a `hint` saying what to change. When the provider lists only HS
+algorithms and `OIDC_CLIENT_SECRET` is unset, the app also logs
+`oidc.id_token_uncheckable` once, when it first reads the discovery document.
+
+If the provider's tokens cannot be checked (it signs with a secret Codex does
+not have, or publishes no key list), set `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false`
+and restart the app. The token still comes straight from the provider over
+TLS, and every other check (issuer, audience, expiry, nonce, PKCE, state)
+stays on. Prefer fixing the provider's signing setup where you can.
+
+People whose account was made through the provider have no Codex password,
+so while sign-in through the provider is refused they cannot get in that way.
+They can use "Forgot your password?" on the sign-in page to set a password by
+email (without SMTP, the link is written to the worker log; find it there and
+pass it on), or you can turn the check off as above while you fix the
+provider.
 
 ### How accounts are matched and made
 
