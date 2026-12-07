@@ -86,7 +86,7 @@
 						action="?/resetTotp"
 						onsubmit={confirmSubmit({
 							title: `Turn off two-factor authentication for ${account.email}?`,
-							body: 'They will sign in with their password alone until they set it up again.',
+							body: 'They can sign in without an authenticator code until they set it up again.',
 							confirmLabel: 'Reset 2FA',
 							danger: true
 						})}

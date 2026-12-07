@@ -6,6 +6,7 @@ import { consumeToken } from './tokens.ts';
 import { redeemInviteCode } from './invites.ts';
 import type { SignupMode } from './settings.ts';
 import { isUniqueViolation } from './db-errors.ts';
+import { rateLimit } from './rate-limit.ts';
 import { MIN_PASSWORD } from '#lib/password';
 import { SIGNUP_NOTE_MAX } from '#lib/signup-note';
 
@@ -23,6 +24,46 @@ export const INVITE_REQUIRED = 'An invite code is needed to create an account he
 export const SIGNUPS_CLOSED = 'This Codex is not taking new accounts.';
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const VERIFY_TTL_MINUTES = 60 * 24;
+// Per-address, so repeated sign-ups for one email cannot bomb it with
+// verification mail; a legitimate sign-up happens once. The per-IP tier stops
+// one host creating unlimited accounts (and mailing distinct addresses) on an
+// open-mode instance, the way login is throttled per IP as well as per email.
+// Shared by the sign-up form and new accounts made through an outside
+// provider.
+export const SIGNUP_LIMIT = 5;
+export const SIGNUP_IP_LIMIT = 20;
+export const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
+
+// Whether a sign-up from this address and for this email is within the
+// limits above. Each call counts as an attempt.
+export function signupAllowed(ip: string, email: string): boolean {
+	return (
+		rateLimit(`signup:ip:${ip}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS).allowed &&
+		(!email || rateLimit(`signup:${email}`, SIGNUP_LIMIT, SIGNUP_WINDOW_MS).allowed)
+	);
+}
+
+// The admin notification for a new account: someone to review, or someone
+// who joined.
+export function signupNotification(account: {
+	displayName: string;
+	email: string;
+	invited: boolean;
+	approved: boolean;
+}) {
+	const name = account.displayName.trim();
+	return {
+		title: account.invited
+			? `${name} joined with an invite code`
+			: account.approved
+				? `${name} created an account`
+				: `${name} signed up and waits for approval`,
+		detail: account.email,
+		href: '/admin/users'
+	};
+}
 
 export async function registerUser(
 	db: Database,

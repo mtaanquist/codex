@@ -214,8 +214,8 @@ export const actions: Actions = {
 	},
 	resetTotp: async ({ request, locals }) => {
 		requireAdmin(locals);
-		// Lockout recovery: clear a user's two-factor so they can sign in with
-		// their password alone and set it up again.
+		// Lockout recovery: clear a user's two-factor so they can sign in
+		// without an authenticator code and set it up again.
 		return onUser(request, 'accounts', async (id) => {
 			await disableTotp(db, id);
 			return true;

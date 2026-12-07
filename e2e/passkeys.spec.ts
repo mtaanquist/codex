@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { confirmPrompt } from './confirm';
 import { gotoReady } from './navigate';
 
 // These journeys start signed out; skip the shared session.
@@ -58,5 +59,6 @@ test('passkeys: register, sign in with one, remove it', async ({ page }) => {
 	const row = page.locator('.user-row', { hasText: 'e2e device' });
 	await row.getByLabel('Current password').fill('e2e-password');
 	await row.getByRole('button', { name: 'Remove' }).click();
+	await confirmPrompt(page, 'Remove');
 	await expect(page.getByText('Passkey removed.')).toBeVisible();
 });

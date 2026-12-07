@@ -1,6 +1,6 @@
 {
-	"id": "f2fabeac-8934-4371-9010-0a0a96c5e5fb",
-	"prevId": "178b6081-06f6-48d8-beab-6175354ce4da",
+	"id": "fa2d19b7-18da-491b-8790-92c64231f847",
+	"prevId": "a44d714e-245c-4f7f-a65c-a569ff39ea3a",
 	"version": "7",
 	"dialect": "postgresql",
 	"tables": {
@@ -7208,21 +7208,6 @@
 					"concurrently": false,
 					"method": "btree",
 					"with": {}
-				},
-				"speech_usage_scene_idx": {
-					"name": "speech_usage_scene_idx",
-					"columns": [
-						{
-							"expression": "scene_id",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						}
-					],
-					"isUnique": false,
-					"concurrently": false,
-					"method": "btree",
-					"with": {}
 				}
 			},
 			"foreignKeys": {
@@ -7401,13 +7386,6 @@
 				},
 				"llm_config": {
 					"name": "llm_config",
-					"type": "jsonb",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "'{}'::jsonb"
-				},
-				"voice_config": {
-					"name": "voice_config",
 					"type": "jsonb",
 					"primaryKey": false,
 					"notNull": true,
@@ -7963,13 +7941,6 @@
 					"notNull": true,
 					"default": "'{}'::jsonb"
 				},
-				"voice_config": {
-					"name": "voice_config",
-					"type": "jsonb",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "'{}'::jsonb"
-				},
 				"standalone": {
 					"name": "standalone",
 					"type": "boolean",
@@ -8278,6 +8249,116 @@
 			"checkConstraints": {},
 			"isRLSEnabled": false
 		},
+		"public.user_identities": {
+			"name": "user_identities",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "uuid",
+					"primaryKey": true,
+					"notNull": true,
+					"default": "gen_random_uuid()"
+				},
+				"user_id": {
+					"name": "user_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"issuer": {
+					"name": "issuer",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"subject": {
+					"name": "subject",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"email": {
+					"name": "email",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"last_used_at": {
+					"name": "last_used_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				}
+			},
+			"indexes": {
+				"user_identities_issuer_subject_idx": {
+					"name": "user_identities_issuer_subject_idx",
+					"columns": [
+						{
+							"expression": "issuer",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "subject",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
+				"user_identities_user_issuer_idx": {
+					"name": "user_identities_user_issuer_idx",
+					"columns": [
+						{
+							"expression": "user_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "issuer",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {
+				"user_identities_user_id_users_id_fk": {
+					"name": "user_identities_user_id_users_id_fk",
+					"tableFrom": "user_identities",
+					"tableTo": "users",
+					"columnsFrom": ["user_id"],
+					"columnsTo": ["id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {},
+			"isRLSEnabled": false
+		},
 		"public.users": {
 			"name": "users",
 			"schema": "",
@@ -8383,7 +8464,7 @@
 					"name": "password_hash",
 					"type": "text",
 					"primaryKey": false,
-					"notNull": true
+					"notNull": false
 				},
 				"role": {
 					"name": "role",

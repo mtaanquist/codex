@@ -258,10 +258,11 @@ function fromEnv(): StoredSmtp | null {
 	if (!host) return null;
 	return {
 		host,
-		port: Number(process.env.SMTP_PORT ?? 587),
+		// compose.yaml passes unset variables through as empty strings.
+		port: Number(process.env.SMTP_PORT || 587),
 		secure: process.env.SMTP_SECURE === 'true',
 		user: process.env.SMTP_USER ?? '',
-		from: process.env.SMTP_FROM ?? 'Codex <no-reply@localhost>',
+		from: process.env.SMTP_FROM || 'Codex <no-reply@localhost>',
 		// The env password is plaintext from the operator's environment; mark it
 		// so resolution below uses it directly rather than trying to decrypt.
 		passwordEnc: null

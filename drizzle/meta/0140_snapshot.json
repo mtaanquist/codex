@@ -1,6 +1,6 @@
 {
-	"id": "a44d714e-245c-4f7f-a65c-a569ff39ea3a",
-	"prevId": "0dfd5440-2d4f-4aef-88c3-f1db201a1a1b",
+	"id": "7162a0b0-686e-42ca-a8a8-b2d22a8f9c45",
+	"prevId": "24a5a671-dceb-4ffb-ab10-2fc8c3acf4e6",
 	"version": "7",
 	"dialect": "postgresql",
 	"tables": {
@@ -6951,135 +6951,6 @@
 			},
 			"isRLSEnabled": false
 		},
-		"public.speech_usage": {
-			"name": "speech_usage",
-			"schema": "",
-			"columns": {
-				"id": {
-					"name": "id",
-					"type": "uuid",
-					"primaryKey": true,
-					"notNull": true,
-					"default": "gen_random_uuid()"
-				},
-				"user_id": {
-					"name": "user_id",
-					"type": "uuid",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"scene_id": {
-					"name": "scene_id",
-					"type": "uuid",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"provider": {
-					"name": "provider",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"model": {
-					"name": "model",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"voice_id": {
-					"name": "voice_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"characters": {
-					"name": "characters",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"estimated": {
-					"name": "estimated",
-					"type": "boolean",
-					"primaryKey": false,
-					"notNull": true,
-					"default": true
-				},
-				"price_per_1k_chars_usd": {
-					"name": "price_per_1k_chars_usd",
-					"type": "double precision",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"cost_usd": {
-					"name": "cost_usd",
-					"type": "double precision",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"request_id": {
-					"name": "request_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"created_at": {
-					"name": "created_at",
-					"type": "timestamp with time zone",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "now()"
-				}
-			},
-			"indexes": {
-				"speech_usage_user_idx": {
-					"name": "speech_usage_user_idx",
-					"columns": [
-						{
-							"expression": "user_id",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						},
-						{
-							"expression": "created_at",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						}
-					],
-					"isUnique": false,
-					"concurrently": false,
-					"method": "btree",
-					"with": {}
-				}
-			},
-			"foreignKeys": {
-				"speech_usage_user_id_users_id_fk": {
-					"name": "speech_usage_user_id_users_id_fk",
-					"tableFrom": "speech_usage",
-					"tableTo": "users",
-					"columnsFrom": ["user_id"],
-					"columnsTo": ["id"],
-					"onDelete": "cascade",
-					"onUpdate": "no action"
-				},
-				"speech_usage_scene_id_scenes_id_fk": {
-					"name": "speech_usage_scene_id_scenes_id_fk",
-					"tableFrom": "speech_usage",
-					"tableTo": "scenes",
-					"columnsFrom": ["scene_id"],
-					"columnsTo": ["id"],
-					"onDelete": "set null",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
-			"policies": {},
-			"checkConstraints": {},
-			"isRLSEnabled": false
-		},
 		"public.stories": {
 			"name": "stories",
 			"schema": "",
@@ -8027,6 +7898,116 @@
 			"checkConstraints": {},
 			"isRLSEnabled": false
 		},
+		"public.user_identities": {
+			"name": "user_identities",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "uuid",
+					"primaryKey": true,
+					"notNull": true,
+					"default": "gen_random_uuid()"
+				},
+				"user_id": {
+					"name": "user_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"issuer": {
+					"name": "issuer",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"subject": {
+					"name": "subject",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"email": {
+					"name": "email",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"last_used_at": {
+					"name": "last_used_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				}
+			},
+			"indexes": {
+				"user_identities_issuer_subject_idx": {
+					"name": "user_identities_issuer_subject_idx",
+					"columns": [
+						{
+							"expression": "issuer",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "subject",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
+				"user_identities_user_issuer_idx": {
+					"name": "user_identities_user_issuer_idx",
+					"columns": [
+						{
+							"expression": "user_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "issuer",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {
+				"user_identities_user_id_users_id_fk": {
+					"name": "user_identities_user_id_users_id_fk",
+					"tableFrom": "user_identities",
+					"tableTo": "users",
+					"columnsFrom": ["user_id"],
+					"columnsTo": ["id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {},
+			"isRLSEnabled": false
+		},
 		"public.user_totp": {
 			"name": "user_totp",
 			"schema": "",
@@ -8198,7 +8179,7 @@
 					"name": "password_hash",
 					"type": "text",
 					"primaryKey": false,
-					"notNull": true
+					"notNull": false
 				},
 				"role": {
 					"name": "role",
@@ -8208,13 +8189,6 @@
 				},
 				"llm_config": {
 					"name": "llm_config",
-					"type": "jsonb",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "'{}'::jsonb"
-				},
-				"voice_config": {
-					"name": "voice_config",
 					"type": "jsonb",
 					"primaryKey": false,
 					"notNull": true,

@@ -4,8 +4,8 @@
 # let this stack terminate TLS instead.
 #
 # Defaults run out of the box on http://localhost:3000. Every variable is
-# documented in .env.example. Editor-hosted development uses
-# compose.dev.yaml (database only) instead.
+# listed in .env.example and explained in docs/SELF-HOSTING.md.
+# Editor-hosted development uses compose.dev.yaml (database only) instead.
 name: codex
 
 # Docker keeps container logs forever by default; cap each service at three
@@ -62,6 +62,12 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # Sign-in through an OpenID Connect provider; off until the issuer and
+      # client ID are set.
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_NAME: ${OIDC_NAME:-}
     # The start period covers migrations, which run before the app listens.
     healthcheck:
       test: ['CMD-SHELL', 'wget -q -T 5 -O /dev/null http://127.0.0.1:3000/healthz || exit 1']

@@ -2,23 +2,75 @@ import type { Cookies } from '@sveltejs/kit';
 import { createSession, SESSION_COOKIE, type Database } from './auth.ts';
 import { logEvent } from './log.ts';
 import { takeReturnTo } from './return-to.ts';
+import { lockedMethodRemains, type SignInMethodUsed } from './sign-in-methods.ts';
 import { isTotpEnabled, issueTotpChallenge, TOTP_CHALLENGE_COOKIE } from './two-factor.ts';
 
 const CHALLENGE_MAX_AGE_SECONDS = 10 * 60;
 
-// The rest of a sign-in once the first factor (the password, or an emailed
-// link) has checked out. With two-factor on, that factor is only half: a signed
-// challenge goes in a short-lived cookie and a code is asked for before any
-// session exists. Returns where to send the browser next: the two-factor
-// step, a page that was waiting on the sign-in (see return-to.ts), or home.
+// A per-address cap on sign-in attempts, shared by the password form and the
+// provider callback so one host cannot spray a common password across many
+// accounts, where each account's own counter stays low. Wide enough for a
+// shared network behind one proxy; needs ADDRESS_HEADER set (see the README)
+// for the address to be the real client rather than the proxy.
+export const LOGIN_IP_LIMIT = 50;
+export const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+
+// What a refused sign-in says, the same whichever first factor was used.
+export const ACCOUNT_GATE_MESSAGES = {
+	unverified: 'Confirm your email address before signing in.',
+	unapproved: 'Your account is awaiting approval.',
+	suspended: 'This account has been suspended.'
+} as const;
+
+type SessionMeta = { userAgent?: string | null; ip?: string | null };
+type SignInEvent = { request: Request; cookies: Cookies; getClientAddress: () => string };
+
+// A session for a sign-in with a provider identity or a passkey, made only if
+// that identity or passkey is still on the account once the account lock is
+// held (see lockedMethodRemains). Null when it was removed in the meantime.
+export async function createSessionIfMethodRemains(
+	db: Database,
+	userId: string,
+	method: SignInMethodUsed,
+	meta: SessionMeta
+) {
+	return await db.transaction(async (tx) => {
+		if (!(await lockedMethodRemains(tx, userId, method))) return null;
+		return await createSession(tx, userId, meta);
+	});
+}
+
+// The rest of a sign-in once the first factor (the password, an emailed link,
+// or an outside provider) has checked out. With two-factor on, a password or
+// link is only half: a signed challenge goes in a short-lived cookie and a code
+// is asked for before any session exists. A provider sign-in skips the code,
+// the way a passkey does: the provider owns that step. It names the identity
+// it used, and gets null instead of a session when that identity was
+// disconnected in the meantime. Otherwise returns where to send the browser
+// next: the two-factor step, a page that was waiting on the sign-in (see
+// return-to.ts), or home.
 export async function continueSignIn(
 	db: Database,
 	userId: string,
-	event: { request: Request; cookies: Cookies; getClientAddress: () => string },
+	event: SignInEvent,
 	via: 'password' | 'link'
-): Promise<string> {
+): Promise<string>;
+export async function continueSignIn(
+	db: Database,
+	userId: string,
+	event: SignInEvent,
+	via: 'oidc',
+	method: SignInMethodUsed
+): Promise<string | null>;
+export async function continueSignIn(
+	db: Database,
+	userId: string,
+	event: SignInEvent,
+	via: 'password' | 'link' | 'oidc',
+	method?: SignInMethodUsed
+): Promise<string | null> {
 	const { request, cookies, getClientAddress } = event;
-	if (await isTotpEnabled(db, userId)) {
+	if (via !== 'oidc' && (await isTotpEnabled(db, userId))) {
 		cookies.set(TOTP_CHALLENGE_COOKIE, await issueTotpChallenge(db, userId), {
 			path: '/',
 			httpOnly: true,
@@ -27,10 +79,11 @@ export async function continueSignIn(
 		});
 		return '/login/totp';
 	}
-	const session = await createSession(db, userId, {
-		userAgent: request.headers.get('user-agent'),
-		ip: getClientAddress()
-	});
+	const meta = { userAgent: request.headers.get('user-agent'), ip: getClientAddress() };
+	const session = method
+		? await createSessionIfMethodRemains(db, userId, method, meta)
+		: await createSession(db, userId, meta);
+	if (!session) return null;
 	logEvent('info', 'login.ok', { userId, via });
 	cookies.set(SESSION_COOKIE, session.token, {
 		path: '/',

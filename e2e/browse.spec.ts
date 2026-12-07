@@ -226,9 +226,11 @@ test('a reading page shows similar stories, with adult work once the reader chos
 	const plainPath = await publishListed(page, universe, `Plain ${stamp}`, `bells ${stamp}`);
 	const adultPath = await publishListed(page, universe, `Grown ${stamp}`, `bells ${stamp}`, true);
 	// Two more listed stories without the shared tag, so it is rare enough to
-	// count (on 2 of 4 listed stories) even when no other spec listed any.
+	// count: a tag weighs ln(listed / listed with it), and with it on two of
+	// three that is under the minimum, leaving the result to whatever other
+	// specs happened to publish first.
 	await publishListed(page, universe, `Other ${stamp}`, `ships ${stamp}`);
-	await publishListed(page, universe, `Another ${stamp}`, `lanterns ${stamp}`);
+	await publishListed(page, universe, `Another ${stamp}`, `ships ${stamp}`);
 
 	const anonymous = await browser.newContext({ storageState: { cookies: [], origins: [] } });
 	const reader = await anonymous.newPage();

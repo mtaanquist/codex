@@ -26,6 +26,7 @@ import {
 	stories,
 	universes,
 	userExports,
+	userIdentities,
 	users
 } from '../../src/lib/server/db/schema';
 import { deleteAsset, type AssetObjectStore } from '../../src/lib/server/assets';
@@ -209,10 +210,23 @@ describe('purgeAccount', () => {
 				.values({ userId, kind: 'review_activity', payload: { title: 'A comment' } });
 		}
 
+		// A connected sign-in provider goes with the account (cascade).
+		for (const userId of [victim, bystander]) {
+			await db
+				.insert(userIdentities)
+				.values({ userId, issuer: 'https://id.example.com', subject: `sub-${userId}` });
+		}
+
 		await purgeAccount(db, victim, stubStore);
 
 		// The victim is gone, root and branch.
 		expect(await db.select().from(users).where(eq(users.id, victim))).toHaveLength(0);
+		expect(
+			await db.select().from(userIdentities).where(eq(userIdentities.userId, victim))
+		).toHaveLength(0);
+		expect(
+			await db.select().from(userIdentities).where(eq(userIdentities.userId, bystander))
+		).toHaveLength(1);
 		expect(
 			await db.select().from(notifications).where(eq(notifications.userId, victim))
 		).toHaveLength(0);

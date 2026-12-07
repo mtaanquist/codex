@@ -73,6 +73,7 @@
 			{ id: 'security-password', label: 'Password' },
 			{ id: 'security-two-factor', label: 'Two-factor authentication' },
 			{ id: 'security-passkeys', label: 'Passkeys' },
+			{ id: 'security-provider', label: 'Sign-in provider' },
 			{ id: 'security-sessions', label: 'Sessions' },
 			{ id: 'security-data', label: 'Your data' },
 			{ id: 'security-delete', label: 'Delete account' }
@@ -86,7 +87,11 @@
 			{ id: 'assistant-usage', label: 'Usage' }
 		]
 	};
-	const contents = $derived(CONTENTS[active]);
+	// The provider block shows only while one is configured or still connected.
+	const oidcShown = $derived(data.oidc.name !== null || data.oidc.identities.length > 0);
+	const contents = $derived(
+		CONTENTS[active]?.filter((item) => item.id !== 'security-provider' || oidcShown)
+	);
 	const inView = trackSectionInView(() => contents?.map((item) => item.id));
 
 	function sectionHref(section: Section): ResolvedPathname {

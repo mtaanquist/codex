@@ -15,6 +15,7 @@ describe('docTopics', () => {
 			'connecting-apps',
 			'account',
 			'security',
+			'sign-in-provider',
 			'shortcuts',
 			'selfhosting'
 		]);

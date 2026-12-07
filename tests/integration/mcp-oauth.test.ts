@@ -1418,7 +1418,7 @@ describe('Connected apps while the instance switch is off', () => {
 				},
 				params: { section: 'apps' },
 				url: new URL(`${ORIGIN}/account/apps`),
-				cookies: { get: () => undefined }
+				cookies: { get: () => undefined, delete: () => {} }
 			} as never)) as Loaded;
 		} catch (err) {
 			if (isHttpError(err)) return err.status;
@@ -1476,6 +1476,7 @@ function accountEvent(userId: string, fields: Record<string, string>) {
 	for (const [key, value] of Object.entries(fields)) data.set(key, value);
 	return {
 		request: { formData: async () => data },
+		cookies: { get: () => undefined },
 		locals: { user: { id: userId }, session: { id: 's' } }
 	};
 }

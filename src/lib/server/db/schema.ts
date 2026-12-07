@@ -84,7 +84,9 @@ export const users = pgTable('users', {
 	// How many invite codes the user may generate for friends; each code
 	// admits one person. Counted against the codes they have created.
 	inviteAllowance: integer('invite_allowance').notNull().default(0),
-	passwordHash: text('password_hash').notNull(),
+	// Null for an account made through an outside sign-in provider that has
+	// not set a password; such an account cannot use password sign-in.
+	passwordHash: text('password_hash'),
 	role: text('role', { enum: ['admin', 'moderator', 'user'] }).notNull(),
 	// The Assistant's BYO endpoint, key (encrypted at rest), and per-role
 	// models; see #lib/server/llm/config.ts.
@@ -2177,6 +2179,31 @@ export const webauthnCredentials = pgTable(
 		lastUsedAt: timestamp('last_used_at', { withTimezone: true })
 	},
 	(table) => [index('webauthn_credentials_user_idx').on(table.userId)]
+);
+
+// An account at an outside OpenID Connect provider that may sign in to this
+// one (see #lib/server/oidc). Keyed on the provider's issuer and its subject
+// id, never on email: the email is only what the provider reported when the
+// identity was connected, kept so the account page can name it. No tokens are
+// stored.
+export const userIdentities = pgTable(
+	'user_identities',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		issuer: text('issuer').notNull(),
+		subject: text('subject').notNull(),
+		email: text('email'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		lastUsedAt: timestamp('last_used_at', { withTimezone: true })
+	},
+	(table) => [
+		uniqueIndex('user_identities_issuer_subject_idx').on(table.issuer, table.subject),
+		// One identity per provider per account.
+		uniqueIndex('user_identities_user_issuer_idx').on(table.userId, table.issuer)
+	]
 );
 
 // ============ External access (OAuth for the MCP endpoint) ============

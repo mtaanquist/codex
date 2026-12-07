@@ -1,0 +1,120 @@
+# Signing in with a provider
+
+Some Codex instances let you sign in with an account you already have
+somewhere else, called a sign-in provider (for example Pocket ID, Authentik or
+Keycloak). When the instance you use has one, the sign-in page shows a button
+that says "Sign in with" followed by the provider's name. If you do not see that
+button, this instance has no provider and you can skip this article.
+
+## Sign in with the provider
+
+1. On the sign-in page, select "Sign in with" and the provider's name.
+2. Sign in at the provider's page.
+3. You come back to Codex, signed in.
+
+Codex does not ask for your authenticator code after a provider sign-in, even
+if you use two-factor authentication. Signing out of Codex does not sign you
+out of the provider.
+
+If the page says that no account here is connected to that provider account,
+connect it to your account first (see the next part), or read "New accounts"
+below if you do not have an account yet.
+
+## Connect the provider to your account
+
+1. Sign in the usual way, with your email and password or a passkey.
+2. Open the account menu at the top right, select Account settings, then
+   Security, and find "Sign-in provider".
+3. Type your current password, and the code from your authenticator app if you
+   use two-factor authentication.
+4. Select Connect followed by the provider's name, and sign in at the provider.
+5. Back on the Security page, a note says the provider is connected. From now
+   on you can use the provider's button on the sign-in page.
+
+Each account here can connect one provider account, and a provider account can
+be connected to only one account here. Codex never connects them
+on its own, even when the email addresses match, so always connect from the
+Security page.
+
+## Disconnect the provider
+
+Under "Sign-in provider", confirm it is you (type your current password next to
+the provider, or use "Confirm with" at the top of the page, see below) and
+select Disconnect. You stay signed in on this device. Every other device signed
+in to your account is signed out, and your connected apps and personal access
+tokens stop working, so connect them again afterwards.
+
+To disconnect the provider, you need a password. If your account has none, set
+one first (see "Accounts without a password" below), then disconnect. A passkey
+is not enough.
+
+If this instance stops using a provider you connected, the Security page still
+lists it so you can disconnect it, but it no longer signs you in or confirms
+changes.
+
+## New accounts
+
+If you do not have an account here, selecting the provider's button can make
+one for you. What happens depends on how this instance takes new members:
+
+- **Anyone can sign up:** your account is made and you are signed in.
+- **Sign-ups need approval:** your account is made, and the page says an
+  administrator reviews it before you can sign in. Try the button again once
+  you are approved.
+- **Invite only, or closed:** no account is made. If you have an invite code,
+  sign up with it first, then connect the provider from the Security page.
+
+The provider has to share your email address and say it has confirmed it. If
+the page says your email address is not confirmed, confirm it at the provider
+and try again, or sign up here with a password and connect the provider
+afterwards.
+
+If you already have an account with the same email address, the button does not
+sign you in to it. Sign in another way and connect the provider from the
+Security page.
+
+## Accounts without a password
+
+An account made through the provider has no Codex password; you sign in with
+the provider's button. To also be able to sign in with your email and a
+password, set one:
+
+1. On the Security page, select "Confirm with" and the provider's name at the
+   top, and sign in at the provider (see the next part).
+2. Under Password, type a new password and select "Set password".
+
+You can also select "Forgot your password?" on the sign-in page, which emails
+you a link to set one. If no email arrives, ask whoever runs this instance.
+
+If this instance stops using its provider while your account has no password,
+the Security page says that nothing there can be confirmed. Sign out, select
+"Forgot your password?" on the sign-in page, and follow the link in the email
+to set a password. If no email arrives, ask whoever runs this instance.
+
+## Confirming changes with the provider
+
+Some changes ask you to confirm it is you first: changing your email or
+password, turning two-factor on or off, new recovery codes, adding or removing a
+passkey, disconnecting a provider, signing out other devices, deleting the
+account, letting apps connect, and personal access tokens.
+
+With a provider connected, you can confirm any of these with it instead of
+typing your password into each form. Connecting a provider always asks for
+your password, and your authenticator code if you use two-factor
+authentication.
+
+To confirm with the provider:
+
+1. At the top of the Security section (or Connected apps), select "Confirm
+   with" followed by the provider's name.
+2. Sign in again at the provider.
+3. Back in Codex, a note says you are confirmed. For the next five minutes, the
+   changes on the page do not ask for your password. Turning off two-factor
+   authentication and deleting the account ask you to tick "I understand"
+   instead.
+
+An account without a password always confirms this way. If the page says the
+provider did not ask you to sign in again, sign out of the provider, then try
+once more. If it says the provider did not say when you signed in, ask whoever
+runs this instance. If a change says your confirmation ran out, type your
+password or confirm with the provider again.

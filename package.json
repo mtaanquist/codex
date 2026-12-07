@@ -83,6 +83,7 @@
 		"mammoth": "^1.13.0",
 		"markdown-it": "^15.0.3",
 		"nodemailer": "^10.6.1",
+		"openid-client": "^6.9.1",
 		"pg": "^8.23.1",
 		"pg-boss": "^12.39.0",
 		"puppeteer-core": "^25.18.1",
