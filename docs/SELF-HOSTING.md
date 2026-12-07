@@ -521,6 +521,63 @@ deleted. Plans and their limits (universes, stories, image storage, and the
 size of one image) are set in **Admin > Plans** and assigned per account in
 **Admin > Usage & storage**; the default plan has no limits.
 
+### Moving to a new server
+
+To move Codex to another host, install it fresh on the new server and restore
+a dump from the old server's backup bucket into it.
+
+1. On the old server, stop the app and worker, then take a last dump so
+   nothing written since the previous one is lost:
+
+   ```bash
+   docker compose stop app worker
+   docker compose run --rm app node scripts/run-backup.ts
+   ```
+
+   Leave the old worker stopped. The restored database brings back the
+   backup settings saved in the admin panel, so a second server running with
+   them backs up to, and deletes old dumps from, the same bucket and prefix.
+   If you need the old server running, change the prefix on one of them in
+   **Admin > Backups** after the restore.
+
+2. On the new server, copy the old `.env` before the first start, and keep
+   `APP_SECRET` exactly the same. The database holds secrets encrypted with
+   it: S3 keys and the SMTP password saved in the admin panel, writers' saved
+   Assistant API keys, and two-factor secrets. With a different value those
+   cannot be read: images fail to load and backups fail when their bucket was
+   set in the panel, the panel's email relay stops sending, writers' Assistant
+   keys stop working, and people with two-factor turned on cannot sign in.
+
+3. Move the images. They live in the asset bucket, not in the dump. An
+   external bucket (S3, B2, R2) needs no copy: point the new server at the
+   same bucket. If the old server used the bundled RustFS, copy its volume
+   (`codex_rustfs-data` with the bundled compose file) to the new host before
+   the first start there, the same way as the database volume in "Updating to
+   4.0.0" below, or copy the bucket's contents to an external bucket and point
+   `ASSET_S3_*` at it.
+
+4. On the new server, start only the database, restore, then start the rest:
+
+   ```bash
+   docker compose up -d db
+   docker compose run --rm app node scripts/restore-backup.ts latest
+   docker compose up -d
+   ```
+
+   Do not start the worker before the restore: with the old `BACKUP_S3_*`
+   values it would back up the empty database into the old server's bucket,
+   and `latest` would then pick that dump. The script reads the bucket from
+   `BACKUP_S3_*` here. If the old server's backups were set in the admin
+   panel instead, or the new server is already set up with its own backup
+   bucket in the panel, pass the old bucket's `BACKUP_S3_*` values and
+   `--from-env` as shown in the restore drill. Check that the bucket and
+   prefix the script prints are the old server's.
+
+A dump holds the data, not the database files, so moving from a 3.x install
+this way skips the database image and locale steps of "Updating to 4.0.0":
+restore the 3.x dump into a fresh 4.x install and it is brought up to date on
+the next start.
+
 ## Health checks and monitoring
 
 `GET /healthz` is public and runs a `select 1`. It returns `200` with
