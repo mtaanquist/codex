@@ -10,6 +10,40 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Provider sign-in linked to an existing account by verified email (2026-12-07,
+`feat/oidc-link-by-email`, #2145, follow-up to #2043). Opt-in
+`OIDC_LINK_BY_EMAIL=true` (only that exact value turns it on). The callback
+tries it after `signInWithIdentity` finds no identity and before `provision`,
+so linking ignores the signup mode (it makes no account).
+`linkByVerifiedEmail` normalises the claim with `providerEmail` (trim,
+lowercase, as sign-up stores it), needs `emailVerified === true` (already a
+strict boolean from `finishOidcFlow`, including the userinfo fallback for the
+same `sub`), refuses accounts that fail `gateAccount` before writing anything,
+then asks `emailLinkExclusion` (admin role, confirmed TOTP), and reuses
+`linkIdentity`, which already refuses a second identity at the same issuer and
+settles races with the unique indexes. Anything skipped falls through to the
+old path, so an excluded account sees the same "sign in another way, then
+connect" message. The owner is emailed (`providerConnectedEmail`) only when
+`effectiveSmtp` finds mail set up; a failed queue is logged and the sign-in
+goes on. There is no security event table, so the record is the `oidc.linked`
+log line with `"via":"email"`, plus `oidc.email_link_skipped` when an account
+matched but was left alone. Deferred: excluding moderators too, and an admin
+panel toggle (the provider is environment only). Passkeys do not count as
+two-factor for the exclusion. Review hardening in the same PR: an admin's
+approval or "confirm email" marks an address verified without proof, so an
+account someone registered under another person's address could be handed that
+person's provider identity. A link by email runs with the users row locked
+and, in the same transaction, calls `endOtherAccess(tx, userId, null)`
+(sessions, app grants, personal tokens, sign-in links), revokes `email_change`
+tokens and clears `pending_email`. That does not take such an account back:
+its password and passkeys keep working, and wiping them was rejected because
+rightful members would lose them. The real control is the SELF-HOSTING.md
+warning to approve or confirm only addresses known to be the person's (no
+column was added, since 4.2.x takes no migrations). A claim with any non-ASCII
+character is never matched (reason `non_ascii`), since lowercasing turns
+U+212A into k. A callback that loses the race to a concurrent one for the same
+identity looks the identity up again rather than falling through to sign-up.
+
 v4.2.x ID token signatures checked (2026-12-07,
 `feat/oidc-id-token-signatures`, #2136, follow-up to #2043). openid-client's
 own check (`enableNonRepudiationChecks`) was backed out in #2095 because it

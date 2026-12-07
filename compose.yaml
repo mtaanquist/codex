@@ -72,6 +72,7 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_NAME: ${OIDC_NAME:-}
+      OIDC_LINK_BY_EMAIL: ${OIDC_LINK_BY_EMAIL:-}
       OIDC_VERIFY_ID_TOKEN_SIGNATURE: ${OIDC_VERIFY_ID_TOKEN_SIGNATURE:-}
     # The start period covers migrations, which run before the app listens.
     healthcheck:
