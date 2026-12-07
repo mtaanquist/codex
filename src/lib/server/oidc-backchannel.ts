@@ -151,7 +151,7 @@ export type LogoutOutcome =
 	| { status: 'unknown_subject' };
 
 // Signs out the account connected to (issuer, subject), if any: the sessions
-// made up to issuedAt (seconds), give or take the clock tolerance. A token that
+// made up to issuedAt (seconds) plus the clock tolerance. A token that
 // arrives late (a provider retrying, or a queue) then leaves alone a session
 // the person made after it, such as the sign-in that ended the provider
 // session the token is about.
