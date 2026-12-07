@@ -48,9 +48,12 @@ import {
 	splitSurveyChunks,
 	SURVEY_RETRY_MESSAGE,
 	type ContinuityCandidate,
+	relatedPassagesBlock,
 	type PriorNote,
+	type RelatedPassage,
 	type SurveyScene
 } from './prompts/review.ts';
+import { relatedBudgetTokens, relatedPassages, sceneRelatedQuery } from './enrich-context.ts';
 import {
 	runPatternScope,
 	isFullReview,
@@ -156,6 +159,97 @@ export function surveyBudgetTokens(contextWindow: number | undefined): number {
 
 function confirmBodyChars(budgetTokens: number): number {
 	return Math.floor((budgetTokens * 4) / CONFIRM_SCENE_SHARE);
+}
+
+// Passages from elsewhere in the universe closest in meaning to query, from
+// scenes not in the request, when the universe has a finished index on the
+// writer's current embeddings model and server; none otherwise. One
+// embeddings request, on the pass's meter. A failure leaves them out rather
+// than failing the pass (see relatedPassages). The index covers only the
+// writer's own live, unmuted stories.
+async function reviewRelated(
+	db: Database,
+	opts: {
+		userId: string;
+		universeId: string | null;
+		query: string;
+		exclude: string[];
+		budgetTokens: number;
+		meter?: SpendMeter;
+		signal?: AbortSignal;
+	},
+	deps: GatewayDeps
+): Promise<RelatedPassage[]> {
+	if (!opts.universeId) return [];
+	return await relatedPassages(
+		db,
+		{
+			userId: opts.userId,
+			scope: { universeId: opts.universeId },
+			universeId: opts.universeId,
+			query: opts.query,
+			exclude: new Set(opts.exclude),
+			budgetTokens: opts.budgetTokens,
+			meter: opts.meter,
+			signal: opts.signal,
+			feature: 'review'
+		},
+		deps.embeddings
+	);
+}
+
+async function storyUniverse(db: Database, storyId: string): Promise<string | null> {
+	const [row] = await db
+		.select({ universeId: stories.universeId })
+		.from(stories)
+		.where(eq(stories.id, storyId));
+	return row?.universeId ?? null;
+}
+
+// The passages a scene pass sends: the closest to the scene itself. A run
+// passes related, so a scene reviewed again after a budget stop reuses what
+// its first pass found instead of asking the embeddings model again.
+async function sceneRelated(
+	db: Database,
+	opts: {
+		userId: string;
+		sceneId: string;
+		contextWindow: number | undefined;
+		related?: Map<string, RelatedPassage[]>;
+		meter?: SpendMeter;
+		signal?: AbortSignal;
+	},
+	deps: GatewayDeps
+): Promise<RelatedPassage[]> {
+	const known = opts.related?.get(opts.sceneId);
+	if (known) return known;
+	const [row] = await db
+		.select({
+			title: scenes.title,
+			summaryMd: scenes.summaryMd,
+			bodyMd: scenes.bodyMd,
+			universeId: stories.universeId
+		})
+		.from(scenes)
+		.innerJoin(stories, eq(stories.id, scenes.storyId))
+		.where(eq(scenes.id, opts.sceneId));
+	const found = row
+		? await reviewRelated(
+				db,
+				{
+					userId: opts.userId,
+					universeId: row.universeId,
+					query: sceneRelatedQuery(row),
+					exclude: [opts.sceneId],
+					budgetTokens: relatedBudgetTokens(surveyBudgetTokens(opts.contextWindow)),
+					meter: opts.meter,
+					signal: opts.signal
+				},
+				deps
+			)
+		: [];
+	opts.related?.set(opts.sceneId, found);
+	return found;
 }
 
 // The Assistant-as-reviewer run, shared by the inline single-scene endpoint and
@@ -289,13 +383,16 @@ export async function reviewOneScene(
 		// The last pass over this scene stopped on the tool budget, so this one
 		// is told to carry on from the notes it left.
 		resumed?: boolean;
+		// The run's resolved config; resolved here when unset.
+		config?: ResolvedConfig;
+		// The passages each scene of the run was sent (see sceneRelated).
+		related?: Map<string, RelatedPassage[]>;
 	},
 	deps: GatewayDeps = {}
 ): Promise<ScenePassResult> {
 	const categories = opts.categories ?? [];
-	const patternTool =
-		opts.patternTool ??
-		offersPatternTool((await resolveLlmConfig(db, opts.userId, opts.storyId)).config);
+	const config = opts.config ?? (await resolveLlmConfig(db, opts.userId, opts.storyId)).config;
+	const patternTool = opts.patternTool ?? offersPatternTool(config);
 	const includeTiers = reviewTiers(categories);
 	let system: ChatMessage | null = null;
 	let scenePrefix = '';
@@ -347,6 +444,19 @@ export async function reviewOneScene(
 				opts.resumed
 			)
 	};
+	const related = await sceneRelated(
+		db,
+		{
+			userId: opts.userId,
+			sceneId: opts.scene.id,
+			contextWindow: modelContextWindow(config, 'reviewer'),
+			related: opts.related,
+			meter: opts.meter,
+			signal: opts.signal
+		},
+		deps
+	);
+	if (related.length > 0) task.content += `\n\n${relatedPassagesBlock(related)}`;
 	const messages: ChatMessage[] = system ? [system, task] : [task];
 	const result = await completeDetailed(
 		db,
@@ -539,6 +649,9 @@ async function runConsistencyPass(
 
 	const byId = new Map(opts.scenes.map((scene) => [scene.id, scene]));
 	const bodyChars = confirmBodyChars(budgetTokens);
+	const universeId = story
+		? await storyUniverse(db, story)
+		: (opts.scope as { universeId: string }).universeId;
 	let notes = 0;
 	let stopped: ConsistencyPassResult['stopped'];
 	for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
@@ -562,9 +675,23 @@ async function runConsistencyPass(
 			});
 		}
 		if (!involved.length) continue;
+		// One embeddings request per candidate, at most MAX_CANDIDATES a pass.
+		const related = await reviewRelated(
+			db,
+			{
+				userId: opts.userId,
+				universeId,
+				query: candidate.claim,
+				exclude: involved.map((scene) => scene.id),
+				budgetTokens: relatedBudgetTokens(budgetTokens),
+				meter: opts.meter,
+				signal: opts.signal
+			},
+			deps
+		);
 		const task: ChatMessage = {
 			role: 'user',
-			content: buildConfirmMessage(candidate.claim, involved, bodyChars, preferences)
+			content: buildConfirmMessage(candidate.claim, involved, bodyChars, preferences, related)
 		};
 		let result: Awaited<ReturnType<typeof completeDetailed>>;
 		try {
@@ -1279,6 +1406,9 @@ export async function reviewStoryScenes(
 		}
 	}
 
+	// The passages each scene was sent, so a second pass after a budget stop
+	// does not embed the scene again.
+	const relatedByScene = new Map<string, RelatedPassage[]>();
 	sceneLoop: for (const scene of targets) {
 		if (aborted) break;
 		if (opts.signal?.aborted) {
@@ -1314,6 +1444,8 @@ export async function reviewStoryScenes(
 						meter,
 						signal: opts.signal,
 						patternTool: offersPatternTool(resolved.config),
+						config: resolved.config,
+						related: relatedByScene,
 						extraPrior: scenePrior.get(scene.id),
 						settings,
 						resumed: (run.state.budgetStops?.[scene.id] ?? 0) > 0

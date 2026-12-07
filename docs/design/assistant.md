@@ -436,6 +436,31 @@ gate), and once the query is paid for, a full reading line answers "Too many
 calls at once" without giving back the call's budget, so paid requests never
 exceed `PASSAGE_CALLS_PER_MINUTE`.
 
+### Related passages in review passes (#2186)
+
+Review passes send passages from elsewhere in the universe when its index is
+finished on the writer's current model and server (the same check as
+`relatedPassages` in `enrich-context.ts`, which the review reuses through
+`reviewRelated` in `scene-review.ts`). A scene pass (`reviewOneScene`, inline or
+in a story run) embeds the scene (`sceneRelatedQuery`: title, summary, then the
+opening of the body, at most 2,000 characters) and adds the closest passages
+from other scenes after the review instruction, under `REVIEW_RELATED_HEADING`
+(`relatedPassagesBlock` in `prompts/review.ts`), which tells the model to check
+the scene against them and to leave no notes on them. A story run keeps what each
+scene was sent (`relatedByScene`), so a second or third pass after a budget stop
+does not embed it again: at most one embeddings request per scene per run. A
+continuity confirm round embeds the suspected contradiction and adds passages
+from scenes other than the ones involved, at most one request per candidate
+(`MAX_CANDIDATES`, 24); the survey sends none. Passages take at most a quarter
+of the pass's survey budget (`relatedBudgetTokens`) and at most
+`RELATED_PASSAGES`. The search covers the whole universe, from the writer's own
+live, unmuted stories (`nearestChunks`). The request is recorded on the pass's
+meter and logged as embeddings usage; a failure (or the cap) leaves the
+passages out and the pass goes on, logged as `assistant.review_related_failed`
+where unexpected. Over search_passages as a tool for the review rounds, this
+costs one request per pass whatever the model does, and works with endpoints
+that cannot call tools; the toolbox and MCP are unchanged.
+
 ### Unnamed passages in Suggest details (#1786)
 
 When the entity's universe has a finished index on the writer's current

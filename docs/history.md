@@ -10,6 +10,24 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Related passages in review passes (2026-12-07, `feat/review-related-passages`,
+#2186). Of the issue's two options, the request-building one was taken: embed a
+query and add the closest passages to the request. Offering `search_passages`
+to the review rounds would leave it to the model whether to look, cost a round
+trip per search inside the tool budget the passes already run out of, and do
+nothing on endpoints without tools; the confirm rounds deliberately offer only
+the two note tools. The query for a scene pass is the scene itself (title,
+summary, opening), so the passages are what reads most like it elsewhere: the
+same event told earlier, the same character described before. The query for a
+confirm round is the suspected contradiction, which names exactly what to look
+for. `relatedPassages` from Suggest details is reused as it is, with a
+`feature` field only for its failure log. To keep spend bounded, a story run
+caches each scene's passages across the up-to-three budget passes, and the
+survey stage sends none. The cross-scene pass of a full review is the same
+two-stage run, so its confirm rounds get passages too. The pattern pass was
+left alone: it reads whole chapters or the whole book for habits of style, and
+passages tuned to one scene would not help it.
+
 Automatic first index (2026-12-07, `feat/auto-index-universe`, #2185). A
 universe's first search index now starts on its own once the writer has
 embeddings ready; there is no setting of its own (the decision on the issue's

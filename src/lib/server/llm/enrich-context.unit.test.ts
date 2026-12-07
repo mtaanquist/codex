@@ -6,6 +6,7 @@ import {
 	RELATED_HEADING,
 	RELATED_PASSAGES,
 	relatedQuery,
+	sceneRelatedQuery,
 	splitExcerptParts,
 	UNKNOWN_WINDOW_PART_TOKENS,
 	withNeighbours,
@@ -221,6 +222,20 @@ describe('passages found by meaning', () => {
 			})
 		).toBe('Bram\nAlso called: The Old Man.\nA fisherman.\nEyes: grey');
 		expect(relatedQuery({ name: 'Bram', aliases: [], summaryMd: null, details: [] })).toBe('Bram');
+	});
+
+	it('builds a scene query from its title, summary, and the opening of its body', () => {
+		expect(
+			sceneRelatedQuery({
+				title: 'The quay',
+				summaryMd: 'Bram lands.',
+				bodyMd: '  The boat came in.'
+			})
+		).toBe('The quay\nBram lands.\nThe boat came in.');
+		expect(sceneRelatedQuery({ title: null, summaryMd: null, bodyMd: '' })).toBe('');
+		expect(
+			sceneRelatedQuery({ title: null, summaryMd: null, bodyMd: 'word '.repeat(1000) }).length
+		).toBe(2000);
 	});
 
 	it('keeps the nearest order, drops scenes already read, and stops at the count and the budget', () => {
