@@ -816,6 +816,9 @@ async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise
 				extraParams: p.extraParams,
 				webSearch: p.webSearch,
 				cacheTtl: p.cacheTtl
+			}).catch((err: unknown) => {
+				if (err instanceof SpendCapError) err.notes = notes;
+				throw err;
 			});
 			await recordUsage(db, p, req, messages, result.usage, maxTokens);
 			usage = addUsage(addUsage(usage, result.failedUsage), result.usage);

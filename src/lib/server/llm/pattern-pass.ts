@@ -782,6 +782,7 @@ export async function runPatternPass(
 					if (opts.signal?.aborted) throw err;
 					// Left unmarked, so a continued run asks about this scene again.
 					if (err instanceof SpendCapError) {
+						notes += err.notes;
 						capped = true;
 						break units;
 					}

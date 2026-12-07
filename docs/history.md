@@ -10,6 +10,13 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review note count at the spend cap (2026-12-07, `fix/review-spend-cap-count`,
+#2190). A pass that the spend cap stopped part-way had its staged notes left
+on the scene but out of the run's count. `SpendCapError` now carries `notes`,
+set by the gateway's agent loop when a round is held at the cap. The scene
+loop and the consistency confirm rounds in `scene-review.ts` and the pattern
+pass's fix rounds add it to their counts.
+
 Automatic first index (2026-12-07, `feat/auto-index-universe`, #2185). A
 universe's first search index now starts on its own once the writer has
 embeddings ready; there is no setting of its own (the decision on the issue's
