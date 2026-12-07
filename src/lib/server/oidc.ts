@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import {
+	createLocalJWKSet,
 	createRemoteJWKSet,
 	decodeProtectedHeader,
 	errors as joseErrors,
@@ -126,7 +127,7 @@ async function discover(settings: OidcSettings): Promise<client.Configuration> {
 	// openid-client checks the ID token's signature only with
 	// enableNonRepudiationChecks, which refuses tokens signed with the client
 	// secret (HS256), so finishOidcFlow checks it with verifyProviderJwt
-	// instead. The secret goes in the client metadata as well so that check
+	// instead (unless OIDC_VERIFY_ID_TOKEN_SIGNATURE turns it off). The secret goes in the client metadata as well so that check
 	// can read it from the configuration; the token endpoint still gets it by
 	// HTTP Basic, as set below.
 	const execute = settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [];
@@ -141,6 +142,7 @@ async function discover(settings: OidcSettings): Promise<client.Configuration> {
 	// shortens the userinfo request alone and leaves every other request on
 	// the five seconds above.
 	config[client.customFetch] = userinfoTimeoutFetch(config.serverMetadata().userinfo_endpoint);
+	warnUncheckableIdTokens(settings, config);
 	return config;
 }
 
@@ -224,7 +226,12 @@ export async function oidcLoginOption(
 // body, so only the name, code and message are kept.
 export function oidcErrorFields(err: unknown): Record<string, string> {
 	if (err instanceof ProviderJwtError) {
-		return { name: err.name, code: err.reason, message: err.message };
+		return {
+			name: err.name,
+			code: err.reason,
+			message: err.message,
+			...(err.hint ? { hint: err.hint } : {})
+		};
 	}
 	if (err instanceof client.AuthorizationResponseError) {
 		return { name: err.name, error: err.error };
@@ -421,7 +428,7 @@ export async function finishOidcFlow(
 	});
 	const claims = tokens.claims();
 	if (!claims || !tokens.id_token) throw new Error('The provider returned no ID token.');
-	await verifyProviderJwt(config, tokens.id_token);
+	if (idTokenSignatureCheckOn()) await checkIdTokenSignature(config, tokens.id_token);
 	const text = (value: unknown) =>
 		typeof value === 'string' && value.trim() ? value.trim() : null;
 	let email = text(claims.email);
@@ -454,12 +461,18 @@ export type ProviderJwtReason =
 
 export class ProviderJwtError extends Error {
 	override name = 'ProviderJwtError';
+	// The token's alg header, cut short, when it was read.
+	readonly alg?: string;
+	// What an operator can do about it, set by the caller that knows what the
+	// token was for (see checkIdTokenSignature).
+	hint?: string;
 	constructor(
 		readonly reason: ProviderJwtReason,
 		message: string,
-		options?: ErrorOptions
+		options?: ErrorOptions & { alg?: string }
 	) {
 		super(message, options);
+		this.alg = options?.alg;
 	}
 }
 
@@ -471,82 +484,178 @@ const PUBLIC_KEY_ALGS: ReadonlySet<string> = new Set([
 // The same allowance for clock drift that openid-client gives the ID token.
 const JWT_CLOCK_TOLERANCE_SECONDS = 30;
 
+// The algorithms the provider says it signs ID tokens with; RS256 when it
+// lists none, as OpenID Connect says.
+function providerSigningAlgs(config: client.Configuration): readonly string[] {
+	const listed: unknown = config.serverMetadata().id_token_signing_alg_values_supported;
+	const algs = Array.isArray(listed)
+		? listed.filter((alg): alg is string => typeof alg === 'string')
+		: [];
+	return algs.length ? algs : ['RS256'];
+}
+
+// The key list may be plain http only for a provider that is itself on plain
+// http on this machine.
+function jwksUrlAllowed(url: URL, issuer: string): boolean {
+	if (url.protocol === 'https:') return true;
+	if (url.protocol !== 'http:' || !isLoopback(url.hostname)) return false;
+	const from = URL.canParse(issuer) ? new URL(issuer) : null;
+	return from?.protocol === 'http:' && isLoopback(from.hostname);
+}
+
+type KeySet = {
+	remote: ReturnType<typeof createRemoteJWKSet>;
+	// The remote set, with a failure to read the list turned into
+	// jwks_unavailable.
+	getKey: JWTVerifyGetKey;
+};
+
 // One cached key list per discovered configuration. jose keeps the keys for
 // ten minutes and fetches them again sooner when a token names a key id it
 // does not have (at most every thirty seconds).
-const remoteKeySets = new WeakMap<client.Configuration, JWTVerifyGetKey>();
+const keySets = new WeakMap<client.Configuration, KeySet>();
 
-function remoteKeySet(config: client.Configuration): JWTVerifyGetKey {
-	const cached = remoteKeySets.get(config);
+function unavailable(err: unknown): ProviderJwtError {
+	const detail = err instanceof Error ? err.message : String(err);
+	return new ProviderJwtError(
+		'jwks_unavailable',
+		`The provider's key list could not be read: ${detail}`,
+		{ cause: err }
+	);
+}
+
+function keySet(config: client.Configuration): KeySet {
+	const cached = keySets.get(config);
 	if (cached) return cached;
-	const uri = config.serverMetadata().jwks_uri;
+	const metadata = config.serverMetadata();
+	const uri = metadata.jwks_uri;
 	const url = uri && URL.canParse(uri) ? new URL(uri) : null;
-	if (!url || !issuerAllowed(url)) {
+	if (!url || !jwksUrlAllowed(url, metadata.issuer)) {
 		throw new ProviderJwtError('jwks_unavailable', 'The provider names no usable key list.');
 	}
 	const remote = createRemoteJWKSet(url, { timeoutDuration: DISCOVERY_TIMEOUT_SECONDS * 1000 });
-	const keys: JWTVerifyGetKey = async (header, token) => {
+	const getKey: JWTVerifyGetKey = async (header, token) => {
 		try {
 			return await remote(header, token);
 		} catch (err) {
-			// No key or several keys that fit are about the token, not the list;
-			// jwtVerify and verifyProviderJwt handle those.
+			// No key or several keys that fit are about the token, not the list.
 			if (
 				err instanceof joseErrors.JWKSNoMatchingKey ||
 				err instanceof joseErrors.JWKSMultipleMatchingKeys
 			) {
 				throw err;
 			}
-			const detail = err instanceof Error ? err.message : String(err);
-			throw new ProviderJwtError(
-				'jwks_unavailable',
-				`The provider's key list could not be read: ${detail}`,
-				{ cause: err }
-			);
+			throw unavailable(err);
 		}
 	};
-	remoteKeySets.set(config, keys);
-	return keys;
+	const set = { remote, getKey };
+	keySets.set(config, set);
+	return set;
 }
 
-function asProviderJwtError(err: unknown): ProviderJwtError {
+// jose checks claims only after the signature holds, so a claims error means
+// the key was the right one.
+function isClaimsError(err: unknown): boolean {
+	return err instanceof joseErrors.JWTClaimValidationFailed || err instanceof joseErrors.JWTExpired;
+}
+
+function asProviderJwtError(err: unknown, alg: string): ProviderJwtError {
 	if (err instanceof ProviderJwtError) return err;
 	const message = err instanceof Error ? err.message : String(err);
-	if (err instanceof joseErrors.JWTClaimValidationFailed || err instanceof joseErrors.JWTExpired) {
-		return new ProviderJwtError('invalid_claims', message, { cause: err });
+	const reason = isClaimsError(err) ? 'invalid_claims' : 'bad_signature';
+	return new ProviderJwtError(reason, message, { cause: err, alg });
+}
+
+// Tries each key in turn and returns the payload for the first whose
+// signature holds. A key that fails for any other reason (a wrong signature,
+// an RSA key too short to use) is skipped.
+async function verifyWithAny(
+	token: string,
+	keys: AsyncIterable<CryptoKey> | Iterable<CryptoKey>,
+	options: JWTVerifyOptions,
+	alg: string
+): Promise<JWTPayload> {
+	for await (const key of keys) {
+		try {
+			return (await jwtVerify(token, key, options)).payload;
+		} catch (err) {
+			if (isClaimsError(err)) throw asProviderJwtError(err, alg);
+		}
 	}
-	return new ProviderJwtError('bad_signature', message, { cause: err });
+	throw new ProviderJwtError('bad_signature', 'No key in the list matches the signature.', {
+		alg
+	});
+}
+
+// The keys in the cached list that carry no key id, for a token that names
+// one the list does not have.
+async function keysWithoutKid(set: KeySet, alg: string): Promise<CryptoKey[]> {
+	const listed = set.remote.jwks();
+	if (!listed) return [];
+	const bare = createLocalJWKSet({ keys: listed.keys.filter((jwk) => jwk.kid === undefined) });
+	try {
+		return [(await bare({ alg })) as CryptoKey];
+	} catch (err) {
+		if (!(err instanceof joseErrors.JWKSMultipleMatchingKeys)) return [];
+		const keys: CryptoKey[] = [];
+		for await (const key of err) keys.push(key as CryptoKey);
+		return keys;
+	}
+}
+
+async function verifyWithKeySet(
+	token: string,
+	set: KeySet,
+	options: JWTVerifyOptions,
+	alg: string,
+	kid: unknown
+): Promise<JWTPayload> {
+	try {
+		return (await jwtVerify(token, set.getKey, options)).payload;
+	} catch (err) {
+		// A token with no key id and several keys that fit: try each.
+		if (err instanceof joseErrors.JWKSMultipleMatchingKeys) {
+			return await verifyWithAny(token, err as AsyncIterable<CryptoKey>, options, alg);
+		}
+		// A token that names a key id the list does not have may still be
+		// signed by a key listed without one.
+		if (err instanceof joseErrors.JWKSNoMatchingKey && typeof kid === 'string') {
+			const keys = await keysWithoutKid(set, alg);
+			if (keys.length) return await verifyWithAny(token, keys, options, alg);
+		}
+		throw asProviderJwtError(err, alg);
+	}
 }
 
 // Checks the signature of a JWT the provider issued (an ID token, or a logout
 // token) and returns its payload. Public-key algorithms are checked against
 // the provider's published key list, HS256/384/512 against the client secret.
 // Only algorithms the provider lists in id_token_signing_alg_values_supported
-// are taken (RS256 when it lists none, as OpenID Connect says), and never
-// `none`. `claims` passes further checks to jose (issuer, audience, typ and
-// the like); exp and nbf are always checked when present. Throws a
-// ProviderJwtError naming the reason.
+// are taken (RS256 when it lists none), and never `none`. `claims` passes
+// further checks to jose (issuer, audience, typ and the like); exp and nbf are
+// always checked when present. Throws a ProviderJwtError naming the reason.
 export async function verifyProviderJwt(
 	config: client.Configuration,
 	token: string,
 	options: { algorithms?: readonly string[]; claims?: JWTVerifyOptions } = {}
 ): Promise<JWTPayload> {
-	let alg: unknown;
+	let header: ReturnType<typeof decodeProtectedHeader>;
 	try {
-		alg = decodeProtectedHeader(token).alg;
+		header = decodeProtectedHeader(token);
 	} catch (err) {
 		throw new ProviderJwtError('bad_signature', 'The token is not a signed JWT.', { cause: err });
 	}
-	const allowed = options.algorithms ??
-		config.serverMetadata().id_token_signing_alg_values_supported ?? ['RS256'];
+	const alg = typeof header.alg === 'string' ? header.alg.slice(0, 32) : '';
+	const allowed = options.algorithms ?? providerSigningAlgs(config);
 	if (
-		typeof alg !== 'string' ||
+		alg !== header.alg ||
 		!allowed.includes(alg) ||
 		!(HMAC_ALGS.has(alg) || PUBLIC_KEY_ALGS.has(alg))
 	) {
 		throw new ProviderJwtError(
 			'alg_not_allowed',
-			`The token is signed with ${JSON.stringify(alg)}, which the provider does not list.`
+			`The token is signed with ${JSON.stringify(alg)}, which the provider does not list.`,
+			{ alg }
 		);
 	}
 	const verifyOptions: JWTVerifyOptions = {
@@ -554,34 +663,90 @@ export async function verifyProviderJwt(
 		...options.claims,
 		algorithms: [alg]
 	};
-	try {
-		if (HMAC_ALGS.has(alg)) {
-			const secret = config.clientMetadata().client_secret;
-			if (typeof secret !== 'string' || !secret) {
-				throw new ProviderJwtError(
-					'alg_not_allowed',
-					`The token is signed with ${alg} and a client secret, but none is set.`
-				);
-			}
+	if (HMAC_ALGS.has(alg)) {
+		const secret = config.clientMetadata().client_secret;
+		if (typeof secret !== 'string' || !secret) {
+			throw new ProviderJwtError(
+				'alg_not_allowed',
+				`The token is signed with ${alg} and a client secret, but none is set.`,
+				{ alg }
+			);
+		}
+		try {
 			return (await jwtVerify(token, new TextEncoder().encode(secret), verifyOptions)).payload;
+		} catch (err) {
+			throw asProviderJwtError(err, alg);
 		}
-		return (await jwtVerify(token, remoteKeySet(config), verifyOptions)).payload;
-	} catch (err) {
-		// A token with no key id and a list with several keys that fit: try each.
-		if (err instanceof joseErrors.JWKSMultipleMatchingKeys) {
-			for await (const key of err) {
-				try {
-					return (await jwtVerify(token, key, verifyOptions)).payload;
-				} catch (inner) {
-					if (!(inner instanceof joseErrors.JWSSignatureVerificationFailed)) {
-						throw asProviderJwtError(inner);
-					}
-				}
-			}
-			throw new ProviderJwtError('bad_signature', 'No key in the list matches the signature.');
-		}
-		throw asProviderJwtError(err);
 	}
+	const set = keySet(config);
+	try {
+		return await verifyWithKeySet(token, set, verifyOptions, alg, header.kid);
+	} catch (err) {
+		// The provider may have replaced a key under a reused key id, or its one
+		// key with no key id: read the list again once, no more often than jose
+		// would for an unknown key id.
+		if (!(err instanceof ProviderJwtError) || err.reason !== 'bad_signature') throw err;
+		if (set.remote.coolingDown) throw err;
+		try {
+			await set.remote.reload();
+		} catch (reloadErr) {
+			throw unavailable(reloadErr);
+		}
+		return await verifyWithKeySet(token, set, verifyOptions, alg, header.kid);
+	}
+}
+
+// ---------- The ID token signature switch ----------
+
+// OIDC_VERIFY_ID_TOKEN_SIGNATURE=false turns the ID token signature check off,
+// for a provider whose tokens cannot be checked (one that signs with a key of
+// its own but no published key list, or with a secret Codex does not have).
+// The token still comes straight from the token endpoint over TLS (OpenID
+// Connect Core 3.1.3.7), and every other check stays.
+export function idTokenSignatureCheckOn(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !/^(false|0|no|off)$/i.test(env.OIDC_VERIFY_ID_TOKEN_SIGNATURE?.trim() ?? '');
+}
+
+const SWITCH_HINT = 'or set OIDC_VERIFY_ID_TOKEN_SIGNATURE=false';
+
+function idTokenHint(err: ProviderJwtError): string | undefined {
+	const secret = err.alg !== undefined && HMAC_ALGS.has(err.alg);
+	switch (err.reason) {
+		case 'alg_not_allowed':
+			return secret
+				? `Set OIDC_CLIENT_SECRET, give the provider a signing key of its own (RS256), ${SWITCH_HINT}.`
+				: `Check the algorithms the provider lists, ${SWITCH_HINT}.`;
+		case 'bad_signature':
+			return secret
+				? `The provider signs with a key other than OIDC_CLIENT_SECRET. Check the secret, give the provider a signing key of its own (RS256), ${SWITCH_HINT}.`
+				: `Check the provider's key list (jwks_uri), ${SWITCH_HINT}.`;
+		case 'jwks_unavailable':
+			return `Make the provider's key list (jwks_uri) reachable from the app, ${SWITCH_HINT}.`;
+		case 'invalid_claims':
+			return undefined;
+	}
+}
+
+// The ID token's signature, with what an operator can do about a refusal.
+async function checkIdTokenSignature(config: client.Configuration, idToken: string) {
+	try {
+		await verifyProviderJwt(config, idToken);
+	} catch (err) {
+		if (err instanceof ProviderJwtError) err.hint = idTokenHint(err);
+		throw err;
+	}
+}
+
+// A provider that lists only client-secret algorithms cannot have its ID
+// tokens checked without the secret; said once, at discovery.
+function warnUncheckableIdTokens(settings: OidcSettings, config: client.Configuration): void {
+	if (settings.clientSecret || !idTokenSignatureCheckOn()) return;
+	if (!providerSigningAlgs(config).every((alg) => HMAC_ALGS.has(alg))) return;
+	warnOnce('oidc.id_token_uncheckable', {
+		issuer: settings.issuer.href,
+		reason: 'no_client_secret',
+		hint: `The provider signs ID tokens with the client secret only. Set OIDC_CLIENT_SECRET, give the provider a signing key of its own (RS256), ${SWITCH_HINT}.`
+	});
 }
 
 // The userinfo answer for this subject, or null when the request fails or

@@ -8,7 +8,12 @@ import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
 import { ensureTestDatabase } from './test-db';
-import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
+import {
+	makeSigningKey,
+	startFakeProvider,
+	type FakeProvider,
+	type SigningKey
+} from './fake-oidc-provider';
 import { generateKeyPair, SignJWT, UnsecuredJWT } from 'jose';
 
 // Signing in through an outside OpenID Connect provider, end to end against a
@@ -43,10 +48,12 @@ const callbackRoute = await import('../../src/routes/login/oidc/callback/+server
 const loginPage = await import('../../src/routes/login/+page.server');
 
 let provider: FakeProvider;
+let firstKey: SigningKey;
 const ENV_KEYS = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_NAME'] as const;
 
 function configure(p: FakeProvider | null, name = 'Test ID') {
 	for (const key of ENV_KEYS) delete process.env[key];
+	delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
 	if (p) {
 		process.env.OIDC_ISSUER = p.issuer;
 		process.env.OIDC_CLIENT_ID = p.clientId;
@@ -142,6 +149,7 @@ beforeAll(async () => {
 	await ensureTestDatabase();
 	await migrate(db, { migrationsFolder: 'drizzle' });
 	provider = await startFakeProvider();
+	firstKey = provider.signingKey;
 });
 
 afterAll(async () => {
@@ -163,6 +171,11 @@ beforeEach(async () => {
 	provider.forgeIdTokens = null;
 	provider.signingAlgs = null;
 	provider.jwksStatus = 0;
+	provider.hmacAlg = 'HS256';
+	provider.hmacSecret = null;
+	provider.keys = [firstKey];
+	provider.signingKey = firstKey;
+	provider.omitKidFromToken = false;
 	logs = [];
 	vi.spyOn(console, 'log').mockImplementation((line: string) => void logs.push(String(line)));
 	vi.spyOn(console, 'error').mockImplementation((line: string) => void logs.push(String(line)));
@@ -513,63 +526,209 @@ describe('the ID token signature', () => {
 		return logs.map((l) => JSON.parse(l)).find((l) => l.event === 'login.failed');
 	}
 
-	it('signs in with a token signed by a key in the published list', async () => {
-		const userId = await makeUser('rs256@example.com');
-		await connect(userId, 'sub-rs');
-		expect((await roundTrip({ sub: 'sub-rs' })).location).toBe('/');
+	async function signsIn(email: string, subject: string) {
+		const userId = await makeUser(email);
+		await connect(userId, subject);
+		const { location } = await roundTrip({ sub: subject });
+		expect(location).toBe('/');
 		expect(await sessionCount(userId)).toBe(1);
+	}
+
+	async function refused(email: string, subject: string) {
+		const userId = await makeUser(email);
+		await connect(userId, subject);
+		expect((await roundTrip({ sub: subject })).location).toBe('/login?oidc_error=failed');
+		expect(await sessionCount(userId)).toBe(0);
+		return failure();
+	}
+
+	// Moves the clock past jose's thirty seconds between key list fetches.
+	function laterBy(ms: number) {
+		const later = Date.now() + ms;
+		vi.spyOn(Date, 'now').mockReturnValue(later);
+	}
+
+	it('signs in with a token signed by a key in the published list', async () => {
+		await signsIn('rs256@example.com', 'sub-rs');
 		expect(provider.hits.get('/jwks')).toBeGreaterThan(0);
 	});
 
 	it('takes RS256 when the provider lists no algorithms', async () => {
-		const userId = await makeUser('default-alg@example.com');
-		await connect(userId, 'sub-da');
 		provider.signingAlgs = [];
-		expect((await roundTrip({ sub: 'sub-da' })).location).toBe('/');
-		expect(await sessionCount(userId)).toBe(1);
+		await signsIn('default-alg@example.com', 'sub-da');
+	});
+
+	it.each([
+		['ES256', 'es256'],
+		['EdDSA', 'eddsa']
+	] as const)('signs in with a %s key', async (alg, name) => {
+		provider.signingKey = makeSigningKey(alg);
+		provider.keys = [provider.signingKey];
+		await signsIn(`${name}@example.com`, `sub-${name}`);
+	});
+
+	it.each(['HS384', 'HS512'] as const)('signs in with %s and the client secret', async (alg) => {
+		provider.signWithClientSecret = true;
+		provider.hmacAlg = alg;
+		await signsIn(`${alg.toLowerCase()}@example.com`, `sub-${alg}`);
+	});
+
+	it('signs in with a client secret longer than the hash block', async () => {
+		const main = provider;
+		provider = await startFakeProvider({ clientSecret: 's'.repeat(200) });
+		try {
+			configure(provider);
+			provider.signWithClientSecret = true;
+			provider.hmacAlg = 'HS512';
+			await signsIn('long-secret@example.com', 'sub-ls');
+		} finally {
+			await provider.close();
+			provider = main;
+		}
+	});
+
+	it('signs in with a token with no key id against a list of one key', async () => {
+		provider.signingKey = makeSigningKey('RS256', null);
+		provider.keys = [provider.signingKey];
+		await signsIn('kidless-one@example.com', 'sub-k1');
+	});
+
+	it('signs in with a token with no key id against several keys, by trying each', async () => {
+		provider.keys = [makeSigningKey(), provider.signingKey, makeSigningKey('RS256', null)];
+		provider.omitKidFromToken = true;
+		await signsIn('kidless-many@example.com', 'sub-km');
+	});
+
+	it('skips a key too short to use and goes on to the next one', async () => {
+		const good = makeSigningKey('RS256', null);
+		provider.keys = [makeSigningKey('RS256', null, 1024), good];
+		provider.signingKey = good;
+		await signsIn('short-key@example.com', 'sub-sk');
+	});
+
+	it('signs in with a token naming a key id the list leaves out', async () => {
+		const key = makeSigningKey('RS256', null);
+		provider.keys = [key];
+		provider.signingKey = { ...key, kid: 'named-only-in-the-token' };
+		await signsIn('kid-not-listed@example.com', 'sub-knl');
+	});
+
+	it('fetches the list again for a new key id after the provider rotates its key', async () => {
+		await signsIn('rotate@example.com', 'sub-rot');
+		const fetched = provider.hits.get('/jwks') ?? 0;
+		provider.signingKey = makeSigningKey();
+		provider.keys = [provider.signingKey];
+		laterBy(31_000);
+		const { location } = await roundTrip({ sub: 'sub-rot' });
+		expect(location).toBe('/');
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+	});
+
+	it('fetches the list again when a provider with one key and no key id replaces it', async () => {
+		provider.signingKey = makeSigningKey('RS256', null);
+		provider.keys = [provider.signingKey];
+		await signsIn('rotate-kidless@example.com', 'sub-rk');
+		provider.signingKey = makeSigningKey('RS256', null);
+		provider.keys = [provider.signingKey];
+		laterBy(31_000);
+		expect((await roundTrip({ sub: 'sub-rk' })).location).toBe('/');
 	});
 
 	it('refuses a token signed with a key that is not in the list', async () => {
-		const userId = await makeUser('forged@example.com');
-		await connect(userId, 'sub-f');
 		provider.forgeIdTokens = 'other-key';
-		expect((await roundTrip({ sub: 'sub-f' })).location).toBe('/login?oidc_error=failed');
-		expect(await sessionCount(userId)).toBe(0);
-		expect(failure()).toMatchObject({ reason: 'provider_response', code: 'bad_signature' });
+		expect(await refused('forged@example.com', 'sub-f')).toMatchObject({
+			reason: 'provider_response',
+			code: 'bad_signature'
+		});
 	});
 
 	it('refuses an unsigned token', async () => {
-		const userId = await makeUser('unsigned@example.com');
-		await connect(userId, 'sub-u');
 		provider.forgeIdTokens = 'unsigned';
-		expect((await roundTrip({ sub: 'sub-u' })).location).toBe('/login?oidc_error=failed');
-		expect(await sessionCount(userId)).toBe(0);
+		await refused('unsigned@example.com', 'sub-u');
 	});
 
+	// openid-client refuses these first, so the log does not carry our code.
 	it('refuses a token signed with an algorithm the provider does not list', async () => {
-		const userId = await makeUser('alg@example.com');
-		await connect(userId, 'sub-a');
 		provider.signingAlgs = ['ES256'];
-		expect((await roundTrip({ sub: 'sub-a' })).location).toBe('/login?oidc_error=failed');
-		expect(await sessionCount(userId)).toBe(0);
+		await refused('alg@example.com', 'sub-a');
 	});
 
 	it('refuses a client-secret token when the provider lists no algorithms', async () => {
-		const userId = await makeUser('hs-default@example.com');
-		await connect(userId, 'sub-hd');
 		provider.signWithClientSecret = true;
 		provider.signingAlgs = [];
-		expect((await roundTrip({ sub: 'sub-hd' })).location).toBe('/login?oidc_error=failed');
-		expect(await sessionCount(userId)).toBe(0);
+		await refused('hs-default@example.com', 'sub-hd');
+	});
+
+	it('refuses a client-secret token signed with a secret of the provider own', async () => {
+		provider.signWithClientSecret = true;
+		provider.hmacSecret = 'a key only the provider has';
+		const logged = await refused('own-secret@example.com', 'sub-os');
+		expect(logged).toMatchObject({ code: 'bad_signature' });
+		expect(logged.hint).toContain('OIDC_VERIFY_ID_TOKEN_SIGNATURE=false');
 	});
 
 	it('refuses the sign-in when the key list cannot be read', async () => {
-		const userId = await makeUser('nojwks@example.com');
-		await connect(userId, 'sub-nj');
 		provider.jwksStatus = 503;
-		expect((await roundTrip({ sub: 'sub-nj' })).location).toBe('/login?oidc_error=failed');
-		expect(await sessionCount(userId)).toBe(0);
-		expect(failure()).toMatchObject({ reason: 'provider_response', code: 'jwks_unavailable' });
+		const logged = await refused('nojwks@example.com', 'sub-nj');
+		expect(logged).toMatchObject({ reason: 'provider_response', code: 'jwks_unavailable' });
+		expect(logged.hint).toContain('jwks_uri');
+	});
+
+	describe('for a public client and a provider that signs with a secret', () => {
+		const main = () => provider;
+		let publicProvider: FakeProvider;
+		let saved: FakeProvider;
+
+		beforeAll(async () => {
+			publicProvider = await startFakeProvider({ clientSecret: null });
+		});
+		afterAll(async () => {
+			await publicProvider.close();
+		});
+		beforeEach(() => {
+			saved = main();
+			provider = publicProvider;
+			provider.signWithClientSecret = true;
+			provider.hmacSecret = 'the provider secret';
+			configure(provider);
+		});
+		afterEach(() => {
+			provider = saved;
+			delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
+		});
+
+		// The discovery warning is logged once per process, so it is checked in
+		// this, the first discovery of such a provider.
+		it('warns at discovery, refuses the sign-in and names the fixes', async () => {
+			const logged = await refused('public-hs@example.com', 'sub-phs');
+			const warning = logs
+				.map((l) => JSON.parse(l))
+				.find((l) => l.event === 'oidc.id_token_uncheckable');
+			expect(warning).toMatchObject({ reason: 'no_client_secret' });
+			expect(logged).toMatchObject({ code: 'alg_not_allowed' });
+			expect(logged.hint).toContain('OIDC_CLIENT_SECRET');
+			expect(logged.hint).toContain('OIDC_VERIFY_ID_TOKEN_SIGNATURE=false');
+		});
+
+		it('signs in with the check turned off', async () => {
+			process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE = 'false';
+			await signsIn('public-hs-off@example.com', 'sub-phso');
+		});
+	});
+
+	it('with the check turned off, takes a forged signature but keeps the other checks', async () => {
+		process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE = 'false';
+		try {
+			provider.forgeIdTokens = 'other-key';
+			await signsIn('switch-off@example.com', 'sub-so');
+			const userId = await makeUser('switch-off-nonce@example.com');
+			await connect(userId, 'sub-so-n');
+			expect((await roundTrip({ sub: 'sub-so-n', nonce: 'replayed' })).location).toBe(
+				'/login?oidc_error=failed'
+			);
+		} finally {
+			delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
+		}
 	});
 });
 
