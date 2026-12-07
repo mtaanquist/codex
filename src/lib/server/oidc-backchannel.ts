@@ -168,7 +168,6 @@ export async function endSessionsForIdentity(
 		.where(and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject)));
 	if (!row) return { status: 'unknown_subject' };
 	// iat is whole seconds, so a session made later in that second still counts.
-	const createdBy = new Date((issuedAt + 1) * 1000 - 1);
-	const ended = await revokeAllSessions(db, row.userId, createdBy);
+	const ended = await revokeAllSessions(db, row.userId, new Date((issuedAt + 1) * 1000));
 	return { status: 'ended', userId: row.userId, sessions: ended };
 }

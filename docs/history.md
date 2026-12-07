@@ -20,9 +20,13 @@ A set OIDC switch that is not an on or off word is logged once
 (`oidc.config_switch_unrecognised`, with the variable, value and accepted
 words); `envSwitch` stays pure and a small `switchFromEnv` does the logging.
 jose checks an RSA key's length and an EC key's curve only while verifying,
-throwing a TypeError that was read as `bad_signature` (and so re-read the
-list for nothing); a TypeError for a public-key algorithm is now
-`unusable_key`. Smaller items: back-channel refusals log at `warn` once a
+throwing a TypeError that was read as `bad_signature`; a TypeError for a
+public-key algorithm is now `unusable_key`, also when every kid-less key
+tried fails that way. Unlike round 1's `unusable_key` from reading the key,
+this one keeps the one throttled re-read of the list (`keyMayBeStale`), so a
+key fixed under the same kid is picked up at once rather than after jose's
+cache runs out. The logout cutoff compares with `lt` against the start of the
+next second, since Postgres keeps microseconds. Smaller items: back-channel refusals log at `warn` once a
 minute per kind and `info` after that, since anyone can post there; the
 link-by-email notice says to set or change the password before
 disconnecting (an account with no password cannot drop its last provider);

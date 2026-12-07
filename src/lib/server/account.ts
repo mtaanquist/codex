@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lte, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { sessions, users } from './db/schema';
 import { hashPassword, isPasswordSet, verifyPassword } from './password';
@@ -414,13 +414,13 @@ export async function revokeOwnSession(
 }
 
 // Signs the account out of every browser, as signing out on each one would.
-// Outside apps and personal access tokens are left alone. createdBy: only
-// the sessions made at or before that time. Returns how many live sessions it
+// Outside apps and personal access tokens are left alone. createdBefore: only
+// the sessions made before that time. Returns how many live sessions it
 // ended.
 export async function revokeAllSessions(
 	db: Database,
 	userId: string,
-	createdBy?: Date
+	createdBefore?: Date
 ): Promise<number> {
 	const rows = await db
 		.update(sessions)
@@ -430,7 +430,7 @@ export async function revokeAllSessions(
 				eq(sessions.userId, userId),
 				isNull(sessions.revokedAt),
 				sql`${sessions.expiresAt} > now()`,
-				createdBy ? lte(sessions.createdAt, createdBy) : undefined
+				createdBefore ? lt(sessions.createdAt, createdBefore) : undefined
 			)
 		)
 		.returning({ id: sessions.id });
