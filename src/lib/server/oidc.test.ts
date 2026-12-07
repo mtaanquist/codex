@@ -372,6 +372,34 @@ describe('the OIDC switches', () => {
 			expect(link(value)?.linkByEmail).toBe(true);
 		}
 	});
+
+	it('logs a set value it does not recognise, naming the variable and the words it takes', () => {
+		const warned = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const lines = () => warned.mock.calls.map((call) => JSON.parse(String(call[0])));
+		expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: 'disabled' })).toBe(true);
+		expect(oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: 'active' })?.linkByEmail).toBe(false);
+		expect(lines()).toEqual([
+			expect.objectContaining({
+				event: 'oidc.config_switch_unrecognised',
+				variable: 'OIDC_VERIFY_ID_TOKEN_SIGNATURE',
+				value: 'disabled',
+				using: 'on',
+				hint: expect.stringContaining('false, no, off or 0')
+			}),
+			expect.objectContaining({
+				event: 'oidc.config_switch_unrecognised',
+				variable: 'OIDC_LINK_BY_EMAIL',
+				using: 'off'
+			})
+		]);
+		// Once only, and nothing for an unset, blank or recognised value.
+		idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: 'disabled' });
+		idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: ' ' });
+		idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: 'off' });
+		idTokenSignatureCheckOn({});
+		expect(warned).toHaveBeenCalledTimes(2);
+		vi.restoreAllMocks();
+	});
 });
 
 describe('idTokenHint', () => {

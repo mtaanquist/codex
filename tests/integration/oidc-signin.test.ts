@@ -608,6 +608,18 @@ describe('the ID token signature', () => {
 		await signsIn('short-key@example.com', 'sub-sk');
 	});
 
+	it('calls a single key too short to use unusable, without reading the list again (#2178)', async () => {
+		provider.signingKey = makeSigningKey('RS256', 'short-key', 1024);
+		provider.keys = [provider.signingKey];
+		const fetched = provider.hits.get('/jwks') ?? 0;
+		laterBy(31_000);
+		expect(await refused('short-only@example.com', 'sub-so')).toMatchObject({
+			reason: 'provider_response',
+			code: 'unusable_key'
+		});
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+	});
+
 	it('signs in with a token naming a key id the list leaves out', async () => {
 		const key = makeSigningKey('RS256', null);
 		provider.keys = [key];

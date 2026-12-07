@@ -69,29 +69,45 @@ function log(level: 'info' | 'warn', outcome: string, fields: Record<string, unk
 	logEvent(level, 'oidc.backchannel_logout', { outcome, ...fields });
 }
 
+// Anyone can post here, so a refusal is a warning only the first time in a
+// minute for each kind (outcome, reason and code), and info after that: a
+// provider set up wrong still shows up, and a flood of junk posts does not
+// fill the log with warnings.
+const REFUSAL_WARN_MS = 60 * 1000;
+const refusalWarnedAt = new Map<string, number>();
+function logRefusal(outcome: string, fields: Record<string, unknown> = {}) {
+	const key = `${outcome}:${String(fields.reason ?? '')}:${String(fields.code ?? '')}`;
+	const now = Date.now();
+	const last = refusalWarnedAt.get(key);
+	// A clock set back counts as a new window.
+	const warn = last === undefined || now - last >= REFUSAL_WARN_MS || now < last;
+	if (warn) refusalWarnedAt.set(key, now);
+	log(warn ? 'warn' : 'info', outcome, fields);
+}
+
 export const POST: RequestHandler = async ({ request }) => {
 	const settings = oidcSettings();
 	if (!settings) return new Response('Not found', { status: 404, headers: NO_STORE });
 
 	const type = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
 	if (type !== 'application/x-www-form-urlencoded') {
-		log('warn', 'invalid_request', { reason: 'content_type' });
+		logRefusal('invalid_request', { reason: 'content_type' });
 		return refuse('invalid_request', 'Send the logout token as a form.');
 	}
 	const body = await readCapped(request);
 	if (body === null) {
-		log('warn', 'invalid_request', { reason: 'too_large' });
+		logRefusal('invalid_request', { reason: 'too_large' });
 		return refuse('invalid_request', 'The request is too large.');
 	}
 	const token = new URLSearchParams(body).get('logout_token');
 	if (!token) {
-		log('warn', 'invalid_request', { reason: 'no_token' });
+		logRefusal('invalid_request', { reason: 'no_token' });
 		return refuse('invalid_request', 'The logout_token parameter is missing.');
 	}
 
 	const config = await oidcConfiguration(settings);
 	if (!config) {
-		log('warn', 'unavailable', { reason: 'discovery' });
+		logRefusal('unavailable', { reason: 'discovery' });
 		return refuse('temporarily_unavailable', 'The provider configuration could not be read.');
 	}
 
@@ -100,7 +116,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		logout = await verifyLogoutToken(config, token);
 	} catch (err) {
 		if (!(err instanceof ProviderJwtError)) throw err;
-		log('warn', 'invalid_token', oidcErrorFields(err));
+		logRefusal('invalid_token', oidcErrorFields(err));
 		return refuse('invalid_request', 'The logout token is not valid.');
 	}
 	// Already acted on: the logout is done, so say so again without doing
@@ -114,7 +130,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	// so a token naming only a sid cannot be matched. Refusing it lets the
 	// provider show the logout as failed rather than done.
 	if (logout.subject === null) {
-		log('warn', 'no_subject');
+		logRefusal('no_subject');
 		return refuse('invalid_request', 'The logout token must include a sub claim.');
 	}
 

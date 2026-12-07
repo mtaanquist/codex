@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.x staging review, round 2 (2026-12-07, `fix/v4-2-x-round2`, #2176 to
+#2179). The back-channel logout cutoff drops the 30-second tolerance round 1
+added: it now ends sessions made up to the end of the second `iat` names, so
+a provider that ends the old session when someone signs in again, and sends
+the logout a few seconds later, no longer ends the new Codex session. The
+cost is clock agreement in both directions, which SELF-HOSTING.md now says.
+A set OIDC switch that is not an on or off word is logged once
+(`oidc.config_switch_unrecognised`, with the variable, value and accepted
+words); `envSwitch` stays pure and a small `switchFromEnv` does the logging.
+jose checks an RSA key's length and an EC key's curve only while verifying,
+throwing a TypeError that was read as `bad_signature` (and so re-read the
+list for nothing); a TypeError for a public-key algorithm is now
+`unusable_key`. Smaller items: back-channel refusals log at `warn` once a
+minute per kind and `info` after that, since anyone can post there; the
+link-by-email notice says to set or change the password before
+disconnecting (an account with no password cannot drop its last provider);
+the restore drill and move steps say a restore can leave Admin > Backups
+empty and backups off; the move's last dump runs in either service; two
+wall-clock waits in parallel test files got longer limits rather than
+moving to the serial project; new tests cover a database failure in the
+logout route (thrown, token not remembered, a resend acts) and a password
+reset link surviving a link by email.
+
 v4.2.x staging review, round 1 (2026-12-07, `fix/v4-2-x-round1`, #2164,
 #2169 to #2174). A back-channel logout now ends only the sessions made up to
 the token's `iat` plus the 30-second clock tolerance (`revokeAllSessions`

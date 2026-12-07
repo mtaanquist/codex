@@ -197,8 +197,8 @@ describe('a valid logout token', () => {
 			.update(sessions)
 			.set({ createdAt: new Date((now - 200) * 1000) })
 			.where(eq(sessions.id, before.id));
-		// Made after the token's iat, past the clock allowance: the token comes
-		// late, after the person signed in again.
+		// Made after the token's iat: the token comes late, after the person
+		// signed in again.
 		const after = await createSession(db, alice);
 		const response = await logout(provider.logoutToken({ sub: 'alice-sub', iat: now - 120 }));
 		expect(response.status).toBe(200);
@@ -214,13 +214,46 @@ describe('a valid logout token', () => {
 		]);
 	});
 
-	it('ends a session made within the clock allowance after its iat', async () => {
+	it('leaves alone a sign-in made seconds after its iat (#2176)', async () => {
+		// A provider that ends the old session when the person signs in again
+		// can send the logout after the new Codex session exists.
 		const alice = await makeUser('alice@example.com');
 		await connect(alice, 'alice-sub');
 		await createSession(db, alice);
 		const iat = Math.floor(Date.now() / 1000) - 20;
 		expect((await logout(provider.logoutToken({ sub: 'alice-sub', iat }))).status).toBe(200);
+		expect(await liveSessions(alice)).toBe(1);
+	});
+
+	it('ends a session made earlier in the same second as its iat', async () => {
+		const alice = await makeUser('alice@example.com');
+		await connect(alice, 'alice-sub');
+		const session = await createSession(db, alice);
+		const iat = Math.floor(Date.now() / 1000);
+		await db
+			.update(sessions)
+			.set({ createdAt: new Date(iat * 1000 + 900) })
+			.where(eq(sessions.id, session.id));
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub', iat }))).status).toBe(200);
 		expect(await liveSessions(alice)).toBe(0);
+	});
+
+	it('fails without remembering the token when ending the sessions fails (#2179)', async () => {
+		const alice = await makeUser('alice@example.com');
+		await connect(alice, 'alice-sub');
+		await createSession(db, alice);
+		const token = provider.logoutToken({ sub: 'alice-sub' });
+		const select = vi.spyOn(db, 'select').mockImplementationOnce(() => {
+			throw new Error('database down');
+		});
+		// Thrown, so SvelteKit answers 500 and the provider may send it again.
+		await expect(logout(token)).rejects.toThrow('database down');
+		select.mockRestore();
+		expect(await liveSessions(alice)).toBe(1);
+		// Not remembered as done: the same token sent again is acted on.
+		expect((await logout(token)).status).toBe(200);
+		expect(await liveSessions(alice)).toBe(0);
+		expect(logoutLogs().map((entry) => entry.outcome)).toEqual(['ended']);
 	});
 
 	it('takes a form sent without a Content-Length', async () => {
@@ -301,6 +334,20 @@ describe('refusals', () => {
 
 	afterEach(async () => {
 		expect(await liveSessions(alice)).toBe(1);
+	});
+
+	it('warns about a kind of refusal at most once a minute, and logs the rest as info (#2179)', async () => {
+		// Far from the clock the other tests use, so no earlier warning counts.
+		vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 24 * 60 * 60 * 1000 });
+		const levels = () =>
+			logoutLogs().map((entry) => `${entry.level}:${entry.reason ?? entry.outcome}`);
+		await expectRefused(await post('x', 'text/plain'));
+		await expectRefused(await post('x', 'text/plain'));
+		await expectRefused(await post(''));
+		expect(levels()).toEqual(['warn:content_type', 'info:content_type', 'warn:no_token']);
+		vi.setSystemTime(Date.now() + 61 * 1000);
+		await expectRefused(await post('x', 'text/plain'));
+		expect(levels().at(-1)).toBe('warn:content_type');
 	});
 
 	it('refuses a token signed with a key not in the list, and an unsigned one', async () => {
@@ -586,7 +633,8 @@ describe('the key list, fetched while other tokens are checked', () => {
 		const broken = logout(provider.logoutToken({ sub: 'alice-sub' }));
 		provider.signingKey = keyC;
 		const rotated = logout(provider.logoutToken({ sub: 'alice-sub' }));
-		for (let i = 0; jwksHits() === before && i < 200; i++) {
+		// Up to ten seconds of real time: this file runs alongside others.
+		for (let i = 0; jwksHits() === before && i < 2000; i++) {
 			await new Promise((resolve) => setTimeout(resolve, 5));
 		}
 		expect(jwksHits()).toBe(before + 1);
@@ -605,7 +653,7 @@ describe('the key list, fetched while other tokens are checked', () => {
 			'ended',
 			'ended'
 		]);
-	});
+	}, 30_000);
 });
 
 describe('without a provider configured', () => {
