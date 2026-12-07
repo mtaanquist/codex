@@ -10,6 +10,25 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review tool budget (2026-12-07, `fix/review-tool-budget`, #2187). A focused
+or full scene pass now asks for 64 tool calls per area it checks
+(`focusedPassBudget`), so a full review gets 192, under the gateway's 200;
+the minimal tool profile still halves it. A pass that stops on the tool
+budget with notes staged no longer counts as done: the run reviews the scene
+again straight away, and since a pass already reads the scene's open
+Assistant notes as prior notes (`openAssistantNotes`), the staged ones are
+not repeated. The count of stopped passes per unfinished scene lives in the
+run state (`budgetStops`, jsonb, no migration) and is carried forward by
+`adoptCappedRun`, so a job retry or a continuation of a capped run picks the
+scene up under the same bound. The bound is three passes in all
+(`MAX_BUDGET_PASSES`); a pass that stopped without staging anything is not
+repeated, since another would likely loop the same way. Either case is then
+reported as stopped early as before. Retrying in the same run was chosen over
+leaving the scene for a later continuation alone: a run that finished
+cleanly is not resumable by design (a fresh review reviews every scene), so a
+budget-stopped scene in it would never have been picked up. A per-scene
+"carry on" for a single inline review was not built.
+
 v4.2.x staging review, round 2 (2026-12-07, `fix/v4-2-x-round2`, #2176 to
 #2179). The back-channel logout cutoff drops the 30-second tolerance round 1
 added: it now ends sessions made up to the end of the second `iat` names, so

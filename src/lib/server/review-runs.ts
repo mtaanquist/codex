@@ -268,6 +268,11 @@ async function carryForward(
 		// one.
 		failures: state.failures.filter((failure) => failure.sceneId && !redo.has(failure.sceneId)),
 		...(Object.keys(reviewedAt).length ? { reviewedAt } : {}),
+		// The passes a scene that stopped on the tool budget has had, so its
+		// bound holds across the continuation.
+		...(state.budgetStops && Object.keys(state.budgetStops).length
+			? { budgetStops: state.budgetStops }
+			: {}),
 		...(state.summariesRefreshed ? { summariesRefreshed: true } : {}),
 		// The pattern pass's surveys, notes, and fixed scenes, so a continued run
 		// neither pays for them again nor raises the same habits twice.

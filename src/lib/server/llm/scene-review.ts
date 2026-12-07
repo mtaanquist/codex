@@ -75,7 +75,23 @@ import { storyAssistantOn, storyIsLive } from '../universe-scope.ts';
 // default would cut it off mid-review; the consistency pass must read every
 // scene before it can compare anything. The gateway clamps both to its own
 // ceiling.
-const FOCUSED_PASS_BUDGET = 64;
+//
+// A focused pass gets this much per area it checks, since each area stages its
+// own notes: a full review (all three) gets 192, under the gateway's 200. The
+// minimal tool profile halves whatever is asked for (see gateway.ts).
+const FOCUSED_PASS_BUDGET_PER_AREA = 64;
+
+// The tool budget a pass over these areas asks for; none for the sparing pass,
+// which runs on the account's own limit.
+export function focusedPassBudget(categories: ReviewCategory[]): number | undefined {
+	return categories.length === 0 ? undefined : FOCUSED_PASS_BUDGET_PER_AREA * categories.length;
+}
+
+// How many passes a scene gets in one run when each stops on the tool budget
+// with notes staged: the first and two more that carry on from its staged
+// notes. A pass that stopped without staging anything is not repeated, since
+// another would likely do the same.
+export const MAX_BUDGET_PASSES = 3;
 
 // The world tiers (entities, lore, notes, the universe backbone) only matter to
 // the lore category. A pass that checks spelling or prose alone is judged on the
@@ -336,7 +352,7 @@ export async function reviewOneScene(
 			role: 'reviewer',
 			enableTools: true,
 			messages,
-			...(categories.length === 0 ? {} : { toolBudget: FOCUSED_PASS_BUDGET }),
+			...(categories.length === 0 ? {} : { toolBudget: focusedPassBudget(categories) }),
 			meter: opts.meter,
 			signal: opts.signal
 		},
@@ -1259,7 +1275,7 @@ export async function reviewStoryScenes(
 		}
 	}
 
-	for (const scene of targets) {
+	sceneLoop: for (const scene of targets) {
 		if (aborted) break;
 		if (opts.signal?.aborted) {
 			aborted = true;
@@ -1272,52 +1288,86 @@ export async function reviewStoryScenes(
 		}
 		if (done.has(scene.id)) continue;
 		run.state.currentSceneTitle = scene.title;
-		// When the pass read the scene, so a continuation can tell an edit made
-		// since then and review the scene again (see adoptCappedRun). The
-		// database clock, the one updated_at is stamped with.
-		run.state.reviewedAt = { ...run.state.reviewedAt, [scene.id]: await dbNowText(db) };
-		await run.save();
-		try {
-			const pass = await reviewOneScene(
-				db,
-				{
-					userId: opts.userId,
-					storyId: opts.storyId,
-					scene,
-					categories: opts.categories,
-					storyFrame,
-					meter,
-					signal: opts.signal,
-					patternTool: offersPatternTool(resolved.config),
-					extraPrior: scenePrior.get(scene.id),
-					settings
-				},
-				deps
-			);
-			notes += pass.notes;
-			reviewed += 1;
-			if (pass.stopped) {
+		// A scene whose pass stopped on the tool budget is reviewed again, from
+		// its staged notes (they reach the next pass as prior notes), until it
+		// finishes or has had MAX_BUDGET_PASSES. Until then it stays out of done,
+		// so a retry or a continuation of this run carries on with it too.
+		for (;;) {
+			// When the pass read the scene, so a continuation can tell an edit made
+			// since then and review the scene again (see adoptCappedRun). The
+			// database clock, the one updated_at is stamped with.
+			run.state.reviewedAt = { ...run.state.reviewedAt, [scene.id]: await dbNowText(db) };
+			await run.save();
+			try {
+				const pass = await reviewOneScene(
+					db,
+					{
+						userId: opts.userId,
+						storyId: opts.storyId,
+						scene,
+						categories: opts.categories,
+						storyFrame,
+						meter,
+						signal: opts.signal,
+						patternTool: offersPatternTool(resolved.config),
+						extraPrior: scenePrior.get(scene.id),
+						settings
+					},
+					deps
+				);
+				notes += pass.notes;
+				const passes = (run.state.budgetStops?.[scene.id] ?? 0) + 1;
+				if (pass.stopped === 'budget' && pass.notes > 0 && passes < MAX_BUDGET_PASSES) {
+					run.state.budgetStops = { ...run.state.budgetStops, [scene.id]: passes };
+					run.state.notes = notes;
+					await run.save();
+					// The same stops as between scenes; the scene stays unfinished.
+					if (opts.signal?.aborted) {
+						aborted = true;
+						break sceneLoop;
+					}
+					if (meter.capReached) {
+						capped = true;
+						break sceneLoop;
+					}
+					continue;
+				}
+				reviewed += 1;
+				if (pass.stopped) {
+					failures.push({
+						sceneId: scene.id,
+						sceneTitle: scene.title,
+						message: stoppedMessage(pass.stopped)
+					});
+				}
+			} catch (err) {
+				// A cancelled run is not a failed scene: stop where it was told to.
+				if (opts.signal?.aborted) {
+					aborted = true;
+					break sceneLoop;
+				}
+				// Left out of done, so a continuation reviews it (see adoptCappedRun).
+				if (err instanceof SpendCapError) {
+					capped = true;
+					break sceneLoop;
+				}
+				failed += 1;
 				failures.push({
 					sceneId: scene.id,
 					sceneTitle: scene.title,
-					message: stoppedMessage(pass.stopped)
+					message: failureMessage(err)
 				});
+				// A continuation tries it again (see adoptCappedRun).
+				run.state.failedScenes = [...(run.state.failedScenes ?? []), scene.id];
 			}
-		} catch (err) {
-			// A cancelled run is not a failed scene: stop where it was told to.
-			if (opts.signal?.aborted) {
-				aborted = true;
-				break;
-			}
-			// Left out of done, so a continuation reviews it (see adoptCappedRun).
-			if (err instanceof SpendCapError) {
-				capped = true;
-				break;
-			}
-			failed += 1;
-			failures.push({ sceneId: scene.id, sceneTitle: scene.title, message: failureMessage(err) });
-			// A continuation tries it again (see adoptCappedRun).
-			run.state.failedScenes = [...(run.state.failedScenes ?? []), scene.id];
+			break;
+		}
+		// Only unfinished scenes keep a count, so an edit that has a done scene
+		// reviewed again starts it from nothing.
+		if (run.state.budgetStops?.[scene.id] !== undefined) {
+			const budgetStops = { ...run.state.budgetStops };
+			delete budgetStops[scene.id];
+			run.state.budgetStops = budgetStops;
 		}
 		done.add(scene.id);
 		run.state.completed = [...done];

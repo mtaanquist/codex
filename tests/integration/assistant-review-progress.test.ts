@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { reviewComments, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -14,8 +14,15 @@ import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/t
 
 const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes } = await import('../../src/lib/server/llm/scene-review');
-const { adoptCappedRun, loadReviewRun, saveReviewRun, emptyReviewRun, purgeReviewRuns } =
-	await import('../../src/lib/server/review-runs');
+const {
+	adoptCappedRun,
+	loadReviewRun,
+	saveReviewRun,
+	emptyReviewRun,
+	purgeReviewRuns,
+	reviewScopeKey
+} = await import('../../src/lib/server/review-runs');
+const { createThread } = await import('../../src/lib/server/review');
 
 let pool: pg.Pool;
 let db: Database;
@@ -402,5 +409,187 @@ describe('resuming a run', () => {
 
 		expect(seen.filter((messages) => reviewing(messages, 'Scene 1'))).toHaveLength(1);
 		expect((await loadReviewRun(db, 'retry-1658'))?.settings).not.toBe('old-settings');
+	});
+});
+
+// A reviewer with a fixed list of comments to leave on one scene. Each round it
+// stages up to perRound of them, skipping the ones its prompt lists as already
+// open and the ones it called for earlier in the same pass, and answers once
+// none are left. passes holds the first request of each pass.
+function noteReviewer(
+	sceneId: string,
+	wanted: string[],
+	perRound: number
+): { provider: Provider; passes: ChatMessage[][] } {
+	const passes: ChatMessage[][] = [];
+	let call = 0;
+	return {
+		passes,
+		provider: {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				if (!req.messages.some((m) => m.role === 'assistant')) passes.push(req.messages);
+				const prompt = req.messages
+					.filter((m) => m.role === 'user')
+					.map((m) => m.content)
+					.join('\n');
+				const called = new Set(
+					req.messages.flatMap((m) =>
+						(m.toolCalls ?? []).map((c) => JSON.parse(c.arguments).comment as string)
+					)
+				);
+				const next = wanted
+					.filter((note) => !prompt.includes(`[comment] ${note}`) && !called.has(note))
+					.slice(0, perRound);
+				return {
+					content: next.length ? '' : 'Done.',
+					toolCalls: next.map((comment) => ({
+						id: `c${++call}`,
+						name: 'leave_comment',
+						arguments: JSON.stringify({ sceneId, comment })
+					}))
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		}
+	};
+}
+
+const notesList = (count: number) =>
+	Array.from({ length: count }, (_, i) => `Note ${String(i + 1).padStart(3, '0')}.`);
+
+const stagedComments = async () =>
+	(
+		await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.assistant, true))
+	)
+		.map((row) => row.body)
+		.sort();
+
+describe('the tool budget of a scene pass (#2187)', () => {
+	it('gives a full review room for each area it checks', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		// More calls than one area's 64, fewer than three areas' worth.
+		const wanted = notesList(100);
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 10);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose', 'lore'] },
+			{ provider: p }
+		);
+
+		expect(passes).toHaveLength(1);
+		expect(result.failures).toEqual([]);
+		expect(result.notes).toBe(100);
+		expect(await stagedComments()).toEqual(wanted);
+	});
+
+	it('reviews a scene again from its staged notes when a pass stops on the budget', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		// The sparing pass runs on the account's 8 calls; 12 notes take two passes.
+		const wanted = notesList(12);
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'budget-1' },
+			{ provider: p }
+		);
+
+		expect(passes).toHaveLength(2);
+		expect(asked(passes[1])).toContain(`[comment] ${wanted[0]}`);
+		expect(await stagedComments()).toEqual(wanted);
+		expect(result.failures).toEqual([]);
+		expect(result.reviewed).toBe(1);
+		expect(result.notes).toBe(12);
+		const run = await loadReviewRun(db, 'budget-1');
+		expect(run?.completed).toEqual([sceneId]);
+		expect(run?.budgetStops).toEqual({});
+	});
+
+	it('a continuation carries on with a scene that stopped on the budget', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const wanted = notesList(12);
+		for (const body of wanted.slice(0, 8)) {
+			await createThread(db, { storyId, sceneId, anchor: null, author: { assistant: true }, body });
+		}
+		// A capped run whose only scene had one pass stop on the budget.
+		await saveReviewRun(db, {
+			jobId: 'budget-capped',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId }),
+				phase: 'scenes',
+				total: 1,
+				capped: true,
+				notes: 8,
+				budgetStops: { [sceneId]: 1 }
+			}
+		});
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'budget-next' },
+			{ provider: p }
+		);
+
+		expect(passes).toHaveLength(1);
+		expect(await stagedComments()).toEqual(wanted);
+		expect(result.failures).toEqual([]);
+		expect(result.reviewed).toBe(1);
+		expect(result.notes).toBe(12);
+	});
+
+	it('stops reviewing a scene again after three passes and reports it as stopped', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(100), 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'budget-bound' },
+			{ provider: p }
+		);
+
+		expect(passes).toHaveLength(3);
+		expect(result.notes).toBe(24);
+		expect(result.reviewed).toBe(1);
+		expect(result.failures).toHaveLength(1);
+		expect(result.failures[0].message).toContain('Stopped early');
+		expect((await loadReviewRun(db, 'budget-bound'))?.completed).toEqual([sceneId]);
+	});
+
+	it('keeps the bound across a continuation', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		await saveReviewRun(db, {
+			jobId: 'bound-capped',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId }),
+				phase: 'scenes',
+				total: 1,
+				capped: true,
+				budgetStops: { [sceneId]: 2 }
+			}
+		});
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(100), 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'bound-next' },
+			{ provider: p }
+		);
+
+		expect(passes).toHaveLength(1);
+		expect(result.failures[0].message).toContain('Stopped early');
 	});
 });

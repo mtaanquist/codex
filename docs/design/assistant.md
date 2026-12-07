@@ -1724,7 +1724,17 @@ newest run over the scope is looked at, it is adopted only if it was capped
 (or was itself a continuation of a capped run that threw or was cancelled
 before it finished), and it starts again with the whole ceiling, minus the
 scenes whose pass failed and those edited since their pass read them, which
-are reviewed again. A failure to read or adopt the earlier run fails the
+are reviewed again. A scene pass that stops on the tool-call limit with notes
+staged is not done: the run reviews the scene again straight away, its staged
+notes passed as prior notes so they are not repeated, up to three passes in
+all (`MAX_BUDGET_PASSES`, #2187). The count is kept in the state
+(`budgetStops`) and the scene stays out of the completed list until it
+finishes, so a retry or a continuation that picks the run up part-way carries
+on with it under the same bound. A pass that stopped without staging anything,
+or a scene's third stopped pass, is reported as stopped early as before. A
+focused or full pass asks for 64 tool calls per area it checks (192 for a full
+review, under the gateway's 200), halved under the minimal tool profile. A
+failure to read or adopt the earlier run fails the
 attempt for pg-boss to retry rather than starting over. A copyedit capped
 under the key from before v3.21.3 (no categories in it) is not continued; it
 starts over. A whole-story or chapter review also records a short hash of the
