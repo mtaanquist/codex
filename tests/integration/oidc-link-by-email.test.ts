@@ -1,0 +1,327 @@
+import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { isRedirect } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import type pg from 'pg';
+import { sessions, userIdentities, users } from '../../src/lib/server/db/schema';
+import type { Database } from '../../src/lib/server/auth';
+import { hashPassword } from '../../src/lib/server/password';
+import { totpCode } from '../../src/lib/server/totp';
+import { ensureTestDatabase } from './test-db';
+import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
+
+// OIDC_LINK_BY_EMAIL: a provider sign-in no account is connected to is
+// connected to the account with the same verified email, except for the
+// accounts emailLinkExclusion keeps out, against a fake provider and the test
+// database.
+
+process.env.APP_SECRET = process.env.APP_SECRET || 'oidc-link-by-email-test-secret';
+const ORIGIN = 'https://codex.test';
+
+vi.mock('#lib/server/db', async () => {
+	const { default: pgModule } = await import('pg');
+	const { drizzle } = await import('drizzle-orm/node-postgres');
+	const schemaModule = await import('../../src/lib/server/db/schema');
+	const { TEST_DATABASE_URL } = await import('./test-db');
+	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
+	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
+});
+vi.mock('#lib/server/origin', () => ({ publicOrigin: () => 'https://codex.test' }));
+const queueEmail = vi.fn<(message: { to: string; subject: string; text: string }) => Promise<void>>(
+	async () => {}
+);
+vi.mock('#lib/server/jobs', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/server/jobs')>()),
+	queueEmail,
+	queueNotificationDigest: vi.fn(async () => {})
+}));
+
+const { db, pool } = (await import('#lib/server/db')) as unknown as {
+	db: Database;
+	pool: pg.Pool;
+};
+const { resetRateLimits } = await import('#lib/server/rate-limit');
+const { saveSignupMode } = await import('#lib/server/settings');
+const oidc = await import('#lib/server/oidc');
+const { beginEnrollment, confirmEnrollment } = await import('../../src/lib/server/two-factor');
+const { SESSION_COOKIE } = await import('#lib/server/auth');
+const startRoute = await import('../../src/routes/login/oidc/+server');
+const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
+
+let provider: FakeProvider;
+const ENV_KEYS = [
+	'OIDC_ISSUER',
+	'OIDC_CLIENT_ID',
+	'OIDC_CLIENT_SECRET',
+	'OIDC_NAME',
+	'OIDC_LINK_BY_EMAIL',
+	'SMTP_HOST'
+] as const;
+
+function configure(p: FakeProvider | null, linkByEmail: string | null = 'true') {
+	for (const key of ENV_KEYS) delete process.env[key];
+	if (p) {
+		process.env.OIDC_ISSUER = p.issuer;
+		process.env.OIDC_CLIENT_ID = p.clientId;
+		if (p.clientSecret) process.env.OIDC_CLIENT_SECRET = p.clientSecret;
+		process.env.OIDC_NAME = 'Test ID';
+		if (linkByEmail !== null) process.env.OIDC_LINK_BY_EMAIL = linkByEmail;
+	}
+	oidc.resetOidcDiscovery();
+}
+
+function cookieJar() {
+	const store = new Map<string, string>();
+	return {
+		store,
+		get: (name: string) => store.get(name),
+		set: (name: string, value: string) => void store.set(name, value),
+		delete: (name: string) => void store.delete(name)
+	};
+}
+type Jar = ReturnType<typeof cookieJar>;
+
+function event(url: string, cookies: Jar) {
+	return {
+		url: new URL(url, ORIGIN),
+		cookies,
+		getClientAddress: () => '203.0.113.30',
+		locals: { user: null, session: null },
+		request: { headers: new Headers({ 'user-agent': 'vitest' }) }
+	};
+}
+
+async function run(handler: unknown, ev: unknown): Promise<string> {
+	try {
+		await (handler as (e: unknown) => Promise<unknown>)(ev);
+	} catch (err) {
+		if (isRedirect(err)) return err.location;
+		throw err;
+	}
+	throw new Error('expected a redirect');
+}
+
+async function signIn(claims: Record<string, unknown>) {
+	const jar = cookieJar();
+	const authorizeUrl = await run(startRoute.GET, event('/login/oidc', jar));
+	const { code, state } = provider.authorize(authorizeUrl, claims);
+	const location = await run(
+		callbackRoute.GET,
+		event(`/login/oidc/callback?${new URLSearchParams({ code, state })}`, jar)
+	);
+	return { location, jar };
+}
+
+async function makeUser(email: string, overrides: Partial<typeof users.$inferInsert> = {}) {
+	const [user] = await db
+		.insert(users)
+		.values({
+			email,
+			displayName: email,
+			passwordHash: await hashPassword('a password here'),
+			role: 'user',
+			emailVerifiedAt: new Date(),
+			approvedAt: new Date(),
+			...overrides
+		})
+		.returning({ id: users.id });
+	return user.id;
+}
+
+async function identities() {
+	return await db.select().from(userIdentities);
+}
+
+async function sessionCount(userId: string) {
+	return (await db.select().from(sessions).where(eq(sessions.userId, userId))).length;
+}
+
+const verified = (email = 'writer@example.com', sub = 'sub-1') => ({
+	sub,
+	email,
+	email_verified: true
+});
+
+// What a sign-in does when no account is linked: the message to sign in
+// another way and connect, with nothing linked and no session.
+async function expectNotLinked(result: { location: string; jar: Jar }, userId: string) {
+	expect(result.location).toBe('/login?oidc_error=unknown');
+	expect(result.jar.get(SESSION_COOKIE)).toBeUndefined();
+	expect(await identities()).toHaveLength(0);
+	expect(await sessionCount(userId)).toBe(0);
+	expect(queueEmail).not.toHaveBeenCalled();
+}
+
+let logs: string[] = [];
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	await migrate(db, { migrationsFolder: 'drizzle' });
+	provider = await startFakeProvider();
+});
+
+afterAll(async () => {
+	configure(null);
+	await provider.close();
+	await pool.end();
+});
+
+beforeEach(async () => {
+	await pool.query('truncate table users, auth_tokens cascade');
+	await pool.query(`delete from app_settings where key = 'smtp'`);
+	resetRateLimits();
+	configure(provider);
+	await saveSignupMode(db, 'open');
+	queueEmail.mockClear();
+	logs = [];
+	vi.spyOn(console, 'log').mockImplementation((line: string) => void logs.push(String(line)));
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe('the setting', () => {
+	it('is off unless set to exactly true', () => {
+		const base = { OIDC_ISSUER: 'https://id.example.com', OIDC_CLIENT_ID: 'c', APP_SECRET: 's' };
+		expect(oidc.oidcSettings(base)?.linkByEmail).toBe(false);
+		expect(oidc.oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: '1' })?.linkByEmail).toBe(false);
+		expect(oidc.oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: 'yes' })?.linkByEmail).toBe(false);
+		expect(oidc.oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: 'true' })?.linkByEmail).toBe(true);
+	});
+
+	it('off: a verified matching email is not linked, as before', async () => {
+		configure(provider, null);
+		const userId = await makeUser('writer@example.com');
+		await expectNotLinked(await signIn(verified()), userId);
+	});
+});
+
+describe('with the setting on', () => {
+	it('links a verified matching email and signs in', async () => {
+		const userId = await makeUser('writer@example.com');
+		const { location, jar } = await signIn(verified());
+		expect(location).toBe('/');
+		expect(jar.get(SESSION_COOKIE)).toBeTruthy();
+		expect(await sessionCount(userId)).toBe(1);
+		const [identity] = await identities();
+		expect(identity).toMatchObject({ userId, issuer: provider.issuer, subject: 'sub-1' });
+		expect(logs.some((l) => l.includes('oidc.linked') && l.includes('"via":"email"'))).toBe(true);
+		// The next sign-in finds the identity directly.
+		expect((await signIn(verified())).location).toBe('/');
+		expect(await identities()).toHaveLength(1);
+	});
+
+	it('matches the email whatever its case or surrounding space', async () => {
+		const userId = await makeUser('writer@example.com');
+		const { location } = await signIn(verified('  Writer@EXAMPLE.com '));
+		expect(location).toBe('/');
+		expect((await identities())[0].userId).toBe(userId);
+	});
+
+	it('links whatever the signup mode, since it makes no account', async () => {
+		await saveSignupMode(db, 'none');
+		const userId = await makeUser('writer@example.com');
+		expect((await signIn(verified())).location).toBe('/');
+		expect((await identities())[0].userId).toBe(userId);
+	});
+
+	it.each([
+		['false', { email_verified: false }],
+		['missing', {}],
+		['the string "true"', { email_verified: 'true' }]
+	])('does not link when email_verified is %s', async (_label, extra) => {
+		await saveSignupMode(db, 'approval');
+		const userId = await makeUser('writer@example.com');
+		const result = await signIn({ sub: 'sub-1', email: 'writer@example.com', ...extra });
+		// An unverified address makes no account either, as before.
+		expect(result.location).toBe('/login?oidc_error=email_unverified');
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
+	});
+
+	it('never matches on the user name', async () => {
+		await saveSignupMode(db, 'none');
+		const userId = await makeUser('writer@example.com', { displayName: 'writer' });
+		const result = await signIn({
+			sub: 'sub-1',
+			preferred_username: 'writer@example.com',
+			email_verified: true
+		});
+		expect(result.location).toBe('/login?oidc_error=unknown');
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
+	});
+
+	it('does not link an account with two-factor on', async () => {
+		const userId = await makeUser('writer@example.com');
+		const begin = await beginEnrollment(db, userId, 'writer@example.com');
+		if (!begin.ok) throw new Error('enrolment refused');
+		await confirmEnrollment(db, userId, totpCode(begin.secret));
+		await expectNotLinked(await signIn(verified()), userId);
+		expect(
+			logs.some((l) => l.includes('oidc.email_link_skipped') && l.includes('two_factor'))
+		).toBe(true);
+	});
+
+	it('links an account whose two-factor setup was never finished', async () => {
+		const userId = await makeUser('writer@example.com');
+		await beginEnrollment(db, userId, 'writer@example.com');
+		expect((await signIn(verified())).location).toBe('/');
+		expect((await identities())[0].userId).toBe(userId);
+	});
+
+	it('does not link an admin account', async () => {
+		const userId = await makeUser('writer@example.com', { role: 'admin' });
+		await expectNotLinked(await signIn(verified()), userId);
+	});
+
+	it('does not link a second identity from the same provider', async () => {
+		const userId = await makeUser('writer@example.com');
+		await db.insert(userIdentities).values({ userId, issuer: provider.issuer, subject: 'old-sub' });
+		const result = await signIn(verified('writer@example.com', 'new-sub'));
+		expect(result.location).toBe('/login?oidc_error=unknown');
+		const rows = await identities();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].subject).toBe('old-sub');
+		expect(await sessionCount(userId)).toBe(0);
+	});
+
+	it.each([
+		['waiting for approval', { approvedAt: null }],
+		['with an unconfirmed email', { emailVerifiedAt: null }],
+		['suspended', { suspendedAt: new Date() }],
+		['scheduled for deletion', { deletionScheduledAt: new Date() }]
+	])('does not link an account %s', async (_label, overrides) => {
+		const userId = await makeUser('writer@example.com', overrides);
+		await expectNotLinked(await signIn(verified()), userId);
+	});
+});
+
+describe('the email to the account owner', () => {
+	it('is queued when mail is set up', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
+		await makeUser('writer@example.com');
+		expect((await signIn(verified('Writer@Example.com'))).location).toBe('/');
+		expect(queueEmail).toHaveBeenCalledTimes(1);
+		const [message] = queueEmail.mock.calls[0];
+		expect(message.to).toBe('writer@example.com');
+		expect(message.subject).toBe('Test ID was connected to your account');
+		expect(message.text).toContain('Account > Security');
+	});
+
+	it('is not queued without mail', async () => {
+		await makeUser('writer@example.com');
+		expect((await signIn(verified())).location).toBe('/');
+		expect(queueEmail).not.toHaveBeenCalled();
+	});
+
+	it('does not stop the sign-in when queueing fails', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
+		queueEmail.mockRejectedValueOnce(new Error('queue down'));
+		const userId = await makeUser('writer@example.com');
+		expect((await signIn(verified())).location).toBe('/');
+		expect(await sessionCount(userId)).toBe(1);
+	});
+});

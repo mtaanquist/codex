@@ -10,6 +10,27 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Provider sign-in linked to an existing account by verified email
+(2026-12-07, `feat/oidc-link-by-email`, #2145, follow-up to #2043). Opt-in
+`OIDC_LINK_BY_EMAIL=true` (only that exact value turns it on). The callback
+tries it after `signInWithIdentity` finds no identity and before
+`provision`, so linking ignores the signup mode (it makes no account).
+`linkByVerifiedEmail` normalises the claim with `providerEmail` (trim,
+lowercase, as sign-up stores it), needs `emailVerified === true` (already a
+strict boolean from `finishOidcFlow`, including the userinfo fallback for the
+same `sub`), refuses accounts that fail `gateAccount` before writing anything,
+then asks `emailLinkExclusion` (admin role, confirmed TOTP), and reuses
+`linkIdentity`, which already refuses a second identity at the same issuer and
+settles races with the unique indexes. Anything skipped falls through to the
+old path, so an excluded account sees the same "sign in another way, then
+connect" message. The owner is emailed (`providerConnectedEmail`) only when
+`effectiveSmtp` finds mail set up; a failed queue is logged and the sign-in
+goes on. There is no security event table, so the record is the
+`oidc.linked` log line with `"via":"email"`, plus `oidc.email_link_skipped`
+when an account matched but was left alone. Deferred: excluding moderators
+too, and an admin panel toggle (the provider is environment only). Passkeys
+do not count as two-factor for the exclusion.
+
 CI test job sped up (2026-12-07, `ci/faster-quality-job`, #2148). The
 "Lint, check, unit, build" job had grown to 15-19 minutes, 15 of them in
 Vitest running one file at a time because every integration file shared one

@@ -121,6 +121,7 @@ for the setup.
 | `OIDC_CLIENT_ID`     | unset             | The client ID the provider gave Codex. Sign-in through the provider is off until this and the issuer are set. |
 | `OIDC_CLIENT_SECRET` | unset             | The client secret, for a confidential client. Leave unset for a public client.                                |
 | `OIDC_NAME`          | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.               |
+| `OIDC_LINK_BY_EMAIL` | `false`           | `true` connects a provider sign-in to the account with the same verified email. See the warning below.        |
 
 ### Image storage (assets)
 
@@ -349,7 +350,7 @@ OIDC_NAME=Pocket ID
 `OIDC_ISSUER` is the issuer the provider names in its discovery document, the
 URL before `/.well-known/openid-configuration`. It must be `https://`; plain
 `http://` is accepted only for a loopback address (`localhost`, `127.x.x.x` or
-`[::1]`), for trying it out on one machine. The bundled `compose.yaml` passes the four
+`[::1]`), for trying it out on one machine. The bundled `compose.yaml` passes these
 variables to the app; with a compose file of your own, add them to the app
 service's `environment`. The worker does not need them.
 
@@ -365,8 +366,8 @@ after changing them.
 
 ### How accounts are matched and made
 
-- An account is found by the provider's issuer and subject (`sub`), never by
-  email. Someone with an existing account connects the provider from Account >
+- An account is found by the provider's issuer and subject (`sub`), not by
+  email (unless `OIDC_LINK_BY_EMAIL` is on, see below). Someone with an existing account connects the provider from Account >
   Security (after entering their password, and their authenticator code when
   two-factor is on), and can then sign in with it.
 - An unknown provider account follows the sign-up setting in the admin panel
@@ -389,12 +390,32 @@ after changing them.
   person is told why and no account is made; they can confirm the address at
   the provider and try again, or sign up with a password and connect the
   provider afterwards. An email that already belongs to an account here is
-  never connected automatically.
+  not connected automatically unless `OIDC_LINK_BY_EMAIL` is on.
 - **Codex trusts the provider's `email_verified`.** Use only a provider where
   people cannot mark an address verified without proving they own it (an
   admin-run directory, or a provider that sends a confirmation email).
   Otherwise someone could claim another person's address there first and hold
   the Codex account made for it.
+- **Connecting existing accounts by email (`OIDC_LINK_BY_EMAIL=true`).** Off
+  by default. When on, a provider sign-in that no account is connected to, and
+  whose email the provider marks verified (`email_verified: true`), is
+  connected to the account here with the same email (compared without regard
+  to case), and the person is signed in. This saves each existing member
+  connecting the provider by hand. It never matches on a user name. Admin
+  accounts, accounts with two-factor turned on, accounts that cannot sign in
+  (waiting for approval, unconfirmed, suspended or scheduled for deletion), and
+  accounts that already have an identity at this provider are left alone: their
+  owners still connect by hand from Account > Security, and the sign-in page
+  tells them so. When mail is set up, the account's owner gets an email saying
+  the provider was connected, and the app logs `oidc.linked` with
+  `"via":"email"` (or `oidc.email_link_skipped` with the reason when an account
+  matched but was left alone). The sign-up setting does not apply, since no
+  account is made.
+- **Turn `OIDC_LINK_BY_EMAIL` on only with a provider where people cannot set a
+  verified address they do not own**, such as a directory you run yourself.
+  Connecting this way skips the account's Codex password and two-factor, so
+  anyone who can get a verified address at the provider can sign in to the
+  Codex account with that address.
 - Codex does not ask for its own authenticator code after a provider sign-in,
   as with a passkey; set up multi-factor sign-in at the provider if you want
   it. Signing out of Codex does not sign the person out of the provider.

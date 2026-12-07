@@ -9,6 +9,7 @@ import { identityRemoval, isConfiguredIssuer, lockSignInMethods } from './sign-i
 import { logEvent } from './log.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
 import { EMAIL_RE } from './signup.ts';
+import { isTotpEnabled } from './two-factor.ts';
 import { MAX_DISPLAY_NAME } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
 
@@ -16,8 +17,9 @@ import type { SignupMode } from '../signup-mode.ts';
 // Keycloak and the like). One provider, configured from the environment. The
 // flow is the authorization code grant with PKCE, a state and a nonce, carried
 // between the redirect out and the callback in a sealed cookie bound to what
-// the flow is for. Accounts are found by the provider's (issuer, subject),
-// never by email.
+// the flow is for. Accounts are found by the provider's (issuer, subject);
+// only with OIDC_LINK_BY_EMAIL on does a verified email connect a new identity
+// to an existing account (see linkByVerifiedEmail).
 
 export type OidcSettings = {
 	issuer: URL;
@@ -26,6 +28,9 @@ export type OidcSettings = {
 	clientSecret: string | null;
 	// The button label: "Sign in with <name>".
 	name: string;
+	// OIDC_LINK_BY_EMAIL: connect a new identity to the account with the same
+	// verified email (see linkByVerifiedEmail).
+	linkByEmail: boolean;
 };
 
 // The provider settings, or null when OIDC is not set up. A half-set or
@@ -56,7 +61,8 @@ export function oidcSettings(env: NodeJS.ProcessEnv = process.env): OidcSettings
 		issuer,
 		clientId,
 		clientSecret: env.OIDC_CLIENT_SECRET?.trim() || null,
-		name: env.OIDC_NAME?.trim() || issuer.host
+		name: env.OIDC_NAME?.trim() || issuer.host,
+		linkByEmail: env.OIDC_LINK_BY_EMAIL?.trim() === 'true'
 	};
 }
 
@@ -676,6 +682,61 @@ export async function linkIdentity(
 		}
 		throw err;
 	}
+}
+
+// ---------- Connecting by a verified email (OIDC_LINK_BY_EMAIL) ----------
+
+// Why an account never takes a provider identity by a matching email and its
+// owner connects the provider by hand from Account > Security instead. A
+// provider sign-in skips Codex two-factor, so an account that turned it on
+// keeps it; an admin account is the one most worth taking over through a
+// provider that gets an address wrong. The one place this rule lives.
+export async function emailLinkExclusion(
+	db: Database,
+	user: Pick<typeof users.$inferSelect, 'id' | 'role'>
+): Promise<'admin' | 'two_factor' | null> {
+	if (user.role === 'admin') return 'admin';
+	if (await isTotpEnabled(db, user.id)) return 'two_factor';
+	return null;
+}
+
+export type EmailLinkResult =
+	| { status: 'linked'; userId: string; email: string; identityId: string }
+	// Nothing was linked. Only a reason with an account behind it names it.
+	| { status: 'skipped'; reason: 'no_email' | 'email_unverified' | 'no_account' }
+	| {
+			status: 'skipped';
+			userId: string;
+			reason:
+				| 'admin'
+				| 'two_factor'
+				| 'already_linked'
+				| 'taken'
+				| Exclude<CredentialResult['status'], 'ok'>;
+	  };
+
+// With OIDC_LINK_BY_EMAIL on, a provider identity no account is connected to
+// is connected to the account whose email matches the one the provider says it
+// checked (email_verified exactly true), when that account could sign in now,
+// is not excluded (emailLinkExclusion) and has no identity from this provider
+// yet. Never matched on a user name: preferred_username can change and is not
+// unique (OpenID Connect Core 5.7).
+export async function linkByVerifiedEmail(
+	db: Database,
+	claims: Pick<OidcClaims, 'issuer' | 'subject' | 'email' | 'emailVerified'>
+): Promise<EmailLinkResult> {
+	const email = providerEmail(claims.email);
+	if (email === null) return { status: 'skipped', reason: 'no_email' };
+	if (claims.emailVerified !== true) return { status: 'skipped', reason: 'email_unverified' };
+	const [user] = await db.select().from(users).where(eq(users.email, email));
+	if (!user) return { status: 'skipped', reason: 'no_account' };
+	const gate = gateAccount(user);
+	if (gate.status !== 'ok') return { status: 'skipped', userId: user.id, reason: gate.status };
+	const excluded = await emailLinkExclusion(db, user);
+	if (excluded) return { status: 'skipped', userId: user.id, reason: excluded };
+	const result = await linkIdentity(db, user.id, claims);
+	if (!result.ok) return { status: 'skipped', userId: user.id, reason: result.reason };
+	return { status: 'linked', userId: user.id, email, identityId: result.identityId };
 }
 
 // The longest email address there can be (RFC 5321).
