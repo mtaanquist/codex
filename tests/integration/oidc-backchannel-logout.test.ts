@@ -7,6 +7,7 @@ import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 import {
 	BACKCHANNEL_LOGOUT_EVENT,
+	makeSigningKey,
 	startFakeProvider,
 	type FakeProvider,
 	type SigningKey
@@ -125,6 +126,9 @@ beforeEach(async () => {
 	provider.jwksStatus = 0;
 	provider.keys = [firstKey];
 	provider.signingKey = firstKey;
+	provider.extraJwks = [];
+	provider.hmacAlg = 'HS256';
+	provider.hmacSecret = null;
 	logs = [];
 	vi.spyOn(console, 'log').mockImplementation((line: string) => void logs.push(String(line)));
 	vi.spyOn(console, 'error').mockImplementation((line: string) => void logs.push(String(line)));
@@ -247,13 +251,55 @@ describe('refusals', () => {
 		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub', aud: 'other' })));
 	});
 
-	it('takes an audience list that names this client', async () => {
+	it('refuses an audience list unless azp names this client', async () => {
+		const aud = ['other', provider.clientId];
+		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub', aud })));
+		await expectRefused(
+			await logout(provider.logoutToken({ sub: 'alice-sub', aud, azp: 'other' }))
+		);
+		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub', azp: 'other' })));
 		const response = await logout(
-			provider.logoutToken({ sub: 'alice-sub', aud: ['other', provider.clientId] })
+			provider.logoutToken({ sub: 'alice-sub', aud, azp: provider.clientId })
 		);
 		expect(response.status).toBe(200);
 		// Put the session back for the afterEach check.
 		await createSession(db, alice);
+	});
+
+	it('refuses an ID token', async () => {
+		const now = Math.floor(Date.now() / 1000);
+		const idToken = provider.logoutToken(
+			{ sub: 'alice-sub', events: undefined, jti: undefined, nonce: 'n', exp: now + 300 },
+			{ typ: 'JWT' }
+		);
+		await expectRefused(await logout(idToken));
+	});
+
+	it('refuses a client-secret token signed with another secret, or an unlisted algorithm', async () => {
+		provider.signWithClientSecret = true;
+		configure(provider);
+		provider.hmacSecret = 'a key only the provider has';
+		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub' })));
+		provider.hmacSecret = null;
+		provider.signingAlgs = ['HS256'];
+		provider.hmacAlg = 'HS384';
+		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub' })));
+		expect(logoutLogs().map((entry) => entry.code)).toEqual(['bad_signature', 'alg_not_allowed']);
+	});
+
+	it('refuses a request body over 64 KiB before reading it', async () => {
+		const request = new Request('https://codex.test/login/oidc/backchannel-logout', {
+			method: 'POST',
+			headers: {
+				'content-type': 'application/x-www-form-urlencoded',
+				'content-length': String(64 * 1024 + 1)
+			},
+			body: 'logout_token=x'
+		});
+		await expectRefused(
+			await (route.POST as unknown as (e: unknown) => Promise<Response>)({ request })
+		);
+		expect(logoutLogs()).toEqual([expect.objectContaining({ reason: 'too_large' })]);
 	});
 
 	it('refuses a token without the logout event, or with a malformed one', async () => {
@@ -287,13 +333,15 @@ describe('refusals', () => {
 		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub', jti: undefined })));
 	});
 
-	it('refuses a token used a second time', async () => {
+	it('acts on a token once, and answers 200 again without acting when it comes back', async () => {
 		const bob = await makeUser('bob@example.com');
 		await connect(bob, 'bob-sub');
 		const token = provider.logoutToken({ sub: 'bob-sub' });
 		expect((await logout(token)).status).toBe(200);
 		await createSession(db, bob);
-		await expectRefused(await logout(token));
+		const again = await logout(token);
+		expect(again.status).toBe(200);
+		expect(again.headers.get('cache-control')).toBe('no-store');
 		expect(await liveSessions(bob)).toBe(1);
 		expect(logoutLogs().map((entry) => entry.outcome)).toEqual(['ended', 'replayed']);
 	});
@@ -363,6 +411,68 @@ describe('the key list', () => {
 		expect(jwksHits()).toBe(before + 1);
 		later(60 * 60 * 1000);
 		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub' })));
+	});
+});
+
+describe('the key list, rotated', () => {
+	const jwksHits = () => provider.hits.get('/jwks') ?? 0;
+	const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+	beforeEach(async () => {
+		vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+		const alice = await makeUser('alice@example.com');
+		await connect(alice, 'alice-sub');
+	});
+
+	it('keeps only the keys of the last fetch that worked for the grace period', async () => {
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+		// The provider swaps key A for key B, and the list is read again.
+		const keyB = makeSigningKey();
+		provider.keys = [keyB];
+		provider.signingKey = keyB;
+		later(31 * 1000);
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+		// Then the list goes down, and a token signed with the old key A comes.
+		provider.jwksStatus = 503;
+		later(11 * 60 * 1000);
+		provider.signingKey = firstKey;
+		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub' })));
+		provider.signingKey = keyB;
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+	});
+
+	it('counts the grace period from the last fetch, not the last use of the keys', async () => {
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+		// A use from jose's cache, with no fetch.
+		later(9 * 60 * 1000);
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+		provider.jwksStatus = 503;
+		later(2 * 60 * 1000);
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+		// An hour after the fetch, but less than an hour after the last use.
+		later(50 * 60 * 1000);
+		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub' })));
+	});
+
+	it('does not count a key it cannot use as the list failing', async () => {
+		provider.signingAlgs = ['RS256', 'ES256'];
+		configure(provider);
+		provider.extraJwks = [
+			{ kty: 'EC', crv: 'P-256', x: 'AAAA', y: 'AAAA', kid: 'broken', alg: 'ES256', use: 'sig' }
+		];
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+		later(40 * 1000);
+		const before = jwksHits();
+		// Names the key that cannot be imported; jose's keys are still fresh.
+		provider.signingKey = makeSigningKey('ES256', 'broken');
+		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub' })));
+		expect(jwksHits()).toBe(before);
+		// A new key at the provider is still fetched at once.
+		const keyC = makeSigningKey();
+		provider.keys = [firstKey, keyC];
+		provider.signingKey = keyC;
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+		expect(jwksHits()).toBe(before + 1);
 	});
 });
 

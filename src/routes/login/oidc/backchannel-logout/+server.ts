@@ -21,13 +21,17 @@ import {
 // involved, so the cross-site form check and the session lookup skip this
 // path (see csrf.ts and hooks.server.ts). Answers 200 when the logout is done
 // (also when no account is connected to that identity, so the answer never
-// says whether one exists) and 400 otherwise, always with no-store.
+// says whether one exists, and for a token already acted on) and 400
+// otherwise, always with no-store.
 //
 // There is no rate limit: a limit could drop real logouts and leave sessions
 // open. Each request costs one signature check, and a token naming an
 // unknown key id makes jose fetch the key list again at most every 30 seconds.
 
 const NO_STORE = { 'cache-control': 'no-store' };
+// A logout token is a few hundred bytes, so a body far past that is refused
+// before it is read.
+const MAX_BODY_BYTES = 64 * 1024;
 
 function refuse(error: string, description: string): Response {
 	return new Response(JSON.stringify({ error, error_description: description }), {
@@ -49,6 +53,11 @@ export const POST: RequestHandler = async ({ request }) => {
 		log('warn', 'invalid_request', { reason: 'content_type' });
 		return refuse('invalid_request', 'Send the logout token as a form.');
 	}
+	const length = Number(request.headers.get('content-length') ?? 0);
+	if (!(length <= MAX_BODY_BYTES)) {
+		log('warn', 'invalid_request', { reason: 'too_large' });
+		return refuse('invalid_request', 'The request is too large.');
+	}
 	const token = new URLSearchParams(await request.text()).get('logout_token');
 	if (!token) {
 		log('warn', 'invalid_request', { reason: 'no_token' });
@@ -69,9 +78,12 @@ export const POST: RequestHandler = async ({ request }) => {
 		log('warn', 'invalid_token', oidcErrorFields(err));
 		return refuse('invalid_request', 'The logout token is not valid.');
 	}
+	// Already acted on: the logout is done, so say so again without doing
+	// anything. A provider that lost the first answer and sends the token
+	// again then sees it succeed.
 	if (logoutTokenSeen(logout)) {
-		log('warn', 'replayed');
-		return refuse('invalid_request', 'This logout token was already used.');
+		log('info', 'replayed');
+		return new Response(null, { status: 200, headers: NO_STORE });
 	}
 	// Codex does not record which provider session a Codex session came from,
 	// so a token naming only a sid cannot be matched. Refusing it lets the

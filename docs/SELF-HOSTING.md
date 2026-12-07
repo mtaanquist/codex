@@ -375,10 +375,10 @@ Codex checks the signature of every ID token:
   (plain `http://` only when `OIDC_ISSUER` is itself a loopback address), and
   must answer `200` directly, without a redirect. The keys are cached for ten
   minutes and fetched again when a token names a key Codex has not seen. If
-  the key list cannot be fetched, Codex keeps using the keys it last read for
-  up to an hour and asks for the list again at most every 30 seconds. Past
-  that hour, sign-ins through the provider are refused until it answers
-  again.
+  the key list cannot be fetched, Codex keeps using the keys from the last
+  fetch that worked for up to an hour after that fetch, and asks for the list
+  again at most every 30 seconds. Past that hour, sign-ins through the
+  provider are refused until it answers again.
 - RSA keys shorter than 2048 bits are refused.
 - A token signed with the client secret (HS256, HS384 or HS512) needs
   `OIDC_CLIENT_SECRET` set to the same secret. Some providers sign HS256
@@ -414,8 +414,9 @@ Codex can sign people out when their session at the provider ends, using
 OpenID Connect Back-Channel Logout 1.0. At the provider, set the client's
 **back-channel logout URI** to `${ORIGIN}/login/oidc/backchannel-logout`, for
 example `https://codex.example.com/login/oidc/backchannel-logout`. Nothing
-needs setting in Codex; the address answers once the provider variables are
-set (and `404` otherwise).
+needs setting in Codex; the address answers once sign-in through the provider
+is on. While it is off (the provider variables or `APP_SECRET` unset, or an
+invalid setting), the address answers `404`.
 
 - The provider calls this address from its own server, so the app must be
   reachable from the provider, not only from people's browsers.
@@ -429,17 +430,21 @@ set (and `404` otherwise).
   setting at the provider can stay either way; Codex ignores the `sid`.
 - Codex checks the token's signature as it checks ID tokens (the key list or
   the client secret, see above), always, even with
-  `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false`. It also checks the issuer, the
-  audience, the logout event, that the token is at most five minutes old
-  (from `iat`), and that its `jti` has not been used in that time. The `jti`
-  memory is per app process, so with several app replicas a repeated token
-  may be acted on once per replica; that only signs the same account out
-  again.
+  `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false`. A provider whose tokens Codex cannot
+  check (no key list, or signed with a secret Codex does not have) has every
+  logout refused. Codex also checks the issuer, the audience (with several
+  audiences, `azp` must be Codex's client ID), the logout event, and that the
+  token is at most five minutes old (from `iat`).
+- A token that comes again within that time (the same `jti`) gets `200` and
+  nothing more is done, since the logout already happened. That memory is per
+  app process, so with several app replicas a repeated token may be acted on
+  once per replica, which only signs the same account out again.
 - Each logout is logged as `oidc.backchannel_logout` with an `outcome`:
   `ended` (with the account id and how many sessions ended),
   `unknown_subject` (no account here is connected to that provider account;
-  the answer is still `200`), or a refusal (`invalid_token` with a `code`,
-  `replayed`, `no_subject`, `invalid_request`, `unavailable`).
+  the answer is still `200`), `replayed` (also `200`), or a refusal
+  (`invalid_token` with a `code`, `no_subject`, `invalid_request`,
+  `unavailable`).
 
 Signing out of Codex does not sign the person out of the provider
 (RP-initiated logout is not supported).

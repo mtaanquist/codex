@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import {
 	createLocalJWKSet,
 	createRemoteJWKSet,
+	customFetch as joseCustomFetch,
 	decodeProtectedHeader,
 	errors as joseErrors,
 	jwtVerify,
@@ -489,7 +490,7 @@ const PUBLIC_KEY_ALGS: ReadonlySet<string> = new Set([
 	...['ES256', 'ES384', 'ES512', 'EdDSA', 'Ed25519']
 ]);
 // The same allowance for clock drift that openid-client gives the ID token.
-const JWT_CLOCK_TOLERANCE_SECONDS = 30;
+export const JWT_CLOCK_TOLERANCE_SECONDS = 30;
 
 // The algorithms the provider says it signs ID tokens with; RS256 when it
 // lists none, as OpenID Connect says.
@@ -516,9 +517,13 @@ type KeySet = {
 	// jwks_unavailable, and no fetch at all for a while after one failed (see
 	// getKey in keySet).
 	getKey: JWTVerifyGetKey;
-	// When reading the list last failed, and when keys were last had from it.
+	// How many times the list has been asked for, so a call can tell whether
+	// it made a request.
+	fetches: number;
+	// When asking for the list last failed.
 	failedAt?: number;
-	goodAt?: number;
+	// The keys from the last fetch that worked, and when it was.
+	lastGood?: { at: number; keys: ReturnType<typeof createLocalJWKSet> };
 };
 
 // One cached key list per discovered configuration. jose keeps the keys for
@@ -530,9 +535,10 @@ const keySets = new WeakMap<client.Configuration, KeySet>();
 // jose keeps no record of a failure, and the logout endpoint takes requests
 // from anyone, so without this each request would wait on the provider.
 export const JWKS_FAILURE_COOLDOWN_MS = 30 * 1000;
-// While the list cannot be read, the keys last read from it are still used
-// for this long after they were last good, so a short outage at the provider
-// does not refuse every sign-in. jose drops them from use after ten minutes.
+// While the list cannot be read, the keys from the last fetch that worked are
+// still used for this long after that fetch, so a short outage at the
+// provider does not refuse every sign-in. jose stops using them after ten
+// minutes.
 export const JWKS_GRACE_MS = 60 * 60 * 1000;
 
 function unavailable(err: unknown): ProviderJwtError {
@@ -548,18 +554,24 @@ function failedRecently(set: KeySet, now = Date.now()): boolean {
 	return set.failedAt !== undefined && now - set.failedAt < JWKS_FAILURE_COOLDOWN_MS;
 }
 
-// The keys last read, while they are inside the grace period; else the error.
+// Records a fetch of the list that worked.
+function fetchedNow(set: KeySet): void {
+	const listed = set.remote.jwks();
+	if (listed) set.lastGood = { at: Date.now(), keys: createLocalJWKSet(listed) };
+	set.failedAt = undefined;
+}
+
+// The keys from the last fetch that worked, while inside the grace period;
+// else the error.
 async function lastGoodKey(
 	set: KeySet,
 	header: Parameters<JWTVerifyGetKey>[0],
 	token: Parameters<JWTVerifyGetKey>[1],
 	err: unknown
 ) {
-	const listed = set.remote.jwks();
-	if (!listed || set.goodAt === undefined || Date.now() - set.goodAt >= JWKS_GRACE_MS) {
-		throw unavailable(err);
-	}
-	return await createLocalJWKSet(listed)(header, token);
+	const good = set.lastGood;
+	if (!good || Date.now() - good.at >= JWKS_GRACE_MS) throw unavailable(err);
+	return await good.keys(header, token);
 }
 
 function keySet(config: client.Configuration): KeySet {
@@ -571,28 +583,42 @@ function keySet(config: client.Configuration): KeySet {
 	if (!url || !jwksUrlAllowed(url, metadata.issuer)) {
 		throw new ProviderJwtError('jwks_unavailable', 'The provider names no usable key list.');
 	}
-	const remote = createRemoteJWKSet(url, { timeoutDuration: DISCOVERY_TIMEOUT_SECONDS * 1000 });
-	const set = { remote } as KeySet;
+	const set = { fetches: 0 } as KeySet;
+	set.remote = createRemoteJWKSet(url, {
+		timeoutDuration: DISCOVERY_TIMEOUT_SECONDS * 1000,
+		[joseCustomFetch]: (url, options) => {
+			set.fetches++;
+			return fetch(url, options);
+		}
+	});
+	const remote = set.remote;
 	set.getKey = async (header, token) => {
 		// Unless jose fetched moments ago (and so will not fetch now), a recent
 		// failure means the last good keys or nothing.
 		if (failedRecently(set) && !remote.coolingDown) {
 			return await lastGoodKey(set, header, token, new Error('it failed moments ago'));
 		}
+		// jose is cooling down only just after a fetch that worked, so a change
+		// from not cooling down to cooling down means this call fetched the list.
+		const coolingBefore = remote.coolingDown;
+		const fetchesBefore = set.fetches;
+		const fetched = () => !coolingBefore && remote.coolingDown;
 		try {
 			const key = await remote(header, token);
-			set.goodAt = Date.now();
-			set.failedAt = undefined;
+			if (fetched()) fetchedNow(set);
 			return key;
 		} catch (err) {
+			if (fetched()) fetchedNow(set);
 			// No key or several keys that fit are about the token, not the list.
 			if (
 				err instanceof joseErrors.JWKSNoMatchingKey ||
 				err instanceof joseErrors.JWKSMultipleMatchingKeys
 			) {
-				if (remote.fresh) set.goodAt = Date.now();
 				throw err;
 			}
+			// A key in a list read earlier that cannot be used (a type jose does
+			// not take, say) is not a failure to read the list.
+			if (set.fetches === fetchesBefore) throw unavailable(err);
 			set.failedAt = Date.now();
 			return await lastGoodKey(set, header, token, err);
 		}
@@ -737,7 +763,7 @@ export async function verifyProviderJwt(
 		if (set.remote.coolingDown || failedRecently(set)) throw err;
 		try {
 			await set.remote.reload();
-			set.goodAt = Date.now();
+			fetchedNow(set);
 		} catch (reloadErr) {
 			set.failedAt = Date.now();
 			throw unavailable(reloadErr);

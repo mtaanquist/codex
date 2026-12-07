@@ -25,8 +25,11 @@ ignored whenever a `sub` is present. The token's `typ` may be `logout+jwt`,
 `JWT` or absent (section 2.6 does not require explicit typing, and an ID
 token is kept out by the events and `nonce` checks); an explicit other type
 is refused. `exp` is optional in older providers, so `iat` must be at most
-five minutes old, and `jti` replay is refused within that window from an
-in-memory map capped at 10,000 entries (per process; a repeat on another
+five minutes old, and a `jti` already acted on within that window gets 200
+with nothing done (a 400 at first, but a provider that lost the first 200 and
+resent would then mark a done logout failed), from an in-memory map capped at
+10,000 entries, remembered for the age plus twice the clock tolerance and a
+minute (per process; a repeat on another
 replica only signs the same account out again). A `jti` is remembered only
 after the logout is done, so a provider can resend after a failure. No rate
 limit: one would risk dropping real logouts, and the key list refetch is
@@ -34,8 +37,13 @@ bounded instead. That is #2163, from the #2160 review: jose keeps no failure
 time and stops using its keys after ten minutes even when a refetch fails, so
 while the key list was down every post would have made the app fetch it.
 `keySet` now records the last failure and does not fetch again for 30
-seconds, and while the list is down it verifies with the keys jose last read
-for up to an hour after they were last good. The same review's other point:
+seconds, and while the list is down it verifies with the keys of the last
+fetch that worked, for up to an hour after that fetch. Whether a call fetched
+is read from jose itself: a counting `customFetch` for an attempt, and
+`coolingDown` turning on for a fetch that worked, so a key that cannot be
+imported from a fresh cache, or a cache hit, neither marks a failure nor
+moves the hour. With several audiences the token must carry `azp` naming the
+client, as an ID token must. The same review's other point:
 the `alg_not_allowed` hint now says to set `OIDC_CLIENT_SECRET` only when it
 is unset. RP-initiated logout (signing out of Codex also ending the provider
 session) stays out of scope.

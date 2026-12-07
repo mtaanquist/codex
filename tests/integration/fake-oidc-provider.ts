@@ -80,6 +80,9 @@ export type FakeProvider = {
 	// be in the list). The list starts with one RSA key, which also signs.
 	keys: SigningKey[];
 	signingKey: SigningKey;
+	// Entries added to the published list as they are, such as a key that
+	// cannot be used.
+	extraJwks: Record<string, unknown>[];
 	// Leave the key id out of the token header even when the key has one.
 	omitKidFromToken: boolean;
 	// Hand out ID tokens the app must refuse: signed with a key that is not in
@@ -202,6 +205,7 @@ export async function startFakeProvider(
 		hmacSecret: null,
 		keys: [firstKey],
 		signingKey: firstKey,
+		extraJwks: [],
 		omitKidFromToken: false,
 		forgeIdTokens: null,
 		signingAlgs: null,
@@ -319,7 +323,7 @@ export async function startFakeProvider(
 		}
 		if (path === '/jwks') {
 			if (provider.jwksStatus) return json(provider.jwksStatus, { error: 'down' });
-			return json(200, { keys: provider.keys.map(publicJwk) });
+			return json(200, { keys: [...provider.keys.map(publicJwk), ...provider.extraJwks] });
 		}
 		if (path === '/token' && req.method === 'POST') {
 			const form = new URLSearchParams(await readBody(req));

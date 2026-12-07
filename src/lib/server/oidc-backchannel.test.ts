@@ -5,6 +5,7 @@ import {
 	rememberLogoutToken,
 	resetSeenLogoutTokens
 } from './oidc-backchannel';
+import { JWT_CLOCK_TOLERANCE_SECONDS } from './oidc';
 
 const ISSUER = 'https://id.example';
 
@@ -26,8 +27,11 @@ describe('logout token replay memory', () => {
 	it('forgets a token once it is too old to pass the age check anyway', () => {
 		const token = { issuer: ISSUER, jti: 'a' };
 		rememberLogoutToken(token, 0);
-		const pastAge = (LOGOUT_TOKEN_MAX_AGE_SECONDS + 61) * 1000;
-		expect(logoutTokenSeen(token, LOGOUT_TOKEN_MAX_AGE_SECONDS * 1000)).toBe(true);
+		// Accepted as late as iat + max age + tolerance, and iat may be up to
+		// the tolerance after the first use.
+		const lastAccepted = (LOGOUT_TOKEN_MAX_AGE_SECONDS + 2 * JWT_CLOCK_TOLERANCE_SECONDS) * 1000;
+		const pastAge = lastAccepted + 61 * 1000;
+		expect(logoutTokenSeen(token, lastAccepted)).toBe(true);
 		expect(logoutTokenSeen(token, pastAge)).toBe(false);
 	});
 

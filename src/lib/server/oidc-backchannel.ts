@@ -4,7 +4,7 @@ import type * as client from 'openid-client';
 import { revokeAllSessions } from './account.ts';
 import type { Database } from './auth.ts';
 import { userIdentities } from './db/schema.ts';
-import { ProviderJwtError, verifyProviderJwt } from './oidc.ts';
+import { JWT_CLOCK_TOLERANCE_SECONDS, ProviderJwtError, verifyProviderJwt } from './oidc.ts';
 
 // OpenID Connect Back-Channel Logout 1.0: the provider posts a signed logout
 // token when someone's session there ends, and Codex signs that account out.
@@ -70,6 +70,15 @@ export async function verifyLogoutToken(
 			currentDate: new Date(now)
 		}
 	});
+	// Several audiences: the token must say it is for this client (azp), as
+	// OpenID Connect asks of an ID token.
+	const clientId = config.clientMetadata().client_id;
+	if (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== clientId) {
+		throw invalid('A token for several audiences must name this client in azp.');
+	}
+	if (payload.azp !== undefined && payload.azp !== clientId) {
+		throw invalid('The token names another client in azp.');
+	}
 	const events = payload.events;
 	const event =
 		typeof events === 'object' && events !== null && !Array.isArray(events)
@@ -97,9 +106,11 @@ export async function verifyLogoutToken(
 // (spec 2.6, step 7). Kept in memory: a deployment with several app processes
 // only refuses a repeat within the process that saw it first, which is fine,
 // since acting on a logout again only signs the same account out again.
-// Remembered for as long as the token could pass the age check.
+// Remembered for longer than the token could pass the age check: an iat up to
+// the clock tolerance ahead, then the age plus the tolerance, and a minute
+// spare.
 const MAX_REMEMBERED = 10_000;
-const REMEMBER_MS = (LOGOUT_TOKEN_MAX_AGE_SECONDS + 60) * 1000;
+const REMEMBER_MS = (LOGOUT_TOKEN_MAX_AGE_SECONDS + 2 * JWT_CLOCK_TOLERANCE_SECONDS + 60) * 1000;
 const seen = new Map<string, number>();
 
 function replayKey(token: Pick<LogoutToken, 'issuer' | 'jti'>): string {
