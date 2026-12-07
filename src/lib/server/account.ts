@@ -413,6 +413,24 @@ export async function revokeOwnSession(
 	return Boolean(row);
 }
 
+// Signs the account out of every browser, as signing out on each one would.
+// Outside apps and personal access tokens are left alone. Returns how many
+// live sessions it ended.
+export async function revokeAllSessions(db: Database, userId: string): Promise<number> {
+	const rows = await db
+		.update(sessions)
+		.set({ revokedAt: sql`now()` })
+		.where(
+			and(
+				eq(sessions.userId, userId),
+				isNull(sessions.revokedAt),
+				sql`${sessions.expiresAt} > now()`
+			)
+		)
+		.returning({ id: sessions.id });
+	return rows.length;
+}
+
 // "Sign out everywhere else": revokes all of the user's sessions but the one
 // they are using now.
 export async function revokeOtherSessions(

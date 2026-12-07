@@ -16,6 +16,11 @@ Codex does not ask for your authenticator code after a provider sign-in, even
 if you use two-factor authentication. Signing out of Codex does not sign you
 out of the provider.
 
+Signing out at the provider can sign you out of Codex too, if whoever runs
+this instance has set that up. It then signs you out of Codex in every browser
+and on every device, not only the one you signed out on. Connected apps keep
+working.
+
 If the page says that no account here is connected to that provider account,
 connect it to your account first (see the next part), or read "New accounts"
 below if you do not have an account yet.

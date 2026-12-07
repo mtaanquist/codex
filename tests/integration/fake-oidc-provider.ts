@@ -102,16 +102,28 @@ export type FakeProvider = {
 		claims: IdTokenClaims,
 		userinfo?: IdTokenClaims
 	): { code: string; state: string };
+	// A back-channel logout token for this subject, signed the way ID tokens
+	// are (or forged, as forgeIdTokens says). The claims replace or add to a
+	// valid set (iss, aud, iat, jti, events, sub); a claim set to undefined is
+	// left out. typ: the header's typ, null for none.
+	logoutToken(claims?: IdTokenClaims, options?: { typ?: string | null }): string;
 	close(): Promise<void>;
 };
+
+export const BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
 
 function b64url(value: Buffer | string): string {
 	return Buffer.from(value).toString('base64url');
 }
 
-function signJwt(key: SigningKey, claims: IdTokenClaims, withKid: boolean): string {
+function signJwt(
+	key: SigningKey,
+	claims: IdTokenClaims,
+	withKid: boolean,
+	typ: string | null = 'JWT'
+): string {
 	const kid = withKid && key.kid !== null ? { kid: key.kid } : {};
-	const header = b64url(JSON.stringify({ alg: key.alg, typ: 'JWT', ...kid }));
+	const header = b64url(JSON.stringify({ alg: key.alg, ...(typ ? { typ } : {}), ...kid }));
 	const payload = b64url(JSON.stringify(claims));
 	const data = Buffer.from(`${header}.${payload}`);
 	const signature =
@@ -127,8 +139,13 @@ function unsignedJwt(claims: IdTokenClaims): string {
 	return `${b64url(JSON.stringify({ alg: 'none', typ: 'JWT' }))}.${b64url(JSON.stringify(claims))}.`;
 }
 
-function signHmac(alg: string, secret: string, claims: IdTokenClaims): string {
-	const header = b64url(JSON.stringify({ alg, typ: 'JWT' }));
+function signHmac(
+	alg: string,
+	secret: string,
+	claims: IdTokenClaims,
+	typ: string | null = 'JWT'
+): string {
+	const header = b64url(JSON.stringify({ alg, ...(typ ? { typ } : {}) }));
 	const payload = b64url(JSON.stringify(claims));
 	const hash = `sha${alg.slice(2)}`;
 	const signature = createHmac(hash, secret).update(`${header}.${payload}`).digest();
@@ -193,6 +210,31 @@ export async function startFakeProvider(
 		issued: [],
 		authorize: (authorizationUrl, claims, userinfo) =>
 			issueCode(new URL(authorizationUrl).searchParams, claims, userinfo),
+		logoutToken: (claims = {}, options = {}) => {
+			const typ = options.typ === undefined ? 'logout+jwt' : options.typ;
+			const payload = JSON.parse(
+				JSON.stringify({
+					iss: provider.issuer,
+					aud: clientId,
+					iat: Math.floor(Date.now() / 1000),
+					jti: b64url(randomBytes(12)),
+					events: { [BACKCHANNEL_LOGOUT_EVENT]: {} },
+					...claims
+				})
+			) as IdTokenClaims;
+			const withKid = !provider.omitKidFromToken;
+			const hmacSecret = provider.hmacSecret ?? clientSecret;
+			const token =
+				provider.forgeIdTokens === 'unsigned'
+					? unsignedJwt(payload)
+					: provider.forgeIdTokens === 'other-key'
+						? signJwt({ ...makeSigningKey(), kid: provider.signingKey.kid }, payload, withKid, typ)
+						: provider.signWithClientSecret && hmacSecret
+							? signHmac(provider.hmacAlg, hmacSecret, payload, typ)
+							: signJwt(provider.signingKey, payload, withKid, typ);
+			provider.issued.push(token);
+			return token;
+		},
 		close: () => new Promise((resolve) => server.close(() => resolve()))
 	};
 

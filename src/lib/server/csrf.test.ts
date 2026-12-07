@@ -64,4 +64,11 @@ describe('isForbiddenCrossSiteForm', () => {
 		expect(check({ method: 'DELETE', contentType: null, origin: null })).toBe(true);
 		expect(check({ pathname: '/api/mcp/', contentType: null, origin: null })).toBe(true);
 	});
+
+	it('lets the sign-in provider post a logout token, and nothing else under /login', () => {
+		expect(check({ pathname: '/login/oidc/backchannel-logout', origin: null })).toBe(false);
+		expect(check({ pathname: '/login/oidc/backchannel-logout/', origin: null })).toBe(true);
+		expect(check({ pathname: '/login', origin: null })).toBe(true);
+		expect(check({ pathname: '/login/oidc/callback', origin: null })).toBe(true);
+	});
 });

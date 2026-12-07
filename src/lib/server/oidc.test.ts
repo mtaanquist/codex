@@ -3,7 +3,9 @@ import {
 	accountReturnPath,
 	authorizationUrlAllowed,
 	challengeIsFor,
+	idTokenHint,
 	idTokenSignatureCheckOn,
+	ProviderJwtError,
 	OIDC_CHALLENGE_TTL_MS,
 	oidcErrorMessage,
 	oidcLinkMessage,
@@ -345,5 +347,16 @@ describe('idTokenSignatureCheckOn', () => {
 		for (const value of ['false', 'FALSE', ' 0 ', 'no', 'off']) {
 			expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: value })).toBe(false);
 		}
+	});
+});
+
+describe('idTokenHint', () => {
+	const refused = (alg: string) => new ProviderJwtError('alg_not_allowed', 'not listed', { alg });
+
+	it('asks for the client secret only when none is set', () => {
+		expect(idTokenHint(refused('HS256'), false)).toContain('Set OIDC_CLIENT_SECRET');
+		expect(idTokenHint(refused('HS256'), true)).not.toContain('Set OIDC_CLIENT_SECRET');
+		expect(idTokenHint(refused('HS256'), true)).toContain('algorithms the provider lists');
+		expect(idTokenHint(refused('RS256'), false)).toContain('algorithms the provider lists');
 	});
 });
