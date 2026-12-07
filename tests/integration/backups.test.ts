@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Readable } from 'node:stream';
@@ -8,8 +8,10 @@ import {
 	backupKey,
 	latestBackupKey,
 	listRecentBackupRuns,
+	restoreBackupConfig,
 	restoreDumpFile,
 	runBackup,
+	saveBackupStorage,
 	type BackupConfig,
 	type BackupStore
 } from '../../src/lib/server/backups';
@@ -430,5 +432,49 @@ describe('latestBackupKey', () => {
 		expect(latestBackupKey([older, probe, newer])).toBe(newer);
 		expect(latestBackupKey([probe])).toBeNull();
 		expect(latestBackupKey([])).toBeNull();
+	});
+});
+
+describe('restoreBackupConfig', () => {
+	const env = {
+		BACKUP_S3_BUCKET: 'old-server',
+		BACKUP_S3_PREFIX: 'nightly',
+		BACKUP_S3_ACCESS_KEY_ID: 'env-id',
+		BACKUP_S3_SECRET_ACCESS_KEY: 'env-secret'
+	};
+
+	beforeEach(async () => {
+		process.env.APP_SECRET ||= 'restore-config-test-secret';
+		const saved = await saveBackupStorage(db, {
+			endpoint: '',
+			region: 'auto',
+			bucket: 'this-server',
+			prefix: 'codex-backups',
+			accessKeyId: 'panel-id',
+			secretAccessKey: 'panel-secret',
+			keepRecentHours: 48,
+			keepDays: 30
+		});
+		expect(saved.ok).toBe(true);
+	});
+
+	afterEach(async () => {
+		await pool.query(`delete from app_settings where key = 'backup-storage'`);
+	});
+
+	it('reads the panel settings by default', async () => {
+		const { config } = await restoreBackupConfig(db, false, env);
+		expect(config).toMatchObject({ bucket: 'this-server', secretAccessKey: 'panel-secret' });
+	});
+
+	it('reads only the environment with fromEnv, even with panel settings saved', async () => {
+		const { config, messages } = await restoreBackupConfig(db, true, env);
+		expect(config).toMatchObject({
+			bucket: 'old-server',
+			prefix: 'nightly',
+			accessKeyId: 'env-id',
+			secretAccessKey: 'env-secret'
+		});
+		expect(messages.join(' ')).toContain('--from-env');
 	});
 });

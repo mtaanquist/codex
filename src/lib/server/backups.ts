@@ -108,10 +108,50 @@ export function parseRestoreArgs(
 ): { target: string; fromEnv: boolean } | { error: string } {
 	const fromEnv = args.includes('--from-env');
 	const rest = args.filter((arg) => arg !== '--from-env');
-	const unknown = rest.find((arg) => arg.startsWith('--'));
+	const unknown = rest.find((arg) => arg.startsWith('-'));
 	if (unknown) return { error: `Unknown option ${unknown}. ${RESTORE_USAGE}` };
-	if (rest.length !== 1) return { error: RESTORE_USAGE };
+	if (rest.length !== 1 || !rest[0].trim()) return { error: RESTORE_USAGE };
 	return { target: rest[0], fromEnv };
+}
+
+// The bucket a restore reads. By default the same config the backup job uses
+// (panel settings win, effectiveBackupConfig), so a panel-only instance
+// restores from the bucket it backs up to. If the database cannot be read -
+// the disaster-recovery case - the environment alone. fromEnv skips the
+// database, for restoring another server's bucket. The messages say which
+// source was used, for the operator.
+export async function restoreBackupConfig(
+	db: Database,
+	fromEnv: boolean,
+	env: Record<string, string | undefined> = process.env
+): Promise<{ config: BackupConfig | null; messages: string[] }> {
+	if (fromEnv) {
+		return {
+			config: backupConfig(env),
+			messages: ['Using the BACKUP_S3_* environment variables (--from-env).']
+		};
+	}
+	const messages: string[] = [];
+	try {
+		const config = await effectiveBackupConfig(db);
+		if (config) {
+			messages.push(
+				'Using the backup configuration from the database (or its environment fallback).'
+			);
+			return { config, messages };
+		}
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		messages.push(
+			`Could not read configuration from the database (${message}); ` +
+				'falling back to the BACKUP_S3_* environment variables.'
+		);
+	}
+	const config = backupConfig(env);
+	if (config) {
+		messages.push('Using the backup configuration from the BACKUP_S3_* environment variables.');
+	}
+	return { config, messages };
 }
 
 export function describeBackupSource(config: BackupConfig) {

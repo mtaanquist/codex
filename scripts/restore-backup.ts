@@ -7,11 +7,10 @@ import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../src/lib/server/db/schema.ts';
 import {
-	backupConfig,
 	describeBackupSource,
-	effectiveBackupConfig,
 	latestBackupKey,
 	parseRestoreArgs,
+	restoreBackupConfig,
 	restoreDumpFile,
 	s3Store
 } from '../src/lib/server/backups.ts';
@@ -31,43 +30,11 @@ const { target, fromEnv } = args;
 
 const databaseUrl = process.env.DATABASE_URL ?? 'postgres://codex:codex@localhost:5432/codex';
 
-// Use the same configuration the backup job uses: admin-panel settings win,
-// the environment is the fallback (effectiveBackupConfig). Otherwise an
-// instance configured purely through the panel would back up to one bucket and
-// the restore would read another (or refuse). If the database is unreachable -
-// the disaster-recovery case - fall back to the environment alone. --from-env
-// skips the database, for restoring another server's bucket.
-async function resolveConfig() {
-	if (fromEnv) {
-		console.log('Using the BACKUP_S3_* environment variables (--from-env).');
-		return backupConfig();
-	}
-	try {
-		const pool = new pg.Pool({ connectionString: databaseUrl });
-		const db = drizzle(pool, { schema });
-		const config = await effectiveBackupConfig(db);
-		await pool.end();
-		if (config) {
-			console.log(
-				'Using the backup configuration from the database (or its environment fallback).'
-			);
-			return config;
-		}
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		console.warn(
-			`Could not read configuration from the database (${message}); ` +
-				'falling back to the BACKUP_S3_* environment variables.'
-		);
-	}
-	const config = backupConfig();
-	if (config) {
-		console.log('Using the backup configuration from the BACKUP_S3_* environment variables.');
-	}
-	return config;
-}
-
-const config = await resolveConfig();
+const pool = new pg.Pool({ connectionString: databaseUrl });
+const { config, messages } = await restoreBackupConfig(drizzle(pool, { schema }), fromEnv).finally(
+	() => pool.end()
+);
+for (const message of messages) console.log(message);
 if (!config) {
 	console.error(
 		fromEnv

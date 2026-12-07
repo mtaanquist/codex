@@ -111,6 +111,11 @@ describe('parseRestoreArgs', () => {
 		expect(parseRestoreArgs(['--from-envv', 'latest'])).toMatchObject({
 			error: expect.stringContaining('Unknown option --from-envv')
 		});
+		expect(parseRestoreArgs(['-e', 'latest'])).toMatchObject({
+			error: expect.stringContaining('Unknown option -e')
+		});
+		expect(parseRestoreArgs([''])).toEqual({ error: RESTORE_USAGE });
+		expect(parseRestoreArgs(['--from-env', ' '])).toEqual({ error: RESTORE_USAGE });
 	});
 });
 
