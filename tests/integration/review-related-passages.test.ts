@@ -24,10 +24,10 @@ const { saveAccountLlmConfig, saveStoryLlmOverride } =
 const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
 const { enableEmbeddingIndex, completeEmbeddingIndex, indexScenes } =
 	await import('../../src/lib/server/llm/embeddings/scene-index');
-const { reviewOneScene, reviewStoryContinuity } =
+const { reviewOneScene, reviewStoryContinuity, reviewUniverseContinuity } =
 	await import('../../src/lib/server/llm/scene-review');
 const { REVIEW_RELATED_HEADING } = await import('../../src/lib/server/llm/prompts/review');
-const { SpendMeter } = await import('../../src/lib/server/llm/spend');
+const { SpendMeter, SpendCapError } = await import('../../src/lib/server/llm/spend');
 
 // Every request's messages; replies come from `reply`, the last one repeating.
 let seen: ChatMessage[][] = [];
@@ -177,14 +177,13 @@ describe('a scene pass', () => {
 		const text = userText(seen[0]);
 		expect(text).toContain(REVIEW_RELATED_HEADING);
 		const related = text.slice(text.indexOf(REVIEW_RELATED_HEADING));
-		expect(related).toContain('### The Salt Road / The boat\nELSEWHERE');
+		expect(related).toContain('[Passage from "The Salt Road", scene "The boat"]\nELSEWHERE');
 		expect(related).not.toContain('UNDER-REVIEW');
 		expect(related).not.toContain('MUTED');
 		expect(related).not.toContain('TRASHED');
-		// The closest first.
-		expect(related.indexOf('ELSEWHERE')).toBeLessThan(
-			related.includes('NEARBY') ? related.indexOf('NEARBY') : Infinity
-		);
+		// The closest first: the passage about grey eyes before the one about bread.
+		expect(related).toContain('NEARBY');
+		expect(related.indexOf('ELSEWHERE')).toBeLessThan(related.indexOf('NEARBY'));
 
 		// One query, from the scene, logged as embeddings usage.
 		expect(embedded).toHaveLength(1);
@@ -228,6 +227,90 @@ describe('a scene pass', () => {
 		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
 	});
 
+	it('sends none to a pass that checks only spelling or prose', async () => {
+		await reviewScene({ categories: ['mechanics'] });
+		await reviewScene({ categories: ['prose'] });
+		expect(embedded).toEqual([]);
+		expect(seen.map(userText).join('\n')).not.toContain(REVIEW_RELATED_HEADING);
+
+		seen = [];
+		await reviewScene({ categories: ['mechanics', 'lore'] });
+		expect(embedded).toHaveLength(1);
+		expect(userText(seen[0])).toContain(REVIEW_RELATED_HEADING);
+	});
+
+	it('never sends passages from another writer in the same universe', async () => {
+		const [other] = await db
+			.insert(users)
+			.values({ email: 'w2@example.com', displayName: 'Wen', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		await saveAccountLlmConfig(db, other.id, {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { reviewer: 'review-model' }
+		});
+		await saveEmbeddingsConfig(db, other.id, {
+			enabled: true,
+			provider: 'custom',
+			endpoint: 'http://embeddings.test/v1',
+			apiKey: '',
+			model: 'fake-embed'
+		});
+		const [theirs] = await db
+			.insert(stories)
+			.values({ universeId, ownerId: other.id, title: 'Theirs' })
+			.returning({ id: stories.id });
+		await makeScene(theirs.id, 'Theirs', 'OTHER-WRITER Her grey eyes, grey eyes.', 1);
+		await enableEmbeddingIndex(db, other.id, universeId);
+		await indexScenes(db, { userId: other.id, scope: { universeId }, deps: embedDeps });
+		await completeEmbeddingIndex(db, other.id, universeId, 'fake-embed');
+		embedded = [];
+
+		await reviewScene();
+		expect(userText(seen[0])).toContain('ELSEWHERE');
+		expect(userText(seen[0])).not.toContain('OTHER-WRITER');
+	});
+
+	it('keeps to the story in the standalone universe', async () => {
+		const [home] = await db
+			.insert(universes)
+			.values({ ownerId: userId, name: 'Standalone', standalone: true })
+			.returning({ id: universes.id });
+		const oneOff = await makeStory('One-off');
+		const unrelated = await makeStory('Unrelated');
+		await db.update(stories).set({ universeId: home.id }).where(eq(stories.id, oneOff));
+		await db.update(stories).set({ universeId: home.id }).where(eq(stories.id, unrelated));
+		const target = await makeScene(oneOff, 'Start', 'ONE-OFF Her eyes.', 1);
+		await makeScene(oneOff, 'Later', 'SAME-STORY Her grey eyes.', 2);
+		await makeScene(unrelated, 'Other book', 'OTHER-BOOK Her grey eyes, grey.', 1);
+		await enableEmbeddingIndex(db, userId, home.id);
+		await indexScenes(db, { userId, scope: { universeId: home.id }, deps: embedDeps });
+		await completeEmbeddingIndex(db, userId, home.id, 'fake-embed');
+
+		await reviewOneScene(
+			db,
+			{ userId, storyId: oneOff, scene: { id: target, title: 'Start' } },
+			deps
+		);
+		const text = userText(seen[0]);
+		expect(text).toContain('SAME-STORY');
+		expect(text).not.toContain('OTHER-BOOK');
+	});
+
+	it('drops the passages and stops as capped when the cap holds the query back', async () => {
+		await saveEmbeddingsConfig(db, userId, { pricePerToken: 1 });
+		const meter = new SpendMeter({
+			capUsd: 0.000001,
+			pricing: { 'review-model': { prompt: 0, completion: 0 } }
+		});
+		await expect(reviewScene({ meter })).rejects.toBeInstanceOf(SpendCapError);
+		expect(embedded).toEqual([]);
+		expect(seen).toEqual([]);
+	});
+
 	it('leaves the passages out when the embeddings request fails, and still reviews', async () => {
 		embedFails = new Error('Endpoint returned 400: bad model');
 		const result = await reviewScene();
@@ -255,6 +338,26 @@ describe('a continuity confirm round', () => {
 		expect(related).toContain('ELSEWHERE');
 		expect(related).not.toContain('UNDER-REVIEW');
 		expect(related).not.toContain('NEARBY');
+		expect(related).not.toContain('MUTED');
+		// The survey sends none: one query, for the one candidate.
+		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
+		expect(embedded).toEqual(['Her eyes are blue here but grey elsewhere.']);
+	});
+
+	it('does the same in a check across the whole universe', async () => {
+		replies = [
+			JSON.stringify([
+				{ sceneIds: [sceneId, otherSceneId], claim: 'Her eyes are blue here but grey elsewhere.' }
+			]),
+			'discarded'
+		];
+		const result = await reviewUniverseContinuity(db, { userId, universeId }, deps);
+		expect(result.candidates).toBe(1);
+		const confirm = userText(seen[1]);
+		expect(confirm).toContain(REVIEW_RELATED_HEADING);
+		const related = confirm.slice(confirm.indexOf(REVIEW_RELATED_HEADING));
+		expect(related).toContain('ELSEWHERE');
+		expect(related).not.toContain('UNDER-REVIEW');
 		expect(related).not.toContain('MUTED');
 		// The survey sends none: one query, for the one candidate.
 		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);

@@ -12,6 +12,7 @@ import {
 	revisions,
 	scenes,
 	stories,
+	universes,
 	type ReviewFailure,
 	type ReviewRunState
 } from '../db/schema.ts';
@@ -37,9 +38,10 @@ import {
 	assembleSceneDelta,
 	assembleStoryFrame,
 	buildSystemMessage,
+	estimateTokens,
 	type AssembledContext
 } from './context/assemble.ts';
-import { DEFAULT_BUDGET_TOKENS, windowBudget } from './context/budgets.ts';
+import { contextBudgetTokens, DEFAULT_BUDGET_TOKENS, windowBudget } from './context/budgets.ts';
 import {
 	buildConfirmMessage,
 	buildReviewMessage,
@@ -161,17 +163,42 @@ function confirmBodyChars(budgetTokens: number): number {
 	return Math.floor((budgetTokens * 4) / CONFIRM_SCENE_SHARE);
 }
 
-// Passages from elsewhere in the universe closest in meaning to query, from
-// scenes not in the request, when the universe has a finished index on the
-// writer's current embeddings model and server; none otherwise. One
-// embeddings request, on the pass's meter. A failure leaves them out rather
-// than failing the pass (see relatedPassages). The index covers only the
-// writer's own live, unmuted stories.
+// Where a pass looks for related passages: the whole universe, or only the
+// story when it sits in the owner's standalone universe, which holds one-off
+// stories that have nothing to do with each other. Null when there is nowhere
+// to look (a story that is gone, or a universe pass over a standalone one).
+type RelatedWhere = { universeId: string; scope: { universeId: string } | { storyId: string } };
+
+async function relatedWhere(
+	db: Database,
+	scope: { storyId: string } | { universeId: string }
+): Promise<RelatedWhere | null> {
+	const [row] = await db
+		.select({ universeId: universes.id, standalone: universes.standalone })
+		.from(universes)
+		.where(
+			'storyId' in scope
+				? eq(
+						universes.id,
+						sql`(select ${stories.universeId} from ${stories} where ${stories.id} = ${scope.storyId})`
+					)
+				: eq(universes.id, scope.universeId)
+		);
+	if (!row) return null;
+	if (!row.standalone) return { universeId: row.universeId, scope: { universeId: row.universeId } };
+	return 'storyId' in scope ? { universeId: row.universeId, scope } : null;
+}
+
+// Passages closest in meaning to query, from scenes not in the request, when
+// the universe has a finished index on the writer's current embeddings model
+// and server; none otherwise. One embeddings request, on the pass's meter. A
+// failure leaves them out rather than failing the pass (see relatedPassages).
+// The index covers only the writer's own live, unmuted stories.
 async function reviewRelated(
 	db: Database,
 	opts: {
 		userId: string;
-		universeId: string | null;
+		where: RelatedWhere | null;
 		query: string;
 		exclude: string[];
 		budgetTokens: number;
@@ -180,13 +207,13 @@ async function reviewRelated(
 	},
 	deps: GatewayDeps
 ): Promise<RelatedPassage[]> {
-	if (!opts.universeId) return [];
+	if (!opts.where) return [];
 	return await relatedPassages(
 		db,
 		{
 			userId: opts.userId,
-			scope: { universeId: opts.universeId },
-			universeId: opts.universeId,
+			scope: opts.where.scope,
+			universeId: opts.where.universeId,
 			query: opts.query,
 			exclude: new Set(opts.exclude),
 			budgetTokens: opts.budgetTokens,
@@ -198,21 +225,15 @@ async function reviewRelated(
 	);
 }
 
-async function storyUniverse(db: Database, storyId: string): Promise<string | null> {
-	const [row] = await db
-		.select({ universeId: stories.universeId })
-		.from(stories)
-		.where(eq(stories.id, storyId));
-	return row?.universeId ?? null;
-}
-
-// The passages a scene pass sends: the closest to the scene itself. A run
-// passes related, so a scene reviewed again after a budget stop reuses what
-// its first pass found instead of asking the embeddings model again.
+// The passages a scene pass sends: the closest to the scene itself, within a
+// quarter of the context budget. A run passes related, so a scene reviewed
+// again after a budget stop in the same run reuses what its first pass found
+// instead of asking the embeddings model again.
 async function sceneRelated(
 	db: Database,
 	opts: {
 		userId: string;
+		storyId: string;
 		sceneId: string;
 		contextWindow: number | undefined;
 		related?: Map<string, RelatedPassage[]>;
@@ -224,24 +245,18 @@ async function sceneRelated(
 	const known = opts.related?.get(opts.sceneId);
 	if (known) return known;
 	const [row] = await db
-		.select({
-			title: scenes.title,
-			summaryMd: scenes.summaryMd,
-			bodyMd: scenes.bodyMd,
-			universeId: stories.universeId
-		})
+		.select({ title: scenes.title, summaryMd: scenes.summaryMd, bodyMd: scenes.bodyMd })
 		.from(scenes)
-		.innerJoin(stories, eq(stories.id, scenes.storyId))
 		.where(eq(scenes.id, opts.sceneId));
 	const found = row
 		? await reviewRelated(
 				db,
 				{
 					userId: opts.userId,
-					universeId: row.universeId,
+					where: await relatedWhere(db, { storyId: opts.storyId }),
 					query: sceneRelatedQuery(row),
 					exclude: [opts.sceneId],
-					budgetTokens: relatedBudgetTokens(surveyBudgetTokens(opts.contextWindow)),
+					budgetTokens: relatedBudgetTokens(contextBudgetTokens(opts.contextWindow)),
 					meter: opts.meter,
 					signal: opts.signal
 				},
@@ -444,18 +459,25 @@ export async function reviewOneScene(
 				opts.resumed
 			)
 	};
-	const related = await sceneRelated(
-		db,
-		{
-			userId: opts.userId,
-			sceneId: opts.scene.id,
-			contextWindow: modelContextWindow(config, 'reviewer'),
-			related: opts.related,
-			meter: opts.meter,
-			signal: opts.signal
-		},
-		deps
-	);
+	// Only for a pass that can raise continuity: the general pass, or one that
+	// checks entities and lore. A spelling or prose pass is told to stay inside
+	// its categories, and would only pay for passages it must not use.
+	const related =
+		includeTiers !== undefined
+			? []
+			: await sceneRelated(
+					db,
+					{
+						userId: opts.userId,
+						storyId: opts.storyId,
+						sceneId: opts.scene.id,
+						contextWindow: modelContextWindow(config, 'reviewer'),
+						related: opts.related,
+						meter: opts.meter,
+						signal: opts.signal
+					},
+					deps
+				);
 	if (related.length > 0) task.content += `\n\n${relatedPassagesBlock(related)}`;
 	const messages: ChatMessage[] = system ? [system, task] : [task];
 	const result = await completeDetailed(
@@ -649,9 +671,7 @@ async function runConsistencyPass(
 
 	const byId = new Map(opts.scenes.map((scene) => [scene.id, scene]));
 	const bodyChars = confirmBodyChars(budgetTokens);
-	const universeId = story
-		? await storyUniverse(db, story)
-		: (opts.scope as { universeId: string }).universeId;
+	const where = await relatedWhere(db, opts.scope);
 	let notes = 0;
 	let stopped: ConsistencyPassResult['stopped'];
 	for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
@@ -676,14 +696,19 @@ async function runConsistencyPass(
 		}
 		if (!involved.length) continue;
 		// One embeddings request per candidate, at most MAX_CANDIDATES a pass.
+		// The scene bodies are cut to the survey budget, so the passages get what
+		// is left of it, at most their usual share.
+		const left =
+			budgetTokens -
+			estimateTokens(buildConfirmMessage(candidate.claim, involved, bodyChars, preferences));
 		const related = await reviewRelated(
 			db,
 			{
 				userId: opts.userId,
-				universeId,
+				where,
 				query: candidate.claim,
 				exclude: involved.map((scene) => scene.id),
-				budgetTokens: relatedBudgetTokens(budgetTokens),
+				budgetTokens: Math.min(relatedBudgetTokens(budgetTokens), left),
 				meter: opts.meter,
 				signal: opts.signal
 			},

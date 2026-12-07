@@ -455,10 +455,13 @@ export async function relatedPassages(
 		);
 		return pickRelated(chunks, opts.exclude, opts.budgetTokens);
 	} catch (err) {
+		// A stopped run is not a failure worth a warning.
 		const expected =
 			err instanceof EmbeddingsDisabledError ||
 			err instanceof SpendCapError ||
-			err instanceof ModelChangedError;
+			err instanceof ModelChangedError ||
+			opts.signal?.aborted === true ||
+			(err instanceof Error && err.name === 'AbortError');
 		if (!expected) {
 			logEvent('warn', `assistant.${opts.feature ?? 'enrich'}_related_failed`, {
 				userId: opts.userId,

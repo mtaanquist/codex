@@ -15,6 +15,7 @@ import {
 	readsNative,
 	relatedPassagesBlock,
 	REVIEW_RELATED_HEADING,
+	REVIEW_RELATED_END,
 	reviewSettingsText,
 	splitPatternChunks,
 	splitSurveyChunks,
@@ -660,8 +661,13 @@ describe('passages from elsewhere in the universe', () => {
 		const block = relatedPassagesBlock(passages);
 		expect(block.startsWith(REVIEW_RELATED_HEADING)).toBe(true);
 		expect(block).toContain('leave no notes on them');
-		expect(block).toContain('### The Salt Road / The quay\nHer eyes were grey.');
-		expect(block).toContain('### Untitled story / Untitled scene\nThe boat.');
+		expect(block).toContain(
+			'[Passage from "The Salt Road", scene "The quay"]\nHer eyes were grey.\n[End of passage]'
+		);
+		expect(block).toContain(
+			'[Passage from "Untitled story", scene "Untitled scene"]\nThe boat.\n[End of passage]'
+		);
+		expect(block.endsWith(REVIEW_RELATED_END)).toBe(true);
 	});
 
 	it('goes after the scenes involved in a confirm round', () => {

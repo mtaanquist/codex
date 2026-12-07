@@ -26,7 +26,14 @@ caches each scene's passages across the up-to-three budget passes, and the
 survey stage sends none. The cross-scene pass of a full review is the same
 two-stage run, so its confirm rounds get passages too. The pattern pass was
 left alone: it reads whole chapters or the whole book for habits of style, and
-passages tuned to one scene would not help it.
+passages tuned to one scene would not help it. Review round 1: a story in the
+owner's standalone universe searches only itself, since that universe gathers
+unrelated one-off stories; spelling-only and prose-only passes send no passages
+(they are told to stay inside their categories, and the block would be re-sent
+on every tool round); the scene pass budget is a quarter of the context budget
+and the confirm round's is what the scene bodies leave; each passage sits
+between markers with a closing line restating the task; a stopped run no longer
+logs a warning from the passage search.
 
 Review note count at the spend cap (2026-12-07, `fix/review-spend-cap-count`,
 #2190). A pass that the spend cap stopped part-way had its staged notes left
