@@ -10,6 +10,19 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Restore from the environment's bucket (v4.2.x, `fix/restore-source-bucket`,
+#2064). `scripts/restore-backup.ts` reads the same config as the backup job,
+so panel settings win over `BACKUP_S3_*`; on a new server whose panel already
+names its own bucket, there was no way to restore the old server's dumps
+short of clearing the panel. A `--from-env` flag now skips the database and
+reads only the environment, and the script always prints the bucket, endpoint
+and prefix before listing. Argument parsing, the config choice and that line
+live in `backups.ts` (`parseRestoreArgs`, `restoreBackupConfig`,
+`describeBackupSource`) so they have tests; the script itself stays thin.
+Review found (#2161) that `compose.yaml` gave `BACKUP_KEEP_*` to the worker
+only, so `run-backup.ts` in the app container pruned with the 48-hour and
+30-day defaults; the app now gets them too.
+
 CI test job sped up (2026-12-07, `ci/faster-quality-job`, #2148). The
 "Lint, check, unit, build" job had grown to 15-19 minutes, 15 of them in
 Vitest running one file at a time because every integration file shared one

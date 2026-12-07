@@ -7,65 +7,43 @@ import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../src/lib/server/db/schema.ts';
 import {
-	backupConfig,
-	effectiveBackupConfig,
+	describeBackupSource,
 	latestBackupKey,
+	parseRestoreArgs,
+	restoreBackupConfig,
 	restoreDumpFile,
 	s3Store
 } from '../src/lib/server/backups.ts';
 
 // Restores an off-site backup into DATABASE_URL.
-// Usage: node scripts/restore-backup.ts <object key | latest>
+// Usage: node scripts/restore-backup.ts [--from-env] <object key | latest>
 //
 // Stop the app and worker first; the restore drops and recreates the
 // application tables. Existing data in the target database is replaced, in one
 // transaction: if anything fails, the database is left as it was.
-const [target] = process.argv.slice(2);
-if (!target) {
-	console.error('Usage: node scripts/restore-backup.ts <object key | latest>');
+const args = parseRestoreArgs(process.argv.slice(2));
+if ('error' in args) {
+	console.error(args.error);
 	process.exit(1);
 }
+const { target, fromEnv } = args;
 
 const databaseUrl = process.env.DATABASE_URL ?? 'postgres://codex:codex@localhost:5432/codex';
 
-// Use the same configuration the backup job uses: admin-panel settings win,
-// the environment is the fallback (effectiveBackupConfig). Otherwise an
-// instance configured purely through the panel would back up to one bucket and
-// the restore would read another (or refuse). If the database is unreachable -
-// the disaster-recovery case - fall back to the environment alone.
-async function resolveConfig() {
-	try {
-		const pool = new pg.Pool({ connectionString: databaseUrl });
-		const db = drizzle(pool, { schema });
-		const config = await effectiveBackupConfig(db);
-		await pool.end();
-		if (config) {
-			console.log(
-				'Using the backup configuration from the database (or its environment fallback).'
-			);
-			return config;
-		}
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		console.warn(
-			`Could not read configuration from the database (${message}); ` +
-				'falling back to the BACKUP_S3_* environment variables.'
-		);
-	}
-	const config = backupConfig();
-	if (config) {
-		console.log('Using the backup configuration from the BACKUP_S3_* environment variables.');
-	}
-	return config;
-}
-
-const config = await resolveConfig();
+const pool = new pg.Pool({ connectionString: databaseUrl });
+const { config, messages } = await restoreBackupConfig(drizzle(pool, { schema }), fromEnv).finally(
+	() => pool.end()
+);
+for (const message of messages) console.log(message);
 if (!config) {
 	console.error(
-		'Backups are not configured; set them in the admin panel or the BACKUP_S3_* variables first.'
+		fromEnv
+			? 'Set BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY to use --from-env.'
+			: 'Backups are not configured; set them in the admin panel or the BACKUP_S3_* variables first.'
 	);
 	process.exit(1);
 }
+console.log(describeBackupSource(config));
 const store = s3Store(config);
 
 let key = target;

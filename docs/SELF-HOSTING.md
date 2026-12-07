@@ -448,6 +448,13 @@ To take one immediately from the command line:
 docker compose exec app node scripts/run-backup.ts
 ```
 
+A manual dump also deletes old dumps by the same retention rules, using the
+retention saved in the admin panel or else `BACKUP_KEEP_RECENT_HOURS` and
+`BACKUP_KEEP_DAYS`. Give the app service the same `BACKUP_*` variables as the
+worker, as the repository's `compose.yaml` does; if the app has no
+`BACKUP_KEEP_*` values, the manual dump uses the defaults (48 hours and 30
+days) and can delete dumps you meant to keep.
+
 ### Restore drill
 
 Practice this before you need it. The restore replaces the current database, so
@@ -464,6 +471,36 @@ take a fresh dump first if there is anything live worth keeping.
    ```bash
    docker compose run --rm app node scripts/restore-backup.ts latest
    ```
+
+   The script reads the bucket from the backup settings saved in the admin
+   panel, or from the `BACKUP_S3_*` variables when the panel has none (or
+   the database cannot be reached). It prints the bucket and prefix it reads
+   before it looks for dumps; check that line names the bucket you expect.
+   To read a different bucket or prefix, such as the old server's bucket
+   when restoring onto a new server, pass `--from-env`: the script then
+   ignores the panel settings and uses only the `BACKUP_S3_*` variables,
+   which you can set for this one run. A bare `-e NAME` passes the value
+   from your shell, so the secret key stays out of your shell history:
+
+   ```bash
+   read -rs BACKUP_S3_SECRET_ACCESS_KEY  # type the secret key, then Enter
+   export BACKUP_S3_SECRET_ACCESS_KEY
+   docker compose run --rm \
+     -e BACKUP_S3_ENDPOINT=https://s3.example.com -e BACKUP_S3_REGION=auto \
+     -e BACKUP_S3_BUCKET=old-bucket -e BACKUP_S3_PREFIX=codex-backups \
+     -e BACKUP_S3_ACCESS_KEY_ID=old-key-id -e BACKUP_S3_SECRET_ACCESS_KEY \
+     app node scripts/restore-backup.ts --from-env latest
+   ```
+
+   With the repository's `compose.yaml`, any `BACKUP_S3_*` variable you leave
+   out comes from your `.env`; if your compose file does not pass them to the
+   app (the minimal file in the README does not), pass all of them.
+
+   The restore also brings back the backup settings saved in the admin panel
+   of the server the dump came from. After restoring another server's dump,
+   start only the app (`docker compose up -d app`), open **Admin > Backups**,
+   and set this server's own bucket and prefix again if it shows the old
+   server's. Then start the worker.
 
    This downloads the dump from the bucket, then replaces the application
    data in `DATABASE_URL` with it in one transaction: if anything fails, the
