@@ -10,6 +10,25 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+CI test job sped up (2026-12-07, `ci/faster-quality-job`, #2148). The
+"Lint, check, unit, build" job had grown to 15-19 minutes, 15 of them in
+Vitest running one file at a time because every integration file shared one
+test database. Each Vitest worker now gets its own database (the worker id is
+appended to the name in `tests/integration/test-db.ts`), so files run in
+parallel; creating them at once can hit Postgres refusing to copy a template
+that another creation is copying, so that refusal is retried. Two test
+queries that counted or cancelled backends by application name alone now also
+match on the current database, so a parallel file cannot see another's. The
+job is split into "Lint, check, build" and "Unit and integration tests", the
+CI database runs without fsync, and Vitest's file durations are cached so the
+slowest files start first. In lock-order, most of the time was spent seeding
+each scenario, and most of that went on four mention rebuilds that each
+reloaded the same universe context; they now share one. No test was removed:
+the slow files cover lock ordering, writer text and MCP behaviour. Watch for:
+a few mcp-endpoint tests assert wall-clock time (under 400 or 1000 ms), and
+one went over with six workers locally; the default worker count passed every
+run.
+
 v4.1.0 account page, Save buttons on the Assistant forms (2026-12-01,
 `feat/account-assistant-save-buttons`, #2031 #2032 #2033). Identity, Endpoint,
 Models per role (with Tune) and Embeddings saved on every change, and every
