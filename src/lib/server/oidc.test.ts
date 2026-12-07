@@ -3,6 +3,7 @@ import {
 	accountReturnPath,
 	authorizationUrlAllowed,
 	challengeIsFor,
+	envSwitch,
 	idTokenHint,
 	idTokenSignatureCheckOn,
 	ProviderJwtError,
@@ -338,14 +339,37 @@ describe('userinfoTimeoutFetch', () => {
 	});
 });
 
-describe('idTokenSignatureCheckOn', () => {
-	it('is on unless turned off in so many words', () => {
+describe('envSwitch', () => {
+	it('reads the on and off words in any case, and nothing else', () => {
+		for (const value of ['true', 'TRUE', ' yes ', 'On', '1']) expect(envSwitch(value)).toBe(true);
+		for (const value of ['false', 'FALSE', ' no ', 'Off', '0'])
+			expect(envSwitch(value)).toBe(false);
+		for (const value of [undefined, '', ' ', 'flase', 'ture', '2', 'enabled']) {
+			expect(envSwitch(value)).toBeNull();
+		}
+	});
+});
+
+describe('the OIDC switches', () => {
+	const base = { OIDC_ISSUER: 'https://id.example', OIDC_CLIENT_ID: 'c', APP_SECRET: 's' };
+
+	it('keeps the ID token check on unless turned off in so many words', () => {
 		expect(idTokenSignatureCheckOn({})).toBe(true);
 		for (const value of ['', 'true', '1', 'yes', 'flase']) {
 			expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: value })).toBe(true);
 		}
 		for (const value of ['false', 'FALSE', ' 0 ', 'no', 'off']) {
 			expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: value })).toBe(false);
+		}
+	});
+
+	it('keeps linking by email off unless turned on in so many words', () => {
+		const link = (value?: string) => oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: value });
+		for (const value of [undefined, '', 'false', 'off', 'ture', 'enabled']) {
+			expect(link(value)?.linkByEmail).toBe(false);
+		}
+		for (const value of ['true', 'TRUE', 'yes', 'on', '1']) {
+			expect(link(value)?.linkByEmail).toBe(true);
 		}
 	});
 });
@@ -358,5 +382,12 @@ describe('idTokenHint', () => {
 		expect(idTokenHint(refused('HS256'), true)).not.toContain('Set OIDC_CLIENT_SECRET');
 		expect(idTokenHint(refused('HS256'), true)).toContain('algorithms the provider lists');
 		expect(idTokenHint(refused('RS256'), false)).toContain('algorithms the provider lists');
+	});
+
+	it('gives a key that cannot be used its own hint, apart from an unreachable list', () => {
+		const unusable = idTokenHint(new ProviderJwtError('unusable_key', 'private key'), true);
+		expect(unusable).toContain('Check the keys');
+		expect(unusable).not.toContain('reach');
+		expect(idTokenHint(new ProviderJwtError('jwks_unavailable', 'down'), true)).toContain('reach');
 	});
 });

@@ -29,9 +29,34 @@ import {
 // unknown key id makes jose fetch the key list again at most every 30 seconds.
 
 const NO_STORE = { 'cache-control': 'no-store' };
-// A logout token is a few hundred bytes, so a body far past that is refused
-// before it is read.
+// A logout token is a few hundred bytes, so a body far past that is refused:
+// unread when its Content-Length says so, and otherwise (a chunked body) as
+// soon as that much has been read.
 const MAX_BODY_BYTES = 64 * 1024;
+
+// The body as text, or null when it is longer than MAX_BODY_BYTES. On
+// adapter-node, cancelling the stream of an oversized body drops the
+// connection (the client sees a reset, not the 400); the log line is still
+// written.
+async function readCapped(request: Request): Promise<string | null> {
+	const declared = request.headers.get('content-length');
+	if (declared !== null && !(Number(declared) <= MAX_BODY_BYTES)) return null;
+	if (!request.body) return '';
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > MAX_BODY_BYTES) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(chunks).toString('utf8');
+}
 
 function refuse(error: string, description: string): Response {
 	return new Response(JSON.stringify({ error, error_description: description }), {
@@ -53,12 +78,12 @@ export const POST: RequestHandler = async ({ request }) => {
 		log('warn', 'invalid_request', { reason: 'content_type' });
 		return refuse('invalid_request', 'Send the logout token as a form.');
 	}
-	const length = Number(request.headers.get('content-length') ?? 0);
-	if (!(length <= MAX_BODY_BYTES)) {
+	const body = await readCapped(request);
+	if (body === null) {
 		log('warn', 'invalid_request', { reason: 'too_large' });
 		return refuse('invalid_request', 'The request is too large.');
 	}
-	const token = new URLSearchParams(await request.text()).get('logout_token');
+	const token = new URLSearchParams(body).get('logout_token');
 	if (!token) {
 		log('warn', 'invalid_request', { reason: 'no_token' });
 		return refuse('invalid_request', 'The logout_token parameter is missing.');
@@ -93,12 +118,16 @@ export const POST: RequestHandler = async ({ request }) => {
 		return refuse('invalid_request', 'The logout token must include a sub claim.');
 	}
 
-	const result = await endSessionsForIdentity(db, logout.issuer, logout.subject);
+	const result = await endSessionsForIdentity(db, logout.issuer, logout.subject, logout.issuedAt);
 	rememberLogoutToken(logout);
 	if (result.status === 'unknown_subject') {
 		log('info', 'unknown_subject', { sessions: 0 });
 	} else {
-		log('info', 'ended', { userId: result.userId, sessions: result.sessions });
+		log('info', 'ended', {
+			userId: result.userId,
+			sessions: result.sessions,
+			iat: logout.issuedAt
+		});
 	}
 	return new Response(null, { status: 200, headers: NO_STORE });
 };

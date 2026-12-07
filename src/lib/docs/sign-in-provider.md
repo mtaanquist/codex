@@ -20,7 +20,8 @@ Signing out at the provider can sign you out of Codex too, if whoever runs
 this instance has set that up. The same can happen when the provider ends your
 session there for another reason, for example when it runs out or an
 administrator ends it. It then signs you out of Codex in every browser and on
-every device, not only the one you signed out on. Connected apps keep working.
+every device where you were signed in at that moment, not only the one you
+signed out on. Connected apps keep working.
 
 If the page says that no account here is connected to that provider account,
 connect it to your account first (see the next part), or read "New accounts"
@@ -44,8 +45,9 @@ Some instances connect the provider for you the first time you use its button,
 when the provider has confirmed the same email address your account here uses.
 You are signed in, and if this instance sends email, you get one saying the
 provider was connected. Any other device signed in to your account is signed
-out, and your connected apps and personal access tokens stop working, so
-connect them again afterwards. This never happens for administrator accounts or for
+out, your connected apps and personal access tokens stop working, and sign-in
+links already emailed to you no longer work, so connect your apps again
+afterwards. This never happens for administrator accounts or for
 accounts with two-factor authentication turned on: connect those from the
 Security page. If the sign-in page says no account is connected, connect from
 the Security page too.

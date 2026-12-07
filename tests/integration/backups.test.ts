@@ -486,4 +486,46 @@ describe('restoreBackupConfig', () => {
 		});
 		expect(messages.join(' ')).toContain('--from-env');
 	});
+
+	it('reads the environment when the panel has no settings', async () => {
+		await pool.query(`delete from app_settings where key = 'backup-storage'`);
+		const { config, messages } = await restoreBackupConfig(db, false, env);
+		expect(config).toMatchObject({ bucket: 'old-server', secretAccessKey: 'env-secret' });
+		expect(messages.join(' ')).toContain('from the database (or its environment fallback)');
+	});
+
+	it('falls back to the environment when the database cannot be reached', async () => {
+		const down = new pg.Pool({
+			connectionString: 'postgres://codex:codex@127.0.0.1:1/nowhere',
+			connectionTimeoutMillis: 1000
+		});
+		try {
+			const { config, messages } = await restoreBackupConfig(drizzle(down, { schema }), false, env);
+			expect(config).toMatchObject({ bucket: 'old-server' });
+			expect(messages[0]).toMatch(/^Could not read configuration from the database/);
+			expect(messages.at(-1)).toContain('BACKUP_S3_* environment variables');
+		} finally {
+			await down.end();
+		}
+	});
+
+	it('falls back to the environment on a database with no tables yet', async () => {
+		// The test database seen through an empty search path has no tables, as
+		// a database the app has not started on yet.
+		const empty = new pg.Pool({
+			connectionString: TEST_DATABASE_URL,
+			options: '-c search_path=no_such_schema'
+		});
+		try {
+			const { config, messages } = await restoreBackupConfig(
+				drizzle(empty, { schema }),
+				false,
+				env
+			);
+			expect(config).toMatchObject({ bucket: 'old-server' });
+			expect(messages[0]).toMatch(/^Could not read configuration from the database/);
+		} finally {
+			await empty.end();
+		}
+	});
 });

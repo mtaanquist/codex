@@ -74,8 +74,19 @@ export function oidcSettings(env: NodeJS.ProcessEnv = process.env): OidcSettings
 		clientId,
 		clientSecret: env.OIDC_CLIENT_SECRET?.trim() || null,
 		name: env.OIDC_NAME?.trim() || issuer.host,
-		linkByEmail: env.OIDC_LINK_BY_EMAIL?.trim() === 'true'
+		linkByEmail: envSwitch(env.OIDC_LINK_BY_EMAIL) === true
 	};
+}
+
+// How the OIDC on/off variables are read: true, yes, on or 1 is on, and
+// false, no, off or 0 is off, in any case. Null for anything else (unset, or
+// a typo), which each caller turns into its safe default: OIDC_LINK_BY_EMAIL
+// stays off and OIDC_VERIFY_ID_TOKEN_SIGNATURE stays on.
+export function envSwitch(value: string | undefined): boolean | null {
+	const word = value?.trim().toLowerCase();
+	if (word === 'true' || word === 'yes' || word === 'on' || word === '1') return true;
+	if (word === 'false' || word === 'no' || word === 'off' || word === '0') return false;
+	return null;
 }
 
 // HTTPS only, except a provider on this machine, for trying it out locally.
@@ -135,9 +146,10 @@ async function discover(settings: OidcSettings): Promise<client.Configuration> {
 	// openid-client checks the ID token's signature only with
 	// enableNonRepudiationChecks, which refuses tokens signed with the client
 	// secret (HS256), so finishOidcFlow checks it with verifyProviderJwt
-	// instead (unless OIDC_VERIFY_ID_TOKEN_SIGNATURE turns it off). The secret goes in the client metadata as well so that check
-	// can read it from the configuration; the token endpoint still gets it by
-	// HTTP Basic, as set below.
+	// instead (unless OIDC_VERIFY_ID_TOKEN_SIGNATURE turns it off). The secret
+	// goes in the client metadata as well so that check can read it from the
+	// configuration; the token endpoint still gets it by HTTP Basic, as set
+	// below.
 	const execute = settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [];
 	const config = await client.discovery(
 		settings.issuer,
@@ -465,7 +477,7 @@ export async function finishOidcFlow(
 
 // Why a token from the provider was refused, as logged.
 export type ProviderJwtReason =
-	'bad_signature' | 'jwks_unavailable' | 'alg_not_allowed' | 'invalid_claims';
+	'bad_signature' | 'jwks_unavailable' | 'unusable_key' | 'alg_not_allowed' | 'invalid_claims';
 
 export class ProviderJwtError extends Error {
 	override name = 'ProviderJwtError';
@@ -517,9 +529,6 @@ type KeySet = {
 	// jwks_unavailable, and no fetch at all for a while after one failed (see
 	// getKey in keySet).
 	getKey: JWTVerifyGetKey;
-	// How many times the list has been asked for, so a call can tell whether
-	// it made a request.
-	fetches: number;
 	// When asking for the list last failed.
 	failedAt?: number;
 	// The keys from the last fetch that worked, and when it was.
@@ -550,6 +559,54 @@ function unavailable(err: unknown): ProviderJwtError {
 	);
 }
 
+// Any way reading the key list can fail: no answer, a status other than 200,
+// or a body that is not a key list. jose hands one read's error to every call
+// waiting on that read, so a call tells a failed read from a key it cannot
+// use by the error alone, whatever other calls are doing meanwhile.
+class KeyListError extends Error {
+	override name = 'KeyListError';
+}
+
+// The fetch jose reads the list with. It checks what jose would check of the
+// answer, so that every failure comes out as a KeyListError.
+async function fetchKeyList(url: string, options: RequestInit): Promise<Response> {
+	let body: string;
+	try {
+		const response = await fetch(url, options);
+		if (response.status !== 200) {
+			throw new Error(`Expected 200 OK from the key list, got ${response.status}`);
+		}
+		body = await response.text();
+		createLocalJWKSet(JSON.parse(body));
+	} catch (err) {
+		throw new KeyListError(err instanceof Error ? err.message : String(err), { cause: err });
+	}
+	return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+function isKeyListError(err: unknown): boolean {
+	return err instanceof KeyListError || err instanceof joseErrors.JWKSTimeout;
+}
+
+// A failure to use a key from a list that was read. No key or several keys
+// that fit are about the token and go on as they are; anything else (a
+// private key, a key type jose does not take, a malformed key) is
+// unusable_key.
+function keyError(err: unknown): unknown {
+	if (
+		err instanceof joseErrors.JWKSNoMatchingKey ||
+		err instanceof joseErrors.JWKSMultipleMatchingKeys
+	) {
+		return err;
+	}
+	const detail = err instanceof Error ? err.message : String(err);
+	return new ProviderJwtError(
+		'unusable_key',
+		`A key in the provider's key list cannot be used: ${detail}`,
+		{ cause: err }
+	);
+}
+
 function failedRecently(set: KeySet, now = Date.now()): boolean {
 	return set.failedAt !== undefined && now - set.failedAt < JWKS_FAILURE_COOLDOWN_MS;
 }
@@ -571,25 +628,33 @@ async function lastGoodKey(
 ) {
 	const good = set.lastGood;
 	if (!good || Date.now() - good.at >= JWKS_GRACE_MS) throw unavailable(err);
-	return await good.keys(header, token);
+	try {
+		return await good.keys(header, token);
+	} catch (keyErr) {
+		throw keyError(keyErr);
+	}
+}
+
+// The key list the discovery document names, or null when it names none or
+// one Codex will not fetch.
+function keyListUrl(config: client.Configuration): URL | null {
+	const metadata = config.serverMetadata();
+	const uri = metadata.jwks_uri;
+	const url = uri && URL.canParse(uri) ? new URL(uri) : null;
+	return url && jwksUrlAllowed(url, metadata.issuer) ? url : null;
 }
 
 function keySet(config: client.Configuration): KeySet {
 	const cached = keySets.get(config);
 	if (cached) return cached;
-	const metadata = config.serverMetadata();
-	const uri = metadata.jwks_uri;
-	const url = uri && URL.canParse(uri) ? new URL(uri) : null;
-	if (!url || !jwksUrlAllowed(url, metadata.issuer)) {
+	const url = keyListUrl(config);
+	if (!url) {
 		throw new ProviderJwtError('jwks_unavailable', 'The provider names no usable key list.');
 	}
-	const set = { fetches: 0 } as KeySet;
+	const set = {} as KeySet;
 	set.remote = createRemoteJWKSet(url, {
 		timeoutDuration: DISCOVERY_TIMEOUT_SECONDS * 1000,
-		[joseCustomFetch]: (url, options) => {
-			set.fetches++;
-			return fetch(url, options);
-		}
+		[joseCustomFetch]: fetchKeyList
 	});
 	const remote = set.remote;
 	set.getKey = async (header, token) => {
@@ -599,9 +664,8 @@ function keySet(config: client.Configuration): KeySet {
 			return await lastGoodKey(set, header, token, new Error('it failed moments ago'));
 		}
 		// jose is cooling down only just after a fetch that worked, so a change
-		// from not cooling down to cooling down means this call fetched the list.
+		// from not cooling down to cooling down means a fetch worked meanwhile.
 		const coolingBefore = remote.coolingDown;
-		const fetchesBefore = set.fetches;
 		const fetched = () => !coolingBefore && remote.coolingDown;
 		try {
 			const key = await remote(header, token);
@@ -609,16 +673,7 @@ function keySet(config: client.Configuration): KeySet {
 			return key;
 		} catch (err) {
 			if (fetched()) fetchedNow(set);
-			// No key or several keys that fit are about the token, not the list.
-			if (
-				err instanceof joseErrors.JWKSNoMatchingKey ||
-				err instanceof joseErrors.JWKSMultipleMatchingKeys
-			) {
-				throw err;
-			}
-			// A key in a list read earlier that cannot be used (a type jose does
-			// not take, say) is not a failure to read the list.
-			if (set.fetches === fetchesBefore) throw unavailable(err);
+			if (!isKeyListError(err)) throw keyError(err);
 			set.failedAt = Date.now();
 			return await lastGoodKey(set, header, token, err);
 		}
@@ -780,10 +835,12 @@ export async function verifyProviderJwt(
 // The token still comes straight from the token endpoint over TLS (OpenID
 // Connect Core 3.1.3.7), and every other check stays.
 export function idTokenSignatureCheckOn(env: NodeJS.ProcessEnv = process.env): boolean {
-	return !/^(false|0|no|off)$/i.test(env.OIDC_VERIFY_ID_TOKEN_SIGNATURE?.trim() ?? '');
+	return envSwitch(env.OIDC_VERIFY_ID_TOKEN_SIGNATURE) !== false;
 }
 
 const SWITCH_HINT = 'or set OIDC_VERIFY_ID_TOKEN_SIGNATURE=false';
+const USABLE_KEYS =
+	'Codex takes public RSA keys of 2048 bits or more, EC keys on P-256, P-384 or P-521, and Ed25519 keys.';
 
 // hasSecret: whether OIDC_CLIENT_SECRET is set. An HS token refused only
 // because the provider does not list its algorithm needs no secret set.
@@ -799,7 +856,9 @@ export function idTokenHint(err: ProviderJwtError, hasSecret: boolean): string |
 				? `The provider signs with a key other than OIDC_CLIENT_SECRET. Check the secret, give the provider a signing key of its own (RS256), ${SWITCH_HINT}.`
 				: `Check the provider's key list (jwks_uri), ${SWITCH_HINT}.`;
 		case 'jwks_unavailable':
-			return `Make the provider's key list (jwks_uri) reachable from the app, ${SWITCH_HINT}.`;
+			return `Make the provider's key list (jwks_uri) an https:// address the app can reach, ${SWITCH_HINT}.`;
+		case 'unusable_key':
+			return `${USABLE_KEYS} Check the keys in the provider's key list (jwks_uri), ${SWITCH_HINT}.`;
 		case 'invalid_claims':
 			return undefined;
 	}
@@ -817,16 +876,26 @@ async function checkIdTokenSignature(config: client.Configuration, idToken: stri
 	}
 }
 
-// A provider that lists only client-secret algorithms cannot have its ID
-// tokens checked without the secret; said once, at discovery.
+// Said once, at discovery: a provider that lists only client-secret
+// algorithms cannot have its ID tokens checked without the secret, and one
+// that lists its own keys' algorithms cannot without a usable key list.
 function warnUncheckableIdTokens(settings: OidcSettings, config: client.Configuration): void {
-	if (settings.clientSecret || !idTokenSignatureCheckOn()) return;
-	if (!providerSigningAlgs(config).every((alg) => HMAC_ALGS.has(alg))) return;
-	warnOnce('oidc.id_token_uncheckable', {
-		issuer: settings.issuer.href,
-		reason: 'no_client_secret',
-		hint: `The provider signs ID tokens with the client secret only. Set OIDC_CLIENT_SECRET, give the provider a signing key of its own (RS256), ${SWITCH_HINT}.`
-	});
+	if (!idTokenSignatureCheckOn()) return;
+	const algs = providerSigningAlgs(config);
+	if (!settings.clientSecret && algs.every((alg) => HMAC_ALGS.has(alg))) {
+		warnOnce('oidc.id_token_uncheckable', {
+			issuer: settings.issuer.href,
+			reason: 'no_client_secret',
+			hint: `The provider signs ID tokens with the client secret only. Set OIDC_CLIENT_SECRET, give the provider a signing key of its own (RS256), ${SWITCH_HINT}.`
+		});
+	}
+	if (algs.some((alg) => PUBLIC_KEY_ALGS.has(alg)) && !keyListUrl(config)) {
+		warnOnce('oidc.id_token_uncheckable', {
+			issuer: settings.issuer.href,
+			reason: 'no_key_list',
+			hint: `The provider lists signing keys of its own but no key list (jwks_uri) the app can use: it must be https://, or plain http:// only when it and OIDC_ISSUER are both on this machine. Fix the provider's jwks_uri, ${SWITCH_HINT}.`
+		});
+	}
 }
 
 // The userinfo answer for this subject, or null when the request fails or

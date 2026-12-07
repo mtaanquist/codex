@@ -78,7 +78,10 @@ type StoredBackups = StoredS3 & { keepRecentHours: number; keepDays: number };
 // The effective backup config: settings saved in the admin panel win, the
 // environment is the fallback. The cadence stays an operator concern, so
 // BACKUP_CRON applies either way.
-export async function effectiveBackupConfig(db: Database): Promise<BackupConfig | null> {
+export async function effectiveBackupConfig(
+	db: Database,
+	env: Record<string, string | undefined> = process.env
+): Promise<BackupConfig | null> {
 	const stored = await effectiveS3(db, BACKUPS_KEY);
 	if (stored) {
 		const extras = (await readSetting<StoredBackups>(db, BACKUPS_KEY))!;
@@ -91,10 +94,10 @@ export async function effectiveBackupConfig(db: Database): Promise<BackupConfig 
 			secretAccessKey: stored.secretAccessKey,
 			keepRecentHours: positiveInt(String(extras.keepRecentHours ?? ''), 48),
 			keepDays: positiveInt(String(extras.keepDays ?? ''), 30),
-			cron: process.env.BACKUP_CRON || '0 * * * *'
+			cron: env.BACKUP_CRON || '0 * * * *'
 		};
 	}
-	return backupConfig();
+	return backupConfig(env);
 }
 
 export const RESTORE_USAGE =
@@ -133,7 +136,7 @@ export async function restoreBackupConfig(
 	}
 	const messages: string[] = [];
 	try {
-		const config = await effectiveBackupConfig(db);
+		const config = await effectiveBackupConfig(db, env);
 		if (config) {
 			messages.push(
 				'Using the backup configuration from the database (or its environment fallback).'
