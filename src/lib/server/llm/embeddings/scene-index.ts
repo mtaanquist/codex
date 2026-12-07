@@ -19,6 +19,14 @@ import {
 } from './config.ts';
 import { isTransientFailure } from '../retry.ts';
 import {
+	addIndexDeleted,
+	AUTO_INDEX_SINCE_KEY,
+	INDEX_DELETED,
+	INDEX_DELETED_KEY,
+	indexDeleted,
+	settleAutoIndexStart
+} from './auto-index-start.ts';
+import {
 	embed,
 	EmbeddingsDisabledError,
 	EMBED_BATCH_SIZE,
@@ -438,77 +446,6 @@ export async function indexScenes(
 	return result;
 }
 
-// The universes a writer deleted the index for, as a jsonb array of ids under
-// this key of users.llm_config. Indexing one again from the account page takes
-// it off the list.
-const INDEX_DELETED_KEY = 'embeddingIndexDeleted';
-function indexDeleted(llmConfig = 'llm_config'): SQL {
-	return sql.raw(`coalesce(case
-		when jsonb_typeof(${llmConfig} -> '${INDEX_DELETED_KEY}') = 'array'
-		then ${llmConfig} -> '${INDEX_DELETED_KEY}' end, '[]'::jsonb)`);
-}
-const INDEX_DELETED = indexDeleted();
-
-// Adds universes (a query of id texts) to the writer's deleted list, and drops
-// ids of universes that no longer exist.
-async function addIndexDeleted(tx: Database, userId: string, ids: SQL): Promise<void> {
-	await tx.execute(sql`
-		update users set llm_config = llm_config || jsonb_build_object(
-			${INDEX_DELETED_KEY}::text,
-			(
-				select coalesce(jsonb_agg(distinct listed.id), '[]'::jsonb) from (
-					select e as id from jsonb_array_elements_text(${indexDeleted('users.llm_config')}) e
-					union select added.id from (${ids}) as added(id)
-				) listed
-				where exists (select 1 from universes u where u.id::text = listed.id)
-			)
-		)
-		where id = ${userId}
-	`);
-}
-
-// Set under this key of users.llm_config (the time, as text) once a writer's
-// universes may start indexing on their own; see settleAutoIndexStart.
-const AUTO_INDEX_SINCE_KEY = 'embeddingAutoIndexSince';
-
-// The first time a ready writer is met: one who has indexed a universe by hand
-// (before indexing started on its own) may have deleted other indexes, and that
-// was not recorded then. Every universe of theirs with no index row is taken as
-// one they chose not to index, so they are not charged for it now. A writer
-// with no index rows starts with none on the list.
-async function settleAutoIndexStart(db: Database, userId: string): Promise<void> {
-	await db.transaction(async (tx) => {
-		const { rows } = await tx.execute<{ settled: boolean; indexed: boolean }>(sql`
-			select llm_config ? ${AUTO_INDEX_SINCE_KEY}::text as settled,
-				exists (select 1 from embedding_indexes ei where ei.user_id = users.id) as indexed
-			from users where id = ${userId}
-			for no key update
-		`);
-		const row = rows[0];
-		if (!row || row.settled) return;
-		if (row.indexed) {
-			await addIndexDeleted(
-				tx,
-				userId,
-				sql`
-				select u.id::text from universes u
-				where (u.owner_id = ${userId} or exists (
-					select 1 from stories st where st.universe_id = u.id and st.owner_id = ${userId}
-				))
-				and not exists (
-					select 1 from embedding_indexes ei where ei.user_id = ${userId} and ei.universe_id = u.id
-				)
-			`
-			);
-		}
-		await tx.execute(sql`
-			update users set llm_config = llm_config
-				|| jsonb_build_object(${AUTO_INDEX_SINCE_KEY}::text, to_jsonb(now()::text))
-			where id = ${userId}
-		`);
-	});
-}
-
 // The writer's index for a universe, if they turned it on: the model and
 // server its last full index finished with, if any.
 export async function embeddingIndexFor(
@@ -538,6 +475,9 @@ export async function enableEmbeddingIndex(
 	universeId: string
 ): Promise<void> {
 	await db.transaction(async (tx) => {
+		// Before the first row goes in, or the writer's other universes would
+		// read as ones they chose not to index.
+		await settleAutoIndexStart(tx, userId);
 		await tx
 			.insert(embeddingIndexes)
 			.values({ userId, universeId })
@@ -624,6 +564,12 @@ export async function removeEmbeddingIndex(
 	});
 }
 
+// Only the keys of users.llm_config that currentStamp reads, for queries over
+// many writers: the rest holds large snapshots (pricing, context).
+const STAMP_CONFIG = sql.raw(
+	`jsonb_build_object('enabled', usr.llm_config -> 'enabled', 'embeddings', usr.llm_config -> 'embeddings')`
+);
+
 // The model and server a writer's embeddings run with now, when they may run.
 function currentStamp(llmConfig: unknown): Stamp | null {
 	const raw = (llmConfig ?? {}) as { enabled?: unknown; embeddings?: unknown };
@@ -672,7 +618,7 @@ export async function storiesBehindIndex(
 	// The settings are read here rather than in SQL, which cannot tell a
 	// server from its URL the way embeddingsServer does.
 	const { rows: writers } = await db.execute<{ id: string; llm_config: unknown }>(sql`
-		select usr.id, usr.llm_config from users usr
+		select usr.id, ${STAMP_CONFIG} as llm_config from users usr
 		where exists (
 			select 1 from embedding_indexes ei
 			where ei.user_id = usr.id and ei.completed_at is not null
@@ -780,22 +726,41 @@ export async function universesToAutoIndex(
 	opts: { userId?: string; universeId?: string; limit?: number } = {}
 ): Promise<{ userId: string; universeId: string }[]> {
 	// Readiness is read here, as in storiesBehindIndex.
-	const { rows: writers } = await db.execute<{ id: string; llm_config: unknown }>(sql`
-		select usr.id, usr.llm_config from users usr
+	const { rows: writers } = await db.execute<{
+		id: string;
+		llm_config: unknown;
+		settled: boolean;
+	}>(sql`
+		select usr.id, ${STAMP_CONFIG} as llm_config,
+			usr.llm_config ? ${AUTO_INDEX_SINCE_KEY}::text as settled
+		from users usr
 		where usr.llm_config -> 'embeddings' ->> 'enabled' = 'true'
 			${opts.userId ? sql`and usr.id = ${opts.userId}` : sql``}
 	`);
-	const ready = writers.filter((row) => currentStamp(row.llm_config));
-	if (ready.length === 0) return [];
-	for (const row of ready) {
-		const config = (row.llm_config ?? {}) as Record<string, unknown>;
-		if (!(AUTO_INDEX_SINCE_KEY in config)) await settleAutoIndexStart(db, row.id);
+	const ready: string[] = [];
+	for (const row of writers) {
+		if (!currentStamp(row.llm_config)) continue;
+		// A writer whose settling fails (a held row, a timeout) waits for the
+		// next sweep, without holding up anyone else's.
+		if (!row.settled) {
+			try {
+				await settleAutoIndexStart(db, row.id);
+			} catch (error) {
+				logEvent('error', 'embeddings.auto_index_settle_failed', {
+					userId: row.id,
+					...errorFields(error)
+				});
+				continue;
+			}
+		}
+		ready.push(row.id);
 	}
+	if (ready.length === 0) return [];
 	const { rows } = await db.execute<{ owner_id: string; universe_id: string }>(sql`
 		select owner_id, universe_id from (
 			select distinct st.owner_id, st.universe_id from stories st
 			join users usr on usr.id = st.owner_id
-			where st.owner_id = any(${`{${ready.map((row) => row.id).join(',')}}`}::uuid[])
+			where st.owner_id = any(${`{${ready.join(',')}}`}::uuid[])
 				${opts.universeId ? sql`and st.universe_id = ${opts.universeId}` : sql``}
 				and st.deleted_at is null
 				and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
@@ -827,8 +792,8 @@ export type AutoIndexJob = {
 // Starts a universe's first index on its own. 'queued': the job is queued.
 // 'waiting': it would send more than a first index may without asking, so the
 // universe waits for the writer on the account page with its estimate, the
-// way upkeep hands one back. 'skipped': not ready, nothing to index, already
-// on, or the writer deleted its index. queue sends the job (see
+// way upkeep hands one back. 'skipped': not ready, already on, or the writer
+// deleted its index. queue sends the job (see
 // queueEmbeddingsIndex); one it could not send leaves the universe for the
 // next sweep.
 export async function startAutoIndex(
@@ -839,8 +804,10 @@ export async function startAutoIndex(
 ): Promise<'queued' | 'waiting' | 'skipped'> {
 	const settings = await embeddingsSettings(db, userId);
 	if (!settings.ready) return 'skipped';
+	// Nothing to read (its scenes already have passages, say from a story
+	// moved in from an indexed universe) still claims the universe: its job
+	// only records the index as finished, and the sweep does not meet it again.
 	const estimate = await estimateEmbeddingIndex(db, userId, { universeId });
-	if (estimate.scenes === 0) return 'skipped';
 	const expect = estimatedWith(settings);
 	// The users row is held, so a Delete index or a settings save either lands
 	// first and is seen here, or waits for the row this adds.
@@ -902,11 +869,13 @@ export type IndexStatus = {
 	universeId: string;
 	name: string;
 	// 'off': not turned on. 'partial': turned on, its first full index not
-	// finished (stopped, or still running). 'current': kept current
+	// finished (stopped, or still running). 'waiting': turned on with nothing
+	// indexed yet, and too large to index without the writer seeing the
+	// estimate first (as an automatic first index leaves it). 'current': kept current
 	// automatically. 'model-changed': indexed with another model or server, so
 	// it needs a full index again. 'deleted': off because the writer deleted its
 	// index, so it is not indexed on its own.
-	state: 'off' | 'deleted' | 'partial' | 'current' | 'model-changed';
+	state: 'off' | 'deleted' | 'partial' | 'waiting' | 'current' | 'model-changed';
 	// Scenes with text in the writer's stories there, and how many of them are
 	// indexed as they stand now with the current model and server.
 	scenes: number;
@@ -927,6 +896,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 		deleted: boolean;
 		scenes: number;
 		indexed: number;
+		stale_chars: number;
 	}>(sql`
 		select u.id as universe_id, u.name,
 			ei.user_id is not null as enabled, ei.model, ei.server,
@@ -938,7 +908,10 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 			count(s.id)::int as scenes,
 			count(s.id) filter (
 				where not ${sceneStale(sql`${config.model}`, sql`${config.indexServer}`)}
-			)::int as indexed
+			)::int as indexed,
+			coalesce(sum(length(s.body_md)) filter (
+				where ${sceneStale(sql`${config.model}`, sql`${config.indexServer}`)}
+			), 0)::bigint as stale_chars
 		from universes u
 		left join stories st on st.universe_id = u.id and st.owner_id = ${userId}
 			and st.deleted_at is null and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
@@ -956,7 +929,9 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 				? 'deleted'
 				: 'off'
 			: !r.completed
-				? 'partial'
+				? r.indexed === 0 && tokensForChars(Number(r.stale_chars)) > EMBED_CONFIRM_TOKENS
+					? 'waiting'
+					: 'partial'
 				: r.model === config.model && r.server === config.indexServer
 					? 'current'
 					: 'model-changed',

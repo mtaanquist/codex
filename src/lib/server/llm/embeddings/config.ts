@@ -4,6 +4,7 @@ import { embeddingIndexes, stories, users } from '../../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
 import { NOT_CHANGED, originOf, staleConnection } from '../config.ts';
+import { settleAutoIndexStart } from './auto-index-start.ts';
 import {
 	embeddingPreset,
 	normaliseEmbeddingProviderId,
@@ -314,7 +315,18 @@ export async function saveEmbeddingsConfig(
 			.where(eq(users.id, userId))
 			.for('no key update');
 		const raw = (row?.llmConfig ?? {}) as { embeddings?: unknown };
-		return writeEmbeddingsConfig(tx, userId, normaliseEmbeddings(raw.embeddings), input);
+		const result = await writeEmbeddingsConfig(
+			tx,
+			userId,
+			normaliseEmbeddings(raw.embeddings),
+			input
+		);
+		// The first save that leaves the writer ready settles which of their
+		// universes may index on their own, before they index one by hand.
+		if (result.ok && (await heldEmbeddingsSettings(tx, userId)).ready) {
+			await settleAutoIndexStart(tx, userId);
+		}
+		return result;
 	});
 }
 

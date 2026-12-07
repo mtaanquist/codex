@@ -60,6 +60,26 @@ cannot take away a row the writer turned on; an `auto` job that grew too large
 settles as failed with a reason pointing at Continue; a deleted index reads
 "Index deleted" on the account page; and the deleted list drops universes that
 no longer exist.
+Review round 2 (`fix/round1-index`): settling ran only from the sweep, so a new
+writer who pressed Index before the first sweep had their other universes put
+on the deleted list. `settleAutoIndexStart` moved to `auto-index-start.ts` (so
+the settings save in `config.ts` can call it without an import cycle) and now
+also runs inside Index's transaction before its row goes in, and on any
+embeddings save that leaves the writer ready. Listing only universes created
+before the marker was considered and dropped: settling happens once and sets
+the marker to that moment, so it would change nothing. A settle that fails in
+the sweep now skips that writer instead of stopping the sweep for everyone,
+and the sweep reads only the `enabled` and `embeddings` keys of each writer's
+`llm_config`. The worker checks an `auto` job's `expect` before its size, so a
+model change is not reported as "grew too large". Delete index cancels the
+universe's jobs again after the rows go. A universe with nothing left to read
+(passages kept from a story moved in) is now claimed and queued like any
+other, rather than skipped without a row and met again every sweep. A large
+universe waiting for the writer has its own state, `waiting` ("Large
+universe"), told from a stopped run by having nothing indexed yet and more to
+read than a first index may send without asking; it uses the account page's
+existing job tracking for the running case rather than a pg-boss query in the
+status function.
 
 Review tool budget (2026-12-07, `fix/review-tool-budget`, #2187). A focused
 or full scene pass now asks for 64 tool calls per area it checks

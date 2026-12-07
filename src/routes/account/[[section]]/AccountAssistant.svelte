@@ -1244,6 +1244,7 @@
 		if (index.state === 'model-changed') {
 			return 'Indexed with another embeddings model or server. Index it again to search it.';
 		}
+		if (index.state === 'waiting') return 'Large universe. Select Index to see the estimate first.';
 		if (index.state === 'partial') return `Not finished: ${of}. Select Continue to index the rest.`;
 		return index.indexed === index.scenes
 			? `Up to date: ${of}. Changes are indexed as you write.`
@@ -2299,7 +2300,9 @@
 												disabled={indexBusy === index.universeId}
 												onclick={() => askIndex(index)}
 											>
-												{index.state === 'off' || index.state === 'deleted'
+												{index.state === 'off' ||
+												index.state === 'deleted' ||
+												index.state === 'waiting'
 													? 'Index'
 													: index.state === 'partial'
 														? 'Continue'
