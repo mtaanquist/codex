@@ -49,9 +49,14 @@ import {
 	EMBEDDINGS_INDEX_QUEUE,
 	EMBEDDINGS_SAVE_DELAY_SECONDS,
 	embeddingsSendOptions,
-	JOB_HEARTBEAT_SECONDS
+	JOB_HEARTBEAT_SECONDS,
+	universeIndexSendOptions
 } from './queues.ts';
-import { storyIndexOwner } from './llm/embeddings/scene-index.ts';
+import {
+	startAutoIndex,
+	storyIndexOwner,
+	universesToAutoIndex
+} from './llm/embeddings/scene-index.ts';
 import { reviewScopeKey } from './review-runs.ts';
 import {
 	findRunningAssistantJobs,
@@ -482,13 +487,16 @@ export async function queueEmbeddingsIndex(input: {
 	userId: string;
 	universeId: string;
 	expect: { model: string; server: string; price: number | null };
+	// Started on its own (see startAutoIndex), not by the writer.
+	auto?: true;
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();
-		const jobId = await boss.send(EMBEDDINGS_INDEX_QUEUE, input, {
-			singletonKey: `universe:${input.userId}:${input.universeId}`,
-			...embeddingsSendOptions(input.userId)
-		});
+		const jobId = await boss.send(
+			EMBEDDINGS_INDEX_QUEUE,
+			input,
+			universeIndexSendOptions(input.userId, input.universeId)
+		);
 		return jobId ?? 'coalesced';
 	} catch (error) {
 		logEvent('error', 'job.queue_failed', {
@@ -497,6 +505,23 @@ export async function queueEmbeddingsIndex(input: {
 			...errorFields(error)
 		});
 		return null;
+	}
+}
+
+// Call after something that may give a universe its first scene text, such as
+// an import. Starts the universe's first index when the writer has embeddings
+// ready (see startAutoIndex); the worker's sweep does the same for anything
+// this misses.
+export async function queueAutoIndex(userId: string, universeId: string): Promise<void> {
+	try {
+		const [todo] = await universesToAutoIndex(db, { userId, universeId, limit: 1 });
+		if (todo) await startAutoIndex(db, userId, universeId, queueEmbeddingsIndex);
+	} catch (error) {
+		logEvent('error', 'job.queue_failed', {
+			queue: EMBEDDINGS_INDEX_QUEUE,
+			universeId,
+			...errorFields(error)
+		});
 	}
 }
 

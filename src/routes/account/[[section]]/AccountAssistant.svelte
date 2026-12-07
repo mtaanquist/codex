@@ -2243,8 +2243,10 @@
 						Search index <HelpLink topic="account" label="the search index" />
 					</h2>
 					<p class="settings-group-subtitle">
-						Index a universe so Codex can find passages in your stories there by what they mean.
-						Each scene is sent to your embeddings model once, and again when you change it.
+						Codex indexes each universe so it can find passages in your stories there by what they
+						mean. A universe is indexed on its own once it has scene text, unless indexing it would
+						send a lot, or you deleted its index. Each scene is sent to your embeddings model once,
+						and again when you change it.
 					</p>
 					{#if !data.embeddings.ready}
 						<p class="field-hint">

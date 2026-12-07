@@ -272,7 +272,32 @@ comparable.
 
 ### Search index (#1785)
 
-The writer turns the index on per universe from the Search index list under
+A universe's first index starts on its own once the writer has embeddings set
+up and ready (#2185): there is no setting of its own, it follows readiness.
+`startAutoIndex` in `scene-index.ts` decides, and two callers ask it:
+`reconcile-embeddings` every five minutes, for each universe
+`universesToAutoIndex` finds (a ready writer's live universe with scene text in
+a live, unmuted story of theirs, no `embedding_indexes` row, and not on the
+writer's deleted list), which covers a first scene and embeddings set up for
+universes written before; and `runImport` (`queueAutoIndex` in `jobs.ts`), so
+an imported book starts at once. The sweep is the one path that would do on its
+own; the import call only saves the wait. `startAutoIndex` adds the index row
+under the users row held `FOR SHARE`, after checking the settings still match
+the estimate's and the universe is not on the deleted list, then queues the
+universe job with the estimate's settings as `expect` and `auto: true`. A first
+index above `EMBED_CONFIRM_TOKENS` gets the row but no job, so it reads "Not
+finished" with Continue, the same hand-back upkeep uses; the worker checks an
+`auto` job's size again before it runs and hands it back the same way if a long
+story landed meanwhile. The row is what makes each universe start on its own at
+most once: one stopped, capped or waiting stays with the writer. Delete index
+records the universe in `users.llm_config.embeddingIndexDeleted` (a jsonb array
+of ids, written before the rows go, so a start holding the users row either
+lands first and is deleted or sees the mark), and Index from the account page
+takes it off again. A model or server change does not start anything: those
+universes read "Indexed with another embeddings model or server" until the
+writer indexes them again.
+
+The writer can also index a universe from the Search index list under
 Embeddings on the account page (`POST /api/assistant/embeddings-index`, which
 first answers `estimate: true` with the scenes, tokens and, given a price, the
 cost; the page asks before indexing above `EMBED_CONFIRM_TOKENS`, 50,000).
@@ -288,7 +313,7 @@ rows read from a later save. It only reads scenes. Trashed scenes lose their
 rows; muted stories and other writers' stories are never read.
 
 Jobs run on `embeddings-index` (exclusive, one per writer at a time, the
-Assistant's expiry and heartbeat). The universe job the writer starts shows in
+Assistant's expiry and heartbeat). A universe job, the writer's or one started on its own, shows in
 Background jobs (kind `embeddings`) and, when it reaches the end, records the
 model and server in `embedding_indexes`. That row (one per writer and universe)
 is the opt-in: it holds the model and server of the last full index and

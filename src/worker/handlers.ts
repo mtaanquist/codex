@@ -6,7 +6,8 @@ import {
 	DIGEST_DELAY_SECONDS,
 	EMBEDDINGS_INDEX_QUEUE,
 	embeddingsSendOptions,
-	NOTIFICATION_DIGEST_QUEUE
+	NOTIFICATION_DIGEST_QUEUE,
+	universeIndexSendOptions
 } from '../lib/server/queues.ts';
 import * as schema from '../lib/server/db/schema.ts';
 import type { Database } from '../lib/server/auth.ts';
@@ -84,8 +85,10 @@ import {
 	indexStopReason,
 	MODEL_CHANGED_MESSAGE,
 	reopenEmbeddingIndex,
+	startAutoIndex,
 	storiesBehindIndex,
 	storyIndexStamp,
+	universesToAutoIndex,
 	type IndexResult
 } from '../lib/server/llm/embeddings/scene-index.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
@@ -160,6 +163,8 @@ export type EmbeddingsIndexData = {
 	storyId?: string;
 	// Absent price: a job queued before the price was recorded.
 	expect?: { model: string; server: string; price?: number | null };
+	// A first index started on its own (see startAutoIndex), not by the writer.
+	auto?: true;
 };
 
 // One scene draft: the staged row (assistant_drafts) the job writes.
@@ -746,6 +751,13 @@ export function createHandlers(deps: WorkerDeps) {
 						logEvent('info', 'embeddings.upkeep_handed_back', { userId, storyId });
 					}
 				} else if (universeId && (await embeddingIndexFor(db, userId, universeId))) {
+					// A first index started on its own that grew past what one may
+					// send without asking (a long story added since it was queued)
+					// waits for the writer instead, with its index left unfinished.
+					if (job.data.auto && (await estimateEmbeddingIndex(db, userId, { universeId })).confirm) {
+						logEvent('info', 'embeddings.auto_index_waiting', { userId, universeId });
+						continue;
+					}
 					result = await withJobRunSignal(boss, job, (signal) =>
 						services.indexScenes(db, {
 							userId,
@@ -783,7 +795,10 @@ export function createHandlers(deps: WorkerDeps) {
 
 		// Backstop for upkeep that was dropped (a save during a run, a failed
 		// enqueue, a restored scene): queues each story whose kept-current index
-		// has fallen behind.
+		// has fallen behind. Also starts the first index of each universe that
+		// has text and no index yet, for writers with embeddings ready (see
+		// startAutoIndex): a first scene, embeddings just set up, or an import
+		// whose own start was missed.
 		async reconcileEmbeddings() {
 			const behind = await storiesBehindIndex(db);
 			for (const { userId, storyId } of behind) {
@@ -794,6 +809,16 @@ export function createHandlers(deps: WorkerDeps) {
 				);
 			}
 			if (behind.length > 0) logEvent('info', 'embeddings.reconcile', { stories: behind.length });
+			for (const { userId, universeId } of await universesToAutoIndex(db)) {
+				await startAutoIndex(db, userId, universeId, async (data) => {
+					const id = await boss.send(
+						EMBEDDINGS_INDEX_QUEUE,
+						data,
+						universeIndexSendOptions(userId, universeId)
+					);
+					return id ?? 'coalesced';
+				});
+			}
 		},
 
 		// Generates the stored export files (markdown zip, EPUB, PDF) for a freshly
