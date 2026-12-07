@@ -129,6 +129,9 @@ export type AdminUser = {
 	inviteAllowance: number;
 	handle: string | null;
 	twoFactorEnabled: boolean;
+	// False for an account made through a sign-in provider that has not set
+	// one; only a password reset link gets it in if the provider goes away.
+	hasPassword: boolean;
 	createdAt: Date;
 	// Null when the account has never signed in.
 	lastActiveAt: Date | null;
@@ -151,6 +154,8 @@ export async function listAllUsers(db: Database): Promise<AdminUser[]> {
 			inviteAllowance: users.inviteAllowance,
 			handle: users.handle,
 			twoFactorEnabled: sql<boolean>`${userTotp.confirmedAt} is not null`,
+			// The same test as isPasswordSet.
+			hasPassword: sql<boolean>`coalesce(${users.passwordHash}, '') <> ''`,
 			createdAt: users.createdAt,
 			// The newest session activity, or the last sign-in once the daily sweep
 			// has purged the sessions. greatest() skips nulls. last_seen_at is only

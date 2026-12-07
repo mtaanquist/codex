@@ -8,8 +8,11 @@ import {
 	type RegistrationResponseJSON,
 	type WebAuthnCredential
 } from '@simplewebauthn/server';
-import type { CredentialResult, Database } from './auth';
+import { endOtherAccess } from './account.ts';
+import { gateAccount, type CredentialResult, type Database } from './auth';
 import { users, webauthnCredentials } from './db/schema';
+import { oidcSettings } from './oidc.ts';
+import { anotherMethodRemains, lockSignInMethods } from './sign-in-methods.ts';
 import { signToken, verifyToken } from './crypto';
 import { isUniqueViolation } from './db-errors.ts';
 
@@ -179,20 +182,7 @@ export async function finishPasskeySignIn(
 		.set({ signCount: verification.authenticationInfo.newCounter, lastUsedAt: sql`now()` })
 		.where(eq(webauthnCredentials.id, row.credential.id));
 
-	if (!row.user.emailVerifiedAt) return { status: 'unverified' };
-	if (!row.user.approvedAt) return { status: 'unapproved' };
-	// Same gates as the password path: admin suspension or a pending
-	// self-deletion both deactivate the account.
-	if (row.user.suspendedAt || row.user.deletionScheduledAt) return { status: 'suspended' };
-	return {
-		status: 'ok',
-		user: {
-			id: row.user.id,
-			email: row.user.email,
-			displayName: row.user.displayName,
-			role: row.user.role
-		}
-	};
+	return gateAccount(row.user);
 }
 
 export async function listPasskeys(db: Database, userId: string) {
@@ -208,10 +198,26 @@ export async function listPasskeys(db: Database, userId: string) {
 		.orderBy(desc(webauthnCredentials.createdAt));
 }
 
-export async function removePasskey(db: Database, userId: string, id: string): Promise<boolean> {
-	const removed = await db
-		.delete(webauthnCredentials)
-		.where(and(eq(webauthnCredentials.id, id), eq(webauthnCredentials.userId, userId)))
-		.returning({ id: webauthnCredentials.id });
-	return removed.length > 0;
+export type RemovePasskeyResult = 'removed' | 'not_found' | 'last_method';
+
+// Removes a passkey, but only while another way to sign in remains: a
+// password, another passkey, or an identity at the configured provider. A
+// device that signed in with it is signed out: every session but
+// keepSessionId, and outside access too (see endOtherAccess).
+export async function removePasskey(
+	db: Database,
+	userId: string,
+	id: string,
+	keepSessionId: string | null
+): Promise<RemovePasskeyResult> {
+	return await db.transaction(async (tx) => {
+		const methods = await lockSignInMethods(tx, userId, oidcSettings());
+		if (!methods || !methods.passkeyIds.includes(id)) return 'not_found';
+		if (!anotherMethodRemains(methods, { passkeyId: id })) return 'last_method';
+		await tx
+			.delete(webauthnCredentials)
+			.where(and(eq(webauthnCredentials.id, id), eq(webauthnCredentials.userId, userId)));
+		await endOtherAccess(tx, userId, keepSessionId);
+		return 'removed';
+	});
 }

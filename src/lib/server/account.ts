@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { sessions, users } from './db/schema';
-import { hashPassword, verifyPassword } from './password';
+import { hashPassword, isPasswordSet, verifyPassword } from './password';
 import { consumeToken, reserveToken, revokeTokens } from './tokens';
 import { isUniqueViolation } from './db-errors.ts';
 import { EMAIL_RE } from './signup.ts';
@@ -17,7 +17,9 @@ export type AccountResult = { ok: true } | { ok: false; reason: string };
 
 // Re-confirms the account password for a sensitive action. Security-relevant
 // mutations (change password/email, delete, and turning two-factor off or
-// rotating its recovery codes) require it so a bare session is not enough.
+// rotating its recovery codes) require it, or a fresh sign-in with the outside
+// provider (see reauth.ts), so a bare session is not enough. False for an
+// account with no password.
 export async function verifyAccountPassword(
 	db: Database,
 	userId: string,
@@ -27,7 +29,7 @@ export async function verifyAccountPassword(
 		.select({ passwordHash: users.passwordHash })
 		.from(users)
 		.where(eq(users.id, userId));
-	return Boolean(user) && verifyPassword(user.passwordHash, password);
+	return Boolean(user) && (await verifyPassword(user.passwordHash, password));
 }
 
 const MAX_PEN_NAME = 120;
@@ -191,9 +193,8 @@ export async function enableOwnPublishing(
 	return { ok: true };
 }
 
-// Verifies the current password before setting a new one, then revokes every
-// other session so a device that still held the old password is signed out.
-// The caller's own session is kept so they are not logged out mid-change.
+// Verifies the current password before setting a new one (see
+// setAccountPassword for what a new password ends).
 export async function changePassword(
 	db: Database,
 	userId: string,
@@ -204,12 +205,26 @@ export async function changePassword(
 	if (newPassword.length < MIN_PASSWORD) {
 		return { ok: false, reason: `Use a password of at least ${MIN_PASSWORD} characters.` };
 	}
-	const [user] = await db
-		.select({ passwordHash: users.passwordHash })
-		.from(users)
-		.where(eq(users.id, userId));
-	if (!user || !(await verifyPassword(user.passwordHash, currentPassword))) {
+	if (!(await verifyAccountPassword(db, userId, currentPassword))) {
 		return { ok: false, reason: 'That is not your current password.' };
+	}
+	return await setAccountPassword(db, userId, currentSessionId, newPassword);
+}
+
+// Sets the password, or a first one for an account that has none. Checks
+// nothing about who is asking: the caller must already have confirmed it (the
+// current password, or a fresh sign-in with the outside provider). Ends every
+// other session and outside access (see endOtherAccess), so a device that still
+// held the old password is signed out; the caller's own session is kept so they
+// are not logged out mid-change.
+export async function setAccountPassword(
+	db: Database,
+	userId: string,
+	currentSessionId: string,
+	newPassword: string
+): Promise<AccountResult> {
+	if (newPassword.length < MIN_PASSWORD) {
+		return { ok: false, reason: `Use a password of at least ${MIN_PASSWORD} characters.` };
 	}
 	const passwordHash = await hashPassword(newPassword);
 	await db.transaction(async (tx) => {
@@ -220,47 +235,79 @@ export async function changePassword(
 		// A deliberate password change also kills any outstanding reset links, so
 		// one issued before the change cannot take the account over afterwards.
 		await revokeTokens(tx, userId, 'password_reset');
-		// A sign-in link stands in for the old password, so it dies with it.
-		await revokeTokens(tx, userId, 'sign_in');
-		// Outside apps are signed out with the other devices; each has to be
-		// connected again.
-		await revokeAllGrants(tx, userId);
-		await tx
-			.update(sessions)
-			.set({ revokedAt: sql`now()` })
-			.where(
-				and(
-					eq(sessions.userId, userId),
-					ne(sessions.id, currentSessionId),
-					isNull(sessions.revokedAt)
-				)
-			);
+		await endOtherAccess(tx, userId, currentSessionId);
 	});
 	return { ok: true };
+}
+
+// What a change to how the account signs in ends (a new password, a
+// disconnected provider, a removed passkey): every session but `keepSessionId`
+// (all of them when null), sign-in links, and outside apps and personal access
+// tokens, which each have to be connected or made again. Whoever held the old
+// way in is then out everywhere. Call it inside the change's transaction.
+export async function endOtherAccess(
+	tx: Database,
+	userId: string,
+	keepSessionId: string | null
+): Promise<void> {
+	// A sign-in link still in an inbox would open a new session afterwards.
+	await revokeTokens(tx, userId, 'sign_in');
+	await revokeAllGrants(tx, userId);
+	await tx
+		.update(sessions)
+		.set({ revokedAt: sql`now()` })
+		.where(
+			and(
+				eq(sessions.userId, userId),
+				keepSessionId === null ? undefined : ne(sessions.id, keepSessionId),
+				isNull(sessions.revokedAt)
+			)
+		);
+}
+
+// Whether the account has a password at all. One made through an outside
+// sign-in provider has none until it sets one.
+export async function accountHasPassword(db: Database, userId: string): Promise<boolean> {
+	const [user] = await db
+		.select({ passwordHash: users.passwordHash })
+		.from(users)
+		.where(eq(users.id, userId));
+	return isPasswordSet(user?.passwordHash ?? null);
 }
 
 export type EmailChangeResult =
 	{ ok: true; tokenId: string; newEmail: string } | { ok: false; reason: string };
 
-// Begins an email change: verifies the password, checks the address is valid
-// and free, records it as pending, and returns a token id for the link sent to
-// the new address. The live email does not change until the link is confirmed.
+// Begins an email change after checking the password (see startEmailChange).
 export async function requestEmailChange(
 	db: Database,
 	userId: string,
 	currentPassword: string,
 	newEmail: string
 ): Promise<EmailChangeResult> {
+	if (!EMAIL_RE.test(newEmail.trim().toLowerCase())) {
+		return { ok: false, reason: 'Enter a valid email address.' };
+	}
+	if (!(await verifyAccountPassword(db, userId, currentPassword))) {
+		return { ok: false, reason: 'That is not your current password.' };
+	}
+	return await startEmailChange(db, userId, newEmail);
+}
+
+// Begins an email change: checks the address is valid and new, records it as
+// pending, and returns a token id for the link sent to the new address. The
+// live email does not change until the link is confirmed. Checks nothing about
+// who is asking: the caller must already have confirmed it.
+export async function startEmailChange(
+	db: Database,
+	userId: string,
+	newEmail: string
+): Promise<EmailChangeResult> {
 	const email = newEmail.trim().toLowerCase();
 	if (!EMAIL_RE.test(email)) return { ok: false, reason: 'Enter a valid email address.' };
 
-	const [user] = await db
-		.select({ passwordHash: users.passwordHash, email: users.email })
-		.from(users)
-		.where(eq(users.id, userId));
-	if (!user || !(await verifyPassword(user.passwordHash, currentPassword))) {
-		return { ok: false, reason: 'That is not your current password.' };
-	}
+	const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
+	if (!user) return { ok: false, reason: 'That account no longer exists.' };
 	if (email === user.email) {
 		return { ok: false, reason: 'That is already your email address.' };
 	}

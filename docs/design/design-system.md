@@ -454,7 +454,11 @@ primitive's own class too, but do not copy the pattern.
 ### Forms
 
 - Wrapper: `.field` with a `<label>`, optional `.field-hint`, laid out with
-  `.field-grid` when two-up. Action row: `.settings-actions`.
+  `.field-grid` when two-up. Action row: `.settings-actions`. Under a list in
+  a card, a row of compact fields with their button (add a passkey, connect a
+  provider) is `.settings-actions.start`, which starts at the left and wraps;
+  its fields are `.input.short`. Do not set `justify-content` or a field
+  `max-width` inline.
 - A group of fields under a heading: a `<fieldset class="field-set">` whose
   `<legend>` is the small uppercase heading (the review window's options, the
   Assistant preferences). Do not restyle the legend locally; set only the
@@ -929,7 +933,10 @@ inline ad-hoc SVG in components.
   `.error` with `role="alert"` for a refusal, `.ok` (with a `.dot` and a
   `.v` line) with `role="status"` for a success, and `.warn` for a standing
   notice (a setting missing, files waiting to be copied). Do not inline
-  those colours.
+  those colours. The account area uses it too, for the provider
+  confirmation panel above the Security and Apps forms (`ReauthPanel.svelte`).
+  A banner that offers one step puts its button last with `.action`, which
+  pushes it to the right edge; the banner can be the `<form>` itself.
 
 ### Assistant text
 
