@@ -23,6 +23,15 @@ Review found (#2161) that `compose.yaml` gave `BACKUP_KEEP_*` to the worker
 only, so `run-backup.ts` in the app container pruned with the 48-hour and
 30-day defaults; the app now gets them too.
 
+Timing tests run on their own (2026-12-07, `fix/parallel-test-timing`, #2158).
+After #2149, tests that assert wall-clock time (mcp-endpoint, markers,
+marker-remap, oidc-link, the import tests) and the pg_dump round trip in backups failed
+under the load of four files at once. A second Vitest project, `serial`, runs
+those files one at a time once the parallel group is done (`sequence.groupOrder`),
+which adds about a minute. A new test that asserts a time limit goes in
+`serialFiles` in vite.config.ts. The backup test also empties what earlier
+files left in its worker's database, since it dumps and restores all of it.
+
 CI test job sped up (2026-12-07, `ci/faster-quality-job`, #2148). The
 "Lint, check, unit, build" job had grown to 15-19 minutes, 15 of them in
 Vitest running one file at a time because every integration file shared one
