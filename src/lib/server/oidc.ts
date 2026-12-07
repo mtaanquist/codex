@@ -1,4 +1,13 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
+import {
+	createRemoteJWKSet,
+	decodeProtectedHeader,
+	errors as joseErrors,
+	jwtVerify,
+	type JWTPayload,
+	type JWTVerifyGetKey,
+	type JWTVerifyOptions
+} from 'jose';
 import * as client from 'openid-client';
 import { endOtherAccess } from './account.ts';
 import { gateAccount, type CredentialResult, type Database } from './auth.ts';
@@ -114,17 +123,17 @@ function discoveryKey(settings: OidcSettings): string {
 }
 
 async function discover(settings: OidcSettings): Promise<client.Configuration> {
-	// The ID token's signature is not checked: it comes straight from the
-	// token endpoint over TLS, which OpenID Connect Core 3.1.3.7 lets the code
-	// flow rely on. openid-client checks it only with
-	// enableNonRepudiationChecks, which also refuses tokens signed with the
-	// client secret (HS256) and fails on any trouble fetching the keys, so a
-	// provider that signs that way would stop signing anyone in.
+	// openid-client checks the ID token's signature only with
+	// enableNonRepudiationChecks, which refuses tokens signed with the client
+	// secret (HS256), so finishOidcFlow checks it with verifyProviderJwt
+	// instead. The secret goes in the client metadata as well so that check
+	// can read it from the configuration; the token endpoint still gets it by
+	// HTTP Basic, as set below.
 	const execute = settings.issuer.protocol === 'http:' ? [client.allowInsecureRequests] : [];
 	const config = await client.discovery(
 		settings.issuer,
 		settings.clientId,
-		undefined,
+		settings.clientSecret ?? undefined,
 		settings.clientSecret ? client.ClientSecretBasic(settings.clientSecret) : client.None(),
 		{ timeout: DISCOVERY_TIMEOUT_SECONDS, execute }
 	);
@@ -214,6 +223,9 @@ export async function oidcLoginOption(
 // callback's parameters (the authorization code among them) or a response
 // body, so only the name, code and message are kept.
 export function oidcErrorFields(err: unknown): Record<string, string> {
+	if (err instanceof ProviderJwtError) {
+		return { name: err.name, code: err.reason, message: err.message };
+	}
 	if (err instanceof client.AuthorizationResponseError) {
 		return { name: err.name, error: err.error };
 	}
@@ -389,7 +401,7 @@ export type OidcClaims = {
 
 // Checks the provider's answer and trades the code for tokens: state, the RFC
 // 9207 iss parameter when sent, the PKCE verifier, and the ID token's issuer,
-// audience, expiry and nonce (not its signature, see discover). Throws when any of it fails.
+// audience, expiry, nonce and signature. Throws when any of it fails.
 // The tokens themselves are dropped; only the identity claims come back.
 export async function finishOidcFlow(
 	config: client.Configuration,
@@ -408,7 +420,8 @@ export async function finishOidcFlow(
 		idTokenExpected: true
 	});
 	const claims = tokens.claims();
-	if (!claims) throw new Error('The provider returned no ID token.');
+	if (!claims || !tokens.id_token) throw new Error('The provider returned no ID token.');
+	await verifyProviderJwt(config, tokens.id_token);
 	const text = (value: unknown) =>
 		typeof value === 'string' && value.trim() ? value.trim() : null;
 	let email = text(claims.email);
@@ -431,6 +444,144 @@ export async function finishOidcFlow(
 		preferredUsername: text(claims.preferred_username),
 		authTime: typeof claims.auth_time === 'number' ? claims.auth_time : null
 	};
+}
+
+// ---------- Tokens the provider signs ----------
+
+// Why a token from the provider was refused, as logged.
+export type ProviderJwtReason =
+	'bad_signature' | 'jwks_unavailable' | 'alg_not_allowed' | 'invalid_claims';
+
+export class ProviderJwtError extends Error {
+	override name = 'ProviderJwtError';
+	constructor(
+		readonly reason: ProviderJwtReason,
+		message: string,
+		options?: ErrorOptions
+	) {
+		super(message, options);
+	}
+}
+
+const HMAC_ALGS: ReadonlySet<string> = new Set(['HS256', 'HS384', 'HS512']);
+const PUBLIC_KEY_ALGS: ReadonlySet<string> = new Set([
+	...['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512'],
+	...['ES256', 'ES384', 'ES512', 'EdDSA', 'Ed25519']
+]);
+// The same allowance for clock drift that openid-client gives the ID token.
+const JWT_CLOCK_TOLERANCE_SECONDS = 30;
+
+// One cached key list per discovered configuration. jose keeps the keys for
+// ten minutes and fetches them again sooner when a token names a key id it
+// does not have (at most every thirty seconds).
+const remoteKeySets = new WeakMap<client.Configuration, JWTVerifyGetKey>();
+
+function remoteKeySet(config: client.Configuration): JWTVerifyGetKey {
+	const cached = remoteKeySets.get(config);
+	if (cached) return cached;
+	const uri = config.serverMetadata().jwks_uri;
+	const url = uri && URL.canParse(uri) ? new URL(uri) : null;
+	if (!url || !issuerAllowed(url)) {
+		throw new ProviderJwtError('jwks_unavailable', 'The provider names no usable key list.');
+	}
+	const remote = createRemoteJWKSet(url, { timeoutDuration: DISCOVERY_TIMEOUT_SECONDS * 1000 });
+	const keys: JWTVerifyGetKey = async (header, token) => {
+		try {
+			return await remote(header, token);
+		} catch (err) {
+			// No key or several keys that fit are about the token, not the list;
+			// jwtVerify and verifyProviderJwt handle those.
+			if (
+				err instanceof joseErrors.JWKSNoMatchingKey ||
+				err instanceof joseErrors.JWKSMultipleMatchingKeys
+			) {
+				throw err;
+			}
+			const detail = err instanceof Error ? err.message : String(err);
+			throw new ProviderJwtError(
+				'jwks_unavailable',
+				`The provider's key list could not be read: ${detail}`,
+				{ cause: err }
+			);
+		}
+	};
+	remoteKeySets.set(config, keys);
+	return keys;
+}
+
+function asProviderJwtError(err: unknown): ProviderJwtError {
+	if (err instanceof ProviderJwtError) return err;
+	const message = err instanceof Error ? err.message : String(err);
+	if (err instanceof joseErrors.JWTClaimValidationFailed || err instanceof joseErrors.JWTExpired) {
+		return new ProviderJwtError('invalid_claims', message, { cause: err });
+	}
+	return new ProviderJwtError('bad_signature', message, { cause: err });
+}
+
+// Checks the signature of a JWT the provider issued (an ID token, or a logout
+// token) and returns its payload. Public-key algorithms are checked against
+// the provider's published key list, HS256/384/512 against the client secret.
+// Only algorithms the provider lists in id_token_signing_alg_values_supported
+// are taken (RS256 when it lists none, as OpenID Connect says), and never
+// `none`. `claims` passes further checks to jose (issuer, audience, typ and
+// the like); exp and nbf are always checked when present. Throws a
+// ProviderJwtError naming the reason.
+export async function verifyProviderJwt(
+	config: client.Configuration,
+	token: string,
+	options: { algorithms?: readonly string[]; claims?: JWTVerifyOptions } = {}
+): Promise<JWTPayload> {
+	let alg: unknown;
+	try {
+		alg = decodeProtectedHeader(token).alg;
+	} catch (err) {
+		throw new ProviderJwtError('bad_signature', 'The token is not a signed JWT.', { cause: err });
+	}
+	const allowed = options.algorithms ??
+		config.serverMetadata().id_token_signing_alg_values_supported ?? ['RS256'];
+	if (
+		typeof alg !== 'string' ||
+		!allowed.includes(alg) ||
+		!(HMAC_ALGS.has(alg) || PUBLIC_KEY_ALGS.has(alg))
+	) {
+		throw new ProviderJwtError(
+			'alg_not_allowed',
+			`The token is signed with ${JSON.stringify(alg)}, which the provider does not list.`
+		);
+	}
+	const verifyOptions: JWTVerifyOptions = {
+		clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS,
+		...options.claims,
+		algorithms: [alg]
+	};
+	try {
+		if (HMAC_ALGS.has(alg)) {
+			const secret = config.clientMetadata().client_secret;
+			if (typeof secret !== 'string' || !secret) {
+				throw new ProviderJwtError(
+					'alg_not_allowed',
+					`The token is signed with ${alg} and a client secret, but none is set.`
+				);
+			}
+			return (await jwtVerify(token, new TextEncoder().encode(secret), verifyOptions)).payload;
+		}
+		return (await jwtVerify(token, remoteKeySet(config), verifyOptions)).payload;
+	} catch (err) {
+		// A token with no key id and a list with several keys that fit: try each.
+		if (err instanceof joseErrors.JWKSMultipleMatchingKeys) {
+			for await (const key of err) {
+				try {
+					return (await jwtVerify(token, key, verifyOptions)).payload;
+				} catch (inner) {
+					if (!(inner instanceof joseErrors.JWSSignatureVerificationFailed)) {
+						throw asProviderJwtError(inner);
+					}
+				}
+			}
+			throw new ProviderJwtError('bad_signature', 'No key in the list matches the signature.');
+		}
+		throw asProviderJwtError(err);
+	}
 }
 
 // The userinfo answer for this subject, or null when the request fails or

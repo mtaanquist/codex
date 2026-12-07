@@ -10,6 +10,32 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.x ID token signatures checked (2026-12-07,
+`feat/oidc-id-token-signatures`, #2136, follow-up to #2043). openid-client's
+own check (`enableNonRepudiationChecks`) was backed out in #2095 because it
+refuses tokens signed with the client secret, so `finishOidcFlow` now calls
+`verifyProviderJwt` (oidc.ts), built on `jose` (now a direct dependency, the
+same 6.3.0 openid-client pulls in). Public-key algorithms are checked against
+a `createRemoteJWKSet` for the discovered `jwks_uri`, one per discovered
+configuration in a WeakMap (jose caches ten minutes and refetches on an
+unknown `kid`, at most every thirty seconds; five-second timeout, the same as
+discovery); HS256/384/512 use the client secret, which `discover` now also
+passes as client metadata so the configuration carries it (the token endpoint
+still gets it by Basic auth). Only algorithms in
+`id_token_signing_alg_values_supported` (RS256 when absent) are taken, never
+`none`; a token with no `kid` against several fitting keys tries each, which
+was one of the failures that sank the openid-client switch. Refusals throw
+`ProviderJwtError` with a `reason` (`bad_signature`, `jwks_unavailable`,
+`alg_not_allowed`, `invalid_claims`), which `oidcErrorFields` logs as `code`
+on the existing `login.failed` and `oidc.link_failed` lines; the person sees
+the usual "failed" text. openid-client already checks the algorithm against
+the provider's list for ID tokens, so the list check in the verifier matters
+for the logout tokens #2142 will pass through it. Not done: an operator
+switch to skip the check, and serving stale keys while the key list is down
+(the provider being down fails the token exchange anyway). jose refuses RSA
+keys under 2048 bits, so a provider with such a key now fails sign-in with
+`bad_signature`.
+
 CI test job sped up (2026-12-07, `ci/faster-quality-job`, #2148). The
 "Lint, check, unit, build" job had grown to 15-19 minutes, 15 of them in
 Vitest running one file at a time because every integration file shared one

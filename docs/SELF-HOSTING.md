@@ -363,6 +363,17 @@ tries again a minute later; a half-set or invalid configuration logs
 `oidc.config_invalid` once. Settings are read at start, so restart the app
 after changing them.
 
+Codex checks the signature of every ID token. A token signed with the
+provider's own keys (RS256, ES256 and the like) is checked against the key
+list at the discovery document's `jwks_uri`, so that address must be
+reachable from the app as well; the keys are cached for ten minutes. A token
+signed with the client secret (HS256, HS384 or HS512) needs
+`OIDC_CLIENT_SECRET` set. Only the algorithms the provider lists in
+`id_token_signing_alg_values_supported` are accepted (RS256 when it lists
+none). When the check fails, the sign-in is refused and the app logs
+`login.failed` (`oidc.link_failed` when connecting an account) with `code` set to
+`bad_signature`, `jwks_unavailable`, `alg_not_allowed` or `invalid_claims`.
+
 ### How accounts are matched and made
 
 - An account is found by the provider's issuer and subject (`sub`), never by
