@@ -46,13 +46,17 @@ services:
       ASSET_S3_PREFIX: ${ASSET_S3_PREFIX:-}
       ASSET_S3_ACCESS_KEY_ID: ${ASSET_S3_ACCESS_KEY_ID:-}
       ASSET_S3_SECRET_ACCESS_KEY: ${ASSET_S3_SECRET_ACCESS_KEY:-}
-      # The app only reads these to show backup status on the admin page.
+      # Backup status on the admin page, and the backup and restore scripts
+      # run in this container. Retention too, so a manual dump prunes with
+      # the same values as the worker.
       BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
       BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
       BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
       BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-}
       BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
       BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
+      BACKUP_KEEP_RECENT_HOURS: ${BACKUP_KEEP_RECENT_HOURS:-}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-}
       # Encrypts secrets stored in the database (the SMTP password).
       APP_SECRET: ${APP_SECRET:-}
       # SMTP relay seed; the admin panel can override and store these.

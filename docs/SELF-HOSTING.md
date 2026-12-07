@@ -480,6 +480,13 @@ To take one immediately from the command line:
 docker compose exec app node scripts/run-backup.ts
 ```
 
+A manual dump also deletes old dumps by the same retention rules, using the
+retention saved in the admin panel or else `BACKUP_KEEP_RECENT_HOURS` and
+`BACKUP_KEEP_DAYS`. Give the app service the same `BACKUP_*` variables as the
+worker, as the repository's `compose.yaml` does; if the app has no
+`BACKUP_KEEP_*` values, the manual dump uses the defaults (48 hours and 30
+days) and can delete dumps you meant to keep.
+
 ### Restore drill
 
 Practice this before you need it. The restore replaces the current database, so
@@ -496,6 +503,36 @@ take a fresh dump first if there is anything live worth keeping.
    ```bash
    docker compose run --rm app node scripts/restore-backup.ts latest
    ```
+
+   The script reads the bucket from the backup settings saved in the admin
+   panel, or from the `BACKUP_S3_*` variables when the panel has none (or
+   the database cannot be reached). It prints the bucket and prefix it reads
+   before it looks for dumps; check that line names the bucket you expect.
+   To read a different bucket or prefix, such as the old server's bucket
+   when restoring onto a new server, pass `--from-env`: the script then
+   ignores the panel settings and uses only the `BACKUP_S3_*` variables,
+   which you can set for this one run. A bare `-e NAME` passes the value
+   from your shell, so the secret key stays out of your shell history:
+
+   ```bash
+   read -rs BACKUP_S3_SECRET_ACCESS_KEY  # type the secret key, then Enter
+   export BACKUP_S3_SECRET_ACCESS_KEY
+   docker compose run --rm \
+     -e BACKUP_S3_ENDPOINT=https://s3.example.com -e BACKUP_S3_REGION=auto \
+     -e BACKUP_S3_BUCKET=old-bucket -e BACKUP_S3_PREFIX=codex-backups \
+     -e BACKUP_S3_ACCESS_KEY_ID=old-key-id -e BACKUP_S3_SECRET_ACCESS_KEY \
+     app node scripts/restore-backup.ts --from-env latest
+   ```
+
+   With the repository's `compose.yaml`, any `BACKUP_S3_*` variable you leave
+   out comes from your `.env`; if your compose file does not pass them to the
+   app (the minimal file in the README does not), pass all of them.
+
+   The restore also brings back the backup settings saved in the admin panel
+   of the server the dump came from. After restoring another server's dump,
+   start only the app (`docker compose up -d app`), open **Admin > Backups**,
+   and set this server's own bucket and prefix again if it shows the old
+   server's. Then start the worker.
 
    This downloads the dump from the bucket, then replaces the application
    data in `DATABASE_URL` with it in one transaction: if anything fails, the
@@ -552,6 +589,98 @@ Images count toward the storage limit of the account's plan until they are
 deleted. Plans and their limits (universes, stories, image storage, and the
 size of one image) are set in **Admin > Plans** and assigned per account in
 **Admin > Usage & storage**; the default plan has no limits.
+
+### Moving to a new server
+
+To move Codex to another host, prepare a fresh install on the new server and
+restore a dump from the old server's backup bucket into it. Do not run
+`docker compose up -d` on the new server until step 5.
+
+1. On the old server, stop the app and worker, then take a last dump so
+   nothing written since the previous one is lost. Run it in the service that
+   has your `BACKUP_*` variables (the worker in the repository's
+   `compose.yaml`), so the dump keeps your retention when it deletes old
+   dumps:
+
+   ```bash
+   docker compose stop app worker
+   docker compose run --rm worker node scripts/run-backup.ts
+   ```
+
+2. Keep the old worker stopped for good once the new server is live. Its
+   database still holds the old backup settings, so it would back up to, and
+   delete old dumps from, the same bucket and prefix, and `latest` would name
+   whichever server wrote last, so a later restore could bring back the wrong
+   one. It also runs the nightly image sweeps and account deletions against
+   its out-of-date database: with a shared asset bucket it can delete images
+   that are in use again on the new server, and delete accounts whose
+   deletion was cancelled there. It also sends digest emails from the old
+   data. If the old app must keep running, give it its own asset and backup
+   buckets, or run it without a worker.
+
+3. Clone or copy your compose file and the old `.env` to the new server, and
+   keep `APP_SECRET` exactly the same. The database holds secrets encrypted
+   with it: S3 keys and the SMTP password saved in the admin panel, writers'
+   saved Assistant API keys, and two-factor secrets. With a different value
+   those cannot be read: images fail to load and backups fail when their
+   bucket was set in the panel, the panel's email relay stops sending,
+   writers' Assistant keys stop working, and people with two-factor turned on
+   cannot sign in. Links in emails already sent, such as digest opt-out
+   links, also stop working. Keep `ORIGIN` the same too: passkeys belong to
+   the domain, so a new domain means everyone signs in another way and adds
+   their passkeys again, and a sign-in provider needs the new redirect URI
+   registered.
+
+4. Move the images. They live in the asset bucket, not in the dump. An
+   external bucket (S3, B2, R2) needs no copy: point the new server at the
+   same bucket. If the old server used the bundled RustFS (`rustfs-data`
+   volume), stop it after step 1 and copy the volume across. It holds the
+   bundled backup bucket too. With the bundled compose file the volume is
+   `codex_rustfs-data`; on the old server:
+
+   ```bash
+   docker compose stop rustfs
+   docker run --rm -v codex_rustfs-data:/data -v "$PWD":/backup alpine \
+     tar -C /data -czf /backup/codex-rustfs.tgz .
+   ```
+
+   Copy `codex-rustfs.tgz` to the new server, then, in the folder with its
+   compose file:
+
+   ```bash
+   docker volume create codex_rustfs-data
+   docker run --rm -v codex_rustfs-data:/data -v "$PWD":/backup alpine \
+     tar -C /data -xzpf /backup/codex-rustfs.tgz
+   ```
+
+   A 3.x server on 3.19.0 or earlier bundled MinIO instead (`codex_minio-data`
+   volume). Its files do not work in RustFS, so do not copy that volume: on
+   the old server, first follow the MinIO to RustFS steps under "Updating"
+   below, or copy the buckets to an external bucket with `rclone`.
+
+5. On the new server, start only the database (and `rustfs` if your backups
+   are in the bundled bucket), restore, then start the rest:
+
+   ```bash
+   docker compose up -d db
+   docker compose run --rm app node scripts/restore-backup.ts latest
+   docker compose up -d
+   ```
+
+   If you already started the new server, run `docker compose stop app worker`
+   first. A running worker with the old `BACKUP_S3_*` values can back up the
+   empty database into the old server's bucket on its next hourly run, and
+   `latest` would then pick that dump. The script reads the bucket from
+   `BACKUP_S3_*` here. If the old server's backups were set in the admin
+   panel instead, or the new server is already set up with its own backup
+   bucket in the panel, pass the old bucket's `BACKUP_S3_*` values and
+   `--from-env` as shown in the restore drill. Check that the bucket and
+   prefix the script prints are the old server's.
+
+A dump holds the data, not the database files, so moving from a 3.x install
+this way skips the database image and locale steps of "Updating to 4.0.0":
+restore the 3.x dump into a fresh 4.x install and it is brought up to date on
+the next start.
 
 ## Health checks and monitoring
 
