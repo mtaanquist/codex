@@ -314,7 +314,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		// The search index of each universe. With embeddings off, only the
 		// indexed ones, so their passages can still be deleted.
 		embeddingIndexes: (await embeddingIndexStatus(db, user.id)).filter(
-			(index) => embeddings.ready || index.state !== 'off'
+			(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
 		),
 		// Which model to suggest for each role, on every provider.
 		modelGuide: { tiers: ROLE_TIER, providers: MODEL_GUIDE },

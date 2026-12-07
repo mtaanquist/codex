@@ -23,7 +23,7 @@ import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
 import { rewriteBundledAssetLinks, type ImportedNote, type ImportPlan } from '../import-markdown';
 import { effectiveAssetConfig, createAsset, deleteAsset, s3AssetStore } from './assets';
 import { createStoryEntity } from './create-entity';
-import { queueUniverseMentions } from './jobs';
+import { queueAutoIndex, queueUniverseMentions } from './jobs';
 import { IMAGE_EXTENSIONS } from './media-types';
 import { accountLimits, holdCountQuota, holdStoryQuota, quotaFailure } from './quotas';
 import { imageLimit } from '../quota';
@@ -562,6 +562,9 @@ export async function runImport(
 
 	// One universe-wide rebuild covers every imported scene.
 	await queueUniverseMentions(universe.id);
+	// A universe's first scenes start its search index, when the writer has
+	// embeddings ready.
+	await queueAutoIndex(db, universe.ownerId, universe.id);
 
 	return {
 		storyId: story.id,
