@@ -398,24 +398,25 @@ after changing them.
   Otherwise someone could claim another person's address there first and hold
   the Codex account made for it.
 - **Connecting existing accounts by email (`OIDC_LINK_BY_EMAIL=true`).** Off
-  by default, and only the exact lower-case value `true` turns it on. When on, a provider sign-in that no account is connected to, and
-  whose email the provider marks verified (`email_verified: true`), is
-  connected to the account here with the same email (compared without regard
-  to case; an address with characters outside plain ASCII is never matched),
-  and the person is signed in. Every other session of that account, its
-  connected apps and personal access tokens, and any sign-in links are ended
-  at the same moment. This saves each existing member connecting the provider
-  by hand. It never matches on a user name. Admin
-  accounts, accounts with two-factor turned on, accounts that cannot sign in
-  (waiting for approval, unconfirmed, suspended or scheduled for deletion), and
-  accounts that already have an identity at this provider are left alone: their
-  owners still connect by hand from Account > Security, and the sign-in page
-  tells them so. When mail is set up, the account's owner gets an email saying
-  the provider was connected, and the app logs `oidc.linked` with
-  `"via":"email"` (or `oidc.email_link_skipped` with the reason when an account
-  matched but was left alone). The sign-up setting does not apply, since no
-  account is made. Only the admin role and two-factor keep an account out:
-  passkeys and the moderator role do not.
+  by default, and only the exact lower-case value `true` turns it on. When on,
+  a provider sign-in that no account is connected to, and whose email the
+  provider marks verified (`email_verified: true`), is connected to the
+  account here with the same email (compared without regard to case; an
+  address with characters outside plain ASCII is never matched), and the
+  person is signed in. Every other session of that account, its connected apps
+  and personal access tokens, and any sign-in links are ended at the same
+  moment, and a pending email change is dropped. This saves each existing
+  member connecting the provider by hand. It never matches on a user name.
+  Admin accounts, accounts with two-factor turned on, accounts that cannot
+  sign in (waiting for approval, unconfirmed, suspended or scheduled for
+  deletion), and accounts that already have an identity at this provider are
+  left alone: their owners still connect by hand from Account > Security, and
+  the sign-in page tells them so. When mail is set up, the account's owner
+  gets an email saying the provider was connected, and the app logs
+  `oidc.linked` with `"via":"email"` (or `oidc.email_link_skipped` with the
+  reason when an account matched but was left alone). The sign-up setting does
+  not apply, since no account is made. Only the admin role and two-factor keep
+  an account out: passkeys and the moderator role do not.
 - **Turn `OIDC_LINK_BY_EMAIL` on only with a provider where people cannot set a
   verified address they do not own**, such as a directory you run yourself.
   Connecting this way skips the account's Codex password and two-factor, so
@@ -425,8 +426,10 @@ after changing them.
   Approving an account in the admin panel, or confirming its email there,
   marks the address confirmed without any proof that it belongs to the person.
   With `OIDC_LINK_BY_EMAIL` on, the owner of that address at the provider is
-  then connected to that account. Only approve or confirm addresses you know
-  belong to the person who signed up.
+  then connected to that account. Ending the account's other sessions does not
+  take it back from whoever registered it: their password and passkeys keep
+  working. The only protection is to approve or confirm only addresses you
+  know belong to the person who signed up.
 - Codex does not ask for its own authenticator code after a provider sign-in,
   as with a passkey; set up multi-factor sign-in at the provider if you want
   it. Signing out of Codex does not sign the person out of the provider.

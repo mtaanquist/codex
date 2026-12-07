@@ -9,6 +9,7 @@ import { identityRemoval, isConfiguredIssuer, lockSignInMethods } from './sign-i
 import { logEvent } from './log.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
 import { EMAIL_RE } from './signup.ts';
+import { revokeTokens } from './tokens.ts';
 import { isTotpEnabled } from './two-factor.ts';
 import { MAX_DISPLAY_NAME } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
@@ -703,7 +704,7 @@ export async function emailLinkExclusion(
 export type EmailLinkResult =
 	| { status: 'linked'; userId: string; email: string; identityId: string }
 	// Nothing was linked. Only a reason with an account behind it names it.
-	| { status: 'skipped'; reason: 'no_email' | 'email_unverified' | 'no_account' }
+	| { status: 'skipped'; reason: 'no_email' | 'email_unverified' | 'non_ascii' | 'no_account' }
 	| {
 			status: 'skipped';
 			userId: string;
@@ -723,9 +724,12 @@ export type EmailLinkResult =
 // unique (OpenID Connect Core 5.7). A claim with anything but ASCII in it is
 // never matched, since lowercasing can turn such a character into an ASCII
 // letter (the Kelvin sign becomes k). The account is checked and linked with
-// its row locked, and every session, app grant and sign-in link it had ends in
-// the same transaction: an account someone else registered under the address
-// (approved or confirmed by an admin without proof) is taken back from them.
+// its row locked. In the same transaction every other session, app grant and
+// sign-in link ends, and any pending email change is dropped, as when a
+// provider is connected by hand. That does not take back an account someone
+// else registered under the address and an admin approved or confirmed
+// without proof: its password and passkeys keep working. Only approving
+// addresses known to be the person's prevents that (see SELF-HOSTING.md).
 export async function linkByVerifiedEmail(
 	db: Database,
 	claims: Pick<OidcClaims, 'issuer' | 'subject' | 'email' | 'emailVerified'>
@@ -734,7 +738,7 @@ export async function linkByVerifiedEmail(
 	if (email === null) return { status: 'skipped', reason: 'no_email' };
 	if (claims.emailVerified !== true) return { status: 'skipped', reason: 'email_unverified' };
 	if (!/^[\x20-\x7e]*$/.test(String(claims.email).trim())) {
-		return { status: 'skipped', reason: 'no_account' };
+		return { status: 'skipped', reason: 'non_ascii' };
 	}
 	try {
 		return await db.transaction(async (tx): Promise<EmailLinkResult> => {
@@ -749,6 +753,8 @@ export async function linkByVerifiedEmail(
 			// aborted it.
 			if (!result.ok) throw new EmailLinkRefused(user.id, result.reason);
 			await endOtherAccess(tx, user.id, null);
+			await revokeTokens(tx, user.id, 'email_change');
+			await tx.update(users).set({ pendingEmail: null }).where(eq(users.id, user.id));
 			return { status: 'linked', userId: user.id, email, identityId: result.identityId };
 		});
 	} catch (err) {

@@ -2,12 +2,13 @@ import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } 
 import { isRedirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import type pg from 'pg';
-import { sessions, userIdentities, users } from '../../src/lib/server/db/schema';
+import pg from 'pg';
+import { authTokens, sessions, userIdentities, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
-import { ensureTestDatabase } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { giveAccess, liveAccess } from './outside-access';
 import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 
 // OIDC_LINK_BY_EMAIL: a provider sign-in no account is connected to is
@@ -44,7 +45,8 @@ const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
 const { beginEnrollment, confirmEnrollment } = await import('../../src/lib/server/two-factor');
-const { createSession, SESSION_COOKIE } = await import('#lib/server/auth');
+const { SESSION_COOKIE, verifyCredentials } = await import('#lib/server/auth');
+const { reserveToken } = await import('../../src/lib/server/tokens');
 const startRoute = await import('../../src/routes/login/oidc/+server');
 const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
 
@@ -308,6 +310,13 @@ describe('more matching rules', () => {
 		expect(result.location).toBe('/login?oidc_error=unknown');
 		expect(await identities()).toHaveLength(0);
 		expect(await sessionCount(userId)).toBe(0);
+		const direct = await oidc.linkByVerifiedEmail(db, {
+			issuer: provider.issuer,
+			subject: 'sub-1',
+			email: 'Kate@example.com',
+			emailVerified: true
+		});
+		expect(direct).toEqual({ status: 'skipped', reason: 'non_ascii' });
 	});
 
 	it('links a moderator account', async () => {
@@ -374,26 +383,100 @@ describe('more matching rules', () => {
 	});
 });
 
-describe('signing out what the account had', () => {
-	it('ends every earlier session when it links', async () => {
+describe('what a link ends', () => {
+	async function liveTokens(userId: string, kind: 'sign_in' | 'email_change') {
+		const rows = await db.select().from(authTokens).where(eq(authTokens.userId, userId));
+		return rows.filter((row) => row.kind === kind && row.consumedAt === null).length;
+	}
+
+	it('ends sessions, app grants, personal tokens and sign-in links', async () => {
 		const userId = await makeUser('writer@example.com');
-		const earlier = await createSession(db, userId);
+		await giveAccess(db, userId);
+		await reserveToken(db, userId, 'sign_in', 15);
 		const { jar } = await signIn(verified());
 		expect(jar.get(SESSION_COOKIE)).toBeTruthy();
-		const rows = await db.select().from(sessions).where(eq(sessions.userId, userId));
-		expect(rows).toHaveLength(2);
-		expect(rows.find((row) => row.id === earlier.id)?.revokedAt).not.toBeNull();
-		expect(rows.filter((row) => row.revokedAt === null)).toHaveLength(1);
+		const live = await liveAccess(db, userId);
+		// Only the session this sign-in made is left.
+		expect(live).toMatchObject({ grants: 0, tokens: 0 });
+		expect(live.sessions).toHaveLength(1);
+		expect(await liveTokens(userId, 'sign_in')).toBe(0);
 	});
 
-	it('leaves sessions alone when it does not link', async () => {
-		const userId = await makeUser('writer@example.com', { role: 'admin' });
-		await createSession(db, userId);
+	it('drops a pending email change and leaves the password working', async () => {
+		const userId = await makeUser('writer@example.com', { pendingEmail: 'new@example.com' });
+		await reserveToken(db, userId, 'email_change', 60);
+		expect((await signIn(verified())).location).toBe('/');
+		const [row] = await db.select().from(users).where(eq(users.id, userId));
+		expect(row.pendingEmail).toBeNull();
+		expect(await liveTokens(userId, 'email_change')).toBe(0);
+		// A password still signs in: a link does not take an account back.
+		const result = await verifyCredentials(db, 'writer@example.com', 'a password here');
+		expect(result.status).toBe('ok');
+	});
+
+	it('leaves everything alone when it does not link', async () => {
+		const userId = await makeUser('writer@example.com', {
+			role: 'admin',
+			pendingEmail: 'new@example.com'
+		});
+		await giveAccess(db, userId);
 		await signIn(verified());
-		const rows = await db.select().from(sessions).where(eq(sessions.userId, userId));
-		expect(rows.map((row) => row.revokedAt)).toEqual([null]);
+		const live = await liveAccess(db, userId);
+		expect(live).toMatchObject({ grants: 1, tokens: 1 });
+		expect(live.sessions).toHaveLength(2);
+		const [row] = await db.select().from(users).where(eq(users.id, userId));
+		expect(row.pendingEmail).toBe('new@example.com');
+	});
+
+	it('rolls back when another account takes the identity first, and signs in to that one', async () => {
+		const userId = await makeUser('writer@example.com', { pendingEmail: 'new@example.com' });
+		await giveAccess(db, userId);
+		const holderId = await makeUser('holder@example.com');
+		// Another connection connects the identity to the holder and holds the
+		// row uncommitted, so the link's insert waits on it and then fails.
+		const other = new pg.Client({ connectionString: TEST_DATABASE_URL });
+		await other.connect();
+		try {
+			await other.query('begin');
+			await other.query(
+				'insert into user_identities (user_id, issuer, subject) values ($1, $2, $3)',
+				[holderId, provider.issuer, 'sub-1']
+			);
+			const pending = signIn(verified());
+			await waitForLockWait();
+			await other.query('commit');
+			expect((await pending).location).toBe('/');
+		} finally {
+			await other.end();
+		}
+		const rows = await identities();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].userId).toBe(holderId);
+		expect(await sessionCount(holderId)).toBe(1);
+		// Nothing of the matching account was ended or changed.
+		const live = await liveAccess(db, userId);
+		expect(live).toMatchObject({ grants: 1, tokens: 1 });
+		expect(live.sessions).toHaveLength(2);
+		const [row] = await db.select().from(users).where(eq(users.id, userId));
+		expect(row.pendingEmail).toBe('new@example.com');
+		expect(
+			logs.some((l) => l.includes('oidc.email_link_skipped') && l.includes('"reason":"taken"'))
+		).toBe(true);
 	});
 });
+
+// Waits until some backend of this database is waiting on a lock.
+async function waitForLockWait() {
+	for (let i = 0; i < 200; i++) {
+		const { rows } = await pool.query(
+			`select 1 from pg_stat_activity
+			 where datname = current_database() and wait_event_type = 'Lock'`
+		);
+		if (rows.length > 0) return;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	throw new Error('no backend waited on a lock');
+}
 
 describe('the email to the account owner', () => {
 	it('is queued when mail is set up', async () => {

@@ -86,7 +86,7 @@ export function providerConnectedEmail(to: string, providerName: string): EmailM
 		text: [
 			`Someone signed in to Codex with a ${providerName} account that uses this email address, so that ${providerName} account was connected to your Codex account. You can now sign in with ${providerName}.`,
 			'',
-			`If this was you, there is nothing to do. If it was not, sign in another way, disconnect ${providerName} from Account > Security, change your password, and tell whoever runs this instance.`
+			`If this was you, there is nothing to do. If it was not, sign in another way, disconnect ${providerName} from Account > Security, change or set your password, and tell whoever runs this instance.`
 		].join('\n')
 	};
 }

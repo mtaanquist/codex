@@ -214,10 +214,13 @@ async function finish(
 
 // With OIDC_LINK_BY_EMAIL on, an identity no account is connected to may be
 // connected to the account with the same verified email. Linking is not a
-// sign-up, so the signup mode does not apply. Returns whether the identity
-// may now be connected: linked here, or refused because a callback for the
-// same identity at the same moment got there first, so looking again finds
-// it. Otherwise the sign-in goes on as if the setting were off.
+// sign-up, so the signup mode does not apply. Returns whether to look the
+// identity up again: when it was linked here, and when the link was refused
+// as taken or already_linked, which a callback for the same identity at the
+// same moment can cause. already_linked also covers an account that holds
+// another identity from this provider; looking again then finds nothing, and
+// the sign-in goes on as if the setting were off, as it does for every other
+// refusal.
 async function linkByEmail(event: RequestEvent, claims: OidcClaims): Promise<boolean> {
 	const settings = oidcSettings();
 	if (!settings?.linkByEmail) return false;
