@@ -720,7 +720,12 @@ export type EmailLinkResult =
 // checked (email_verified exactly true), when that account could sign in now,
 // is not excluded (emailLinkExclusion) and has no identity from this provider
 // yet. Never matched on a user name: preferred_username can change and is not
-// unique (OpenID Connect Core 5.7).
+// unique (OpenID Connect Core 5.7). A claim with anything but ASCII in it is
+// never matched, since lowercasing can turn such a character into an ASCII
+// letter (the Kelvin sign becomes k). The account is checked and linked with
+// its row locked, and every session, app grant and sign-in link it had ends in
+// the same transaction: an account someone else registered under the address
+// (approved or confirmed by an admin without proof) is taken back from them.
 export async function linkByVerifiedEmail(
 	db: Database,
 	claims: Pick<OidcClaims, 'issuer' | 'subject' | 'email' | 'emailVerified'>
@@ -728,15 +733,39 @@ export async function linkByVerifiedEmail(
 	const email = providerEmail(claims.email);
 	if (email === null) return { status: 'skipped', reason: 'no_email' };
 	if (claims.emailVerified !== true) return { status: 'skipped', reason: 'email_unverified' };
-	const [user] = await db.select().from(users).where(eq(users.email, email));
-	if (!user) return { status: 'skipped', reason: 'no_account' };
-	const gate = gateAccount(user);
-	if (gate.status !== 'ok') return { status: 'skipped', userId: user.id, reason: gate.status };
-	const excluded = await emailLinkExclusion(db, user);
-	if (excluded) return { status: 'skipped', userId: user.id, reason: excluded };
-	const result = await linkIdentity(db, user.id, claims);
-	if (!result.ok) return { status: 'skipped', userId: user.id, reason: result.reason };
-	return { status: 'linked', userId: user.id, email, identityId: result.identityId };
+	if (!/^[\x20-\x7e]*$/.test(String(claims.email).trim())) {
+		return { status: 'skipped', reason: 'no_account' };
+	}
+	try {
+		return await db.transaction(async (tx): Promise<EmailLinkResult> => {
+			const [user] = await tx.select().from(users).where(eq(users.email, email)).for('update');
+			if (!user) return { status: 'skipped', reason: 'no_account' };
+			const gate = gateAccount(user);
+			if (gate.status !== 'ok') return { status: 'skipped', userId: user.id, reason: gate.status };
+			const excluded = await emailLinkExclusion(tx, user);
+			if (excluded) return { status: 'skipped', userId: user.id, reason: excluded };
+			const result = await linkIdentity(tx, user.id, claims);
+			// Thrown so the transaction rolls back: a refused insert may have
+			// aborted it.
+			if (!result.ok) throw new EmailLinkRefused(user.id, result.reason);
+			await endOtherAccess(tx, user.id, null);
+			return { status: 'linked', userId: user.id, email, identityId: result.identityId };
+		});
+	} catch (err) {
+		if (err instanceof EmailLinkRefused) {
+			return { status: 'skipped', userId: err.userId, reason: err.reason };
+		}
+		throw err;
+	}
+}
+
+class EmailLinkRefused extends Error {
+	constructor(
+		readonly userId: string,
+		readonly reason: 'taken' | 'already_linked'
+	) {
+		super(reason);
+	}
 }
 
 // The longest email address there can be (RFC 5321).

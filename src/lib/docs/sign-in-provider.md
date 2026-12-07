@@ -37,7 +37,9 @@ be connected to only one account here.
 Some instances connect the provider for you the first time you use its button,
 when the provider has confirmed the same email address your account here uses.
 You are signed in, and if this instance sends email, you get one saying the
-provider was connected. This never happens for administrator accounts or for
+provider was connected. Any other device signed in to your account is signed
+out, and your connected apps and personal access tokens stop working, so
+connect them again afterwards. This never happens for administrator accounts or for
 accounts with two-factor authentication turned on: connect those from the
 Security page. If the sign-in page says no account is connected, connect from
 the Security page too.

@@ -44,7 +44,7 @@ const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
 const { beginEnrollment, confirmEnrollment } = await import('../../src/lib/server/two-factor');
-const { SESSION_COOKIE } = await import('#lib/server/auth');
+const { createSession, SESSION_COOKIE } = await import('#lib/server/auth');
 const startRoute = await import('../../src/routes/login/oidc/+server');
 const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
 
@@ -101,10 +101,10 @@ async function run(handler: unknown, ev: unknown): Promise<string> {
 	throw new Error('expected a redirect');
 }
 
-async function signIn(claims: Record<string, unknown>) {
+async function signIn(claims: Record<string, unknown>, userinfo?: Record<string, unknown>) {
 	const jar = cookieJar();
 	const authorizeUrl = await run(startRoute.GET, event('/login/oidc', jar));
-	const { code, state } = provider.authorize(authorizeUrl, claims);
+	const { code, state } = provider.authorize(authorizeUrl, claims, userinfo);
 	const location = await run(
 		callbackRoute.GET,
 		event(`/login/oidc/callback?${new URLSearchParams({ code, state })}`, jar)
@@ -296,6 +296,102 @@ describe('with the setting on', () => {
 	])('does not link an account %s', async (_label, overrides) => {
 		const userId = await makeUser('writer@example.com', overrides);
 		await expectNotLinked(await signIn(verified()), userId);
+	});
+});
+
+describe('more matching rules', () => {
+	it('does not link an address that only lowercases to a match', async () => {
+		await saveSignupMode(db, 'none');
+		const userId = await makeUser('kate@example.com');
+		// U+212A KELVIN SIGN lowercases to an ASCII k.
+		const result = await signIn(verified('\u212Aate@example.com'));
+		expect(result.location).toBe('/login?oidc_error=unknown');
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
+	});
+
+	it('links a moderator account', async () => {
+		const userId = await makeUser('writer@example.com', { role: 'moderator' });
+		expect((await signIn(verified())).location).toBe('/');
+		expect((await identities())[0].userId).toBe(userId);
+	});
+
+	it('links an email the provider gives only in userinfo, when verified there', async () => {
+		const userId = await makeUser('writer@example.com');
+		const { location } = await signIn(
+			{ sub: 'sub-1' },
+			{ email: 'writer@example.com', email_verified: true }
+		);
+		expect(location).toBe('/');
+		expect((await identities())[0].userId).toBe(userId);
+	});
+
+	it.each([
+		['missing', {}],
+		['the string "true"', { email_verified: 'true' }]
+	])('does not link a userinfo email when email_verified is %s', async (_label, extra) => {
+		await saveSignupMode(db, 'none');
+		const userId = await makeUser('writer@example.com');
+		const result = await signIn({ sub: 'sub-1' }, { email: 'writer@example.com', ...extra });
+		expect(result.location).toBe('/login?oidc_error=unknown');
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
+	});
+
+	it.each([
+		['an admin', 'admin'],
+		['a two-factor', 'two_factor']
+	])('leaves %s account to connect by hand in invite-only mode', async (_label, kind) => {
+		await saveSignupMode(db, 'invite');
+		const userId = await makeUser('writer@example.com', kind === 'admin' ? { role: 'admin' } : {});
+		if (kind === 'two_factor') {
+			const begin = await beginEnrollment(db, userId, 'writer@example.com');
+			if (!begin.ok) throw new Error('enrolment refused');
+			await confirmEnrollment(db, userId, totpCode(begin.secret));
+		}
+		const result = await signIn(verified());
+		expect(result.location).toBe('/login?oidc_error=invite_only');
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
+	});
+
+	it('two callbacks at once for one new identity end with one identity, both signed in', async () => {
+		const userId = await makeUser('writer@example.com');
+		const jars = [cookieJar(), cookieJar()];
+		const urls = await Promise.all(
+			jars.map((jar) => run(startRoute.GET, event('/login/oidc', jar)))
+		);
+		const grants = urls.map((url) => provider.authorize(url, verified()));
+		const locations = await Promise.all(
+			jars.map((jar, i) =>
+				run(callbackRoute.GET, event(`/login/oidc/callback?${new URLSearchParams(grants[i])}`, jar))
+			)
+		);
+		expect(locations).toEqual(['/', '/']);
+		const rows = await identities();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].userId).toBe(userId);
+	});
+});
+
+describe('signing out what the account had', () => {
+	it('ends every earlier session when it links', async () => {
+		const userId = await makeUser('writer@example.com');
+		const earlier = await createSession(db, userId);
+		const { jar } = await signIn(verified());
+		expect(jar.get(SESSION_COOKIE)).toBeTruthy();
+		const rows = await db.select().from(sessions).where(eq(sessions.userId, userId));
+		expect(rows).toHaveLength(2);
+		expect(rows.find((row) => row.id === earlier.id)?.revokedAt).not.toBeNull();
+		expect(rows.filter((row) => row.revokedAt === null)).toHaveLength(1);
+	});
+
+	it('leaves sessions alone when it does not link', async () => {
+		const userId = await makeUser('writer@example.com', { role: 'admin' });
+		await createSession(db, userId);
+		await signIn(verified());
+		const rows = await db.select().from(sessions).where(eq(sessions.userId, userId));
+		expect(rows.map((row) => row.revokedAt)).toEqual([null]);
 	});
 });
 

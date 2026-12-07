@@ -121,7 +121,7 @@ for the setup.
 | `OIDC_CLIENT_ID`     | unset             | The client ID the provider gave Codex. Sign-in through the provider is off until this and the issuer are set. |
 | `OIDC_CLIENT_SECRET` | unset             | The client secret, for a confidential client. Leave unset for a public client.                                |
 | `OIDC_NAME`          | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.               |
-| `OIDC_LINK_BY_EMAIL` | `false`           | `true` connects a provider sign-in to the account with the same verified email. See the warning below.        |
+| `OIDC_LINK_BY_EMAIL` | `false`           | `true` (lower case) connects a provider sign-in to the account with the same verified email. See below.       |
 
 ### Image storage (assets)
 
@@ -367,9 +367,10 @@ after changing them.
 ### How accounts are matched and made
 
 - An account is found by the provider's issuer and subject (`sub`), not by
-  email (unless `OIDC_LINK_BY_EMAIL` is on, see below). Someone with an existing account connects the provider from Account >
-  Security (after entering their password, and their authenticator code when
-  two-factor is on), and can then sign in with it.
+  email (unless `OIDC_LINK_BY_EMAIL` is on, see below). Someone with an
+  existing account connects the provider from Account > Security (after
+  entering their password, and their authenticator code when two-factor is
+  on), and can then sign in with it.
 - An unknown provider account follows the sign-up setting in the admin panel
   (Users): **Open** makes the account and signs the person in, **Require
   approval** makes it and waits for an admin to approve it, **Invite only** and
@@ -397,11 +398,14 @@ after changing them.
   Otherwise someone could claim another person's address there first and hold
   the Codex account made for it.
 - **Connecting existing accounts by email (`OIDC_LINK_BY_EMAIL=true`).** Off
-  by default. When on, a provider sign-in that no account is connected to, and
+  by default, and only the exact lower-case value `true` turns it on. When on, a provider sign-in that no account is connected to, and
   whose email the provider marks verified (`email_verified: true`), is
   connected to the account here with the same email (compared without regard
-  to case), and the person is signed in. This saves each existing member
-  connecting the provider by hand. It never matches on a user name. Admin
+  to case; an address with characters outside plain ASCII is never matched),
+  and the person is signed in. Every other session of that account, its
+  connected apps and personal access tokens, and any sign-in links are ended
+  at the same moment. This saves each existing member connecting the provider
+  by hand. It never matches on a user name. Admin
   accounts, accounts with two-factor turned on, accounts that cannot sign in
   (waiting for approval, unconfirmed, suspended or scheduled for deletion), and
   accounts that already have an identity at this provider are left alone: their
@@ -410,12 +414,19 @@ after changing them.
   the provider was connected, and the app logs `oidc.linked` with
   `"via":"email"` (or `oidc.email_link_skipped` with the reason when an account
   matched but was left alone). The sign-up setting does not apply, since no
-  account is made.
+  account is made. Only the admin role and two-factor keep an account out:
+  passkeys and the moderator role do not.
 - **Turn `OIDC_LINK_BY_EMAIL` on only with a provider where people cannot set a
   verified address they do not own**, such as a directory you run yourself.
   Connecting this way skips the account's Codex password and two-factor, so
   anyone who can get a verified address at the provider can sign in to the
   Codex account with that address.
+- **An address you approved or confirmed by hand counts as verified here.**
+  Approving an account in the admin panel, or confirming its email there,
+  marks the address confirmed without any proof that it belongs to the person.
+  With `OIDC_LINK_BY_EMAIL` on, the owner of that address at the provider is
+  then connected to that account. Only approve or confirm addresses you know
+  belong to the person who signed up.
 - Codex does not ask for its own authenticator code after a provider sign-in,
   as with a passkey; set up multi-factor sign-in at the provider if you want
   it. Signing out of Codex does not sign the person out of the provider.

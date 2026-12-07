@@ -214,8 +214,10 @@ async function finish(
 
 // With OIDC_LINK_BY_EMAIL on, an identity no account is connected to may be
 // connected to the account with the same verified email. Linking is not a
-// sign-up, so the signup mode does not apply. Returns whether it linked; when
-// it did not, the sign-in goes on as if the setting were off.
+// sign-up, so the signup mode does not apply. Returns whether the identity
+// may now be connected: linked here, or refused because a callback for the
+// same identity at the same moment got there first, so looking again finds
+// it. Otherwise the sign-in goes on as if the setting were off.
 async function linkByEmail(event: RequestEvent, claims: OidcClaims): Promise<boolean> {
 	const settings = oidcSettings();
 	if (!settings?.linkByEmail) return false;
@@ -230,7 +232,7 @@ async function linkByEmail(event: RequestEvent, claims: OidcClaims): Promise<boo
 				ip
 			});
 		}
-		return false;
+		return result.reason === 'taken' || result.reason === 'already_linked';
 	}
 	logEvent('info', 'oidc.linked', {
 		via: 'email',
@@ -239,8 +241,8 @@ async function linkByEmail(event: RequestEvent, claims: OidcClaims): Promise<boo
 		issuer: claims.issuer,
 		ip
 	});
-	// Tell the account's owner, when mail is set up. A failure to queue is
-	// logged by queueEmail and never stops the sign-in.
+	// Tell the account's owner, when mail is set up. A failure here is logged
+	// as oidc.link_email_failed and never stops the sign-in.
 	try {
 		if (await effectiveSmtp(db)) {
 			await queueEmail(providerConnectedEmail(result.email, settings.name));

@@ -29,7 +29,17 @@ goes on. There is no security event table, so the record is the
 `oidc.linked` log line with `"via":"email"`, plus `oidc.email_link_skipped`
 when an account matched but was left alone. Deferred: excluding moderators
 too, and an admin panel toggle (the provider is environment only). Passkeys
-do not count as two-factor for the exclusion.
+do not count as two-factor for the exclusion. Review hardening in the same PR: an admin's
+approval or "confirm email" marks an address verified without proof, so an
+account someone registered under another person's address could be handed
+that person's provider identity. A link by email now runs with the users row
+locked and calls `endOtherAccess(tx, userId, null)` in the same transaction,
+so whoever held the account loses every session, app grant and sign-in link,
+and SELF-HOSTING.md warns to approve only addresses known to be the person's
+(no column was added, since 4.2.x takes no migrations). A claim with any
+non-ASCII character is never matched, since lowercasing turns U+212A into k.
+A callback that loses the race to a concurrent one for the same identity
+looks the identity up again rather than falling through to sign-up.
 
 CI test job sped up (2026-12-07, `ci/faster-quality-job`, #2148). The
 "Lint, check, unit, build" job had grown to 15-19 minutes, 15 of them in
