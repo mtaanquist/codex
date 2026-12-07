@@ -640,6 +640,50 @@ describe('per-run spend cap (#549)', () => {
 		expect(result.aborted).toBeUndefined();
 	});
 
+	// #2190: the notes stay on the scene, so the run's count must include them.
+	it('counts the notes a scene pass staged before the cap stopped it part-way', async () => {
+		const storyId = await seedStory(1);
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		await priceModel();
+		await configure({ spendCapUsd: 1.5 });
+		let rounds = 0;
+		const p: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			// The first round stages two notes and reports $1.49 spent, so the
+			// next round is held before it is sent.
+			async respond() {
+				rounds += 1;
+				return {
+					content: '',
+					toolCalls: ['One.', 'Two.'].map((comment, i) => ({
+						id: `c${i}`,
+						name: 'leave_comment',
+						arguments: JSON.stringify({ sceneId: scene.id, comment })
+					})),
+					usage: { promptTokens: 149_000, completionTokens: 0 }
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'cap-notes' },
+			{ provider: p }
+		);
+
+		expect(rounds).toBe(1);
+		expect(result.capped).toBe(true);
+		expect(result.notes).toBe(2);
+		const run = await loadReviewRun(db, 'cap-notes');
+		expect(run?.notes).toBe(2);
+		// Left unfinished, so a continuation reviews it again.
+		expect(run?.completed ?? []).toHaveLength(0);
+	});
+
 	it('records the stop on the run so the modal and a retry can see it', async () => {
 		const storyId = await seedStory(3);
 		await priceModel();

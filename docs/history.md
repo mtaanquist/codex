@@ -10,6 +10,13 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review note count at the spend cap (2026-12-07, `fix/review-spend-cap-count`,
+#2190). A pass that the spend cap stopped part-way had its staged notes left
+on the scene but out of the run's count. `SpendCapError` now carries `notes`,
+set by the gateway's agent loop when a round is held at the cap. The scene
+loop and the consistency confirm rounds in `scene-review.ts` and the pattern
+pass's fix rounds add it to their counts.
+
 Review tool budget (2026-12-07, `fix/review-tool-budget`, #2187). A focused
 or full scene pass now asks for 64 tool calls per area it checks
 (`focusedPassBudget`), so a full review gets 192, under the gateway's 200;
