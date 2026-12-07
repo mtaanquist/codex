@@ -21,6 +21,7 @@ playwright-report/
 .env
 .env.*
 !.env.example
+!.env.dev.example
 !.env.test
 
 # Local Claude Code overrides (settings.json is committed; local is not)

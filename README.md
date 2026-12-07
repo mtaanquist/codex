@@ -106,9 +106,9 @@ Put the three values in an `.env` file next to it:
   not match what the browser sees, and emailed links use it. The app and
   worker will not start without it.
 - `APP_SECRET`: a long random value, kept stable. It encrypts secrets
-  stored in the database and signs the two-factor and passkey challenges;
-  without it those features are unavailable, and changing it later makes
-  stored secrets unreadable.
+  stored in the database and signs the two-factor, passkey and sign-in
+  provider challenges; without it those features are unavailable, and
+  changing it later makes stored secrets unreadable.
 
 Optionally set `APP_PORT` to publish the app on a different host port;
 it defaults to 3000. The port is published on `127.0.0.1` only, so a proxy
@@ -136,9 +136,10 @@ sign-ins can lock the whole instance out at once.
 The repository's own `compose.yaml` is the same stack built from source
 instead of pulled, with every optional service wired up: bundled Caddy for
 TLS (`COMPOSE_PROFILES=caddy`), a local RustFS for image uploads
-(`COMPOSE_PROFILES=rustfs`), and off-site backups. `.env.example` documents
+(`COMPOSE_PROFILES=rustfs`), and off-site backups. `.env.example` lists
 every variable: SMTP for outgoing email, `ASSET_S3_*` for image uploads,
-`BACKUP_S3_*` for hourly database dumps to any S3-compatible bucket.
+`BACKUP_S3_*` for hourly database dumps to any S3-compatible bucket. The
+operator guide below explains each one.
 
 For the full operator guide - every variable, reverse-proxy examples for
 Caddy, nginx, and Traefik, email and storage setup, the backup and restore
@@ -158,6 +159,47 @@ account can sign in straight away and approves everyone who signs up after.
 If an admin already exists, the command refuses and points you to the admin
 panel instead.
 
+### Sign in through an OpenID Connect provider
+
+Codex can let people sign in with an account at one OpenID Connect provider,
+alongside passwords and passkeys. Any standard provider works: Pocket ID,
+Authentik, Keycloak, Authelia and similar.
+
+1. At the provider, create a client for Codex with the redirect (callback)
+   URL `${ORIGIN}/login/oidc/callback`, for example
+   `https://codex.example.com/login/oidc/callback`, the authorization code
+   flow with PKCE, and the scopes `openid email profile`. A confidential
+   client (with a secret) is usual; a public client works too.
+2. Add the client to `.env` and restart the app:
+
+   ```
+   OIDC_ISSUER=https://id.example.com
+   OIDC_CLIENT_ID=the-client-id
+   # Leave the secret out for a public client.
+   OIDC_CLIENT_SECRET=the-client-secret
+   # The name on the button.
+   OIDC_NAME=Pocket ID
+   ```
+
+   The issuer must be `https://` (plain `http://` only for a loopback
+   address: `localhost`, `127.x.x.x` or `[::1]`). `APP_SECRET` must be set
+   too; without it the button stays hidden. The
+   minimal compose file above does not pass these on; add them to the app
+   service's `environment` the way `ORIGIN` is. The repository's
+   `compose.yaml` already does.
+
+3. Open the sign-in page: a "Sign in with Pocket ID" button appears once the
+   provider answers. People with an account connect the provider from Account >
+   Security. Someone new gets an account by your sign-up setting in the admin
+   panel: Open makes it, Require approval makes it and waits for you, Invite
+   only and No one refuse it. A new account is made only when the provider
+   puts the person's email in the ID token with `email_verified` true, and
+   Codex trusts that claim, so use a provider that only marks an address
+   verified once its owner has proved it.
+
+[docs/SELF-HOSTING.md](docs/SELF-HOSTING.md#sign-in-through-an-openid-connect-provider)
+has the details, including step-by-step setup in Pocket ID.
+
 ### Update
 
 Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" in
@@ -175,7 +217,7 @@ You need Node 26 and Docker.
 
 ```
 npm install
-cp .env.example .env          # defaults match the dev services below
+cp .env.dev.example .env      # matches the dev services below
 docker compose -f compose.dev.yaml up -d   # Postgres and RustFS
 npm run dev                   # the app, on http://localhost:5173
 npm run worker                # in a second terminal
@@ -188,7 +230,7 @@ them, so leave it running.
 If your dev setup still runs MinIO, switch it over once: run
 `docker compose -f compose.dev.yaml down --remove-orphans`, copy the
 `ASSET_S3_ACCESS_KEY_ID` and `ASSET_S3_SECRET_ACCESS_KEY` values from
-`.env.example` into your `.env`, and start the services again. The old
+`.env.dev.example` into your `.env`, and start the services again. The old
 `codex-dev_minio-data` volume can then be removed with `docker volume rm`.
 
 Run the worker too: without it mentions never index, and the Reference
@@ -216,7 +258,18 @@ rather than in `.env`, which is the running instance's configuration:
 TEST_DATABASE_URL=postgres://...  npm run test:unit -- --run
 E2E_DATABASE_URL=postgres://...   npm run test:e2e
 E2E_PORT=4173                     npm run test:e2e
+E2E_OIDC_PORT=4373                npm run test:e2e
 ```
+
+The end-to-end run also starts a fake OpenID Connect provider
+(`e2e/oidc-provider.ts`) on its own port, 200 above the preview port unless
+`E2E_OIDC_PORT` says otherwise, and points the preview server's `OIDC_*`
+variables at it. A preview server kept from an earlier run (outside CI, a
+server already on the port is reused) must have been started with those
+`OIDC_*` variables, or the provider specs fail; stop it to let the run start a
+fresh one. Local reruns against a kept server also use up its sign-up and
+sign-in rate limits sooner, which shows as specs failing on a "Too many"
+message; restarting the server clears them.
 
 Schema changes go through generated migrations: edit
 `src/lib/server/db/schema.ts`, then `npx drizzle-kit generate`. Migrations

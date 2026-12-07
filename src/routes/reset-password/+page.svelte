@@ -14,6 +14,17 @@
 <AuthShell title="Choose a new password">
 	{#if form?.done}
 		<p class="auth-note" role="status">Your password is updated. You can sign in with it now.</p>
+		{#if form.providers.length > 0}
+			<p class="auth-note">
+				This account can also be signed in to with {form.providers.join(', ')}. If you did not
+				connect {form.providers.length === 1 ? 'it' : 'them'}, sign in and disconnect
+				{form.providers.length === 1 ? 'it' : 'them'} under Sign-in provider in Account &gt; Security.
+				Disconnecting signs out every other device, including any signed in with {form.providers
+					.length === 1
+					? 'it'
+					: 'them'}.
+			</p>
+		{/if}
 		<div class="auth-links">
 			<a href={resolve('/login')}>Go to sign in</a>
 		</div>

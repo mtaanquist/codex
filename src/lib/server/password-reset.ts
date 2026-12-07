@@ -1,10 +1,10 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { Database } from './auth';
-import { sessions, users } from './db/schema';
+import { endOtherAccess } from './account';
+import { users } from './db/schema';
 import { hashPassword } from './password';
 import { consumeToken, NO_USER, reserveToken, revokeTokens } from './tokens';
 import { MIN_PASSWORD } from '#lib/password';
-import { revokeAllGrants } from './mcp/oauth';
 
 const RESET_TTL_MINUTES = 60;
 
@@ -24,7 +24,7 @@ export async function requestPasswordReset(db: Database, email: string): Promise
 	});
 }
 
-export type ResetResult = { ok: true } | { ok: false; reason: string };
+export type ResetResult = { ok: true; userId: string } | { ok: false; reason: string };
 
 // Sets a new password if the token is valid. The length is checked before the
 // token is consumed, so a too-short attempt does not burn the link. On success
@@ -54,14 +54,9 @@ export async function resetPassword(
 		// Any sibling reset links die with this one, so a second outstanding link
 		// cannot reset the password again after recovery.
 		await revokeTokens(tx, userId, 'password_reset');
-		// A sign-in link stands in for the old password, so it dies with it.
-		await revokeTokens(tx, userId, 'sign_in');
-		// Outside apps lose their access with the sessions.
-		await revokeAllGrants(tx, userId);
-		await tx
-			.update(sessions)
-			.set({ revokedAt: sql`now()` })
-			.where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+		// Every session goes, this one included: the person resetting is not
+		// signed in.
+		await endOtherAccess(tx, userId, null);
 	});
-	return { ok: true };
+	return { ok: true, userId };
 }
