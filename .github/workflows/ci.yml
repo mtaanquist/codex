@@ -8,7 +8,21 @@ on:
 
 jobs:
   quality:
-    name: Lint, check, unit, build
+    name: Lint, check, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run check
+      - run: npm run build
+
+  unit:
+    name: Unit and integration tests
     runs-on: ubuntu-latest
     env:
       # The backup store's multipart round trip against a throwaway RustFS
@@ -46,13 +60,27 @@ jobs:
           sudo apt-get install -y -qq postgresql-client-18
           # The runner image preinstalls an older client; put 18 first.
           echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      - name: Skip durable writes on the throwaway database
+        # Test databases are thrown away with the runner, so flushing every
+        # commit to disk only slows the suite down.
+        run: >-
+          psql postgres://codex:codex@localhost:5432/codex
+          -c "alter system set fsync = off"
+          -c "alter system set synchronous_commit = off"
+          -c "alter system set full_page_writes = off"
+          -c "select pg_reload_conf()"
       - name: Start RustFS (backup store test)
         run: .github/scripts/start-rustfs.sh "$TEST_S3_ACCESS_KEY_ID" "$TEST_S3_SECRET_ACCESS_KEY" "$TEST_S3_BUCKET"
       - run: npm ci
-      - run: npm run lint
-      - run: npm run check
+      - name: Restore test durations
+        # Vitest starts the slowest files first when it knows how long each
+        # took last time, so the longest file does not start last.
+        uses: actions/cache@v6
+        with:
+          path: node_modules/.vite/vitest
+          key: vitest-results-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vitest-results-
       - run: npm run test:unit -- --run
-      - run: npm run build
 
   e2e:
     name: End-to-end

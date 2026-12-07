@@ -694,7 +694,8 @@ describe('reads on a pool with a short statement limit', () => {
 describe('a migration starting during the full read', () => {
 	async function sweepReads() {
 		const { rows } = await pool.query(
-			'select count(*)::int as n from pg_stat_activity where application_name = $1',
+			`select count(*)::int as n from pg_stat_activity
+			where application_name = $1 and datname = current_database()`,
 			[CANCEL_ON_MIGRATE_APP_NAME]
 		);
 		return rows[0].n as number;
@@ -703,7 +704,7 @@ describe('a migration starting during the full read', () => {
 	async function blockedSweepReads() {
 		const { rows } = await pool.query(
 			`select count(*)::int as n from pg_stat_activity
-			where application_name = $1 and wait_event_type = 'Lock'`,
+			where application_name = $1 and wait_event_type = 'Lock' and datname = current_database()`,
 			[CANCEL_ON_MIGRATE_APP_NAME]
 		);
 		return rows[0].n as number;

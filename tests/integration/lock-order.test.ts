@@ -34,7 +34,7 @@ import { duplicateScene, mergeScenes, splitScene } from '../../src/lib/server/sc
 import { applySceneOrder } from '../../src/lib/server/scene-order';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { setSceneStatus } from '../../src/lib/server/scene-status';
-import { rebuildSceneMentions } from '../../src/lib/server/mentions';
+import { rebuildSceneMentions, universeMentionContext } from '../../src/lib/server/mentions';
 import { saveStoryDetails } from '../../src/lib/server/story-details';
 import { restoreStory, STORY_TRASH_DAYS, trashStory } from '../../src/lib/server/story-lifecycle';
 import { saveUniverseDetails } from '../../src/lib/server/universe-details';
@@ -334,7 +334,10 @@ async function seed() {
 		createdAt: new Date(Date.now() - 60 * 86_400_000),
 		unreferencedSince: new Date(Date.now() - 60 * 86_400_000)
 	});
-	for (const sceneId of [S.A, S.B, S.C, S.D]) await rebuildSceneMentions(db, sceneId);
+	// One context for the four scenes: the same rows as four separate rebuilds,
+	// in a fraction of the queries (this runs before every scenario).
+	const context = await universeMentionContext(db, S.universe);
+	for (const sceneId of [S.A, S.B, S.C, S.D]) await rebuildSceneMentions(db, sceneId, context);
 }
 
 // Uploads land here; the bucket has no part in the locks.

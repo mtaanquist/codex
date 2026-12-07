@@ -36,9 +36,10 @@ export default defineConfig({
 		// throwaway Postgres) live under tests/integration. End-to-end tests run
 		// under Playwright (see playwright.config.ts) and are excluded here.
 		include: ['src/**/*.{test,spec}.ts', 'tests/integration/**/*.{test,spec}.ts'],
+		// Test files run in parallel; each worker has its own test database (see
+		// tests/integration/test-db.ts), so their truncates do not race. Capped so
+		// a many-core machine stays inside Postgres's default 100 connections.
 		environment: 'node',
-		// Integration test files share one test database; running files in
-		// parallel would let their truncates race.
-		fileParallelism: false
+		maxWorkers: 4
 	}
 });
