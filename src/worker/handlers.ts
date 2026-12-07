@@ -756,6 +756,11 @@ export function createHandlers(deps: WorkerDeps) {
 					// waits for the writer instead, with its index left unfinished.
 					if (job.data.auto && (await estimateEmbeddingIndex(db, userId, { universeId })).confirm) {
 						logEvent('info', 'embeddings.auto_index_waiting', { userId, universeId });
+						await boss.complete(job.name, job.id, {
+							failed: true,
+							reason:
+								'This universe grew too large to index without asking first. Select Continue under Search index on the Assistant page to see the estimate.'
+						});
 						continue;
 					}
 					result = await withJobRunSignal(boss, job, (signal) =>
@@ -809,15 +814,24 @@ export function createHandlers(deps: WorkerDeps) {
 				);
 			}
 			if (behind.length > 0) logEvent('info', 'embeddings.reconcile', { stories: behind.length });
+			// One universe that fails does not hold up the rest.
 			for (const { userId, universeId } of await universesToAutoIndex(db)) {
-				await startAutoIndex(db, userId, universeId, async (data) => {
-					const id = await boss.send(
-						EMBEDDINGS_INDEX_QUEUE,
-						data,
-						universeIndexSendOptions(userId, universeId)
-					);
-					return id ?? 'coalesced';
-				});
+				try {
+					await startAutoIndex(db, userId, universeId, async (data) => {
+						const id = await boss.send(
+							EMBEDDINGS_INDEX_QUEUE,
+							data,
+							universeIndexSendOptions(userId, universeId)
+						);
+						return id ?? 'coalesced';
+					});
+				} catch (error) {
+					logEvent('error', 'embeddings.auto_index_failed', {
+						userId,
+						universeId,
+						...errorFields(error)
+					});
+				}
 			}
 		},
 

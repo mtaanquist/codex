@@ -65,6 +65,7 @@ import {
 } from './running-jobs.ts';
 import { errorFields, logEvent, redactEmail } from './log.ts';
 import type { ReviewRunState } from './db/schema.ts';
+import type { Database } from './auth.ts';
 
 let starting: Promise<PgBoss> | null = null;
 
@@ -511,11 +512,16 @@ export async function queueEmbeddingsIndex(input: {
 // Call after something that may give a universe its first scene text, such as
 // an import. Starts the universe's first index when the writer has embeddings
 // ready (see startAutoIndex); the worker's sweep does the same for anything
-// this misses.
-export async function queueAutoIndex(userId: string, universeId: string): Promise<void> {
+// this misses. Reads through the caller's connection (the import's), and opens
+// the queue only when there is an index to start.
+export async function queueAutoIndex(
+	conn: Database,
+	userId: string,
+	universeId: string
+): Promise<void> {
 	try {
-		const [todo] = await universesToAutoIndex(db, { userId, universeId, limit: 1 });
-		if (todo) await startAutoIndex(db, userId, universeId, queueEmbeddingsIndex);
+		const [todo] = await universesToAutoIndex(conn, { userId, universeId, limit: 1 });
+		if (todo) await startAutoIndex(conn, userId, universeId, queueEmbeddingsIndex);
 	} catch (error) {
 		logEvent('error', 'job.queue_failed', {
 			queue: EMBEDDINGS_INDEX_QUEUE,

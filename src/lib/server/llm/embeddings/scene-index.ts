@@ -449,6 +449,66 @@ function indexDeleted(llmConfig = 'llm_config'): SQL {
 }
 const INDEX_DELETED = indexDeleted();
 
+// Adds universes (a query of id texts) to the writer's deleted list, and drops
+// ids of universes that no longer exist.
+async function addIndexDeleted(tx: Database, userId: string, ids: SQL): Promise<void> {
+	await tx.execute(sql`
+		update users set llm_config = llm_config || jsonb_build_object(
+			${INDEX_DELETED_KEY}::text,
+			(
+				select coalesce(jsonb_agg(distinct listed.id), '[]'::jsonb) from (
+					select e as id from jsonb_array_elements_text(${indexDeleted('users.llm_config')}) e
+					union select added.id from (${ids}) as added(id)
+				) listed
+				where exists (select 1 from universes u where u.id::text = listed.id)
+			)
+		)
+		where id = ${userId}
+	`);
+}
+
+// Set under this key of users.llm_config (the time, as text) once a writer's
+// universes may start indexing on their own; see settleAutoIndexStart.
+const AUTO_INDEX_SINCE_KEY = 'embeddingAutoIndexSince';
+
+// The first time a ready writer is met: one who has indexed a universe by hand
+// (before indexing started on its own) may have deleted other indexes, and that
+// was not recorded then. Every universe of theirs with no index row is taken as
+// one they chose not to index, so they are not charged for it now. A writer
+// with no index rows starts with none on the list.
+async function settleAutoIndexStart(db: Database, userId: string): Promise<void> {
+	await db.transaction(async (tx) => {
+		const { rows } = await tx.execute<{ settled: boolean; indexed: boolean }>(sql`
+			select llm_config ? ${AUTO_INDEX_SINCE_KEY}::text as settled,
+				exists (select 1 from embedding_indexes ei where ei.user_id = users.id) as indexed
+			from users where id = ${userId}
+			for no key update
+		`);
+		const row = rows[0];
+		if (!row || row.settled) return;
+		if (row.indexed) {
+			await addIndexDeleted(
+				tx,
+				userId,
+				sql`
+				select u.id::text from universes u
+				where (u.owner_id = ${userId} or exists (
+					select 1 from stories st where st.universe_id = u.id and st.owner_id = ${userId}
+				))
+				and not exists (
+					select 1 from embedding_indexes ei where ei.user_id = ${userId} and ei.universe_id = u.id
+				)
+			`
+			);
+		}
+		await tx.execute(sql`
+			update users set llm_config = llm_config
+				|| jsonb_build_object(${AUTO_INDEX_SINCE_KEY}::text, to_jsonb(now()::text))
+			where id = ${userId}
+		`);
+	});
+}
+
 // The writer's index for a universe, if they turned it on: the model and
 // server its last full index finished with, if any.
 export async function embeddingIndexFor(
@@ -470,6 +530,8 @@ export async function embeddingIndexFor(
 // Turns the index on for a universe, ahead of a full index, which is the
 // caller's to queue. One already on reads as not finished until that full
 // index ends, so a run that stops early is shown as one to continue.
+// created_at moves to now, so an automatic start that could not queue its job
+// does not take away a row the writer turned on meanwhile (see startAutoIndex).
 export async function enableEmbeddingIndex(
 	db: Database,
 	userId: string,
@@ -481,7 +543,7 @@ export async function enableEmbeddingIndex(
 			.values({ userId, universeId })
 			.onConflictDoUpdate({
 				target: [embeddingIndexes.userId, embeddingIndexes.universeId],
-				set: { completedAt: null }
+				set: { completedAt: null, createdAt: sql`now()` }
 			});
 		await tx.execute(sql`
 			update users set llm_config = llm_config
@@ -549,13 +611,7 @@ export async function removeEmbeddingIndex(
 	universeId: string
 ): Promise<void> {
 	await db.transaction(async (tx) => {
-		await tx.execute(sql`
-			update users set llm_config = llm_config || jsonb_build_object(
-				${INDEX_DELETED_KEY}::text,
-				(${INDEX_DELETED} - ${universeId}::text) || to_jsonb(${universeId}::text)
-			)
-			where id = ${userId}
-		`);
+		await addIndexDeleted(tx, userId, sql`select ${universeId}::text`);
 		await tx
 			.delete(embeddingIndexes)
 			.where(and(eq(embeddingIndexes.userId, userId), eq(embeddingIndexes.universeId, universeId)));
@@ -729,13 +785,17 @@ export async function universesToAutoIndex(
 		where usr.llm_config -> 'embeddings' ->> 'enabled' = 'true'
 			${opts.userId ? sql`and usr.id = ${opts.userId}` : sql``}
 	`);
-	const ready = writers.filter((row) => currentStamp(row.llm_config)).map((row) => row.id);
+	const ready = writers.filter((row) => currentStamp(row.llm_config));
 	if (ready.length === 0) return [];
+	for (const row of ready) {
+		const config = (row.llm_config ?? {}) as Record<string, unknown>;
+		if (!(AUTO_INDEX_SINCE_KEY in config)) await settleAutoIndexStart(db, row.id);
+	}
 	const { rows } = await db.execute<{ owner_id: string; universe_id: string }>(sql`
 		select owner_id, universe_id from (
 			select distinct st.owner_id, st.universe_id from stories st
 			join users usr on usr.id = st.owner_id
-			where st.owner_id = any(${`{${ready.join(',')}}`}::uuid[])
+			where st.owner_id = any(${`{${ready.map((row) => row.id).join(',')}}`}::uuid[])
 				${opts.universeId ? sql`and st.universe_id = ${opts.universeId}` : sql``}
 				and st.deleted_at is null
 				and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
@@ -786,17 +846,18 @@ export async function startAutoIndex(
 	// first and is seen here, or waits for the row this adds.
 	const claimed = await db.transaction(async (tx) => {
 		const now = await heldEmbeddingsSettings(tx, userId);
-		if (!now.ready || !sameEstimate(expect, estimatedWith(now))) return false;
+		if (!now.ready || !sameEstimate(expect, estimatedWith(now))) return null;
 		const { rows: deleted } = await tx.execute(sql`
 			select 1 from users where id = ${userId} and ${INDEX_DELETED} ? ${universeId}::text
 		`);
-		if (deleted.length > 0) return false;
-		const added = await tx
-			.insert(embeddingIndexes)
-			.values({ userId, universeId })
-			.onConflictDoNothing()
-			.returning({ userId: embeddingIndexes.userId });
-		return added.length > 0;
+		if (deleted.length > 0) return null;
+		// created_at as Postgres's text, so the cleanup below matches it exactly.
+		const { rows: added } = await tx.execute<{ created_at: string }>(sql`
+			insert into embedding_indexes (user_id, universe_id) values (${userId}, ${universeId})
+			on conflict do nothing
+			returning created_at::text as created_at
+		`);
+		return added[0]?.created_at ?? null;
 	});
 	if (!claimed) return 'skipped';
 	if (estimate.confirm) {
@@ -819,13 +880,16 @@ export async function startAutoIndex(
 		job = null;
 	}
 	if (job === null) {
+		// Only the row added above: one the writer turned on meanwhile has a
+		// newer created_at (see enableEmbeddingIndex).
 		await db
 			.delete(embeddingIndexes)
 			.where(
 				and(
 					eq(embeddingIndexes.userId, userId),
 					eq(embeddingIndexes.universeId, universeId),
-					isNull(embeddingIndexes.completedAt)
+					isNull(embeddingIndexes.completedAt),
+					sql`${embeddingIndexes.createdAt} = ${claimed}::timestamptz`
 				)
 			);
 		return 'skipped';
@@ -840,8 +904,9 @@ export type IndexStatus = {
 	// 'off': not turned on. 'partial': turned on, its first full index not
 	// finished (stopped, or still running). 'current': kept current
 	// automatically. 'model-changed': indexed with another model or server, so
-	// it needs a full index again.
-	state: 'off' | 'partial' | 'current' | 'model-changed';
+	// it needs a full index again. 'deleted': off because the writer deleted its
+	// index, so it is not indexed on its own.
+	state: 'off' | 'deleted' | 'partial' | 'current' | 'model-changed';
 	// Scenes with text in the writer's stories there, and how many of them are
 	// indexed as they stand now with the current model and server.
 	scenes: number;
@@ -859,12 +924,17 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 		model: string | null;
 		server: string | null;
 		completed: boolean;
+		deleted: boolean;
 		scenes: number;
 		indexed: number;
 	}>(sql`
 		select u.id as universe_id, u.name,
 			ei.user_id is not null as enabled, ei.model, ei.server,
 			ei.completed_at is not null as completed,
+			exists (
+				select 1 from users where users.id = ${userId}
+					and ${indexDeleted('users.llm_config')} ? u.id::text
+			) as deleted,
 			count(s.id)::int as scenes,
 			count(s.id) filter (
 				where not ${sceneStale(sql`${config.model}`, sql`${config.indexServer}`)}
@@ -882,7 +952,9 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 		universeId: r.universe_id,
 		name: r.name,
 		state: !r.enabled
-			? 'off'
+			? r.deleted
+				? 'deleted'
+				: 'off'
 			: !r.completed
 				? 'partial'
 				: r.model === config.model && r.server === config.indexServer

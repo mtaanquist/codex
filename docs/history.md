@@ -37,6 +37,22 @@ SHARE` while it checks the mark and adds the row, so the two cannot cross. A
 model or server change does not start anything new: those universes keep their
 "Indexed with another embeddings model or server" state and wait for the
 writer, since a full re-embed is a cost they should see first.
+Review round 1: CI ran out of Postgres connections, because `runImport` called
+the automatic start through the app's own pool (a second pool per test file
+that imports); it now passes its own connection, and the new test caps its
+pg-boss pools. Writers who used Delete index on v4.1 or v4.2 had nothing
+recorded, so their universes would have been indexed again on their own and
+charged; the first sweep that meets a ready writer without
+`embeddingAutoIndexSince` puts every universe of theirs with no index row on the
+deleted list when they have any index row (they indexed by hand, so a missing
+one may be a deletion), then sets the marker. This is one function,
+`settleAutoIndexStart`, so it is easy to change if the rule should be different.
+Also: each universe in the sweep is tried on its own; the cleanup after a
+refused queue matches the claim's `created_at`, which Index now moves, so it
+cannot take away a row the writer turned on; an `auto` job that grew too large
+settles as failed with a reason pointing at Continue; a deleted index reads
+"Index deleted" on the account page; and the deleted list drops universes that
+no longer exist.
 
 v4.2.x staging review, round 2 (2026-12-07, `fix/v4-2-x-round2`, #2176 to
 #2179). The back-channel logout cutoff drops the 30-second tolerance round 1

@@ -1240,6 +1240,7 @@
 		const of = `${formatNumber(index.indexed)} of ${formatNumber(index.scenes)} scene${pluralSuffix(index.scenes)} indexed`;
 		if (indexing(index.universeId)) return `Indexing: ${of}.`;
 		if (index.state === 'off') return 'Not indexed.';
+		if (index.state === 'deleted') return 'Index deleted. Select Index to build it again.';
 		if (index.state === 'model-changed') {
 			return 'Indexed with another embeddings model or server. Index it again to search it.';
 		}
@@ -2298,14 +2299,14 @@
 												disabled={indexBusy === index.universeId}
 												onclick={() => askIndex(index)}
 											>
-												{index.state === 'off'
+												{index.state === 'off' || index.state === 'deleted'
 													? 'Index'
 													: index.state === 'partial'
 														? 'Continue'
 														: 'Index again'}
 											</button>
 										{/if}
-										{#if index.state !== 'off'}
+										{#if index.state !== 'off' && index.state !== 'deleted'}
 											<button
 												type="button"
 												class="btn btn-ghost btn-sm danger"

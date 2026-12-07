@@ -564,7 +564,7 @@ export async function runImport(
 	await queueUniverseMentions(universe.id);
 	// A universe's first scenes start its search index, when the writer has
 	// embeddings ready.
-	await queueAutoIndex(universe.ownerId, universe.id);
+	await queueAutoIndex(db, universe.ownerId, universe.id);
 
 	return {
 		storyId: story.id,
