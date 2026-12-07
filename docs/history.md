@@ -12,7 +12,7 @@ version, date, branch or PR where it had one.
 
 Timing tests run on their own (2026-12-07, `fix/parallel-test-timing`, #2158).
 After #2149, tests that assert wall-clock time (mcp-endpoint, markers,
-marker-remap, the import tests) and the pg_dump round trip in backups failed
+marker-remap, oidc-link, the import tests) and the pg_dump round trip in backups failed
 under the load of four files at once. A second Vitest project, `serial`, runs
 those files one at a time once the parallel group is done (`sequence.groupOrder`),
 which adds about a minute. A new test that asserts a time limit goes in

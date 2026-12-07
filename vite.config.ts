@@ -11,6 +11,7 @@ const serialFiles = [
 	'tests/integration/marker-remap.test.ts',
 	'tests/integration/markers.test.ts',
 	'tests/integration/mcp-endpoint.test.ts',
+	'tests/integration/oidc-link.test.ts',
 	'src/lib/import-markdown.test.ts',
 	'src/lib/server/import-ao3.test.ts',
 	'src/lib/server/import-document.test.ts'
