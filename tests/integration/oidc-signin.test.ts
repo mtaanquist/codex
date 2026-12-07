@@ -608,6 +608,42 @@ describe('the ID token signature', () => {
 		await signsIn('short-key@example.com', 'sub-sk');
 	});
 
+	it('calls a single key too short to use unusable, without reading the list again (#2178)', async () => {
+		provider.signingKey = makeSigningKey('RS256', 'short-key', 1024);
+		provider.keys = [provider.signingKey];
+		const fetched = provider.hits.get('/jwks') ?? 0;
+		laterBy(31_000);
+		expect(await refused('short-only@example.com', 'sub-so')).toMatchObject({
+			reason: 'provider_response',
+			code: 'unusable_key'
+		});
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+	});
+
+	it('reads the list again once when a key too short to use is fixed under the same key id', async () => {
+		provider.signingKey = makeSigningKey('RS256', 'fixed-key', 1024);
+		provider.keys = [provider.signingKey];
+		laterBy(31_000);
+		expect(await refused('short-fixed@example.com', 'sub-sf')).toMatchObject({
+			code: 'unusable_key'
+		});
+		const fetched = provider.hits.get('/jwks') ?? 0;
+		provider.signingKey = makeSigningKey('RS256', 'fixed-key');
+		provider.keys = [provider.signingKey];
+		laterBy(62_000);
+		expect((await roundTrip({ sub: 'sub-sf' })).location).toBe('/');
+		expect(provider.hits.get('/jwks')).toBe(fetched + 1);
+	});
+
+	it('calls several keys with no key id unusable when none of them can be used', async () => {
+		provider.signingKey = makeSigningKey('RS256', null, 1024);
+		provider.keys = [makeSigningKey('RS256', null, 1024), provider.signingKey];
+		provider.omitKidFromToken = true;
+		expect(await refused('short-many@example.com', 'sub-sm')).toMatchObject({
+			code: 'unusable_key'
+		});
+	});
+
 	it('signs in with a token naming a key id the list leaves out', async () => {
 		const key = makeSigningKey('RS256', null);
 		provider.keys = [key];

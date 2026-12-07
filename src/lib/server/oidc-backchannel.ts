@@ -151,10 +151,11 @@ export type LogoutOutcome =
 	| { status: 'unknown_subject' };
 
 // Signs out the account connected to (issuer, subject), if any: the sessions
-// made up to issuedAt (seconds) plus the clock tolerance. A token that
-// arrives late (a provider retrying, or a queue) then leaves alone a session
-// the person made after it, such as the sign-in that ended the provider
-// session the token is about.
+// made up to the end of the second issuedAt names. A token that arrives late
+// (a provider retrying, or a queue) then leaves alone a session the person
+// made after it, such as the sign-in that ended the provider session the token
+// is about. No clock tolerance is added here: it would end that new sign-in
+// when it comes within the tolerance of the logout.
 export async function endSessionsForIdentity(
 	db: Database,
 	issuer: string,
@@ -166,7 +167,7 @@ export async function endSessionsForIdentity(
 		.from(userIdentities)
 		.where(and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject)));
 	if (!row) return { status: 'unknown_subject' };
-	const createdBy = new Date((issuedAt + JWT_CLOCK_TOLERANCE_SECONDS) * 1000);
-	const ended = await revokeAllSessions(db, row.userId, createdBy);
+	// iat is whole seconds, so a session made later in that second still counts.
+	const ended = await revokeAllSessions(db, row.userId, new Date((issuedAt + 1) * 1000));
 	return { status: 'ended', userId: row.userId, sessions: ended };
 }

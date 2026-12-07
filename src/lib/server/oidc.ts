@@ -74,7 +74,7 @@ export function oidcSettings(env: NodeJS.ProcessEnv = process.env): OidcSettings
 		clientId,
 		clientSecret: env.OIDC_CLIENT_SECRET?.trim() || null,
 		name: env.OIDC_NAME?.trim() || issuer.host,
-		linkByEmail: envSwitch(env.OIDC_LINK_BY_EMAIL) === true
+		linkByEmail: switchFromEnv(env, 'OIDC_LINK_BY_EMAIL', false)
 	};
 }
 
@@ -87,6 +87,28 @@ export function envSwitch(value: string | undefined): boolean | null {
 	if (word === 'true' || word === 'yes' || word === 'on' || word === '1') return true;
 	if (word === 'false' || word === 'no' || word === 'off' || word === '0') return false;
 	return null;
+}
+
+// One OIDC switch from the environment, or fallback when it is unset or not
+// an on or off word. A set value that is not one is logged once, so a typo
+// that leaves the default in place does not go unnoticed.
+function switchFromEnv(
+	env: NodeJS.ProcessEnv,
+	name: 'OIDC_LINK_BY_EMAIL' | 'OIDC_VERIFY_ID_TOKEN_SIGNATURE',
+	fallback: boolean
+): boolean {
+	const value = env[name];
+	const on = envSwitch(value);
+	if (on !== null) return on;
+	if (value?.trim()) {
+		warnOnce('oidc.config_switch_unrecognised', {
+			variable: name,
+			value,
+			using: fallback ? 'on' : 'off',
+			hint: `Set ${name} to true, yes, on or 1 to turn it on, or false, no, off or 0 to turn it off.`
+		});
+	}
+	return fallback;
 }
 
 // HTTPS only, except a provider on this machine, for trying it out locally.
@@ -486,13 +508,17 @@ export class ProviderJwtError extends Error {
 	// What an operator can do about it, set by the caller that knows what the
 	// token was for (see checkIdTokenSignature).
 	hint?: string;
+	// A listed key failed while verifying: the provider may have fixed it under
+	// the same key id, so the list is worth reading again once.
+	readonly keyMayBeStale: boolean;
 	constructor(
 		readonly reason: ProviderJwtReason,
 		message: string,
-		options?: ErrorOptions & { alg?: string }
+		options?: ErrorOptions & { alg?: string; keyMayBeStale?: boolean }
 	) {
 		super(message, options);
 		this.alg = options?.alg;
+		this.keyMayBeStale = options?.keyMayBeStale ?? false;
 	}
 }
 
@@ -688,29 +714,46 @@ function isClaimsError(err: unknown): boolean {
 	return err instanceof joseErrors.JWTClaimValidationFailed || err instanceof joseErrors.JWTExpired;
 }
 
+function isKeyCheckError(err: unknown, alg: string): boolean {
+	return err instanceof TypeError && PUBLIC_KEY_ALGS.has(alg);
+}
+
+// jose checks a listed key against the algorithm (an RSA key under 2048 bits,
+// an EC key on the wrong curve) only while verifying, and throws a TypeError:
+// the key cannot be used, not a bad signature.
 function asProviderJwtError(err: unknown, alg: string): ProviderJwtError {
 	if (err instanceof ProviderJwtError) return err;
 	const message = err instanceof Error ? err.message : String(err);
+	if (isKeyCheckError(err, alg)) {
+		return new ProviderJwtError('unusable_key', message, { cause: err, alg, keyMayBeStale: true });
+	}
 	const reason = isClaimsError(err) ? 'invalid_claims' : 'bad_signature';
 	return new ProviderJwtError(reason, message, { cause: err, alg });
 }
 
 // Tries each key in turn and returns the payload for the first whose
 // signature holds. A key that fails for any other reason (a wrong signature,
-// an RSA key too short to use) is skipped.
+// an RSA key too short to use) is skipped; when every key failed its key
+// check, the error is unusable_key.
 async function verifyWithAny(
 	token: string,
 	keys: AsyncIterable<CryptoKey> | Iterable<CryptoKey>,
 	options: JWTVerifyOptions,
 	alg: string
 ): Promise<JWTPayload> {
+	let keyCheckError: unknown = null;
+	let onlyKeyCheckErrors = true;
 	for await (const key of keys) {
 		try {
 			return (await jwtVerify(token, key, options)).payload;
 		} catch (err) {
 			if (isClaimsError(err)) throw asProviderJwtError(err, alg);
+			if (isKeyCheckError(err, alg)) keyCheckError = err;
+			else onlyKeyCheckErrors = false;
 		}
 	}
+	// No key could be used at all: not a signature that fails to match.
+	if (keyCheckError && onlyKeyCheckErrors) throw asProviderJwtError(keyCheckError, alg);
 	throw new ProviderJwtError('bad_signature', 'No key in the list matches the signature.', {
 		alg
 	});
@@ -814,7 +857,8 @@ export async function verifyProviderJwt(
 		// The provider may have replaced a key under a reused key id, or its one
 		// key with no key id: read the list again once, no more often than jose
 		// would for an unknown key id.
-		if (!(err instanceof ProviderJwtError) || err.reason !== 'bad_signature') throw err;
+		if (!(err instanceof ProviderJwtError)) throw err;
+		if (err.reason !== 'bad_signature' && !err.keyMayBeStale) throw err;
 		if (set.remote.coolingDown || failedRecently(set)) throw err;
 		try {
 			await set.remote.reload();
@@ -835,7 +879,7 @@ export async function verifyProviderJwt(
 // The token still comes straight from the token endpoint over TLS (OpenID
 // Connect Core 3.1.3.7), and every other check stays.
 export function idTokenSignatureCheckOn(env: NodeJS.ProcessEnv = process.env): boolean {
-	return envSwitch(env.OIDC_VERIFY_ID_TOKEN_SIGNATURE) !== false;
+	return switchFromEnv(env, 'OIDC_VERIFY_ID_TOKEN_SIGNATURE', true);
 }
 
 const SWITCH_HINT = 'or set OIDC_VERIFY_ID_TOKEN_SIGNATURE=false';
@@ -1183,8 +1227,9 @@ export type EmailLinkResult =
 // never matched, since lowercasing can turn such a character into an ASCII
 // letter (the Kelvin sign becomes k). The account is checked and linked with
 // its row locked. In the same transaction every other session, app grant and
-// sign-in link ends, and any pending email change is dropped, as when a
-// provider is connected by hand. That does not take back an account someone
+// sign-in link ends, and any pending email change is dropped. (Connecting by
+// hand from Account > Security ends none of these: the owner is signed in and
+// confirmed who they are first.) That does not take back an account someone
 // else registered under the address and an admin approved or confirmed
 // without proof: its password and passkeys keep working. Only approving
 // addresses known to be the person's prevents that (see SELF-HOSTING.md).

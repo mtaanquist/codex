@@ -126,7 +126,8 @@ for the setup.
 
 The two on/off variables take `true`, `yes`, `on` or `1` for on, and `false`,
 `no`, `off` or `0` for off, in upper or lower case. Any other value is ignored:
-`OIDC_LINK_BY_EMAIL` stays off and `OIDC_VERIFY_ID_TOKEN_SIGNATURE` stays on.
+`OIDC_LINK_BY_EMAIL` stays off and `OIDC_VERIFY_ID_TOKEN_SIGNATURE` stays on,
+and the app logs `oidc.config_switch_unrecognised` once, naming the variable.
 
 ### Image storage (assets)
 
@@ -398,7 +399,7 @@ When the check fails, the sign-in is refused and the app logs `login.failed`
 (`oidc.link_failed` when connecting an account) with `code` set to
 `bad_signature`, `jwks_unavailable` (the key list cannot be read),
 `unusable_key` (the key list was read, but the key the token names cannot be
-used), `alg_not_allowed` or `invalid_claims`, and a `hint` saying what to
+used, such as an RSA key under 2048 bits), `alg_not_allowed` or `invalid_claims`, and a `hint` saying what to
 change. The app also logs `oidc.id_token_uncheckable` once, when it first
 reads the discovery document (the first time someone opens the sign-in page
 after a start), when it can tell the check will fail: with
@@ -433,14 +434,15 @@ invalid setting), the address answers `404`.
 - The provider calls this address from its own server, so the app must be
   reachable from the provider, not only from people's browsers.
 - When a logout arrives, Codex signs that account out of **every** browser
-  where it signed in before the provider issued the logout (allowing 30
-  seconds for clock drift), not just the one that signed in through the
-  provider: Codex does not record which provider session a Codex session came
-  from. A sign-in after that is left alone, so a logout that arrives late
-  does not end it. Keep the provider's clock and this server's within 30
-  seconds of each other: with the provider's clock further behind, a
-  session made just before the logout can be left signed in. Connected apps and
-  personal access tokens keep working, as they do when someone signs out.
+  where it signed in before the provider issued the logout, not just the one
+  that signed in through the provider: Codex does not record which provider
+  session a Codex session came from. A sign-in after that is left alone, so a
+  logout that arrives late does not end it, even one sent seconds after
+  someone signs in again. Keep the provider's clock and this server's in
+  step: with the provider's clock behind, a session made just before the
+  logout can be left signed in, and with it ahead, a sign-in just after the
+  logout can be ended. Connected apps and personal access tokens keep
+  working, as they do when someone signs out.
 - The logout token must include the person's `sub` (most providers send it).
   A token with only a `sid` is refused with `400`, so the provider can show
   the logout as failed. A "session required" (`backchannel_logout_session_required`)
@@ -462,7 +464,9 @@ invalid setting), the address answers `404`.
   `unknown_subject` (no account here is connected to that provider account;
   the answer is still `200`), `replayed` (also `200`), or a refusal
   (`invalid_token` with a `code`, `no_subject`, `invalid_request`,
-  `unavailable`).
+  `unavailable`). Anyone can post to this address, so a refusal is logged at
+  `warn` level only the first time in a minute for each kind, and at `info`
+  after that.
 
 Signing out of Codex does not sign the person out of the provider
 (RP-initiated logout is not supported).
@@ -501,7 +505,8 @@ Signing out of Codex does not sign the person out of the provider
   Otherwise someone could claim another person's address there first and hold
   the Codex account made for it.
 - **Connecting existing accounts by email (`OIDC_LINK_BY_EMAIL=true`).** Off
-  by default, and only the exact lower-case value `true` turns it on. When on,
+  by default, and only an on value (`true`, `yes`, `on` or `1`, see above)
+  turns it on. When on,
   a provider sign-in that no account is connected to, and whose email the
   provider marks verified (`email_verified: true`), is connected to the
   account here with the same email (compared without regard to case; an
@@ -641,12 +646,15 @@ take a fresh dump first if there is anything live worth keeping.
    out comes from your `.env`; if your compose file does not pass them to the
    app (the minimal file in the README does not), pass all of them.
 
-   The restore also brings back the backup settings saved in the admin panel
-   of the server the dump came from. After restoring another server's dump,
-   start the app without the worker (`docker compose up -d app caddy` if you
-   use the bundled Caddy, or `docker compose up -d app` and your own proxy),
-   open **Admin > Backups** at your `ORIGIN`, and set this server's own
-   bucket and prefix again if it shows the old server's. The app alone
+   The restore also replaces the backup settings saved in the admin panel
+   with those of the server the dump came from. If that server set none in
+   its panel, settings saved only in this server's panel are gone, and
+   backups stay off unless the `BACKUP_S3_*` variables are set. After
+   restoring another server's dump, start the app without the worker
+   (`docker compose up -d app caddy` if you use the bundled Caddy, or
+   `docker compose up -d app` and your own proxy), open **Admin > Backups**
+   at your `ORIGIN`, and set this server's own bucket and prefix again if it
+   shows the old server's, or none. The app alone
    listens only on `127.0.0.1:3000`, and signing in there fails the `ORIGIN`
    check, so go through the proxy. Then start the worker.
 
@@ -713,10 +721,10 @@ restore a dump from the old server's backup bucket into it. Do not run
 `docker compose up -d` on the new server until step 5.
 
 1. On the old server, stop the app and worker, then take a last dump so
-   nothing written since the previous one is lost. Run it in the service that
-   has your `BACKUP_*` variables (the worker in the repository's
-   `compose.yaml`), so the dump keeps your retention when it deletes old
-   dumps:
+   nothing written since the previous one is lost. Run it in a service that
+   has your `BACKUP_*` variables, so the dump keeps your retention when it
+   deletes old dumps. In the repository's `compose.yaml` the app and the
+   worker both have them, so either works:
 
    ```bash
    docker compose stop app worker
@@ -794,8 +802,10 @@ restore a dump from the old server's backup bucket into it. Do not run
    That is expected: the tables do not exist until the app starts.
 
    Then, as at the end of the restore drill, open **Admin > Backups** and set
-   this server's own bucket and prefix again if it shows the old server's.
-   Only then start everything else with `docker compose up -d`.
+   this server's own bucket and prefix again if it shows the old server's, or
+   none (the restore replaced this server's panel settings with the old
+   server's, so backups can be off). Only then start everything else with
+   `docker compose up -d`.
 
    If you already started the new server, run `docker compose stop app worker`
    first. A running worker with the old `BACKUP_S3_*` values can back up the

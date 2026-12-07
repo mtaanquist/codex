@@ -377,7 +377,7 @@ describe('more matching rules', () => {
 });
 
 describe('what a link ends', () => {
-	async function liveTokens(userId: string, kind: 'sign_in' | 'email_change') {
+	async function liveTokens(userId: string, kind: 'sign_in' | 'email_change' | 'password_reset') {
 		const rows = await db.select().from(authTokens).where(eq(authTokens.userId, userId));
 		return rows.filter((row) => row.kind === kind && row.consumedAt === null).length;
 	}
@@ -393,6 +393,13 @@ describe('what a link ends', () => {
 		expect(live).toMatchObject({ grants: 0, tokens: 0 });
 		expect(live.sessions).toHaveLength(1);
 		expect(await liveTokens(userId, 'sign_in')).toBe(0);
+	});
+
+	it('leaves a password reset link working, the way back in for the owner (#2179)', async () => {
+		const userId = await makeUser('writer@example.com');
+		await reserveToken(db, userId, 'password_reset', 60);
+		expect((await signIn(verified())).location).toBe('/');
+		expect(await liveTokens(userId, 'password_reset')).toBe(1);
 	});
 
 	it('drops a pending email change and leaves the password working', async () => {
@@ -455,14 +462,15 @@ describe('what a link ends', () => {
 		expect(
 			logs.some((l) => l.includes('oidc.email_link_skipped') && l.includes('"reason":"taken"'))
 		).toBe(true);
-	});
+	}, 30_000);
 });
 
 // Waits until some backend of this database is waiting on a lock.
 async function waitForLockWait() {
-	// At most two seconds, well inside the test's own timeout, so a wait that
-	// never comes fails here with this message.
-	for (let i = 0; i < 100; i++) {
+	// At most ten seconds, well inside the test's own timeout, so a wait that
+	// never comes fails here with this message. Generous, since this file runs
+	// alongside others.
+	for (let i = 0; i < 500; i++) {
 		const { rows } = await pool.query(
 			`select 1 from pg_stat_activity
 			 where datname = current_database() and wait_event_type = 'Lock'`
@@ -484,6 +492,9 @@ describe('the email to the account owner', () => {
 		expect(message.subject).toBe('Test ID was connected to your account');
 		expect(message.text).toContain('Account > Security');
 		expect(message.text).toContain('signed it out on your other devices');
+		// Set a password before disconnecting: an account with none cannot drop
+		// its last provider (#2179).
+		expect(message.text).toMatch(/set or change your password.*then disconnect/);
 		expect(message.text).toContain('personal access tokens');
 	});
 
