@@ -20,7 +20,8 @@ Signing out at the provider can sign you out of Codex too, if whoever runs
 this instance has set that up. The same can happen when the provider ends your
 session there for another reason, for example when it runs out or an
 administrator ends it. It then signs you out of Codex in every browser and on
-every device, not only the one you signed out on. Connected apps keep working.
+every device where you were signed in at that moment, not only the one you
+signed out on. Connected apps keep working.
 
 If the page says that no account here is connected to that provider account,
 connect it to your account first (see the next part), or read "New accounts"

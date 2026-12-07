@@ -122,7 +122,11 @@ for the setup.
 | `OIDC_CLIENT_SECRET`             | unset             | The client secret, for a confidential client. Leave unset for a public client.                                                                             |
 | `OIDC_NAME`                      | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.                                                            |
 | `OIDC_VERIFY_ID_TOKEN_SIGNATURE` | `true`            | Set to `false` to skip the ID token signature check, for a provider whose tokens cannot be checked. See [the ID token signature](#the-id-token-signature). |
-| `OIDC_LINK_BY_EMAIL`             | `false`           | `true` (lower case) connects a provider sign-in to the account with the same verified email. See below.                                                    |
+| `OIDC_LINK_BY_EMAIL`             | `false`           | Set to `true` to connect a provider sign-in to the account with the same verified email. See below.                                                        |
+
+The two on/off variables take `true`, `yes`, `on` or `1` for on, and `false`,
+`no`, `off` or `0` for off, in upper or lower case. Any other value is ignored:
+`OIDC_LINK_BY_EMAIL` stays off and `OIDC_VERIFY_ID_TOKEN_SIGNATURE` stays on.
 
 ### Image storage (assets)
 
@@ -372,14 +376,16 @@ Codex checks the signature of every ID token:
 - A token signed with the provider's own keys (RS256, ES256, EdDSA and the
   like) is checked against the key list at the discovery document's
   `jwks_uri`. That address must be reachable from the app, must be `https://`
-  (plain `http://` only when `OIDC_ISSUER` is itself a loopback address), and
-  must answer `200` directly, without a redirect. The keys are cached for ten
+  (plain `http://` only when both it and `OIDC_ISSUER` are loopback
+  addresses), and must answer `200` directly, without a redirect. The keys are cached for ten
   minutes and fetched again when a token names a key Codex has not seen. If
   the key list cannot be fetched, Codex keeps using the keys from the last
   fetch that worked for up to an hour after that fetch, and asks for the list
   again at most every 30 seconds. Past that hour, sign-ins through the
   provider are refused until it answers again.
-- RSA keys shorter than 2048 bits are refused.
+- Codex takes public RSA keys of 2048 bits or more, EC keys on P-256, P-384
+  or P-521, and Ed25519 keys. Ed448 and secp256k1 (ES256K) keys are not
+  supported, and a shorter RSA key is refused.
 - A token signed with the client secret (HS256, HS384 or HS512) needs
   `OIDC_CLIENT_SECRET` set to the same secret. Some providers sign HS256
   tokens with a key of their own rather than the client secret (Keycloak
@@ -390,10 +396,15 @@ Codex checks the signature of every ID token:
 
 When the check fails, the sign-in is refused and the app logs `login.failed`
 (`oidc.link_failed` when connecting an account) with `code` set to
-`bad_signature`, `jwks_unavailable`, `alg_not_allowed` or `invalid_claims`,
-and a `hint` saying what to change. When the provider lists only HS
-algorithms and `OIDC_CLIENT_SECRET` is unset, the app also logs
-`oidc.id_token_uncheckable` once, when it first reads the discovery document.
+`bad_signature`, `jwks_unavailable` (the key list cannot be read),
+`unusable_key` (the key list was read, but the key the token names cannot be
+used), `alg_not_allowed` or `invalid_claims`, and a `hint` saying what to
+change. The app also logs `oidc.id_token_uncheckable` once, when it first
+reads the discovery document, when it can tell the check will fail: with
+`reason` set to `no_client_secret` when the provider lists only HS algorithms
+and `OIDC_CLIENT_SECRET` is unset, and to `no_key_list` when the provider
+lists a public-key algorithm but its `jwks_uri` is missing or is a plain
+`http://` address Codex will not use.
 
 If the provider's tokens cannot be checked (it signs with a secret Codex does
 not have, or publishes no key list), set `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false`
@@ -420,9 +431,12 @@ invalid setting), the address answers `404`.
 
 - The provider calls this address from its own server, so the app must be
   reachable from the provider, not only from people's browsers.
-- When a logout arrives, Codex signs that account out of **every** browser,
-  not just the one that signed in through the provider: Codex does not record
-  which provider session a Codex session came from. Connected apps and
+- When a logout arrives, Codex signs that account out of **every** browser
+  where it signed in before the provider issued the logout (allowing 30
+  seconds for clock drift), not just the one that signed in through the
+  provider: Codex does not record which provider session a Codex session came
+  from. A sign-in after that is left alone, so a logout that arrives late
+  does not end it. Connected apps and
   personal access tokens keep working, as they do when someone signs out.
 - The logout token must include the person's `sub` (most providers send it).
   A token with only a `sid` is refused with `400`, so the provider can show
@@ -600,16 +614,22 @@ take a fresh dump first if there is anything live worth keeping.
    when restoring onto a new server, pass `--from-env`: the script then
    ignores the panel settings and uses only the `BACKUP_S3_*` variables,
    which you can set for this one run. A bare `-e NAME` passes the value
-   from your shell, so the secret key stays out of your shell history:
+   from your shell, so the secret key stays out of your shell history. The
+   parentheses run it all in a subshell, so the key is gone from your shell
+   afterwards: Compose prefers a shell variable over `.env`, and a later
+   `docker compose up -d` in the same shell would otherwise give the app and
+   worker the old bucket's secret key, and every backup would fail.
 
    ```bash
-   read -rs BACKUP_S3_SECRET_ACCESS_KEY  # type the secret key, then Enter
-   export BACKUP_S3_SECRET_ACCESS_KEY
-   docker compose run --rm \
-     -e BACKUP_S3_ENDPOINT=https://s3.example.com -e BACKUP_S3_REGION=auto \
-     -e BACKUP_S3_BUCKET=old-bucket -e BACKUP_S3_PREFIX=codex-backups \
-     -e BACKUP_S3_ACCESS_KEY_ID=old-key-id -e BACKUP_S3_SECRET_ACCESS_KEY \
-     app node scripts/restore-backup.ts --from-env latest
+   (
+     read -rs BACKUP_S3_SECRET_ACCESS_KEY  # type the secret key, then Enter
+     export BACKUP_S3_SECRET_ACCESS_KEY
+     docker compose run --rm \
+       -e BACKUP_S3_ENDPOINT=https://s3.example.com -e BACKUP_S3_REGION=auto \
+       -e BACKUP_S3_BUCKET=old-bucket -e BACKUP_S3_PREFIX=codex-backups \
+       -e BACKUP_S3_ACCESS_KEY_ID=old-key-id -e BACKUP_S3_SECRET_ACCESS_KEY \
+       app node scripts/restore-backup.ts --from-env latest
+   )
    ```
 
    With the repository's `compose.yaml`, any `BACKUP_S3_*` variable you leave
@@ -717,7 +737,7 @@ restore a dump from the old server's backup bucket into it. Do not run
    links, also stop working. Keep `ORIGIN` the same too: passkeys belong to
    the domain, so a new domain means everyone signs in another way and adds
    their passkeys again, and a sign-in provider needs the new redirect URI
-   registered.
+   (and back-channel logout URI, if you set one) registered.
 
 4. Move the images. They live in the asset bucket, not in the dump. An
    external bucket (S3, B2, R2) needs no copy: point the new server at the
@@ -746,14 +766,24 @@ restore a dump from the old server's backup bucket into it. Do not run
    the old server, first follow the MinIO to RustFS steps under "Updating"
    below, or copy the buckets to an external bucket with `rclone`.
 
-5. On the new server, start only the database (and `rustfs` if your backups
-   are in the bundled bucket), restore, then start the rest:
+5. On the new server, start only the database, restore, then start the app
+   on its own:
 
    ```bash
    docker compose up -d db
    docker compose run --rm app node scripts/restore-backup.ts latest
-   docker compose up -d
+   docker compose up -d app
    ```
+
+   If your backups are in the bundled bucket, start it with the database
+   (`docker compose up -d db rustfs`). On a database the app has not started
+   on yet, the script first prints `Could not read configuration from the database (...);
+falling back to the BACKUP_S3_* environment variables.` That is expected:
+   the tables do not exist until the app starts.
+
+   Then, as at the end of the restore drill, open **Admin > Backups** and set
+   this server's own bucket and prefix again if it shows the old server's.
+   Only then start everything else with `docker compose up -d`.
 
    If you already started the new server, run `docker compose stop app worker`
    first. A running worker with the old `BACKUP_S3_*` values can back up the
@@ -797,7 +827,9 @@ logged there and shown in the admin panel's run history.
 
 ## Updating
 
-Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" below first.
+Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" below first. Updating
+to 4.2.1 or later with sign-in through a provider? Read "Updating to 4.2.x"
+below first.
 
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are
@@ -853,6 +885,36 @@ your objects across before switching, or uploaded images will not load:
    `docker compose up -d --remove-orphans` to stop MinIO.
 4. Once images load, remove the old volume with
    `docker volume rm codex_minio-data`.
+
+### Updating to 4.2.x: ID token signatures are checked
+
+From 4.2.1, Codex checks the signature of the ID token the provider sends at
+every sign-in (see [the ID token signature](#the-id-token-signature)). This is
+on by default. Most providers pass the check with no change, but two setups
+that worked on 4.2.0 are refused:
+
+- a public client (no `OIDC_CLIENT_SECRET`) whose provider signs ID tokens
+  with HS256, and
+- a provider that signs HS256 ID tokens with a key of its own rather than the
+  client secret, as Keycloak does with a realm HMAC key.
+
+People whose account was made through the provider have no password, so
+check this before you update. After updating, sign in once through the
+provider. If it is refused, the app logs `login.failed` with a `code` and a
+`hint`, and at start may log `oidc.id_token_uncheckable`. Give the provider an
+RS256 signing key (or set `OIDC_CLIENT_SECRET` when the provider signs with
+the client secret), or set `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false` while you
+fix it.
+
+4.2.1 also adds `OIDC_LINK_BY_EMAIL` (off unless set) and back-channel logout.
+The repository's `compose.yaml` passes the new variables to the app. With a
+compose file of your own, such as the minimal one in the README, add the ones
+you set to the app service's `environment`:
+
+```yaml
+OIDC_VERIFY_ID_TOKEN_SIGNATURE: ${OIDC_VERIFY_ID_TOKEN_SIGNATURE:-}
+OIDC_LINK_BY_EMAIL: ${OIDC_LINK_BY_EMAIL:-}
+```
 
 ### Updating to 4.0.0: change the database image first
 

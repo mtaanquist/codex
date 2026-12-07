@@ -66,6 +66,27 @@ function logout(token: string) {
 	return post(new URLSearchParams({ logout_token: token }).toString());
 }
 
+// A form sent as a stream with no Content-Length, as a chunked request is.
+// onPull counts the chunks the route asks for.
+async function postStream(chunks: Uint8Array[], onPull: () => void = () => {}) {
+	let next = 0;
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			onPull();
+			if (next < chunks.length) controller.enqueue(chunks[next++]);
+			else controller.close();
+		}
+	});
+	const request = new Request('https://codex.test/login/oidc/backchannel-logout', {
+		method: 'POST',
+		headers: { 'content-type': 'application/x-www-form-urlencoded' },
+		body,
+		duplex: 'half'
+	} as RequestInit);
+	expect(request.headers.get('content-length')).toBeNull();
+	return await (route.POST as unknown as (e: unknown) => Promise<Response>)({ request });
+}
+
 async function makeUser(email: string) {
 	const [user] = await db
 		.insert(users)
@@ -127,6 +148,7 @@ beforeEach(async () => {
 	provider.keys = [firstKey];
 	provider.signingKey = firstKey;
 	provider.extraJwks = [];
+	provider.jwksHold = null;
 	provider.hmacAlg = 'HS256';
 	provider.hmacSecret = null;
 	logs = [];
@@ -164,6 +186,49 @@ describe('a valid logout token', () => {
 		expect(logoutLogs()).toEqual([
 			expect.objectContaining({ outcome: 'ended', userId: alice, sessions: 2 })
 		]);
+	});
+
+	it('leaves alone a session made after the token was issued', async () => {
+		const alice = await makeUser('alice@example.com');
+		await connect(alice, 'alice-sub');
+		const now = Math.floor(Date.now() / 1000);
+		const before = await createSession(db, alice);
+		await db
+			.update(sessions)
+			.set({ createdAt: new Date((now - 200) * 1000) })
+			.where(eq(sessions.id, before.id));
+		// Made after the token's iat, past the clock allowance: the token comes
+		// late, after the person signed in again.
+		const after = await createSession(db, alice);
+		const response = await logout(provider.logoutToken({ sub: 'alice-sub', iat: now - 120 }));
+		expect(response.status).toBe(200);
+		const rows = await db
+			.select({ id: sessions.id, revokedAt: sessions.revokedAt })
+			.from(sessions)
+			.where(eq(sessions.userId, alice));
+		const revoked = new Map(rows.map((row) => [row.id, row.revokedAt !== null]));
+		expect(revoked.get(before.id)).toBe(true);
+		expect(revoked.get(after.id)).toBe(false);
+		expect(logoutLogs()).toEqual([expect.objectContaining({ outcome: 'ended', sessions: 1 })]);
+	});
+
+	it('ends a session made within the clock allowance after its iat', async () => {
+		const alice = await makeUser('alice@example.com');
+		await connect(alice, 'alice-sub');
+		await createSession(db, alice);
+		const iat = Math.floor(Date.now() / 1000) - 20;
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub', iat }))).status).toBe(200);
+		expect(await liveSessions(alice)).toBe(0);
+	});
+
+	it('takes a form sent without a Content-Length', async () => {
+		const alice = await makeUser('alice@example.com');
+		await connect(alice, 'alice-sub');
+		await createSession(db, alice);
+		const body = new URLSearchParams({ logout_token: provider.logoutToken({ sub: 'alice-sub' }) });
+		const response = await postStream([new TextEncoder().encode(body.toString())]);
+		expect(response.status).toBe(200);
+		expect(await liveSessions(alice)).toBe(0);
 	});
 
 	it('is taken with a sid as well as a sub, with no typ, or with a generic typ', async () => {
@@ -300,6 +365,19 @@ describe('refusals', () => {
 			await (route.POST as unknown as (e: unknown) => Promise<Response>)({ request })
 		);
 		expect(logoutLogs()).toEqual([expect.objectContaining({ reason: 'too_large' })]);
+	});
+
+	it('stops reading a body without a Content-Length once it passes 64 KiB', async () => {
+		const chunk = new Uint8Array(16 * 1024).fill(0x61);
+		let pulled = 0;
+		const response = await postStream(
+			Array.from({ length: 64 }, () => chunk),
+			() => pulled++
+		);
+		await expectRefused(response);
+		expect(logoutLogs()).toEqual([expect.objectContaining({ reason: 'too_large' })]);
+		// 64 KiB is four chunks; the fifth goes past it, and nothing after.
+		expect(pulled).toBeLessThanOrEqual(6);
 	});
 
 	it('refuses a token without the logout event, or with a malformed one', async () => {
@@ -467,12 +545,64 @@ describe('the key list, rotated', () => {
 		provider.signingKey = makeSigningKey('ES256', 'broken');
 		await expectRefused(await logout(provider.logoutToken({ sub: 'alice-sub' })));
 		expect(jwksHits()).toBe(before);
+		expect(logoutLogs().at(-1)).toMatchObject({ code: 'unusable_key' });
 		// A new key at the provider is still fetched at once.
 		const keyC = makeSigningKey();
 		provider.keys = [firstKey, keyC];
 		provider.signingKey = keyC;
 		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
 		expect(jwksHits()).toBe(before + 1);
+	});
+});
+
+// One request's key that cannot be used, while another request is fetching
+// the list, is not a failure to read the list (#2174).
+describe('the key list, fetched while other tokens are checked', () => {
+	const jwksHits = () => provider.hits.get('/jwks') ?? 0;
+
+	it('does not count a key error during another request fetch as the list failing', async () => {
+		vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+		const alice = await makeUser('alice@example.com');
+		await connect(alice, 'alice-sub');
+		provider.signingAlgs = ['RS256', 'ES256'];
+		configure(provider);
+		provider.extraJwks = [
+			{ kty: 'EC', crv: 'P-256', x: 'AAAA', y: 'AAAA', kid: 'broken', alg: 'ES256', use: 'sig' }
+		];
+		expect((await logout(provider.logoutToken({ sub: 'alice-sub' }))).status).toBe(200);
+		vi.setSystemTime(Date.now() + 40 * 1000);
+
+		// The provider rotates to key C, and its key list answers slowly.
+		const keyC = makeSigningKey();
+		provider.keys = [firstKey, keyC];
+		let release!: () => void;
+		provider.jwksHold = new Promise<void>((resolve) => (release = resolve));
+		const before = jwksHits();
+		// A token for the broken key, and at the same time one for key C,
+		// which starts a fetch of the list.
+		provider.signingKey = makeSigningKey('ES256', 'broken');
+		const broken = logout(provider.logoutToken({ sub: 'alice-sub' }));
+		provider.signingKey = keyC;
+		const rotated = logout(provider.logoutToken({ sub: 'alice-sub' }));
+		for (let i = 0; jwksHits() === before && i < 200; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		expect(jwksHits()).toBe(before + 1);
+		// The broken key is refused for that key alone.
+		await expectRefused(await broken);
+		// A second token for key C waits on the same fetch, rather than being
+		// turned away as if the list were down.
+		const alsoRotated = logout(provider.logoutToken({ sub: 'alice-sub' }));
+		release();
+		expect((await rotated).status).toBe(200);
+		expect((await alsoRotated).status).toBe(200);
+		expect(jwksHits()).toBe(before + 1);
+		expect(logoutLogs().map((entry) => entry.code ?? entry.outcome)).toEqual([
+			'ended',
+			'unusable_key',
+			'ended',
+			'ended'
+		]);
 	});
 });
 

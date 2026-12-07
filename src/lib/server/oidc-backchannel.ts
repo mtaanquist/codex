@@ -9,9 +9,9 @@ import { JWT_CLOCK_TOLERANCE_SECONDS, ProviderJwtError, verifyProviderJwt } from
 // OpenID Connect Back-Channel Logout 1.0: the provider posts a signed logout
 // token when someone's session there ends, and Codex signs that account out.
 // Codex keeps no link between its sessions and the provider's (no sid), so a
-// token is matched on its sub, and every Codex session of the account ends,
-// the same as signing out in each browser. Outside apps and personal access
-// tokens are separate credentials and stay.
+// token is matched on its sub, and every Codex session of the account made
+// before the token was issued ends, the same as signing out in each browser.
+// Outside apps and personal access tokens are separate credentials and stay.
 
 export const BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
 
@@ -27,6 +27,8 @@ export type LogoutToken = {
 	subject: string | null;
 	sid: string | null;
 	jti: string;
+	// When the provider issued it (iat), in seconds since the epoch.
+	issuedAt: number;
 };
 
 // typ values a logout token may carry. RFC 8725 explicit typing says
@@ -97,7 +99,7 @@ export async function verifyLogoutToken(
 	const subject = text(payload.sub);
 	const sid = text(payload.sid);
 	if (subject === null && sid === null) throw invalid('The token has neither a sub nor a sid.');
-	return { issuer: payload.iss!, subject, sid, jti: payload.jti };
+	return { issuer: payload.iss!, subject, sid, jti: payload.jti, issuedAt: payload.iat! };
 }
 
 // ---------- Replay ----------
@@ -148,16 +150,23 @@ export type LogoutOutcome =
 	// No account is connected to that identity: nothing to do.
 	| { status: 'unknown_subject' };
 
-// Signs out the account connected to (issuer, subject), if any.
+// Signs out the account connected to (issuer, subject), if any: the sessions
+// made up to issuedAt (seconds), give or take the clock tolerance. A token that
+// arrives late (a provider retrying, or a queue) then leaves alone a session
+// the person made after it, such as the sign-in that ended the provider
+// session the token is about.
 export async function endSessionsForIdentity(
 	db: Database,
 	issuer: string,
-	subject: string
+	subject: string,
+	issuedAt: number
 ): Promise<LogoutOutcome> {
 	const [row] = await db
 		.select({ userId: userIdentities.userId })
 		.from(userIdentities)
 		.where(and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject)));
 	if (!row) return { status: 'unknown_subject' };
-	return { status: 'ended', userId: row.userId, sessions: await revokeAllSessions(db, row.userId) };
+	const createdBy = new Date((issuedAt + JWT_CLOCK_TOLERANCE_SECONDS) * 1000);
+	const ended = await revokeAllSessions(db, row.userId, createdBy);
+	return { status: 'ended', userId: row.userId, sessions: ended };
 }

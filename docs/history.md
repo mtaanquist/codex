@@ -10,6 +10,38 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.2.x staging review, round 1 (2026-12-07, `fix/v4-2-x-round1`, #2164,
+#2169 to #2174). A back-channel logout now ends only the sessions made up to
+the token's `iat` plus the 30-second clock tolerance (`revokeAllSessions`
+takes a `createdBy`), so a token delivered late (a provider retrying, or
+ending the old session when the person signs in again with `prompt=login`)
+leaves the newer sign-in alone. The logout body is read with a running count
+and refused past 64 KiB, so a chunked body with no Content-Length is no
+longer read up to `BODY_SIZE_LIMIT`. Telling a failed key list read from a
+key that cannot be used no longer compares a per-set fetch counter, which a
+concurrent request's fetch could move: the key list `customFetch` now checks
+the answer the way jose would (status 200, JSON, a key set) and throws a
+`KeyListError` for any failure, and jose hands that same error to every call
+waiting on the read, so the error alone says which it was. A key that cannot
+be used (private, malformed, an unsupported curve) gets its own reason,
+`unusable_key`, with a hint about key types, instead of `jwks_unavailable`
+and "make the key list reachable"; it does not trigger the one-off re-read,
+which is kept for `bad_signature`. Discovery also warns (`no_key_list`) when
+the provider lists a public-key algorithm and its `jwks_uri` is missing or
+plain http away from this machine. `OIDC_LINK_BY_EMAIL` and
+`OIDC_VERIFY_ID_TOKEN_SIGNATURE` now share one parser, `envSwitch` (true, yes,
+on, 1 and false, no, off, 0, any case; anything else is null), each falling
+back to its safe default, so `OIDC_LINK_BY_EMAIL=1` or `TRUE` now turns
+linking on where #2145 took only the exact `true`. Docs: the restore drill
+runs the secret key prompt in a subshell, since Compose prefers a shell
+variable over `.env` and a later `up -d` gave the app the old bucket's key;
+SELF-HOSTING.md gains "Updating to 4.2.x" for the signature check (on by
+default, refusing a public client with HS256 and Keycloak's realm-key HS256);
+the move steps start the app alone first to fix Admin > Backups. Not done:
+restart-free switching (the issue suggested saying no restart is needed, but
+the switches are environment variables, which a container only picks up when
+it is recreated).
+
 v4.2.x back-channel logout (2026-12-07, `feat/oidc-backchannel-logout`,
 #2142, #2163). The provider posts a logout token to
 `/login/oidc/backchannel-logout` (OpenID Connect Back-Channel Logout 1.0).
@@ -125,8 +157,8 @@ HS384/HS512, and the round trips cover each case above, including rotation
 (the clock is moved past jose's thirty-second cooldown). openid-client already
 checks the algorithm against the provider's list for ID tokens, so the list
 check in the verifier matters mostly for the logout tokens #2142 will pass
-through it. Not done: serving stale keys while the key list is down (beyond
-the ten-minute cache, sign-ins are refused). jose refuses RSA keys under 2048
+through it. Serving the last good keys while the key list is down came with
+#2163 (see the back-channel logout note above). jose refuses RSA keys under 2048
 bits, so a provider with only such a key fails sign-in with `bad_signature`.
 
 Restore from the environment's bucket (v4.2.x, `fix/restore-source-bucket`,

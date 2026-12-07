@@ -236,6 +236,21 @@ describe('connecting a provider', () => {
 		expect(failed).toMatchObject({ reason: 'provider_response', code: 'bad_signature' });
 	});
 
+	it('with the check turned off, connects on a forged token while the key list is down', async () => {
+		const userId = await makeUser('switch-off-link@example.com');
+		process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE = 'false';
+		provider.forgeIdTokens = 'other-key';
+		provider.jwksStatus = 503;
+		try {
+			expect(await connectAs(userId, { sub: 'sub-switch-off' })).toEqual(linked('linked'));
+		} finally {
+			delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
+			provider.forgeIdTokens = null;
+			provider.jwksStatus = 0;
+		}
+		expect(await identitiesOf(userId)).toHaveLength(1);
+	});
+
 	it('leaves the result in a cookie the Security page can read and clear', async () => {
 		const userId = await makeUser('flash@example.com');
 		const { jar, authorizeUrl } = await startConnect(userId);

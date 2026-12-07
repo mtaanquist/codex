@@ -93,6 +93,11 @@ export type FakeProvider = {
 	signingAlgs: string[] | null;
 	// Answer the key list with this status instead of the keys (0 for normal).
 	jwksStatus: number;
+	// Hold each key list answer back until this settles (null for at once).
+	jwksHold: Promise<void> | null;
+	// The jwks_uri discovery names: undefined for this provider's own, null to
+	// leave it out.
+	jwksUri: string | null | undefined;
 	// Hold the userinfo answer back this long (0 for at once).
 	userinfoDelayMs: number;
 	// Every id_token and code issued, so a test can check none were logged.
@@ -210,6 +215,8 @@ export async function startFakeProvider(
 		forgeIdTokens: null,
 		signingAlgs: null,
 		jwksStatus: 0,
+		jwksHold: null,
+		jwksUri: undefined,
 		userinfoDelayMs: 0,
 		issued: [],
 		authorize: (authorizationUrl, claims, userinfo) =>
@@ -278,7 +285,9 @@ export async function startFakeProvider(
 				authorization_endpoint: `${provider.issuer}/authorize`,
 				token_endpoint: `${provider.issuer}/token`,
 				userinfo_endpoint: `${provider.issuer}/userinfo`,
-				jwks_uri: `${provider.issuer}/jwks`,
+				...(provider.jwksUri === null
+					? {}
+					: { jwks_uri: provider.jwksUri ?? `${provider.issuer}/jwks` }),
 				response_types_supported: ['code'],
 				subject_types_supported: ['public'],
 				...(provider.signingAlgs?.length === 0
@@ -322,6 +331,7 @@ export async function startFakeProvider(
 			return res.end();
 		}
 		if (path === '/jwks') {
+			if (provider.jwksHold) await provider.jwksHold;
 			if (provider.jwksStatus) return json(provider.jwksStatus, { error: 'down' });
 			return json(200, { keys: [...provider.keys.map(publicJwk), ...provider.extraJwks] });
 		}

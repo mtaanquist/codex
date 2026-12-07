@@ -49,6 +49,7 @@ const { SESSION_COOKIE, verifyCredentials } = await import('#lib/server/auth');
 const { reserveToken } = await import('../../src/lib/server/tokens');
 const startRoute = await import('../../src/routes/login/oidc/+server');
 const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
+const logoutRoute = await import('../../src/routes/login/oidc/backchannel-logout/+server');
 
 let provider: FakeProvider;
 const ENV_KEYS = [
@@ -185,14 +186,6 @@ afterEach(() => {
 });
 
 describe('the setting', () => {
-	it('is off unless set to exactly true', () => {
-		const base = { OIDC_ISSUER: 'https://id.example.com', OIDC_CLIENT_ID: 'c', APP_SECRET: 's' };
-		expect(oidc.oidcSettings(base)?.linkByEmail).toBe(false);
-		expect(oidc.oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: '1' })?.linkByEmail).toBe(false);
-		expect(oidc.oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: 'yes' })?.linkByEmail).toBe(false);
-		expect(oidc.oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: 'true' })?.linkByEmail).toBe(true);
-	});
-
 	it('off: a verified matching email is not linked, as before', async () => {
 		configure(provider, null);
 		const userId = await makeUser('writer@example.com');
@@ -467,13 +460,15 @@ describe('what a link ends', () => {
 
 // Waits until some backend of this database is waiting on a lock.
 async function waitForLockWait() {
-	for (let i = 0; i < 200; i++) {
+	// At most two seconds, well inside the test's own timeout, so a wait that
+	// never comes fails here with this message.
+	for (let i = 0; i < 100; i++) {
 		const { rows } = await pool.query(
 			`select 1 from pg_stat_activity
 			 where datname = current_database() and wait_event_type = 'Lock'`
 		);
 		if (rows.length > 0) return;
-		await new Promise((resolve) => setTimeout(resolve, 25));
+		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 	throw new Error('no backend waited on a lock');
 }
@@ -488,6 +483,8 @@ describe('the email to the account owner', () => {
 		expect(message.to).toBe('writer@example.com');
 		expect(message.subject).toBe('Test ID was connected to your account');
 		expect(message.text).toContain('Account > Security');
+		expect(message.text).toContain('signed it out on your other devices');
+		expect(message.text).toContain('personal access tokens');
 	});
 
 	it('is not queued without mail', async () => {
@@ -502,5 +499,26 @@ describe('the email to the account owner', () => {
 		const userId = await makeUser('writer@example.com');
 		expect((await signIn(verified())).location).toBe('/');
 		expect(await sessionCount(userId)).toBe(1);
+	});
+});
+
+describe('a back-channel logout', () => {
+	it('signs out an account that was connected by email', async () => {
+		const userId = await makeUser('writer@example.com');
+		expect((await signIn(verified())).location).toBe('/');
+		expect(await sessionCount(userId)).toBe(1);
+		const request = new Request('https://codex.test/login/oidc/backchannel-logout', {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				logout_token: provider.logoutToken({ sub: 'sub-1' })
+			}).toString()
+		});
+		const response = await (logoutRoute.POST as unknown as (e: unknown) => Promise<Response>)({
+			request
+		});
+		expect(response.status).toBe(200);
+		const live = await db.select().from(sessions).where(eq(sessions.userId, userId));
+		expect(live.map((row) => row.revokedAt)).toEqual([expect.any(Date)]);
 	});
 });

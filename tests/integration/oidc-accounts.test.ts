@@ -584,6 +584,28 @@ describe('confirming with the provider', () => {
 		expect(failed).toMatchObject({ reason: 'provider_response', code: 'bad_signature' });
 	});
 
+	it('with the check turned off, confirms on a forged token while the key list is down', async () => {
+		const me = await signedInUser('switch-off-reauth@example.com', 'switch-off-sub');
+		process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE = 'false';
+		provider.forgeIdTokens = 'other-key';
+		provider.jwksStatus = 503;
+		try {
+			const { location, jar } = await confirm(me.locals, {
+				sub: 'switch-off-sub',
+				auth_time: now()
+			});
+			expect(location).toBe('/account/security');
+			expect(jar.get(REAUTH_RESULT_COOKIE)).toBeUndefined();
+			expect(
+				reauthGrantExpiry(jar.get(REAUTH_GRANT_COOKIE), me.userId, me.sessionId)
+			).not.toBeNull();
+		} finally {
+			delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
+			provider.forgeIdTokens = null;
+			provider.jwksStatus = 0;
+		}
+	});
+
 	it('goes back to the account page it started from, and only to one', async () => {
 		const me = await signedInUser('apps@example.com', 'apps-sub');
 		const claims = { sub: 'apps-sub', auth_time: now() };
