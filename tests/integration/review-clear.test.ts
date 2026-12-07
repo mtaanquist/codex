@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
@@ -141,6 +141,17 @@ async function seed() {
 	return { open, resolved, pending, rejected, elsewhere };
 }
 
+// The page-load cutoff as of now. reviewSeenCutoff also moves back to the
+// oldest open transaction of any other session in the database, so a
+// connection left open elsewhere in the run would make these tests keep notes
+// they expect cleared (#2150). Only the in-flight test needs that part.
+async function seenNow(): Promise<string> {
+	const { rows } = await db.execute<{ at: string }>(
+		sql`select to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at`
+	);
+	return rows[0].at;
+}
+
 const threadIds = async () =>
 	(await db.select({ id: reviewThreads.id }).from(reviewThreads)).map((row) => row.id).sort();
 const suggestionIds = async () =>
@@ -163,7 +174,7 @@ describe('clearReviews', () => {
 
 	it('keeps notes and replies posted after the page was read', async () => {
 		const seeded = await seed();
-		const seenAt = await reviewSeenCutoff(db);
+		const seenAt = await seenNow();
 		const fresh = await thread(storyId, sceneId, 'Posted since.');
 		const late = await suggestion('brown');
 		await addComment(db, {
@@ -209,14 +220,14 @@ describe('clearReviews', () => {
 			.select({ id: reviewThreads.id })
 			.from(reviewThreads)
 			.where(eq(reviewThreads.suggestionId, seeded.pending));
-		await clearReviews(db, storyId, 'finished', await reviewSeenCutoff(db));
+		await clearReviews(db, storyId, 'finished', await seenNow());
 		expect(await threadIds()).toEqual([seeded.open, pendingThread.id, seeded.elsewhere].sort());
 		expect(await suggestionIds()).toEqual([seeded.pending]);
 	});
 
 	it('clears everything on the story and nothing on other stories', async () => {
 		const seeded = await seed();
-		await clearReviews(db, storyId, 'all', await reviewSeenCutoff(db));
+		await clearReviews(db, storyId, 'all', await seenNow());
 		expect(await threadIds()).toEqual([seeded.elsewhere]);
 		expect(await suggestionIds()).toEqual([]);
 		const comments = await db.select({ threadId: reviewComments.threadId }).from(reviewComments);
@@ -226,7 +237,7 @@ describe('clearReviews', () => {
 	it('leaves notes on scenes in the deleted list with those scenes', async () => {
 		const open = await thread();
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
-		await clearReviews(db, storyId, 'all', await reviewSeenCutoff(db));
+		await clearReviews(db, storyId, 'all', await seenNow());
 		expect(await threadIds()).toEqual([open]);
 	});
 
@@ -235,7 +246,7 @@ describe('clearReviews', () => {
 		const saved = await saveDraft(db, authorId, storyId, { label: 'First draft', note: '' });
 		if (!saved.ok) throw new Error(saved.reason);
 		const [before] = await db.select().from(storyDrafts);
-		await clearReviews(db, storyId, 'all', await reviewSeenCutoff(db));
+		await clearReviews(db, storyId, 'all', await seenNow());
 		const [after] = await db.select().from(storyDrafts);
 		expect(after).toEqual(before);
 	});
