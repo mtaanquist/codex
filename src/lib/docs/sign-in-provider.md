@@ -16,6 +16,13 @@ Codex does not ask for your authenticator code after a provider sign-in, even
 if you use two-factor authentication. Signing out of Codex does not sign you
 out of the provider.
 
+Signing out at the provider can sign you out of Codex too, if whoever runs
+this instance has set that up. The same can happen when the provider ends your
+session there for another reason, for example when it runs out or an
+administrator ends it. It then signs you out of Codex in every browser and on
+every device where you were signed in at that moment, not only the one you
+signed out on. Connected apps keep working.
+
 If the page says that no account here is connected to that provider account,
 connect it to your account first (see the next part), or read "New accounts"
 below if you do not have an account yet.
@@ -32,9 +39,18 @@ below if you do not have an account yet.
    on you can use the provider's button on the sign-in page.
 
 Each account here can connect one provider account, and a provider account can
-be connected to only one account here. Codex never connects them
-on its own, even when the email addresses match, so always connect from the
-Security page.
+be connected to only one account here.
+
+Some instances connect the provider for you the first time you use its button,
+when the provider has confirmed the same email address your account here uses.
+You are signed in, and if this instance sends email, you get one saying the
+provider was connected. Any other device signed in to your account is signed
+out, your connected apps and personal access tokens stop working, and sign-in
+links already emailed to you no longer work, so connect your apps again
+afterwards. This never happens for administrator accounts or for
+accounts with two-factor authentication turned on: connect those from the
+Security page. If the sign-in page says no account is connected, connect from
+the Security page too.
 
 ## Disconnect the provider
 
@@ -69,9 +85,10 @@ the page says your email address is not confirmed, confirm it at the provider
 and try again, or sign up here with a password and connect the provider
 afterwards.
 
-If you already have an account with the same email address, the button does not
-sign you in to it. Sign in another way and connect the provider from the
-Security page.
+If you already have an account with the same email address, the button signs
+you in to it only on instances that connect accounts by email (see "Connect the
+provider to your account" above). Otherwise, sign in another way and connect the
+provider from the Security page.
 
 ## Accounts without a password
 

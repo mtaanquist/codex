@@ -3,6 +3,10 @@ import {
 	accountReturnPath,
 	authorizationUrlAllowed,
 	challengeIsFor,
+	envSwitch,
+	idTokenHint,
+	idTokenSignatureCheckOn,
+	ProviderJwtError,
 	OIDC_CHALLENGE_TTL_MS,
 	oidcErrorMessage,
 	oidcLinkMessage,
@@ -332,5 +336,86 @@ describe('userinfoTimeoutFetch', () => {
 		const { seen, base } = capture();
 		await userinfoTimeoutFetch(undefined, base)('https://id.example/userinfo', options);
 		expect(seen[0].signal).toBeUndefined();
+	});
+});
+
+describe('envSwitch', () => {
+	it('reads the on and off words in any case, and nothing else', () => {
+		for (const value of ['true', 'TRUE', ' yes ', 'On', '1']) expect(envSwitch(value)).toBe(true);
+		for (const value of ['false', 'FALSE', ' no ', 'Off', '0'])
+			expect(envSwitch(value)).toBe(false);
+		for (const value of [undefined, '', ' ', 'flase', 'ture', '2', 'enabled']) {
+			expect(envSwitch(value)).toBeNull();
+		}
+	});
+});
+
+describe('the OIDC switches', () => {
+	const base = { OIDC_ISSUER: 'https://id.example', OIDC_CLIENT_ID: 'c', APP_SECRET: 's' };
+
+	it('keeps the ID token check on unless turned off in so many words', () => {
+		expect(idTokenSignatureCheckOn({})).toBe(true);
+		for (const value of ['', 'true', '1', 'yes', 'flase']) {
+			expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: value })).toBe(true);
+		}
+		for (const value of ['false', 'FALSE', ' 0 ', 'no', 'off']) {
+			expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: value })).toBe(false);
+		}
+	});
+
+	it('keeps linking by email off unless turned on in so many words', () => {
+		const link = (value?: string) => oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: value });
+		for (const value of [undefined, '', 'false', 'off', 'ture', 'enabled']) {
+			expect(link(value)?.linkByEmail).toBe(false);
+		}
+		for (const value of ['true', 'TRUE', 'yes', 'on', '1']) {
+			expect(link(value)?.linkByEmail).toBe(true);
+		}
+	});
+
+	it('logs a set value it does not recognise, naming the variable and the words it takes', () => {
+		const warned = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const lines = () => warned.mock.calls.map((call) => JSON.parse(String(call[0])));
+		expect(idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: 'disabled' })).toBe(true);
+		expect(oidcSettings({ ...base, OIDC_LINK_BY_EMAIL: 'active' })?.linkByEmail).toBe(false);
+		expect(lines()).toEqual([
+			expect.objectContaining({
+				event: 'oidc.config_switch_unrecognised',
+				variable: 'OIDC_VERIFY_ID_TOKEN_SIGNATURE',
+				value: 'disabled',
+				using: 'on',
+				hint: expect.stringContaining('false, no, off or 0')
+			}),
+			expect.objectContaining({
+				event: 'oidc.config_switch_unrecognised',
+				variable: 'OIDC_LINK_BY_EMAIL',
+				using: 'off'
+			})
+		]);
+		// Once only, and nothing for an unset, blank or recognised value.
+		idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: 'disabled' });
+		idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: ' ' });
+		idTokenSignatureCheckOn({ OIDC_VERIFY_ID_TOKEN_SIGNATURE: 'off' });
+		idTokenSignatureCheckOn({});
+		expect(warned).toHaveBeenCalledTimes(2);
+		vi.restoreAllMocks();
+	});
+});
+
+describe('idTokenHint', () => {
+	const refused = (alg: string) => new ProviderJwtError('alg_not_allowed', 'not listed', { alg });
+
+	it('asks for the client secret only when none is set', () => {
+		expect(idTokenHint(refused('HS256'), false)).toContain('Set OIDC_CLIENT_SECRET');
+		expect(idTokenHint(refused('HS256'), true)).not.toContain('Set OIDC_CLIENT_SECRET');
+		expect(idTokenHint(refused('HS256'), true)).toContain('algorithms the provider lists');
+		expect(idTokenHint(refused('RS256'), false)).toContain('algorithms the provider lists');
+	});
+
+	it('gives a key that cannot be used its own hint, apart from an unreachable list', () => {
+		const unusable = idTokenHint(new ProviderJwtError('unusable_key', 'private key'), true);
+		expect(unusable).toContain('Check the keys');
+		expect(unusable).not.toContain('reach');
+		expect(idTokenHint(new ProviderJwtError('jwks_unavailable', 'down'), true)).toContain('reach');
 	});
 });

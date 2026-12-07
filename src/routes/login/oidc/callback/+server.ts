@@ -1,7 +1,7 @@
 import { redirect, type Cookies } from '@sveltejs/kit';
 import type { RequestEvent, RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { logEvent } from '#lib/server/log';
+import { errorFields, logEvent } from '#lib/server/log';
 import { notifyAdmins } from '#lib/server/notify';
 import { publicOrigin } from '#lib/server/origin';
 import { rateLimit } from '#lib/server/rate-limit';
@@ -13,7 +13,9 @@ import {
 	sealReauthGrant,
 	type ReauthErrorCode
 } from '#lib/server/reauth';
-import { signupMode } from '#lib/server/settings';
+import { providerConnectedEmail } from '#lib/server/email';
+import { queueEmail } from '#lib/server/jobs';
+import { effectiveSmtp, signupMode } from '#lib/server/settings';
 import { continueSignIn, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from '#lib/server/sign-in';
 import { signupAllowed, signupNotification } from '#lib/server/signup';
 import {
@@ -28,7 +30,9 @@ import {
 	oidcErrorFields,
 	oidcRedirectUri,
 	openOidcChallenge,
+	linkByVerifiedEmail,
 	linkIdentity,
+	oidcSettings,
 	provisionIdentity,
 	signedInDuringFlow,
 	signInWithIdentity,
@@ -155,6 +159,9 @@ export const GET: RequestHandler = async (event) => {
 	const claims = await finish(event, challenge, backToLogin);
 
 	let result = await signInWithIdentity(db, claims.issuer, claims.subject);
+	if (result.status === 'unknown' && (await linkByEmail(event, claims))) {
+		result = await signInWithIdentity(db, claims.issuer, claims.subject);
+	}
 	if (result.status === 'unknown') {
 		await provision(event, claims);
 		result = await signInWithIdentity(db, claims.issuer, claims.subject);
@@ -203,6 +210,53 @@ async function finish(
 				: 'failed'
 		);
 	}
+}
+
+// With OIDC_LINK_BY_EMAIL on, an identity no account is connected to may be
+// connected to the account with the same verified email. Linking is not a
+// sign-up, so the signup mode does not apply. Returns whether to look the
+// identity up again: when it was linked here, and when the link was refused
+// as taken or already_linked, which a callback for the same identity at the
+// same moment can cause. already_linked also covers an account that holds
+// another identity from this provider; looking again then finds nothing, and
+// the sign-in goes on as if the setting were off, as it does for every other
+// refusal.
+async function linkByEmail(event: RequestEvent, claims: OidcClaims): Promise<boolean> {
+	const settings = oidcSettings();
+	if (!settings?.linkByEmail) return false;
+	const ip = event.getClientAddress();
+	const result = await linkByVerifiedEmail(db, claims);
+	if (result.status !== 'linked') {
+		if ('userId' in result) {
+			logEvent('info', 'oidc.email_link_skipped', {
+				reason: result.reason,
+				userId: result.userId,
+				issuer: claims.issuer,
+				ip
+			});
+		}
+		return result.reason === 'taken' || result.reason === 'already_linked';
+	}
+	logEvent('info', 'oidc.linked', {
+		via: 'email',
+		userId: result.userId,
+		identityId: result.identityId,
+		issuer: claims.issuer,
+		ip
+	});
+	// Tell the account's owner, when mail is set up. A failure here is logged
+	// as oidc.link_email_failed and never stops the sign-in.
+	try {
+		if (await effectiveSmtp(db)) {
+			await queueEmail(providerConnectedEmail(result.email, settings.name));
+		}
+	} catch (err) {
+		logEvent('error', 'oidc.link_email_failed', {
+			userId: result.userId,
+			...errorFields(err)
+		});
+	}
+	return true;
 }
 
 // An identity no account is connected to: a new account, if the signup mode

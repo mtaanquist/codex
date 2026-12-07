@@ -498,6 +498,197 @@ official SDK package, but the SDK never names the success headers: the
 docs and are unverified against a live reply, as are the per-model character
 limits. Check them once a key is set up.
 
+v4.2.x staging review, round 2 (2026-12-07, `fix/v4-2-x-round2`, #2176 to
+#2179). The back-channel logout cutoff drops the 30-second tolerance round 1
+added: it now ends sessions made up to the end of the second `iat` names, so
+a provider that ends the old session when someone signs in again, and sends
+the logout a few seconds later, no longer ends the new Codex session. The
+cost is clock agreement in both directions, which SELF-HOSTING.md now says.
+A set OIDC switch that is not an on or off word is logged once
+(`oidc.config_switch_unrecognised`, with the variable, value and accepted
+words); `envSwitch` stays pure and a small `switchFromEnv` does the logging.
+jose checks an RSA key's length and an EC key's curve only while verifying,
+throwing a TypeError that was read as `bad_signature`; a TypeError for a
+public-key algorithm is now `unusable_key`, also when every kid-less key
+tried fails that way. Unlike round 1's `unusable_key` from reading the key,
+this one keeps the one throttled re-read of the list (`keyMayBeStale`), so a
+key fixed under the same kid is picked up at once rather than after jose's
+cache runs out. The logout cutoff compares with `lt` against the start of the
+next second, since Postgres keeps microseconds. Smaller items: back-channel refusals log at `warn` once a
+minute per kind and `info` after that, since anyone can post there; the
+link-by-email notice says to set or change the password before
+disconnecting (an account with no password cannot drop its last provider);
+the restore drill and move steps say a restore can leave Admin > Backups
+empty and backups off; the move's last dump runs in either service; two
+wall-clock waits in parallel test files got longer limits rather than
+moving to the serial project; new tests cover a database failure in the
+logout route (thrown, token not remembered, a resend acts) and a password
+reset link surviving a link by email.
+
+v4.2.x staging review, round 1 (2026-12-07, `fix/v4-2-x-round1`, #2164,
+#2169 to #2174). A back-channel logout now ends only the sessions made up to
+the token's `iat` plus the 30-second clock tolerance (`revokeAllSessions`
+takes a `createdBy`), so a token delivered late (a provider retrying, or
+ending the old session when the person signs in again with `prompt=login`)
+leaves the newer sign-in alone. The logout body is read with a running count
+and refused past 64 KiB, so a chunked body with no Content-Length is no
+longer read up to `BODY_SIZE_LIMIT`. Telling a failed key list read from a
+key that cannot be used no longer compares a per-set fetch counter, which a
+concurrent request's fetch could move: the key list `customFetch` now checks
+the answer the way jose would (status 200, JSON, a key set) and throws a
+`KeyListError` for any failure, and jose hands that same error to every call
+waiting on the read, so the error alone says which it was. A key that cannot
+be used (private, malformed, an unsupported curve) gets its own reason,
+`unusable_key`, with a hint about key types, instead of `jwks_unavailable`
+and "make the key list reachable"; it does not trigger the one-off re-read,
+which is kept for `bad_signature`. Discovery also warns (`no_key_list`) when
+the provider lists a public-key algorithm and its `jwks_uri` is missing or
+plain http away from this machine. `OIDC_LINK_BY_EMAIL` and
+`OIDC_VERIFY_ID_TOKEN_SIGNATURE` now share one parser, `envSwitch` (true, yes,
+on, 1 and false, no, off, 0, any case; anything else is null), each falling
+back to its safe default, so `OIDC_LINK_BY_EMAIL=1` or `TRUE` now turns
+linking on where #2145 took only the exact `true`. Docs: the restore drill
+runs the secret key prompt in a subshell, since Compose prefers a shell
+variable over `.env` and a later `up -d` gave the app the old bucket's key;
+SELF-HOSTING.md gains "Updating to 4.2.x" for the signature check (on by
+default, refusing a public client with HS256 and Keycloak's realm-key HS256);
+the move steps start the app alone first to fix Admin > Backups. Not done:
+restart-free switching (the issue suggested saying no restart is needed, but
+the switches are environment variables, which a container only picks up when
+it is recreated).
+
+v4.2.x back-channel logout (2026-12-07, `feat/oidc-backchannel-logout`,
+#2142, #2163). The provider posts a logout token to
+`/login/oidc/backchannel-logout` (OpenID Connect Back-Channel Logout 1.0).
+The patch line takes no migrations, so there is no session-to-`sid` link:
+the token is matched on (issuer, `sub`) in `user_identities` and every live
+session of that account is revoked. Revoking outside apps and personal tokens
+too (`endOtherAccess`) was considered and left out: a provider logout ends a
+browser sign-in, and those credentials were never tied to it, so the logout
+does what a sign-out does. A `sid`-only token gets 400, not a silent 200,
+since the spec's 200 means the logout was done; registering
+`backchannel_logout_session_required` makes no difference, as the `sid` is
+ignored whenever a `sub` is present. The token's `typ` may be `logout+jwt`,
+`JWT` or absent (section 2.6 does not require explicit typing, and an ID
+token is kept out by the events and `nonce` checks); an explicit other type
+is refused. `exp` is optional in older providers, so `iat` must be at most
+five minutes old, and a `jti` already acted on within that window gets 200
+with nothing done (a 400 at first, but a provider that lost the first 200 and
+resent would then mark a done logout failed), from an in-memory map capped at
+10,000 entries, remembered for the age plus twice the clock tolerance and a
+minute (per process; a repeat on another
+replica only signs the same account out again). A `jti` is remembered only
+after the logout is done, so a provider can resend after a failure. No rate
+limit: one would risk dropping real logouts, and the key list refetch is
+bounded instead. That is #2163, from the #2160 review: jose keeps no failure
+time and stops using its keys after ten minutes even when a refetch fails, so
+while the key list was down every post would have made the app fetch it.
+`keySet` now records the last failure and does not fetch again for 30
+seconds, and while the list is down it verifies with the keys of the last
+fetch that worked, for up to an hour after that fetch. Whether a call fetched
+is read from jose itself: a counting `customFetch` for an attempt, and
+`coolingDown` turning on for a fetch that worked, so a key that cannot be
+imported from a fresh cache, or a cache hit, neither marks a failure nor
+moves the hour. With several audiences the token must carry `azp` naming the
+client, as an ID token must. The same review's other point:
+the `alg_not_allowed` hint now says to set `OIDC_CLIENT_SECRET` only when it
+is unset. RP-initiated logout (signing out of Codex also ending the provider
+session) stays out of scope.
+
+Provider sign-in linked to an existing account by verified email (2026-12-07,
+`feat/oidc-link-by-email`, #2145, follow-up to #2043). Opt-in
+`OIDC_LINK_BY_EMAIL=true` (only that exact value turns it on). The callback
+tries it after `signInWithIdentity` finds no identity and before `provision`,
+so linking ignores the signup mode (it makes no account).
+`linkByVerifiedEmail` normalises the claim with `providerEmail` (trim,
+lowercase, as sign-up stores it), needs `emailVerified === true` (already a
+strict boolean from `finishOidcFlow`, including the userinfo fallback for the
+same `sub`), refuses accounts that fail `gateAccount` before writing anything,
+then asks `emailLinkExclusion` (admin role, confirmed TOTP), and reuses
+`linkIdentity`, which already refuses a second identity at the same issuer and
+settles races with the unique indexes. Anything skipped falls through to the
+old path, so an excluded account sees the same "sign in another way, then
+connect" message. The owner is emailed (`providerConnectedEmail`) only when
+`effectiveSmtp` finds mail set up; a failed queue is logged and the sign-in
+goes on. There is no security event table, so the record is the `oidc.linked`
+log line with `"via":"email"`, plus `oidc.email_link_skipped` when an account
+matched but was left alone. Deferred: excluding moderators too, and an admin
+panel toggle (the provider is environment only). Passkeys do not count as
+two-factor for the exclusion. Review hardening in the same PR: an admin's
+approval or "confirm email" marks an address verified without proof, so an
+account someone registered under another person's address could be handed that
+person's provider identity. A link by email runs with the users row locked
+and, in the same transaction, calls `endOtherAccess(tx, userId, null)`
+(sessions, app grants, personal tokens, sign-in links), revokes `email_change`
+tokens and clears `pending_email`. That does not take such an account back:
+its password and passkeys keep working, and wiping them was rejected because
+rightful members would lose them. The real control is the SELF-HOSTING.md
+warning to approve or confirm only addresses known to be the person's (no
+column was added, since 4.2.x takes no migrations). A claim with any non-ASCII
+character is never matched (reason `non_ascii`), since lowercasing turns
+U+212A into k. A callback that loses the race to a concurrent one for the same
+identity looks the identity up again rather than falling through to sign-up.
+
+v4.2.x ID token signatures checked (2026-12-07,
+`feat/oidc-id-token-signatures`, #2136, follow-up to #2043). openid-client's
+own check (`enableNonRepudiationChecks`) was backed out in #2095 because it
+refuses tokens signed with the client secret (HS256) and fails outright on
+trouble fetching the keys, so `finishOidcFlow` now calls `verifyProviderJwt`
+(oidc.ts), built on `jose` (now a direct dependency, the same 6.3.0
+openid-client pulls in). Public-key algorithms are checked against a
+`createRemoteJWKSet` for the discovered `jwks_uri`, one per discovered
+configuration in a WeakMap (jose caches ten minutes and refetches on an
+unknown `kid`, at most every thirty seconds; five-second timeout, the same as
+discovery). A plain-http `jwks_uri` is taken only when the issuer is itself
+plain http on a loopback address. HS256/384/512 use the client secret, which
+`discover` now also passes as client metadata so the configuration carries it
+(the token endpoint still gets it by Basic auth). Only algorithms in
+`id_token_signing_alg_values_supported` (RS256 when absent) are taken, never
+`none`, and the logged alg is cut to 32 characters. Edge cases a real key
+list throws up: a token with no `kid` against several fitting keys tries each,
+skipping a key that fails for any reason other than a claim (jose checks
+claims only after the signature holds), so a too-short RSA key before the
+right one does not refuse the token; a token naming a `kid` the list does not
+have is tried against the list's keys that carry no `kid`; and a signature
+failure re-reads the list once when jose is not cooling down, for a provider
+that replaced its one kid-less key or reused a `kid`. Refusals throw
+`ProviderJwtError` with a `reason` (`bad_signature`, `jwks_unavailable`,
+`alg_not_allowed`, `invalid_claims`), which `oidcErrorFields` logs as `code`,
+with a `hint` naming the fix (set `OIDC_CLIENT_SECRET`, give the provider a
+signing key, or the switch), on the existing `login.failed` and
+`oidc.link_failed` lines; the person sees the usual "failed" text.
+
+Review (MEDIUM) found the check would lock out two setups that worked before,
+whose provider-made accounts have no password: a public client (no
+`OIDC_CLIENT_SECRET`) whose provider signs with HS256, and Keycloak with HS256
+ID tokens, which it signs with a realm HMAC key rather than the client secret
+(answers on the Keycloak forum and mailing list say so). So
+`OIDC_VERIFY_ID_TOKEN_SIGNATURE=false` turns the check off; it is on by
+default and lives in `idTokenSignatureCheckOn` and its one caller, so it is
+easy to drop. Discovery warns once (`oidc.id_token_uncheckable`) when the
+provider lists only HS algorithms and no secret is set. The fake provider now
+takes a key list (several keys, optional `kid`, RSA, P-256 and Ed25519) and
+HS384/HS512, and the round trips cover each case above, including rotation
+(the clock is moved past jose's thirty-second cooldown). openid-client already
+checks the algorithm against the provider's list for ID tokens, so the list
+check in the verifier matters mostly for the logout tokens #2142 will pass
+through it. Serving the last good keys while the key list is down came with
+#2163 (see the back-channel logout note above). jose refuses RSA keys under 2048
+bits, so a provider with only such a key fails sign-in with `bad_signature`.
+
+Restore from the environment's bucket (v4.2.x, `fix/restore-source-bucket`,
+#2064). `scripts/restore-backup.ts` reads the same config as the backup job,
+so panel settings win over `BACKUP_S3_*`; on a new server whose panel already
+names its own bucket, there was no way to restore the old server's dumps
+short of clearing the panel. A `--from-env` flag now skips the database and
+reads only the environment, and the script always prints the bucket, endpoint
+and prefix before listing. Argument parsing, the config choice and that line
+live in `backups.ts` (`parseRestoreArgs`, `restoreBackupConfig`,
+`describeBackupSource`) so they have tests; the script itself stays thin.
+Review found (#2161) that `compose.yaml` gave `BACKUP_KEEP_*` to the worker
+only, so `run-backup.ts` in the app container pruned with the 48-hour and
+30-day defaults; the app now gets them too.
+
 Timing tests run on their own (2026-12-07, `fix/parallel-test-timing`, #2158).
 After #2149, tests that assert wall-clock time (mcp-endpoint, markers,
 marker-remap, oidc-link, the import tests) and the pg_dump round trip in backups failed

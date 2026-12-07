@@ -185,8 +185,15 @@ Authentik, Keycloak, Authelia and similar.
    address: `localhost`, `127.x.x.x` or `[::1]`). `APP_SECRET` must be set
    too; without it the button stays hidden. The
    minimal compose file above does not pass these on; add them to the app
-   service's `environment` the way `ORIGIN` is. The repository's
-   `compose.yaml` already does.
+   service's `environment` the way `ORIGIN` is, along with
+   `OIDC_VERIFY_ID_TOKEN_SIGNATURE` and `OIDC_LINK_BY_EMAIL` if you set them.
+   The repository's `compose.yaml` already does.
+
+   Codex checks the signature of the provider's ID tokens. A provider that
+   signs them with a key Codex cannot check (for example HS256 with a key of
+   its own) has every sign-in refused until you fix its signing setup or set
+   `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false`; see
+   [the ID token signature](docs/SELF-HOSTING.md#the-id-token-signature).
 
 3. Open the sign-in page: a "Sign in with Pocket ID" button appears once the
    provider answers. People with an account connect the provider from Account >
@@ -203,7 +210,8 @@ has the details, including step-by-step setup in Pocket ID.
 ### Update
 
 Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" in
-[docs/SELF-HOSTING.md](docs/SELF-HOSTING.md) first.
+[docs/SELF-HOSTING.md](docs/SELF-HOSTING.md) first. Using sign-in through a
+provider? Read "Updating to 4.2.x" there before updating to 4.2.1 or later.
 
 Change the image tag (or pull `latest`), then `docker compose up -d`.
 Pending migrations apply when the app or worker container starts. Migrations
