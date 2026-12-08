@@ -158,12 +158,16 @@ const NOTES_INTRO = {
 // breaks still reads, while no two hyphens stay adjacent: the fence markers
 // need "---", so no part of the notes can forge one (in any case, spacing or
 // position) and end the fence early. Dash lookalikes (any dash punctuation,
-// the minus sign, box-drawing lines) count as hyphens, and invisible format
-// characters or combining marks sitting between two hyphens are dropped, so
+// the minus sign, solid or dashed box-drawing lines) count as hyphens, and
+// invisible characters (INVISIBLE) sitting between two hyphens are dropped, so
 // neither can split a run or pass for one. Elsewhere such characters stay (a
 // joiner in Persian, an emoji sequence). The stored notes keep what was typed.
-const DASH_LOOKALIKES = /[\p{Pd}\u2212\u23AF\u2500\u2501\u2796\u02D7\u207B\u208B]/gu;
-const SPLITTERS_BETWEEN_HYPHENS = /(?<=-)[\p{Cf}\p{Mn}\p{Me}]+(?=-)/gu;
+const DASH_LOOKALIKES =
+	/[\p{Pd}\u2212\u23AF\u2500\u2501\u2504\u2505\u2508\u2509\u254C\u254D\u2796\u02D7\u207B\u208B]/gu;
+// Format characters, combining marks, and the blank fillers (Hangul fillers,
+// the blank Braille pattern) that show as nothing.
+const INVISIBLE = '[\\p{Cf}\\p{Mn}\\p{Me}\\u115F\\u1160\\u3164\\uFFA0\\u2800]';
+const SPLITTERS_BETWEEN_HYPHENS = new RegExp(`(?<=-)${INVISIBLE}+(?=-)`, 'gu');
 
 function fencedNotes(notes: string): string {
 	return notes
@@ -201,16 +205,19 @@ export function hasStyleSheet(setting: PreferenceSetting): boolean {
 // The sheet is fenced the same way, except that a lone dash or a pair keeps
 // what was typed: an entry such as "1990-1995, with an en dash" must
 // reach the model as written. Only a run of three or more dash lookalikes
-// (with any invisible characters between them) is spaced out as hyphens.
+// (with any invisible characters between them) is spaced out as hyphens. The
+// wide dashes (two-em, three-em, double hyphen) read as a rule on their own,
+// so each always becomes a hyphen first.
 const DASH_RUN = new RegExp(
-	`${DASH_LOOKALIKES.source}(?:[\\p{Cf}\\p{Mn}\\p{Me}]*${DASH_LOOKALIKES.source}){2,}`,
+	`${DASH_LOOKALIKES.source}(?:${INVISIBLE}*${DASH_LOOKALIKES.source}){2,}`,
 	'gu'
 );
+const WIDE_DASHES = /[\u2E3A\u2E3B\u2E40]/gu;
 
 function fencedSheetText(sheet: string): string {
-	return sheet.replace(DASH_RUN, (run) =>
-		Array.from(run.matchAll(DASH_LOOKALIKES), () => '-').join(' ')
-	);
+	return sheet
+		.replace(WIDE_DASHES, '-')
+		.replace(DASH_RUN, (run) => Array.from(run.matchAll(DASH_LOOKALIKES), () => '-').join(' '));
 }
 
 const fencedSheet = (name: string, sheet: string) => [
