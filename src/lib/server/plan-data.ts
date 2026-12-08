@@ -20,6 +20,7 @@ import {
 	resolveOwnedEntity,
 	type EntityTable
 } from './entity-lookups.ts';
+import { storyReadingOrder } from './series.ts';
 
 // Sidebar lists for a Plan view. Both scopes list the whole universe: the
 // story Plan does too until declared membership (step 20) narrows it.
@@ -130,12 +131,7 @@ export async function entityAppearances(
 				scopeFilter
 			)
 		)
-		.orderBy(
-			asc(stories.positionInSeries),
-			asc(stories.createdAt),
-			asc(scenes.globalPosition),
-			asc(entityMentions.position)
-		);
+		.orderBy(storyReadingOrder(), asc(scenes.globalPosition), asc(entityMentions.position));
 }
 
 // Total mentions of an entity across every story in the universe, for the
