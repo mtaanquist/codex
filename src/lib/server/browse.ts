@@ -125,6 +125,7 @@ export type BrowseBook = {
 	handle: string;
 	byline: string;
 	universe: { name: string; slug: string } | null;
+	series: { id: string; title: string; number: number } | null;
 };
 
 // The author's public name, as authorName picks it: the pen name when set,
@@ -177,16 +178,30 @@ function filterConditions(query: BrowseQuery, filters: BrowseFilters): SQL[] | n
 	return conditions;
 }
 
+// A listed story's number in its series, counted the way the public series
+// page counts (publicShelf): only the series' stories with a current edition
+// that are public, so an unlisted or private book leaves no gap. A story
+// removed from Browse still counts, as it still shows on the author's pages.
+// Expects the listedInBrowseCondition aliases; null outside a series.
+const SERIES_NUMBER = sql`(select count(*)::int from stories ss
+	join publications sp on sp.story_id = ss.id
+	where s.series_id is not null and ss.series_id = s.series_id
+		and sp.is_current and sp.removed_at is null and sp.owner_id = p.owner_id
+		and ss.owner_id = sp.owner_id and ss.deleted_at is null and ss.visibility = 'public'
+		and (ss.position_in_series, ss.created_at, ss.id)
+			<= (s.position_in_series, s.created_at, s.id))`;
+
 // The columns and joins a shelf card needs, shared by Browse and the similar
 // stories on a reading page. Expects the listedInBrowseCondition aliases.
 const BOOK_COLUMNS = sql`p.id as publication_id, p.story_id, s.slug, p.title, p.description_md, p.is_adult,
 	p.published_at, s.cover_asset_id, s.cover_color, p.handle, p.author,
 	u.pen_name, u.display_name, un.id as universe_id, un.name as universe_name, un.slug as universe_slug,
-	un.standalone`;
+	un.standalone, se.id as series_id, se.title as series_title, ${SERIES_NUMBER} as series_number`;
 const BOOK_FROM = sql`from publications p
 	join stories s on s.id = p.story_id
 	join users u on u.id = p.owner_id
-	join universes un on un.id = s.universe_id`;
+	join universes un on un.id = s.universe_id
+	left join series se on se.id = s.series_id`;
 
 type BookRow = {
 	publication_id: string;
@@ -206,6 +221,9 @@ type BookRow = {
 	universe_name: string;
 	universe_slug: string;
 	standalone: boolean;
+	series_id: string | null;
+	series_title: string | null;
+	series_number: number | null;
 };
 
 async function toBooks(db: Database, rows: BookRow[]): Promise<BrowseBook[]> {
@@ -235,7 +253,11 @@ async function toBooks(db: Database, rows: BookRow[]): Promise<BrowseBook[]> {
 			: {
 					name: row.universe_name,
 					slug: slugAddress({ id: row.universe_id, slug: row.universe_slug })
-				}
+				},
+		series:
+			row.series_id && row.series_title && row.series_number
+				? { id: row.series_id, title: row.series_title, number: row.series_number }
+				: null
 	}));
 }
 

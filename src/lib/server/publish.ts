@@ -22,6 +22,7 @@ import {
 	publicationAssets,
 	publicationReports,
 	publications,
+	series,
 	slugHistory,
 	stories,
 	universes,
@@ -290,8 +291,14 @@ export async function readingPageRef(
 
 // The author shelf: current, non-removed editions of stories the author
 // has set public. Unlisted stories stay reachable by direct link only. With
-// a universe id, only that universe's stories: the public universe page.
-export async function publicShelf(db: Database, handle: string, universeId?: string) {
+// a universe id, only that universe's stories: the public universe page. With
+// a series id, only that series' stories in reading order: the public series
+// page, where a book's number is its place in this list.
+export async function publicShelf(
+	db: Database,
+	handle: string,
+	scope: { universeId?: string; seriesId?: string } = {}
+) {
 	const rows = await db
 		.select({
 			storyId: publications.storyId,
@@ -310,7 +317,8 @@ export async function publicShelf(db: Database, handle: string, universeId?: str
 			and(
 				eq(publications.handle, handle),
 				eq(stories.ownerId, publications.ownerId),
-				universeId ? eq(stories.universeId, universeId) : undefined,
+				scope.universeId ? eq(stories.universeId, scope.universeId) : undefined,
+				scope.seriesId ? eq(stories.seriesId, scope.seriesId) : undefined,
 				eq(publications.isCurrent, true),
 				isNull(publications.removedAt),
 				storyIsLive(),
@@ -318,7 +326,11 @@ export async function publicShelf(db: Database, handle: string, universeId?: str
 				authorNotSuspended(publications.ownerId)
 			)
 		)
-		.orderBy(desc(publications.publishedAt));
+		.orderBy(
+			...(scope.seriesId
+				? [asc(stories.positionInSeries), asc(stories.createdAt), asc(stories.id)]
+				: [desc(publications.publishedAt)])
+		);
 	const labels = await tagsForStories(
 		db,
 		rows.map((row) => row.storyId)
@@ -413,6 +425,7 @@ export async function publicEdition(db: Database, handle: string, ref: string) {
 			storyId: publications.storyId,
 			slug: stories.slug,
 			universeId: stories.universeId,
+			seriesId: stories.seriesId,
 			title: publications.title,
 			author: publications.author,
 			descriptionMd: publications.descriptionMd,
@@ -477,7 +490,7 @@ export async function publicUniverse(db: Database, handle: string, ref: string) 
 			)
 		);
 	if (!universe) return null;
-	const shelf = await publicShelf(db, handle, universe.id);
+	const shelf = await publicShelf(db, handle, { universeId: universe.id });
 	if (shelf.length === 0) return null;
 	return { ...universe, shelf };
 }
@@ -517,6 +530,63 @@ export async function publicUniverseLink(db: Database, handle: string, universeI
 			)
 		);
 	return row ? { name: row.name, slug: slugAddress(row) } : null;
+}
+
+// The public series page: the series' title and description and its stories
+// the shelf shows, in reading order and numbered by their place among those
+// alone, so an unlisted or private book leaves no gap. Null for another
+// author's series, one in a universe in the trash, and one with nothing
+// listed, so a page never names a series readers cannot see a book of. The
+// title and description are live: series have no frozen published copy.
+export async function publicSeries(db: Database, handle: string, seriesId: string) {
+	if (!isUuid(seriesId)) return null;
+	const [row] = await db
+		.select({
+			id: series.id,
+			title: series.title,
+			descriptionMd: series.descriptionMd,
+			universeId: series.universeId
+		})
+		.from(series)
+		.innerJoin(users, eq(series.ownerId, users.id))
+		.innerJoin(universes, eq(series.universeId, universes.id))
+		.where(
+			and(
+				eq(users.handle, handle),
+				eq(series.id, seriesId),
+				isNull(universes.deletedAt),
+				isNull(users.suspendedAt)
+			)
+		);
+	if (!row) return null;
+	const shelf = await publicShelf(db, handle, { seriesId: row.id });
+	if (shelf.length === 0) return null;
+	return { ...row, books: shelf.map((book, index) => ({ ...book, number: index + 1 })) };
+}
+
+// Where a story sits in its series for its reading page: the series, the
+// story's number and its neighbours, all counted among the books the series
+// page shows. Null when the story is in no series or is not one of those
+// books (an unlisted story), so its page names no series and no number.
+export async function publicSeriesPlace(
+	db: Database,
+	handle: string,
+	storyId: string,
+	seriesId: string | null
+) {
+	if (!seriesId) return null;
+	const found = await publicSeries(db, handle, seriesId);
+	const index = found?.books.findIndex((book) => book.storyId === storyId) ?? -1;
+	if (!found || index < 0) return null;
+	const neighbour = (book: (typeof found.books)[number] | undefined) =>
+		book ? { title: book.title, story: slugAddress({ id: book.storyId, slug: book.slug }) } : null;
+	return {
+		id: found.id,
+		title: found.title,
+		number: index + 1,
+		previous: neighbour(found.books[index - 1]),
+		next: neighbour(found.books[index + 1])
+	};
 }
 
 // Where an old slug now leads, for the permanent redirect from a public

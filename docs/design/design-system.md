@@ -143,7 +143,7 @@ Every page uses exactly one of these five wrappers. Do not build a sixth.
 | Workspace | `.app` grid + `AppBar.svelte` | Write, Plan, Notes, Review (story scope); Plan, Notes, Insights (universe scope); help; guest review |
 | Page | `.page-shell` + `AppBar.svelte` | Library, print preview, a saved draft, the error page when signed in |
 | Settings | `SettingsShell.svelte` + `AppBar.svelte` | Account, admin, story settings, universe settings |
-| Reader | `.reader-shell` + `AppBar.svelte` (`shell="reader"`) | The public shelf, the public universe page, and the public story page |
+| Reader | `.reader-shell` + `AppBar.svelte` (`shell="reader"`) | The public shelf, the public universe and series pages, and the public story page |
 | Public | `.public-surface` + `AppBar.svelte` (`shell="public"`) + `ReaderFooter.svelte` (`shell="public"`) | The landing page, and `AuthShell.svelte` over it for sign-in, sign-up, every email-flow page, a story's report form, and the error page when signed out |
 
 **Narrow windows.** At 960px wide and narrower the story editor and the review shell (owner
@@ -841,8 +841,11 @@ The outward face of the work, built from the same tokens as everything else.
   all draw the same blank, so a book looks the same everywhere. The public
   shelf, the public universe page and Browse draw their covers with
   `ShelfGrid.svelte`; do not copy its markup into another page. Browse passes
-  books that carry their own `handle` and `byline` (and `universe`), and the
-  grid adds `.shelf-item-by` under each card, outside the card's link.
+  books that carry their own `handle` and `byline` (and `universe` and
+  `series`), and the grid adds `.shelf-item-by` under each card, outside the
+  card's link. A series page passes each book's `number`, shown as "Book N"
+  above the title. A reading page in a series ends with `.reader-series-nav`:
+  previous and next book links.
 - **One footer, on both pages:** the mark and "Written in Codex", who
   published it, and three links (Reading in Codex, About Codex, Write your
   own). "Write your own" targets the app root - the library for a signed-in
