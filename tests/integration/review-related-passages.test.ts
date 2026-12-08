@@ -367,6 +367,28 @@ describe('a scene pass', () => {
 		expect(seen).toHaveLength(2);
 	});
 
+	it('treats an abort the run did not ask for as a failure, and skips the rest of the run', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		// The HTTP layer dropping the request, not the run's stop or the timeout.
+		embedFails = new DOMException('The operation was aborted.', 'AbortError');
+		const related = newRelatedRun();
+		await reviewScene({ related });
+		expect(seen).toHaveLength(1);
+		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
+		const failed = logged(log, 'assistant.review_related_failed');
+		expect(failed).toHaveLength(1);
+		expect(failed[0]).not.toContain('timedOut');
+		expect(related.off).toBe(true);
+
+		const calls = embedCalls;
+		await reviewOneScene(
+			db,
+			{ userId, storyId, scene: { id: otherSceneId, title: 'The market' }, related },
+			deps
+		);
+		expect(embedCalls).toBe(calls);
+	});
+
 	it('stops quietly when the run itself is stopped during the embeddings request', async () => {
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		embedStalls = true;
