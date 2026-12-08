@@ -1034,6 +1034,16 @@ the series, and other series, keep the universe-wide treatment. Per place:
 - Enrich reads have no focus story (a story-scoped read reads only that
   story), so they only follow the order.
 
+- The universe continuity pass (in-app survey and confirm, and the MCP
+  brief) labels each story in a series with its place and, where a series
+  is in play, says that the earlier books are canon, so a note goes on the
+  later book.
+
+Known limit: entity summaries and details the enrich pass writes are read
+from the entity's appearances across the whole universe, so an accepted
+suggestion can carry a later book's facts into book N's context. The
+writer accepts each one, and they are not filtered per book.
+
 Staleness (#1197): series order reaches a fingerprinted request only through
 the order of what it reads, which is in the hashed messages. A reorder puts
 out of date the arcs and universe enrich reads that read more than one book of

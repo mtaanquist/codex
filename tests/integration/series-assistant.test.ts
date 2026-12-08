@@ -37,7 +37,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
+const { saveAccountLlmConfig, saveStoryLlmOverride } = await import('#lib/server/llm/config');
 const { saveEmbeddingsConfig } = await import('#lib/server/llm/embeddings/config');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex, nearestChunks } =
 	await import('#lib/server/llm/embeddings/scene-index');
@@ -318,6 +318,69 @@ describe('search_passages with a series scope', () => {
 		).toContain('another series');
 	});
 
+	it("refuses another writer's series and a story from another universe", async () => {
+		const [stranger] = await db
+			.insert(users)
+			.values({ email: 'stranger@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		const [theirs] = await db
+			.insert(universes)
+			.values({ ownerId: stranger.id, name: 'Theirs' })
+			.returning({ id: universes.id });
+		const theirSeries = await createSeries(db, stranger.id, theirs.id, {
+			title: 'Theirs',
+			descriptionMd: null
+		});
+		if (!theirSeries?.ok) throw new Error('series not made');
+		const [theirStory] = await db
+			.insert(stories)
+			.values({ universeId: theirs.id, ownerId: stranger.id, title: 'T' })
+			.returning({ id: stories.id });
+		await setStorySeries(db, stranger.id, theirStory.id, theirSeries.id);
+		expect(
+			(await inApp('search_passages', { query: 'sea', seriesId: theirSeries.id })).result
+		).toBe(NO_SERIES);
+		expect(
+			(await inApp('search_passages', { query: 'sea', beforeStoryId: theirStory.id })).result
+		).toBe(NO_EARLIER_BOOKS);
+		// Over MCP, their universe reads as one that does not exist.
+		expect(
+			await callMcpTool(
+				db,
+				await identity(),
+				'search_passages',
+				{ universeId: theirs.id, query: 'sea', seriesId: theirSeries.id },
+				ORIGIN,
+				{ embeddings: embedDeps }
+			)
+		).toEqual({ text: 'No universe with that id.', isError: true });
+
+		// The writer's own book in a series of another universe of theirs.
+		const [elsewhere] = await db
+			.insert(universes)
+			.values({ ownerId: userId, name: 'Elsewhere' })
+			.returning({ id: universes.id });
+		const away = await createSeries(db, userId, elsewhere.id, {
+			title: 'Away',
+			descriptionMd: null
+		});
+		if (!away?.ok) throw new Error('series not made');
+		const [awayStory] = await db
+			.insert(stories)
+			.values({ universeId: elsewhere.id, ownerId: userId, title: 'Away One' })
+			.returning({ id: stories.id });
+		await setStorySeries(db, userId, awayStory.id, away.id);
+		expect(
+			(await inApp('search_passages', { query: 'sea', beforeStoryId: awayStory.id })).result
+		).toBe(NO_EARLIER_BOOKS);
+	});
+
+	it('leaves a muted earlier book out of the earlier-books search', async () => {
+		await saveStoryLlmOverride(db, book.one, { enabled: false });
+		const app = await inApp('search_passages', { query: 'sea', beforeStoryId: book.three });
+		expect(storiesFound(app.result)).toEqual([book.two]);
+	});
+
 	it('leaves the later books out of a universe search for a book of the series', async () => {
 		const { model, server, vectors } = await embed(db, userId, ['sea'], {}, embedDeps);
 		const found = async (canonFor?: string) =>
@@ -354,6 +417,14 @@ describe('context for a book of a series', () => {
 		expect(text).toContain('### Lone Tale');
 		expect(text.indexOf('### Book One')).toBeLessThan(text.indexOf('### Spin'));
 		expect(text.indexOf('### Spin')).toBeLessThan(text.indexOf('### Lone Tale'));
+	});
+
+	it('leaves a muted earlier book out of the backbone, and keeps its number', async () => {
+		await saveStoryLlmOverride(db, book.one, { enabled: false });
+		const frame = await assembleStoryFrame(db, { userId, storyId: book.three });
+		expect(frame!.text).not.toContain('### Book One');
+		expect(frame!.text).toContain('### Book Two\nBook 2 of 3 in the series "Saga".');
+		expect(frame!.text).toContain('This story is book 3 of 3');
 	});
 
 	it('gives a story outside a series every other story', async () => {
@@ -396,6 +467,18 @@ describe('context for a book of a series', () => {
 		expect(await arcIn(book.two)).toBe(false);
 		expect(await arcIn(book.three)).toBe(true);
 		expect(await arcIn(book.lone)).toBe(true);
+	});
+
+	it('reads no muted book for an arc, so muting a later book does not drop the arc', async () => {
+		await saveStoryLlmOverride(db, book.three, { enabled: false });
+		const arc = await arcRequest(db, { id: characterId, name: 'Mira', universeId });
+		expect(arc!.storyIds).not.toContain(book.three);
+		await db
+			.update(characters)
+			.set({ arcSummaryInput: arc!.input, arcSummaryStories: arc!.storyIds })
+			.where(eq(characters.id, characterId));
+		const context = await assembleContext(db, { userId, storyId: book.two });
+		expect(context!.text).toContain('Mira becomes queen.');
 	});
 });
 

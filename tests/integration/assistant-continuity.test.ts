@@ -27,6 +27,8 @@ import type {
 const { saveAccountLlmConfig, saveModelPricing } = await import('../../src/lib/server/llm/config');
 const { reviewStoryContinuity, reviewUniverseContinuity } =
 	await import('../../src/lib/server/llm/scene-review');
+const { createSeries, setStorySeries } = await import('../../src/lib/server/series');
+const { SERIES_CANON } = await import('../../src/lib/server/llm/prompts/review');
 
 let pool: pg.Pool;
 let db: Database;
@@ -318,6 +320,44 @@ describe('reviewUniverseContinuity', () => {
 		expect(survey).toContain('Story: First Light');
 		expect(survey).toContain('Story: Second Dawn');
 		expect(survey).toContain('Gate (id:');
+	});
+
+	it("lists a series in reading order with each book's place, and keeps earlier books canon", async () => {
+		const later = await seedStory('Second Dawn', ['Harbour'], 1);
+		const earlier = await seedStory('First Light', ['Gate'], 1);
+		await seedStory('Lone Tale', ['Field'], 1);
+		const saga = await createSeries(db, userId, universeId, { title: 'Saga', descriptionMd: null });
+		if (!saga?.ok) throw new Error('series not made');
+		await setStorySeries(db, userId, earlier, saga.id);
+		await setStorySeries(db, userId, later, saga.id);
+		const [gate] = await db.select({ id: scenes.id }).from(scenes).where(eq(scenes.title, 'Gate'));
+		const [harbour] = await db
+			.select({ id: scenes.id })
+			.from(scenes)
+			.where(eq(scenes.title, 'Harbour'));
+		const { provider, seen } = scriptedProvider([
+			{ content: candidates([{ sceneIds: [gate.id, harbour.id], claim: 'The gate moves.' }]) },
+			{ content: 'discarded' }
+		]);
+		await reviewUniverseContinuity(db, { userId, universeId }, { provider });
+		const survey = userText(seen[0]);
+		const first = survey.indexOf('Story: First Light (Book 1 of 2 in the series "Saga")');
+		const second = survey.indexOf('Story: Second Dawn (Book 2 of 2 in the series "Saga")');
+		const lone = survey.indexOf('Story: Lone Tale\n');
+		expect(first).toBeGreaterThan(-1);
+		expect(second).toBeGreaterThan(first);
+		expect(lone).toBeGreaterThan(second);
+		expect(survey).toContain(SERIES_CANON);
+		const confirm = userText(seen[1]);
+		expect(confirm).toContain(SERIES_CANON);
+		expect(confirm).toContain('[story: Second Dawn, Book 2 of 2 in the series "Saga"]');
+	});
+
+	it('leaves the series rule out where no story is in a series', async () => {
+		await seedStory('First Light', ['Gate', 'Road'], 1);
+		const { provider, seen } = recordingProvider();
+		await reviewUniverseContinuity(db, { userId, universeId }, { provider });
+		expect(userText(seen[0])).not.toContain(SERIES_CANON);
 	});
 
 	it('labels an Assistant scene summary written before the scene last changed', async () => {

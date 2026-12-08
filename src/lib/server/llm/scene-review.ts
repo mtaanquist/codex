@@ -103,7 +103,7 @@ import { jobSpendMeter } from './job-spend.ts';
 import { errorFields, logEvent } from '../log.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { storyAssistantOn, storyIsLive } from '../universe-scope.ts';
-import { storyReadingOrder } from '../series.ts';
+import { seriesPlaceLine, seriesPlaces, storyReadingOrder } from '../series.ts';
 import type { IndexScope } from './embeddings/scene-index.ts';
 
 // Tool budgets for the exhaustive passes. A focused or full pass stages one
@@ -1112,7 +1112,8 @@ function surveyScene(row: SceneSummarySource & Omit<SurveyScene, 'summaryMd'>): 
 		title: row.title,
 		summaryMd: sceneSummaryToSend(row),
 		bodyMd: row.bodyMd,
-		storyTitle: row.storyTitle
+		storyTitle: row.storyTitle,
+		storySeries: row.storySeries
 	};
 }
 
@@ -1485,6 +1486,7 @@ export async function reviewUniverseContinuity(
 		scope: reviewScopeKey({ universeId: opts.universeId, mode: 'continuity' })
 	});
 	const meter = await jobSpendMeter(db, { userId: opts.userId, jobId: opts.jobId });
+	const places = await seriesPlaces(db, opts.universeId);
 	// In reading order (series by series, each book by book), so the survey
 	// listing groups each story's scenes together and reads earlier books
 	// first.
@@ -1497,7 +1499,8 @@ export async function reviewUniverseContinuity(
 				summaryGeneratedAt: scenes.summaryGeneratedAt,
 				updatedAt: scenes.updatedAt,
 				bodyMd: scenes.bodyMd,
-				storyTitle: stories.title
+				storyTitle: stories.title,
+				storyId: stories.id
 			})
 			.from(scenes)
 			.innerJoin(stories, eq(scenes.storyId, stories.id))
@@ -1510,8 +1513,11 @@ export async function reviewUniverseContinuity(
 					isNull(scenes.deletedAt)
 				)
 			)
-			.orderBy(...storyReadingOrder(), asc(scenes.globalPosition))
-	).map(surveyScene);
+			.orderBy(storyReadingOrder(), asc(scenes.globalPosition))
+	).map(({ storyId, ...row }) => {
+		const place = places.get(storyId);
+		return surveyScene({ ...row, storySeries: place ? seriesPlaceLine(place) : undefined });
+	});
 	run.state.total = rows.length;
 	if (rows.length < 2) {
 		run.state.phase = 'done';
