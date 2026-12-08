@@ -49,6 +49,15 @@ async function seed(modelPricingManual: Record<string, unknown> = {}) {
 			`delete from assistant_usage where user_id = (select id from users where email = $1)`,
 			[EMAIL]
 		);
+		// Models a failed run left on a universe or story would make every
+		// provider switch ask first on the retry.
+		for (const table of ['universes', 'stories']) {
+			await pool.query(
+				`update ${table} set llm_config = llm_config - 'models'
+				 where owner_id = (select id from users where email = $1) and llm_config ? 'models'`,
+				[EMAIL]
+			);
+		}
 	});
 }
 
@@ -333,14 +342,14 @@ test('switching provider asks first when only universe choices and extra setting
 	page
 }) => {
 	await seed();
-	await withDb(async (pool) => {
+	const universeId = await withDb(async (pool) => {
 		const { rows } = await pool.query<{ id: string }>(
 			`update users set llm_config = llm_config || $2::jsonb where email = $1 returning id`,
 			[EMAIL, JSON.stringify({ tuning: { chat: { extraParams: { top_k: 20 } } } })]
 		);
 		const name = `Chosen ${Date.now()}`;
-		await pool.query(
-			`insert into universes (owner_id, name, slug, llm_config) values ($1, $2, $3, $4)`,
+		const universe = await pool.query<{ id: string }>(
+			`insert into universes (owner_id, name, slug, llm_config) values ($1, $2, $3, $4) returning id`,
 			[
 				rows[0].id,
 				name,
@@ -348,6 +357,7 @@ test('switching provider asks first when only universe choices and extra setting
 				JSON.stringify({ models: { chat: 'universe-model' } })
 			]
 		);
+		return universe.rows[0].id;
 	});
 	await gotoReady(page, '/account/assistant');
 	const provider = page.getByLabel('Provider', { exact: true });
@@ -361,11 +371,10 @@ test('switching provider asks first when only universe choices and extra setting
 	await expect(page.locator('#assistant-endpoint .fs-ok')).toContainText(
 		'The models chosen for your universes and stories, and your extra request settings were cleared'
 	);
-	await withDb((pool) =>
-		pool.query(`delete from universes where owner_id = (select id from users where email = $1)`, [
-			EMAIL
-		])
-	);
+	// Only the universe this test made: a bare delete of every universe the
+	// user owns fails on one another test (or an earlier attempt) gave
+	// characters, which reference it (#2237).
+	await withDb((pool) => pool.query(`delete from universes where id = $1`, [universeId]));
 });
 
 test('a character arc written from older scenes says it is out of date', async ({ page }) => {
@@ -1149,8 +1158,13 @@ test('after a landed switch and a 409 the provider shows what is stored', async 
 	const section = page.locator('#assistant-endpoint');
 	const provider = section.getByLabel('Provider', { exact: true });
 	const switched = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	// The page reloads its data after the switch answers. A reload that ran
+	// after the other tab's change below would show that change, so the save
+	// would not be stale (#2237).
+	const reloaded = page.waitForResponse(/\/__data\.json/);
 	await provider.selectOption('openai');
 	await switched;
+	await reloaded;
 	await expect(provider).toHaveValue('openai');
 	// Another tab goes back to a custom endpoint.
 	await withDb((pool) =>
