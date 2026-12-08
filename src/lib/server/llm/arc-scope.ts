@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { characterBookArcs, stories } from '../db/schema.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
@@ -26,8 +26,8 @@ export type ScopeArc = {
 };
 
 // The arc to give for each character that has one the Assistant may read.
-// With a focus story in a series, a current per-book arc for it wins; with
-// none, a universe arc that reads a later book of its series is left out.
+// With a focus story in a series, a per-book arc for it wins (see bookArcs);
+// with none, a universe arc that reads a later book of its series is left out.
 export async function arcsInScope(
 	db: Database,
 	universeId: string,
@@ -104,29 +104,31 @@ export async function arcsInScope(
 		});
 	}
 	if (storyId) {
-		for (const [id, arc] of await currentBookArcs(db, universeId, characters, storyId)) {
-			out.set(id, { summaryMd: arc, outOfDate: false, upToBook: true });
+		for (const [id, arc] of await bookArcs(db, universeId, characters, storyId)) {
+			out.set(id, { ...arc, upToBook: true });
 		}
 	}
 	return out;
 }
 
-// The per-book arcs for this story that are current, by character id. One
-// that is out of date is not given: it was kept only to stand in for a
-// universe arc, and the stories it read may since have moved after the book.
-async function currentBookArcs(
+// The per-book arcs for this story the Assistant may read, by character id.
+// One out of date is given, labelled like the universe arc, only while every
+// story it was written from is still there and read, and none of them is now
+// a later book than this one (a reorder can make it one).
+async function bookArcs(
 	db: Database,
 	universeId: string,
 	characters: ArcCharacter[],
 	storyId: string
-): Promise<Map<string, string>> {
-	const out = new Map<string, string>();
+): Promise<Map<string, { summaryMd: string; outOfDate: boolean }>> {
+	const out = new Map<string, { summaryMd: string; outOfDate: boolean }>();
 	if (characters.length === 0) return out;
 	const rows = await db
 		.select({
 			characterId: characterBookArcs.characterId,
 			arcMd: characterBookArcs.arcMd,
-			input: characterBookArcs.input
+			input: characterBookArcs.input,
+			storyIds: characterBookArcs.storyIds
 		})
 		.from(characterBookArcs)
 		.where(
@@ -147,8 +149,31 @@ async function currentBookArcs(
 		'short',
 		{ canonFor: storyId }
 	);
+	const stale = rows.filter((row) => requests.get(row.characterId)?.input !== row.input);
+	const readIds = [...new Set(stale.flatMap((row) => row.storyIds))];
+	const readable = new Set(
+		readIds.length
+			? (
+					await db
+						.select({ id: stories.id })
+						.from(stories)
+						.where(
+							and(
+								inArray(stories.id, readIds),
+								isNull(stories.deletedAt),
+								storyAssistantOn(),
+								sql`not ${laterBookThan(storyId)}`
+							)
+						)
+				).map((row) => row.id)
+			: []
+	);
 	for (const row of rows) {
-		if (requests.get(row.characterId)?.input === row.input) out.set(row.characterId, row.arcMd);
+		const outOfDate = stale.includes(row);
+		if (outOfDate && !(row.storyIds.length > 0 && row.storyIds.every((id) => readable.has(id)))) {
+			continue;
+		}
+		out.set(row.characterId, { summaryMd: row.arcMd, outOfDate });
 	}
 	return out;
 }

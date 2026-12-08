@@ -280,7 +280,8 @@ describe('summariseCharacterArc', () => {
 			messages: bramMessages,
 			input: requestHash(bramMessages as ChatMessage[]),
 			storyIds: [firstStoryId, secondStoryId],
-			staleSummaryStories: []
+			staleSummaryStories: [],
+			appearsIn: [firstStoryId, secondStoryId]
 		});
 		expect(requests.get(isolde.id)!.storyIds).toEqual([firstStoryId]);
 		// A scene with a summary is told by it, whichever mention came first.

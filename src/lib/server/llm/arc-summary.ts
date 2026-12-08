@@ -77,9 +77,11 @@ export async function summariseCharacterArc(
 		return { outcome: 'empty' };
 	}
 
-	// A book of a series whose later books the universe arc reads gets an arc
-	// of its own, from what is canon for it. Any other book's arc goes.
-	const books = await booksBeforeOthers(db, request.storyIds);
+	// A book of a series with a later book the character appears in gets an
+	// arc of its own, from what is canon for it. Any other book's arc goes.
+	// Every story they appear in counts, not only the sampled ones, so no book
+	// is skipped because its scenes were not sampled.
+	const books = await booksBeforeOthers(db, request.appearsIn);
 	await db
 		.delete(characterBookArcs)
 		.where(

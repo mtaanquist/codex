@@ -44,7 +44,7 @@ const { dispatchToolCall, NO_STORY } = await import('#lib/server/llm/tools/dispa
 const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oauth');
 const { callMcpTool } = await import('#lib/server/mcp/tools');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { createSeries, setStorySeries } = await import('#lib/server/series');
+const { createSeries, reorderSeries, setStorySeries } = await import('#lib/server/series');
 const { assembleContext } = await import('#lib/server/llm/context/assemble');
 const { arcRequest } = await import('#lib/server/llm/arc-request');
 const { summariseCharacterArc } = await import('#lib/server/llm/arc-summary');
@@ -258,6 +258,35 @@ describe('the arc job', () => {
 		);
 	});
 
+	it('gives a book whose scenes were not sampled an arc of its own', async () => {
+		// Book two's one scene falls between the scenes a request samples once
+		// book three has a hundred more.
+		const extra = await db
+			.insert(scenes)
+			.values(
+				Array.from({ length: 100 }, (_, i) => ({
+					storyId: book.three,
+					globalPosition: i + 2,
+					summaryMd: `Book Three, part ${i + 2}.`
+				}))
+			)
+			.returning({ id: scenes.id });
+		await db.insert(entityMentions).values(
+			extra.map((scene) => ({
+				sourceType: 'scene',
+				sourceId: scene.id,
+				targetType: 'character' as const,
+				targetId: characterId,
+				position: 0,
+				surroundingText: 'Mira again'
+			}))
+		);
+		const universe = await arcRequest(db, mira());
+		expect(universe!.storyIds).not.toContain(book.two);
+		await writeArcs();
+		expect(Object.keys(await bookArcs()).sort()).toEqual([book.one, book.two].sort());
+	});
+
 	it('removes the per-book arcs that no longer apply', async () => {
 		await writeArcs();
 		await setStorySeries(db, userId, book.three, null);
@@ -311,19 +340,28 @@ describe('context for a book of a series', () => {
 		}
 	});
 
-	it('leaves the arc out of a book whose per-book arc is out of date', async () => {
+	it('sends an out-of-date per-book arc labelled, and leaves it out once it reads a later book', async () => {
 		await writeArcs();
 		await db
 			.update(scenes)
 			.set({ summaryMd: 'Book Two turns.' })
 			.where(eq(scenes.id, sceneOf[book.two]));
 		const two = await contextFor(book.two);
-		expect(two).not.toContain(ARC_TO_TWO);
+		expect(two).toContain(
+			`Across the stories up to this book (written before later changes to the story, so it may be out of date; where it differs from the scenes, the scenes are right): ${ARC_TO_TWO}`
+		);
 		expect(two).not.toContain(UNIVERSE_ARC);
-		// Book one's arc does not read book two.
-		expect(await contextFor(book.one)).toContain(ARC_TO_ONE);
-		// The universe arc is out of date too, and labelled as such elsewhere.
+		// Book one's arc does not read book two, so it is still current.
+		expect(await contextFor(book.one)).toContain(
+			`Across the stories up to this book: ${ARC_TO_ONE}`
+		);
 		expect(await contextFor(book.lone)).toContain('so it may be out of date');
+
+		// Book two now comes first, so book one, which its arc read, is a later book.
+		await reorderSeries(db, userId, sagaId, [book.two, book.one, book.three]);
+		const reordered = await contextFor(book.two);
+		expect(reordered).not.toContain(ARC_TO_TWO);
+		expect(reordered).not.toContain(UNIVERSE_ARC);
 	});
 
 	it('follows a mute of an earlier book, which changes what the per-book arc reads', async () => {
@@ -379,13 +417,15 @@ describe('get_entity', () => {
 			upToBook: false
 		});
 
-		// Out of date for book two: no arc, rather than the universe one.
 		await db
 			.update(scenes)
 			.set({ summaryMd: 'Book Two turns.' })
 			.where(eq(scenes.id, sceneOf[book.two]));
-		expect(await arcOf(book.two)).toBeNull();
+		expect(await arcOf(book.two)).toEqual({ text: ARC_TO_TWO, outOfDate: true, upToBook: true });
 		expect(await arcOf()).toEqual({ text: UNIVERSE_ARC, outOfDate: true, upToBook: false });
+		// Once a book it read comes after book two, it is not given at all.
+		await reorderSeries(db, userId, sagaId, [book.two, book.one, book.three]);
+		expect(await arcOf(book.two)).toBeNull();
 	});
 
 	it('gives a place no arc', async () => {

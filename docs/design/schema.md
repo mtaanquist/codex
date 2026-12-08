@@ -347,7 +347,7 @@ characters (
 -- A character's arc at one book of a series, written by the Assistant only from
 -- what is canon for that book (every story but the later books of its series).
 -- Kept only for a book whose universe arc reads a later book; in that book's
--- context it stands in for the universe arc while current.
+-- context it stands in for the universe arc.
 character_book_arcs (
   id              uuid primary key,
   character_id    uuid references characters(id) on delete cascade not null,

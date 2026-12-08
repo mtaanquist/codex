@@ -1024,12 +1024,14 @@ the series, and other series, keep the universe-wide treatment. Per place:
   (`character_book_arcs`, #2300), written only from what is canon for the
   book (`arcRequests` with `canonFor`: every story but the later books of its
   series) and labelled "Across the stories up to this book". The arc job
-  writes one for each book of a series whose later books the universe arc
-  reads, one request per book, per-book arcs first so a retried job skips
+  writes one for each book of a series with a later book the character
+  appears in (every live, read scene that mentions them, not only the
+  sampled ones), one request per book, per-book arcs first so a retried job skips
   the ones already current (by input hash) before it rewrites the universe
-  arc; rows for books that no longer qualify are deleted. Only a current
-  per-book arc is given: one out of date leaves the book with no arc, as
-  before, until the arc is refreshed. `get_entity` returns a character's arc
+  arc; rows for books that no longer qualify are deleted. A per-book arc out
+  of date is still given, labelled like the universe arc, unless a story it
+  was written from is muted, trashed or gone, or is now a later book than the
+  focus (after a reorder); then the book has no arc until a refresh. `get_entity` returns a character's arc
   (universe, or with `storyId` the one that story's context would get, the
   per-book arc for a series book) with `outOfDate` and `upToBook`; none where
   scene reads are confined to the focus story.

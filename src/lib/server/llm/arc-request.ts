@@ -34,6 +34,9 @@ export type ArcRequest = {
 	input: string;
 	storyIds: string[];
 	staleSummaryStories: string[];
+	// Every story with a scene the request could draw on, before the scenes are
+	// sampled down to the most a request reads, in reading order.
+	appearsIn: string[];
 };
 
 // The request an arc refresh would send for each of these characters as
@@ -125,7 +128,8 @@ export async function arcRequests(
 		});
 	}
 	for (const character of characters) {
-		const sampled = sampleEvenly(found.get(character.id) ?? [], MAX_ARC_SCENES);
+		const all = found.get(character.id) ?? [];
+		const sampled = sampleEvenly(all, MAX_ARC_SCENES);
 		if (sampled.length === 0) continue;
 		const arcScenes = sampled.map(({ storyTitle, sceneTitle, text }) => ({
 			storyTitle,
@@ -143,6 +147,7 @@ export async function arcRequests(
 			messages,
 			input: requestHash(fingerprinted),
 			storyIds: [...new Set(sampled.map((scene) => scene.storyId))],
+			appearsIn: [...new Set(all.map((scene) => scene.storyId))],
 			staleSummaryStories: [
 				...new Set(sampled.filter((scene) => scene.staleSummary).map((scene) => scene.storyTitle))
 			]
