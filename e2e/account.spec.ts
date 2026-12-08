@@ -550,11 +550,12 @@ test('account activity: lists recent edits by day', async ({ page }) => {
 			[`Activity ${stamp}`, `activity-${stamp}`, name]
 		);
 		universeId = rows[0].universe;
-		// A save from before the window and one today: the row shows the change.
+		// A save from before the window and one on a day no other spec writes to,
+		// so the row is on the first page: it shows the change.
 		await pool.query(
 			`insert into revisions (entity_type, entity_id, body_md, word_count, created_at)
 			 values ('character', $1, '', 40, now() - interval '40 days'),
-			        ('character', $1, '', 52, now())`,
+			        ('character', $1, '', 52, now() - interval '20 days')`,
 			[rows[0].character]
 		);
 

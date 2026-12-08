@@ -342,6 +342,22 @@ describe('accountActivity', () => {
 		]);
 	});
 
+	it('leaves out an empty first save', async () => {
+		const [empty] = await db
+			.insert(notes)
+			.values({ ownerId, storyId, title: 'Blank', bodyMd: '' })
+			.returning();
+		await db.insert(revisions).values({
+			entityType: 'note',
+			entityId: empty.id,
+			bodyMd: '',
+			wordCount: 0,
+			createdAt: daysAgo(0)
+		});
+		const names = (await accountActivity(db, ownerId, 'UTC')).rows.map((row) => row.name);
+		expect(names).not.toContain('Blank');
+	});
+
 	it('falls back to UTC for a zone the database does not know', async () => {
 		const activity = await accountActivity(db, ownerId, 'Nowhere/Atlantis');
 		expect(activity.rows).toEqual((await accountActivity(db, ownerId, 'UTC')).rows);

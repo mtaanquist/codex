@@ -78,7 +78,11 @@ async function windowStart(db: Database, timezone: string): Promise<{ at: Date; 
 	let result;
 	try {
 		result = await query(zone);
-	} catch {
+	} catch (error) {
+		// 22023: Postgres does not know the zone. Not run inside a transaction,
+		// which a failed statement would leave aborted.
+		const failed = error as { code?: string; cause?: { code?: string } };
+		if ((failed.cause?.code ?? failed.code) !== '22023') throw error;
 		zone = 'UTC';
 		result = await query(zone);
 	}
@@ -115,11 +119,11 @@ export async function accountActivity(
 			select distinct on (x.day) x.day, x.word_count, x.body_md
 			from (
 				select ((r.created_at at time zone ${zone})::date)::text as day,
-					r.created_at, r.word_count, r.body_md
+					r.created_at, r.id, r.word_count, r.body_md
 				from revisions r
 				where r.entity_type = i.kind and r.entity_id = i.id and r.created_at >= ${bound.at}
 			) x
-			order by x.day, x.created_at desc
+			order by x.day, x.created_at desc, x.id desc
 		) d
 		left join lateral (
 			select true as found, rv.word_count, rv.body_md
@@ -157,7 +161,10 @@ export async function accountActivity(
 	}
 	// A save that left the word count as it was (a rename, a relationship
 	// recorded on both entries) is not shown.
-	const all = itemDayChanges(days, baseline).filter((row) => row.change !== 0);
+	// An empty first save is not shown either.
+	const all = itemDayChanges(days, baseline).filter(
+		(row) => row.change !== 0 && !(row.change === null && row.words === 0)
+	);
 	const start = index * ACTIVITY_PAGE_SIZE;
 	return {
 		rows: all.slice(start, start + ACTIVITY_PAGE_SIZE).map((row) => ({
