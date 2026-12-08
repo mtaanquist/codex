@@ -3,9 +3,7 @@
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
-	import { autosaveSubmit, autosubmitForm, reloadKeepingTyped } from '#lib/autosave-form';
-	import { invalidateAll } from '$app/navigation';
-	import type { SubmitFunction } from '$app/forms';
+	import { autosaveSubmit, autosubmitForm } from '#lib/autosave-form';
 	import { inheritedChoiceLabel } from '#lib/assistant-preferences';
 	import {
 		normaliseLanguage,
@@ -24,27 +22,6 @@
 	// What a story with no language of its own falls back to.
 	let universeLanguage = $derived(normaliseLanguage(data.universe.language));
 	let useInherited = $derived(inheritedChoiceLabel(data.universe.standalone));
-	// The series the story is in, and its reading number there.
-	const inSeries = $derived(data.series.find((s) => s.storyIds.includes(data.story.id)) ?? null);
-	const bookNumber = $derived(inSeries ? inSeries.storyIds.indexOf(data.story.id) + 1 : 0);
-	// The Series pick saves with its button, not on change: arrowing through a
-	// closed select fires a change per step, and each move to a series puts the
-	// story at its end. It resets to the stored series when the data changes.
-	let pickedSeries = $derived(inSeries?.id ?? '');
-	// A save posts the series the page showed, so a stale page cannot move the
-	// story; that refusal (409) reloads the page. Any refusal resets the pick.
-	const seriesSubmit: SubmitFunction =
-		() =>
-		async ({ result, update, formElement }) => {
-			await reloadKeepingTyped(
-				() => update({ reset: false }),
-				result.type === 'success' ? formElement : undefined
-			);
-			if (result.type === 'failure' && result.status === 409) {
-				await reloadKeepingTyped(invalidateAll);
-			}
-			if (result.type !== 'success') pickedSeries = inSeries?.id ?? '';
-		};
 	// The text boxes start from the stored text, read once (the page keys this
 	// component by story). A value renders on the server, where defaultValue
 	// leaves a text box empty and a save before the page loads would post it
@@ -175,57 +152,28 @@
 			/>
 		</div>
 	</form>
-	{#if !data.universe.standalone}
-		<form
-			method="POST"
-			action="{resolve('/stories/[id]/settings/[[section]]', { id: data.story.id })}?/setSeries"
-			use:enhance={seriesSubmit}
-		>
-			<input type="hidden" name="fromSeriesId" value={inSeries?.id ?? ''} />
-			<div class="field">
-				<label for="st-series">Series</label>
-				<div class="series-row">
-					<select id="st-series" class="select" name="seriesId" bind:value={pickedSeries}>
-						<option value="">Not in a series</option>
-						{#each data.series as choice (choice.id)}
-							<option value={choice.id}>{choice.title}</option>
-						{/each}
-					</select>
-					<button class="btn btn-secondary" type="submit">Save series</button>
-				</div>
-				<p class="field-hint">
-					{#if inSeries}
-						{bookLabel(bookNumber, inSeries.title)}. Change the reading order on the
-						<a href={resolve('/universes/[id]/[[section]]', { id: data.universe.slug })}>
-							universe's settings page
-						</a>.
-					{:else if data.series.length === 0}
-						This universe has no series yet. Create one on the
-						<a href={resolve('/universes/[id]/[[section]]', { id: data.universe.slug })}>
-							universe's settings page
-						</a>.
-					{:else}
-						Pick a series and press Save series to add this story to the end of it.
-					{/if}
-				</p>
-				<FormStatus
-					error={form?.action === 'series' && form.message ? form.message : null}
-					success={form?.action === 'series' && form.saved ? 'Saved.' : null}
-				/>
-			</div>
-		</form>
+	<!-- Read only: series are made, filled and ordered on the universe page. -->
+	{#if data.seriesPlace}
+		<div class="field" data-series-place>
+			<span class="field-label">Series</span>
+			<p>{bookLabel(data.seriesPlace.number, data.seriesPlace.title)}</p>
+			<p class="field-hint">
+				To add or remove stories or change the reading order, use the Series section of the
+				<a href={resolve('/universes/[id]/[[section]]#series', { id: data.universe.slug })}>
+					universe's settings
+				</a>.
+			</p>
+		</div>
 	{/if}
 </div>
 
 <style>
-	.cover-color-row,
-	.series-row {
+	.cover-color-row {
 		display: flex;
 		align-items: center;
 		gap: 10px;
 	}
-	.cover-color-row .input,
-	.series-row .select {
+	.cover-color-row .input {
 		width: auto;
 	}
 	.cover-color-dot {

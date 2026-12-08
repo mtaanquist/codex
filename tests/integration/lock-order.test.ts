@@ -153,6 +153,8 @@ const KEYS = {
 	user: 1,
 	universe: 2,
 	story: 3,
+	book2: 5,
+	spinoff: 4,
 	ch1: 12,
 	ch2: 11,
 	A: 23,
@@ -176,6 +178,8 @@ const NAMES: Record<Key, string> = {
 	user: 'user',
 	universe: 'universe',
 	story: 'story',
+	book2: 'story Book Two',
+	spinoff: 'story Spinoff',
 	ch1: 'chapter 1',
 	ch2: 'chapter 2',
 	A: 'scene A',
@@ -200,6 +204,8 @@ const ROWS: { table: string; key: Key }[] = [
 	{ table: 'users', key: 'user' },
 	{ table: 'universes', key: 'universe' },
 	{ table: 'stories', key: 'story' },
+	{ table: 'stories', key: 'book2' },
+	{ table: 'stories', key: 'spinoff' },
 	{ table: 'chapters', key: 'ch1' },
 	{ table: 'chapters', key: 'ch2' },
 	{ table: 'scenes', key: 'A' },
@@ -290,19 +296,28 @@ async function seed() {
 		publicArchiveEnabled: true
 	});
 	await db.insert(universes).values({ id: S.universe, ownerId: S.user, name: 'Lockland' });
-	// The story is book 1 of Saga; Sequel is empty, for a move between the two.
+	// The story is book 1 of Saga, before Book Two; Sequel holds Spinoff, so a
+	// move of the story there lands after a real member and a reorder of Saga
+	// orders two books: a shared place in either would show.
 	await db.insert(series).values([
 		{ id: S.saga, universeId: S.universe, ownerId: S.user, title: 'Saga' },
 		{ id: S.sequel, universeId: S.universe, ownerId: S.user, title: 'Sequel' }
 	]);
-	await db.insert(stories).values({
-		id: S.story,
+	const book = (key: Key, seriesId: string, positionInSeries: number) => ({
+		id: S[key],
 		universeId: S.universe,
 		ownerId: S.user,
-		title: 'Turns',
-		seriesId: S.saga,
-		positionInSeries: 1
+		title: NAMES[key],
+		seriesId,
+		positionInSeries
 	});
+	await db
+		.insert(stories)
+		.values([
+			{ ...book('story', S.saga, 1), title: 'Turns' },
+			book('book2', S.saga, 2),
+			book('spinoff', S.sequel, 1)
+		]);
 	await db.insert(chapters).values([
 		{ id: S.ch1, storyId: S.story, position: 1, title: 'One' },
 		{ id: S.ch2, storyId: S.story, position: 2, title: 'Two' }
@@ -577,7 +592,7 @@ const OPS: Op[] = [
 	},
 	{
 		name: 'reorder series',
-		run: async (db) => ok(await reorderSeries(db, S.user, S.saga, [S.story]))
+		run: async (db) => ok(await reorderSeries(db, S.user, S.saga, [S.book2, S.story]))
 	},
 	{ name: 'trash story', run: async (db) => ok(await trashStory(db, S.user, S.story)) },
 	{

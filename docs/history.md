@@ -11,14 +11,21 @@ version, date, branch or PR where it had one.
 ## Notes from the Open list
 
 Book series, review round 2 fixes (2026-12-08, `fix/series-review-2`). The
-story Details Series select saved on every change, and a closed select fires
-a change per arrow key, so A, B, A put the story at the end of A; it now
-saves with its own Save series button and posts the series the page showed
-(`fromSeriesId`), so a stale save is refused with 409 and the page reloads.
-`tests/integration/lock-order.test.ts` now seeds two series (the story in
-one) and checks the series writes against every other operation, with the
-move and the reorder among the racers and a check that no two books share a
-place. In an in-app session on a book, `search_passages` with no series
+story Details Series picker is gone: Details now shows the story's place read
+only ("Book N of <series>", nothing when in no series) with a link to the
+universe's Series section, where adding, removing and ordering happen. Three
+review rounds running found a medium in the picker: first it saved on every
+change (a closed select fires a change per arrow key, so A, B, A put the
+story at the end of A), then it had no guard against a stale page, then the
+fix (a Save series button posting the series it showed, 409 on a stale save)
+let an unsaved pick snap back whenever another Details field autosaved and
+reloaded the page data. One place to change series, with the guarded forms
+the universe page already has, is simpler than keeping a second picker
+correct beside an autosaving form.
+`tests/integration/lock-order.test.ts` now seeds two series (the story and a
+second story in one) and checks the series writes against every other
+operation, with the move and the reorder among the racers and a check that
+no two books share a place. In an in-app session on a book, `search_passages` with no series
 arguments leaves out the later books (`canonFor`), as `get_entity` does; MCP
 still searches the whole universe. `find_appearances` results carry the
 series place. The standalone-stories universe holds no series: its Series

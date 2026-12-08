@@ -7,7 +7,7 @@ import { series, stories, universes, users } from '../../src/lib/server/db/schem
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 
-// The series forms on the universe settings page, the Series field in a
+// The series forms on the universe settings page, the read-only series line in a
 // story's Details, and the library's series data.
 
 vi.mock('#lib/server/db', async () => {
@@ -262,51 +262,23 @@ describe('the universe page series forms', () => {
 	});
 });
 
-describe('the story Details Series field', () => {
-	// fromSeriesId is the series the page showed the story in; empty for none.
-	const setSeries = (storyId: string, seriesId: string, user = owner, fromSeriesId = '') =>
-		storySettings.actions.setSeries(
-			post(user, { seriesId, fromSeriesId }, { id: storyId })
-		) as Promise<unknown>;
+describe('the story Details page', () => {
+	const seriesPlace = async (slug: string) =>
+		(
+			(await storySettings.load({
+				params: { id: slug },
+				locals: { user: owner, session: null }
+			} as never)) as { seriesPlace: unknown }
+		).seriesPlace;
 
-	it('puts the story in a series of its universe and takes it out', async () => {
+	it('shows the story place in its series read only, and nothing when in none', async () => {
 		const id = await makeSeries();
-		expect(await setSeries(bookIds[1], id)).toMatchObject({ saved: true });
-		expect(await order(id)).toEqual(['Two']);
-		expect(await setSeries(bookIds[1], '', owner, id)).toMatchObject({ saved: true });
-		expect(await order(id)).toEqual([]);
-	});
-
-	it('refuses a save from a page that showed the story somewhere else', async () => {
-		const a = await makeSeries('A');
-		const b = await makeSeries('B');
-		await setSeries(bookIds[0], a);
-		await setSeries(bookIds[1], a);
-		// Shown in no series, though it is now in A: refused, nothing moves.
-		expect(await status(setSeries(bookIds[0], b))).toBe(409);
-		expect(await status(setSeries(bookIds[0], '', owner, b))).toBe(409);
-		expect(await status(setSeries(bookIds[0], b, owner, 'nope'))).toBe(409);
-		expect(await order(a)).toEqual(['One', 'Two']);
-		expect(await order(b)).toEqual([]);
-		// A to B, then a second save still showing A is refused, so the story
-		// is not sent back to the end of A.
-		expect(await setSeries(bookIds[0], b, owner, a)).toMatchObject({ saved: true });
-		expect(await status(setSeries(bookIds[0], a, owner, a))).toBe(409);
-		expect(await order(a)).toEqual(['Two']);
-		expect(await order(b)).toEqual(['One']);
-		// Saving the series the story is in leaves its place alone.
-		await setSeries(bookIds[2], b, owner);
-		expect(await setSeries(bookIds[0], b, owner, b)).toMatchObject({ saved: true });
-		expect(await order(b)).toEqual(['One', 'Three']);
-	});
-
-	it('refuses a series from another universe, a bad id, and another user', async () => {
-		const foreign = await makeSeries('Far Saga', otherUniverseId);
-		expect(await status(setSeries(bookIds[0], foreign))).toBe(400);
-		expect(await status(setSeries(bookIds[0], 'nope'))).toBe(400);
-		const id = await makeSeries();
-		expect(await status(setSeries(bookIds[0], id, stranger))).toBe(404);
-		expect(await order(id)).toEqual([]);
+		await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[2] });
+		await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] });
+		expect(await seriesPlace('one')).toEqual({ seriesId: id, title: 'Saga', number: 2 });
+		expect(await seriesPlace('two')).toBeNull();
+		// It has no action to move the story.
+		expect('setSeries' in storySettings.actions).toBe(false);
 	});
 });
 
@@ -324,13 +296,6 @@ describe('the standalone-stories universe', () => {
 		expect(
 			await status(
 				onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] })
-			)
-		).toBe(400);
-		expect(
-			await status(
-				storySettings.actions.setSeries(
-					post(owner, { seriesId: id, fromSeriesId: '' }, { id: bookIds[0] })
-				) as Promise<unknown>
 			)
 		).toBe(400);
 		expect(await order(id)).toEqual([]);

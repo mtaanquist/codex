@@ -72,7 +72,7 @@ import {
 } from '#lib/server/tags';
 import { MAX_GENRES } from '#lib/story-tags';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
-import { listSeries, setStorySeries, STORY_MOVED } from '#lib/server/series';
+import { storySeriesPlace } from '#lib/server/series';
 
 // One form field per chip, so a name that contains a comma stays whole.
 function chipValues(data: FormData, name: string): string[] {
@@ -180,14 +180,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 			: [],
 		story,
 		universe,
-		// The Series field's choices, each with its stories in reading order.
-		series: (universe.standalone ? [] : await listSeries(db, universe.id)).map(
-			({ id, title, stories: members }) => ({
-				id,
-				title,
-				storyIds: members.map((member) => member.id)
-			})
-		),
+		// The story's place in its series, shown read only in Details.
+		seriesPlace: await storySeriesPlace(db, story.id),
 		timeline,
 		trashDays: STORY_TRASH_DAYS,
 		assetsConfigured,
@@ -293,30 +287,6 @@ export const actions: Actions = {
 		// A changed slug moves this page's own URL.
 		if (slug !== story.slug) redirect(303, `/stories/${slug}/settings`);
 		return { action: 'update', saved: true };
-	},
-	// The Details Series field: one of the universe's series, or none. It posts
-	// the series the page showed (fromSeriesId, empty for none), and the story
-	// only moves while it is still there; otherwise 409, and the page reloads.
-	setSeries: async ({ request, params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		const data = await request.formData();
-		const raw = formText(data, 'seriesId');
-		const seriesId = raw === '' ? null : raw;
-		if (seriesId !== null && !isUuid(seriesId)) {
-			return fail(400, { action: 'series', message: 'Pick a series from this universe.' });
-		}
-		const rawFrom = formText(data, 'fromSeriesId');
-		if (rawFrom !== '' && !isUuid(rawFrom)) {
-			return fail(409, { action: 'series', message: STORY_MOVED });
-		}
-		const from = rawFrom === '' ? null : rawFrom.toLowerCase();
-		const result = await setStorySeries(db, locals.user!.id, story.id, seriesId, { from });
-		if (!result) error(404, 'Not found');
-		if (!result.ok) {
-			const status = result.reason === STORY_MOVED ? 409 : 400;
-			return fail(status, { action: 'series', message: result.reason });
-		}
-		return { action: 'series', saved: true };
 	},
 	saveAssistantPreferences: async ({ request, params, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);

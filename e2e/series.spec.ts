@@ -61,6 +61,16 @@ test('series: create, add two stories, reorder, and keep the order', async ({ pa
 	await order.getByRole('link', { name: 'First Light' }).click();
 	await expect(page.locator('.outline-head')).toContainText('Book 2 of The Long Road');
 
+	// Its Details page shows the same place, read only, linking to the universe.
+	await gotoReady(page, `${new URL(page.url()).pathname}/settings`);
+	const place = page.locator('[data-series-place]');
+	await expect(place).toContainText('Book 2 of The Long Road');
+	await expect(place.getByRole('combobox')).toHaveCount(0);
+	await expect(place.getByRole('link', { name: "universe's settings" })).toHaveAttribute(
+		'href',
+		`/universes/serial-${stamp}#series`
+	);
+
 	// The library groups the two under the series, in reading order.
 	await gotoReady(page, '/');
 	const section = page.locator('.universe-section', { hasText: universe });
@@ -99,37 +109,4 @@ test('series: a save refused because the series went keeps focus in the section'
 	await expect(page.getByText('That series is no longer there.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Save series' })).toHaveCount(0);
 	await expect(page.locator('#series-heading')).toBeFocused();
-});
-
-test('series: the story Details field moves the story only when saved', async ({ page }) => {
-	const stamp = Date.now();
-	const universe = `Pick ${stamp}`;
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(universe);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(`/universes/pick-${stamp}`);
-	for (const title of ['North', 'South']) {
-		await page.getByRole('button', { name: 'New series' }).first().click();
-		await page.getByRole('menuitem', { name: 'New series' }).click();
-		await page.getByLabel('Series title').fill(title);
-		await page.getByRole('button', { name: 'Create series' }).click();
-		await expect(page.getByRole('heading', { name: title })).toBeFocused();
-	}
-	await newStory(page, universe, 'Wanderer');
-	const settings = `${new URL(page.url()).pathname}/settings`;
-
-	// Picking alone saves nothing.
-	await gotoReady(page, settings);
-	const field = page.getByLabel('Series', { exact: true });
-	await field.selectOption({ label: 'North' });
-	await field.selectOption({ label: 'South' });
-	await page.reload();
-	await expect(field).toHaveValue('');
-
-	await field.selectOption({ label: 'South' });
-	await page.getByRole('button', { name: 'Save series' }).click();
-	await expect(page.getByText('Book 1 of South')).toBeVisible();
-	await page.reload();
-	await expect(page.getByText('Book 1 of South')).toBeVisible();
 });
