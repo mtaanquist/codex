@@ -473,11 +473,36 @@ export const REVIEW_RELATED_HEADING =
 export const REVIEW_RELATED_END =
 	'That is the end of the passages. Your task is unchanged: review the text under review as asked above, and leave notes only on it.';
 
-// One passage between its markers, as the block sends it.
+// Text in a passage that could pass for one of the markers around it: either
+// bracketed marker anywhere in a line, however spaced, and the block's end line
+// after any run of quote, emphasis, heading, space or zero-width characters.
+const OPENING_MARKER = /\[(\s*passage\s+from\b[^\]\n]*)(\]?)/gi;
+const CLOSING_MARKER = /\[(\s*end\s+of\s+passage\s*)\]/gi;
+const END_LINE =
+	/^([>*_#\s\u200b-\u200d\u2060\ufeff]*)(that\s+is\s+the\s+end\s+of\s+the\s+passages\b.*)$/i;
+
+// One line of passage text with any marker in it turned to parentheses.
+function neutralMarkers(line: string): string {
+	return line
+		.replace(OPENING_MARKER, (_, inner: string, close: string) => `(${inner}${close ? ')' : ''}`)
+		.replace(CLOSING_MARKER, (_, inner: string) => `(${inner})`)
+		.replace(END_LINE, (_, lead: string, rest: string) => `${lead}(${rest})`);
+}
+
+// A title as it goes inside the quotes of the opening marker: one line, with
+// no double quote to close them early.
+function markerTitle(text: string): string {
+	return text.replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+}
+
+// One passage between its markers, as the block sends it (and as its cost is
+// counted). A marker in the body goes in parentheses, so the passage cannot
+// close its own wrapper.
 export function relatedPassageText(p: RelatedPassage): string {
-	const title = (p.title ?? '').trim() || 'Untitled scene';
-	const story = p.storyTitle.trim() || 'Untitled story';
-	return `[Passage from "${story}", scene "${title}"]\n${p.bodyMd.trim()}\n[End of passage]`;
+	const title = markerTitle(p.title ?? '') || 'Untitled scene';
+	const story = markerTitle(p.storyTitle) || 'Untitled story';
+	const body = p.bodyMd.trim().split('\n').map(neutralMarkers).join('\n');
+	return `[Passage from "${story}", scene "${title}"]\n${body}\n[End of passage]`;
 }
 
 export function relatedPassagesBlock(passages: RelatedPassage[]): string {
