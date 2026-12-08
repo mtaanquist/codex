@@ -1,9 +1,11 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { characters } from '../db/schema.ts';
+import { characterBookArcs, characters } from '../db/schema.ts';
+import { booksBeforeOthers } from '../series.ts';
+import { isForeignKeyViolation } from '../db-errors.ts';
 import { inLiveUniverse } from '../universe-scope.ts';
 import { completeDetailed, ReplyCutOffError, type GatewayDeps } from './gateway.ts';
-import { arcIsCurrent, arcRequest } from './arc-request.ts';
+import { arcIsCurrent, arcRequest, type ArcRequest } from './arc-request.ts';
 import { jobSpendMeter } from './job-spend.ts';
 import { SpendCapError } from './spend.ts';
 import { universePreferences } from '../assistant-preferences.ts';
@@ -16,15 +18,18 @@ import { universePreferences } from '../assistant-preferences.ts';
 // (arc_summary_input) and is out of date when the request that would be sent
 // now differs (see arc-request.ts). No save marks it: arc_summary_at is only
 // the time it was written.
+// For a book of a series whose later books the universe arc reads, the job
+// also writes a per-book arc (character_book_arcs) from what is canon for
+// that book, so the book's context has an arc that does not tell its future.
 
 // A detailed arc (the writer's summary length) runs to a paragraph or two.
 const MAX_ARC_TOKENS = { short: 400, detailed: 800 };
 
 export type ArcResult = {
 	// written: a new arc is stored; empty: the character appears in no scene, so
-	// nothing was asked; missing: not the user's character; capped: earlier
-	// attempts of this job already spent the ceiling (spentUsd), so nothing was
-	// asked.
+	// nothing was asked; missing: not the user's character; capped: the job,
+	// with its earlier attempts, reached the ceiling (spentUsd) before the
+	// universe arc was asked for (per-book arcs written before it are kept).
 	outcome: 'written' | 'empty' | 'missing' | 'capped';
 	spentUsd?: number;
 };
@@ -58,6 +63,7 @@ export async function summariseCharacterArc(
 	if (!request) {
 		// Nothing left to retell (scenes deleted, or only in muted stories), so an
 		// earlier arc goes too.
+		await db.delete(characterBookArcs).where(eq(characterBookArcs.characterId, character.id));
 		await db
 			.update(characters)
 			.set({
@@ -71,44 +77,90 @@ export async function summariseCharacterArc(
 		return { outcome: 'empty' };
 	}
 
-	// One request, but a job pg-boss retries sends it again: the meter carries
-	// what earlier attempts spent, and the arc counts towards the ceiling like
-	// any other background run.
+	// A book of a series whose later books the universe arc reads gets an arc
+	// of its own, from what is canon for it. Any other book's arc goes.
+	const books = await booksBeforeOthers(db, request.storyIds);
+	await db
+		.delete(characterBookArcs)
+		.where(
+			and(
+				eq(characterBookArcs.characterId, character.id),
+				books.length ? notInArray(characterBookArcs.storyId, books) : undefined
+			)
+		);
+
+	// A job pg-boss retries sends its requests again: the meter carries what
+	// earlier attempts spent, and the arcs count towards the ceiling like any
+	// other background run. The per-book arcs go first and one already current
+	// is skipped, so a retry does not pay for them twice; the universe arc,
+	// rewritten even when current, goes last.
 	const meter = await jobSpendMeter(db, { userId, jobId: opts.jobId });
-	if (meter.capReached) return { outcome: 'capped', spentUsd: meter.spentUsd };
-	let result: Awaited<ReturnType<typeof completeDetailed>>;
-	try {
-		result = await completeDetailed(
-			db,
-			{
-				userId,
-				// An arc reads across the universe, so it runs on its models.
-				universeId: character.universeId,
-				role: 'utility',
-				enableTools: false,
-				messages: request.messages,
-				maxTokens: MAX_ARC_TOKENS[length],
-				meter,
-				signal
-			},
-			deps
-		);
-	} catch (err) {
-		if (err instanceof SpendCapError) {
+	const ask = async (messages: ArcRequest['messages']): Promise<string | null> => {
+		if (meter.capReached) return null;
+		let result: Awaited<ReturnType<typeof completeDetailed>>;
+		try {
+			result = await completeDetailed(
+				db,
+				{
+					userId,
+					// An arc reads across the universe, so it runs on its models.
+					universeId: character.universeId,
+					role: 'utility',
+					enableTools: false,
+					messages,
+					maxTokens: MAX_ARC_TOKENS[length],
+					meter,
+					signal
+				},
+				deps
+			);
+		} catch (err) {
+			if (err instanceof SpendCapError) return null;
+			throw err;
+		} finally {
 			await meter.flush();
-			return { outcome: 'capped', spentUsd: meter.spentUsd };
 		}
-		throw err;
-	} finally {
-		await meter.flush();
+		if (result.cutOff) {
+			throw new ReplyCutOffError(
+				'The arc was cut off at the reply limit. Raise Longest reply for Background work in its Tune window under Account, Assistant.'
+			);
+		}
+		const text = result.content.trim();
+		if (!text) throw new Error('The Assistant returned an empty arc.');
+		return text;
+	};
+
+	const stored = new Map(
+		books.length
+			? (
+					await db
+						.select({ storyId: characterBookArcs.storyId, input: characterBookArcs.input })
+						.from(characterBookArcs)
+						.where(eq(characterBookArcs.characterId, character.id))
+				).map((row) => [row.storyId, row.input])
+			: []
+	);
+	for (const storyId of books) {
+		const bookRequest = await arcRequest(db, character, length, { canonFor: storyId });
+		if (!bookRequest) {
+			await db
+				.delete(characterBookArcs)
+				.where(
+					and(
+						eq(characterBookArcs.characterId, character.id),
+						eq(characterBookArcs.storyId, storyId)
+					)
+				);
+			continue;
+		}
+		if (stored.get(storyId) === bookRequest.input) continue;
+		const text = await ask(bookRequest.messages);
+		if (text === null) return { outcome: 'capped', spentUsd: meter.spentUsd };
+		await storeBookArc(db, character.id, storyId, text, bookRequest);
 	}
-	if (result.cutOff) {
-		throw new ReplyCutOffError(
-			'The arc was cut off at the reply limit. Raise Longest reply for Background work in its Tune window under Account, Assistant.'
-		);
-	}
-	const text = result.content.trim();
-	if (!text) throw new Error('The Assistant returned an empty arc.');
+
+	const text = await ask(request.messages);
+	if (text === null) return { outcome: 'capped', spentUsd: meter.spentUsd };
 
 	// Stored with the fingerprint of the request that was sent, not of the
 	// scenes as they are now: anything that changed while the model was writing
@@ -126,6 +178,30 @@ export async function summariseCharacterArc(
 		})
 		.where(eq(characters.id, character.id));
 	return { outcome: 'written' };
+}
+
+// Stores a per-book arc with the fingerprint of the request it was written
+// from. A character or story deleted while the model wrote leaves nothing to
+// store it on.
+async function storeBookArc(
+	db: Database,
+	characterId: string,
+	storyId: string,
+	text: string,
+	request: ArcRequest
+): Promise<void> {
+	const values = { arcMd: text, input: request.input, storyIds: request.storyIds };
+	try {
+		await db
+			.insert(characterBookArcs)
+			.values({ characterId, storyId, ...values })
+			.onConflictDoUpdate({
+				target: [characterBookArcs.characterId, characterBookArcs.storyId],
+				set: { ...values, writtenAt: sql`now()` }
+			});
+	} catch (err) {
+		if (!isForeignKeyViolation(err)) throw err;
+	}
 }
 
 // staleSummaryStories: see ArcRequest. A refresh before their summaries pass

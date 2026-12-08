@@ -10,6 +10,23 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Book series, per-book character arcs (2026-12-08, `feat/series-book-arcs`,
+#2300). Mads chose per-book summaries for #2300; the Assistant-written text
+that spans the universe is the character arc (the one-line entity summary is
+the writer's own field), so the per-book text is an arc:
+`character_book_arcs`, one row per character and book. The request is the
+universe arc's with `canonFor` (everything but the later books of the book's
+series, matching `universeSkeleton` and `IndexScope`). The arc job writes a
+per-book arc only for a book whose later books the universe request reads
+(`booksBeforeOthers`), per-book arcs before the universe arc so a retry skips
+the current ones by hash, and deletes rows that no longer apply. The arc
+choice moved from `buildScopeEntities` to `arcsInScope` so `get_entity`
+(which now returns the arc, with an optional `storyId`) gives the same arc as
+context. An out-of-date per-book arc is not sent, labelled or not: the book
+then has no arc until a refresh, as before this change. A story-scoped enrich
+was checked and reads only the focus story, so it needed no change. No new UI:
+the Plan page still shows the universe arc only.
+
 Book series, Assistant lane (2026-12-08, `feat/series-assistant`, #2283).
 One reading order (`storyReadingOrder`) for every universe-wide Assistant
 read; with no series it is the old creation order, so no stored fingerprint
@@ -19,7 +36,7 @@ backbone and drops an arc that read one; review related passages search with
 them on purpose); the frame and tool texts carry the rule, and
 `search_passages` gained `seriesId` and `beforeStoryId`. `positionInSeries`
 left `list_stories` for `series.number` (it was a raw sort key nothing set).
-Deferred: a series context chip (#1172) and per-book arcs.
+Deferred: a series context chip (#1172) and per-book arcs (since built, #2300).
 
 Book series on public pages and Browse (2026-12-08, `feat/series-public`,
 #2284). The series page (`/@handle/series/<id>`, no slug) is `publicShelf`

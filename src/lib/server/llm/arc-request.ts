@@ -1,8 +1,8 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
-import { storyReadingOrder } from '../series.ts';
+import { laterBookThan, storyReadingOrder } from '../series.ts';
 import { buildArcMessage, type ArcScene } from './prompts/arc.ts';
 import type { SummaryLength } from './prompts/summary.ts';
 import { requestHash } from './request-hash.ts';
@@ -44,11 +44,16 @@ export type ArcRequest = {
 // live scene the Assistant reads mentions has no entry. The length the writer
 // chose shapes the request sent, not the fingerprint, so changing it leaves
 // stored arcs current.
+// canonFor (a story id) asks for that story's per-book arc: the later books of
+// its series are left out, as everywhere the Assistant takes the universe as
+// canon for a book (see laterBookThan). Other series and stories in no series
+// stay in.
 export async function arcRequests(
 	db: Database,
 	universeId: string,
 	characters: { id: string; name: string }[],
-	length: SummaryLength = 'short'
+	length: SummaryLength = 'short',
+	opts: { canonFor?: string } = {}
 ): Promise<Map<string, ArcRequest>> {
 	const out = new Map<string, ArcRequest>();
 	if (characters.length === 0) return out;
@@ -97,7 +102,8 @@ export async function arcRequests(
 				eq(stories.universeId, universeId),
 				isNull(stories.deletedAt),
 				isNull(scenes.deletedAt),
-				storyAssistantOn()
+				storyAssistantOn(),
+				opts.canonFor ? sql`not ${laterBookThan(opts.canonFor)}` : undefined
 			)
 		)
 		.orderBy(storyReadingOrder(), asc(scenes.globalPosition));
@@ -150,10 +156,12 @@ export async function arcRequests(
 export async function arcRequest(
 	db: Database,
 	character: { id: string; name: string; universeId: string },
-	length: SummaryLength = 'short'
+	length: SummaryLength = 'short',
+	opts: { canonFor?: string } = {}
 ): Promise<ArcRequest | null> {
 	return (
-		(await arcRequests(db, character.universeId, [character], length)).get(character.id) ?? null
+		(await arcRequests(db, character.universeId, [character], length, opts)).get(character.id) ??
+		null
 	);
 }
 

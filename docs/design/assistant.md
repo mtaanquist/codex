@@ -1019,8 +1019,23 @@ the series, and other series, keep the universe-wide treatment. Per place:
   series with its place. The universe outline labels them too.
 - A character arc spans the universe, so in a story's context an arc written
   from, or that would now read, a later book of the focus story's series is
-  left out (`buildScopeEntities`), like an out-of-date arc that read a muted
-  story. Per-book arcs are deferred.
+  left out (`arcsInScope`, used by `buildScopeEntities`), like an out-of-date
+  arc that read a muted story. In its place goes the book's per-book arc
+  (`character_book_arcs`, #2300), written only from what is canon for the
+  book (`arcRequests` with `canonFor`: every story but the later books of its
+  series) and labelled "Across the stories up to this book". The arc job
+  writes one for each book of a series whose later books the universe arc
+  reads, one request per book, per-book arcs first so a retried job skips
+  the ones already current (by input hash) before it rewrites the universe
+  arc; rows for books that no longer qualify are deleted. Only a current
+  per-book arc is given: one out of date leaves the book with no arc, as
+  before, until the arc is refreshed. `get_entity` returns a character's arc
+  (universe, or with `storyId` the one that story's context would get, the
+  per-book arc for a series book) with `outOfDate` and `upToBook`; none where
+  scene reads are confined to the focus story.
+- A story-scoped entity enrich already reads only the focus story (its
+  appearances, excerpts and related passages are all scoped to the story),
+  so it cannot carry a later book into a book's suggested summary.
 - Related passages in a review pass (`relatedWhere`) search the universe
   without the later books (`IndexScope` `{ universeId, canonFor }`), since they
   are shown as evidence.

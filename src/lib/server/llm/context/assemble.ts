@@ -809,11 +809,13 @@ function renderSkeleton(skeleton: {
 // How a character's arc is given to the model. One that is out of date is
 // still sent, with a note so the scenes in context win where they differ.
 // Return null for `entity.arcOutOfDate` to leave such an arc out instead.
+// A per-book arc (arcUpToBook) covers the stories up to the focus book.
 function arcLine(entity: ScopeEntity): string | null {
 	if (!entity.arcSummaryMd) return null;
+	const across = entity.arcUpToBook ? 'Across the stories up to this book' : 'Across the stories';
 	if (entity.arcOutOfDate)
-		return `Across the stories (written before later changes to the story, so it may be out of date; where it differs from the scenes, the scenes are right): ${entity.arcSummaryMd}`;
-	return `Across the stories: ${entity.arcSummaryMd}`;
+		return `${across} (written before later changes to the story, so it may be out of date; where it differs from the scenes, the scenes are right): ${entity.arcSummaryMd}`;
+	return `${across}: ${entity.arcSummaryMd}`;
 }
 
 function renderSceneSummaryLine(scene: SceneSummary): string {

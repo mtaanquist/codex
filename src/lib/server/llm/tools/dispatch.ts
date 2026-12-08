@@ -1,6 +1,7 @@
 import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
 import {
+	characters,
 	reviewSuggestions,
 	reviewThreads,
 	scenes,
@@ -52,6 +53,7 @@ import { chapterLabels } from '#lib/chapter-role';
 import { locateSplitBefore } from '#lib/scene-split-locate';
 import { locateQuote } from '#lib/quote-locate';
 import { universeSkeleton, type SceneSummary } from '../context/sources.ts';
+import { arcsInScope } from '../arc-scope.ts';
 import { sceneSummaryToSend } from '../../summary-currency.ts';
 import type { ProviderToolCall, SplitProposal } from '../providers/types.ts';
 import type { EmbedDeps } from '../embeddings/embed.ts';
@@ -377,7 +379,10 @@ async function runTool(
 		case 'get_scene':
 			return { result: await getScene(ctx, asString(args.sceneId)), staged: false };
 		case 'get_entity':
-			return { result: await getEntity(ctx, asString(args.entityId)), staged: false };
+			return {
+				result: await getEntity(ctx, asString(args.entityId), asString(args.storyId)),
+				staged: false
+			};
 		case 'find_appearances':
 			return { result: await findAppearances(ctx, asString(args.entityId)), staged: false };
 		case 'search_text':
@@ -710,7 +715,29 @@ async function getScene(ctx: ToolContext, sceneId: string): Promise<string> {
 	});
 }
 
-async function getEntity(ctx: ToolContext, entityId: string): Promise<string> {
+export const NO_STORY = 'No story with that id in this universe.';
+
+// A character comes with the arc the Assistant wrote for them: with storyId,
+// the arc as context for that story would give it (see arcsInScope), so for a
+// book of a series its per-book arc, and never one that tells a later book.
+// Left out where scene reads are confined to the focus story (ToolScope), as
+// an arc retells other stories.
+async function getEntity(ctx: ToolContext, entityId: string, storyId: string): Promise<string> {
+	if (storyId) {
+		const [story] = isUuid(storyId)
+			? await ctx.db
+					.select({ id: stories.id })
+					.from(stories)
+					.where(
+						and(
+							eq(stories.id, storyId),
+							eq(stories.universeId, ctx.universeId),
+							eq(stories.ownerId, ctx.userId)
+						)
+					)
+			: [];
+		if (!story) return NO_STORY;
+	}
 	const card = await loadEntityCard(ctx, entityId);
 	if (!card) return 'No entity with that id.';
 	return JSON.stringify({
@@ -721,8 +748,27 @@ async function getEntity(ctx: ToolContext, entityId: string): Promise<string> {
 		description: card.bodyMd,
 		aliases: card.aliases,
 		details: card.details,
-		related: card.related.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label }))
+		related: card.related.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label })),
+		...(card.kind === 'character' ? { arc: await characterArc(ctx, card.id, storyId) } : {})
 	});
+}
+
+async function characterArc(ctx: ToolContext, characterId: string, storyId: string) {
+	if (ctx.scope?.storyOnly) return null;
+	const rows = await ctx.db
+		.select({
+			id: characters.id,
+			name: characters.name,
+			arcSummaryMd: characters.arcSummaryMd,
+			arcSummaryInput: characters.arcSummaryInput,
+			arcSummaryStories: characters.arcSummaryStories
+		})
+		.from(characters)
+		.where(eq(characters.id, characterId));
+	const arc = (await arcsInScope(ctx.db, ctx.universeId, rows, storyId || undefined)).get(
+		characterId
+	);
+	return arc ? { text: arc.summaryMd, outOfDate: arc.outOfDate, upToBook: arc.upToBook } : null;
 }
 
 async function findAppearances(ctx: ToolContext, entityId: string): Promise<string> {

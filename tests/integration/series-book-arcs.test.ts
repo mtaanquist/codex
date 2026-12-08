@@ -1,0 +1,458 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { and, eq } from 'drizzle-orm';
+import type pg from 'pg';
+import {
+	characterBookArcs,
+	characters,
+	characterStoryMemberships,
+	entityMentions,
+	places,
+	scenes,
+	stories,
+	universes,
+	users
+} from '../../src/lib/server/db/schema';
+import type { Database } from '../../src/lib/server/auth';
+import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
+import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
+import { ensureTestDatabase } from './test-db';
+
+// Per-book character arcs for a book series: for a book whose universe arc
+// reads a later book of its series, the arc job also writes an arc from what
+// is canon for that book, and that book's context and get_entity give it in
+// place of the universe arc.
+
+process.env.APP_SECRET = process.env.APP_SECRET || 'series-book-arcs-test-secret';
+
+vi.mock('#lib/server/db', async () => {
+	const { drizzle } = await import('drizzle-orm/node-postgres');
+	const schemaModule = await import('../../src/lib/server/db/schema');
+	const { createPool } = await import('../../src/lib/server/db/pool');
+	const { TEST_DATABASE_URL } = await import('./test-db');
+	const testPool = createPool(TEST_DATABASE_URL);
+	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
+});
+
+const { db, pool } = (await import('#lib/server/db')) as unknown as {
+	db: Database;
+	pool: pg.Pool;
+};
+const { saveAccountLlmConfig, saveModelPricing, saveStoryLlmOverride } =
+	await import('#lib/server/llm/config');
+const { dispatchToolCall, NO_STORY } = await import('#lib/server/llm/tools/dispatch');
+const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oauth');
+const { callMcpTool } = await import('#lib/server/mcp/tools');
+const { resetRateLimits } = await import('#lib/server/rate-limit');
+const { createSeries, setStorySeries } = await import('#lib/server/series');
+const { assembleContext } = await import('#lib/server/llm/context/assemble');
+const { arcRequest } = await import('#lib/server/llm/arc-request');
+const { summariseCharacterArc } = await import('#lib/server/llm/arc-summary');
+const { enrichRequest } = await import('#lib/server/llm/enrich');
+const { purgeStory } = await import('#lib/server/story-delete');
+const { purgeUniverse } = await import('#lib/server/universe-lifecycle');
+
+const ORIGIN = 'http://localhost';
+
+// The arc the stub writes says how far its request read.
+const UNIVERSE_ARC = 'Mira becomes queen.';
+const ARC_TO_TWO = 'Mira wins the war.';
+const ARC_TO_ONE = 'Mira leaves home.';
+const prompts: string[] = [];
+const stubProvider: Provider = {
+	async *chatStream() {
+		yield { type: 'done' };
+	},
+	async respond(req) {
+		const prompt = JSON.stringify(req.messages);
+		prompts.push(prompt);
+		return {
+			content: prompt.includes('Book Three')
+				? UNIVERSE_ARC
+				: prompt.includes('Book Two')
+					? ARC_TO_TWO
+					: ARC_TO_ONE,
+			toolCalls: [],
+			usage: { promptTokens: 1000, completionTokens: 0 }
+		};
+	},
+	async listModels() {
+		return [];
+	}
+};
+const noHttp: HttpRequest = async () => {
+	throw new Error('the injected provider should not call the transport');
+};
+const deps: GatewayDeps = { provider: stubProvider, http: noHttp };
+
+let userId: string;
+let universeId: string;
+let sagaId: string;
+// Saga: one, two, three in reading order. Side: spin. Lone: in no series.
+let book: Record<'one' | 'two' | 'three' | 'spin' | 'lone', string>;
+let sceneOf: Record<string, string>;
+let characterId: string;
+
+async function story(title: string) {
+	const [row] = await db
+		.insert(stories)
+		.values({ universeId, ownerId: userId, title })
+		.returning({ id: stories.id });
+	const [scene] = await db
+		.insert(scenes)
+		.values({
+			storyId: row.id,
+			globalPosition: 1,
+			title: `${title} opening`,
+			summaryMd: `${title} begins.`,
+			bodyMd: `Mira sails the sea in ${title}.`
+		})
+		.returning({ id: scenes.id });
+	sceneOf[row.id] = scene.id;
+	return row.id;
+}
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	await migrate(db, { migrationsFolder: 'drizzle' });
+});
+
+beforeEach(async () => {
+	await pool.query('truncate table users, oauth_clients, assistant_job_spend cascade');
+	resetRateLimits();
+	prompts.length = 0;
+	sceneOf = {};
+	const [user] = await db
+		.insert(users)
+		.values({
+			email: 'series-book-arcs@example.com',
+			displayName: 'Mira',
+			passwordHash: 'x',
+			role: 'user',
+			emailVerifiedAt: new Date(),
+			approvedAt: new Date(),
+			mcpEnabled: true
+		})
+		.returning({ id: users.id });
+	userId = user.id;
+	await saveAccountLlmConfig(db, userId, {
+		enabled: true,
+		assistantName: '',
+		persona: 'balanced',
+		endpoint: 'https://api.example.com/v1',
+		apiKey: 'sk',
+		models: { chat: 'chat-model' },
+		toolCallBudget: 8
+	});
+	const [universe] = await db
+		.insert(universes)
+		.values({ ownerId: userId, name: 'Aldermoor' })
+		.returning({ id: universes.id });
+	universeId = universe.id;
+	const one = await story('Book One');
+	const two = await story('Book Two');
+	const three = await story('Book Three');
+	const spin = await story('Spin');
+	const lone = await story('Lone Tale');
+	book = { one, two, three, spin, lone };
+	const saga = await createSeries(db, userId, universeId, { title: 'Saga', descriptionMd: null });
+	const side = await createSeries(db, userId, universeId, { title: 'Side', descriptionMd: null });
+	if (!saga?.ok || !side?.ok) throw new Error('series not made');
+	sagaId = saga.id;
+	for (const id of [one, two, three]) await setStorySeries(db, userId, id, sagaId);
+	await setStorySeries(db, userId, spin, side.id);
+
+	const [character] = await db
+		.insert(characters)
+		.values({ universeId, ownerId: userId, name: 'Mira' })
+		.returning({ id: characters.id });
+	characterId = character.id;
+	for (const id of Object.values(book)) {
+		await db.insert(characterStoryMemberships).values({ characterId, storyId: id });
+		await db.insert(entityMentions).values({
+			sourceType: 'scene',
+			sourceId: sceneOf[id],
+			targetType: 'character',
+			targetId: characterId,
+			position: 0,
+			surroundingText: `Mira in ${id}`
+		});
+	}
+});
+
+afterAll(async () => {
+	await pool.end();
+});
+
+const mira = () => ({ id: characterId, name: 'Mira', universeId });
+
+async function writeArcs(jobId?: string) {
+	return await summariseCharacterArc(db, { userId, characterId, jobId }, deps);
+}
+
+async function bookArcs(): Promise<Record<string, string>> {
+	const rows = await db
+		.select({ storyId: characterBookArcs.storyId, arcMd: characterBookArcs.arcMd })
+		.from(characterBookArcs)
+		.where(eq(characterBookArcs.characterId, characterId));
+	return Object.fromEntries(rows.map((row) => [row.storyId, row.arcMd]));
+}
+
+async function contextFor(storyId: string) {
+	return (await assembleContext(db, { userId, storyId }))!.text;
+}
+
+describe('the request for a per-book arc', () => {
+	it('reads what is canon for the book: every story but the later books of its series', async () => {
+		const toTwo = await arcRequest(db, mira(), 'short', { canonFor: book.two });
+		expect(new Set(toTwo!.storyIds)).toEqual(new Set([book.one, book.two, book.spin, book.lone]));
+		const toOne = await arcRequest(db, mira(), 'short', { canonFor: book.one });
+		expect(new Set(toOne!.storyIds)).toEqual(new Set([book.one, book.spin, book.lone]));
+		// The last book and a story in no series read the whole universe.
+		const universe = await arcRequest(db, mira());
+		for (const id of [book.three, book.lone]) {
+			const request = await arcRequest(db, mira(), 'short', { canonFor: id });
+			expect(request!.input).toBe(universe!.input);
+		}
+	});
+});
+
+describe('the arc job', () => {
+	it('writes a per-book arc for each book with a later book the universe arc reads', async () => {
+		expect((await writeArcs()).outcome).toBe('written');
+		expect(prompts).toHaveLength(3);
+		expect(await bookArcs()).toEqual({ [book.one]: ARC_TO_ONE, [book.two]: ARC_TO_TWO });
+		const [row] = await db
+			.select({ arcSummaryMd: characters.arcSummaryMd })
+			.from(characters)
+			.where(eq(characters.id, characterId));
+		expect(row.arcSummaryMd).toBe(UNIVERSE_ARC);
+		const [stored] = await db
+			.select()
+			.from(characterBookArcs)
+			.where(
+				and(eq(characterBookArcs.characterId, characterId), eq(characterBookArcs.storyId, book.one))
+			);
+		const request = await arcRequest(db, mira(), 'short', { canonFor: book.one });
+		expect(stored.input).toBe(request!.input);
+		expect(new Set(stored.storyIds)).toEqual(new Set(request!.storyIds));
+	});
+
+	it('skips a per-book arc that is current, and rewrites the ones a change reaches', async () => {
+		await writeArcs();
+		prompts.length = 0;
+		await writeArcs();
+		// Only the universe arc, which a refresh always rewrites.
+		expect(prompts).toHaveLength(1);
+
+		prompts.length = 0;
+		await db
+			.update(scenes)
+			.set({ summaryMd: 'Book Two turns.' })
+			.where(eq(scenes.id, sceneOf[book.two]));
+		await writeArcs();
+		// Book two's arc and the universe arc read it; book one's does not.
+		expect(prompts).toHaveLength(2);
+		expect(prompts.some((p) => p.includes('Book Two turns.') && !p.includes('Book Three'))).toBe(
+			true
+		);
+	});
+
+	it('removes the per-book arcs that no longer apply', async () => {
+		await writeArcs();
+		await setStorySeries(db, userId, book.three, null);
+		await writeArcs();
+		// Book two is now the last book of the saga.
+		expect(Object.keys(await bookArcs())).toEqual([book.one]);
+
+		await db.delete(entityMentions).where(eq(entityMentions.targetId, characterId));
+		expect((await writeArcs()).outcome).toBe('empty');
+		expect(await bookArcs()).toEqual({});
+	});
+
+	it('stops at the spend cap, keeping the per-book arcs already written', async () => {
+		await saveAccountLlmConfig(db, userId, {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { chat: 'chat-model' },
+			toolCallBudget: 8,
+			spendCapUsd: 1
+		});
+		// $1 a request.
+		await saveModelPricing(db, userId, { 'chat-model': { prompt: 0.001, completion: 0 } });
+		const result = await writeArcs('arcs-capped');
+		expect(result.outcome).toBe('capped');
+		expect(prompts).toHaveLength(1);
+		expect(await bookArcs()).toEqual({ [book.one]: ARC_TO_ONE });
+		const [row] = await db
+			.select({ arcSummaryMd: characters.arcSummaryMd })
+			.from(characters)
+			.where(eq(characters.id, characterId));
+		expect(row.arcSummaryMd).toBeNull();
+	});
+});
+
+describe('context for a book of a series', () => {
+	it("gives each earlier book its own arc, and the last book and other stories the universe's", async () => {
+		await writeArcs();
+		const two = await contextFor(book.two);
+		expect(two).toContain(`Across the stories up to this book: ${ARC_TO_TWO}`);
+		expect(two).not.toContain(UNIVERSE_ARC);
+		const one = await contextFor(book.one);
+		expect(one).toContain(`Across the stories up to this book: ${ARC_TO_ONE}`);
+		expect(one).not.toContain(ARC_TO_TWO);
+		for (const id of [book.three, book.spin, book.lone]) {
+			const text = await contextFor(id);
+			expect(text).toContain(`Across the stories: ${UNIVERSE_ARC}`);
+			expect(text).not.toContain('up to this book');
+		}
+	});
+
+	it('leaves the arc out of a book whose per-book arc is out of date', async () => {
+		await writeArcs();
+		await db
+			.update(scenes)
+			.set({ summaryMd: 'Book Two turns.' })
+			.where(eq(scenes.id, sceneOf[book.two]));
+		const two = await contextFor(book.two);
+		expect(two).not.toContain(ARC_TO_TWO);
+		expect(two).not.toContain(UNIVERSE_ARC);
+		// Book one's arc does not read book two.
+		expect(await contextFor(book.one)).toContain(ARC_TO_ONE);
+		// The universe arc is out of date too, and labelled as such elsewhere.
+		expect(await contextFor(book.lone)).toContain('so it may be out of date');
+	});
+
+	it('follows a mute of an earlier book, which changes what the per-book arc reads', async () => {
+		await writeArcs();
+		await saveStoryLlmOverride(db, book.one, { enabled: false });
+		expect(await contextFor(book.two)).not.toContain(ARC_TO_TWO);
+	});
+});
+
+describe('get_entity', () => {
+	let token: Awaited<ReturnType<typeof resolveBearer>> = null;
+	beforeEach(() => {
+		token = null;
+	});
+	async function identity() {
+		if (token) return token;
+		const made = await createPersonalToken(db, {
+			userId,
+			name: 'Script',
+			permissions: ['read'],
+			expiresInDays: 30
+		});
+		if (!made.ok) throw new Error(made.reason);
+		token = await resolveBearer(db, made.token);
+		return token!;
+	}
+
+	async function onBoth(args: Record<string, unknown>) {
+		const app = await dispatchToolCall(
+			{ db, userId, universeId },
+			{ id: 'call', name: 'get_entity', arguments: JSON.stringify(args) }
+		);
+		const mcp = await callMcpTool(
+			db,
+			await identity(),
+			'get_entity',
+			{ universeId, ...args },
+			ORIGIN
+		);
+		expect(mcp.text).toBe(app.result);
+		return app.result;
+	}
+
+	it('gives the universe arc, or the per-book arc for a book, the same in the app and over MCP', async () => {
+		await writeArcs();
+		const arcOf = async (storyId?: string) =>
+			JSON.parse(await onBoth({ entityId: characterId, ...(storyId ? { storyId } : {}) })).arc;
+		expect(await arcOf()).toEqual({ text: UNIVERSE_ARC, outOfDate: false, upToBook: false });
+		expect(await arcOf(book.two)).toEqual({ text: ARC_TO_TWO, outOfDate: false, upToBook: true });
+		expect(await arcOf(book.three)).toEqual({
+			text: UNIVERSE_ARC,
+			outOfDate: false,
+			upToBook: false
+		});
+
+		// Out of date for book two: no arc, rather than the universe one.
+		await db
+			.update(scenes)
+			.set({ summaryMd: 'Book Two turns.' })
+			.where(eq(scenes.id, sceneOf[book.two]));
+		expect(await arcOf(book.two)).toBeNull();
+		expect(await arcOf()).toEqual({ text: UNIVERSE_ARC, outOfDate: true, upToBook: false });
+	});
+
+	it('gives a place no arc', async () => {
+		const [place] = await db
+			.insert(places)
+			.values({ universeId, ownerId: userId, name: 'Harbour' })
+			.returning({ id: places.id });
+		expect(JSON.parse(await onBoth({ entityId: place.id }))).not.toHaveProperty('arc');
+	});
+
+	it("refuses a story from another universe or another writer's", async () => {
+		const [away] = await db
+			.insert(universes)
+			.values({ ownerId: userId, name: 'Elsewhere' })
+			.returning({ id: universes.id });
+		const [awayStory] = await db
+			.insert(stories)
+			.values({ universeId: away.id, ownerId: userId, title: 'Away' })
+			.returning({ id: stories.id });
+		for (const storyId of [awayStory.id, '00000000-0000-0000-0000-000000000000', 'nope']) {
+			expect(await onBoth({ entityId: characterId, storyId })).toBe(NO_STORY);
+		}
+	});
+
+	it('gives no arc where scene reads are confined to the focus story', async () => {
+		await writeArcs();
+		const result = await dispatchToolCall(
+			{ db, userId, universeId, storyId: book.two, scope: { storyOnly: true } },
+			{ id: 'call', name: 'get_entity', arguments: JSON.stringify({ entityId: characterId }) }
+		);
+		expect(JSON.parse(result.result).arc).toBeNull();
+	});
+});
+
+describe('deleting', () => {
+	it('takes the per-book arcs with the character, the story or the universe', async () => {
+		await writeArcs();
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, book.one));
+		await purgeStory(db, book.one);
+		expect(Object.keys(await bookArcs())).toEqual([book.two]);
+
+		await db
+			.delete(characterStoryMemberships)
+			.where(eq(characterStoryMemberships.characterId, characterId));
+		await db.delete(characters).where(eq(characters.id, characterId));
+		expect(await db.select().from(characterBookArcs)).toEqual([]);
+	});
+
+	it('purges a universe with per-book arcs in it', async () => {
+		await writeArcs();
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universeId));
+		expect(await purgeUniverse(db, universeId)).toBe(true);
+		expect(await db.select().from(characterBookArcs)).toEqual([]);
+	});
+});
+
+describe('a story-scoped enrich of a series book', () => {
+	it('reads only that book, so nothing from a later one', async () => {
+		const request = await enrichRequest(db, {
+			userId,
+			scope: { storyId: book.one },
+			entityId: characterId
+		});
+		const sent = JSON.stringify(request!.messages);
+		expect(sent).toContain(`Mira in ${book.one}`);
+		for (const id of [book.two, book.three, book.spin, book.lone]) {
+			expect(sent).not.toContain(`Mira in ${id}`);
+		}
+	});
+});

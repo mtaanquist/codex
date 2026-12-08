@@ -405,3 +405,27 @@ export async function seriesPlaces(
 export function seriesPlaceLine(place: SeriesPlace): string {
 	return `Book ${place.number} of ${place.of} in the series "${place.seriesTitle}"`;
 }
+
+/**
+ * Of these stories, the ones in a series with a later book of that series
+ * also among them, in reading order.
+ */
+export async function booksBeforeOthers(db: Database, storyIds: string[]): Promise<string[]> {
+	if (storyIds.length === 0) return [];
+	const ids = sql`array[${sql.join(
+		storyIds.map((id) => sql`${id}`),
+		sql`, `
+	)}]::uuid[]`;
+	const result = await db.execute(sql`
+		select stories.id from stories
+		where stories.id = any(${ids}) and stories.series_id is not null
+			and exists (
+				select 1 from stories later
+				where later.id = any(${ids}) and later.series_id = stories.series_id
+					and (later.position_in_series, later.created_at, later.id)
+						> (stories.position_in_series, stories.created_at, stories.id)
+			)
+		order by ${storyReadingOrder()}
+	`);
+	return result.rows.map((row) => (row as { id: string }).id);
+}

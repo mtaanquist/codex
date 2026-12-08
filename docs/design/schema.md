@@ -344,6 +344,21 @@ characters (
   updated_at              timestamptz not null
 )
 
+-- A character's arc at one book of a series, written by the Assistant only from
+-- what is canon for that book (every story but the later books of its series).
+-- Kept only for a book whose universe arc reads a later book; in that book's
+-- context it stands in for the universe arc while current.
+character_book_arcs (
+  id              uuid primary key,
+  character_id    uuid references characters(id) on delete cascade not null,
+  story_id        uuid references stories(id) on delete cascade not null,
+  arc_md          text not null,
+  written_at      timestamptz not null default now(),
+  input           text not null,                -- fingerprint of the request it was written from
+  story_ids       uuid[] not null,              -- the stories it read; plain ids, as arc_summary_stories
+  unique (character_id, story_id)
+)
+
 places (
   id                      uuid primary key,
   universe_id             uuid references universes(id) not null,
