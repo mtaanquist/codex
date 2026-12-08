@@ -78,7 +78,7 @@ other, rather than skipped without a row and met again every sweep. A separate
 `waiting` state for a large universe was tried and dropped: guessed from the
 numbers, it also caught stopped runs and handed-back upkeep. An unfinished
 universe with nothing indexed now reads "Nothing indexed yet. Select Continue
-to see the estimate and start.", and row text names no button while
+to start.", and row text names no button while
 embeddings are not ready.
 
 Review tool budget (2026-12-07, `fix/review-tool-budget`, #2187). A focused

@@ -290,7 +290,7 @@ keeps its passages) is claimed and queued all the same, and its job only
 records the index as finished, so the sweep does not meet it again. A first
 index above `EMBED_CONFIRM_TOKENS` gets the row but no job, so it reads as
 `partial` with Continue, which shows the estimate first (with nothing indexed
-yet: "Nothing indexed yet. Select Continue to see the estimate and start."),
+yet: "Nothing indexed yet. Select Continue to start."),
 the same hand-back upkeep uses. The worker checks an `auto` job's size again before it runs (after the
 `expect` check, so a model change is reported as one) and hands it back the
 same way if a long story landed meanwhile, settling that job as failed with a

@@ -1250,9 +1250,7 @@
 		}
 		if (index.state === 'partial') {
 			if (index.indexed === 0) {
-				return ready
-					? 'Nothing indexed yet. Select Continue to see the estimate and start.'
-					: 'Nothing indexed yet.';
+				return ready ? 'Nothing indexed yet. Select Continue to start.' : 'Nothing indexed yet.';
 			}
 			return ready
 				? `Not finished: ${of}. Select Continue to index the rest.`
