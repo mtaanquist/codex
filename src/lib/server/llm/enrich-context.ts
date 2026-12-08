@@ -20,6 +20,7 @@ import {
 	type EmbedDeps
 } from './embeddings/index.ts';
 import { embeddingIndexFor, nearestChunks } from './embeddings/scene-index.ts';
+import { storyReadingOrder } from '../series.ts';
 
 // What a "find more" read of an entity sends: the short snippets around each
 // indexed mention (the background pass), the full text of the scenes that
@@ -209,7 +210,7 @@ async function readableScenes(db: Database, userId: string, scope: Scope, ids?: 
 				ids ? inArray(scenes.id, ids) : undefined
 			)
 		)
-		.orderBy(asc(stories.positionInSeries), asc(stories.createdAt), asc(scenes.globalPosition));
+		.orderBy(storyReadingOrder(), asc(scenes.globalPosition));
 }
 
 type ReadableScene = Awaited<ReturnType<typeof readableScenes>>[number];

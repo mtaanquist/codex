@@ -11,10 +11,13 @@ import {
 	listSeries,
 	reorderSeries,
 	setStorySeries,
+	storyReadingOrder,
 	updateSeries
 } from '../../src/lib/server/series';
 import { restoreStory, trashStory } from '../../src/lib/server/story-lifecycle';
 import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
+import { purgeAccount } from '../../src/lib/server/account-deletion';
+import { asc, sql } from 'drizzle-orm';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -193,5 +196,48 @@ describe('series', () => {
 		await Promise.all(bookIds.map((book) => setStorySeries(db, ownerId, book, id)));
 		const rows = await db.select().from(stories).where(eq(stories.seriesId, id));
 		expect(new Set(rows.map((r) => r.positionInSeries)).size).toBe(3);
+	});
+
+	it('lists no series and refuses a move while the universe is in the trash', async () => {
+		const id = await newSeries();
+		await setStorySeries(db, ownerId, bookIds[0], id);
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universeId));
+		expect(await listSeries(db, universeId)).toEqual([]);
+		expect(await setStorySeries(db, ownerId, bookIds[0], null)).toBeNull();
+		expect(
+			await createSeries(db, ownerId, universeId, { title: 'X', descriptionMd: null })
+		).toBeNull();
+	});
+
+	it('an account purge removes its series', async () => {
+		const id = await newSeries();
+		await setStorySeries(db, ownerId, bookIds[0], id);
+		await db
+			.update(users)
+			.set({ deletionScheduledAt: sql`now() - interval '1 minute'` })
+			.where(eq(users.id, ownerId));
+		await purgeAccount(db, ownerId, null);
+		expect(await db.select().from(series)).toEqual([]);
+		expect(await db.select().from(users).where(eq(users.id, ownerId))).toEqual([]);
+	});
+
+	it('reads stories series by series, then those in no series', async () => {
+		const first = await newSeries('First');
+		const second = await newSeries('Second');
+		const [, two, three] = bookIds;
+		const [four] = await db
+			.insert(stories)
+			.values({ universeId, ownerId, title: 'Four', slug: 'four' })
+			.returning();
+		// Positions 1, 2 in each series would interleave if sorted by position alone.
+		await setStorySeries(db, ownerId, three, second);
+		await setStorySeries(db, ownerId, two, first);
+		await setStorySeries(db, ownerId, four.id, second);
+		const rows = await db
+			.select({ title: stories.title })
+			.from(stories)
+			.where(eq(stories.universeId, universeId))
+			.orderBy(storyReadingOrder(), asc(stories.title));
+		expect(rows.map((r) => r.title)).toEqual(['Two', 'Three', 'Four', 'One']);
 	});
 });
