@@ -4,6 +4,7 @@ import {
 	boolean,
 	check,
 	customType,
+	foreignKey,
 	date,
 	doublePrecision,
 	index,
@@ -287,7 +288,11 @@ export const series = pgTable(
 			.defaultNow()
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
-	(table) => [index('series_universe_idx').on(table.universeId)]
+	(table) => [
+		index('series_universe_idx').on(table.universeId),
+		// The target of stories' (series_id, universe_id) key.
+		unique('series_id_universe_key').on(table.id, table.universeId)
+	]
 );
 
 export const stories = pgTable(
@@ -395,7 +400,17 @@ export const stories = pgTable(
 			.on(table.ownerId, table.slug)
 			.where(sql`${table.deletedAt} is null`),
 		index('stories_universe_idx').on(table.universeId),
-		index('stories_series_idx').on(table.seriesId)
+		index('stories_series_idx').on(table.seriesId),
+		// A story's series is one of its own universe's.
+		foreignKey({
+			name: 'stories_series_universe_fk',
+			columns: [table.seriesId, table.universeId],
+			foreignColumns: [series.id, series.universeId]
+		}),
+		check(
+			'stories_series_position_check',
+			sql`${table.seriesId} is null or ${table.positionInSeries} is not null`
+		)
 	]
 );
 

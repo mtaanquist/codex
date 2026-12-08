@@ -215,7 +215,7 @@ function confirmBodyChars(budgetTokens: number): number {
 // to look (a story that is gone, or a universe pass over a standalone one).
 type RelatedWhere = { universeId: string; scope: IndexScope };
 
-async function relatedWhere(
+export async function relatedWhere(
 	db: Database,
 	scope: { storyId: string } | { universeId: string }
 ): Promise<RelatedWhere | null> {

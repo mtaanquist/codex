@@ -239,6 +239,19 @@ describe('the universe page series forms', () => {
 		expect(await order(second)).toEqual(['One']);
 	});
 
+	it('refuses an add for a story that joined another series meanwhile', async () => {
+		const first = await makeSeries();
+		const second = await makeSeries();
+		await onUniverse(universePage.actions.setStorySeries, { seriesId: first, storyId: bookIds[0] });
+		expect(
+			await status(
+				onUniverse(universePage.actions.setStorySeries, { seriesId: second, storyId: bookIds[0] })
+			)
+		).toBe(409);
+		expect(await order(first)).toEqual(['One']);
+		expect(await order(second)).toEqual([]);
+	});
+
 	it('deletes a series and leaves its stories in the universe', async () => {
 		const id = await makeSeries();
 		await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] });
@@ -308,13 +321,6 @@ describe('storySeriesPlace', () => {
 			expect((await storySeriesPlace(db, member.id))?.number).toBe(member.number);
 		}
 		expect(await storySeriesPlace(db, elsewhereStoryId)).toBeNull();
-		// A series_id that points into another universe is not a place.
-		const foreign = await makeSeries('Far Saga', otherUniverseId);
-		await db
-			.update(stories)
-			.set({ seriesId: foreign, positionInSeries: 1 })
-			.where(eq(stories.id, bookIds[1]));
-		expect(await storySeriesPlace(db, bookIds[1])).toBeNull();
 		// A trashed story, or a story in a trashed universe, has no place.
 		expect(await storySeriesPlace(db, bookIds[2])).toBeNull();
 		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universeId));

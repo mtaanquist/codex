@@ -92,7 +92,7 @@ export const TOOLS: ToolDef[] = [
 		needsIndex: true,
 		name: 'search_passages',
 		description:
-			'Find the passages in this universe\'s stories closest in meaning to what you describe, such as "someone lies to protect a friend" or "the first time they see the sea", even where the words differ. Returns the passages nearest first, each with its scene and story and a similarity from 0 to 1. A passage is the text as it was last indexed: read the scene with get_scene before you quote it or suggest an edit. Use search_text for exact words or names. To check a book of a series against what has already happened, pass beforeStoryId to search only the books before it.',
+			'Find the passages in this universe\'s stories closest in meaning to what you describe, such as "someone lies to protect a friend" or "the first time they see the sea", even where the words differ. Returns the passages nearest first, each with its scene, its story, the story\'s series (its id and title and the story\'s book number in it; null when in no series) and a similarity from 0 to 1. Without seriesId or beforeStoryId it searches every story, later books of a series included. A passage is the text as it was last indexed: read the scene with get_scene before you quote it or suggest an edit. Use search_text for exact words or names. To check a book of a series against what has already happened, pass beforeStoryId to search only the books before it.',
 		parameters: obj(
 			{
 				query: str('What to look for, in a few words or a sentence.'),

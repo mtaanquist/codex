@@ -1028,9 +1028,12 @@ the series, and other series, keep the universe-wide treatment. Per place:
   `find_appearances`) still reach every story, so the writer can ask about a
   later book on purpose; the frame and the tool descriptions carry the rule.
   `search_passages` takes `seriesId` and `beforeStoryId` (the earlier books
-  only); both are checked against the call's universe. The search index stays
-  per scene and per universe, so joining, leaving or reordering a series
-  re-embeds nothing.
+  only); both are checked against the call's universe, and each passage
+  carries its story's series place. The search index stays per scene and per
+  universe, so joining, leaving or reordering a series re-embeds nothing.
+- `list_scenes` and the backbone keep their 25-story cap, taken in reading
+  order, so in a universe of more than 25 stories the stories in no series
+  are the first to fall past it.
 - Enrich reads have no focus story (a story-scoped read reads only that
   story), so they only follow the order.
 
