@@ -35,8 +35,6 @@
 	function itemHref(row: Row): ResolvedPathname | null {
 		if (row.kind === 'scene' && row.storySlug)
 			return withQuery(resolve('/stories/[id]', { id: row.storySlug }), { scene: row.id });
-		if (row.kind === 'chapter' && row.storySlug)
-			return resolve('/stories/[id]/plan', { id: row.storySlug });
 		if (row.kind === 'note') {
 			if (row.storySlug)
 				return withQuery(resolve('/stories/[id]/notes', { id: row.storySlug }), { note: row.id });
@@ -63,19 +61,21 @@
 	<p class="admin-eyebrow">Account</p>
 	<h1 class="admin-title">Activity</h1>
 	<p class="admin-lede">
-		What you changed in the last {ACTIVITY_DAYS} days: each scene, chapter, note, and worldbuilding entry
-		you saved, by day, with how many words it gained or lost that day. Open one to see its full history.
+		What you changed in the last {ACTIVITY_DAYS} days: each scene, note, and worldbuilding entry you saved,
+		by day, with how many words it gained or lost that day. Open one to see its full history.
 	</p>
 </div>
 
 <div class="admin-block">
 	{#if !data.activity || data.activity.rows.length === 0}
 		<div class="empty-state tight">
-			<p class="empty-state-text">
-				{data.activity && data.activity.page > 0
-					? 'Nothing on this page.'
-					: `Nothing changed in the last ${ACTIVITY_DAYS} days.`}
-			</p>
+			{#if data.activity && data.activity.page > 0}
+				<p class="empty-state-text">
+					Nothing on this page. <a href={pageHref(0)}>Go to the first page.</a>
+				</p>
+			{:else}
+				<p class="empty-state-text">Nothing changed in the last {ACTIVITY_DAYS} days.</p>
+			{/if}
 		</div>
 	{:else}
 		{#each groups as group (group.day)}

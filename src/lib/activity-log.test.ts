@@ -23,13 +23,13 @@ describe('itemDayChanges', () => {
 			[
 				{ kind: 'scene', id: 'a', day: '2026-06-03', words: 500 },
 				{ kind: 'scene', id: 'a', day: '2026-06-05', words: 450 },
-				{ kind: 'chapter', id: 'a', day: '2026-06-05', words: 10 }
+				{ kind: 'note', id: 'a', day: '2026-06-05', words: 10 }
 			],
 			new Map([['scene:a', 200]])
 		);
 		expect(rows.map((row) => [row.kind, row.day, row.change])).toEqual([
 			['scene', '2026-06-05', -50],
-			['chapter', '2026-06-05', 10],
+			['note', '2026-06-05', 10],
 			['scene', '2026-06-03', 300]
 		]);
 	});

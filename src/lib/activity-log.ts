@@ -1,16 +1,15 @@
 // The account activity log (#2225): one row per item the writer changed on a
 // day, with the change in its word count. Built from version history, so it
-// covers what Codex keeps a history of: scenes, chapters, notes, characters,
-// places and lore entries.
+// covers what Codex keeps a history of: scenes, notes, characters, places
+// and lore entries.
 
-export type ActivityKind = 'scene' | 'chapter' | 'note' | 'character' | 'place' | 'lore_entry';
+export type ActivityKind = 'scene' | 'note' | 'character' | 'place' | 'lore_entry';
 
 export const ACTIVITY_DAYS = 30;
 export const ACTIVITY_PAGE_SIZE = 50;
 
 export const ACTIVITY_KIND_LABELS: Record<ActivityKind, string> = {
 	scene: 'Scene',
-	chapter: 'Chapter',
 	note: 'Note',
 	character: 'Character',
 	place: 'Place',

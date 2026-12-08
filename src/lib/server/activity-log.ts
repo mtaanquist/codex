@@ -43,12 +43,7 @@ function ownedItems(userId: string) {
 		join universes u on u.id = st.universe_id
 		where st.owner_id = ${userId} and s.deleted_at is null
 			and st.deleted_at is null and u.deleted_at is null
-		union all
-		select 'chapter', c.id, c.title, st.title, st.slug, u.slug
-		from chapters c
-		join stories st on st.id = c.story_id
-		join universes u on u.id = st.universe_id
-		where st.owner_id = ${userId} and st.deleted_at is null and u.deleted_at is null
+
 		union all
 		select 'note', n.id, n.title, coalesce(st.title, u.name), st.slug, u.slug
 		from notes n
@@ -96,14 +91,14 @@ export async function accountActivity(
 	// same expression.
 	const dayRows = await db.execute(sql`
 		with items as (${ownedItems(userId)})
-		select picked.kind, picked.id, picked.day, ${words('picked')}::int as words,
+		select picked.kind, picked.id, picked.day, picked.words,
 			picked.name, picked.context, picked.story_slug, picked.universe_slug
 		from (
 			select distinct on (x.kind, x.id, x.day) x.*
 			from (
 				select i.kind, i.id, i.name, i.context, i.story_slug, i.universe_slug,
 					((r.created_at at time zone ${timezone})::date)::text as day,
-					r.word_count, r.body_md, r.created_at
+					${words('r')}::int as words, r.created_at
 				from items i
 				join revisions r on r.entity_type = i.kind and r.entity_id = i.id
 					and r.created_at >= ${bound}
@@ -156,7 +151,9 @@ export async function accountActivity(
 			row.words
 		])
 	);
-	const all = itemDayChanges(days, baseline);
+	// A save that left the word count as it was (a rename, a relationship
+	// recorded on both entries) is not shown.
+	const all = itemDayChanges(days, baseline).filter((row) => row.change !== 0);
 	const start = index * ACTIVITY_PAGE_SIZE;
 	return {
 		rows: all.slice(start, start + ACTIVITY_PAGE_SIZE).map((row) => ({

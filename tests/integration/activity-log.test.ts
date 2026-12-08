@@ -137,6 +137,8 @@ beforeEach(async () => {
 			createdAt: daysAgo(2)
 		},
 		{ entityType: 'note', entityId: noteId, bodyMd: '', wordCount: 12, createdAt: daysAgo(0) },
+		// A save that left the count alone (a rename, a relationship) is not shown.
+		{ entityType: 'character', entityId: aliceId, bodyMd: '', wordCount: 5, createdAt: daysAgo(1) },
 		// Someone else's work never shows.
 		{
 			entityType: 'scene',
