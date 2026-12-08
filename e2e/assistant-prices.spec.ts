@@ -1376,7 +1376,7 @@ test('leaving the page with unsaved changes asks first and saves nothing', async
 	});
 	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
 	await name.fill('Unsaved');
-	await page.locator('.admin-nav').getByRole('link', { name: 'Display' }).click();
+	await page.locator('.admin-nav').getByRole('link', { name: 'Display', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
 	await expect(page).toHaveURL(/\/account\/assistant$/);
 	await expect(name).toHaveValue('Unsaved');

@@ -11,13 +11,16 @@
 
 	// One route in a settings sidebar (.admin-nav). The active item can carry
 	// the page's "On this page" anchors, nested under it with a toggle that
-	// hides them; the choice is shared by every settings page.
+	// hides them; the choice is shared by every settings page. An item with
+	// subroutes is a parent: its pages are listed under it, and it links to
+	// the first of them.
 	let {
 		href,
 		label,
 		active = false,
 		contents,
 		inView = null,
+		subroutes,
 		icon
 	}: {
 		href: ResolvedPathname;
@@ -27,9 +30,13 @@
 		contents?: readonly { id: string; label: string }[];
 		// The anchor in view, from trackSectionInView.
 		inView?: string | null;
+		// Pages grouped under this item, always listed under it.
+		subroutes?: readonly { href: ResolvedPathname; label: string; active: boolean }[];
 		// The item's 16px icon.
 		icon: Snippet;
 	} = $props();
+
+	const childActive = $derived(subroutes?.some((route) => route.active) ?? false);
 
 	const listId = $derived(`nav-contents-${href.replace(/[^a-z0-9]+/gi, '-')}`);
 	const nested = $derived(active && contents && contents.length > 0 ? contents : null);
@@ -39,7 +46,13 @@
 
 <div class="nav-item-row" class:has-contents={nested}>
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- href is typed as already resolved -->
-	<a class="nav-item" class:active {href} aria-current={active ? 'page' : undefined}>
+	<a
+		class="nav-item"
+		class:active={active && !childActive}
+		class:parent-active={childActive}
+		{href}
+		aria-current={active && !childActive ? 'page' : undefined}
+	>
 		{@render icon()}
 		<span class="lbl">{label}</span>
 	</a>
@@ -70,4 +83,19 @@
 			</a>
 		{/each}
 	</nav>
+{/if}
+{#if subroutes}
+	<div class="nav-subroutes" role="group" aria-label={label}>
+		{#each subroutes as route (route.href)}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- href is typed as already resolved -->
+			<a
+				class="nav-item nav-subitem"
+				class:active={route.active}
+				href={route.href}
+				aria-current={route.active ? 'page' : undefined}
+			>
+				<span class="lbl">{route.label}</span>
+			</a>
+		{/each}
+	</div>
 {/if}

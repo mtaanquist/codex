@@ -6,7 +6,6 @@
 	import { menu } from '#lib/menu';
 	import { authorInitials } from '#lib/review-ui';
 	import Icon from './Icon.svelte';
-	import ThemePicker from './ThemePicker.svelte';
 
 	type MenuUser = {
 		displayName: string;
@@ -94,7 +93,6 @@
 
 				<div class="avatar-dd-sep"></div>
 				<div class="avatar-dd-group">
-					<ThemePicker variant="items" />
 					<a
 						class="avatar-dd-item"
 						role="menuitem"

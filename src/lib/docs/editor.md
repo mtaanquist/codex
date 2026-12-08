@@ -182,10 +182,10 @@ To turn the Assistant off for just this book, choose "Mute for this story" from 
 
 ## Spelling
 
-The browser's spell-checker underlines possible misspellings as you write. It uses the story's language when one is set: choose it under "Language" in the story's settings, or in the universe's settings for every story in it. For a story with no language set, the spell-check language on your account page, under Display, picks the dictionary; "Follow my browser" uses whatever your browser is set to. Turn spell-check off there if the underlines distract you. Both settings can be overridden per story in the story's settings, under Editor. The spell-check language there is used only while no language is set for the story or its universe.
+The browser's spell-checker underlines possible misspellings as you write. It uses the story's language when one is set: choose it under "Language" in the story's settings, or in the universe's settings for every story in it. For a story with no language set, the spell-check language on your account page, under Appearance > Editor, picks the dictionary; "Follow my browser" uses whatever your browser is set to. Turn spell-check off there if the underlines distract you. Both settings can be overridden per story in the story's settings, under Editor. The spell-check language there is used only while no language is set for the story or its universe.
 
 ## How it looks
 
-You can change the theme, accent colour, and editor behaviour on your account page, under Display.
+You can change the theme and accent colour on your account page under Appearance > Display, and editor behaviour under Appearance > Editor.
 
 A story can override the editor behaviour settings for itself: open the story's settings and use the Editor section. Anything left on "Use my account setting" keeps following your account page.

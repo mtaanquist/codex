@@ -56,34 +56,11 @@ test('account settings: rename and see the current session', async ({ page }) =>
 	await expect(avatar).toBeFocused();
 	await expect(page.getByRole('menuitem', { name: 'Account settings' })).toHaveCount(0);
 
-	// The author bar has no theme button: the theme picker is in the account
-	// menu, and a choice persists across a reload, not just the current view
-	// (regression: it used to write only localStorage, so the next
-	// server-rendered navigation reverted it).
+	// The author bar has no theme button and the account menu no theme
+	// choices: the theme is set under Account > Appearance > Display.
 	await expect(page.getByRole('button', { name: /^Theme/ })).toHaveCount(0);
 	await avatar.click();
-	const warm = page.getByRole('menuitemradio', { name: 'Warm' });
-	const themeSave = page.waitForResponse((r) => r.url().includes('/api/appearance') && r.ok());
-	await warm.click();
-	await themeSave;
-	await expect(warm).toHaveAttribute('aria-checked', 'true');
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
-	await page.reload();
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
-
-	// System follows the device, and keeps following it while the page is open.
-	await page.emulateMedia({ colorScheme: 'dark' });
-	await avatar.click();
-	const systemSave = page.waitForResponse((r) => r.url().includes('/api/appearance') && r.ok());
-	await page.getByRole('menuitemradio', { name: 'System' }).click();
-	await systemSave;
-	await expect(page.getByRole('menuitemradio', { name: 'System' })).toHaveAttribute(
-		'aria-checked',
-		'true'
-	);
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-	await page.emulateMedia({ colorScheme: 'light' });
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+	await expect(page.getByRole('menuitemradio')).toHaveCount(0);
 	await page.keyboard.press('Escape');
 
 	// Sessions live under Security, on its own page; the signed-in device
@@ -108,16 +85,29 @@ test('account settings: rename and see the current session', async ({ page }) =>
 	await replyEmail.check();
 	await expect(page.getByRole('status')).toContainText('Saved');
 
-	// Display: a saved theme applies app-wide via the data-theme attribute.
-	await page.getByRole('link', { name: 'Display' }).click();
+	// Appearance groups Display and Editor; a saved theme applies app-wide via
+	// the data-theme attribute and persists across a reload.
+	await expect(page.getByRole('group', { name: 'Appearance' })).toBeVisible();
+	await page.getByRole('link', { name: 'Display', exact: true }).click();
 	await expect(page).toHaveURL(/\/account\/display$/);
-	// The account-menu choice above is the same setting.
-	await expect(page.getByLabel('Theme', { exact: true })).toHaveValue('system');
-	// A pick from the account menu shows in the open Display section too.
-	await avatar.click();
-	await page.getByRole('menuitemradio', { name: 'Warm' }).click();
-	await expect(page.locator('#theme-pref')).toHaveValue('warm');
-	await page.keyboard.press('Escape');
+	await expect(page.getByRole('link', { name: 'Display', exact: true })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
+	await page.getByLabel('Theme', { exact: true }).selectOption('warm');
+	await expect(page.getByRole('status')).toContainText('Saved');
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
+	await page.reload();
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
+
+	// System follows the device, and keeps following it while the page is open.
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await page.getByLabel('Theme', { exact: true }).selectOption('system');
+	await expect(page.getByRole('status')).toContainText('Saved');
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await page.emulateMedia({ colorScheme: 'light' });
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
 	await page.getByLabel('Theme', { exact: true }).selectOption('dark');
 	await expect(page.getByRole('status')).toContainText('Saved');
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
