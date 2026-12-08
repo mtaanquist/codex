@@ -27,11 +27,11 @@ import type {
 	StreamEvent
 } from '../../src/lib/server/llm/providers/types';
 
-const { saveAccountLlmConfig, saveModelContext, saveModelPricing } =
+const { resolveLlmConfig, saveAccountLlmConfig, saveModelContext, saveModelPricing } =
 	await import('../../src/lib/server/llm/config');
 const { WEB_SEARCH_FEE_USD } = await import('../../src/lib/assistant-cost');
 const { listSuggestions, decideSuggestion } = await import('../../src/lib/server/review');
-const { complete, completeDetailed, stream, AssistantDisabledError } =
+const { complete, completeDetailed, stream, AssistantDisabledError, webSearchAllowed } =
 	await import('../../src/lib/server/llm/gateway');
 const { anthropicProvider } = await import('../../src/lib/server/llm/providers/anthropic');
 const { SpendMeter, SpendCapError, spentFields } = await import('../../src/lib/server/llm/spend');
@@ -382,6 +382,28 @@ describe('gateway gating', () => {
 		// Only the reviewer role takes the exception.
 		await ask({ role: 'chat', factQueries: true });
 		expect(captured?.webSearch).toBe(false);
+		// Still only on a story the writer owns.
+		const [stranger] = await db
+			.insert(users)
+			.values({ email: 'q@example.com', displayName: 'Q', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		const { config } = await resolveLlmConfig(db, userId);
+		expect(
+			await webSearchAllowed(db, config, {
+				userId: stranger.id,
+				storyId: ownWorld.id,
+				role: 'reviewer',
+				factQueries: true
+			})
+		).toBe(false);
+		expect(
+			await webSearchAllowed(db, config, {
+				userId,
+				storyId: ownWorld.id,
+				role: 'reviewer',
+				factQueries: true
+			})
+		).toBe(true);
 		// Opted out: never.
 		await saveAccountLlmConfig(db, userId, { ...anthropic, webSearch: false });
 		await ask({ factQueries: true });

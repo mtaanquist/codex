@@ -143,10 +143,11 @@ field, so the scratchpad never reaches the transcript.
 The Claude provider can also run a web search itself, off unless the account
 turns it on and then only on a universe flagged as an established published
 setting: canon is the thing a search settles that the writer's own notes
-cannot. A review pass with the fact-queries category is the exception and
-may search in any universe (#2274, see the category lines below). The adapter attaches Anthropic's `web_search` server tool (the dated
-2026 variant on the models that carry it, the original elsewhere, capped at
-five searches a turn); the search runs on Anthropic's servers and the answer
+cannot. A review pass with the fact-queries category, on a story the writer
+owns, is the exception and may search in any universe (#2274, see the
+category lines below). The adapter attaches Anthropic's `web_search` server
+tool (the dated 2026 variant on the models that carry it, the original
+elsewhere, capped at five searches a turn); the search runs on Anthropic's servers and the answer
 returns as ordinary content, so Codex's tool loop never touches a raw web
 result and the only outbound traffic from the server is still the request to
 the configured endpoint. Each search also bills a flat fee
@@ -1200,7 +1201,8 @@ These cut across the surfaces and the architecture.
   queries with other categories is one request, so it may search for those
   too, under the same opt-in (simpler than splitting the queries into a
   request of their own, which would double the scene's prefill). The
-  estimate prices a queries run as searching throughout, so it errs high.
+  estimate holds room for search on a queries run's scene requests only;
+  its surveys keep the established-only rule.
   The line says to check a query there when it can. A queries-only pass is
   offered no edit tools (`withoutTools`: `suggest_edit`, `leave_pattern_note`)
   and its task names none. A queries pass keeps the world tiers, so it can

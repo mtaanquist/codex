@@ -333,6 +333,34 @@ describe('pre-flight review estimate (#548)', () => {
 		expect(withHabits.overCapAt).toBe('habits');
 	});
 
+	// #2274: a queries run's scene passes may search in any universe, but its
+	// habits survey only in an established one.
+	it('holds room for search only on the scene requests of a queries run outside canon', async () => {
+		const storyId = await seedBodies(Array.from({ length: 30 }, () => 'word '.repeat(2400)));
+		await searchingWithPatterns(storyId, 16);
+		await db
+			.update(universes)
+			.set({ establishedSetting: false })
+			.where(eq(universes.id, universeId));
+		const opts = { userId, storyId, patterns: 'book' as const };
+		const withQueries = await estimateStoryReview(db, {
+			...opts,
+			categories: ['prose', 'queries']
+		});
+		expect(withQueries.wholeBook).toBe('fits');
+		expect(withQueries.webSearch).toBe(true);
+		expect(withQueries.overCap).toBeUndefined();
+		const without = await estimateStoryReview(db, { ...opts, categories: ['prose'] });
+		expect(without.webSearch).toBeUndefined();
+		// In an established setting the survey may search too, and is held.
+		await db
+			.update(universes)
+			.set({ establishedSetting: true })
+			.where(eq(universes.id, universeId));
+		const canon = await estimateStoryReview(db, { ...opts, categories: ['prose', 'queries'] });
+		expect(canon.overCapAt).toBe('habits');
+	});
+
 	it('warns when the consistency pass would be held, though every scene fits', async () => {
 		// Each scene's own request stays small, but the consistency survey sends
 		// every scene's summary in one request.

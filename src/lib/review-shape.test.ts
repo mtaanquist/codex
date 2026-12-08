@@ -53,6 +53,11 @@ describe('splitQuery', () => {
 		expect(splitQuery('QUERY (CANON): x').source).toBe('canon');
 		// A dash after the label would render as a list item.
 		expect(splitQuery('Query (canon): - Is this canon?').text).toBe('Is this canon?');
+		expect(splitQuery('Query (canon): \u2014 Is this canon?').text).toBe('Is this canon?');
+		// A minus sign is part of the text.
+		expect(splitQuery('Query (real world): -40 degrees in July?').text).toBe(
+			'-40 degrees in July?'
+		);
 	});
 
 	it('leaves any other comment untouched', () => {

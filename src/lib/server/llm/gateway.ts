@@ -570,10 +570,10 @@ const WEB_SEARCH_ROLES: readonly AssistantRole[] = ['reviewer', 'chat'];
 // keeps a search off every turn about a world the writer invented, where there
 // is nothing to look up. The scope loaders check ownership, so a universe the
 // user does not own answers false. A review pass with the fact-queries
-// category is the exception (decided on #2274): real-world facts can be looked
-// up in any universe, so it may search wherever the account opted in. A pass
-// that mixes queries with other categories is one request and may search for
-// any of them, under the same opt-in.
+// category on a story the user owns is the exception (decided on #2274):
+// real-world facts can be looked up in any universe, so it may search wherever
+// the account opted in. A pass that mixes queries with other categories is one
+// request and may search for any of them, under the same opt-in.
 export async function webSearchAllowed(
 	db: Database,
 	config: ResolvedConfig,
@@ -581,14 +581,15 @@ export async function webSearchAllowed(
 ): Promise<boolean> {
 	if (!config.webSearch || adapterKind(config.provider) !== 'anthropic') return false;
 	if (!WEB_SEARCH_ROLES.includes(req.role)) return false;
-	if (req.factQueries && req.role === 'reviewer') return true;
 	if (req.universeId) {
 		const scope = await loadUniverseScope(db, req.userId, req.universeId);
 		return scope?.universeEstablished === true;
 	}
 	if (req.storyId) {
 		const scope = await loadStoryScope(db, req.userId, req.storyId);
-		return scope?.universeEstablished === true;
+		if (!scope) return false;
+		if (req.factQueries && req.role === 'reviewer') return true;
+		return scope.universeEstablished === true;
 	}
 	return false;
 }
