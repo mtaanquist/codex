@@ -96,6 +96,29 @@ export async function listSeries(db: Database, universeId: string): Promise<Seri
 	return rows.map((row) => ({ ...row, stories: bySeries.get(row.id) ?? [] }));
 }
 
+/**
+ * A story's place in its series: the series title and the story's reading
+ * number (its rank among the series' live stories, as listSeries counts it).
+ * Null when the story is in no series.
+ */
+export async function storySeriesPlace(
+	db: Database,
+	storyId: string
+): Promise<{ seriesId: string; title: string; number: number } | null> {
+	const result = await db.execute(sql`
+		select se.id, se.title, (
+			select count(*) from stories o
+			where o.series_id = s.series_id and o.deleted_at is null
+				and (o.position_in_series, o.created_at, o.id)
+					<= (s.position_in_series, s.created_at, s.id)
+		)::int as number
+		from stories s join series se on se.id = s.series_id
+		where s.id = ${storyId}
+	`);
+	const row = result.rows[0] as { id: string; title: string; number: number } | undefined;
+	return row ? { seriesId: row.id, title: row.title, number: row.number } : null;
+}
+
 // Lock order for every series write, matching restoreStory and the purges:
 // the account row (shared), then the universe row (shared), then series rows
 // (lowest id first), then story rows. A universe or account purge locks the

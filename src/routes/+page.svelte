@@ -108,7 +108,7 @@
 	{@render library()}
 {/if}
 
-{#snippet storyCard(story: Story, book: number | null = null)}
+{#snippet storyCard(story: Story, book: number | null = null, nested = false)}
 	<!-- The drafts menu sits beside the card's link, not inside it. -->
 	<div class="story-card-wrap" class:has-drafts={story.drafts.length > 0 && view === 'compact'}>
 		<a class="story-card" href={resolve('/stories/[id]', { id: story.slug })}>
@@ -136,7 +136,7 @@
 			     for assistive technology there. -->
 				<!-- Under a series heading the title is one level down. -->
 				<svelte:element
-					this={book === null ? 'h3' : 'h4'}
+					this={nested ? 'h4' : 'h3'}
 					class="story-card-title"
 					class:story-card-empty={story.words === 0}
 					class:visually-hidden={view === 'covers' && !story.coverAssetId}
@@ -176,11 +176,13 @@
 	</div>
 {/snippet}
 
-{#snippet storyTable(stories: Story[], label: string)}
+{#snippet storyTable(stories: (Story & { number?: number })[], label: string)}
+	{@const numbered = stories.some((story) => story.number !== undefined)}
 	<div class="admin-card tight library-table-card">
 		<table class="admin-table library-table" aria-label={label}>
 			<thead>
 				<tr>
+					{#if numbered}<th class="num">Book</th>{/if}
 					<th>Title</th>
 					<th>Status</th>
 					<th class="num">Words</th>
@@ -191,6 +193,7 @@
 			<tbody>
 				{#each stories as story (story.id)}
 					<tr>
+						{#if numbered}<td class="num">{story.number}</td>{/if}
 						<td>
 							<a
 								class="library-table-title"
@@ -446,7 +449,7 @@
 							{:else}
 								<div class="story-grid series-grid">
 									{#each group.stories as story (story.id)}
-										{@render storyCard(story, story.number)}
+										{@render storyCard(story, story.number, true)}
 									{/each}
 								</div>
 							{/if}
@@ -460,7 +463,7 @@
 						<div class="story-grid">
 							{#if view !== 'table'}
 								{#each grouped.loose as story (story.id)}
-									{@render storyCard(story)}
+									{@render storyCard(story, null, grouped.groups.length > 0)}
 								{/each}
 							{/if}
 							{#if newStoryFor === universe.id}

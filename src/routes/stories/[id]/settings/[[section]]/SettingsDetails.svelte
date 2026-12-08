@@ -29,6 +29,13 @@
 	// The series the story is in, and its reading number there.
 	const inSeries = $derived(data.series.find((s) => s.storyIds.includes(data.story.id)) ?? null);
 	const bookNumber = $derived(inSeries ? inSeries.storyIds.indexOf(data.story.id) + 1 : 0);
+	// A refused pick puts the field back on the stored series.
+	let seriesSelect = $state<HTMLSelectElement>();
+	$effect(() => {
+		if (form?.action === 'series' && form.message && seriesSelect) {
+			seriesSelect.value = untrack(() => inSeries?.id ?? '');
+		}
+	});
 	const initial = untrack(() => ({
 		description: data.story.descriptionMd ?? '',
 		styleNotes: data.story.styleNotes ?? ''
@@ -163,7 +170,13 @@
 	>
 		<div class="field">
 			<label for="st-series">Series</label>
-			<select id="st-series" class="select" name="seriesId" value={inSeries?.id ?? ''}>
+			<select
+				id="st-series"
+				class="select"
+				name="seriesId"
+				value={inSeries?.id ?? ''}
+				bind:this={seriesSelect}
+			>
 				<option value="">Not in a series</option>
 				{#each data.series as choice (choice.id)}
 					<option value={choice.id}>{choice.title}</option>

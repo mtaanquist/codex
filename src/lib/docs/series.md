@@ -4,9 +4,9 @@ A series is a group of stories in one universe that are read in order, such as t
 
 ## Making a series
 
-Open the universe's settings (select "Settings" on the universe in your library) and find the Series section on the Details page. Select "New series", type its title, and select "Create series".
+Open the universe's settings (select "Settings" on the universe in your library) and find the Series section on the Details page. Select "New series" at the top of the section and pick "New series", type its title, and select "Create series".
 
-To rename a series or give it a description, select "Edit" beside it, make your changes, and select "Save series".
+To rename a series or give it a description, select "Edit" beside it, make your changes, and select "Save series". Press Escape to close the form without saving. The description shows on the series' public page once a story in the series is public. Write it as plain text: images in it do not show to readers.
 
 ## Adding stories
 
@@ -25,7 +25,7 @@ Stories in your deleted list do not count towards the numbers. If you restore on
 
 ## Where series show
 
-In your library, the stories of each universe are grouped by series, in reading order, with the stories outside any series after them. Each card in a series shows its book number. A story's settings show its place in the series under the Series field.
+In your library, the stories of each universe are grouped by series, in reading order, with the stories outside any series after them. Each card in a series shows its book number, and the table view has a Book column. In the editor, the top of the left sidebar shows "Book 2 of ..." under the story's title, and the story's settings show the same under the Series field.
 
 ## Deleting a series
 

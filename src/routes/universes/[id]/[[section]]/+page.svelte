@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { withQuery } from '#lib/href';
 	import type { ResolvedPathname } from '$app/types';
-	import { confirmEnhance, confirmSubmit } from '#lib/confirm.svelte';
+	import { askConfirm, confirmSubmit } from '#lib/confirm.svelte';
+	import type { SubmitFunction } from '$app/forms';
+	import NewMenu from '#lib/components/NewMenu.svelte';
 	import { bookLabel, movedOrder } from '#lib/series';
 	import { beforeNavigate, invalidateAll, refreshAll } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
@@ -139,33 +141,54 @@
 		form?.action === 'series' && 'message' in form ? (form.message ?? null) : null
 	);
 
-	// Closes the form it came from once the save lands.
-	function closeOnSuccess(close: () => void) {
-		return () =>
-			async ({ result, update }: { result: { type: string }; update: () => Promise<void> }) => {
-				await update();
-				if (result.type === 'success') close();
+	// Every series form is enhanced; its reload goes through
+	// reloadKeepingTyped so typing in the autosaving Details form survives it.
+	// `after` runs once the reload is in, told whether the save landed.
+	function seriesSubmit(after?: (ok: boolean) => void | Promise<void>): SubmitFunction {
+		return ({ formElement }) =>
+			async ({ result, update }) => {
+				const ok = result.type === 'success';
+				await reloadKeepingTyped(() => update(), ok ? formElement : undefined);
+				await after?.(ok);
 			};
+	}
+
+	function closeEditOnEscape(event: KeyboardEvent) {
+		if (event.key === 'Escape') editingSeries = null;
 	}
 
 	// A move reloads the list, and the reload drops focus; put it back on the
 	// moved story's button, or its other one when that end is reached.
 	function keepMoveFocus(storyId: string, direction: 'up' | 'down') {
-		return () =>
-			async ({ update }: { update: () => Promise<void> }) => {
-				await update();
-				await tick();
-				const other = direction === 'up' ? 'down' : 'up';
-				for (const which of [direction, other]) {
-					const button = document.querySelector<HTMLButtonElement>(
-						`[data-move="${storyId}:${which}"]`
-					);
-					if (button && !button.disabled) {
-						button.focus();
-						return;
-					}
+		return seriesSubmit(async () => {
+			await tick();
+			const other = direction === 'up' ? 'down' : 'up';
+			for (const which of [direction, other]) {
+				const button = document.querySelector<HTMLButtonElement>(
+					`[data-move="${storyId}:${which}"]`
+				);
+				if (button && !button.disabled) {
+					button.focus();
+					return;
 				}
-			};
+			}
+		});
+	}
+
+	function confirmDeleteSeries(title: string): SubmitFunction {
+		return async (input) => {
+			const ok = await askConfirm({
+				title: `Delete the series "${title}"?`,
+				body: 'Its stories stay in this universe, outside any series.',
+				confirmLabel: 'Delete series',
+				danger: true
+			});
+			if (!ok) {
+				input.cancel();
+				return;
+			}
+			return seriesSubmit()(input);
+		};
 	}
 
 	// The history filters work over the loaded rows.
@@ -439,14 +462,60 @@
 
 		<div class="admin-block" id="series">
 			<div class="admin-block-head">
-				<h2 class="admin-block-title">Series <HelpLink topic="series" label="series" /></h2>
-				<p class="admin-block-sub">
-					Group stories into a series to give them a reading order, such as the books of a trilogy.
-					A story can be in one series at a time.
-				</p>
+				<div>
+					<h2 class="admin-block-title">Series <HelpLink topic="series" label="series" /></h2>
+					<p class="admin-block-sub">
+						Group stories into a series to give them a reading order, such as the books of a
+						trilogy. A story can be in one series at a time.
+					</p>
+				</div>
+				<NewMenu
+					label="New series"
+					items={[{ label: 'New series', onSelect: () => (creatingSeries = true) }]}
+					note="A series holds stories from this universe in reading order."
+				/>
 			</div>
-			{#if seriesMessage}
-				<p class="form-error" role="alert">{seriesMessage}</p>
+			<FormStatus error={seriesMessage} />
+			{#if creatingSeries}
+				<form
+					class="admin-card series-card"
+					method="POST"
+					action="?/createSeries"
+					use:enhance={seriesSubmit((ok) => {
+						if (ok) creatingSeries = false;
+					})}
+				>
+					<div class="field">
+						<label for="series-new-title">Series title</label>
+						<!-- svelte-ignore a11y_autofocus (the field only appears on the menu pick) -->
+						<input
+							id="series-new-title"
+							class="input"
+							type="text"
+							name="title"
+							required
+							autofocus
+							onkeydown={(e) => {
+								if (e.key === 'Escape') creatingSeries = false;
+							}}
+						/>
+					</div>
+					<div class="row-actions">
+						<button class="btn btn-primary btn-sm" type="submit">Create series</button>
+						<button
+							class="btn btn-ghost btn-sm"
+							type="button"
+							onclick={() => (creatingSeries = false)}
+						>
+							Cancel
+						</button>
+					</div>
+				</form>
+			{/if}
+			{#if data.series.length === 0 && !creatingSeries}
+				<div class="empty-state tight">
+					<p class="empty-state-text">No series yet. Use New series to make one.</p>
+				</div>
 			{/if}
 			{#each data.series as item (item.id)}
 				{@const ids = item.stories.map((story) => story.id)}
@@ -455,11 +524,14 @@
 						<form
 							method="POST"
 							action="?/updateSeries"
-							use:enhance={closeOnSuccess(() => (editingSeries = null))}
+							use:enhance={seriesSubmit((ok) => {
+								if (ok) editingSeries = null;
+							})}
 						>
 							<input type="hidden" name="seriesId" value={item.id} />
 							<div class="field">
 								<label for="series-title-{item.id}">Title</label>
+								<!-- svelte-ignore a11y_autofocus (the field only appears on the Edit click) -->
 								<input
 									id="series-title-{item.id}"
 									class="input"
@@ -467,6 +539,8 @@
 									name="title"
 									value={item.title}
 									required
+									autofocus
+									onkeydown={closeEditOnEscape}
 								/>
 							</div>
 							<div class="field">
@@ -476,8 +550,12 @@
 									class="input"
 									name="description"
 									rows="3"
-									value={item.descriptionMd ?? ''}></textarea>
-								<span class="field-hint">Markdown is fine.</span>
+									value={item.descriptionMd ?? ''}
+									onkeydown={closeEditOnEscape}></textarea>
+								<span class="field-hint">
+									Shown on the series' public page once a story in it is public. Write it as plain
+									text: images in it do not show to readers.
+								</span>
 							</div>
 							<div class="row-actions">
 								<button class="btn btn-primary btn-sm" type="submit">Save series</button>
@@ -510,12 +588,7 @@
 								<form
 									method="POST"
 									action="?/deleteSeries"
-									use:enhance={confirmEnhance({
-										title: `Delete the series "${item.title}"?`,
-										body: 'Its stories stay in this universe, outside any series.',
-										confirmLabel: 'Delete series',
-										danger: true
-									})}
+									use:enhance={confirmDeleteSeries(item.title)}
 								>
 									<input type="hidden" name="seriesId" value={item.id} />
 									<button
@@ -583,7 +656,7 @@
 										</div>
 										<div class="list-sub">{bookLabel(story.number, item.title)}</div>
 									</div>
-									<form method="POST" action="?/setStorySeries" use:enhance>
+									<form method="POST" action="?/setStorySeries" use:enhance={seriesSubmit()}>
 										<input type="hidden" name="storyId" value={story.id} />
 										<input type="hidden" name="seriesId" value="" />
 										<button
@@ -599,7 +672,12 @@
 						</ol>
 					{/if}
 					{#if data.looseStories.length > 0}
-						<form class="series-add" method="POST" action="?/setStorySeries" use:enhance>
+						<form
+							class="series-add"
+							method="POST"
+							action="?/setStorySeries"
+							use:enhance={seriesSubmit()}
+						>
 							<input type="hidden" name="seriesId" value={item.id} />
 							<select class="select" name="storyId" aria-label="Story to add to {item.title}">
 								{#each data.looseStories as story (story.id)}
@@ -611,44 +689,6 @@
 					{/if}
 				</div>
 			{/each}
-			{#if creatingSeries}
-				<form
-					class="admin-card series-card"
-					method="POST"
-					action="?/createSeries"
-					use:enhance={closeOnSuccess(() => (creatingSeries = false))}
-				>
-					<div class="field">
-						<label for="series-new-title">Series title</label>
-						<!-- svelte-ignore a11y_autofocus (the field only appears on the button click) -->
-						<input
-							id="series-new-title"
-							class="input"
-							type="text"
-							name="title"
-							required
-							autofocus
-							onkeydown={(e) => {
-								if (e.key === 'Escape') creatingSeries = false;
-							}}
-						/>
-					</div>
-					<div class="row-actions">
-						<button class="btn btn-primary btn-sm" type="submit">Create series</button>
-						<button
-							class="btn btn-ghost btn-sm"
-							type="button"
-							onclick={() => (creatingSeries = false)}
-						>
-							Cancel
-						</button>
-					</div>
-				</form>
-			{:else}
-				<button class="card-add series-new" type="button" onclick={() => (creatingSeries = true)}>
-					<span class="plus">+</span><span>New series</span>
-				</button>
-			{/if}
 			{#if data.series.length > 0 && data.looseStories.length > 0}
 				<h3 class="series-loose-title">Not in a series</h3>
 				<ul class="series-loose">
@@ -1106,12 +1146,6 @@
 		width: auto;
 		min-width: 0;
 		flex: 1;
-	}
-	.series-new {
-		min-height: 42px;
-		width: 100%;
-		cursor: pointer;
-		font-family: inherit;
 	}
 	.series-loose-title {
 		font-size: var(--text-sm);

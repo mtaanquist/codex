@@ -28,6 +28,7 @@ test('series: create, add two stories, reorder, and keep the order', async ({ pa
 
 	await gotoReady(page, `/universes/serial-${stamp}`);
 	await page.getByRole('button', { name: 'New series' }).click();
+	await page.getByRole('menuitem', { name: 'New series' }).click();
 	await page.getByLabel('Series title').fill('The Long Road');
 	await page.getByRole('button', { name: 'Create series' }).click();
 	await expect(page.getByRole('heading', { name: 'The Long Road' })).toBeVisible();
@@ -52,6 +53,10 @@ test('series: create, add two stories, reorder, and keep the order', async ({ pa
 	await expect(order.getByRole('listitem').first()).toContainText('Second Dawn');
 	await expect(order.getByRole('listitem').first()).toContainText('Book 1 of The Long Road');
 	await expect(order.getByRole('listitem').nth(1)).toContainText('First Light');
+
+	// The story's sidebar header names its place in the series.
+	await order.getByRole('link', { name: 'First Light' }).click();
+	await expect(page.locator('.outline-head')).toContainText('Book 2 of The Long Road');
 
 	// The library groups the two under the series, in reading order.
 	await gotoReady(page, '/');

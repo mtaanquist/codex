@@ -23,7 +23,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { listSeries } = await import('../../src/lib/server/series');
+const { listSeries, storySeriesPlace } = await import('../../src/lib/server/series');
 const universePage = await import('../../src/routes/universes/[id]/[[section]]/+page.server');
 const storySettings =
 	await import('../../src/routes/stories/[id]/settings/[[section]]/+page.server');
@@ -135,13 +135,14 @@ describe('the universe page series forms', () => {
 
 	it('refuses every series action on another user universe', async () => {
 		const id = await makeSeries();
-		for (const [action, fields] of [
+		const cases: [Action, Record<string, string | string[]>][] = [
 			[universePage.actions.createSeries, { title: 'Mine' }],
 			[universePage.actions.updateSeries, { seriesId: id, title: 'Mine' }],
 			[universePage.actions.deleteSeries, { seriesId: id }],
 			[universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] }],
 			[universePage.actions.reorderSeries, { seriesId: id, storyId: [] }]
-		] as const) {
+		];
+		for (const [action, fields] of cases) {
 			expect(await status(onUniverse(action, fields, stranger))).toBe(404);
 		}
 		expect(await db.select().from(series)).toHaveLength(1);
@@ -255,5 +256,26 @@ describe('the library', () => {
 		expect(data.series).toEqual([{ id, universeId, title: 'Saga' }]);
 		expect(data.stories.find((s) => s.id === bookIds[2])?.seriesId).toBe(id);
 		expect(data.stories.find((s) => s.id === bookIds[0])?.seriesId).toBeNull();
+	});
+});
+
+describe('storySeriesPlace', () => {
+	it('gives the series and the reading number among live stories, or null', async () => {
+		const id = await makeSeries();
+		for (const book of bookIds) {
+			await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: book });
+		}
+		await onUniverse(universePage.actions.reorderSeries, {
+			seriesId: id,
+			storyId: [bookIds[2], bookIds[0], bookIds[1]]
+		});
+		expect(await storySeriesPlace(db, bookIds[0])).toEqual({
+			seriesId: id,
+			title: 'Saga',
+			number: 2
+		});
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, bookIds[2]));
+		expect((await storySeriesPlace(db, bookIds[0]))?.number).toBe(1);
+		expect(await storySeriesPlace(db, elsewhereStoryId)).toBeNull();
 	});
 });
