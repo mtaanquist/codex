@@ -1,5 +1,5 @@
 {
-	"id": "3ef933f9-93e8-4cd6-a87d-60ee6ce89a57",
+	"id": "2be6a6cf-9818-456b-8cfb-58a986c08c50",
 	"prevId": "64719056-dac2-46a3-8e58-757792ccefda",
 	"version": "7",
 	"dialect": "postgresql",
@@ -5474,6 +5474,12 @@
 					"primaryKey": false,
 					"notNull": false
 				},
+				"withdrawn_at": {
+					"name": "withdrawn_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				},
 				"revised_at": {
 					"name": "revised_at",
 					"type": "timestamp with time zone",
@@ -5629,7 +5635,7 @@
 						}
 					],
 					"isUnique": true,
-					"where": "\"review_suggestions\".\"follows_suggestion_id\" is not null and \"review_suggestions\".\"client_id\" is not null and not (\"review_suggestions\".\"status\" = 'rejected' and \"review_suggestions\".\"decided_by_user_id\" is null)",
+					"where": "\"review_suggestions\".\"follows_suggestion_id\" is not null and \"review_suggestions\".\"client_id\" is not null and \"review_suggestions\".\"withdrawn_at\" is null",
 					"concurrently": false,
 					"method": "btree",
 					"with": {}

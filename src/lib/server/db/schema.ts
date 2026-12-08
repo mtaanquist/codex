@@ -1672,10 +1672,12 @@ export const reviewSuggestions = pgTable(
 		status: text('status', { enum: ['pending', 'accepted', 'rejected'] })
 			.notNull()
 			.default('pending'),
-		// Who decided it. Null while pending, and on a follow-up that putting
-		// back the edit it follows withdrew before the writer answered it.
 		decidedByUserId: uuid('decided_by_user_id').references(() => users.id),
 		decidedAt: timestamp('decided_at', { withTimezone: true }),
+		// When putting back the edit this one follows withdrew it, while it was
+		// still waiting for the writer (see withdrawnFollowUp in review.ts).
+		// Null for every other edit, and cleared by any later decision.
+		withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
 		// When its author last revised the replacement. An app gets one revision
 		// for each thing the writer says in the edit's discussion.
 		revisedAt: timestamp('revised_at', { withTimezone: true }),
@@ -1712,15 +1714,15 @@ export const reviewSuggestions = pgTable(
 		// app's waiting notes counts by it.
 		index('review_suggestions_client_idx').on(table.clientId),
 		// An app stages one follow-up to an accepted edit, whatever the writer
-		// makes of it. One that putting back the edit withdrew (rejected with no
-		// one deciding it, see withdrawnFollowUp in review.ts) does not count,
+		// makes of it. One that putting back the edit withdrew (withdrawn_at)
+		// does not count,
 		// so the edit reopened and accepted again can be followed up again. The
 		// check before the insert cannot hold that for two calls sent together;
 		// this does.
 		uniqueIndex('review_suggestions_client_follow_up_idx')
 			.on(table.followsSuggestionId, table.clientId)
 			.where(
-				sql`${table.followsSuggestionId} is not null and ${table.clientId} is not null and not (${table.status} = 'rejected' and ${table.decidedByUserId} is null)`
+				sql`${table.followsSuggestionId} is not null and ${table.clientId} is not null and ${table.withdrawnAt} is null`
 			)
 	]
 );

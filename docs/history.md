@@ -14,11 +14,13 @@ Reopen and undo, staging review round 2 (2026-12-08,
 `fix/copyedit-round2-reopen` into `staging/assistant-copyedit`, #2317 to
 #2320, #2324, #2326, #2327). The follow-ups an undo rejected blocked a later
 re-read and could be reopened on their own. Telling them apart needed a
-marker: a new column was the obvious choice, but `decided_by_user_id` was
-never read and every decision by the writer sets it, so an undo now leaves
-it null on the follow-ups it withdraws, and `withdrawnFollowUp` names that
-rule in one place. The app's unique follow-up index had to learn the same
-rule, which is migration 0146 (drop and recreate the partial index). The
+marker. A first version read a null `decided_by_user_id` on a rejected
+follow-up as withdrawn, avoiding a migration, but an implicit marker like
+that misreads rows from other paths, older rows and future code that
+rejects without a user, so migration 0146 adds an explicit
+`review_suggestions.withdrawn_at`, stamped by the undo and cleared by any
+later decision, and `withdrawnFollowUp` names the rule in one place. The
+app's unique follow-up index learned the same rule in that migration. The
 re-read's in-process memory was keyed by edit and wording, so an accept
 after an undo and a reopen hit it; it now includes the landing revision.
 Reopening the follow-ups with their edit was considered and dropped: they

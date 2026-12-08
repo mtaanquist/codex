@@ -904,19 +904,12 @@ export function proposal(): SQL<string> {
 }
 
 // A follow-up the writer never answered: putting back the edit it follows
-// withdrew it while it was still waiting (see reviseAcceptedSuggestion). It
-// is left rejected with no one recorded as deciding it, which no decision by
-// the writer leaves. A withdrawn follow-up does not count as the one
+// withdrew it while it was still waiting (see reviseAcceptedSuggestion),
+// which stamps withdrawn_at. A withdrawn follow-up does not count as the one
 // follow-up an edit gets, is not offered to a later pass as turned down, and
 // is never reopened.
-export function withdrawnFollowUp(
-	table: {
-		followsSuggestionId: AnyColumn;
-		status: AnyColumn;
-		decidedByUserId: AnyColumn;
-	} = reviewSuggestions
-): SQL {
-	return sql`(${table.followsSuggestionId} is not null and ${table.status} = 'rejected' and ${table.decidedByUserId} is null)`;
+export function withdrawnFollowUp(): SQL {
+	return isNotNull(reviewSuggestions.withdrawnAt);
 }
 
 export async function createSuggestion(
@@ -1238,11 +1231,12 @@ function shownReplacement(suggestion: {
 // withdrew it (see withdrawnFollowUp). followedStatus is null when it follows
 // nothing, or the edit it followed is gone.
 function followUpReopenable(
-	suggestion: { followsSuggestionId: string | null; decidedByUserId: string | null },
+	suggestion: { followsSuggestionId: string | null; withdrawnAt: Date | null },
 	followedStatus: string | null
 ): boolean {
+	if (suggestion.withdrawnAt !== null) return false;
 	if (!suggestion.followsSuggestionId || followedStatus === null) return true;
-	return suggestion.decidedByUserId !== null && followedStatus === 'accepted';
+	return followedStatus === 'accepted';
 }
 
 // The mapper is shared with listThreads when both run for the same story, so
@@ -2154,7 +2148,12 @@ export async function decideSuggestion(
 	if (!accept) {
 		await db
 			.update(reviewSuggestions)
-			.set({ status: 'rejected', decidedByUserId: userId, decidedAt: sql`now()` })
+			.set({
+				status: 'rejected',
+				decidedByUserId: userId,
+				decidedAt: sql`now()`,
+				withdrawnAt: null
+			})
 			.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.status, 'pending')));
 		return { ok: true, sceneId: null, bodyMd: null, baseHash: null };
 	}
@@ -2224,6 +2223,7 @@ export async function decideSuggestion(
 					status: 'accepted',
 					decidedByUserId: userId,
 					decidedAt: sql`now()`,
+					withdrawnAt: null,
 					replacement,
 					// The proposal, kept while the writer's own wording is in its place,
 					// so a reopen offers it again (see reopenRejectedSuggestion).
@@ -2455,7 +2455,12 @@ export async function reviseAcceptedSuggestion(
 		if ('undo' in change) {
 			await tx
 				.update(reviewSuggestions)
-				.set({ status: 'rejected', decidedByUserId: null, decidedAt: sql`now()` })
+				.set({
+					status: 'rejected',
+					decidedByUserId: userId,
+					decidedAt: sql`now()`,
+					withdrawnAt: sql`now()`
+				})
 				.where(
 					and(
 						eq(reviewSuggestions.followsSuggestionId, suggestionId),
@@ -2512,7 +2517,7 @@ export async function reopenRejectedSuggestion(
 		return { ok: false, reason: 'Only the edits of a pattern note can be reopened here.' };
 	}
 	const followsId = row.suggestion.followsSuggestionId;
-	if (followsId && row.suggestion.decidedByUserId === null) {
+	if (row.suggestion.withdrawnAt !== null) {
 		return { ok: false, reason: FOLLOWED_EDIT_NOT_ACCEPTED };
 	}
 	if (await overlapsPending(db, row)) return { ok: false, reason: REOPEN_OVERLAPS };
@@ -2541,6 +2546,7 @@ export async function reopenRejectedSuggestion(
 				proposedReplacement: null,
 				decidedByUserId: null,
 				decidedAt: null,
+				withdrawnAt: null,
 				appliedRevisionId: null,
 				appliedStart: null
 			})

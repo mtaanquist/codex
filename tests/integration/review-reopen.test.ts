@@ -567,7 +567,26 @@ describe('follow-ups of an edit that was put back', () => {
 		const made = await followUp(id, 'lazy', 'sleepy');
 		if (!made.ok) throw new Error(made.reason);
 		expect(await undo(id)).toMatchObject({ ok: true });
-		expect((await row(made.suggestionId)).status).toBe('rejected');
+		expect(await row(made.suggestionId)).toMatchObject({
+			status: 'rejected',
+			decidedByUserId: authorId,
+			withdrawnAt: expect.any(Date)
+		});
+	});
+
+	it('counts a rejected follow-up with no decider recorded as an answer', async () => {
+		const id = await accepted();
+		const made = await followUp(id, 'lazy', 'sleepy');
+		if (!made.ok) throw new Error(made.reason);
+		// As a rejection by some other path might leave it.
+		await db
+			.update(reviewSuggestions)
+			.set({ status: 'rejected', decidedByUserId: null })
+			.where(eq(reviewSuggestions.id, made.suggestionId));
+		expect(await followUpExists(db, id, { assistant: true })).toBe(true);
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, made.suggestionId)).toEqual({
+			ok: true
+		});
 	});
 
 	it('stages none once the edit is put back, as a re-read still running would', async () => {

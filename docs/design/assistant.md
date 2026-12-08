@@ -2467,11 +2467,11 @@ calls the gateway, which proxies through the egress guard.
   the editor has them.
   Round 2 fixes (#2317 to #2327). One rule for follow-ups of an edit that
   was put back: the undo withdraws its pending follow-ups, which leaves them
-  rejected with no `decided_by_user_id` (no decision by the writer leaves
-  that; `withdrawnFollowUp` in `review.ts`). A withdrawn follow-up does not
-  count as the edit's one follow-up (`followUpExists`, the check under the
-  scene lock in `createSuggestion`, and the app's unique index, migration
-  0146), so an edit reopened and accepted again is re-read again (the
+  rejected and stamps `review_suggestions.withdrawn_at` (migration 0146;
+  any later decision clears it; `withdrawnFollowUp` in `review.ts`). A
+  withdrawn follow-up does not count as the edit's one follow-up
+  (`followUpExists`, the check under the scene lock in `createSuggestion`,
+  and the app's partial unique index, also 0146), so an edit reopened and accepted again is re-read again (the
   re-read's in-process memory is keyed by the accept's landing revision
   too). It is never reopened, and is left out of the turned-down notes a
   later pass is shown. A follow-up the writer turned down still counts, and
