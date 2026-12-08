@@ -143,9 +143,11 @@ field, so the scratchpad never reaches the transcript.
 The Claude provider can also run a web search itself, off unless the account
 turns it on and then only on a universe flagged as an established published
 setting: canon is the thing a search settles that the writer's own notes
-cannot. The adapter attaches Anthropic's `web_search` server tool (the dated
-2026 variant on the models that carry it, the original elsewhere, capped at
-five searches a turn); the search runs on Anthropic's servers and the answer
+cannot. A review pass with the fact-queries category, on a story the writer
+owns, is the exception and may search in any universe (#2274, see the
+category lines below). The adapter attaches Anthropic's `web_search` server
+tool (the dated 2026 variant on the models that carry it, the original
+elsewhere, capped at five searches a turn); the search runs on Anthropic's servers and the answer
 returns as ordinary content, so Codex's tool loop never touches a raw web
 result and the only outbound traffic from the server is still the request to
 the configured endpoint. Each search also bills a flat fee
@@ -1177,6 +1179,40 @@ These cut across the surfaces and the architecture.
   narration in the house style, but dropped when the house style sets third
   person omniscient); lore adds physical continuity within the scene. The
   pattern survey's kinds are unchanged: these are one-off slips, not habits.
+  A fourth category, `queries` (#2274), asks what the writer's own lore
+  cannot settle: real-world facts, anachronisms, and quoted material that may
+  need permission, plus source canon when the universe is an established
+  setting. It is opt-in on top of the copyedit (`COPYEDIT_CATEGORIES` in
+  `review-shape.ts` is the other three; `isFullReview` and `/copyedit`, the
+  whole-story button and the MCP `copyedit` prompt use them, never queries).
+  A query is a comment, never an edit, whose body opens "Query (real world):"
+  or "Query (canon):"; the label lives in the body (no column), so it
+  round-trips through export and reads the same to an MCP client, and
+  `splitQuery` turns it into a pill on the review card. The canon line and
+  label appear only for an established universe (the scene pass reads the
+  flag off its assembled context; the MCP prompt looks it up with
+  `workEstablished`, scoped to the writer). The model's knowledge is the
+  baseline. Where the account opted into web search, a scene pass with the
+  queries category may search in any universe (decided by Mads on #2274):
+  the pass sets `factQueries` on its gateway request and `webSearchAllowed`
+  skips the established-universe check for it, keeping the opt-in, provider
+  and role checks; every other request, the run's continuity and pattern
+  stages included, keeps the established-only rule. A pass that mixes
+  queries with other categories is one request, so it may search for those
+  too, under the same opt-in (simpler than splitting the queries into a
+  request of their own, which would double the scene's prefill). The
+  estimate holds room for search on a queries run's scene requests only;
+  its surveys keep the established-only rule.
+  The line says to check a query there when it can. A queries-only pass is
+  offered no edit tools (`withoutTools`: `suggest_edit`, `leave_pattern_note`)
+  and its task names none. A queries pass keeps the world tiers, so it can
+  tell a query from a clash with the writer's lore, but sends no related
+  passages (`sendsRelated`). The settings key of a queries run includes the
+  established flag, which its canon line depends on. The MCP `review` prompt
+  takes `queries` in `focus`, so an agent asks for and reads the same
+  category and label; the one exception is the tool set, which over MCP is
+  the connection's and cannot be narrowed per prompt, so a queries-only
+  prompt relies on its "never suggest_edit" line.
   Items 4 to 8 (#1778 to #1782) add keys to the same object, so no migration:
   `feedback` (sparing, normal, thorough) swaps the default review's "specific
   and sparing" line (the exhaustive passes ignore it); `editReasons` (always,
