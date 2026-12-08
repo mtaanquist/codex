@@ -22,7 +22,7 @@ const {
 	purgeReviewRuns,
 	reviewScopeKey
 } = await import('../../src/lib/server/review-runs');
-const { createThread } = await import('../../src/lib/server/review');
+const { createSuggestion, createThread } = await import('../../src/lib/server/review');
 
 let pool: pg.Pool;
 let db: Database;
@@ -421,7 +421,10 @@ function noteReviewer(
 	sceneId: string,
 	wanted: string[],
 	perRound: number,
-	onRequest?: (req: { toolChoice?: 'none' }, passes: number) => void
+	onRequest?: (
+		req: { toolChoice?: 'none'; messages: ChatMessage[] },
+		passes: number
+	) => void | Promise<void>
 ): { provider: Provider; passes: ChatMessage[][] } {
 	const passes: ChatMessage[][] = [];
 	let call = 0;
@@ -433,7 +436,7 @@ function noteReviewer(
 			},
 			async respond(req) {
 				if (!req.messages.some((m) => m.role === 'assistant')) passes.push(req.messages);
-				onRequest?.(req, passes.length);
+				await onRequest?.(req, passes.length);
 				const prompt = req.messages
 					.filter((m) => m.role === 'user')
 					.map((m) => m.content)
@@ -662,6 +665,8 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);
 		const wanted = notesList(100);
+		// When the stopped pass read the scene, before it staged its notes.
+		const { rows } = await pool.query<{ at: string }>(`select clock_timestamp()::text as at`);
 		for (const body of wanted.slice(0, 8)) {
 			await createThread(db, { storyId, sceneId, anchor: null, author: { assistant: true }, body });
 		}
@@ -674,6 +679,7 @@ describe('the tool budget of a scene pass (#2187)', () => {
 				phase: 'scenes',
 				total: 1,
 				notes: 8,
+				reviewedAt: { [sceneId]: rows[0].at },
 				budgetStops: { [sceneId]: 1 }
 			}
 		});
@@ -799,5 +805,137 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		expect(asked(passes[1])).toContain('ran out of lookups');
 		expect(result.failures).toEqual([]);
 		expect(await stagedComments()).toEqual(wanted);
+	});
+
+	it('after a stop, keeps the cut budget and lists only the stopped passes dismissed notes', async () => {
+		const storyId = await seedStory(2);
+		const [sceneId, other] = await sceneIds(storyId);
+		const note = (id: string, body: string) =>
+			createThread(db, { storyId, sceneId: id, anchor: null, author: { assistant: true }, body });
+		const resolve = (body: string) =>
+			pool.query(
+				`update review_threads set resolved_at = now() where id in
+					(select thread_id from review_comments where body_md = $1)`,
+				[body]
+			);
+		// From an earlier run: one still open, one resolved.
+		await note(sceneId, 'Older open note.');
+		await note(sceneId, 'Older resolved note.');
+		await resolve('Older resolved note.');
+		const { rows } = await pool.query<{ at: string }>(`select clock_timestamp()::text as at`);
+		const stamp = rows[0].at;
+		// What the stopped pass left, all dismissed since, and a note elsewhere.
+		await note(sceneId, 'The gate is open here.');
+		await resolve('The gate is open here.');
+		const edit = await createSuggestion(db, {
+			storyId,
+			sceneId,
+			author: { assistant: true },
+			range: { start: 0, end: 4 },
+			replacement: 'Text'
+		});
+		if (!edit.ok) throw new Error(edit.reason);
+		await pool.query(`update review_suggestions set status = 'rejected' where id = $1`, [
+			edit.suggestionId
+		]);
+		await note(other, 'Other scene note.');
+		await resolve('Other scene note.');
+		await saveReviewRun(db, {
+			jobId: 'dismissed-capped',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId, categories: ['mechanics', 'prose'] }),
+				phase: 'scenes',
+				total: 2,
+				capped: true,
+				completed: [other],
+				reviewed: 1,
+				reviewedAt: { [sceneId]: stamp },
+				budgetStops: { [sceneId]: 1 }
+			}
+		});
+		const wanted = notesList(70);
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 10);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose'], jobId: 'dismissed-next' },
+			{ provider: p }
+		);
+
+		// One area's 64, not two areas' 128: 64 notes, then the last 6.
+		expect(passes).toHaveLength(2);
+		expect(result.notes).toBe(70);
+		const first = asked(passes[0]);
+		// The older open note is prior, but not a reason to carry on.
+		expect(first).toContain('[comment] Older open note.');
+		expect(first).not.toContain('ran out of lookups');
+		expect(first).toContain('The writer rejected or resolved these notes');
+		expect(first).toContain('- [comment] The gate is open here.');
+		expect(first).toContain('- [suggested edit] replace "Body" with "Text"');
+		expect(first).not.toContain('Older resolved note.');
+		expect(first).not.toContain('Other scene note.');
+		// The second pass carries on from the first one's open notes.
+		expect(asked(passes[1])).toContain('ran out of lookups');
+	});
+
+	it('counts the notes a pass staged before a cancel', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const controller = new AbortController();
+		// The first round stages four notes; the second is cancelled.
+		const { provider: p } = noteReviewer(sceneId, notesList(12), 4, (req) => {
+			if (req.messages.some((m) => m.role === 'assistant')) {
+				controller.abort();
+				throw new Error('The request was cancelled.');
+			}
+		});
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'abort-notes', signal: controller.signal },
+			{ provider: p }
+		);
+
+		expect(result.aborted).toBe(true);
+		expect(result.notes).toBe(4);
+		expect((await loadReviewRun(db, 'abort-notes'))?.notes).toBe(4);
+	});
+
+	it('keeps the first stamp of a stop sequence, so an edit during a later pass counts', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const stamps: (string | undefined)[] = [];
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(12), 4, async (req, count) => {
+			if (!req.messages.some((m) => m.role === 'assistant')) {
+				stamps[count - 1] = (await loadReviewRun(db, 'stamp-1'))?.reviewedAt?.[sceneId];
+			}
+		});
+		await reviewStoryScenes(db, { userId, storyId, jobId: 'stamp-1' }, { provider: p });
+
+		expect(passes).toHaveLength(2);
+		expect(stamps[0]).toBeDefined();
+		expect(stamps[1]).toBe(stamps[0]);
+		expect((await loadReviewRun(db, 'stamp-1'))?.reviewedAt?.[sceneId]).toBe(stamps[0]);
+	});
+
+	it('counts the notes a pass staged before it failed', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		// The first round stages four notes; every later request fails.
+		const { provider: p } = noteReviewer(sceneId, notesList(12), 4, (req) => {
+			if (req.messages.some((m) => m.role === 'assistant')) {
+				throw new Error('The endpoint refused the request.');
+			}
+		});
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'fail-notes' },
+			{ provider: p }
+		);
+
+		expect(result.failed).toBe(1);
+		expect(result.notes).toBe(4);
+		expect((await loadReviewRun(db, 'fail-notes'))?.notes).toBe(4);
+		expect(await stagedComments()).toHaveLength(4);
 	});
 });

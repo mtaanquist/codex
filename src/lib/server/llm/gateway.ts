@@ -756,7 +756,38 @@ type AgentResult = {
 // answer; that bounds the loop. The same happens when the conversation nears the model's context
 // window, since every tool result appended to it brings the whole run closer to
 // overflowing.
+//
+// An error thrown part-way (a cancel, the spend cap, a refusal, a provider
+// failure) still leaves the notes staged before it on the scene; how many is
+// kept against the error (see notesStagedBefore) so a run that counts notes
+// can add them.
 async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise<AgentResult> {
+	const progress = { notes: 0 };
+	try {
+		return await agentLoop(db, p, req, progress);
+	} catch (err) {
+		if (typeof err === 'object' && err !== null) stagedBeforeError.set(err, progress.notes);
+		throw err;
+	}
+}
+
+const stagedBeforeError = new WeakMap<object, number>();
+
+// How many review notes the agent loop had staged before it threw this error.
+// Read once: the entry goes, so the same error cannot be counted twice.
+export function notesStagedBefore(err: unknown): number {
+	if (typeof err !== 'object' || err === null) return 0;
+	const notes = stagedBeforeError.get(err) ?? 0;
+	stagedBeforeError.delete(err);
+	return notes;
+}
+
+async function agentLoop(
+	db: Database,
+	p: Prepared,
+	req: GatewayRequest,
+	progress: { notes: number }
+): Promise<AgentResult> {
 	const messages = [...p.messages];
 	const surfaces: AgentResult['surfaces'] = [];
 	const roundTokens = p.maxTokens;
@@ -816,9 +847,6 @@ async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise
 				extraParams: p.extraParams,
 				webSearch: p.webSearch,
 				cacheTtl: p.cacheTtl
-			}).catch((err: unknown) => {
-				if (err instanceof SpendCapError) err.notes = notes;
-				throw err;
 			});
 			await recordUsage(db, p, req, messages, result.usage, maxTokens);
 			usage = addUsage(addUsage(usage, result.failedUsage), result.usage);
@@ -876,6 +904,7 @@ async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise
 					? { result: 'Tool-call budget reached; answer with what you have.', staged: false }
 					: await dispatchToolCall(p.toolContext!, call);
 			notes += outcome.noteCount ?? (outcome.note ? 1 : 0);
+			progress.notes = notes;
 			if (outcome.surface) {
 				surfaces.push({ type: 'proposal', proposal: outcome.surface.proposal });
 			}

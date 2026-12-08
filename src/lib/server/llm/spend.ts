@@ -33,9 +33,6 @@ export const CAP_NOT_APPLIED_NO_USAGE_MESSAGE =
 // the run past its cap (SpendMeter.wouldPassCap). A job ends as capped on it,
 // at the same boundary its own capReached check stops at.
 export class SpendCapError extends Error {
-	// The review notes the agent loop had staged before the cap stopped it. They
-	// stay on the scene, so a run that counts notes adds them (see runAgent).
-	notes = 0;
 	constructor() {
 		super('The next request could take this job past your spend cap, so it was not sent.');
 		this.name = 'SpendCapError';

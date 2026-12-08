@@ -215,6 +215,26 @@ describe('buildReviewMessage', () => {
 		expect(empty).toContain('already strong');
 	});
 
+	it('lists the notes the writer turned down after a stopped pass', () => {
+		const args = [false, false, IN_CONTEXT, NO_LANGUAGE, NO_PREFERENCES] as const;
+		const turnedDown = [
+			{ kind: 'comment' as const, body: 'The gate is open here.' },
+			{ kind: 'suggestion' as const, quote: 'sighed', body: 'paused' }
+		];
+		const message = buildReviewMessage(
+			{ id: 's1', title: null },
+			[],
+			[],
+			...args,
+			false,
+			turnedDown
+		);
+		expect(message).toContain('The writer rejected or resolved these notes');
+		expect(message).toContain('- [comment] The gate is open here.');
+		expect(message).toContain('- [suggested edit] replace "sighed" with "paused"');
+		expect(buildReviewMessage({ id: 's1', title: null })).not.toContain('turned down');
+	});
+
 	it('clamps long carried notes and collapses their whitespace', () => {
 		const body = ('A long observation. ' + 'x'.repeat(400)).split('').join('');
 		const message = buildReviewMessage({ id: 's1', title: null }, [

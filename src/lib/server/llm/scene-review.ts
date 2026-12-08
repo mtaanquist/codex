@@ -2,7 +2,7 @@ import { storyLanguage } from '../language.ts';
 import { storyAssistantPreferences, universePreferences } from '../assistant-preferences.ts';
 import type { PreferenceSetting } from '../../assistant-preferences.ts';
 import { IN_CONTEXT } from './prompts/format.ts';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { dbNowText } from '../db-clock.ts';
 import {
@@ -68,7 +68,7 @@ import {
 	summaryIsCurrent,
 	type SceneSummarySource
 } from '../summary-currency.ts';
-import { completeDetailed, type GatewayDeps } from './gateway.ts';
+import { completeDetailed, notesStagedBefore, type GatewayDeps } from './gateway.ts';
 import { modelContextWindow, resolveLlmConfig, type ResolvedConfig } from './config.ts';
 import { CAP_NOT_APPLIED_MESSAGE, SpendCapError, spentFields, type SpendMeter } from './spend.ts';
 import { jobSpendMeter } from './job-spend.ts';
@@ -303,11 +303,71 @@ export async function countAssistantNotes(db: Database, sceneId: string): Promis
 	return (suggestions?.n ?? 0) + (comments?.n ?? 0);
 }
 
+// The Assistant's notes on a scene, staged since a time, that the writer has
+// rejected or resolved: its rejected suggestions, and its standalone threads
+// (opened by it, judged by their first comment) that are now resolved. Shown to
+// a pass that carries on after a stopped one, so it does not raise again what
+// the writer has just dismissed.
+async function turnedDownAssistantNotes(
+	db: Database,
+	sceneId: string,
+	since: string
+): Promise<PriorNote[]> {
+	const firsts = await db
+		.selectDistinctOn([reviewComments.threadId], {
+			body: reviewComments.bodyMd,
+			assistant: reviewComments.assistant
+		})
+		.from(reviewComments)
+		.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
+		.where(
+			and(
+				eq(reviewThreads.sceneId, sceneId),
+				isNull(reviewThreads.suggestionId),
+				isNotNull(reviewThreads.resolvedAt),
+				sql`${reviewThreads.createdAt} >= ${since}::timestamptz`
+			)
+		)
+		.orderBy(reviewComments.threadId, asc(reviewComments.createdAt));
+	const suggestions = await db
+		.select({
+			rangeStart: reviewSuggestions.rangeStart,
+			rangeEnd: reviewSuggestions.rangeEnd,
+			replacement: reviewSuggestions.replacement,
+			baseBody: revisions.bodyMd
+		})
+		.from(reviewSuggestions)
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewSuggestions.sceneId, sceneId),
+				eq(reviewSuggestions.assistant, true),
+				eq(reviewSuggestions.status, 'rejected'),
+				sql`${reviewSuggestions.createdAt} >= ${since}::timestamptz`
+			)
+		)
+		.orderBy(asc(reviewSuggestions.createdAt));
+	return [
+		...firsts.filter((c) => c.assistant).map((c) => ({ kind: 'comment' as const, body: c.body })),
+		...suggestions.map((s) => ({
+			kind: 'suggestion' as const,
+			quote: s.baseBody.slice(s.rangeStart, s.rangeEnd),
+			body: s.replacement
+		}))
+	];
+}
+
 // The Assistant's still-open notes on a scene, carried into the next review
 // run so it does not stage the same observations twice: its comments on
 // unresolved standalone threads, and its pending suggestions with the passage
-// each was anchored to.
-export async function openAssistantNotes(db: Database, sceneId: string): Promise<PriorNote[]> {
+// each was anchored to. With since, only those staged at or after it.
+export async function openAssistantNotes(
+	db: Database,
+	sceneId: string,
+	since?: string
+): Promise<PriorNote[]> {
+	const after = (column: typeof reviewComments.createdAt | typeof reviewSuggestions.createdAt) =>
+		since === undefined ? undefined : sql`${column} >= ${since}::timestamptz`;
 	const comments = await db
 		.select({ body: reviewComments.bodyMd, createdAt: reviewComments.createdAt })
 		.from(reviewComments)
@@ -317,7 +377,8 @@ export async function openAssistantNotes(db: Database, sceneId: string): Promise
 				eq(reviewThreads.sceneId, sceneId),
 				isNull(reviewThreads.resolvedAt),
 				isNull(reviewThreads.suggestionId),
-				eq(reviewComments.assistant, true)
+				eq(reviewComments.assistant, true),
+				after(reviewComments.createdAt)
 			)
 		)
 		.orderBy(asc(reviewComments.createdAt));
@@ -335,7 +396,8 @@ export async function openAssistantNotes(db: Database, sceneId: string): Promise
 			and(
 				eq(reviewSuggestions.sceneId, sceneId),
 				eq(reviewSuggestions.assistant, true),
-				eq(reviewSuggestions.status, 'pending')
+				eq(reviewSuggestions.status, 'pending'),
+				after(reviewSuggestions.createdAt)
 			)
 		)
 		.orderBy(asc(reviewSuggestions.createdAt));
@@ -405,9 +467,11 @@ export async function reviewOneScene(
 		// The run's language and preferences, read once when it opened; read
 		// here when unset (a single inline review).
 		settings?: ReviewSettings;
-		// The last pass over this scene stopped on the tool budget, so this one
-		// is told to carry on from the notes it left.
-		resumed?: boolean;
+		// Set when the last pass over this scene stopped on the tool budget: when
+		// the first pass of that sequence read the scene. This pass gets one
+		// area's budget, carries on from the notes still open, and is shown the
+		// ones the writer rejected or resolved since then.
+		stoppedSince?: string;
 		// The run's resolved config; resolved here when unset.
 		config?: ResolvedConfig;
 		// The passages each scene of the run was sent (see sceneRelated).
@@ -452,6 +516,16 @@ export async function reviewOneScene(
 			(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
 		)
 	];
+	// The carry-on wording only while a note from the stopped passes is still
+	// open; the writer may have decided all of them. The budget stays cut either
+	// way, which keeps the bound on a scene's calls.
+	const stopped = opts.stoppedSince !== undefined;
+	const carryOn =
+		stopped && (await openAssistantNotes(db, opts.scene.id, opts.stoppedSince)).length > 0;
+	const turnedDown =
+		opts.stoppedSince === undefined
+			? []
+			: await turnedDownAssistantNotes(db, opts.scene.id, opts.stoppedSince);
 	const task: ChatMessage = {
 		role: 'user',
 		content:
@@ -466,7 +540,8 @@ export async function reviewOneScene(
 				opts.settings?.language ?? (await storyLanguage(db, opts.storyId, opts.userId)),
 				opts.settings?.preferences ??
 					(await storyAssistantPreferences(db, opts.storyId, opts.userId)),
-				opts.resumed
+				carryOn,
+				turnedDown
 			)
 	};
 	// Only for a pass that can raise continuity: the general pass, or one that
@@ -498,9 +573,7 @@ export async function reviewOneScene(
 			role: 'reviewer',
 			enableTools: true,
 			messages,
-			...(categories.length === 0
-				? {}
-				: { toolBudget: focusedPassBudget(categories, opts.resumed) }),
+			...(categories.length === 0 ? {} : { toolBudget: focusedPassBudget(categories, stopped) }),
 			meter: opts.meter,
 			signal: opts.signal
 		},
@@ -749,7 +822,7 @@ async function runConsistencyPass(
 			);
 		} catch (err) {
 			if (!(err instanceof SpendCapError)) throw err;
-			notes += err.notes;
+			notes += notesStagedBefore(err);
 			spendCapped = true;
 			break;
 		}
@@ -1468,11 +1541,16 @@ export async function reviewStoryScenes(
 		// finishes or has had MAX_BUDGET_PASSES. Until then it stays out of done,
 		// so a retry or a continuation of this run carries on with it too.
 		for (;;) {
+			const stops = run.state.budgetStops?.[scene.id] ?? 0;
 			// When the pass read the scene, so a continuation can tell an edit made
 			// since then and review the scene again (see adoptCappedRun). The
-			// database clock, the one updated_at is stamped with.
-			run.state.reviewedAt = { ...run.state.reviewedAt, [scene.id]: await dbNowText(db) };
-			await run.save();
+			// database clock, the one updated_at is stamped with. A pass that carries
+			// on after a stopped one keeps the first pass's stamp, so an edit made
+			// while any pass of the sequence ran still starts the count over.
+			if (stops === 0) {
+				run.state.reviewedAt = { ...run.state.reviewedAt, [scene.id]: await dbNowText(db) };
+				await run.save();
+			}
 			try {
 				const pass = await reviewOneScene(
 					db,
@@ -1489,12 +1567,16 @@ export async function reviewStoryScenes(
 						related: relatedByScene,
 						extraPrior: scenePrior.get(scene.id),
 						settings,
-						resumed: (run.state.budgetStops?.[scene.id] ?? 0) > 0
+						// A row saved without the stamp has no start to the sequence, so
+						// nothing counts as turned down since it.
+						...(stops > 0
+							? { stoppedSince: run.state.reviewedAt?.[scene.id] ?? (await dbNowText(db)) }
+							: {})
 					},
 					deps
 				);
 				notes += pass.notes;
-				const passes = (run.state.budgetStops?.[scene.id] ?? 0) + 1;
+				const passes = stops + 1;
 				if (pass.stopped === 'budget' && pass.notes > 0 && passes < MAX_BUDGET_PASSES) {
 					run.state.budgetStops = { ...run.state.budgetStops, [scene.id]: passes };
 					run.state.notes = notes;
@@ -1519,15 +1601,16 @@ export async function reviewStoryScenes(
 					});
 				}
 			} catch (err) {
+				// What the pass staged before it stopped stays on the scene, so it
+				// counts however the pass ended.
+				notes += notesStagedBefore(err);
 				// A cancelled run is not a failed scene: stop where it was told to.
 				if (opts.signal?.aborted) {
 					aborted = true;
 					break sceneLoop;
 				}
 				// Left out of done, so a continuation reviews it (see adoptCappedRun).
-				// What the pass staged first stays on the scene, so it counts.
 				if (err instanceof SpendCapError) {
-					notes += err.notes;
 					capped = true;
 					break sceneLoop;
 				}
