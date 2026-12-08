@@ -37,6 +37,7 @@ import {
 	namesByType,
 	type EntityType
 } from './entity-lookups.ts';
+import { storyReadingOrder } from './series.ts';
 
 // Story export: a zip of markdown files with YAML front matter, in
 // chapter order, with referenced images bundled into assets/ and the
@@ -712,7 +713,7 @@ async function gatherUniverseDocs(
 			.select()
 			.from(stories)
 			.where(and(eq(stories.universeId, universe.id), isNull(stories.deletedAt)))
-			.orderBy(asc(stories.positionInSeries), asc(stories.createdAt));
+			.orderBy(storyReadingOrder());
 		const storyFolder = uniqueNamer();
 		const storyTagNames = await tagsForStories(
 			db,

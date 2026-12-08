@@ -7,6 +7,7 @@ import type { SummaryLength } from './prompts/summary.ts';
 import { requestHash } from './request-hash.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { usableSceneSummary } from '../summary-currency.ts';
+import { storyReadingOrder } from '../series.ts';
 
 // The request a character's arc is written from, and the check that a stored
 // arc still matches it. Kept apart from the job (arc-summary.ts) so the
@@ -99,7 +100,7 @@ export async function arcRequests(
 				storyAssistantOn()
 			)
 		)
-		.orderBy(asc(stories.positionInSeries), asc(stories.createdAt), asc(scenes.globalPosition));
+		.orderBy(storyReadingOrder(), asc(scenes.globalPosition));
 	const found = new Map<string, (ArcScene & { storyId: string; staleSummary: boolean })[]>();
 	for (const row of rows) {
 		// A summary the Assistant wrote before the scene last changed tells an

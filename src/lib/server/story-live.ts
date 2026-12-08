@@ -5,6 +5,7 @@ import { entityNameColumn, entityTable, type EntityType } from './entity-lookups
 import { numberedChapterCount } from './chapter-sql';
 import { listStoryTodos } from './markers';
 import { listRevisions, type RevisionRow } from './revisions';
+import { storyReadingOrder } from './series.ts';
 
 export type InSceneEntity = {
 	id: string;
@@ -37,7 +38,7 @@ export async function loadStoryLive(
 				) as words
 			from stories st
 			where st.universe_id = ${ids.universeId} and st.deleted_at is null
-			order by st.position_in_series asc nulls last, st.created_at asc
+			order by ${storyReadingOrder('st')}
 		`),
 		db
 			.select({

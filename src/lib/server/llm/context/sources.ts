@@ -20,6 +20,7 @@ import { storyAssistantOn } from '../../universe-scope.ts';
 import { arcIsCurrent, arcRequests } from '../arc-request.ts';
 import { chapterSummaryToSend } from '../chapter-summary-request.ts';
 import { sceneSummaryToSend } from '../../summary-currency.ts';
+import { storyReadingOrder } from '../../series.ts';
 
 // The deterministic "what is in scope" queries that feed context assembly. Each
 // returns plain typed data; the rendering and budgeting live in assemble.ts.
@@ -340,7 +341,7 @@ export async function universeSkeleton(
 				onlyStoryId ? eq(stories.id, onlyStoryId) : undefined
 			)
 		)
-		.orderBy(asc(stories.positionInSeries), asc(stories.createdAt));
+		.orderBy(storyReadingOrder());
 	const out: StorySkeleton[] = [];
 	for (const story of storyRows.slice(0, MAX_UNIVERSE_STORIES)) {
 		const skeleton = await storySkeleton(db, story.id);
