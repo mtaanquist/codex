@@ -93,9 +93,8 @@ describe('ao3Series', () => {
 			{ title: 'Roads, Rivers, and Ruin', number: 1 },
 			{ title: 'Side Stories', number: 12 }
 		]);
-		expect(ao3Series([['Series', ['Part 3 of APart 4 of B']]])).toEqual([
-			{ title: 'A', number: 3 },
-			{ title: 'B', number: 4 }
+		expect(ao3Series([['Series', ['Part 1 of The Part 2 of Us']]])).toEqual([
+			{ title: 'The Part 2 of Us', number: 1 }
 		]);
 		expect(ao3Series([['Series', ['Something else']]])).toEqual([]);
 	});

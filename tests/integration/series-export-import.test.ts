@@ -164,6 +164,20 @@ describe('story export and import', () => {
 		);
 	});
 
+	it('round-trips a series title with quotes, colons and other characters', async () => {
+		const title = 'Book "One": the #1 saga - \\ / {x} \u00e9\u00e8 \u2603';
+		const saga = await newSeries(title);
+		const one = await story('One');
+		await setStorySeries(db, ownerId, one.id, saga);
+		const built = await buildStoryZip(one, await gatherStory(db, one), noAssets);
+		const plan = parseStoryZip(await zipBytes(built.entries));
+		expect(plan.story.series).toEqual({ title, number: 1 });
+		const [target] = await db.insert(universes).values({ ownerId, name: 'Copy' }).returning();
+		const imported = await runImport(db, { id: target.id, ownerId }, plan);
+		expect(imported.problems).toEqual([]);
+		expect((await seriesOf(target.id)).map((row) => row.title)).toEqual([title]);
+	});
+
 	it('leaves the story out of a series when two here share its title', async () => {
 		await newSeries('Saga');
 		await newSeries('Saga');
@@ -214,6 +228,22 @@ describe('AO3 series line', () => {
 		notes: [],
 		assets: [],
 		problems: []
+	});
+
+	it('creates one series for imports run at once, each at its own place', async () => {
+		const into = { id: universe.id, ownerId };
+		const plans = ['A', 'B', 'C', 'D'].map((title) => {
+			const plan = ao3Plan(title, 1);
+			plan.story.series = { title: 'Together', number: null };
+			return plan;
+		});
+		const results = await Promise.all(plans.map((plan) => runImport(db, into, plan)));
+		for (const result of results) expect(result.problems).toEqual([]);
+		const rows = await db.select().from(series);
+		expect(rows.map((row) => row.title)).toEqual(['Together']);
+		const positions = (await db.select().from(stories)).map((row) => row.positionInSeries);
+		expect(new Set(positions).size).toBe(4);
+		expect(positions.every((p) => p !== null)).toBe(true);
 	});
 
 	it('creates the series once and orders the parts by their numbers', async () => {

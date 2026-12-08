@@ -283,12 +283,13 @@ export function parseAo3Bodies(bodies: string[]): Ao3Work | null {
 }
 
 // The series a work's tag list names, from lines like "Part 2 of The Long
-// Road". A work in several series lists them one after another.
+// Road". A work in several series lists them separated by commas; a "Part N
+// of" inside a title stays part of it.
 export function ao3Series(tags: Ao3Work['tags']): { title: string; number: number }[] {
 	return tags
 		.filter(([label]) => label === 'Series')
 		.flatMap(([, values]) => values)
-		.flatMap((value) => value.split(/,?\s*(?=Part \d+ of )/))
+		.flatMap((value) => value.split(/,\s*(?=Part \d+ of )/))
 		.flatMap((part) => {
 			const match = part.match(/^Part (\d{1,9}) of (.+)$/s);
 			const title = match?.[2].trim();

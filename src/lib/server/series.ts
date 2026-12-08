@@ -158,6 +158,7 @@ export async function createSeries(
 	if (!clean.ok) return clean;
 	return db.transaction(async (tx) => {
 		if (!(await lockOwnerAndUniverse(tx, ownerId, universeId))) return null;
+		await lockSeriesTitle(tx, universeId, clean.value.title);
 		const [row] = await tx
 			.insert(series)
 			.values({ universeId, ownerId, ...clean.value })
@@ -176,7 +177,10 @@ export async function updateSeries(
 	const clean = cleanSeriesInput(input);
 	if (!clean.ok) return clean;
 	return db.transaction(async (tx) => {
-		if (!(await lockOwnedSeries(tx, ownerId, seriesId))) return null;
+		const universeId = await seriesUniverse(tx, ownerId, seriesId);
+		if (!universeId || !(await lockOwnerAndUniverse(tx, ownerId, universeId))) return null;
+		await lockSeriesTitle(tx, universeId, clean.value.title);
+		if (!(await lockSeries(tx, ownerId, universeId, [seriesId])).has(seriesId)) return null;
 		await tx.update(series).set(clean.value).where(eq(series.id, seriesId));
 		return { ok: true } as const;
 	});
@@ -331,11 +335,14 @@ export async function seriesIdsByTitle(
 	return rows.map((row) => row.id);
 }
 
-// A title from an import file is checked here rather than by cleanSeriesInput,
-// which answers a null character with an HTTP error.
-function usableImportTitle(title: string): boolean {
-	const trimmed = title.trim();
-	return trimmed !== '' && trimmed.length <= SERIES_TITLE_MAX && !trimmed.includes('\u0000');
+// One series title in one universe, held until the transaction ends, so an
+// import looking a title up and a create or rename choosing it take turns
+// and cannot leave two series with the same title. Taken after the universe
+// row and before any series row (see the lock order above).
+async function lockSeriesTitle(tx: Tx, universeId: string, title: string): Promise<void> {
+	await tx.execute(
+		sql`select pg_advisory_xact_lock(hashtextextended(${`series-title:${universeId}:${title}`}, 0))`
+	);
 }
 
 export type ImportSeriesOutcome = 'join' | 'create' | 'ambiguous' | 'invalid';
@@ -346,30 +353,44 @@ export async function importSeriesOutcome(
 	universeId: string,
 	title: string
 ): Promise<ImportSeriesOutcome> {
-	if (!usableImportTitle(title)) return 'invalid';
-	const ids = await seriesIdsByTitle(db, universeId, title.trim());
+	const clean = cleanSeriesInput({ title, descriptionMd: null });
+	if (!clean.ok) return 'invalid';
+	const ids = await seriesIdsByTitle(db, universeId, clean.value.title);
 	return ids.length === 0 ? 'create' : ids.length === 1 ? 'join' : 'ambiguous';
 }
 
 /**
- * Inside an import's transaction: the id of the universe's one series with
- * this title, created when there is none. When several share the title, or
- * the title is not usable, the outcome says so instead. A lock per title
- * keeps two imports of one series from creating it twice.
+ * Inside an import's transaction: the universe's one series with this
+ * title, locked, or a new one when there is none. When several share the
+ * title, the title is not usable, or the universe is gone, the outcome says
+ * so instead. Follows the lock order above; the caller takes the quota lock
+ * only after this.
  */
 export async function seriesForImport(
 	tx: Tx,
 	universe: { id: string; ownerId: string },
 	title: string
-): Promise<{ id: string } | { id: null; outcome: 'ambiguous' | 'invalid' }> {
-	if (!usableImportTitle(title)) return { id: null, outcome: 'invalid' };
-	const name = title.trim();
-	await tx.execute(
-		sql`select pg_advisory_xact_lock(hashtextextended(${`series-title:${universe.id}:${name}`}, 0))`
-	);
-	const ids = await seriesIdsByTitle(tx, universe.id, name);
-	if (ids.length > 1) return { id: null, outcome: 'ambiguous' };
-	if (ids.length === 1) return { id: ids[0] };
+): Promise<{ id: string } | { id: null; outcome: 'ambiguous' | 'invalid' | 'gone' }> {
+	const clean = cleanSeriesInput({ title, descriptionMd: null });
+	if (!clean.ok) return { id: null, outcome: 'invalid' };
+	const name = clean.value.title;
+	if (!(await lockOwnerAndUniverse(tx, universe.ownerId, universe.id))) {
+		return { id: null, outcome: 'gone' };
+	}
+	await lockSeriesTitle(tx, universe.id, name);
+	// A rename does not hold the old title's lock, so a series found here can
+	// lose the title before its row is locked; look again then.
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const ids = await seriesIdsByTitle(tx, universe.id, name);
+		if (ids.length > 1) return { id: null, outcome: 'ambiguous' };
+		if (ids.length === 0) break;
+		const locked = await lockSeries(tx, universe.ownerId, universe.id, ids);
+		const [row] = await tx
+			.select({ title: series.title })
+			.from(series)
+			.where(eq(series.id, ids[0]));
+		if (locked.has(ids[0]) && row?.title === name) return { id: ids[0] };
+	}
 	const [row] = await tx
 		.insert(series)
 		.values({ universeId: universe.id, ownerId: universe.ownerId, title: name })

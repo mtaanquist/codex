@@ -226,10 +226,12 @@ export async function previewImport(
 
 function seriesProblem(
 	title: string,
-	outcome: 'ambiguous' | 'invalid',
+	outcome: 'ambiguous' | 'invalid' | 'gone',
 	tense: 'will be' | 'was'
 ): string {
 	const not = tense === 'was' ? 'was not' : 'will not be';
+	if (outcome === 'gone')
+		return `The universe was moved to the trash, so the story ${not} put in a series.`;
 	return outcome === 'ambiguous'
 		? `More than one series here is named "${title.trim()}", so the story ${not} put in one.`
 		: `The series name "${title.trim()}" cannot be used (a series name can be at most ${SERIES_TITLE_MAX} characters), so the story ${not} put in a series.`;
@@ -399,23 +401,6 @@ export async function runImport(
 						assistantNotes: plan.story.assistantNotes ?? null
 					})
 					.returning({ id: stories.id });
-				if (plan.story.series) {
-					const target = await seriesForImport(tx, universe, plan.story.series.title);
-					if (target.id === null) {
-						problems.push(seriesProblem(plan.story.series.title, target.outcome, 'was'));
-					} else {
-						// The reading number is the sort key; ties go to the older story.
-						// Without one the story goes at the end.
-						await tx.execute(sql`
-							update stories set series_id = ${target.id},
-								position_in_series = coalesce(${plan.story.series.number}::int, (
-									select coalesce(max(position_in_series), 0) + 1
-									from stories where series_id = ${target.id}
-								))
-							where id = ${story.id}
-						`);
-					}
-				}
 				if (checkedTags.ok) {
 					const { skipped } = await setStoryTags(tx, story.id, checkedTags.tags);
 					for (const name of skipped) {
@@ -567,6 +552,25 @@ export async function runImport(
 						source: draft.source
 					});
 					waitingDraftsCreated += 1;
+				}
+				// Last before the quota lock: the series locks hold the account row
+				// shared, so they are taken late and in the order series writes use.
+				if (plan.story.series) {
+					const target = await seriesForImport(tx, universe, plan.story.series.title);
+					if (target.id === null) {
+						problems.push(seriesProblem(plan.story.series.title, target.outcome, 'was'));
+					} else {
+						// The reading number is the sort key; ties go to the older story.
+						// Without one the story goes at the end.
+						await tx.execute(sql`
+							update stories set series_id = ${target.id},
+								position_in_series = coalesce(${plan.story.series.number}::int, (
+									select coalesce(max(position_in_series), 0) + 1
+									from stories where series_id = ${target.id}
+								))
+							where id = ${story.id}
+						`);
+					}
 				}
 				await holdStoryQuota(tx, universe.ownerId, universe.id, { inserted: true });
 				await tx.update(stories).set({ slug }).where(eq(stories.id, story.id));
