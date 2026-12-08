@@ -31,7 +31,13 @@ The edit bound would repeat the round 3 defect, and the other two need state
 kept per scene across runs. The "already strong" line is left out whenever
 any earlier note is listed. #2190's count now also covers notes a pattern fix
 round staged before any error, and the cross-scene confirm rounds' notes when
-one fails (`keepNotesStagedBefore`).
+one fails (`keepNotesStagedBefore`). Review of the PR: the turned-down list is
+capped at the newest 40 of each kind (`TURNED_DOWN_CAP`), a fixed count being
+simpler than a share of the context window; a stopped pass that staged nothing
+is left done rather than repeated by every continuation; the cross-scene count
+also survives a cancel or failed passage lookup between confirm rounds; and a
+retry of the same job drops an old row's `budgetStops`, as a continuation
+does.
 
 Related passages, low-severity fixes (2026-12-08, `fix/related-passages-lows`,
 #2198, #2199, #2200). A bracketed marker anywhere in a passage line (the

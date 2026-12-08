@@ -1849,30 +1849,36 @@ A scene gets one pass per run (#2187). A focused or full pass asks for 64 tool
 calls per area it checks (192 for a full review, under the gateway's 200); the
 gateway takes the larger of that and the account limit, halved under the
 minimal tool profile. A pass that stops on the tool-call limit is reported as
-stopped early, and the scene is recorded in the state (`stoppedScenes`); it
+stopped early. If it staged any notes, the scene is recorded in the state
+(`stoppedScenes`); one that staged none would likely stop the same way again,
+so it is left done. A recorded scene
 stays in the completed list, like a failed scene, so a retry of the same job
 skips it, and a continuation takes it out and reviews it again in one fresh
 pass with the full limit. A run that finished without being capped is not
 continued, so its stopped scenes are reviewed by the next run, which reviews
 every scene. Earlier builds of the staging branch gave a stopped scene up to
 three passes in one run and kept a count in the state (`budgetStops`); a row
-that still carries it loads, and the key is ignored (its scenes were left out
-of the completed list, so a continuation reviews them).
+that still carries it loads, a retry of the same job (`openRun`) and a
+continuation (`carryForward`) drop the key, and its scenes, which were left out
+of the completed list, are reviewed.
 
 Every scene pass, inline or in a run, is shown the Assistant's notes on the
 scene so it does not repeat them: those still open (`openAssistantNotes`), and
 those the writer rejected or resolved (`turnedDownAssistantNotes`: rejected
 suggestions, and resolved threads the Assistant opened, by their first
 comment) staged within the last `REVIEW_RUN_RETENTION_DAYS` (30), the time a
-stopped run's progress is kept for a continuation. The bound is by age alone,
+stopped run's progress is kept for a continuation, newest first and at most
+`TURNED_DOWN_CAP` (40) of each kind. The bound is by age alone,
 so an edit to the scene, a failed pass, or a new run does not hide them; notes
 removed with "Clear review notes" are gone. With neither kind, the pass is told
 to say so in one comment if the scene is already strong. Notes a scene pass
 staged before it threw (the spend cap, a cancel, a refusal, a provider
 failure) stay on the scene and count toward the run's total
 (`notesStagedBefore`); so do those a pattern fix round staged before any
-error, and those the cross-scene confirm rounds staged before one failed
-(`keepNotesStagedBefore` carries the earlier rounds' count on the error).
+error, and those the cross-scene confirm rounds staged before the pass threw
+for any reason, a failed round, a cancel or a failed passage lookup between
+rounds (`keepNotesStagedBefore` carries the earlier rounds' count on the
+error).
 
 A copyedit capped
 under the key from before v3.21.3 (no categories in it) is not continued; it

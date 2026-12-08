@@ -13,7 +13,8 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'review-progress-test-secret'
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 
 const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
-const { reviewStoryScenes } = await import('../../src/lib/server/llm/scene-review');
+const { reviewStoryScenes, TURNED_DOWN_CAP } =
+	await import('../../src/lib/server/llm/scene-review');
 const {
 	adoptCappedRun,
 	loadReviewRun,
@@ -487,18 +488,19 @@ describe('the tool budget of a scene pass (#2187)', () => {
 				(select thread_id from review_comments where body_md = $1)`,
 			[body]
 		);
-	const rejectedEdit = async (storyId: string, sceneId: string) => {
+	const rejectedEdit = async (storyId: string, sceneId: string, replacement = 'Text') => {
 		const edit = await createSuggestion(db, {
 			storyId,
 			sceneId,
 			author: { assistant: true },
 			range: { start: 0, end: 4 },
-			replacement: 'Text'
+			replacement
 		});
 		if (!edit.ok) throw new Error(edit.reason);
 		await pool.query(`update review_suggestions set status = 'rejected' where id = $1`, [
 			edit.suggestionId
 		]);
+		return edit.suggestionId;
 	};
 	const STOPPED = 'Stopped early: the run reached its tool-call limit.';
 
@@ -556,6 +558,11 @@ describe('the tool budget of a scene pass (#2187)', () => {
 			`update review_threads set created_at = now() - interval '40 days' where id in
 				(select thread_id from review_comments where body_md = 'Long ago note.')`
 		);
+		const oldEdit = await rejectedEdit(storyId, sceneId, 'Long ago');
+		await pool.query(
+			`update review_suggestions set created_at = now() - interval '40 days' where id = $1`,
+			[oldEdit]
+		);
 		await note(storyId, other, 'Other scene note.');
 		await resolve('Other scene note.');
 		await saveReviewRun(db, {
@@ -595,8 +602,11 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		expect(first).toContain(`- [comment] ${wanted[0]}`);
 		expect(first).toContain('- [suggested edit] replace "Body" with "Text"');
 		expect(first).not.toContain('Long ago note.');
+		expect(first).not.toContain('Long ago"');
 		expect(first).not.toContain('Other scene note.');
-		// Each note once: the resolved one was not raised again.
+		// The reviewer skips any note its prompt lists, so each note on the scene
+		// once shows the prompt listed all eight earlier ones, the resolved one
+		// included.
 		const onScene = (
 			await db
 				.select({ body: reviewComments.bodyMd })
@@ -611,6 +621,72 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		const run = await loadReviewRun(db, 'stopped-next');
 		expect(run?.stoppedScenes).toBeUndefined();
 		expect([...(run?.completed ?? [])].sort()).toEqual([sceneId, other].sort());
+	});
+
+	it('leaves a scene done when its pass ran out without staging anything', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		let call = 0;
+		const p: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			// Reads, never a note, until the budget runs out.
+			async respond() {
+				return {
+					content: '',
+					toolCalls: Array.from({ length: 4 }, () => ({
+						id: `r${++call}`,
+						name: 'get_scene',
+						arguments: JSON.stringify({ sceneId })
+					}))
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'empty-stop' },
+			{ provider: p }
+		);
+
+		expect(result.failures).toEqual([{ sceneId, sceneTitle: 'Scene 1', message: STOPPED }]);
+		const run = await loadReviewRun(db, 'empty-stop');
+		expect(run?.completed).toEqual([sceneId]);
+		expect(run?.stoppedScenes).toBeUndefined();
+	});
+
+	it('lists only the newest turned-down notes of each kind', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const count = TURNED_DOWN_CAP + 5;
+		const label = (i: number) => String(i).padStart(2, '0');
+		for (let i = 1; i <= count; i++) {
+			await note(storyId, sceneId, `Gone ${label(i)}.`);
+			await rejectedEdit(storyId, sceneId, `Edit ${label(i)}`);
+		}
+		await pool.query(`update review_threads set resolved_at = now()`);
+		// Number i staged i minutes after the first, so the order is certain.
+		await pool.query(
+			`update review_threads t set created_at = now() - make_interval(mins => $1 - substring(c.body_md from 'Gone ([0-9]+)')::int)
+				from review_comments c where c.thread_id = t.id`,
+			[count]
+		);
+		await pool.query(
+			`update review_suggestions set created_at = now() - make_interval(mins => $1 - substring(replacement from 'Edit ([0-9]+)')::int)`,
+			[count]
+		);
+		const { provider: p, passes } = noteReviewer(sceneId, [], 4);
+		await reviewStoryScenes(db, { userId, storyId }, { provider: p });
+
+		const prompt = asked(passes[0]);
+		for (let i = 1; i <= count; i++) {
+			const listed = i > count - TURNED_DOWN_CAP;
+			expect(prompt.includes(`[comment] Gone ${label(i)}.`)).toBe(listed);
+			expect(prompt.includes(`with "Edit ${label(i)}"`)).toBe(listed);
+		}
 	});
 
 	it('a continuation takes the stopped scenes out of the completed count', async () => {
@@ -795,6 +871,66 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		]);
 		expect(await stagedComments()).toEqual(['The bell is silver here.', 'The gate is open here.']);
 		expect(result.notes).toBe(2);
+	});
+
+	it('counts the notes the cross-scene pass staged before a cancel between its rounds', async () => {
+		const storyId = await seedStory(2);
+		const [one, two] = await sceneIds(storyId);
+		const controller = new AbortController();
+		const p: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				const text = asked(req.messages);
+				if (text.includes('survey stage of the cross-scene continuity pass')) {
+					return {
+						content: JSON.stringify([
+							{ sceneIds: [one, two], claim: 'The gate moves.' },
+							{ sceneIds: [one, two], claim: 'The bell changes.' }
+						]),
+						toolCalls: []
+					};
+				}
+				if (!text.includes('confirm stage of the continuity pass')) {
+					return { content: 'no notes', toolCalls: [] };
+				}
+				// The first round stages its note and finishes; the writer cancels
+				// before the second starts.
+				if (req.messages.some((m) => m.role === 'tool')) {
+					controller.abort();
+					return { content: 'Done.', toolCalls: [] };
+				}
+				return {
+					content: '',
+					toolCalls: [
+						{
+							id: 'c1',
+							name: 'leave_comment',
+							arguments: JSON.stringify({ sceneId: two, comment: 'The gate is open here.' })
+						}
+					]
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const result = await reviewStoryScenes(
+			db,
+			{
+				userId,
+				storyId,
+				categories: ['mechanics', 'prose', 'lore'],
+				jobId: 'cross-abort',
+				signal: controller.signal
+			},
+			{ provider: p }
+		);
+
+		expect(result.aborted).toBe(true);
+		expect(await stagedComments()).toEqual(['The gate is open here.']);
+		expect(result.notes).toBe(1);
 	});
 
 	it('counts the notes a pass staged before it failed', async () => {

@@ -1926,7 +1926,7 @@ export type ReviewRunState = {
 	failedScenes?: string[];
 	// The scenes whose pass stopped at the tool-call limit. They are in
 	// completed too, and a continuation reviews them again. Rows saved by the
-	// staging builds may also carry budgetStops, which is ignored.
+	// staging builds may also carry budgetStops, which a retry or continuation drops.
 	stoppedScenes?: string[];
 };
 
