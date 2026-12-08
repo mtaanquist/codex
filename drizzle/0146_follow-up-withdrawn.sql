@@ -1,0 +1,2 @@
+DROP INDEX "review_suggestions_client_follow_up_idx";--> statement-breakpoint
+CREATE UNIQUE INDEX "review_suggestions_client_follow_up_idx" ON "review_suggestions" USING btree ("follows_suggestion_id","client_id") WHERE "review_suggestions"."follows_suggestion_id" is not null and "review_suggestions"."client_id" is not null and not ("review_suggestions"."status" = 'rejected' and "review_suggestions"."decided_by_user_id" is null);

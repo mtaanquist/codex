@@ -197,6 +197,19 @@ export async function destroyScene(
 			);
 		}
 		await tx.delete(reviewThreads).where(eq(reviewThreads.sceneId, scene.id));
+		// A pass edit here may be discussed in a pattern note on another scene;
+		// its comments go with it rather than stay as if about the note.
+		await tx
+			.delete(reviewComments)
+			.where(
+				inArray(
+					reviewComments.suggestionId,
+					tx
+						.select({ id: reviewSuggestions.id })
+						.from(reviewSuggestions)
+						.where(eq(reviewSuggestions.sceneId, scene.id))
+				)
+			);
 		await tx.delete(reviewSuggestions).where(eq(reviewSuggestions.sceneId, scene.id));
 		await tx.delete(sceneMarkers).where(eq(sceneMarkers.sceneId, scene.id));
 		await tx

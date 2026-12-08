@@ -14,6 +14,8 @@ import {
 	loreEntries,
 	places,
 	plans,
+	reviewSuggestions,
+	reviewThreads,
 	revisions,
 	scenes,
 	stories,
@@ -71,8 +73,10 @@ import {
 } from '../../src/lib/server/story-replace';
 import { recordRevision, restoreRevision } from '../../src/lib/server/revisions';
 import {
+	clearReviews,
 	createSuggestion,
 	decideSuggestion,
+	reopenRejectedSuggestion,
 	reviseAcceptedSuggestion
 } from '../../src/lib/server/review';
 import {
@@ -160,7 +164,10 @@ const KEYS = {
 	quay: 32,
 	toll: 33,
 	category: 34,
-	image: 41
+	image: 41,
+	passEdit: 52,
+	followUpB: 51,
+	followUpA: 53
 };
 type Key = keyof typeof KEYS;
 const S = {} as Record<Key, string>;
@@ -181,7 +188,10 @@ const NAMES: Record<Key, string> = {
 	quay: 'place Quay',
 	toll: 'lore entry Toll',
 	category: 'lore category',
-	image: 'image'
+	image: 'image',
+	passEdit: 'accepted pass edit',
+	followUpA: 'follow-up A',
+	followUpB: 'follow-up B'
 };
 
 // What a holder takes: a row, or an advisory lock by the text its key hashes.
@@ -202,7 +212,11 @@ const ROWS: { table: string; key: Key }[] = [
 	{ table: 'characters', key: 'aldric' },
 	{ table: 'places', key: 'quay' },
 	{ table: 'lore_entries', key: 'toll' },
-	{ table: 'assets', key: 'image' }
+	{ table: 'assets', key: 'image' },
+	// Only there when an operation's prepare made them (seedPassEdits).
+	{ table: 'review_suggestions', key: 'passEdit' },
+	{ table: 'review_suggestions', key: 'followUpA' },
+	{ table: 'review_suggestions', key: 'followUpB' }
 ];
 
 // The advisory locks the write paths take (row-locks.ts, revisions.ts,
@@ -390,6 +404,68 @@ async function saveDraftOfStory() {
 		id: string;
 	};
 	made.draftId = draft.id;
+}
+
+// An accepted edit on scene D with two follow-ups still waiting, under fixed
+// ids so the holders can lock them: one follow-up's id sorts before the
+// edit's, one after, and table-scan order (follow-ups first) differs from id
+// order. Safe to call twice in one scenario.
+async function seedPassEdits() {
+	const [existing] = await db
+		.select({ id: reviewSuggestions.id })
+		.from(reviewSuggestions)
+		.where(eq(reviewSuggestions.id, S.passEdit));
+	if (existing) return;
+	const [scene] = await db.select().from(scenes).where(eq(scenes.id, S.D));
+	const [base, applied] = await db
+		.insert(revisions)
+		.values([
+			{
+				entityType: 'scene',
+				entityId: S.D,
+				bodyMd: scene.bodyMd.replace('walks', 'ambles')
+			},
+			{ entityType: 'scene', entityId: S.D, bodyMd: scene.bodyMd, reason: 'suggestion' }
+		])
+		.returning({ id: revisions.id });
+	const [note] = await db
+		.insert(reviewThreads)
+		.values({ storyId: S.story, sceneId: S.D })
+		.returning({ id: reviewThreads.id });
+	const followUp = (key: Key, word: string) => {
+		const start = scene.bodyMd.indexOf(word);
+		return {
+			id: S[key],
+			storyId: S.story,
+			sceneId: S.D,
+			assistant: true,
+			baseRevisionId: applied.id,
+			rangeStart: start,
+			rangeEnd: start + word.length,
+			replacement: word.toUpperCase(),
+			patternThreadId: note.id,
+			followsSuggestionId: S.passEdit
+		};
+	};
+	await db.insert(reviewSuggestions).values([
+		followUp('followUpB', 'goes'),
+		followUp('followUpA', 'on'),
+		{
+			id: S.passEdit,
+			storyId: S.story,
+			sceneId: S.D,
+			assistant: true,
+			baseRevisionId: base.id,
+			rangeStart: 'Aldric '.length,
+			rangeEnd: 'Aldric ambles'.length,
+			replacement: 'walks',
+			status: 'accepted',
+			decidedByUserId: S.user,
+			decidedAt: new Date(),
+			appliedRevisionId: applied.id,
+			appliedStart: 'Aldric '.length
+		}
+	]);
 }
 
 const WORD = { matchCase: true, wholeWord: true };
@@ -725,6 +801,30 @@ const OPS: Op[] = [
 					undo: true
 				})
 			)
+	},
+	{
+		// Locks the edit and the follow-ups it withdraws.
+		name: 'put back an accepted pass edit with follow-ups',
+		prepare: seedPassEdits,
+		run: async (db) =>
+			ok(await reviseAcceptedSuggestion(db, S.user, S.story, S.passEdit, { undo: true }))
+	},
+	{
+		// Locks the follow-up and the edit it follows.
+		name: 'reopen a turned-down follow-up',
+		prepare: async () => {
+			await seedPassEdits();
+			await db
+				.update(reviewSuggestions)
+				.set({ status: 'rejected', decidedByUserId: S.user, decidedAt: new Date() })
+				.where(eq(reviewSuggestions.id, S.followUpB));
+		},
+		run: async (db) => ok(await reopenRejectedSuggestion(db, S.user, S.story, S.followUpB))
+	},
+	{
+		name: 'clear review notes',
+		prepare: seedPassEdits,
+		run: async (db) => clearReviews(db, S.story, 'all', '9999-01-01T00:00:00Z')
 	},
 	{
 		name: 'restore scene from draft',

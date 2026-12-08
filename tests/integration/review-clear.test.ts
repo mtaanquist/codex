@@ -230,6 +230,72 @@ describe('clearReviews', () => {
 		expect(await threadIds()).toEqual([open]);
 	});
 
+	// A pattern note with one decided edit and the writer's comment on it.
+	async function discussedPassEdit() {
+		const note = await createThread(db, {
+			storyId,
+			sceneId,
+			anchor: null,
+			author: { assistant: true },
+			body: 'Pattern note (speed): fast words.'
+		});
+		if (!note.ok) throw new Error(note.reason);
+		const start = BODY.indexOf('quick');
+		const edit = await createSuggestion(db, {
+			storyId,
+			sceneId,
+			author: { assistant: true },
+			range: { start, end: start + 'quick'.length },
+			replacement: 'swift',
+			patternThreadId: note.threadId
+		});
+		if (!edit.ok) throw new Error(edit.reason);
+		await decideSuggestion(db, authorId, storyId, edit.suggestionId, false);
+		const comment = async (body: string) => {
+			const made = await addComment(db, {
+				storyId,
+				threadId: note.threadId,
+				author: { userId: authorId },
+				body,
+				suggestionId: edit.suggestionId
+			});
+			if (!made.ok) throw new Error(made.reason);
+			return made.commentId;
+		};
+		return { noteId: note.threadId, editId: edit.suggestionId, comment };
+	}
+
+	it('keeps a decided pass edit discussed since the page was read, with its comments', async () => {
+		const { noteId, editId, comment } = await discussedPassEdit();
+		await comment('Too fast.');
+		const seenAt = await reviewSeenCutoff(db);
+		const late = await comment('Still too fast.');
+		await clearReviews(db, storyId, 'finished', seenAt);
+		expect(await threadIds()).toContain(noteId);
+		expect(await suggestionIds()).toEqual([editId]);
+		const [kept] = await db.select().from(reviewComments).where(eq(reviewComments.id, late));
+		expect(kept.suggestionId).toBe(editId);
+		const onEdit = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.suggestionId, editId));
+		expect(onEdit.map((row) => row.body).sort()).toEqual(['Still too fast.', 'Too fast.']);
+	});
+
+	it('takes the comments of a cleared pass edit with it, leaving none about the note', async () => {
+		const { noteId, editId, comment } = await discussedPassEdit();
+		await comment('Too fast.');
+		await clearReviews(db, storyId, 'finished', await reviewSeenCutoff(db));
+		// The open note stays, its own opening comment with it.
+		expect(await threadIds()).toContain(noteId);
+		expect(await suggestionIds()).not.toContain(editId);
+		const left = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.threadId, noteId));
+		expect(left.map((row) => row.body)).toEqual(['Pattern note (speed): fast words.']);
+	});
+
 	it('leaves saved drafts as they were', async () => {
 		await seed();
 		const saved = await saveDraft(db, authorId, storyId, { label: 'First draft', note: '' });

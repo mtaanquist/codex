@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Reopen and undo, staging review round 2 (2026-12-08,
+`fix/copyedit-round2-reopen` into `staging/assistant-copyedit`, #2317 to
+#2320, #2324, #2326, #2327). The follow-ups an undo rejected blocked a later
+re-read and could be reopened on their own. Telling them apart needed a
+marker: a new column was the obvious choice, but `decided_by_user_id` was
+never read and every decision by the writer sets it, so an undo now leaves
+it null on the follow-ups it withdraws, and `withdrawnFollowUp` names that
+rule in one place. The app's unique follow-up index had to learn the same
+rule, which is migration 0146 (drop and recreate the partial index). The
+re-read's in-process memory was keyed by edit and wording, so an accept
+after an undo and a reopen hit it; it now includes the landing revision.
+Reopening the follow-ups with their edit was considered and dropped: they
+build on wording that a reopened edit does not have until it is accepted
+again. For the edit discussions lost on Clear review notes, deleting the
+comments outright would have dropped words posted after the page loaded, so
+an edit with such a comment stays, and only the comments of an edit that
+goes are deleted with it; deleting a scene for good does the same, and the
+trash needed nothing. The lock-order harness gained suggestion rows (made
+only by the two operations' prepare steps, under fixed ids) and found the
+undo and clear pair before the fix. Not done: a review page card for a
+follow-up that can no longer be reopened says nothing about why; it simply
+has no Reopen button.
+
 Review replies, staging review round 2 (2026-12-08,
 `fix/copyedit-round2-replies` into `staging/assistant-copyedit`, #2321,
 #2322, #2323, #2325, #2337, #2338). The reply form skipped the request for a second

@@ -37,6 +37,7 @@ const {
 	createThread,
 	decideSuggestion,
 	listSuggestions,
+	reopenRejectedSuggestion,
 	reviseAcceptedSuggestion
 } = await import('../../src/lib/server/review');
 const { rereadPatternEdit } = await import('../../src/lib/server/llm/pattern-reread');
@@ -640,6 +641,38 @@ describe('rereadPatternEdit', () => {
 			await rereadPatternEdit(db, { userId, suggestionId }, { provider: third.provider })
 		).toEqual({ skipped: 'done' });
 		expect(third.seen).toHaveLength(0);
+	});
+
+	it('re-reads again once the edit is put back, reopened and accepted again', async () => {
+		const { suggestionId } = await acceptedEdit();
+		const call: ProviderToolCall = {
+			id: 't1',
+			name: 'suggest_edit',
+			arguments: JSON.stringify({
+				sceneId,
+				original: 'Mira followed her',
+				replacement: 'Mira followed Kara'
+			})
+		};
+		const first = scripted([{ content: '', toolCalls: [call] }, { content: 'done' }]);
+		expect(
+			await rereadPatternEdit(db, { userId, suggestionId }, { provider: first.provider })
+		).toMatchObject({ staged: 1 });
+		// The undo withdraws the waiting follow-up; the accept after the reopen is
+		// a new one to re-read.
+		expect(
+			(await reviseAcceptedSuggestion(db, userId, storyId, suggestionId, { undo: true })).ok
+		).toBe(true);
+		expect(await reopenRejectedSuggestion(db, userId, storyId, suggestionId)).toEqual({ ok: true });
+		expect((await decideSuggestion(db, userId, storyId, suggestionId, true)).ok).toBe(true);
+		const second = scripted([{ content: '', toolCalls: [call] }, { content: 'done' }]);
+		expect(
+			await rereadPatternEdit(db, { userId, suggestionId }, { provider: second.provider })
+		).toMatchObject({ staged: 1 });
+		const followUps = (await db.select().from(reviewSuggestions)).filter(
+			(s) => s.followsSuggestionId === suggestionId
+		);
+		expect(followUps.map((s) => s.status).sort()).toEqual(['pending', 'rejected']);
 	});
 
 	it('refuses a follow-up outside the window', async () => {

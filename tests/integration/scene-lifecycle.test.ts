@@ -9,6 +9,7 @@ import {
 	characters,
 	entityMentions,
 	notes,
+	reviewComments,
 	revisions,
 	sceneMarkers,
 	scenes,
@@ -31,6 +32,7 @@ import {
 import { rebuildSceneMentions } from '../../src/lib/server/mentions';
 import { applySceneOrder } from '../../src/lib/server/scene-order';
 import { recordRevision } from '../../src/lib/server/revisions';
+import { addComment, createSuggestion, createThread } from '../../src/lib/server/review';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -213,6 +215,52 @@ describe('destroyScene', () => {
 			0
 		);
 		expect(await db.select().from(revisions).where(eq(revisions.entityId, s1))).toHaveLength(0);
+	});
+	// A chapter-wide pattern note sits on the chapter's first scene; its edits
+	// may be on the others.
+	it('takes the comments on its pass edits out of a note on another scene', async () => {
+		await db.update(scenes).set({ bodyMd: 'Kara runs on.' }).where(eq(scenes.id, s2));
+		const note = await createThread(db, {
+			storyId,
+			sceneId: s1,
+			anchor: null,
+			author: { assistant: true },
+			body: 'Pattern note (verbs): plain motion.'
+		});
+		if (!note.ok) throw new Error(note.reason);
+		const edit = await createSuggestion(db, {
+			storyId,
+			sceneId: s2,
+			author: { assistant: true },
+			range: { start: 5, end: 9 },
+			replacement: 'walks',
+			patternThreadId: note.threadId
+		});
+		if (!edit.ok) throw new Error(edit.reason);
+		const said = await addComment(db, {
+			storyId,
+			threadId: note.threadId,
+			author: { userId: ownerId },
+			body: 'Kara never walks.',
+			suggestionId: edit.suggestionId
+		});
+		if (!said.ok) throw new Error(said.reason);
+		const commentOf = async () =>
+			(await db.select().from(reviewComments).where(eq(reviewComments.id, said.commentId)))[0];
+
+		// The trash keeps it all, so a restore brings the discussion back as it was.
+		await trashScene(db, ownerId, s2);
+		await restoreScene(db, ownerId, s2);
+		expect((await commentOf())?.suggestionId).toBe(edit.suggestionId);
+
+		await trashScene(db, ownerId, s2);
+		expect(await destroyScene(db, ownerId, s2)).toBe(true);
+		expect(await commentOf()).toBeUndefined();
+		const left = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.threadId, note.threadId));
+		expect(left.map((row) => row.body)).toEqual(['Pattern note (verbs): plain motion.']);
 	});
 });
 

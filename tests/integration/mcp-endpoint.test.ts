@@ -75,6 +75,8 @@ const {
 	listSuggestions,
 	listThreads,
 	NOT_CHECKED,
+	reopenRejectedSuggestion,
+	reviseAcceptedSuggestion,
 	updateAssistantSuggestion
 } = await import('#lib/server/review');
 const {
@@ -2555,6 +2557,27 @@ describe('suggest_edit linked to a pattern note', () => {
 			'You have already staged a follow-up to that edit.'
 		);
 		expect(await listSuggestions(db, alice.storyId)).toHaveLength(2);
+	});
+
+	it('follows an edit up again once it was put back, reopened and accepted again', async () => {
+		await setBody(alice, PARAGRAPHS);
+		await patternNote(alice);
+		const [first] = await listSuggestions(db, alice.storyId);
+		const accept = () => decideSuggestion(db, alice.userId, alice.storyId, first.id, true);
+		await accept();
+		const follow = (original: string, replacement: string) =>
+			edit(alice, { original, replacement, followsSuggestionId: first.id });
+		expect((await follow('dark', 'dim')).text).toContain('Staged a suggested edit');
+		// The undo withdraws the waiting follow-up, which then counts for nothing.
+		await reviseAcceptedSuggestion(db, alice.userId, alice.storyId, first.id, { undo: true });
+		expect(await reopenRejectedSuggestion(db, alice.userId, alice.storyId, first.id)).toEqual({
+			ok: true
+		});
+		await accept();
+		expect((await follow('dark', 'dim')).text).toContain('Staged a suggested edit');
+		expect((await follow('Two', 'Second')).text).toBe(
+			'You have already staged a follow-up to that edit.'
+		);
 	});
 
 	it('links nothing to a note or an accepted edit on a trashed scene', async () => {
