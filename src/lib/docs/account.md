@@ -46,8 +46,8 @@ changes you have not saved, you are asked first.
   a model that another tab took off every role, your change to it is dropped
   and a note says so.
 
-On a large window, the sidebar lists the parts of Security and Assistant
-under their menu item. Pick one to jump to it. Use the arrow next to the item
+On a large window, the sidebar lists the parts of Security, Assistant and
+Usage under their menu item. Pick one to jump to it. Use the arrow next to the item
 to hide or show the list; Codex remembers your choice in this browser.
 
 ## Profile
