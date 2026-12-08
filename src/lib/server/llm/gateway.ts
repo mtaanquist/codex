@@ -281,6 +281,8 @@ export type GatewayDeps = {
 	sleep?: (ms: number) => Promise<void>;
 	// The embeddings request a tool sends (search_passages).
 	embeddings?: EmbedDeps;
+	// How long a review's related-passage embed may take; tests pass a short one.
+	embedTimeoutMs?: number;
 };
 
 // The retry rule is shared with the embeddings requests (see ./retry).

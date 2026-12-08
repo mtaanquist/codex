@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
@@ -24,8 +24,14 @@ const { saveAccountLlmConfig, saveStoryLlmOverride } =
 const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
 const { enableEmbeddingIndex, completeEmbeddingIndex, indexScenes } =
 	await import('../../src/lib/server/llm/embeddings/scene-index');
-const { reviewOneScene, reviewStoryContinuity, reviewUniverseContinuity } =
-	await import('../../src/lib/server/llm/scene-review');
+const {
+	newRelatedRun,
+	reviewOneScene,
+	reviewStoryContinuity,
+	reviewStoryScenes,
+	reviewUniverseContinuity
+} = await import('../../src/lib/server/llm/scene-review');
+const { estimateStoryReview } = await import('../../src/lib/server/llm/estimate');
 const { REVIEW_RELATED_HEADING } = await import('../../src/lib/server/llm/prompts/review');
 const { SpendMeter, SpendCapError } = await import('../../src/lib/server/llm/spend');
 
@@ -52,9 +58,19 @@ function vectorOf(text: string): number[] {
 	return [...WORDS.map((w) => lower.split(w).length - 1), 1];
 }
 let embedded: string[] = [];
+let embedCalls = 0;
 let embedFails: Error | null = null;
+// A server that never answers: the request waits until its signal aborts.
+let embedStalls = false;
 const embeddingsProvider: EmbeddingsProvider = {
-	async embed(request) {
+	async embed(request, _connection, _http, signal) {
+		embedCalls += 1;
+		if (embedStalls) {
+			await new Promise((_, reject) => {
+				if (signal?.aborted) reject(signal.reason);
+				signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		}
 		if (embedFails) throw embedFails;
 		embedded.push(...request.input);
 		return {
@@ -64,7 +80,12 @@ const embeddingsProvider: EmbeddingsProvider = {
 	}
 };
 const embedDeps = { provider: embeddingsProvider, sleep: async () => {} };
-const deps: GatewayDeps = { provider, sleep: async () => {}, embeddings: embedDeps };
+const deps: GatewayDeps = {
+	provider,
+	sleep: async () => {},
+	embeddings: embedDeps,
+	embedTimeoutMs: 50
+};
 
 let pool: pg.Pool;
 let db: Database;
@@ -105,7 +126,9 @@ beforeEach(async () => {
 	seen = [];
 	replies = [];
 	embedded = [];
+	embedCalls = 0;
 	embedFails = null;
+	embedStalls = false;
 	await pool.query(
 		'truncate table scene_chunks, embedding_indexes, assistant_usage, assistant_job_spend, review_suggestions, review_comments, review_threads, revisions, scenes, chapters, stories, universes, app_settings, users cascade'
 	);
@@ -154,8 +177,20 @@ beforeEach(async () => {
 	await saveStoryLlmOverride(db, muted, { enabled: false });
 	await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, trashed));
 	embedded = [];
+	embedCalls = 0;
 	await db.delete(assistantUsage);
 });
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+// The log lines a test wrote for one event.
+function logged(spy: { mock: { calls: unknown[][] } }, event: string) {
+	return spy.mock.calls
+		.map((call) => String(call[0]))
+		.filter((line) => line.includes(`"event":"${event}"`));
+}
 
 const userText = (messages: ChatMessage[]) =>
 	messages
@@ -202,7 +237,7 @@ describe('a scene pass', () => {
 	});
 
 	it('asks the embeddings model once per scene in a run, however many passes', async () => {
-		const related = new Map();
+		const related = newRelatedRun();
 		await reviewScene({ related });
 		await reviewScene({ related, resumed: true });
 		expect(embedded).toHaveLength(1);
@@ -318,6 +353,149 @@ describe('a scene pass', () => {
 		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
 		expect(result.notes).toBe(0);
 	});
+
+	it('gives up on a stalled embeddings server, logs it, and skips the rest of the run', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		embedStalls = true;
+		const related = newRelatedRun();
+		await reviewScene({ related });
+		expect(seen).toHaveLength(1);
+		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
+		const failed = logged(log, 'assistant.review_related_failed');
+		expect(failed).toHaveLength(1);
+		expect(failed[0]).toContain('"timedOut":true');
+		expect(related.off).toBe(true);
+
+		// Another scene in the same run does not ask again.
+		await reviewOneScene(
+			db,
+			{ userId, storyId, scene: { id: otherSceneId, title: 'The market' }, related },
+			deps
+		);
+		expect(embedCalls).toBe(1);
+		expect(seen).toHaveLength(2);
+	});
+
+	it('stops quietly when the run itself is stopped during the embeddings request', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		embedStalls = true;
+		const controller = new AbortController();
+		let stopped: unknown;
+		const originalEmbed = embeddingsProvider.embed;
+		embeddingsProvider.embed = async (...args) => {
+			controller.abort();
+			return originalEmbed(...args);
+		};
+		try {
+			stopped = await reviewOneScene(
+				db,
+				{ userId, storyId, scene: { id: sceneId, title: 'The quay' }, signal: controller.signal },
+				{ ...deps, embedTimeoutMs: 5_000 }
+			).catch((err: unknown) => err);
+		} finally {
+			embeddingsProvider.embed = originalEmbed;
+		}
+		// The run's own stop, not a timeout or a failure of its own.
+		expect(stopped).toBe(controller.signal.reason);
+		expect(stopped).toMatchObject({ name: 'AbortError' });
+		expect(logged(log, 'assistant.review_related_failed')).toEqual([]);
+		// The stub provider records a request whatever its signal, so a pass
+		// that went on after the stop would show here.
+		expect(seen).toEqual([]);
+	});
+
+	it('fills the passages from other scenes when one long scene is closest', async () => {
+		// A scene of many passages, each closer to the query than anything else.
+		const filler = 'and so on '.repeat(140);
+		const long = Array.from(
+			{ length: 60 },
+			(_, i) => `LONG-${i} Her grey eyes, grey eyes, grey eyes. ${filler}`
+		).join('\n\n');
+		const [extra] = await db
+			.insert(scenes)
+			.values({ storyId, globalPosition: 5, title: 'Long', bodyMd: long })
+			.returning({ id: scenes.id });
+		await indexScenes(db, { userId, scope: { universeId }, deps: embedDeps });
+		expect(extra.id).toBeTruthy();
+		embedded = [];
+		await reviewScene();
+		const text = userText(seen[0]);
+		const related = text.slice(text.indexOf(REVIEW_RELATED_HEADING));
+		expect(related).toContain('ELSEWHERE');
+		expect(related.split('LONG-').length - 1).toBe(1);
+	});
+
+	it('leaves out a passage from a scene edited since it was indexed', async () => {
+		await db
+			.update(scenes)
+			.set({ bodyMd: 'ELSEWHERE Her eyes were blue after all.', updatedAt: new Date() })
+			.where(eq(scenes.title, 'The boat'));
+		await reviewScene();
+		const text = userText(seen[0]);
+		expect(text).toContain('NEARBY');
+		expect(text).not.toContain('grey as the sea');
+	});
+
+	it('leaves out a story in the trash', async () => {
+		await db
+			.update(stories)
+			.set({ deletedAt: new Date() })
+			.where(eq(stories.title, 'The Salt Road'));
+		await reviewScene();
+		expect(userText(seen[0])).toContain('NEARBY');
+		expect(userText(seen[0])).not.toContain('ELSEWHERE');
+	});
+});
+
+describe('a whole-story review run', () => {
+	it('asks once per scene, and after a failure not again for the rest of the run', async () => {
+		await reviewStoryScenes(db, { userId, storyId }, deps);
+		expect(embedCalls).toBe(2);
+
+		embedCalls = 0;
+		seen = [];
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		embedFails = new Error('Endpoint returned 400: bad model');
+		const result = await reviewStoryScenes(db, { userId, storyId }, deps);
+		expect(result.reviewed).toBe(2);
+		expect(embedCalls).toBe(1);
+		expect(logged(log, 'assistant.review_related_failed')).toHaveLength(1);
+	});
+
+	it('keeps the cross-scene pass from asking again after a failure in the scene passes', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		embedFails = new Error('Endpoint returned 400: bad model');
+		// Every reply names one candidate: the scene passes ignore it, and the
+		// survey of the cross-scene pass turns it into a confirm round.
+		replies = [
+			JSON.stringify([
+				{ sceneIds: [sceneId, otherSceneId], claim: 'Her eyes are blue here but grey elsewhere.' }
+			])
+		];
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose', 'lore'] },
+			deps
+		);
+		const confirms = seen.filter((messages) =>
+			userText(messages).includes('Her eyes are blue here but grey elsewhere.')
+		);
+		expect(confirms.length).toBeGreaterThan(0);
+		expect(embedCalls).toBe(1);
+	});
+
+	it('counts the passages in the estimate only when the index is ready', async () => {
+		const tokens = async (categories?: ('mechanics' | 'lore')[]) =>
+			(await estimateStoryReview(db, { userId, storyId, categories })).lines[0].tokens ?? 0;
+		const withIndex = await tokens();
+		const spelling = await tokens(['mechanics']);
+		await db
+			.update(schema.embeddingIndexes)
+			.set({ completedAt: null })
+			.where(eq(schema.embeddingIndexes.userId, userId));
+		expect(withIndex).toBeGreaterThan(await tokens());
+		expect(spelling).toBe(await tokens(['mechanics']));
+	});
 });
 
 describe('a continuity confirm round', () => {
@@ -362,5 +540,84 @@ describe('a continuity confirm round', () => {
 		// The survey sends none: one query, for the one candidate.
 		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
 		expect(embedded).toEqual(['Her eyes are blue here but grey elsewhere.']);
+	});
+
+	const oneCandidate = () => [
+		JSON.stringify([
+			{ sceneIds: [sceneId, otherSceneId], claim: 'Her eyes are blue here but grey elsewhere.' }
+		]),
+		'discarded'
+	];
+
+	it('asks for no passages when the survey budget leaves no room for one', async () => {
+		await pool.query(
+			`update users set llm_config = llm_config || '{"modelContextManual":{"review-model":2000}}'::jsonb where id = $1`,
+			[userId]
+		);
+		replies = oneCandidate();
+		const result = await reviewStoryContinuity(db, { userId, storyId }, deps);
+		expect(result.candidates).toBe(1);
+		expect(seen).toHaveLength(2);
+		expect(embedCalls).toBe(0);
+		expect(userText(seen[1])).not.toContain(REVIEW_RELATED_HEADING);
+	});
+
+	it('confirms without passages when the embeddings request fails', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		embedFails = new Error('Endpoint returned 400: bad model');
+		replies = oneCandidate();
+		await reviewStoryContinuity(db, { userId, storyId }, deps);
+		expect(seen).toHaveLength(2);
+		expect(userText(seen[1])).not.toContain(REVIEW_RELATED_HEADING);
+	});
+
+	it('stops when the run is stopped during the embeddings request', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		embedStalls = true;
+		const controller = new AbortController();
+		let stopped: unknown;
+		replies = oneCandidate();
+		const originalEmbed = embeddingsProvider.embed;
+		embeddingsProvider.embed = async (...args) => {
+			controller.abort();
+			return originalEmbed(...args);
+		};
+		try {
+			stopped = await reviewStoryContinuity(
+				db,
+				{ userId, storyId, signal: controller.signal },
+				{ ...deps, embedTimeoutMs: 5_000 }
+			).catch((err: unknown) => err);
+		} finally {
+			embeddingsProvider.embed = originalEmbed;
+		}
+		// The run's own stop, not a timeout or a failure of its own.
+		expect(stopped).toBe(controller.signal.reason);
+		expect(stopped).toMatchObject({ name: 'AbortError' });
+		expect(logged(log, 'assistant.review_related_failed')).toEqual([]);
+		// The survey only: the stub provider records a request whatever its
+		// signal, so a confirm round sent after the stop would show here.
+		expect(seen).toHaveLength(1);
+	});
+
+	it('sends nothing in a check across a standalone universe', async () => {
+		await db.update(universes).set({ standalone: true }).where(eq(universes.id, universeId));
+		replies = oneCandidate();
+		await reviewUniverseContinuity(db, { userId, universeId }, deps);
+		expect(seen).toHaveLength(2);
+		expect(embedCalls).toBe(0);
+		expect(userText(seen[1])).not.toContain(REVIEW_RELATED_HEADING);
+	});
+
+	it('keeps to the story in the standalone universe', async () => {
+		await db.update(universes).set({ standalone: true }).where(eq(universes.id, universeId));
+		await makeScene(storyId, 'Later', 'SAME-STORY Her grey eyes.', 3);
+		await indexScenes(db, { userId, scope: { universeId }, deps: embedDeps });
+		embedded = [];
+		replies = oneCandidate();
+		await reviewStoryContinuity(db, { userId, storyId }, deps);
+		const confirm = userText(seen[1]);
+		expect(confirm).toContain('SAME-STORY');
+		expect(confirm).not.toContain('ELSEWHERE');
 	});
 });

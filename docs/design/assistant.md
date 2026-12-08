@@ -479,19 +479,24 @@ finished on the writer's current model and server (the same check as
 - A continuity confirm round (story, universe, and the cross-scene pass of a full
   review) embeds the suspected contradiction and adds passages from scenes other
   than the ones involved, within what the scene bodies leave of the survey
-  budget, at most a quarter of it. At most one request per candidate
-  (`MAX_CANDIDATES`, 24); the survey sends none.
+  budget after the block's heading and closing line, at most a quarter of it.
+  When that is less than one whole passage, the round asks for none. At most one
+  request per candidate (`MAX_CANDIDATES`, 24); the survey sends none.
 - Where: the whole universe, except for a story in the owner's standalone
   universe (`universes.standalone`), which holds unrelated one-off stories: there
   the search keeps to the story (`relatedWhere`), and a universe pass over the
   standalone universe sends none. Only the writer's own live, unmuted stories are
-  indexed and searched (`nearestChunks`).
+  indexed and searched (`nearestChunks`). A review takes one passage per scene
+  (`onePerScene`), leaves the scenes in the request out in SQL before the
+  candidate limit (`excludeScenes`), and uses only passages embedded from a
+  scene as it is now (`currentOnly`), so a contradiction fixed since the last
+  index is not shown as evidence.
 - The block (`relatedPassagesBlock` in `prompts/review.ts`) opens with
   `REVIEW_RELATED_HEADING`, which says to check the text against the passages and
   leave no notes on them, wraps each passage in `[Passage from ...]` and
   `[End of passage]` markers so a heading inside one cannot read as part of the
   task, and closes with `REVIEW_RELATED_END`, which restates the task.
-- A story run keeps what each scene was sent in memory (`relatedByScene`), so a
+- A story run keeps what each scene was sent in memory (`RelatedRun`), so a
   second or third pass after a budget stop in the same worker run does not embed
   it again. A retry of the job or a continuation of the run starts with an empty
   cache and embeds each scene it reviews once more.
@@ -499,7 +504,16 @@ finished on the writer's current model and server (the same check as
   failure, or the cap holding it back, leaves the passages out and the pass goes
   on (a held request leaves the meter at its cap, so the pass then stops as
   capped). An unexpected failure is logged as `assistant.review_related_failed`;
-  a stopped run is not.
+  a stopped run is not. The embeddings request has its own timeout
+  (`PASSAGE_EMBED_TIMEOUT_MS`, 30 seconds), logged as a failure with
+  `timedOut`. After a failure or timeout the rest of the run (a story run's scene
+  passes and its cross-scene pass, or one continuity check's confirm rounds)
+  asks for no more passages, so a stalled embeddings server costs one wait, not
+  one per scene. Each passage is charged with its markers and titles as sent
+  (`passageTokens`, from `relatedPassageText`).
+- The pre-run estimate (`estimateStoryReview`) counts each scene pass that would
+  ask for passages at their full budget and framing (`sceneRelatedTokens`) when
+  the index is ready. The embeddings requests themselves are not counted.
 
 Over `search_passages` as a tool for the review rounds, this costs one request
 per pass whatever the model does, and works with endpoints that cannot call

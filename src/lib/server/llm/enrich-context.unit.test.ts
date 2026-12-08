@@ -254,6 +254,13 @@ describe('passages found by meaning', () => {
 		expect(pickRelated([chunk('a', long)], new Set(), 10)).toEqual([]);
 	});
 
+	it('charges each passage what the caller says it costs', () => {
+		const chunks = [chunk('a'), chunk('b'), chunk('c')];
+		expect(pickRelated(chunks, new Set(), 250, () => 100)).toHaveLength(2);
+		const byStory = (p: { storyTitle: string }) => p.storyTitle.length * 50;
+		expect(pickRelated(chunks, new Set(), 1000, byStory)).toHaveLength(1);
+	});
+
 	it('are formatted last, under their own heading, without chapter headings', () => {
 		const passages = pickRelated([chunk('p')], new Set(), 1000);
 		const text = formatExcerpts([scene('a'), ...passages], true);
