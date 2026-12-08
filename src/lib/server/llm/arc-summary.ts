@@ -87,17 +87,6 @@ export async function summariseCharacterArc(
 
 	const { request } = planned;
 	const { books } = await bookArcStates(db, character.id, planned.books);
-	await db.delete(characterBookArcs).where(
-		and(
-			eq(characterBookArcs.characterId, character.id),
-			books.length
-				? notInArray(
-						characterBookArcs.storyId,
-						books.map((book) => book.storyId)
-					)
-				: undefined
-		)
-	);
 
 	// A job pg-boss retries sends its requests again: the meter carries what
 	// earlier attempts spent, and the arcs count towards the ceiling like any
@@ -196,6 +185,21 @@ export async function summariseCharacterArc(
 			updatedAt: sql`${characters.updatedAt}`
 		})
 		.where(eq(characters.id, character.id));
+	// Only now are the rows for books that no longer get one removed: until the
+	// new universe arc is stored, the context still checks the old one, which
+	// may read a later book and so be left out for them (see arcsInScope). A
+	// run that fails or stops before here keeps them.
+	await db.delete(characterBookArcs).where(
+		and(
+			eq(characterBookArcs.characterId, character.id),
+			books.length
+				? notInArray(
+						characterBookArcs.storyId,
+						books.map((book) => book.storyId)
+					)
+				: undefined
+		)
+	);
 	return { outcome: 'written', ...(skippedBooks ? { skippedBooks } : {}) };
 }
 

@@ -1036,7 +1036,9 @@ the series, and other series, keep the universe-wide treatment. Per place:
   the same request (a book they are not in reads what the book before it
   does), per-book arcs first so a retried job skips
   the ones already current (by input hash) before it rewrites the universe
-  arc; rows for books that no longer qualify are deleted. A per-book reply
+  arc; rows for books that no longer qualify are deleted only once the new
+  universe arc is stored, since until then the context still checks the old
+  one, which may leave those books without it. A per-book reply
   that is declined, cut off or empty skips that book (the job's notice says
   so, and the Plan page still flags the arc) without stopping the universe
   arc. A per-book arc out

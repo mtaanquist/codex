@@ -293,9 +293,9 @@ describe('the arc job', () => {
 		expect(Object.keys(await bookArcs()).sort()).toEqual([book.one, book.two].sort());
 	});
 
-	it('writes no per-book arc past the last book of a series the universe arc reads', async () => {
-		// With 144 more scenes in book two, the universe arc's sample skips
-		// book three's one scene, so it reads no later book for book two.
+	// With 144 more scenes in book two, the universe arc's sample skips book
+	// three's one scene, so it reads no later book for book two.
+	async function bookTwoCrowdsOutBookThree() {
 		const extra = await db
 			.insert(scenes)
 			.values(
@@ -316,6 +316,10 @@ describe('the arc job', () => {
 				surroundingText: 'Mira again'
 			}))
 		);
+	}
+
+	it('writes no per-book arc past the last book of a series the universe arc reads', async () => {
+		await bookTwoCrowdsOutBookThree();
 		const universe = await arcRequest(db, mira());
 		expect(universe!.storyIds).toContain(book.two);
 		expect(universe!.storyIds).not.toContain(book.three);
@@ -330,6 +334,45 @@ describe('the arc job', () => {
 		expect(await contextFor(book.one)).toContain(
 			`Across the stories up to this book: ${ARC_TO_ONE}`
 		);
+	});
+
+	it('keeps a book arc that no longer applies while the new universe arc fails', async () => {
+		await writeArcs();
+		await bookTwoCrowdsOutBookThree();
+		// The stored universe arc still reads book three, so book two needs its
+		// own arc until a universe arc that does not is stored.
+		refuses = (prompt) => prompt.includes('Book Two, part');
+		await expect(writeArcs()).rejects.toThrow();
+		expect(Object.keys(await bookArcs()).sort()).toEqual([book.one, book.two].sort());
+		expect(await contextFor(book.two)).toContain('Across the stories up to this book');
+		refuses = null;
+		await writeArcs();
+		expect(Object.keys(await bookArcs())).toEqual([book.one]);
+		expect(await contextFor(book.two)).not.toContain('Across the stories up to this book');
+	});
+
+	it('keeps a book arc that no longer applies when the run stops at the spend cap', async () => {
+		await writeArcs();
+		await bookTwoCrowdsOutBookThree();
+		await saveAccountLlmConfig(db, userId, {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { chat: 'chat-model' },
+			toolCallBudget: 8,
+			spendCapUsd: 1
+		});
+		await saveModelPricing(db, userId, { 'chat-model': { prompt: 0.001, completion: 0 } });
+		// A retried job that has already spent its cap.
+		await pool.query(
+			'insert into assistant_job_spend (job_id, user_id, spent_usd) values ($1, $2, 1)',
+			['arcs-spent', userId]
+		);
+		expect((await writeArcs('arcs-spent')).outcome).toBe('capped');
+		expect(Object.keys(await bookArcs()).sort()).toEqual([book.one, book.two].sort());
+		expect(await contextFor(book.two)).toContain('Across the stories up to this book');
 	});
 
 	it('gives a book the character is not in, between two they are, the arc of the books before it', async () => {
