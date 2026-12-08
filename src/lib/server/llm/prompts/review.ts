@@ -352,6 +352,7 @@ export type SurveyScene = {
 	// the universe pass, when it is in one.
 	storySeries?: string;
 	storySeriesId?: string;
+	storyId?: string;
 };
 
 // Where a scene has no summary yet (summaries are sparse until summary
@@ -505,15 +506,16 @@ export type ConfirmScene = {
 	storyTitle?: string;
 	storySeries?: string;
 	storySeriesId?: string;
+	storyId?: string;
 };
 
 // Whether two of the scenes are in different books of one series.
 function spansSeriesBooks(scenes: ConfirmScene[]): boolean {
 	const books = new Map<string, Set<string>>();
 	for (const scene of scenes) {
-		if (!scene.storySeriesId || !scene.storySeries) continue;
+		if (!scene.storySeriesId || !scene.storyId) continue;
 		const seen = books.get(scene.storySeriesId) ?? new Set<string>();
-		seen.add(scene.storySeries);
+		seen.add(scene.storyId);
 		books.set(scene.storySeriesId, seen);
 	}
 	return [...books.values()].some((seen) => seen.size > 1);

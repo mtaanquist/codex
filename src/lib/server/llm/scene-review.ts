@@ -1114,7 +1114,8 @@ function surveyScene(row: SceneSummarySource & Omit<SurveyScene, 'summaryMd'>): 
 		bodyMd: row.bodyMd,
 		storyTitle: row.storyTitle,
 		storySeries: row.storySeries,
-		storySeriesId: row.storySeriesId
+		storySeriesId: row.storySeriesId,
+		storyId: row.storyId
 	};
 }
 
@@ -1515,8 +1516,8 @@ export async function reviewUniverseContinuity(
 				)
 			)
 			.orderBy(storyReadingOrder(), asc(scenes.globalPosition))
-	).map(({ storyId, ...row }) => {
-		const place = places.get(storyId);
+	).map((row) => {
+		const place = places.get(row.storyId);
 		return surveyScene({
 			...row,
 			storySeries: place ? seriesPlaceLine(place) : undefined,
