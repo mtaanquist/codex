@@ -45,6 +45,8 @@ import {
 	type ModelPricing,
 	type ModelMap,
 	MAX_TOOL_BUDGET,
+	MAX_REVIEW_AREA_BUDGET,
+	MIN_REVIEW_AREA_BUDGET,
 	TOOL_PROFILES,
 	type ToolProfile,
 	CONNECTION_CLEARS
@@ -294,6 +296,8 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		// window and a price like the account's own.
 		scopeModels: await scopeChosenModels(db, user.id),
 		toolCallLimitMax: MAX_TOOL_BUDGET,
+		reviewAreaLimitMin: MIN_REVIEW_AREA_BUDGET,
+		reviewAreaLimitMax: MAX_REVIEW_AREA_BUDGET,
 		// The usage log pages through ?usage=N (zero-based, newest first).
 		assistantUsage: await recentAssistantUsage(
 			db,
@@ -456,6 +460,19 @@ async function saveEndpointForm(userId: string, data: FormData) {
 			message: `Enter a whole number of lookups from 1 to ${MAX_TOOL_BUDGET}.`
 		});
 	}
+	const areaRaw = formText(data, 'reviewAreaLimit').trim();
+	const reviewAreaBudget = areaRaw ? Number(areaRaw) : undefined;
+	if (
+		reviewAreaBudget !== undefined &&
+		(!Number.isInteger(reviewAreaBudget) ||
+			reviewAreaBudget < MIN_REVIEW_AREA_BUDGET ||
+			reviewAreaBudget > MAX_REVIEW_AREA_BUDGET)
+	) {
+		return fail(400, {
+			scope: 'assistant-endpoint',
+			message: `Enter a whole number of lookups per review area from ${MIN_REVIEW_AREA_BUDGET} to ${MAX_REVIEW_AREA_BUDGET}.`
+		});
+	}
 	const spendCapUsd = data.has('spendCapUsd') ? usdField('spendCapUsd') : undefined;
 	const spendWarnUsd = data.has('spendWarnUsd') ? usdField('spendWarnUsd') : undefined;
 	if (spendCapUsd === 'invalid' || spendWarnUsd === 'invalid') {
@@ -483,6 +500,7 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		spendCapUsd,
 		spendWarnUsd,
 		toolCallBudget,
+		reviewAreaBudget,
 		toolProfile: (TOOL_PROFILES as readonly string[]).includes(profile)
 			? (profile as ToolProfile)
 			: undefined,

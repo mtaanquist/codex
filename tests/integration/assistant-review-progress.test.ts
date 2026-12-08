@@ -1105,6 +1105,41 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		expect(result.failures).toEqual([]);
 	});
 
+	it("uses the account's lookups per review area for every pass (#2219)", async () => {
+		await saveAccountLlmConfig(db, userId, { reviewAreaBudget: 20 });
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(120), 10);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose', 'lore'] },
+			{ provider: p }
+		);
+
+		// 3 x 20 notes, then 20, then 20, and the scene is stopped early.
+		expect(passes).toHaveLength(3);
+		expect(result.notes).toBe(100);
+		expect(result.failures).toHaveLength(1);
+		expect(result.failures[0].message).toContain('Stopped early');
+	});
+
+	it('holds a large lookups per review area to the 200 ceiling', async () => {
+		await saveAccountLlmConfig(db, userId, { reviewAreaBudget: 100 });
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(250), 10);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose', 'lore'] },
+			{ provider: p }
+		);
+
+		// 200 of the asked-for 300, then the last 50 within one area's 100.
+		expect(passes).toHaveLength(2);
+		expect(result.notes).toBe(250);
+		expect(result.failures).toEqual([]);
+	});
+
 	it('a retry of the same job starts the count over for a scene edited since', async () => {
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);

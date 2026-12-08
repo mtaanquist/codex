@@ -103,27 +103,30 @@ import { storyAssistantOn, storyIsLive } from '../universe-scope.ts';
 // scene before it can compare anything. The gateway clamps both to its own
 // ceiling.
 //
-// A focused pass gets this much per area it checks, since each area stages its
-// own notes: a full review (all three) gets 192, under the gateway's 200. The
-// minimal tool profile halves whatever is asked for (see gateway.ts).
-const FOCUSED_PASS_BUDGET_PER_AREA = 64;
-
+// A focused pass gets the account's lookups per review area (A, 16 to 100,
+// default 64; see config.ts) for each area it checks, since each area stages
+// its own notes: a full review (all three) asks for 3 x A, which the gateway
+// caps at 200. The minimal tool profile halves whatever is asked for (see
+// gateway.ts).
+//
 // The tool budget a pass over these areas asks for; none for the sparing pass,
 // which runs on the account's own limit. A later pass on a scene whose last
 // pass stopped on the budget (resumed) only finishes what is left, so it gets
 // one area's worth. With L the account limit (the gateway takes the larger),
-// a full-review scene costs at most max(192, L) + 2 x max(64, L) calls, and a
-// general review (no areas, every pass on L) at most 3 x L, all halved under the
-// minimal profile. The bound is per edit: a scene edited since its
+// a full-review scene costs at most min(max(3 x A, L), 200) + 2 x max(A, L)
+// calls (max(192, L) + 2 x max(64, L) at the default), and a general review (no
+// areas, every pass on L) at most 3 x L, all halved under the minimal profile.
+// The bound is per edit: a scene edited since its
 // stopped pass (accepting a suggestion counts) starts its count over. A pass the
 // spend cap stops, or one that fails, is not counted, but the scene is not tried
 // again until the writer runs the review again.
 export function focusedPassBudget(
 	categories: ReviewCategory[],
+	perArea: number,
 	resumed = false
 ): number | undefined {
 	if (categories.length === 0) return undefined;
-	return FOCUSED_PASS_BUDGET_PER_AREA * (resumed ? 1 : categories.length);
+	return perArea * (resumed ? 1 : categories.length);
 }
 
 // How many passes a scene gets in one run when each stops on the tool budget
@@ -574,7 +577,8 @@ export async function openAssistantNotes(
 // The most a pass may spend listing its carried notes: a share of the model's
 // whole window, so they are trimmed only where they would crowd it. An unknown
 // window has no context guard, so it gets a fixed budget, sized so a full
-// review's three passes (192 + 64 notes) still fit in the compact line.
+// review's three passes at the default lookups per area (192 + 64 notes) still
+// fit in the compact line.
 const PRIOR_NOTES_WINDOW_SHARE = 0.15;
 export const UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS = 12_000;
 
@@ -759,7 +763,9 @@ export async function reviewOneScene(
 			role: 'reviewer',
 			enableTools: true,
 			messages,
-			...(categories.length === 0 ? {} : { toolBudget: focusedPassBudget(categories, stopped) }),
+			...(categories.length === 0
+				? {}
+				: { toolBudget: focusedPassBudget(categories, config.reviewAreaBudget, stopped) }),
 			meter: opts.meter,
 			signal: opts.signal
 		},

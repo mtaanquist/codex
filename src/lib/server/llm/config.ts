@@ -144,6 +144,9 @@ export type StoredAccountConfig = {
 	// while no screen could set it, so it only ever holds the old default and is
 	// ignored rather than rewritten.
 	toolCallBudget: number;
+	// The tool calls a focused or full review pass gets for each area it checks
+	// (see focusedPassBudget). Written only once the writer sets it.
+	reviewAreaBudget: number;
 	// Which tools a tool-enabled turn offers (see TOOL_PROFILES).
 	toolProfile: ToolProfile;
 	// Capabilities detected by the "test connection" probe and stored with the
@@ -318,6 +321,9 @@ export type StoredStoryOverride = {
 
 export const DEFAULT_TOOL_BUDGET = 20;
 export const MAX_TOOL_BUDGET = 100;
+export const DEFAULT_REVIEW_AREA_BUDGET = 64;
+export const MIN_REVIEW_AREA_BUDGET = 16;
+export const MAX_REVIEW_AREA_BUDGET = 100;
 
 function normaliseModels(raw: unknown): ModelMap {
 	const out: ModelMap = {};
@@ -333,6 +339,13 @@ function normaliseModels(raw: unknown): ModelMap {
 function normaliseBudget(raw: unknown): number {
 	if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return DEFAULT_TOOL_BUDGET;
 	return Math.min(Math.floor(raw), MAX_TOOL_BUDGET);
+}
+
+export function normaliseReviewAreaBudget(raw: unknown): number {
+	if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+		return DEFAULT_REVIEW_AREA_BUDGET;
+	}
+	return Math.max(MIN_REVIEW_AREA_BUDGET, Math.min(Math.floor(raw), MAX_REVIEW_AREA_BUDGET));
 }
 
 function normaliseCapability(raw: unknown): boolean | undefined {
@@ -352,6 +365,7 @@ function normaliseAccount(raw: Record<string, unknown>): StoredAccountConfig {
 		extraParams: normaliseExtraParams(raw.extraParams),
 		webSearch: raw.webSearch === true,
 		toolCallBudget: normaliseBudget(raw.toolCallLimit),
+		reviewAreaBudget: normaliseReviewAreaBudget(raw.reviewAreaBudget),
 		toolProfile: normaliseToolProfile(raw.toolProfile),
 		supportsStreaming: normaliseCapability(raw.supportsStreaming),
 		supportsTools: normaliseCapability(raw.supportsTools),
@@ -542,6 +556,7 @@ export type ResolvedConfig = {
 	extraParams?: ExtraParams;
 	webSearch: boolean;
 	toolCallBudget: number;
+	reviewAreaBudget: number;
 	toolProfile: ToolProfile;
 	supportsStreaming?: boolean;
 	supportsTools?: boolean;
@@ -585,6 +600,7 @@ export async function resolveLlmConfig(
 			extraParams: account.extraParams,
 			webSearch: account.webSearch,
 			toolCallBudget: account.toolCallBudget,
+			reviewAreaBudget: account.reviewAreaBudget,
 			toolProfile: account.toolProfile,
 			supportsStreaming: account.supportsStreaming,
 			supportsTools: account.supportsTools,
@@ -699,6 +715,7 @@ export type AccountLlmView = {
 	extraParams?: ExtraParams;
 	webSearch: boolean;
 	toolCallBudget: number;
+	reviewAreaBudget: number;
 	toolProfile: ToolProfile;
 	supportsStreaming?: boolean;
 	supportsTools?: boolean;
@@ -728,6 +745,7 @@ export async function accountLlmView(db: Database, userId: string): Promise<Acco
 		extraParams: c.extraParams,
 		webSearch: c.webSearch,
 		toolCallBudget: c.toolCallBudget,
+		reviewAreaBudget: c.reviewAreaBudget,
 		toolProfile: c.toolProfile,
 		supportsStreaming: c.supportsStreaming,
 		supportsTools: c.supportsTools,
@@ -765,6 +783,8 @@ export type SaveAccountInput = {
 	webSearch?: boolean;
 	// Absent keeps the stored limit (or the default, when none was ever set).
 	toolCallBudget?: number;
+	// Absent keeps the stored figure (or the default, when none was ever set).
+	reviewAreaBudget?: number;
 	// Absent keeps the stored profile (the partial-save pattern).
 	toolProfile?: ToolProfile;
 	// The writer's own context windows; absent keeps the stored map, {} clears it.
@@ -1035,6 +1055,10 @@ async function writeAccountLlmConfig(
 			input.toolCallBudget === undefined
 				? existing.toolCallBudget
 				: normaliseBudget(input.toolCallBudget),
+		reviewAreaBudget:
+			input.reviewAreaBudget === undefined
+				? existing.reviewAreaBudget
+				: normaliseReviewAreaBudget(input.reviewAreaBudget),
 		toolProfile:
 			input.toolProfile === undefined
 				? existing.toolProfile
@@ -1061,12 +1085,19 @@ async function writeAccountLlmConfig(
 	// What the last discovery reported describes the old provider's models.
 	const snapshots = connectionChanged ? { modelPricing: {}, modelContext: {} } : {};
 	// A jsonb merge, so any unknown keys (a future config field) survive.
-	// The limit is written only when the writer set it, under its own key (see
-	// StoredAccountConfig), so an account that never chose one follows the
-	// default.
-	const { toolCallBudget, ...rest } = value;
+	// The limits are written only when the writer set them, the lookups per
+	// reply under its own key (see StoredAccountConfig), so an account that
+	// never chose one follows the default.
+	const { toolCallBudget, reviewAreaBudget, ...rest } = value;
 	const limit = input.toolCallBudget === undefined ? {} : { toolCallLimit: toolCallBudget };
-	const stored: Record<string, unknown> = { ...rest, ...limit, ...spend, ...snapshots };
+	const areaLimit = input.reviewAreaBudget === undefined ? {} : { reviewAreaBudget };
+	const stored: Record<string, unknown> = {
+		...rest,
+		...limit,
+		...areaLimit,
+		...spend,
+		...snapshots
+	};
 	await tx
 		.update(users)
 		.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(stored)}::jsonb` })
