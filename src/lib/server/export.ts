@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { logEvent } from './log.ts';
 import { tagsForStories, universeFandom } from './tags.ts';
-import { listSeries } from './series.ts';
+import { listSeries, storyReadingOrder } from './series.ts';
 import {
 	assistantDrafts,
 	assets,
@@ -38,7 +38,6 @@ import {
 	namesByType,
 	type EntityType
 } from './entity-lookups.ts';
-import { storyReadingOrder } from './series.ts';
 
 // Story export: a zip of markdown files with YAML front matter, in
 // chapter order, with referenced images bundled into assets/ and the
