@@ -49,6 +49,15 @@ async function seed(modelPricingManual: Record<string, unknown> = {}) {
 			`delete from assistant_usage where user_id = (select id from users where email = $1)`,
 			[EMAIL]
 		);
+		// Models a failed run left on a universe or story would make every
+		// provider switch ask first on the retry.
+		for (const table of ['universes', 'stories']) {
+			await pool.query(
+				`update ${table} set llm_config = llm_config - 'models'
+				 where owner_id = (select id from users where email = $1) and llm_config ? 'models'`,
+				[EMAIL]
+			);
+		}
 	});
 }
 
