@@ -47,7 +47,7 @@ const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { createSeries, reorderSeries, setStorySeries } = await import('#lib/server/series');
 const { assembleContext } = await import('#lib/server/llm/context/assemble');
 const { arcRequest } = await import('#lib/server/llm/arc-request');
-const { summariseCharacterArc } = await import('#lib/server/llm/arc-summary');
+const { summariseCharacterArc, planArc } = await import('#lib/server/llm/arc-summary');
 const { enrichRequest } = await import('#lib/server/llm/enrich');
 const { purgeStory } = await import('#lib/server/story-delete');
 const { purgeUniverse } = await import('#lib/server/universe-lifecycle');
@@ -287,6 +287,18 @@ describe('the arc job', () => {
 		expect(Object.keys(await bookArcs()).sort()).toEqual([book.one, book.two].sort());
 	});
 
+	it('gives a book the character is not in, between two they are, the arc of the books before it', async () => {
+		await db.delete(entityMentions).where(eq(entityMentions.sourceId, sceneOf[book.two]));
+		await writeArcs();
+		// Book two reads what book one does, so its arc is reused, not asked for.
+		expect(prompts).toHaveLength(2);
+		expect(await bookArcs()).toEqual({ [book.one]: ARC_TO_ONE, [book.two]: ARC_TO_ONE });
+		expect(await contextFor(book.two)).toContain(
+			`Across the stories up to this book: ${ARC_TO_ONE}`
+		);
+		expect(await contextFor(book.two)).not.toContain(UNIVERSE_ARC);
+	});
+
 	it('removes the per-book arcs that no longer apply', async () => {
 		await writeArcs();
 		await setStorySeries(db, userId, book.three, null);
@@ -321,6 +333,27 @@ describe('the arc job', () => {
 			.from(characters)
 			.where(eq(characters.id, characterId));
 		expect(row.arcSummaryMd).toBeNull();
+	});
+});
+
+describe('the Plan page', () => {
+	async function stale() {
+		const [entity] = await db.select().from(characters).where(eq(characters.id, characterId));
+		return (await planArc(db, { kind: 'character', entity }))!.stale;
+	}
+
+	it('asks for a refresh when a per-book arc is missing or out of date', async () => {
+		await writeArcs();
+		expect(await stale()).toBe(false);
+		await db
+			.update(characterBookArcs)
+			.set({ input: 'older' })
+			.where(eq(characterBookArcs.storyId, book.one));
+		expect(await stale()).toBe(true);
+		await writeArcs();
+		expect(await stale()).toBe(false);
+		await db.delete(characterBookArcs).where(eq(characterBookArcs.storyId, book.two));
+		expect(await stale()).toBe(true);
 	});
 });
 
@@ -448,6 +481,28 @@ describe('get_entity', () => {
 		for (const storyId of [awayStory.id, '00000000-0000-0000-0000-000000000000', 'nope']) {
 			expect(await onBoth({ entityId: characterId, storyId })).toBe(NO_STORY);
 		}
+	});
+
+	it("gives an in-app session the focus story's arc when no storyId is given", async () => {
+		await writeArcs();
+		const inSession = async (storyId: string) =>
+			JSON.parse(
+				(
+					await dispatchToolCall(
+						{ db, userId, universeId, storyId },
+						{ id: 'call', name: 'get_entity', arguments: JSON.stringify({ entityId: characterId }) }
+					)
+				).result
+			).arc;
+		expect(await inSession(book.one)).toEqual({
+			text: ARC_TO_ONE,
+			outOfDate: false,
+			upToBook: true
+		});
+		expect((await inSession(book.lone)).text).toBe(UNIVERSE_ARC);
+		// With no arc of its own, book one gets none, never the universe arc.
+		await db.delete(characterBookArcs).where(eq(characterBookArcs.storyId, book.one));
+		expect(await inSession(book.one)).toBeNull();
 	});
 
 	it('gives no arc where scene reads are confined to the focus story', async () => {

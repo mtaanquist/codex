@@ -407,10 +407,15 @@ export function seriesPlaceLine(place: SeriesPlace): string {
 }
 
 /**
- * Of these stories, the ones in a series with a later book of that series
- * also among them, in reading order.
+ * The live books, read by the Assistant, that come before a later book of
+ * their series among these stories (the ones a character appears in, say),
+ * in reading order. A book need not be among the stories itself: a book
+ * between two the character appears in counts too.
  */
-export async function booksBeforeOthers(db: Database, storyIds: string[]): Promise<string[]> {
+export async function booksBeforeLastAppearance(
+	db: Database,
+	storyIds: string[]
+): Promise<string[]> {
 	if (storyIds.length === 0) return [];
 	const ids = sql`array[${sql.join(
 		storyIds.map((id) => sql`${id}`),
@@ -418,7 +423,8 @@ export async function booksBeforeOthers(db: Database, storyIds: string[]): Promi
 	)}]::uuid[]`;
 	const result = await db.execute(sql`
 		select stories.id from stories
-		where stories.id = any(${ids}) and stories.series_id is not null
+		where stories.series_id is not null and stories.deleted_at is null
+			and not (stories.llm_config @> '{"enabled": false}'::jsonb)
 			and exists (
 				select 1 from stories later
 				where later.id = any(${ids}) and later.series_id = stories.series_id
