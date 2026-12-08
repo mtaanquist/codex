@@ -2,6 +2,12 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { Database } from './auth.ts';
 import { isUuid } from '../slug.ts';
+import {
+	parseCategories,
+	parsePatternScope,
+	type PatternScope,
+	type ReviewCategory
+} from '../review-shape.ts';
 import { chapterShown } from './chapter-sql.ts';
 import { chapters, characters, scenes, stories, universes } from './db/schema.ts';
 import {
@@ -30,6 +36,10 @@ export type RunningAssistantJob = {
 	title: string;
 	// When the job was queued, for how long it has been going.
 	startedAt: string;
+	// On a review only: what it checks, for the review window's warning about a
+	// review already running over the same ground (see review-overlap.ts).
+	categories?: ReviewCategory[];
+	patterns?: PatternScope;
 };
 
 type JobData = {
@@ -46,7 +56,15 @@ type JobData = {
 	// A full-text read of one entity (the "Suggest details" button).
 	read?: { entityId?: string; name?: string };
 	mode?: 'full' | 'continuity';
+	categories?: unknown;
+	patterns?: unknown;
 };
+
+function reviewShape(data: JobData): Pick<RunningAssistantJob, 'categories' | 'patterns'> {
+	if (data.mode === 'continuity') return { categories: [] };
+	const patterns = parsePatternScope(data.patterns);
+	return { categories: parseCategories(data.categories), ...(patterns ? { patterns } : {}) };
+}
 
 // Reads pg-boss's job table directly (the default "pgboss" schema the app and
 // worker use). Its findJobs has no state filter and returns the oldest rows
@@ -215,7 +233,8 @@ export async function findRunningAssistantJobs(
 			sceneId: job.kind === 'draft' ? (job.data.sceneId ?? null) : null,
 			universeId: universeId ?? null,
 			title,
-			startedAt: job.startedAt
+			startedAt: job.startedAt,
+			...(job.kind === 'review' ? reviewShape(job.data) : {})
 		});
 	}
 	return out;

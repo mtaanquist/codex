@@ -261,6 +261,24 @@ describe('assistant notices link by id', () => {
 		);
 	});
 
+	it('passes the start-over choice to the review, and carries on without it (#2234)', async () => {
+		const { owner, story } = await seedStory();
+		const seen: (boolean | undefined)[] = [];
+		const { handlers } = harness({
+			reviewStoryScenes: async (_db: unknown, opts: { startOver?: boolean }) => {
+				seen.push(opts.startOver);
+				return reviewResult({});
+			}
+		});
+
+		await handlers.assistantReview([job({ userId: owner.id, storyId: story.id })]);
+		await handlers.assistantReview([
+			job({ userId: owner.id, storyId: story.id, startOver: true as const })
+		]);
+
+		expect(seen).toEqual([false, true]);
+	});
+
 	it('links a character arc to the character in the universe Plan', async () => {
 		const { owner, universe } = await seedStory();
 		const [character] = await db

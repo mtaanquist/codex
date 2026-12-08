@@ -143,6 +143,8 @@ export async function startBackgroundReview(opts: {
 	chapterId?: string;
 	categories: ReviewCategory[];
 	patterns?: PatternScope;
+	// Read every scene instead of carrying on from a review that stopped.
+	startOver?: boolean;
 	label: string;
 	reviewHref: string;
 	onJobId?: JobIdHandler;
@@ -153,7 +155,8 @@ export async function startBackgroundReview(opts: {
 			storyId: opts.storyId,
 			chapterId: opts.chapterId,
 			categories: opts.categories,
-			patterns: opts.patterns
+			patterns: opts.patterns,
+			...(opts.startOver ? { startOver: true } : {})
 		},
 		kind: 'review',
 		onJobId: opts.onJobId,

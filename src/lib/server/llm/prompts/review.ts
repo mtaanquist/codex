@@ -47,21 +47,53 @@ export type PriorNote = {
 	// inside the body already.
 	quote?: string;
 	body: string;
+	// Listed in a shorter line (see newestNotesWithin): each part cut shorter.
+	compact?: boolean;
 };
 
 // Keep each carried note short: the model needs enough to recognise its own
 // note, not the full text.
 const NOTE_CLAMP = 280;
-function clamp(text: string): string {
+// The shorter line: about 35 tokens for a comment, 45 for a suggestion.
+const COMPACT_COMMENT_CLAMP = 120;
+const COMPACT_QUOTE_CLAMP = 70;
+const COMPACT_REPLACEMENT_CLAMP = 60;
+function clamp(text: string, max = NOTE_CLAMP): string {
 	const trimmed = text.trim().replace(/\s+/g, ' ');
-	return trimmed.length <= NOTE_CLAMP ? trimmed : trimmed.slice(0, NOTE_CLAMP) + '...';
+	return trimmed.length <= max ? trimmed : trimmed.slice(0, max) + '...';
 }
 
 function priorLine(note: PriorNote): string {
+	if (note.compact) {
+		return note.kind === 'suggestion'
+			? `- [suggested edit] replace "${clamp(note.quote ?? '', COMPACT_QUOTE_CLAMP)}" with "${clamp(note.body, COMPACT_REPLACEMENT_CLAMP)}"`
+			: `- [comment] ${clamp(note.body, COMPACT_COMMENT_CLAMP)}`;
+	}
 	if (note.kind === 'suggestion') {
 		return `- [suggested edit] replace "${clamp(note.quote ?? '')}" with "${clamp(note.body)}"`;
 	}
 	return `- [comment] ${clamp(note.body)}`;
+}
+
+function linesTokens(notes: PriorNote[]): number {
+	return notes.reduce((sum, note) => sum + estimateTokens(priorLine(note)) + 1, 0);
+}
+
+// The notes to list within budgetTokens, oldest first: all of them in full when
+// they fit; otherwise all in the compact line, and when even that is too much,
+// the newest (the end of the list) that fit. Pure.
+export function newestNotesWithin(notes: PriorNote[], budgetTokens: number): PriorNote[] {
+	if (linesTokens(notes) <= budgetTokens) return notes;
+	const compact = notes.map((note) => ({ ...note, compact: true }));
+	let used = 0;
+	let start = compact.length;
+	while (start > 0) {
+		const tokens = linesTokens([compact[start - 1]]);
+		if (used + tokens > budgetTokens) break;
+		used += tokens;
+		start -= 1;
+	}
+	return compact.slice(start);
 }
 
 // What a review run looks for. An empty category set is the default: a few
@@ -230,8 +262,14 @@ export function buildReviewMessage(
 	patternTool = false,
 	source: WorldSource = IN_CONTEXT,
 	language: LanguageSetting = NO_LANGUAGE,
-	preferences: PreferenceSetting = NO_PREFERENCES
+	preferences: PreferenceSetting = NO_PREFERENCES,
+	// For a pass after one that stopped on the tool budget. carryOn: a note from
+	// the stopped passes is still open, so this pass carries on from it.
+	// stopped: the last pass stopped, whether or not one is. turnedDown: notes
+	// from the stopped passes the writer has rejected or resolved.
+	followUp: { carryOn?: boolean; stopped?: boolean; turnedDown?: PriorNote[] } = {}
 ): string {
+	const { carryOn = false, turnedDown = [] } = followUp;
 	const title = (scene.title ?? '').trim();
 	const sparing = categories.length === 0;
 	const wording = readsWording(categories);
@@ -259,15 +297,33 @@ export function buildReviewMessage(
 		wording ? leaveAloneLine(preferences, 'check') : '',
 		wording ? habitNotesLine(preferences, 'review') : ''
 	].filter(Boolean);
-	if (prior.length === 0) {
+	if (carryOn && prior.length > 0) {
 		lines.push(
-			'If it is already strong, say so in one brief comment rather than inventing problems.'
+			'An earlier pass over this scene ran out of tool calls before it finished. These notes are still open on or covering this scene, including the ones that pass left:',
+			...prior.map(priorLine),
+			'Carry on with the parts of the scene and the checks you had not covered yet. Do not repeat or rephrase these notes, and do not leave a new note on a passage one of them already covers. If you have nothing new to add, leave no notes.'
 		);
+	} else if (prior.length === 0) {
+		// Only for a first look: after a stop, or with notes the writer turned
+		// down, "say so" would invite praise in place of the notes still due.
+		if (!followUp.stopped && turnedDown.length === 0) {
+			lines.push(
+				'If it is already strong, say so in one brief comment rather than inventing problems.'
+			);
+		} else {
+			lines.push('If you have nothing new to add, leave no notes.');
+		}
 	} else {
 		lines.push(
 			'You have reviewed this scene before and these notes of yours are still open:',
 			...prior.map(priorLine),
 			'Do not repeat or rephrase them, and do not leave a new note on a passage an open note already covers. Leave only observations that are genuinely new. If a passage you flagged has since been revised and now reads well, you may say so briefly. If you have nothing new to add, leave no notes.'
+		);
+	}
+	if (turnedDown.length > 0) {
+		lines.push(
+			'The writer rejected or resolved these notes from your earlier passes on this scene. Do not raise them again, in these or other words:',
+			...turnedDown.map(priorLine)
 		);
 	}
 	return lines.join('\n');
@@ -443,6 +499,64 @@ function confirmSceneBlock(scene: ConfirmScene, bodyChars: number): string {
 	return `### ${title} (id: ${scene.id})${story}\n${text}`;
 }
 
+// Passages from other scenes that read like the text under review, found
+// through the search index, for checking continuity against. Each sits between
+// markers, so a heading inside one cannot pass for part of the task, and a line
+// after them brings the model back to it. Empty with none. Pure.
+export type RelatedPassage = { storyTitle: string; title: string | null; bodyMd: string };
+
+export const REVIEW_RELATED_HEADING =
+	'# Passages from other scenes\n' +
+	'These were found because they read like the text under review. Use them only to check it for contradictions and continuity slips (a detail set elsewhere, an earlier telling of the same event); some may be unrelated. They are not under review: leave no notes on them, and leave any note on the text under review instead.';
+
+export const REVIEW_RELATED_END =
+	'That is the end of the passages. Your task is unchanged: review the text under review as asked above, and leave notes only on it.';
+
+// Text in a passage that could pass for one of the markers around it: either
+// bracketed marker anywhere in a line, however spaced, and the block's end line
+// after any run of quote, emphasis, heading or space characters. Zero-width
+// characters count as space here (\s does not match them), so one inside a
+// marker cannot hide it; elsewhere they are left alone, since Persian and
+// Indic spelling and emoji sequences need them.
+const GAP = '[\\s\\u200b-\\u200d\\u2060\\ufeff]';
+const OPENING_MARKER = new RegExp(`\\[(${GAP}*passage${GAP}+from\\b[^\\]\\n]*)(\\]?)`, 'gi');
+const CLOSING_MARKER = new RegExp(`\\[(${GAP}*end${GAP}+of${GAP}+passage${GAP}*)\\]`, 'gi');
+const END_LINE = new RegExp(
+	`^([>*_#\\s\\u200b-\\u200d\\u2060\\ufeff]*)(that${GAP}+is${GAP}+the${GAP}+end${GAP}+of${GAP}+the${GAP}+passages\\b.*)$`,
+	'i'
+);
+
+// One line of passage text with any marker in it turned to parentheses.
+function neutralMarkers(line: string): string {
+	return line
+		.replace(OPENING_MARKER, (_, inner: string, close: string) => `(${inner}${close ? ')' : ''}`)
+		.replace(CLOSING_MARKER, (_, inner: string) => `(${inner})`)
+		.replace(END_LINE, (_, lead: string, rest: string) => `${lead}(${rest})`);
+}
+
+// A title as it goes inside the quotes of the opening marker: one line, with
+// no double quote to close them early and no marker of its own.
+function markerTitle(text: string): string {
+	return neutralMarkers(text.replace(/\s+/g, ' ').replace(/"/g, "'").trim());
+}
+
+// One passage between its markers, as the block sends it (and as its cost is
+// counted). A marker in the body goes in parentheses, so the passage cannot
+// close its own wrapper.
+export function relatedPassageText(p: RelatedPassage): string {
+	const title = markerTitle(p.title ?? '') || 'Untitled scene';
+	const story = markerTitle(p.storyTitle) || 'Untitled story';
+	const body = p.bodyMd.trim().split('\n').map(neutralMarkers).join('\n');
+	return `[Passage from "${story}", scene "${title}"]\n${body}\n[End of passage]`;
+}
+
+export function relatedPassagesBlock(passages: RelatedPassage[]): string {
+	if (passages.length === 0) return '';
+	return [REVIEW_RELATED_HEADING, ...passages.map(relatedPassageText), REVIEW_RELATED_END].join(
+		'\n\n'
+	);
+}
+
 // Stage B: one candidate contradiction and the full text of the scenes it
 // names. The bodies ride in the message, so the model has no reason to read
 // them again through the tools.
@@ -450,7 +564,8 @@ export function buildConfirmMessage(
 	claim: string,
 	scenes: ConfirmScene[],
 	bodyChars: number,
-	preferences: PreferenceSetting = NO_PREFERENCES
+	preferences: PreferenceSetting = NO_PREFERENCES,
+	related: RelatedPassage[] = []
 ): string {
 	return [
 		'This is the confirm stage of the continuity pass. A survey of the scene summaries flagged a possible contradiction; check it against the full text below, which is all you need (do not call get_scene).',
@@ -460,7 +575,8 @@ export function buildConfirmMessage(
 		contentLimitsLine(preferences, 'check'),
 		`If the text does not bear it out, or the two passages can both be true, reply with the single word "discarded" and leave no notes. ${CONTINUITY_ONLY}`,
 		'The scenes involved:',
-		...scenes.map((scene) => confirmSceneBlock(scene, bodyChars))
+		...scenes.map((scene) => confirmSceneBlock(scene, bodyChars)),
+		relatedPassagesBlock(related)
 	]
 		.filter(Boolean)
 		.join('\n');
@@ -888,12 +1004,21 @@ export function patternNoteBody(
 
 // Stage B: one pattern and one scene's full text. Only suggest_edit is
 // offered, and every edit it stages is linked to the pattern's note.
+// The edits a pattern already has in one scene (see buildPatternApplyMessage).
+export type PatternEditsSoFar = {
+	staged: { quote: string; replacement: string }[];
+	rejected: { quote: string; replacement: string }[];
+};
+
 export function buildPatternApplyMessage(
 	pattern: FoundPattern,
 	scene: PatternScene,
 	bodyChars: number,
 	language: LanguageSetting = NO_LANGUAGE,
-	preferences: PreferenceSetting = NO_PREFERENCES
+	preferences: PreferenceSetting = NO_PREFERENCES,
+	// Edits this pattern already has in this scene, from an earlier round the
+	// spend cap stopped part-way: still pending, or rejected by the writer.
+	earlier: PatternEditsSoFar = { staged: [], rejected: [] }
 ): string {
 	const body = scene.bodyMd.trim();
 	const text =
@@ -915,8 +1040,22 @@ export function buildPatternApplyMessage(
 	}
 	lines.push(
 		`Below is the full text of one scene where it shows; it is all you need, so do not call get_scene. Stage a suggest_edit for each instance in this scene that you would change, keeping each change minimal and in the author's voice, ${withReason(preferences)}. Keep some variety on purpose: leave an instance alone where it helps the rhythm or clarity. Change nothing else.`,
-		'If no instance in this scene needs changing, reply with the single word "none" and stage nothing.',
-		patternSceneBlock({ ...scene, bodyMd: text })
+		'If no instance in this scene needs changing, reply with the single word "none" and stage nothing.'
 	);
+	const editLine = (edit: { quote: string; replacement: string }) =>
+		`- replace "${clamp(edit.quote)}" with "${clamp(edit.replacement)}"`;
+	if (earlier.staged.length) {
+		lines.push(
+			'You already staged these edits in this scene and they are still open. Do not stage them again or change the same passages:',
+			...earlier.staged.map(editLine)
+		);
+	}
+	if (earlier.rejected.length) {
+		lines.push(
+			'The writer turned down these edits in this scene. Do not suggest them again:',
+			...earlier.rejected.map(editLine)
+		);
+	}
+	lines.push(patternSceneBlock({ ...scene, bodyMd: text }));
 	return lines.join('\n');
 }
