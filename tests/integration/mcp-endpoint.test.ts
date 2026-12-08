@@ -878,7 +878,6 @@ describe('the Assistant preferences on the list tools', () => {
 			leaveAlone: [],
 			notes: null,
 			styleSheet: null,
-			universeStyleSheet: null,
 			feedback: null,
 			editReasons: null,
 			summaryLength: null,
@@ -909,10 +908,11 @@ describe('the Assistant preferences on the list tools', () => {
 			leaveAlone: [],
 			notes: 'U',
 			styleSheet: null,
-			universeStyleSheet: 'grey, not gray',
 			draftWords: 1200,
 			contentLimits: [{ name: 'Gore', limit: 'avoid' }]
 		});
+		// The universe's sheet is given once, by list_universes, not on every story.
+		expect(await listed()).not.toHaveProperty('universeStyleSheet');
 		const universesListed = JSON.parse((await call(alice, 'list_universes')).text).universes as {
 			id: string;
 			preferences: { quoteMarks: string | null; leaveAlone: string[] };
@@ -920,18 +920,14 @@ describe('the Assistant preferences on the list tools', () => {
 		expect(universesListed.find((row) => row.id === alice.universeId)!.preferences).toMatchObject({
 			quoteMarks: 'single',
 			leaveAlone: ['epithets'],
-			styleSheet: 'grey, not gray',
-			universeStyleSheet: null
+			styleSheet: 'grey, not gray'
 		});
-		// A story's own sheet is given beside the universe's.
+		// A story gives its own sheet.
 		await db
 			.update(stories)
 			.set({ styleSheet: 'firebolt, one word' })
 			.where(eq(stories.id, alice.storyId));
-		expect(await listed()).toMatchObject({
-			styleSheet: 'firebolt, one word',
-			universeStyleSheet: 'grey, not gray'
-		});
+		expect(await listed()).toMatchObject({ styleSheet: 'firebolt, one word' });
 		expect(
 			universesListed.find((row) => row.id === alice.otherUniverseId)!.preferences.quoteMarks
 		).toBeNull();

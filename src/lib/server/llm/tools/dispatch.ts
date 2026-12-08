@@ -494,18 +494,17 @@ function languageFields(tag: string | null) {
 
 // The Assistant preferences as the list tools give them: each house-style
 // choice (null when not set: infer it from the text), the habit checks the
-// writer leaves alone, their own notes and style sheet (each null when none;
-// on a story, the universe's sheet beside its own, since both apply),
-// how much a review
-// points out, reasons on suggested edits, the summary length and the default
-// draft length (each null when not set), and the content limits by warning.
+// writer leaves alone, their own notes and style sheet (each null when none),
+// how much a review points out, reasons on suggested edits, the summary
+// length and the default draft length (each null when not set), and the
+// content limits by warning. A story gives only its own sheet: the universe's
+// applies too, and list_universes gives it once rather than on every story.
 function preferenceFields(setting: PreferenceSetting) {
 	return {
 		...setting.houseStyle,
 		leaveAlone: setting.leaveAlone,
 		notes: setting.notes,
 		styleSheet: setting.styleSheet,
-		universeStyleSheet: setting.universeStyleSheet,
 		feedback: setting.feedback,
 		editReasons: setting.editReasons,
 		summaryLength: setting.summaryLength,

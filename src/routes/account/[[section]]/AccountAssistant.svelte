@@ -1499,9 +1499,10 @@
 								</label>
 								<p class="field-hint">
 									Claude can look things up while it works, on Anthropic's servers rather than
-									yours. It only does so in a universe you have marked as an established setting,
-									where it may need to check your draft against a published world's canon. Searches
-									are part of what Anthropic bills you for.
+									yours. It does so in a universe you have marked as an established setting, to
+									check your draft against a published world's canon, and in any universe during a
+									review with Fact queries ticked. Searches are part of what Anthropic bills you
+									for.
 								</p>
 							</div>
 							<div class="field">

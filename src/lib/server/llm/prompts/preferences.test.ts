@@ -101,6 +101,22 @@ describe('preference prompt lines', () => {
 		expect(houseStyleLine(other, 'chat')).toContain('narration other than first or third person');
 	});
 
+	it('leaves out of a check the tense or narration whose slips the writer left alone', () => {
+		const tense = { ...STYLE, leaveAlone: ['tenseSlips'] as HabitCheck[] };
+		const check = houseStyleLine(tense, 'check');
+		expect(check).not.toContain('present tense');
+		expect(check).toContain('third-person limited narration');
+		expect(check).toContain('The point of view applies to the narration only');
+		const pov = { ...STYLE, leaveAlone: ['pointOfViewSlips'] as HabitCheck[] };
+		expect(houseStyleLine(pov, 'check')).not.toContain('third-person limited');
+		expect(houseStyleLine(pov, 'check')).toContain('The tense applies to the narration only');
+		const bothLeft = { ...STYLE, leaveAlone: ['tenseSlips', 'pointOfViewSlips'] as HabitCheck[] };
+		expect(houseStyleLine(bothLeft, 'check')).not.toContain('narration only');
+		// Writing and the chat still keep to them.
+		expect(houseStyleLine(bothLeft, 'write')).toBe(houseStyleLine(STYLE, 'write'));
+		expect(houseStyleLine(bothLeft, 'chat')).toBe(houseStyleLine(STYLE, 'chat'));
+	});
+
 	it('states each house-style choice that is set', () => {
 		expect(houseStyleLine(STYLE, 'write')).toBe(
 			"House style: single quotation marks for dialogue ('Like this.'); no serial comma (red, white and blue); a character's direct thoughts in italics; present tense; third-person limited narration, one viewpoint character at a time. Keep to it. Dialogue and a character's quoted thoughts keep their own tense and person."
@@ -416,6 +432,14 @@ describe('the style sheet', () => {
 			buildPatternSurveyMessage([patternScene], { scope: 'chapter', cap: 5, preferences: sheet })
 		).toContain(line);
 		expect(buildPatternBrief({ storyId: 'st', cap: 5, preferences: sheet })).toContain(line);
+	});
+
+	it('overrides the spelling convention for the words it lists', () => {
+		for (const stage of ['review', 'pattern', 'chat'] as const) {
+			expect(styleSheetLine(sheet, stage)).toContain(
+				'For the words it lists it overrides the spelling convention'
+			);
+		}
 	});
 
 	it("sends the universe's sheet, then the story's, saying the story's entries win", () => {

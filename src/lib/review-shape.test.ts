@@ -58,6 +58,8 @@ describe('splitQuery', () => {
 		expect(splitQuery('Query (real world): -40 degrees in July?').text).toBe(
 			'-40 degrees in July?'
 		);
+		// A list on the next line keeps its first marker.
+		expect(splitQuery('Query (canon):\n- One\n- Two').text).toBe('\n- One\n- Two');
 	});
 
 	it('leaves any other comment untouched', () => {

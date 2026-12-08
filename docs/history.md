@@ -10,6 +10,23 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Copy editing fixes from staging review round 1 (2026-12-08,
+`fix/copyedit-round1-prompts` into `staging/assistant-copyedit`, #2306,
+#2307, #2308, #2310). A check's house-style line now drops the tense or
+narration whose slips the writer left alone, rather than telling the model
+both to flag and to leave them. The style sheet line says it overrides the
+spelling convention for the words it lists (one clause, not a second line,
+since the model is slow and local), so an en-US story with "grey, not gray"
+no longer flags both. `list_stories` no longer repeats the universe's sheet
+on every story; `list_universes` gives it once. The style sheet entry earlier
+said the sheet reached every surface the preferences reach: pattern fixes,
+the re-read and review-thread replies do not carry it, and that is now
+documented rather than adding the sheet to three more prompts. `splitQuery`
+takes only spaces and tabs after the label, so a list on the next line keeps
+its first marker. The account web search hint and help now say a review with
+Fact queries may search in any universe (#2274), and the queries-only MCP
+tool set moved into the "one toolbox" exceptions list.
+
 Reopening an accepted edit (2026-12-08, `feat/reopen-pass-edits` into
 `staging/assistant-copyedit`, #2270). An accept now records where it landed:
 `review_suggestions.applied_revision_id` (the `suggestion` revision it wrote,
