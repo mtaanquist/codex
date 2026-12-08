@@ -103,7 +103,7 @@ When the Assistant spots a habit that repeats through a scene, such as calling a
 To work on a later change first, select its card in the list. It becomes the current step, and the pass comes back to the one you left once you are done with it. To read an earlier change again, select its card: it opens in place to show its paragraph and the reason, and the current step stays where it is. From there you can change your mind:
 
 - On an accepted change, choose **Put back the original** to undo it, or **Change wording** to write different words in its place. Each is saved in the scene's history like an accept. If you have edited those words in the manuscript since you accepted the change, it cannot be undone or reworded here; edit the passage in the manuscript instead.
-- On a rejected change, choose **Reopen this change** to put it back in the pass.
+- On a rejected change, choose **Reopen this change** to put it back in the pass. A change you put back while it held your own wording cannot be reopened, and neither can one while another waiting change covers the same words; decide that one first.
 - On a skipped change, choose **Go to this change** to make it the current step.
 
 Some older accepted changes cannot be undone from the list; edit them in the manuscript.
@@ -120,7 +120,7 @@ When the Assistant is set up and a note came from it, replying on that note make
 
 Comments and suggestions point at the exact words they were made on. If you edit the text afterwards, they follow the passage when it can be found; if the passage itself was rewritten, a comment is kept and marked as referring to older text. A suggestion can be accepted only while its passage is exactly as it was when suggested: once you change any of those words, it can only be rejected.
 
-To take back a suggestion you accepted, select **Undo** on its card. The words it replaced go back into the scene, and the suggestion counts as rejected. Undo works only while the accepted words read exactly as they did when you accepted them.
+To take back a suggestion you accepted, select **Undo** on its card. The words it replaced go back into the scene, and the suggestion counts as rejected. Undo works only while the accepted words read exactly as they did when you accepted them. Any follow-up the Assistant suggested to that change is rejected with it. Changed your mind again? Select **Reopen** on the card and the suggestion waits for your decision once more.
 
 If a card says "This could not be checked against the current text.", find the passage in the scene yourself and read the note against it. A suggestion with that message can only be rejected; to make the change, edit the text yourself.
 

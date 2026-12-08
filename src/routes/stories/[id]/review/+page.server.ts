@@ -36,6 +36,7 @@ import { teaser } from '#lib/notifications';
 import { listTrashedScenes } from '#lib/server/scene-lifecycle';
 import { sceneManageActions } from '#lib/server/scene-manage-actions';
 import { formText } from '#lib/server/validation';
+import { toLf } from '#lib/line-endings';
 
 // The author's side of a review: every thread guests have left on the
 // story, against the current text, with reply and resolve.
@@ -245,7 +246,8 @@ export const actions: Actions = {
 		const suggestionId = formText(data, 'suggestionId');
 		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
 		// The guided pass's Edit sends the author's own wording to accept instead.
-		const override = data.has('replacement') ? formText(data, 'replacement') : undefined;
+		// A form sends a textarea's line breaks as \r\n; the editor has \n.
+		const override = data.has('replacement') ? toLf(formText(data, 'replacement')) : undefined;
 		// Which replacement the writer was shown. An accept without it is not
 		// taken: the text could be one they never read.
 		const seen = formText(data, 'seen');
@@ -288,7 +290,7 @@ export const actions: Actions = {
 			formText(data, 'undo') === '1'
 				? ({ undo: true } as const)
 				: data.has('replacement')
-					? { wording: formText(data, 'replacement') }
+					? { wording: toLf(formText(data, 'replacement')) }
 					: null;
 		if (!change) return fail(400, { message: 'Choose to put back the original or reword.' });
 		const result = await reviseAcceptedSuggestion(
@@ -303,7 +305,8 @@ export const actions: Actions = {
 		await queueSceneMentions(result.sceneId);
 		return { done: true, bodyMd: result.bodyMd, baseHash: result.baseHash };
 	},
-	// A rejected pattern-note edit back to pending, for the guided pass.
+	// A rejected edit back to pending: a pattern-note edit in the guided pass,
+	// or one put back with Undo on a suggestion card.
 	reopenSuggestion: async ({ params, request, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);
 		const data = await request.formData();

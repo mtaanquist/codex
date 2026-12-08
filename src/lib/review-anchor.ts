@@ -989,8 +989,13 @@ export type AnchorMapper = {
 	// Compares every pair not yet compared, letting the server answer others
 	// between pairs. Call it before mapping many pairs in one go.
 	prepare(pairs: Iterable<[string, string]>): Promise<void>;
+	// Whether mapping between these texts costs nothing more: they are the
+	// same, or were compared already.
+	compared(baseText: string, currentText: string): boolean;
 	// The edit units spent so far.
 	spent(): number;
+	// What this mapper may spend.
+	budget: DiffBudget;
 };
 
 // A body stored with \r\n (an old import) is saved back with plain newlines
@@ -1090,7 +1095,10 @@ export function createAnchorMapper(budget: DiffBudget, support = true): AnchorMa
 				compare(baseText, currentText);
 			}
 		},
-		spent: () => spent
+		compared: (baseText, currentText) =>
+			baseText === currentText || cached(baseText, currentText) !== undefined,
+		spent: () => spent,
+		budget
 	};
 }
 

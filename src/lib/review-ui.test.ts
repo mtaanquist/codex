@@ -509,9 +509,26 @@ describe('changeOverTyping', () => {
 		expect(apply(live, changeOverTyping(base, live, stored))).toBe('Then: The quick fox. It ran.');
 	});
 
-	it('gives up when the typing touches the change', () => {
+	it('lands next to typing that leaves the characters beside it alone', () => {
+		const before = 'The very swift fox. It ran.';
+		expect(apply(before, changeOverTyping(base, before, stored))).toBe(
+			'The very quick fox. It ran.'
+		);
+		const after = 'The swift and sly fox. It ran.';
+		expect(apply(after, changeOverTyping(base, after, stored))).toBe(
+			'The quick and sly fox. It ran.'
+		);
+	});
+
+	it('gives up when the typing changes the words or a character beside them', () => {
 		expect(changeOverTyping(base, 'The swiftest fox. It ran.', stored)).toBeNull();
-		expect(changeOverTyping(base, 'The very swift fox. It ran.', stored)).toBeNull();
 		expect(changeOverTyping(base, 'The swoft fox. It ran.', stored)).toBeNull();
+		expect(changeOverTyping(base, 'The aswift fox. It ran.', stored)).toBeNull();
+		expect(changeOverTyping(base, 'Theswift fox. It ran.', stored)).toBeNull();
+	});
+
+	it('gives up on typing at the very point the server inserted at', () => {
+		const removed = 'The fox. It ran.';
+		expect(changeOverTyping(removed, 'The big fox. It ran.', 'The swift fox. It ran.')).toBeNull();
 	});
 });

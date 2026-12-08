@@ -2438,6 +2438,24 @@ calls the gateway, which proxies through the egress guard.
   New wording is re-read like an accept, unless a follow-up to the edit
   already exists. Accepted cards on the review page offer Undo through the
   same function; rewording stays with pattern-note edits.
+  Round 1 fixes (#2311): an undo keeps the landing, which marks the edit as
+  put back, so any edit put back can be reopened (Reopen on its card), not
+  only a pattern note's. One put back while it held the writer's own wording
+  is not: the row keeps no copy of the proposal, so reopening would show the
+  writer's words as the Assistant's. That is read from the landing
+  revision's history note ("Your wording" on an accept in the writer's own
+  wording, with ", your wording" after an app's label; "Changed wording" on
+  new wording), so no column was added. Reopening is also refused while
+  another pending edit placed on the same span overlaps it. An undo rejects
+  the edit's pending follow-ups, and `createSuggestion` checks again under the
+  scene lock (which an undo also takes) that the followed edit is still
+  accepted and has no follow-up from the same author, so a re-read still
+  running after an undo, or two re-reads of one edit, stage nothing more.
+  Every decision is refused on a scene in the trash, a reject included:
+  restoring the scene first is the one rule for all of them, and a reject on
+  a trashed scene would decide an edit the writer cannot see in context.
+  Line breaks in wording from the review page's forms are stored as \n, as
+  the editor has them.
 - [built] Reasons on suggested edits (#1304): `suggest_edit` and each
   `leave_pattern_note` edit take an optional one-sentence `reason`, stored on
   `review_suggestions.reason` (nullable, whitespace collapsed, cut at 300

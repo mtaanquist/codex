@@ -1665,8 +1665,10 @@ export const reviewSuggestions = pgTable(
 		// Where an accept landed: the revision it recorded, and the offset in
 		// that revision's text where the replacement starts. Together they find
 		// the accepted text again, so the writer can put back the original or
-		// change the wording. Null while pending or rejected, and for accepts
-		// from before these columns.
+		// change the wording. Kept when the writer puts the original back (the
+		// edit is then rejected), which marks it as one that can be reopened.
+		// Null while pending, when rejected outright, and for accepts from
+		// before these columns.
 		appliedRevisionId: uuid('applied_revision_id').references(() => revisions.id, {
 			onDelete: 'set null'
 		}),
