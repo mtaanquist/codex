@@ -652,7 +652,7 @@ take a fresh dump first if there is anything live worth keeping.
    backups stay off unless the `BACKUP_S3_*` variables are set. After
    restoring another server's dump, start the app without the worker
    (`docker compose up -d app caddy` if you use the bundled Caddy, or
-   `docker compose up -d app` and your own proxy), open **Admin > Backups**
+   `docker compose up -d app` and your own proxy), open **Site admin > Backups**
    at your `ORIGIN`, and set this server's own bucket and prefix again if it
    shows the old server's, or none. The app alone
    listens only on `127.0.0.1:3000`, and signing in there fails the `ORIGIN`
@@ -696,7 +696,7 @@ than the oldest kept backup: one day longer than `BACKUP_KEEP_DAYS` or
 backups are off. Restoring any kept dump therefore still finds every image it
 points at. Files freed by the nightly job wait 30 days more on top of that, so
 an image deleted by mistake can be put back by inserting its logged row again
-with any filename; run **Admin > Usage & storage > Recount images** afterwards
+with any filename; run **Site admin > Usage & storage > Recount images** afterwards
 so the account's storage total counts it. If you switch backups off later, the
 dumps already in the bucket stay there but the wait drops to one day, so
 images deleted after that are missing if you restore one of those older dumps.
@@ -711,8 +711,8 @@ that matters to you.
 
 Images count toward the storage limit of the account's plan until they are
 deleted. Plans and their limits (universes, stories, image storage, and the
-size of one image) are set in **Admin > Plans** and assigned per account in
-**Admin > Usage & storage**; the default plan has no limits.
+size of one image) are set in **Site admin > Plans** and assigned per account in
+**Site admin > Usage & storage**; the default plan has no limits.
 
 ### Moving to a new server
 
@@ -801,7 +801,7 @@ restore a dump from the old server's backup bucket into it. Do not run
    database (...); falling back to the BACKUP_S3_* environment variables."
    That is expected: the tables do not exist until the app starts.
 
-   Then, as at the end of the restore drill, open **Admin > Backups** and set
+   Then, as at the end of the restore drill, open **Site admin > Backups** and set
    this server's own bucket and prefix again if it shows the old server's, or
    none (the restore replaced this server's panel settings with the old
    server's, so backups can be off). Only then start everything else with
@@ -861,7 +861,7 @@ scheduled ones; with
 `node scripts/restore-backup.ts latest` brings the newest one back.
 
 After updating to the release that adds plans and storage limits, run
-**Admin > Usage & storage > Recount images** once if anyone uploaded images
+**Site admin > Usage & storage > Recount images** once if anyone uploaded images
 while the update was rolling out, so each account's storage total includes
 them. The same release builds new indexes on the image table and on the badge
 columns of characters, places and lore entries (migrations 0110 and 0111) with

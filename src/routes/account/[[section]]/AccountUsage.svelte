@@ -126,10 +126,14 @@
 				{#if source.page > 0 || source.hasMore}
 					<div class="settings-actions">
 						{#if source.page > 0}
-							<a class="btn btn-ghost" href={pageHref(source.id, source.page - 1)}>Newer</a>
+							<a class="btn btn-ghost" href={pageHref(source.id, source.page - 1)}>
+								Newer<span class="visually-hidden"> {SOURCE_TEXT[source.id].title} requests</span>
+							</a>
 						{/if}
 						{#if source.hasMore}
-							<a class="btn btn-ghost" href={pageHref(source.id, source.page + 1)}>Older</a>
+							<a class="btn btn-ghost" href={pageHref(source.id, source.page + 1)}>
+								Older<span class="visually-hidden"> {SOURCE_TEXT[source.id].title} requests</span>
+							</a>
 						{/if}
 					</div>
 				{/if}

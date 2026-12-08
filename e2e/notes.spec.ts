@@ -120,3 +120,28 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 	await notesTab.click();
 	await expect(page.locator('.panel-body:not([hidden])')).toContainText('Ledger follow-up');
 });
+
+// New note is a plain form post, so the note opens on a full page load and its
+// title field is typeable before the client takes over (#2259). Holding the
+// client scripts back makes that window wide enough to type in every time.
+test('a note title typed before the page is ready still saves', async ({ page }) => {
+	await gotoReady(page, '/');
+
+	const stamp = Date.now();
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Earlytype ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await gotoReady(page, `/universes/earlytype-${stamp}/notes`);
+
+	await page.route('**/_app/immutable/**', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		await route.continue();
+	});
+	await page.getByRole('button', { name: 'New note' }).click();
+	await page.getByPlaceholder('Untitled note').fill('Typed early');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await page.reload();
+	await expect(page.getByPlaceholder('Untitled note')).toHaveValue('Typed early');
+});
