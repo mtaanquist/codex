@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { renderPublicMarkdown } from '#lib/markdown';
+	import { renderPublicMarkdownWithoutImages } from '#lib/markdown';
 	import AppBar from '#lib/components/AppBar.svelte';
 	import ReaderFooter from '#lib/components/ReaderFooter.svelte';
 	import ShelfGrid from '#lib/components/ShelfGrid.svelte';
@@ -56,9 +56,12 @@
 				{data.books.length === 1 ? 'book' : 'books'} published
 			</p>
 			{#if data.descriptionMd}
-				<!-- Author markdown; renderPublicMarkdown escapes raw HTML and loads only Codex images. -->
-				<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-				<div class="reader-brief">{@html renderPublicMarkdown(data.descriptionMd)}</div>
+				<!-- Author markdown with raw HTML escaped. Readers cannot load the series' own
+				     images, so those show as their alt text. -->
+				<div class="reader-brief">
+					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+					{@html renderPublicMarkdownWithoutImages(data.descriptionMd)}
+				</div>
 			{/if}
 
 			<h2 class="shelf-label">In reading order</h2>

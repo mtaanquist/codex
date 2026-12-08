@@ -216,7 +216,47 @@ describe('the public series page', () => {
 	});
 });
 
+describe('hidden siblings and suspended authors', () => {
+	it('is a 404 while the author is suspended', async () => {
+		await book('Ash One');
+		await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, ownerId));
+		expect(await loadSeries('inkwright', seriesId)).toEqual({ status: 404 });
+	});
+
+	it('leaves no gap for a trashed book, on the page or on Browse', async () => {
+		await book('Ash One');
+		const trashed = await book('Trashed');
+		await book('Ash Two');
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, trashed.id));
+		expect((await loadSeries('inkwright', seriesId)).data?.books.map((b) => b.number)).toEqual([
+			1, 2
+		]);
+		expect((await browseSeries())['Ash Two']?.number).toBe(2);
+	});
+
+	it('gives a book the same number on Browse as on the page after a takedown', async () => {
+		await book('Ash One');
+		const down = await book('Taken down');
+		await book('Ash Two');
+		await takedownPublication(db, down.publicationId!, null, 'other');
+		const page = await loadSeries('inkwright', seriesId);
+		const onPage = page.data?.books.find((b) => b.title === 'Ash Two')?.number;
+		expect(onPage).toBe(2);
+		expect((await browseSeries())['Ash Two']?.number).toBe(onPage);
+	});
+});
+
 describe('the public story page', () => {
+	it('names the book number on the adult gate', async () => {
+		await book('Ash One');
+		const adult = await book('Ash Two');
+		await pool.query('update publications set is_adult = true where story_id = $1', [adult.id]);
+		const gate = (await loadStory(adult.slug)).data as StoryData & { gate: boolean };
+		expect(gate.gate).toBe(true);
+		expect(gate.series?.number).toBe(2);
+		expect(gate.series?.title).toBe('The Ash Cycle');
+	});
+
 	it('names the book number and links the neighbouring public books', async () => {
 		const one = await book('Ash One');
 		await book('Secret', { visibility: 'private' });

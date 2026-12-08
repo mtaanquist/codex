@@ -299,7 +299,28 @@ export async function publicShelf(
 	handle: string,
 	scope: { universeId?: string; seriesId?: string } = {}
 ) {
-	const rows = await db
+	const rows = await shelfRows(db, handle, scope);
+	const labels = await tagsForStories(
+		db,
+		rows.map((row) => row.storyId)
+	);
+	return rows.map((row) => ({
+		...row,
+		genres: (labels.get(row.storyId) ?? [])
+			.filter((tag) => tag.kind === 'genre')
+			.map((tag) => tag.name),
+		coverColor: storyCoverColor({ id: row.storyId, coverColor: row.coverColor })
+	}));
+}
+
+// The shelf's stories without their labels: the one rule for which books
+// readers see, shared by the shelf, the series page and a book's neighbours.
+function shelfRows(
+	db: Database,
+	handle: string,
+	scope: { universeId?: string; seriesId?: string }
+) {
+	return db
 		.select({
 			storyId: publications.storyId,
 			slug: stories.slug,
@@ -331,17 +352,6 @@ export async function publicShelf(
 				? [asc(stories.positionInSeries), asc(stories.createdAt), asc(stories.id)]
 				: [desc(publications.publishedAt)])
 		);
-	const labels = await tagsForStories(
-		db,
-		rows.map((row) => row.storyId)
-	);
-	return rows.map((row) => ({
-		...row,
-		genres: (labels.get(row.storyId) ?? [])
-			.filter((tag) => tag.kind === 'genre')
-			.map((tag) => tag.name),
-		coverColor: storyCoverColor({ id: row.storyId, coverColor: row.coverColor })
-	}));
 }
 
 // The author's public profile for the shelf header: identity, bio, links, and
@@ -536,9 +546,20 @@ export async function publicUniverseLink(db: Database, handle: string, universeI
 // the shelf shows, in reading order and numbered by their place among those
 // alone, so an unlisted or private book leaves no gap. Null for another
 // author's series, one in a universe in the trash, and one with nothing
-// listed, so a page never names a series readers cannot see a book of. The
+// listed, so a page never names a series readers cannot see a book of. A
+// book removed from Browse stays, as on the shelf; a takedown removes it. The
 // title and description are live: series have no frozen published copy.
 export async function publicSeries(db: Database, handle: string, seriesId: string) {
+	const row = await seriesUnderHandle(db, handle, seriesId);
+	if (!row) return null;
+	const shelf = await publicShelf(db, handle, { seriesId: row.id });
+	if (shelf.length === 0) return null;
+	return { ...row, books: shelf.map((book, index) => ({ ...book, number: index + 1 })) };
+}
+
+// The series if it is the handle's, its universe is live and the author is
+// not suspended. Whether it has a book to show is the caller's check.
+async function seriesUnderHandle(db: Database, handle: string, seriesId: string) {
 	if (!isUuid(seriesId)) return null;
 	const [row] = await db
 		.select({
@@ -558,10 +579,7 @@ export async function publicSeries(db: Database, handle: string, seriesId: strin
 				isNull(users.suspendedAt)
 			)
 		);
-	if (!row) return null;
-	const shelf = await publicShelf(db, handle, { seriesId: row.id });
-	if (shelf.length === 0) return null;
-	return { ...row, books: shelf.map((book, index) => ({ ...book, number: index + 1 })) };
+	return row ?? null;
 }
 
 // Where a story sits in its series for its reading page: the series, the
@@ -575,17 +593,19 @@ export async function publicSeriesPlace(
 	seriesId: string | null
 ) {
 	if (!seriesId) return null;
-	const found = await publicSeries(db, handle, seriesId);
-	const index = found?.books.findIndex((book) => book.storyId === storyId) ?? -1;
-	if (!found || index < 0) return null;
-	const neighbour = (book: (typeof found.books)[number] | undefined) =>
+	const found = await seriesUnderHandle(db, handle, seriesId);
+	if (!found) return null;
+	const books = await shelfRows(db, handle, { seriesId: found.id });
+	const index = books.findIndex((book) => book.storyId === storyId);
+	if (index < 0) return null;
+	const neighbour = (book: (typeof books)[number] | undefined) =>
 		book ? { title: book.title, story: slugAddress({ id: book.storyId, slug: book.slug }) } : null;
 	return {
 		id: found.id,
 		title: found.title,
 		number: index + 1,
-		previous: neighbour(found.books[index - 1]),
-		next: neighbour(found.books[index + 1])
+		previous: neighbour(books[index - 1]),
+		next: neighbour(books[index + 1])
 	};
 }
 
