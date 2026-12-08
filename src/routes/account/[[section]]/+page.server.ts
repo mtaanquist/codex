@@ -1,3 +1,5 @@
+import { accountActivity } from '#lib/server/activity-log';
+import { requestTimeZone } from '#lib/server/timezone';
 import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { publicOrigin } from '#lib/server/origin';
@@ -235,7 +237,8 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			'pagesetup',
 			'assistant',
 			'invites',
-			'apps'
+			'apps',
+			'activity'
 		].includes(params.section)
 	)
 		error(404, 'Not found');
@@ -294,6 +297,16 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		// window and a price like the account's own.
 		scopeModels: await scopeChosenModels(db, user.id),
 		toolCallLimitMax: MAX_TOOL_BUDGET,
+		// Only the Activity page reads it; it pages through ?page=N.
+		activity:
+			params.section === 'activity'
+				? await accountActivity(
+						db,
+						user.id,
+						requestTimeZone(cookies),
+						Number(url.searchParams.get('page')) || 0
+					)
+				: null,
 		// The usage log pages through ?usage=N (zero-based, newest first).
 		assistantUsage: await recentAssistantUsage(
 			db,

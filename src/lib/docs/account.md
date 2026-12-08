@@ -3,7 +3,7 @@
 Open your account page from the avatar menu at the top right of any page. Under
 You are Profile, Security, Connected apps, and Notifications, plus Invites once
 an admin has given you invites. Under Workspace are Assistant, Appearance (with
-its two pages, Display and Editor), and Page setup. Connected apps is missing
+its two pages, Display and Editor), Page setup, and Activity. Connected apps is missing
 when the person who runs your Codex has turned it off.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
@@ -675,6 +675,14 @@ not carry their own alignment marker, and also shows while you write.
 
 These are your defaults. Any single story can set its own and fall back to these
 with a "use my account setting" option.
+
+## Activity
+
+Activity lists what you changed in the last 30 days, newest day first. Each
+row is a scene, chapter, note, character, place, or lore entry you saved that
+day, with the story or universe it belongs to and how many words it gained or
+lost over the day. Select a name to open it; its History tab has every saved
+version. Items in a story or universe you moved to the trash are left out.
 
 ## Limits on your account
 
