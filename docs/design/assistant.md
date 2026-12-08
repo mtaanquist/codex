@@ -1150,9 +1150,10 @@ These cut across the surfaces and the architecture.
   universe's, key by key; its notes replace the universe's when set.
   `#lib/server/assistant-preferences` reads the effective setting and
   `llm/prompts/preferences.ts` writes every line once. Review and copyedit
-  state the house style (judge against it rather than infer it; a tense or
-  narration whose slips the writer left alone is dropped from that check
-  line, so the two lines never contradict) and, with
+  state the house style (judge against it rather than infer it; a tense whose
+  slips the writer left alone, or third-limited narration when they left
+  point-of-view slips alone, is dropped from that check line, so the two
+  lines never contradict) and, with
   the pattern survey and the MCP pattern brief, the habits to leave alone and
   the writer's notes; a habit left alone also drops out of the category lines,
   the survey's list of kinds and the pattern examples (with every kind left
@@ -1364,7 +1365,7 @@ These cut across the surfaces and the architecture.
   `list_universes` the universe's as `styleSheet` (given once there rather
   than repeated on every story; the `list_stories` description says it applies
   and that the story's entry wins). For the words it lists, the sheet
-  overrides the spelling convention (`spellingCheckLine`), so an en-US story
+  overrides the regional spelling (`spellingCheckLine`), so an en-US story
   with "grey, not gray" flags only "gray". Each sheet sits between its own begin and end markers, fenced
   the same way as the notes (`styleSheetLine`). With a sheet set, the pattern
   survey's "not spelling" rule excepts words written against it. Each sheet
@@ -1786,10 +1787,11 @@ nothing set. `list_universes` and `list_stories` return the setting as
 effective one. The Assistant preferences are looked up the same way
 (`workPreferences`), and both list tools return them as `preferences`: the
 eight house-style keys (null when not set), `leaveAlone` (the habit keys),
-`notes`, `styleSheet`, `universeStyleSheet`, `feedback`, `editReasons`, `summaryLength` and
+`notes`, `styleSheet`, `feedback`, `editReasons`, `summaryLength` and
 `draftWords` (each null when not set) and `contentLimits` (the warning's name and the limit); a
 story's is its effective one, a universe's is the default for its
-stories. The prompts that stage
+stories, except `styleSheet`: `list_stories` returns the story's own sheet
+and the universe's comes from `list_universes`, since both apply. The prompts that stage
 notes are offered only to a connection that may suggest. `rewrite` stages its
 result as a suggested edit when the connection may suggest. `write`, `draft`
 and `draft-chapter` hand their result over with `stage_scene_draft` when the

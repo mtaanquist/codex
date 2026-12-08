@@ -16,6 +16,7 @@ import {
 	styleSheetLine
 } from './preferences.ts';
 import { IN_CONTEXT } from './format.ts';
+import { spellingCheckLine } from './language.ts';
 import {
 	buildPatternApplyMessage,
 	buildPatternBrief,
@@ -101,7 +102,7 @@ describe('preference prompt lines', () => {
 		expect(houseStyleLine(other, 'chat')).toContain('narration other than first or third person');
 	});
 
-	it('leaves out of a check the tense or narration whose slips the writer left alone', () => {
+	it('leaves out of a check the tense or third-limited narration whose slips are left alone', () => {
 		const tense = { ...STYLE, leaveAlone: ['tenseSlips'] as HabitCheck[] };
 		const check = houseStyleLine(tense, 'check');
 		expect(check).not.toContain('present tense');
@@ -115,6 +116,12 @@ describe('preference prompt lines', () => {
 		// Writing and the chat still keep to them.
 		expect(houseStyleLine(bothLeft, 'write')).toBe(houseStyleLine(STYLE, 'write'));
 		expect(houseStyleLine(bothLeft, 'chat')).toBe(houseStyleLine(STYLE, 'chat'));
+		// First person has no head-hopping to leave alone, so it is still checked.
+		const first = prefs({
+			houseStyle: { narration: 'first' } as never,
+			leaveAlone: ['pointOfViewSlips']
+		});
+		expect(houseStyleLine(first, 'check')).toContain('first-person narration');
 	});
 
 	it('states each house-style choice that is set', () => {
@@ -437,9 +444,19 @@ describe('the style sheet', () => {
 	it('overrides the spelling convention for the words it lists', () => {
 		for (const stage of ['review', 'pattern', 'chat'] as const) {
 			expect(styleSheetLine(sheet, stage)).toContain(
-				'For the words it lists it overrides the spelling convention'
+				'For the words it lists it overrides the regional spelling'
 			);
 		}
+	});
+
+	it('sits beside the regional spelling line in an en-US mechanics pass', () => {
+		const us = { language: 'en-US', native: null } as const;
+		const grey = prefs({ styleSheet: 'grey, not gray' });
+		const text = buildReviewMessage(scene, [], ['mechanics'], false, false, IN_CONTEXT, us, grey);
+		expect(text).toContain(spellingCheckLine(us));
+		expect(text).toContain('American English');
+		expect(text).toContain('For the words it lists it overrides the regional spelling');
+		expect(text).toContain('grey, not gray');
 	});
 
 	it("sends the universe's sheet, then the story's, saying the story's entries win", () => {
