@@ -7,6 +7,7 @@ import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import { series, stories, universes, users } from '../../src/lib/server/db/schema';
 import {
+	buildAccountExport,
 	buildStoryZip,
 	buildUniverseExport,
 	gatherStory,
@@ -14,7 +15,7 @@ import {
 } from '../../src/lib/server/export';
 import { parseStoryZip } from '../../src/lib/import-markdown';
 import { runImport } from '../../src/lib/server/import-story';
-import { createSeries, setStorySeries } from '../../src/lib/server/series';
+import { createSeries, setStorySeries, storySeriesPlace } from '../../src/lib/server/series';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { zipBytes } from '../../src/lib/server/zip-stream';
@@ -61,12 +62,12 @@ async function newSeries(title: string, descriptionMd: string | null = null) {
 	return created.id;
 }
 
+// story.md as the single-story export (runUserExport) builds it.
 async function storyMd(row: typeof stories.$inferSelect) {
-	const built = await buildStoryZip(row, await gatherStory(db, row), noAssets);
-	const slug = Object.keys(unzipSync(await zipBytes(built.entries))).find((name) =>
-		name.endsWith('/story.md')
-	)!;
-	return strFromU8(unzipSync(await zipBytes(built.entries))[slug]);
+	const content = { ...(await gatherStory(db, row)), series: await storySeriesPlace(db, row.id) };
+	const files = unzipSync(await zipBytes((await buildStoryZip(row, content, noAssets)).entries));
+	const path = Object.keys(files).find((name) => name.endsWith('/story.md'))!;
+	return strFromU8(files[path]);
 }
 
 describe('universe export', () => {
@@ -97,6 +98,21 @@ describe('universe export', () => {
 		);
 		expect(text('stories/alone/story.md')).not.toContain('series');
 	});
+
+	it('puts the series folder under each universe in the account export', async () => {
+		const saga = await newSeries('Saga', 'Told in order.');
+		const one = await story('One');
+		await setStorySeries(db, ownerId, one.id, saga);
+		const files = unzipSync(
+			await zipBytes((await buildAccountExport(db, ownerId, noAssets)).entries)
+		);
+		expect(strFromU8(files['universes/mythos/series/saga.md'])).toBe(
+			'---\ntitle: "Saga"\n---\nTold in order.'
+		);
+		expect(strFromU8(files['universes/mythos/stories/one/story.md'])).toContain(
+			'series: "Saga"\nseries-position: "1"\nseries-file: "series/saga.md"'
+		);
+	});
 });
 
 describe('story export', () => {
@@ -109,6 +125,21 @@ describe('story export', () => {
 		expect(text).toContain('series: "Saga"\nseries-position: "2"\n');
 		expect(text).not.toContain('series-file');
 		expect(await storyMd(await story('Alone'))).not.toContain('series');
+		// Print, review and publish gather stories too and leave the series out.
+		expect((await gatherStory(db, two)).series).toBeUndefined();
+	});
+
+	it('leaves the series out for a story in the trash or in a trashed universe', async () => {
+		const saga = await newSeries('Saga');
+		const [one, two] = [await story('One'), await story('Two')];
+		await setStorySeries(db, ownerId, one.id, saga);
+		await setStorySeries(db, ownerId, two.id, saga);
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, one.id));
+		expect(await storyMd(one)).not.toContain('series');
+		// The live story counts only live ones before it.
+		expect(await storyMd(two)).toContain('series: "Saga"\nseries-position: "1"\n');
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universe.id));
+		expect(await storyMd(two)).not.toContain('series');
 	});
 
 	it('writes a title with quotes, colons and other characters so it reads back', async () => {

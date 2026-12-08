@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { logEvent } from './log.ts';
 import { tagsForStories, universeFandom } from './tags.ts';
-import { listSeries, storySeriesPlace } from './series.ts';
+import { listSeries } from './series.ts';
 import {
 	assistantDrafts,
 	assets,
@@ -244,7 +244,8 @@ export type StoryContent = {
 	drafts?: ExportDraft[];
 	// The story's genres, warnings, fandoms and tags, for a live story.
 	labels?: { kind: string; name: string }[];
-	// The series a live story is in and its reading number there.
+	// The series a live story is in and its reading number there; set by the
+	// single-story export only.
 	series?: StorySeries | null;
 };
 
@@ -349,8 +350,7 @@ export async function gatherStory(db: Database, story: ExportStory): Promise<Sto
 		scenes: sceneList,
 		notes: await gatherStoryNotes(db, story.id),
 		freeformNotes: await gatherStoryFreeformNotes(db, story.id),
-		labels: (await tagsForStories(db, [story.id])).get(story.id) ?? [],
-		series: await storySeriesPlace(db, story.id)
+		labels: (await tagsForStories(db, [story.id])).get(story.id) ?? []
 	};
 }
 

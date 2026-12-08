@@ -96,6 +96,30 @@ export async function listSeries(db: Database, universeId: string): Promise<Seri
 	return rows.map((row) => ({ ...row, stories: bySeries.get(row.id) ?? [] }));
 }
 
+/**
+ * A story's place in its series: the series title and the story's reading
+ * number (its rank among the series' live stories, as listSeries counts it).
+ * Null when the story is in no series, or it or its universe is in the trash.
+ */
+export async function storySeriesPlace(
+	db: Database,
+	storyId: string
+): Promise<{ seriesId: string; title: string; number: number } | null> {
+	const result = await db.execute(sql`
+		select se.id, se.title, (
+			select count(*) from stories o
+			where o.series_id = s.series_id and o.deleted_at is null
+				and (o.position_in_series, o.created_at, o.id)
+					<= (s.position_in_series, s.created_at, s.id)
+		)::int as number
+		from stories s join series se on se.id = s.series_id and se.universe_id = s.universe_id
+		join universes u on u.id = s.universe_id and u.deleted_at is null
+		where s.id = ${storyId} and s.deleted_at is null
+	`);
+	const row = result.rows[0] as { id: string; title: string; number: number } | undefined;
+	return row ? { seriesId: row.id, title: row.title, number: row.number } : null;
+}
+
 // Lock order for every series write, matching restoreStory and the purges:
 // the account row (shared), then the universe row (shared), then series rows
 // (lowest id first), then story rows. A universe or account purge locks the
@@ -311,23 +335,4 @@ export async function reorderSeries(
 		`);
 		return { ok: true } as const;
 	});
-}
-
-/** A story's series title and reading number, or null when it is in none. */
-export async function storySeriesPlace(
-	db: Database,
-	storyId: string
-): Promise<{ title: string; number: number } | null> {
-	const result = await db.execute(sql`
-		select s.title, (
-			select count(*) from stories o
-			where o.series_id = st.series_id and o.deleted_at is null and o.id <> st.id
-				and (o.position_in_series, o.created_at, o.id)
-					< (st.position_in_series, st.created_at, st.id)
-		)::int + 1 as number
-		from stories st join series s on s.id = st.series_id
-		where st.id = ${storyId}
-	`);
-	const row = result.rows[0] as { title: string; number: number } | undefined;
-	return row ? { title: row.title, number: Number(row.number) } : null;
 }
