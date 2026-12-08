@@ -631,18 +631,29 @@
 					<fieldset class="field-set rm-group">
 						<legend>What to check</legend>
 						<label class="choice">
-							<input type="checkbox" bind:checked={general} disabled={categories.length > 0} />
+							<input
+								type="checkbox"
+								bind:checked={general}
+								disabled={categories.length > 0}
+								aria-describedby="rm-general-hint"
+							/>
 							<span>
 								General notes
-								<span class="choice-hint">a few high-value observations</span>
+								<span class="choice-hint" id="rm-general-hint">a few high-value observations</span>
 							</span>
 						</label>
 						{#each CATEGORY_OPTIONS as option (option.id)}
 							<label class="choice">
-								<input type="checkbox" bind:checked={picked[option.id]} />
+								<input
+									type="checkbox"
+									bind:checked={picked[option.id]}
+									aria-describedby={option.hint ? `rm-${option.id}-hint` : undefined}
+								/>
 								<span>
 									{option.label}
-									{#if option.hint}<span class="choice-hint">{option.hint}</span>{/if}
+									{#if option.hint}
+										<span class="choice-hint" id="rm-{option.id}-hint">{option.hint}</span>
+									{/if}
 								</span>
 							</label>
 						{/each}

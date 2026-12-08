@@ -74,7 +74,9 @@ export const QUERY_LABELS: Record<QuerySource, string> = {
 	canon: 'Canon query'
 };
 
-const QUERY_OPENING = /^\s*query\s*\(\s*(real[\s-]*world|canon)\s*\)\s*:?\s*/i;
+// A dash after the label is dropped too, so the text does not render as a
+// list item.
+const QUERY_OPENING = /^\s*query\s*\(\s*(real[\s-]*world|canon)\s*\)\s*:?\s*(?:[-–—]+\s*)?/i;
 
 // The source of a query note and its text after the opening label; null
 // source for any other comment, whose body comes back untouched.

@@ -161,9 +161,16 @@ const categoryLines = (
 		established
 			? '- Canon: characters, places, timeline, and how magic or technology works in the published setting the story is set in.'
 			: '',
-		`- Raise each query with leave_comment, never suggest_edit, opening "Query (real world):"${established ? ' or, for canon, "Query (canon):" and asking rather than correcting, since a fan work may depart from canon on purpose' : ''}. If you can search the web, check a query before raising it. A clash with the writer's own world is lore, not a query.`
+		`- Raise each query with leave_comment, never suggest_edit, opening "Query (real world):"${established ? ' or, for canon, "Query (canon):"' : ''}, and phrase it as a question, not a correction${established ? ': a fan work may depart from canon on purpose' : ''}. If you can search the web, check a query before raising it. A clash with the writer's own world is lore, not a query.`
 	]
 });
+
+// A pass that checks queries alone leaves comments only: it is offered no
+// edit tools (QUERIES_ONLY_WITHOUT) and its task names none.
+export function queriesOnly(categories: ReviewCategory[]): boolean {
+	return categories.length === 1 && categories[0] === 'queries';
+}
+export const QUERIES_ONLY_WITHOUT: readonly string[] = ['suggest_edit', 'leave_pattern_note'];
 
 // The intro sentence for an exhaustive pass: a fixed line for the full copyedit,
 // otherwise the selected category labels joined into one phrase.
@@ -198,8 +205,12 @@ function focusInstruction(
 	return [
 		`${passIntro(categories)} Work through the scene and report every issue you find in the categories below, including small mechanical ones and ones you are uncertain about; do not filter for importance - the writer accepts or rejects each note and would rather discard a nitpick than miss an error. Stay inside these categories:`,
 		...lines.filter(Boolean),
-		'Prefer suggest_edit with the corrected text for mechanical fixes, and leave_comment for patterns and observations. Do not rewrite the scene wholesale or change the meaning of the prose.'
-	].join('\n');
+		queriesOnly(categories)
+			? ''
+			: 'Prefer suggest_edit with the corrected text for mechanical fixes, and leave_comment for patterns and observations. Do not rewrite the scene wholesale or change the meaning of the prose.'
+	]
+		.filter(Boolean)
+		.join('\n');
 }
 
 // Whether a review reads the wording (the sparing review, or a pass with
@@ -241,8 +252,10 @@ export function reviewSettingsText(
 	preferences: PreferenceSetting,
 	language: LanguageSetting
 ): string {
+	// A queries-only pass names no edits, so states no reasons line.
 	const reasons =
-		preferences.editReasons === 'always' || preferences.editReasons === 'never'
+		!queriesOnly(categories) &&
+		(preferences.editReasons === 'always' || preferences.editReasons === 'never')
 			? editReasonLine(preferences)
 			: '';
 	const feedback =
@@ -311,6 +324,7 @@ export function buildReviewMessage(
 	const title = (scene.title ?? '').trim();
 	const sparing = categories.length === 0;
 	const wording = readsWording(categories);
+	const commentsOnly = queriesOnly(categories);
 	const lines = [
 		title
 			? `Review the scene "${title}" (id: ${scene.id}).`
@@ -320,14 +334,20 @@ export function buildReviewMessage(
 		sceneTextIncluded
 			? "The scene's full text is already in this message. Do not call get_scene for it. Leave your feedback through your tools, anchored to the scene:"
 			: 'Read it in full with get_scene, then leave your feedback through your tools, anchored to the scene:',
-		'- leave_comment for an observation about continuity, characterisation, pacing, or clarity; quote the passage you mean.',
-		`- suggest_edit for a concrete line edit: replace an exact passage with an improved version, keeping the change minimal and faithful to the author's voice. ${editReasonLine(preferences)}`,
+		commentsOnly
+			? '- leave_comment for each query; quote the passage you mean.'
+			: '- leave_comment for an observation about continuity, characterisation, pacing, or clarity; quote the passage you mean.',
+		commentsOnly
+			? ''
+			: `- suggest_edit for a concrete line edit: replace an exact passage with an improved version, keeping the change minimal and faithful to the author's voice. ${editReasonLine(preferences)}`,
 		ONE_THEME_PER_NOTE,
-		patternTool
-			? patternWithTool(
-					wording ? preferences : { ...NO_PREFERENCES, editReasons: preferences.editReasons }
-				)
-			: patternWithoutTool(preferences),
+		commentsOnly
+			? ''
+			: patternTool
+				? patternWithTool(
+						wording ? preferences : { ...NO_PREFERENCES, editReasons: preferences.editReasons }
+					)
+				: patternWithoutTool(preferences),
 		sparing
 			? feedbackLine(preferences, source.where)
 			: focusInstruction(categories, source, language, preferences, established),

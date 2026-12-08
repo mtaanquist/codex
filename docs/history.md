@@ -21,12 +21,14 @@ is a body prefix ("Query (real world):", "Query (canon):"), following the
 "Pattern note (...):" precedent, rather than a column: it needs no migration,
 survives export as plain text and reads the same over MCP; the review card
 turns it into a pill. The canon line only appears in an established universe.
-Web search was not given a new path: the existing gate (account opt-in,
-Claude provider, reviewer role, established universe) already attaches it to
-a review, so a real-world query in an invented world runs on the model's
-knowledge alone. Widening that gate to queries in any universe was left for a
-decision. A queries pass keeps the world tiers but skips related passages,
-which only serve continuity.
+Web search was not given a new network path. Mads decided that a pass with
+queries may use the existing provider search in any universe, so the scene
+pass flags `factQueries` and `webSearchAllowed` drops only the
+established-universe check for it; a mixed pass searches for all its
+categories under the same opt-in rather than splitting queries into a request
+of their own. A queries-only pass is offered no edit tools. A queries pass
+keeps the world tiers but skips related passages, which only serve
+continuity.
 
 House style: numbers, dashes and ellipses (2026-12-08,
 `feat/house-style-marks`, #2273). Three more `HOUSE_STYLE` choices, stored as

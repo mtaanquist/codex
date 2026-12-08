@@ -395,6 +395,33 @@ describe('reviewStoryScenes queries', () => {
 		expect(systemText(seen[0])).toContain('The bell tolls a betrayal.');
 	});
 
+	it('offers a queries-only pass no edit tools, and a mixed pass all of them', async () => {
+		const storyId = await seedStory(1);
+		const offered: string[][] = [];
+		const provider: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				offered.push((req.tools ?? []).map((tool) => tool.name));
+				return { content: 'no notes', toolCalls: [] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		await reviewStoryScenes(db, { userId, storyId, categories: ['queries'] }, { provider });
+		expect(offered[0]).toContain('leave_comment');
+		expect(offered[0]).not.toContain('suggest_edit');
+		expect(offered[0]).not.toContain('leave_pattern_note');
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'queries'] },
+			{ provider }
+		);
+		expect(offered[1]).toContain('suggest_edit');
+	});
+
 	it('adds canon queries in an established setting', async () => {
 		await db
 			.update(universes)

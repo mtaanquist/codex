@@ -53,6 +53,8 @@ import { MAX_CHUNK_CHARS } from './embeddings/chunks.ts';
 import {
 	buildConfirmMessage,
 	buildReviewMessage,
+	queriesOnly,
+	QUERIES_ONLY_WITHOUT,
 	buildSurveyMessage,
 	parseCandidates,
 	splitSurveyChunks,
@@ -684,7 +686,7 @@ export async function reviewOneScene(
 ): Promise<ScenePassResult> {
 	const categories = opts.categories ?? [];
 	const config = opts.config ?? (await resolveLlmConfig(db, opts.userId, opts.storyId)).config;
-	const patternTool = opts.patternTool ?? offersPatternTool(config);
+	const patternTool = !queriesOnly(categories) && (opts.patternTool ?? offersPatternTool(config));
 	const includeTiers = reviewTiers(categories);
 	let system: ChatMessage | null = null;
 	let scenePrefix = '';
@@ -786,6 +788,8 @@ export async function reviewOneScene(
 			role: 'reviewer',
 			enableTools: true,
 			messages,
+			factQueries: categories.includes('queries'),
+			...(queriesOnly(categories) ? { withoutTools: QUERIES_ONLY_WITHOUT } : {}),
 			...(categories.length === 0
 				? {}
 				: { toolBudget: focusedPassBudget(categories, config.reviewAreaBudget, stopped) }),
@@ -1266,13 +1270,15 @@ export async function readReviewSettings(
 	userId: string
 ): Promise<ReviewSettings> {
 	const [row] = await db
-		.select({ styleNotes: stories.styleNotes })
+		.select({ styleNotes: stories.styleNotes, established: universes.establishedSetting })
 		.from(stories)
+		.innerJoin(universes, eq(stories.universeId, universes.id))
 		.where(eq(stories.id, storyId));
 	return {
 		language: await storyLanguage(db, storyId, userId),
 		preferences: await storyAssistantPreferences(db, storyId, userId),
-		styleNotes: row?.styleNotes ?? null
+		styleNotes: row?.styleNotes ?? null,
+		established: row?.established ?? false
 	};
 }
 

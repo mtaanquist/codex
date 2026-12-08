@@ -248,6 +248,12 @@ export type GatewayRequest = {
 	// Restrict the offered tools to this set (the review-reply turn names the
 	// scoped tools here); the default set otherwise.
 	toolNames?: string[];
+	// Tools to leave out of whatever set is offered (a queries-only review
+	// pass, which leaves comments and never edits).
+	withoutTools?: readonly string[];
+	// The turn is a review pass with the fact-queries category, which may
+	// search in any universe (see webSearchAllowed).
+	factQueries?: boolean;
 	// Targets for the scoped tools, fixed server-side and never taken from the
 	// model's arguments.
 	toolScope?: ToolScope;
@@ -563,14 +569,19 @@ const WEB_SEARCH_ROLES: readonly AssistantRole[] = ['reviewer', 'chat'];
 // feature - checking a draft against a canon somebody else published - and it
 // keeps a search off every turn about a world the writer invented, where there
 // is nothing to look up. The scope loaders check ownership, so a universe the
-// user does not own answers false.
+// user does not own answers false. A review pass with the fact-queries
+// category is the exception (decided on #2274): real-world facts can be looked
+// up in any universe, so it may search wherever the account opted in. A pass
+// that mixes queries with other categories is one request and may search for
+// any of them, under the same opt-in.
 export async function webSearchAllowed(
 	db: Database,
 	config: ResolvedConfig,
-	req: Pick<GatewayRequest, 'userId' | 'storyId' | 'universeId' | 'role'>
+	req: Pick<GatewayRequest, 'userId' | 'storyId' | 'universeId' | 'role' | 'factQueries'>
 ): Promise<boolean> {
 	if (!config.webSearch || adapterKind(config.provider) !== 'anthropic') return false;
 	if (!WEB_SEARCH_ROLES.includes(req.role)) return false;
+	if (req.factQueries && req.role === 'reviewer') return true;
 	if (req.universeId) {
 		const scope = await loadUniverseScope(db, req.userId, req.universeId);
 		return scope?.universeEstablished === true;
@@ -631,7 +642,9 @@ async function prepare(db: Database, req: GatewayRequest, deps: GatewayDeps): Pr
 			const passageSearch =
 				(!names || names.includes(PASSAGE_SEARCH_TOOL)) &&
 				(await passageSearchReady(db, req.userId, universeId));
-			tools = toolSpecs(names, { passageSearch });
+			tools = toolSpecs(names, { passageSearch }).filter(
+				(tool) => !req.withoutTools?.includes(tool.name)
+			);
 			toolContext = {
 				db,
 				userId: req.userId,

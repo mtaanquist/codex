@@ -68,7 +68,7 @@ describe('reviewSettingsText', () => {
 		contentLimits: [{ id: 'gore', name: 'Gore', limit: 'avoid' as const }]
 	};
 	const language = { language: 'en-GB' as const, native: 'da' as const };
-	const cases: ReviewCategory[][] = [[], ['prose'], ['mechanics'], ['lore']];
+	const cases: ReviewCategory[][] = [[], ['prose'], ['mechanics'], ['lore'], ['queries']];
 	for (const categories of cases) {
 		it(`matches the task message for ${categories.join('+') || 'general notes'}`, () => {
 			const message = buildReviewMessage(
@@ -385,6 +385,19 @@ describe('review categories', () => {
 		expect(queries).not.toContain('- Canon:');
 		expect(queries).not.toContain('Query (canon)');
 		expect(queries).not.toContain('Lore: contradictions');
+		expect(queries).toContain('phrase it as a question, not a correction');
+		// It is offered no edit tools, so its task names none.
+		expect(queries).not.toContain('Prefer suggest_edit');
+		expect(queries).not.toContain('- suggest_edit for');
+		expect(queries).not.toContain('leave_pattern_note');
+		expect(queries).not.toContain('Pattern note (');
+		expect(buildReviewMessage(scene, [], ['queries'], false, true)).not.toContain(
+			'leave_pattern_note'
+		);
+		// Mixed with another category, the edit lines stay.
+		expect(buildReviewMessage(scene, [], ['mechanics', 'queries'])).toContain(
+			'Prefer suggest_edit'
+		);
 	});
 
 	it('adds canon queries in an established setting, worded for a fan work', () => {

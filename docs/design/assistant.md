@@ -143,7 +143,8 @@ field, so the scratchpad never reaches the transcript.
 The Claude provider can also run a web search itself, off unless the account
 turns it on and then only on a universe flagged as an established published
 setting: canon is the thing a search settles that the writer's own notes
-cannot. The adapter attaches Anthropic's `web_search` server tool (the dated
+cannot. A review pass with the fact-queries category is the exception and
+may search in any universe (#2274, see the category lines below). The adapter attaches Anthropic's `web_search` server tool (the dated
 2026 variant on the models that carry it, the original elsewhere, capped at
 five searches a turn); the search runs on Anthropic's servers and the answer
 returns as ordinary content, so Codex's tool loop never touches a raw web
@@ -1190,13 +1191,26 @@ These cut across the surfaces and the architecture.
   label appear only for an established universe (the scene pass reads the
   flag off its assembled context; the MCP prompt looks it up with
   `workEstablished`, scoped to the writer). The model's knowledge is the
-  baseline; where the account opted into web search the existing gate
-  (`webSearchAllowed`: reviewer role, established universe) already attaches
-  it, and the line says to check a query there when it can. A queries pass
-  keeps the world tiers, so it can tell a query from a clash with the
-  writer's lore, but sends no related passages (`sendsRelated`). The MCP
-  `review` prompt takes `queries` in `focus`, so an agent asks for and reads
-  the same category and label.
+  baseline. Where the account opted into web search, a scene pass with the
+  queries category may search in any universe (decided by Mads on #2274):
+  the pass sets `factQueries` on its gateway request and `webSearchAllowed`
+  skips the established-universe check for it, keeping the opt-in, provider
+  and role checks; every other request, the run's continuity and pattern
+  stages included, keeps the established-only rule. A pass that mixes
+  queries with other categories is one request, so it may search for those
+  too, under the same opt-in (simpler than splitting the queries into a
+  request of their own, which would double the scene's prefill). The
+  estimate prices a queries run as searching throughout, so it errs high.
+  The line says to check a query there when it can. A queries-only pass is
+  offered no edit tools (`withoutTools`: `suggest_edit`, `leave_pattern_note`)
+  and its task names none. A queries pass keeps the world tiers, so it can
+  tell a query from a clash with the writer's lore, but sends no related
+  passages (`sendsRelated`). The settings key of a queries run includes the
+  established flag, which its canon line depends on. The MCP `review` prompt
+  takes `queries` in `focus`, so an agent asks for and reads the same
+  category and label; the one exception is the tool set, which over MCP is
+  the connection's and cannot be narrowed per prompt, so a queries-only
+  prompt relies on its "never suggest_edit" line.
   Items 4 to 8 (#1778 to #1782) add keys to the same object, so no migration:
   `feedback` (sparing, normal, thorough) swaps the default review's "specific
   and sparing" line (the exhaustive passes ignore it); `editReasons` (always,

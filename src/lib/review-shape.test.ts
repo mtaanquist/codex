@@ -51,6 +51,8 @@ describe('splitQuery', () => {
 	it('tolerates case, a hyphen, and a missing colon', () => {
 		expect(splitQuery('  query (Real-World) Check the lyrics.').source).toBe('real-world');
 		expect(splitQuery('QUERY (CANON): x').source).toBe('canon');
+		// A dash after the label would render as a list item.
+		expect(splitQuery('Query (canon): - Is this canon?').text).toBe('Is this canon?');
 	});
 
 	it('leaves any other comment untouched', () => {

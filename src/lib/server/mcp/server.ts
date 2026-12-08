@@ -120,7 +120,10 @@ function buildServer(connection: ServedConnection): McpServer {
 					permissions: identity.permissions,
 					language: await workLanguage(connection.db, identity.userId, args),
 					preferences: await workPreferences(connection.db, identity.userId, args),
-					established: await workEstablished(connection.db, identity.userId, args)
+					// Only the review prompt states canon queries.
+					established:
+						prompt.name === 'review' &&
+						(await workEstablished(connection.db, identity.userId, args))
 				});
 				return { messages: [{ role: 'user', content: { type: 'text', text } }] };
 			}

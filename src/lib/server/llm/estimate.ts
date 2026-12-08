@@ -489,10 +489,13 @@ export async function estimateStoryReview(
 	const promptUnits =
 		sceneTokens * (multiplier - 1 + firstReadRate) + (surveyTokens + patternTokens) * firstReadRate;
 	const estCompletionCostUsd = price ? estCompletionTokens * price.completion : undefined;
+	// A queries run's scene passes may search in any universe; its other
+	// requests only in an established one, so this errs high for those.
 	const webSearch = await webSearchAllowed(db, resolved.config, {
 		userId: opts.userId,
 		storyId: opts.storyId,
-		role: 'reviewer'
+		role: 'reviewer',
+		factQueries: categories.includes('queries')
 	});
 
 	// With web search on, the cap holds back room for every round of the search
