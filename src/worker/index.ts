@@ -26,6 +26,7 @@ import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
 	EMBEDDINGS_INDEX_QUEUE,
+	NARRATION_QUEUE,
 	RECONCILE_EMBEDDINGS_QUEUE
 } from '../lib/server/queues.ts';
 import { createPool } from '../lib/server/db/pool.ts';
@@ -87,6 +88,7 @@ await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 await boss.createQueue(RECONCILE_EMBEDDINGS_QUEUE);
+await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 // The review and summaries queues used before #986, and drained until #1041.
 await deleteLegacyQueues(boss);
 
@@ -113,6 +115,7 @@ await boss.work(ASSISTANT_ENRICH_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.assista
 await boss.work(ASSISTANT_DRAFT_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.assistantDraft);
 await boss.work(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.embeddingsIndex);
 await boss.work(RECONCILE_EMBEDDINGS_QUEUE, handlers.reconcileEmbeddings);
+await boss.work(NARRATION_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.narrate);
 await boss.work(BACKUP_QUEUE, handlers.backup);
 await boss.work(EMAIL_QUEUE, handlers.email);
 await boss.work(EMAIL_DEAD_LETTER_QUEUE, handlers.emailDeadLetter);

@@ -972,11 +972,13 @@ async function writeAccountLlmConfig(
 		providerChanged ||
 		(!preset && !!existing.endpoint && hostOf(endpoint) !== hostOf(existing.endpoint));
 	let apiKeyEnc = connectionChanged ? null : existing.apiKeyEnc;
-	if (input.apiKey) {
+	// A key of only spaces is no key: the stored one stays.
+	const apiKey = input.apiKey?.trim();
+	if (apiKey) {
 		if (!secretsAvailable()) {
 			return { ok: false, reason: 'Set APP_SECRET on the server before storing an API key.' };
 		}
-		apiKeyEnc = encryptSecret(input.apiKey);
+		apiKeyEnc = encryptSecret(apiKey);
 	}
 
 	// The Anthropic API always streams and calls tools, so a preset config never
@@ -1017,7 +1019,7 @@ async function writeAccountLlmConfig(
 	const scopeModelsCleared = providerChanged && (await scopeChosenModels(tx, userId)).length > 0;
 	const cleared = (
 		[
-			['key', connectionChanged && !!existing.apiKeyEnc && !input.apiKey],
+			['key', connectionChanged && !!existing.apiKeyEnc && !apiKey],
 			[
 				'picks',
 				providerChanged &&

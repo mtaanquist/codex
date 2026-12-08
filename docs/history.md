@@ -10,20 +10,533 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
-OpenDocument import (2026-12-08, `feat/odt-import`, #2279). `.odt` goes
-through the same document path as Word and EPUB (worker thread, zip guards, the
-10 MB XML cap, Turndown, detectStructure). No dependency was added: mammoth is
-Word-only, and the XML is read by a small reader in `import-odt.ts` that refuses
-a document type declaration, decodes only the five XML entities and character
-references, caps nesting at 256, and maps prefixes by namespace URI. Adjacent
-runs with the same bold and italic are joined before wrapping (LibreOffice
-splits text into many identical automatic styles, and `*a**b*` would not read
-back). Comments, tracked-change deletions, generated indexes and heading
-numbers are skipped; footnotes are appended as a list, as mammoth does for
-Word. An empty paragraph in the "Horizontal Line" style becomes a divider so a
-drawn scene break survives. Not handled: flat `.fodt`, `text:c` space counts
-(any run of spaces becomes one, as markdown would anyway), italic switched off
-inside an italic paragraph.
+OpenDocument import (2026-12-08, `feat/odt-import`, #2279, review fixes
+#2293-#2297). `.odt` goes through the same document path as Word and EPUB
+(worker thread, zip guards, the 10 MB XML cap, Turndown, detectStructure). No
+dependency was added: mammoth is Word-only, and the XML is read by a small
+reader in `import-odt.ts` that refuses a document type declaration, decodes only
+the five XML entities and character references, caps nesting at 256 and
+namespace declarations at 2000 (each declaring element copies the scope), and
+maps prefixes by namespace URI. Style resolution is memoised per style, since a
+chain resolved per span was quadratic. Formatting is emitted as nested open
+tags rather than per run, because LibreOffice splits text into many identical
+automatic styles and sibling `<em>`/`<strong>` gave stray asterisks (the Word
+path still has that, #2298). The review's real LibreOffice files drove the list
+rules: a list item holding a heading (Word's numbered headings) is written
+outside the list, and an item holding only a nested list continues the item
+before it. Embedded objects keep only an `ObjectReplacements/` metafile, so
+those are skipped and pictures are named by their sniffed type; the preview
+counts what was left out. Footnotes are appended as a list, as mammoth does.
+Not handled: flat `.fodt`, `text:c` space counts (a run of spaces becomes one),
+italic switched off inside an italic paragraph.
+
+v4.3.0 sync with 4.2.2 (2026-12-08, `chore/v4-3-sync-4-2-2`, #2248). Merging
+main brought the new account sidebar, the Usage and Activity pages and the
+search-index flow into the voice branch. Both sides had changed how the
+account page asks before leaving unsaved changes: main kept a
+`holdsLeaving` in AccountAssistant and reworded its same-path rule, while
+the voice branch had moved it into one page-level `leaveGuard` (in
+`#lib/saved-form.svelte`) over each section's `leaveState`. The page-level
+guard was kept, since Voice relies on it and it already had the same-path
+rule; only its comment changed now that the usage pages live on Usage.
+For #2248, Voice is a `SettingsNavItem` under Workspace after Assistant,
+with no "On this page" list (it is one form), and it gained the page head
+the other sections have, with the help link in the lede instead of a group
+heading that repeated it. The Usage page has a third source, Voice, read
+from `speech_usage` (`recentSpeechUsage`) in characters, each row at the
+cost stored on it; the cost phrase logic was pulled out of
+`usageTotalPhrase` into `costTotalPhrase` so both share it. The Voice page
+keeps its "this month so far" line under the spend cap, since the cap counts
+the calendar month and Usage the last 30 days, and links to Usage for the
+list, as Assistant does.
+
+v4.3.0 follow-up (2026-12-06, `fix/v4-3-2134`, #2134). The "Start not
+confirmed" card now looks for a running job of the same kind over the same
+scope (`sameScope`), so a job running elsewhere no longer hides it. A
+missing chapter means the whole story, so a story review and a chapter
+review do not stand for each other, and the mode counts (a continuity check
+is not a full review). Only a job over a universe, which the jobs list
+gives without a story or chapter, matches a start naming a story in it.
+Treating any missing id as a wildcard was tried first and dropped in
+review. The second point of #2134 (the player keeping its first
+service voice after a refused chunk) was checked and is not a bug:
+`serverSpeechBackend` replaces its voice with the refreshed one on the 409
+retry, which a unit test already covers.
+
+v4.3.0 final low fixes (2026-12-06, `fix/v4-3-final-lows`, #2128 #2129
+#2130 #2131 #2132). Listening now detaches the browser's cancel before the
+usage is settled when the reply will be saved (`onAnswered`, as narration
+does), so a cancel during the settle no longer loses a paid reply. A
+narration whose story or chapter was deleted before the job started settles
+as failed with the deleted reason instead of finishing empty, and one whose
+scenes were all deleted while it ran says so rather than "narrated
+already". Narration reads the key-free voice config before each chunk, so a
+lower cap, a price change or a removed key applies at the next paragraph
+rather than the next scene, and checks the scene is not in the trash before
+each chunk and after its last one (a trashed scene saves without a
+foreign-key failure). For the overlap between a post-expiry read and the
+pg-boss retry, shortening the read was chosen over a lock: once the queue
+ends the run (expiry, shutdown) a reply already arriving may take 45 seconds
+more (`STOPPED_READ_MS`), under the queue's 60-second first retry delay,
+which a test pins. A writer's Stop is not retried, so it keeps the full read
+(applying the limit there too was tried first and dropped in review: it
+lost slow replies already paid for). The
+player model gained `lookupFailed`, so a failed voice lookup in a browser
+with voices says so; a removed service voice leaves the voice list; and an
+ok start reply that cannot be read picks up the job from the jobs list
+rather than reporting a lost connection, and shows a "Start not confirmed"
+card when no job of that kind is running.
+
+v4.3.0 review round 4 fixes (2026-12-06, `fix/v4-3-review-r4`, #2123
+#2124 #2125 #2126). Narration named the missing piece rather than asking
+for a voice service when only the key or the base URL was missing (two
+messages, told apart by the base URL now carried on the resolved settings).
+For the spend cap, pricing rows saved with no price at the current price
+was tried first and dropped in review: it charges characters read on an
+earlier (perhaps free) service at the new service's price, so 500k
+characters on a local server would fill a $20 ElevenLabs cap at once. The
+rule kept is that the cap counts only spend made while a price was set, and
+the account page and help now say so. Narration stopped or expired
+mid-reply used to drop a reply already paid for: the job signal now aborts
+the request only until the service answers (`speakChunk` calls
+`onAnswered` before settling the usage, so a Stop during the settle does
+not cut the paid body), and the reply is read whole under its own idle
+timer and the shared 10-minute background deadline per chunk
+(`DRAIN_DEADLINE_MS`), saved, and the run stops on its next check. A small
+local reader was used rather than `keepWhole`, which only applies its
+deadline after the listener cancels and has no failure callback to await.
+Polish: a scene deleted before or during its turn leaves the progress
+total instead of counting as done; POST refuses an empty scope and the
+worker says "no text" rather than "narrated already" for a run whose
+scope had none when it began (an `empty` flag, not the final count, which
+also drops when every scene is deleted mid-run). In the player model, Next and Previous while paused now stay
+paused at the new paragraph (Play starts it), `canStop` decides when Stop
+is offered (also idle past paragraph 1 and failed), and a `noVoice` flag
+covers a browser with no voices whose service lookup failed or found
+nothing (the `serviceVoice` event says whether the lookup failed, so the
+component holds no flag; Play does nothing and the player says why). The slow-save and
+empty notes moved into a polite live region, and the listen e2e `settle()`
+waits for the editor's save indicator instead of a fixed 500 ms.
+
+v4.3.0 scene player state model (2026-12-06, `fix/v4-3-player-model`,
+#2111 #2114, part of #2110). Three review rounds running found a medium bug
+in the player's controls (#2088 Play reading unsaved text, #2100 Stop
+ignored during the save wait, #2111 a voice switch rewinding to paragraph
+1). Each came from control state spread over `ScenePlayer.svelte` (a
+`saving` flag, a `presses` counter, a `closed` flag, an await in `play()`)
+on top of the pure paragraph queue, so every fix patched one ordering and
+left the next. The queue in `src/lib/speech-queue.ts` became the whole
+player model instead: statuses loading, idle, saving, starting, playing,
+paused, failed and closed, the position, the chosen voice family and a
+turn, with every control and every answer (save landed, save slow, text
+read in, paragraph ended or failed, service voice looked up) as an event,
+and the side effects (unlock, flush the save, read the text in, speak,
+pause, resume, cancel) as data the runner carries out. The component now
+only dispatches and shows state. Rules picked: a service/device switch
+while reading or paused stops at the current paragraph and the next Play
+uses the new voice (simpler than continuing at once, which would need a
+fresh save wait from a select change); a switch to a device voice during
+the save wait starts at once, since a device voice needs no save; the save
+wait no longer runs out after five seconds, it only shows a note, so a
+paragraph is never asked for while the save holding it is in flight (the
+first bullet of #2110). The unit suite is table-driven over event
+sequences, with a "Stop wins from every status" table and an exhaustive
+walk over every four-event sequence checking invariants (one speak per
+step, speak only while playing and at the current turn). Also: a non-OK
+`/api/speech` reply now throws in `loadPlayerVoice`, so a 500 or 401 during
+the 409 refresh keeps the refusal instead of reading as "voice removed".
+From the review of that PR: Play from stopped carries the paragraph count of
+the editor's text, so Next and Previous work during the save wait even on the
+first Play after opening (the count is checked again once the save lands); a
+backend that throws turns into a paragraph failure; a device voice picked
+while the service voice is being looked up is kept; and the event walk also
+checks that the service voice reads nothing in before that turn's save
+landed and that a mid-reading switch keeps the place.
+
+v4.3.0 review round 3 fixes (2026-12-06, `fix/v4-3-review-r3`, #2112, #2113,
+#2115 to #2118, part of #2110). A spend cap with no price now refuses in
+`reserveSpeech` (listening answers 402 `no-price`, Test connection reads no
+sample) and makes narration unavailable, instead of silently not applying;
+changing service or server clears the price, so this is the case it guards.
+Releasing the reservation of a listener who left before the reply headers was
+weighed and not done: the request has reached the service by then, which may
+bill it, so the row stays and the help says such a paragraph is not saved.
+Narration marks a paragraph repeated within a scene as saved (it shares the
+chunk hash and the per-scene unique index), so it is bought once, left out of
+the estimate, and passes on its first reading's request id once; `made`
+counts only inserts. A story or chapter deleted mid-run ends the run as
+`deleted` with its own notice. An unexpected throw from the narrate service is
+retried by pg-boss and the last try settles as failed with a generic reason
+and a notice. Error bodies from the speech adapters are read through
+`readErrorBody`, at most 8 KB, and the connection is closed after. The
+listening abort listener is removed when the reply is refused as well as when
+it is kept; a reply passed straight through still keeps it, because
+cancelling the response body cannot close the connection while a read waits
+on the service (an async iterator queues `return()` behind a pending
+`next()`). Narrate stays focusable with `aria-disabled` while the estimate
+reloads after a 412. `account-voice.spec` signs in as `voice-e2e@example.com`. Follow-up lows from the PR review: a throw after a Stop or an expiry takes the stopped path rather than reporting a failure; `readErrorBody` drops a character the byte limit cuts; the deleted check runs before each paragraph bought (`scopeIsLive`, one query), so a trashed story stops buying within a paragraph; and the Voice page warns under the cap while there is no price, and the switch prompt says the cap stays.
+
+v4.3.0 review round 2 fixes (2026-12-06, `fix/v4-3-review-r2`, #2100 to
+#2107). Play now waits for the save only on a start from idle, and a press
+counter bumped by Stop, Next and Previous makes a Play that was waiting give
+up; Stop is pressable during that wait, and a switch to a device voice during
+it still plays. A chunk the listener leaves partway is no longer thrown away
+once the service has started answering: listening links the request's abort
+to the service connection only until the reply's headers arrive, and
+`keepWhole` reads the rest in the background when the body is cancelled,
+stopping (and closing the connection) past 32 MB or after the speech idle
+timeout, so the spend row, already settled at the headers, matches audio that
+is kept. With saving off, full or no bucket, a cancel still closes the
+connection, since there is nothing to keep. Narration keeps the old
+behaviour: its job signal ends the read. A spend cap of 0 is now a real cap.
+`speechServer` moved to `src/lib/speech-server.ts` so the account form, the
+account save, the scope voices and the hash share one same-server rule: a
+new path on the same host is now another server for the account too, and
+asks before clearing the key and voice. Narration that the queue ends on its
+last attempt notifies the writer. `saveChunk` queues the object's key for the
+deferred object sweep before writing it and takes it off after the row
+lands, which closes the orphan-object gap without a new table. The upgrade
+test now starts from v4.1.0 (139 migrations), and `speech_usage.scene_id`
+got an index (migration 0145).
+
+v4.3.0 review round 1 fixes (2026-12-06, `fix/v4-3-review-r1`, #2085 to
+#2093). The account Voice form now carries a hidden `voiceName` field beside
+the voice select: the select's `data-edits` names both fields, and an edit
+with no control of its name was pruned as gone, which dropped the name and
+showed the "no longer on this form" note at once. The voice list for the
+universe and story pickers moved off `testVoiceConnection` (which reads a
+billed sample on an OpenAI-compatible server) to `listServiceVoices`, which
+shares its setup and error wording but only lists, and the route now wants
+the `x-codex-speech` header. With no spend left on that path, it reads no
+time zone. Play with a service voice waits for the editor's pending
+autosave (at most five seconds, then it plays anyway and a changed
+paragraph stops with the usual note), so the hash the browser sends matches
+the saved scene; it never forces anything beyond the save that was already
+due. Listening resolves the voice without the key first
+(`resolveVoiceIdentity`) and decrypts it only on a saved-audio miss, then
+checks the decrypted settings still give the same voice key. The chunk hash
+now covers the normalised full base URL (`speechServer`), with the version
+bumped to `speech-v3`; audio saved under v2 is no longer found and the
+nightly sweep removes it once unused, which costs a writer one fresh read of
+each paragraph. `speakChunk` frees the reservation when the stop came
+before the request was sent. Narration treats a foreign-key failure on
+saving a chunk as the scene being deleted and moves on. Test connection now
+counts a sample the service took even when its audio was cut off, but an
+abort while reading the sample still frees the reservation (the probe
+throws and cannot say what was sent). The other job start endpoints return
+the job's title as review and narration do, and the scene and chapter draft
+flows use it. A second review pass added: the player is offered the service
+voice whenever a service and address are set, key or not (a miss without a
+key is the existing 400, worded for the missing key); `launchJob` bounds the
+start request with `AbortSignal.timeout` and always answers `onJobId`, so a
+prompt waiting on it can close; Test connection counts every sample sent when
+the probe throws (through a new `onSent` hook on the probe request), unless
+the failure shows nothing was read; the universe and story voice list asks a
+server that needs no key; and the account specs scope their locators to the
+Assistant's endpoint form.
+
+v4.3.0 polish after narration (2026-12-06, `fix/v4-3-lows`, #2069 #2080
+#2081). The Assistant's custom endpoint now explains an egress refusal the
+way the voices do: `advisedHttpRequest` wraps the guarded transport and
+rewrites an `EgressDeniedError` with `egressAdvice` for the refused URL, so
+chat (streamed and buffered), test connection, model discovery and the
+embeddings test all name the host and the admin setting; the chat and the
+synchronous endpoints pass that message through instead of their generic
+fallback. Only the production transport is wrapped, so a test seam's own
+transport is untouched. The job status, list and stop endpoints moved
+from `/api/assistant/` to `/api/jobs`, `/api/jobs/status` and
+`/api/jobs/stop` without the old paths kept, since only the app's own pages
+call them (no MCP tool, no documented API). The job kinds live once in
+`src/lib/job-kinds.ts`. A tab-started job used to carry the page's label
+("Narrating Chapter 2") until the jobs list renamed it to the list's title;
+the review and narration start endpoints now return that title (read back
+through `findRunningAssistantJobs`, so there is one naming rule) and
+`launchJob` labels the card with it. The other job kinds still rename on the
+next list read. Narration got a command palette entry for the open scene's
+chapter and the story, through a shared `narrate-modal` state like find and
+replace.
+
+v4.3.0 narrate a chapter or a story ahead of time (2026-12-06, `feat/tts-narrate`,
+#1758). One job per request iterating the scenes, not a parent fanning out
+per-scene jobs: the saved chunks already make it resumable (a retry, an
+expiry or a second run skips what was saved), the spend cap and the
+saved-audio limit have to stop the whole run at once, and Stop and the
+Background jobs list then deal with one job, as for the chapter draft. The
+cap path was pulled out of listening into `speakChunk` (tts/speak.ts) so both
+reserve, settle and free a request the same way. Progress is written to the
+running job's own `output` row in `pgboss.job` rather than a new table, since
+pg-boss replaces it on settling and the list already reads that table
+directly (pinned by an integration test); no migration. The job also checks
+the voice key and price the writer confirmed, as the search index does, so
+the cost shown is the cost charged. The limit is checked before each chunk
+so nothing is bought that cannot be saved. Deferred: an audiobook export,
+narrating a universe, and a narrate action outside story settings and the
+chapter menu (the command palette, say).
+
+v4.3.0 a voice per universe and story (2026-12-06, `feat/tts-scope-voice`,
+#1757). Stored as `{ voice }` in new `voice_config` columns on universes and
+stories (migration 0144) rather than under `llm_config`, since voice is
+independent of the Assistant and its mute. Resolution is a pure
+`layerVoice` beside the reads (`tts/scope-voice.ts`), story over universe over
+account like `layerModels`, but the whole voice wins rather than per field. A
+service voice remembers its service id, so one left behind when the account
+switches service is passed over to the next usable level (not straight to the
+account, so a universe voice set after the switch still counts), and the
+player shows why. The account's endpoint is stored with the voice and compared too (trailing
+slash and case ignored, a missing one read as the preset's), so a voice id is
+never sent to another server once the writer changes the base URL.
+Picking the stale placeholder or "Type a voice ID" with no id yet saves
+nothing (the action answers `saved: false`) rather than cancelling the
+submit client-side, which would drop a queued resend. A scene whose voice
+became a device voice while a service is connected gets a 409 from the chunk
+endpoint, so the player reads `/api/speech` again. `GET /api/speech` takes
+`?scene=` and the chunk endpoint resolves from the scene's story, so both
+agree and the hash check stays the 409 contract. A device voice choice is a
+name hint matched by name (then voiceURI) once the browser's list settles;
+it overrides the player's remembered pick until the writer picks in the
+player. The settings pickers list voices live through `GET /api/speech/voices`
+(the account's Test connection, not a stored list), with a typed id as the
+fallback; a voice kept from a service the account left shows as its own
+placeholder option, so choosing the inherit option is a change that clears
+it. Missing-key service voices fall back to the device voice with a
+notice, which the account-level default did silently before. The saved-audio
+sweep resolves each story's voice the same way (once per story), so audio
+saved in a story's or universe's voice is kept while that voice is chosen.
+
+v4.3.0 per-writer limit on saved audio (2026-12-06, `feat/tts-saved-audio-cap`,
+#1756). One instance-wide figure in `app_settings` (`saved_audio_limit`, bytes),
+set in Admin > Usage & storage beside the bucket it fills, with the plan
+editor's MB field helpers (`megabytesValue`, `parseMegabytesField`). Empty
+means no limit, matching "nobody has limits unless you set them" for
+self-hosting; 0 means never save. It is not a plan entitlement: plans hold
+image storage, and the issue asked for one default with a per-writer override
+later, so folding it into quotas (#858) is left for then. The check is a plain
+sum over `scene_audio_chunks.byte_size` before the chunk is made, with no lock:
+the worst case is two chunks at once taking a writer one chunk past the limit,
+which is cheaper than serializing saves. Over the limit the reply carries
+`x-speech-not-saved: limit` and the player shows a note under the controls
+without stopping; at 0 nothing is said, as with no bucket. So that a writer at
+the limit is not stuck for good, the nightly sweep also deletes any chunk not
+played for 90 days, even one still current: it is derived data and is made
+again on the next listen. The player's note says so and that the admin can
+raise the limit.
+
+v4.3.0 saved speech audio (2026-12-06, `feat/tts-saved-chunks`, #1755). One
+row per (scene, chunk hash) in `scene_audio_chunks` (migration 0143), the
+object in the asset bucket under `<prefix>/speech/<uuid>`. Keyed per scene
+rather than per writer: the same paragraph in two scenes is rare, and per scene
+makes every purge a plain delete by scene id; within a scene a repeated
+paragraph shares one row, so there is no chunk index column. The hash already
+covers provider, server, voice, model and format, so those are not stored either, and neither is
+a duration (not cheap to know for every format, and nothing reads it yet). On
+a miss the provider's stream is passed through a TransformStream that buffers
+it and hands the bytes over only from `flush`, which runs only when the
+upstream ended normally: an `interrupted` error, an abort or a cancel never
+reaches it, so a cut-off reply is never saved. The save (object, then row with
+on-conflict-do-nothing, object removed again if the row does not land) runs
+after the last byte is passed on, so the listener never waits for the bucket.
+A hit still runs every check up to the 409 (access, voice, hash), then plays
+from the bucket with the stored request id and no reservation; a row whose
+object is gone (a restore) is dropped and the chunk made again, which is why
+audio does not need the backup retention guarantee. Two exceptions keep the
+row: a bucket that fails to answer (logged; the chunk is made and not saved,
+so a bucket outage costs credits but never blocks listening), and a missing
+object while a bucket migration is pending (the copy may not have reached it
+yet; the chunk is made without saving rather than reading from the old
+bucket, which is simpler and only costs during the migration). A stored
+request id older than two hours is not passed on: it is unverified whether
+ElevenLabs refuses an old one or ignores it. Unused chunks: sweeping on
+save would put work on the autosave path, so the nightly unused-asset job
+runs `sweepUnusedSpeechAudio` first: for every scene with a chunk not played
+for 7 days, it cuts the scene's saved text in the writer's current voice and
+deletes those of its old chunks whose hash is not among them, queuing their
+objects in `pending_object_deletions`. The 7 days also cover a chunk saved for
+text newer than the body the sweep read, and a writer trying another voice
+for a few days. To avoid cutting every scene every night, only scenes saved
+since one of their stale chunks was made (`scenes.updated_at` past the chunk's
+`created_at`) or holding a chunk with another `voice_key` than the writer's
+current one are cut; `voice_key` is the hash of an empty text in the voice,
+so it changes with anything besides the text that the hash covers. A body
+change that keeps `updated_at` is not seen. Each writer and each scene is
+swept in its own try, so one failure does not stop the run. Purges: `dropSceneAudio` runs in `destroyScene` and
+`deleteStoryWithin` (which story, universe and account purges all go through)
+after the scene rows are locked; the account purge reads the queued audio
+(and any row left) after its universe purges, so a chunk saved while it
+waited is not missed, and removes those objects at once with its other keys. The scene
+foreign key cascades too, as a net for a path that forgets. The deleted-object
+sweep keeps a queued key a chunk row points at again, and the bucket migration
+copies audio objects. The cost estimate does not exist yet; `savedChunkHashes`
+is the helper #1758 will use to count only unsaved chunks. Voice per universe
+or story (#1757) will need the sweep to cut each scene in that scene's voice.
+
+v4.3.0 OpenAI-compatible speech adapter (2026-12-06,
+`feat/tts-openai-compatible`, #1759). A second speech provider,
+`openai-compatible` (`src/lib/server/tts/openai-speech.ts`), named for the
+protocol rather than a vendor: POST `{base}/v1/audio/speech` with `model`,
+`input`, `voice`, `response_format` and an optional `speed`, Bearer key only
+when one is saved (an empty Authorization header makes some local servers
+refuse). The base URL is taken with or without the trailing `/v1`, since
+OpenAI-style clients disagree on it. No request ids and no reported count:
+`requestId` is null and the characters billed are the input length, flagged
+as not reported. The per-request limit is OpenAI's documented 4096
+characters (`OPENAI_SPEECH_CHARACTER_LIMIT`). Voice discovery tries
+`GET /v1/audio/voices` and reads the shapes found in the wild:
+Kokoro-FastAPI's current `{voices: [{id, name}], default_voice}` and its
+legacy `{voices: ["..."]}`, Speaches' `{voices: [{name, language, id}]}`,
+plus `{data: [...]}` and a bare array; a 404/405/501, a web page or an odd
+shape count as "no list", and a 401 is a refused key. Formats are the six the
+protocol names, mapped to content types for a reply that says only
+octet-stream; pcm is not offered in the settings because it has no header
+and an audio element cannot play it. The provider interface gained an
+optional `probe` for services checked by trying them: Test connection lists
+the voices, then reads one two-sentence sample (the chosen voice, else the
+server's default voice, else the first listed, else `alloy`) and reports
+whether more than one piece arrived with no length up front (streams) or
+the whole file came at once, and, when the chosen format is refused with a
+plain 4xx, tries mp3 once to tell a missing format from another fault (two
+samples at most). A failed sample still returns the voices found. Settings:
+the preset table says which services take a base URL, need a key, type the
+voice and fix the formats. The base URL is part of the connection, so it
+changes only through `switchVoiceConnection` (renamed from
+`switchVoiceProvider`), with the same shown-connection 409 and `mayClear`
+check as the provider switch. Moving to another origin clears the key,
+voice, model and format and price (unlike the Assistant, which keeps typed
+prices across a port change: another port is often another server program
+with other voice names); a first URL or a new path clears nothing; a URL
+with a user name or password is refused. `onRealChange` and `urlParts` moved
+from `AccountAssistant.svelte` into `#lib/saved-form.svelte` for the Voice
+form's base URL box. An egress refusal is turned into advice by
+`egressAdvice` (`llm/egress.ts`): the host, and which admin setting to
+change for the policy in force. The Assistant still shows the guard's own
+message; it could use the same helper. Through the listen path from #1754:
+`speechCharacterLimit` and a new `speechContentType` cover the provider,
+`serviceVoiceFor` checks `connected` rather than `hasKey` so a keyless
+server plays, and the egress refusal uses `egressAdvice`. After review: the
+idle timeout is five minutes for a server on a private or local network
+(`endpointIsPrivate`) and 30 seconds otherwise, keyed on the address rather
+than the provider, since a CPU-bound local server may send nothing until a
+long paragraph is done; the chunk hash (`speech-v2`) now covers the provider
+and the origin of its address on both sides, so saved audio (#1755) cannot
+serve one server's voice for another's of the same name; the Test
+connection sample is reserved and recorded as speech usage (no scene) and
+skipped once the cap is reached; a voice list that fails for any reason but
+the key or the connection is treated as no list; the streaming guess also
+needs the audio to keep arriving after its first piece, and the page words
+it as a guess; a base URL with a query or fragment is refused; and the
+block-private advice warns that the allowlist must also hold every public
+service writers use.
+
+v4.3.0 listening in a service voice, streamed (2026-12-06, `feat/tts-stream`,
+#1754). The endpoint is a GET per chunk
+(`/api/scenes/[id]/speech/[chunk]?hash=&prev=`) and the server cuts the saved
+scene itself with the shared text prep, so it only ever synthesizes stored
+text; the browser's hash of the chunk it expects doubles as the check for
+unsaved edits (409, which the player words as "not saved yet"). Forcing a save
+before listening was the other option; the hash check was simpler, needs no
+hook into the autosave, and never touches the document. Collaborators are not
+a case here: scenes are owner-only (`ownedScene`), so the listener is always
+the owner and uses their own key and cap. Spend got its own small table
+(`speech_usage`, migration 0142) rather than a kind column on
+`assistant_usage`, whose columns are all token-shaped. The cap is monthly, in
+the writer's time zone from the `codex-tz` cookie as insights do, and the
+check is a reservation: under a per-account advisory lock the month's cost is
+summed and the request's row inserted before the request goes out, then
+settled with the `character-cost` count (or removed when the service refuses
+or is unreachable; a stop before the reply keeps it, since it may have been
+billed). The integration test holds the race open with a slow insert trigger,
+and fails with the lock taken out. On the client, fetch was chosen over
+pointing the audio element at the URL, because an element's error says
+nothing about why (cap, key, quota), and the messages had to be in plain
+words; playback then goes through Media Source Extensions where the browser
+supports the format (Chrome, Firefox, desktop Safari for MP3), else a Blob
+once the chunk is in (iOS Safari). That MSE path is not covered by the e2e
+test, which stubs playback and forces the Blob path. The next chunk is fetched
+once the current one has fully arrived, so it carries the current one's
+request id; a skip drops the fetched-ahead chunk and the continuity ids. The
+speech queue gained an optional `prepare(paragraphs)` and a paragraph index on
+`speak`, since one paragraph can be several server chunks. The egress idle
+timeout for speech is 30 seconds. Not verified: the `request-id` and
+`character-cost` headers on a live ElevenLabs reply (the docs were not
+reachable from the sandbox). `character-cost` may count credits rather than
+characters on Flash and Turbo (which bill fewer credits per character), so
+the figure stored and priced as characters needs checking against a live
+reply on each model. Review fixes in the same PR: a pause now holds a chunk
+that arrives or follows while paused; a 409 re-reads the Voice settings and
+retries once (a settings change in another tab otherwise read as "not
+saved"); the chunk GET needs an `x-codex-speech` header against cross-site
+navigation; only audio content types pass through; continuity ids are keyed
+by chunk hash so they survive a new Play; the account page shows this month's
+speech spend; Listen shows without the browser speech API when a service
+voice is set up.
+
+v4.3.0 Voice settings on the account (2026-12-06, `feat/tts-voice-settings`,
+#1753). A new `users.voice_config` jsonb column (migration 0141, renumbered
+after v4.2.0), beside `llm_config` rather than inside it, so the Assistant's switch
+and its saves never touch it; it goes with the users row on account deletion
+and no export reads it. One service per account: the provider id (null for
+the device voice only), its endpoint (fixed by the preset for ElevenLabs, so
+the OpenAI-compatible adapter can store a base URL there later), the key
+encrypted with `crypto.ts`, the default voice (id and name; absent is the
+device voice, whose choice stays on each device), model and format (absent is
+the service default, and saving the default stores nothing so the page can
+tell a choice from the default), price per 1,000 characters as typed, and a
+spend cap. The cap is monthly: one figure per calendar month across all
+listening (and later narration), enforced by #1754; it is kept apart from
+Assistant spend. The form follows the Assistant
+forms: the generic pieces (`savedForm`, `keyBox`, `changeConnection`,
+`heldBy`, `onConnectionChange`, `statusOf`) moved out of
+`AccountAssistant.svelte` unchanged into `#lib/saved-form.svelte`, and the
+Voice form uses them. A change of service is its own action
+(`switchVoiceProvider`) with the shown service and what the page counted as
+cleared (key, voice, model and format, price; the cap stays). Test connection
+saves the form first, then lists the voices, which fill the voice picker
+until the next change of service. `resolveVoiceSettings` hands #1754 the
+decrypted connection, voice, model, format, price and cap.
+
+v4.3.0 text-to-speech, device voices (2026-12-06, `feat/tts-device-voice`,
+#1750 #1751). The text prep reuses `markdownToPlainText` (the public renderer,
+so the \center/\indent/\page plugins already strip their markers and images
+already drop) after cutting `TODO:` lines with `findTodoLines`; mentions,
+comments and selection marks are not in `body_md`, so there was nothing else
+to strip. The chunk hash is SHA-256 over a stable JSON of the prepared text
+and voice options, with a small pure implementation (`src/lib/sha256.ts`)
+rather than `crypto.subtle`, which is missing on plain-http self-hosted
+origins (the same reason `text-hash.ts` is pure); `cyrb53` was too short for a
+cache key. The queue is a pure step function (state, event) -> (state,
+effects) with a turn counter so a late end or `interrupted` error from a
+cancelled utterance is ignored. Chunks were first packed greedily up to the
+limit, but an edit early in a scene then shifted every later boundary and
+changed every later hash, so each paragraph is now its own chunk (split only
+when over the limit). The device backend speaks a paragraph as sentence pieces
+of about 220 characters, since Chrome's online voices stop after about 15
+seconds of one utterance without an end event; on Android, where pause() drops
+the utterance, Pause cancels and Play restarts the paragraph. The player snapshots the paragraphs on each
+start from idle; edits made while it reads are heard after Stop and Play.
+Deferred on purpose: following along in the editor (the `boundary` event),
+starting from the cursor, and the server backend.
+
+v4.3.0 speech provider interface and ElevenLabs adapter (2026-12-06,
+`feat/tts-provider`, #1752). Server only, under `src/lib/server/tts/`. The
+interface follows the Assistant adapters: the connection (endpoint and key)
+and the egress-guarded transport are arguments, so nothing reaches the network
+around the guard and tests point the endpoint at a local fake server.
+`synthesize` resolves once the reply has started, with the audio as a web
+`ReadableStream`, the request id and the billed characters, read from the
+`request-id` (or `x-request-id`) and `character-cost` reply headers (falling
+back to the text length, flagged, when the count is missing). A connection
+that drops partway errors the stream with an `interrupted` error rather than
+ending it short, so a cut-off chunk can never be cached as whole; a stop the
+caller asked for surfaces as its abort instead, so it is never retried as a
+fault. Voices come from `/v2/voices`, paged, rather than `/v1/voices`, which
+stops answering past 500 voices in a workspace. ElevenLabs answers an
+exhausted quota with a 401, the same as a bad key, so the error code in the
+body is read before the status. Continuity ids are not sent to Eleven v3,
+which is not listed for request stitching. The ElevenLabs docs could not be
+fetched from the build sandbox. The endpoints and fields come from the
+official SDK package, but the SDK never names the success headers: the
+`request-id` and `character-cost` names come from search results quoting the
+docs and are unverified against a live reply, as are the per-model character
+limits. Check them once a key is set up.
 
 Settings layout milestone (2026-12-08, `staging/settings-layout`, milestone 27:
 #2220, #2222-#2225, #2231, #2237 and review issues). The account sidebar's

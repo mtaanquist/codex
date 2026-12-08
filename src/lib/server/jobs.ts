@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DATABASE_URL } from '$app/env/private';
 import type { EmailJob } from './token-email';
 import type { PatternScope, ReviewCategory } from '../review-shape';
+import type { JobKind } from '../job-kinds';
 import { db } from './db';
 import { markUniverseMentionsChanged } from './mentions.ts';
 
@@ -50,6 +51,8 @@ import {
 	EMBEDDINGS_SAVE_DELAY_SECONDS,
 	embeddingsSendOptions,
 	JOB_HEARTBEAT_SECONDS,
+	NARRATION_QUEUE,
+	narrationSendOptions,
 	universeIndexSendOptions
 } from './queues.ts';
 import {
@@ -59,6 +62,7 @@ import {
 } from './llm/embeddings/scene-index.ts';
 import { reviewScopeKey } from './review-runs.ts';
 import {
+	findJobTitle,
 	findRunningAssistantJobs,
 	stopAssistantJob,
 	type RunningAssistantJob
@@ -89,6 +93,7 @@ function getBoss(): Promise<PgBoss> {
 		await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+		await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		return boss;
 	})();
 	return starting;
@@ -531,6 +536,34 @@ export async function queueEmbeddingsIndex(input: {
 	}
 }
 
+// Queues the narration of a chapter or a whole story (see tts/narrate.ts).
+// The singleton key is the story, so a chapter and its story are never
+// narrated at once. expect is the voice and price of the estimate the writer
+// saw; timeZone sets the month the spend cap counts.
+export async function queueNarration(input: {
+	userId: string;
+	storyId: string;
+	chapterId?: string;
+	expect: { voiceKey: string; price: number | null };
+	timeZone: string;
+}): Promise<string | 'coalesced' | null> {
+	try {
+		const boss = await getBoss();
+		const jobId = await boss.send(NARRATION_QUEUE, input, {
+			singletonKey: `narrate:${input.storyId}`,
+			...narrationSendOptions(input.userId)
+		});
+		return jobId ?? 'coalesced';
+	} catch (error) {
+		logEvent('error', 'job.queue_failed', {
+			queue: NARRATION_QUEUE,
+			storyId: input.storyId,
+			...errorFields(error)
+		});
+		return null;
+	}
+}
+
 // Call after something that may give a universe its first scene text, such as
 // an import. Starts the universe's first index when the writer has embeddings
 // ready (see startAutoIndex); the worker's sweep does the same for anything
@@ -678,13 +711,11 @@ const JOB_QUEUES = {
 	arc: ASSISTANT_ENRICH_QUEUE,
 	details: ASSISTANT_ENRICH_QUEUE,
 	draft: ASSISTANT_DRAFT_QUEUE,
-	embeddings: EMBEDDINGS_INDEX_QUEUE
-} as const;
+	embeddings: EMBEDDINGS_INDEX_QUEUE,
+	narration: NARRATION_QUEUE
+} as const satisfies Record<JobKind, string>;
 
-export async function getAssistantJobState(
-	kind: keyof typeof JOB_QUEUES,
-	id: string
-): Promise<AssistantJobState> {
+export async function getAssistantJobState(kind: JobKind, id: string): Promise<AssistantJobState> {
 	const queue = JOB_QUEUES[kind];
 	try {
 		const boss = await getBoss();
@@ -776,6 +807,17 @@ export async function listRunningAssistantJobs(userId: string): Promise<RunningA
 	} catch (error) {
 		logEvent('error', 'job.list_failed', { userId, ...errorFields(error) });
 		return [];
+	}
+}
+
+// The signed-in writer's job's name in the jobs list (see findJobTitle); null
+// when it cannot be read.
+export async function runningJobTitle(userId: string, jobId: string): Promise<string | null> {
+	try {
+		return await findJobTitle(db, userId, jobId);
+	} catch (error) {
+		logEvent('error', 'job.list_failed', { userId, ...errorFields(error) });
+		return null;
 	}
 }
 

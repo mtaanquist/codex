@@ -4,7 +4,7 @@ import {
 	requireAssistantStory,
 	requireAssistantUniverse
 } from '#lib/server/llm/assistant-route';
-import { queueAssistantEnrich } from '#lib/server/jobs';
+import { queueAssistantEnrich, runningJobTitle } from '#lib/server/jobs';
 
 // Queues the background enrichment pass over a universe's entries (too long for
 // a request). From the universe surface it names the universe; from a story it
@@ -32,5 +32,5 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 	if (!jobId) error(503, 'Could not start the pass. Try again in a moment.');
 
-	return Response.json({ ok: true, jobId });
+	return Response.json({ ok: true, jobId, title: await runningJobTitle(userId, jobId) });
 };

@@ -274,6 +274,35 @@ describe('assistantSseResponse', () => {
 		expect(await listChat(db, userId, chatId)).toEqual([]);
 	});
 
+	it('tells the writer which host the egress guard refused and what to ask the admin', async () => {
+		await saveAccountLlmConfig(db, userId, {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced',
+			endpoint: 'http://127.0.0.1:9/v1',
+			apiKey: 'sk',
+			models: { chat: 'chat-model' },
+			toolCallBudget: 8
+		});
+		// The stub sends through the real guarded transport, which the default
+		// policy refuses for a loopback address before connecting.
+		providerSlot.current = {
+			...streamingProvider(async function* () {}),
+			chatStream: async function* (_req, conn, http) {
+				await http(`${conn.endpoint}/chat/completions`, { method: 'POST', headers: {} });
+				yield { type: 'done' };
+			}
+		};
+		const response = sse(new Request('http://localhost/api/assistant/chat', { method: 'POST' }));
+		const frames = parseFrames(await response.text());
+		expect(frames.at(-1)).toEqual({
+			type: 'error',
+			message: expect.stringMatching(
+				/^Codex is not allowed to connect to 127\.0\.0\.1, because it is on a private or local network\. Ask your site admin/
+			)
+		});
+	});
+
 	it('attaches a proposal to the stored reply', async () => {
 		const turns = [
 			{

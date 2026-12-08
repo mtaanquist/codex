@@ -16,14 +16,19 @@ import {
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { findRunningAssistantJobs, stopAssistantJob } from '../../src/lib/server/running-jobs';
+import {
+	findJobTitle,
+	findRunningAssistantJobs,
+	stopAssistantJob
+} from '../../src/lib/server/running-jobs';
 import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
-	EMBEDDINGS_INDEX_QUEUE
+	EMBEDDINGS_INDEX_QUEUE,
+	NARRATION_QUEUE
 } from '../../src/lib/server/queues';
 
 // Against a real pg-boss, because the list reads its job table directly: this
@@ -33,7 +38,8 @@ const ASSISTANT_QUEUES = [
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_DRAFT_QUEUE,
-	EMBEDDINGS_INDEX_QUEUE
+	EMBEDDINGS_INDEX_QUEUE,
+	NARRATION_QUEUE
 ];
 let pool: pg.Pool;
 
@@ -120,6 +126,24 @@ describe('findRunningAssistantJobs', () => {
 		await boss.fetch(EMBEDDINGS_INDEX_QUEUE);
 		expect(await stopAssistantJob(db, boss, userId, id!)).toBe(true);
 		expect((await boss.getJobById(EMBEDDINGS_INDEX_QUEUE, id!))?.state).toBe('cancelled');
+	});
+
+	it('lists a narration as its own kind, named for its story and chapter', async () => {
+		const [chapter] = await db
+			.insert(chapters)
+			.values({ storyId, position: 1, title: 'The Tidewall' })
+			.returning({ id: chapters.id });
+		const id = await send(NARRATION_QUEUE, { userId, storyId, chapterId: chapter.id });
+		expect(await findRunningAssistantJobs(db, userId)).toMatchObject([
+			{ id, kind: 'narration', storyId, chapterId: chapter.id, title: 'Saltglass: The Tidewall' }
+		]);
+		// The start endpoint names the job the same way, so its card keeps one name.
+		expect(await findJobTitle(db, userId, id!)).toBe('Saltglass: The Tidewall');
+		expect(await findJobTitle(db, otherId, id!)).toBeNull();
+		// Stop in Background jobs cancels it.
+		await boss.fetch(NARRATION_QUEUE);
+		expect(await stopAssistantJob(db, boss, userId, id!)).toBe(true);
+		expect((await boss.getJobById(NARRATION_QUEUE, id!))?.state).toBe('cancelled');
 	});
 
 	it('lists a scene draft as its own kind, named for the scene', async () => {

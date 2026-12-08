@@ -4,7 +4,7 @@ import { db } from '#lib/server/db';
 import { characters } from '#lib/server/db/schema';
 import { inLiveUniverse } from '#lib/server/universe-scope';
 import { readAssistantPayload, requireAssistantUniverse } from '#lib/server/llm/assistant-route';
-import { queueAssistantArc } from '#lib/server/jobs';
+import { queueAssistantArc, runningJobTitle } from '#lib/server/jobs';
 import { isUuid } from '#lib/slug';
 
 // Queues a rewrite of one character's arc across the universe's stories, a
@@ -41,5 +41,5 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 	if (!jobId) error(503, 'Could not start writing the arc. Try again in a moment.');
 
-	return Response.json({ ok: true, jobId });
+	return Response.json({ ok: true, jobId, title: await runningJobTitle(userId, jobId) });
 };

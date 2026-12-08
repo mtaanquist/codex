@@ -52,6 +52,9 @@ import { browseEnabled } from '#lib/server/settings';
 import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
 import { modelsFromForm, scopeModelSettings } from '#lib/server/llm/scope-models';
 import { formText } from '#lib/server/validation';
+import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
+import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
+import { voiceView } from '#lib/server/tts/settings';
 import { isCoverColor } from '#lib/entity-color';
 import { normaliseLanguage } from '#lib/writing-languages';
 import { readPreferencesForm } from '#lib/assistant-preferences';
@@ -108,6 +111,7 @@ const SECTIONS = [
 	'publish',
 	'review',
 	'assistant',
+	'voice',
 	'export',
 	'drafts',
 	'history',
@@ -173,6 +177,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 			? await scopeModelSettings(db, locals.user!.id, { storyId: story.id })
 			: null,
 		assistantPreferencesShown: preferencesShown,
+		// The Voice section's picker.
+		voiceSettings:
+			params.section === 'voice'
+				? await scopeVoiceSettings(db, locals.user!.id, { storyId: story.id })
+				: null,
 		// The content warnings the preferences set a limit on, in list order.
 		contentWarnings: preferencesShown
 			? (await liveWarnings(db)).map(({ slug, name, merged }) => ({ slug, name, merged }))
@@ -327,6 +336,15 @@ export const actions: Actions = {
 		const { story } = await ownedStory(params.id, locals.user!.id);
 		await saveStoryLlmOverride(db, story.id, { models: modelsFromForm(await request.formData()) });
 		return { action: 'assistant-models', saved: true };
+	},
+	saveVoice: async ({ request, params, locals }) => {
+		const { story } = await ownedStory(params.id, locals.user!.id);
+		const read = scopeVoiceFromForm(await request.formData(), await voiceView(db, locals.user!.id));
+		if (!read.ok) return fail(400, { action: 'voice', message: read.reason });
+		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
+		if ('unchanged' in read) return { action: 'voice', saved: false };
+		await saveScopeVoice(db, { storyId: story.id }, read.voice);
+		return { action: 'voice', saved: true };
 	},
 	savePreferences: async ({ request, params, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);

@@ -683,15 +683,17 @@ estimates it from the characters streamed so far.
 The Usage page (`/account/usage`, #2224; `accountUsage` in
 `#lib/server/account-usage.ts`) lists `assistant_usage` in one section per
 source: Assistant (every role but `embeddings`) and Embeddings (role
-`embeddings`). Each section has its thirty-day totals and cost phrase
+`embeddings`), and `speech_usage` as a third, Voice (#2248). Each section has its thirty-day totals and cost phrase
 (`usageTotalPhrase`) and a list of 50 rows a page, paged by its own query
-parameter (`?assistant=N`, `?embeddings=N`), each row priced on the server with
-`usageRowCostUsd`. A row with no stored price falls back to the Assistant's
+parameter (`?assistant=N`, `?embeddings=N`, `?voice=N`), each token row
+priced on the server with `usageRowCostUsd`. A row with no stored price falls back to the Assistant's
 price list for Assistant rows and to the embeddings price for Embeddings rows,
 never across. Each source has its own loader (`USAGE_LOADERS`) and a `unit`
-the page reads its counts by, so narration joins as a third source in #2248
-without going through `assistant_usage`. The Assistant page
-keeps only a link to it. Spend caps are per run (`SpendMeter`) and do not read
+the page reads its counts by: Voice reads `speech_usage` (`recentSpeechUsage`
+in `tts/usage.ts`) in `characters`, each row at the cost stored on it when it
+was read, and its total says when some rows had no price. The Assistant and
+Voice pages keep only a link to it; Voice still shows this month's characters
+and cost under its spend cap, since the cap counts the calendar month. Spend caps are per run (`SpendMeter`) and do not read
 this table, so splitting the list changes no cap.
 
 The tool-call budget is a writer-set value in `users.llm_config`, not a
@@ -1885,7 +1887,7 @@ nothing once a fingerprint is stored.
 
 A review job writes its progress to `assistant_review_runs` (one row per
 pg-boss job id, a jsonb state: phase, scenes completed, current scene, counts,
-and the failure list). The job-status endpoint reads it while the job runs, so
+and the failure list). The job status endpoint (`/api/jobs/status`) reads it while the job runs, so
 the review window can show where the pass is; a retry of the same job after a
 worker restart reads it too and skips the scenes already handled, unless the
 settings key recorded in it (see below) differs from the retry's, in which case
@@ -2537,7 +2539,7 @@ calls the gateway, which proxies through the egress guard.
   discarded. A row the writer discards mid-run is passed over, and does not
   stop the job; while a scene's request is out the run checks its row every
   few seconds, and a row discarded meanwhile calls that request off as a
-  writer's stop. The job-status poll reports scenes settled out of scenes
+  writer's stop. The job status poll (`/api/jobs/status`) reports scenes settled out of scenes
   asked for (`chapterDraftProgress`), which the activity card and the
   Background jobs list show, and the notice says how many scenes were
   drafted and why the run ended when it ended early.

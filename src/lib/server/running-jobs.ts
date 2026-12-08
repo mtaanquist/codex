@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { JobKind } from '../job-kinds.ts';
 import type { PgBoss } from 'pg-boss';
 import type { Database } from './auth.ts';
 import { isUuid } from '../slug.ts';
@@ -15,7 +16,8 @@ import {
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
-	EMBEDDINGS_INDEX_QUEUE
+	EMBEDDINGS_INDEX_QUEUE,
+	NARRATION_QUEUE
 } from './queues.ts';
 
 // The writer's Assistant jobs that have not settled yet, so a page that loads
@@ -25,7 +27,7 @@ import {
 
 export type RunningAssistantJob = {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind: JobKind;
 	mode: 'full' | 'continuity';
 	storyId: string | null;
 	chapterId: string | null;
@@ -84,7 +86,7 @@ export async function findRunningAssistantJobs(
 		select id, name, data, created_on from pgboss.job
 		where name in (
 			${ASSISTANT_REVIEW_QUEUE}, ${ASSISTANT_SUMMARIES_QUEUE}, ${ASSISTANT_ENRICH_QUEUE},
-			${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}
+			${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}, ${NARRATION_QUEUE}
 		)
 			and state in ('created', 'retry', 'active')
 			and data @> ${JSON.stringify({ userId })}::jsonb
@@ -108,7 +110,9 @@ export async function findRunningAssistantJobs(
 						? ('draft' as const)
 						: row.name === EMBEDDINGS_INDEX_QUEUE
 							? ('embeddings' as const)
-							: ('review' as const),
+							: row.name === NARRATION_QUEUE
+								? ('narration' as const)
+								: ('review' as const),
 		data: row.data,
 		startedAt: new Date(row.created_on).toISOString()
 	}));
@@ -240,6 +244,19 @@ export async function findRunningAssistantJobs(
 	return out;
 }
 
+// The name the jobs list shows a job under, so the tab that starts it can
+// name it the same way from the start. Null when the job is not listed
+// (already settled, say).
+export async function findJobTitle(
+	db: Database,
+	userId: string,
+	jobId: string
+): Promise<string | null> {
+	return (
+		(await findRunningAssistantJobs(db, userId)).find((job) => job.id === jobId)?.title ?? null
+	);
+}
+
 // Stops one of the writer's unsettled Assistant jobs, so a run that hangs does
 // not hold its scope until it expires. Cancelling frees the queue's key at
 // once; the worker sees the cancel at its next heartbeat and aborts the run,
@@ -257,7 +274,7 @@ export async function stopAssistantJob(
 		where id = ${jobId}::uuid
 			and name in (
 				${ASSISTANT_REVIEW_QUEUE}, ${ASSISTANT_SUMMARIES_QUEUE}, ${ASSISTANT_ENRICH_QUEUE},
-				${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}
+				${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}, ${NARRATION_QUEUE}
 			)
 			and state in ('created', 'retry', 'active')
 			and data @> ${JSON.stringify({ userId })}::jsonb

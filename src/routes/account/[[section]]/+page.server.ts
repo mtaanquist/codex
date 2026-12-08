@@ -55,6 +55,7 @@ import {
 	CONNECTION_CLEARS
 } from '#lib/server/llm/config';
 import { CONNECTION_CLEAR_PHRASE } from '#lib/assistant-connection';
+import { VOICE_CLEAR_PHRASE } from '#lib/voice-connection';
 import { listPhrase } from '#lib/format';
 import { discoverModels, testAccountConnection } from '#lib/server/llm/models';
 import {
@@ -147,6 +148,14 @@ import {
 	setMcpAccountEnabled
 } from '#lib/server/mcp/settings';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
+import {
+	saveVoiceSettings,
+	testVoiceConnection,
+	VOICE_CLEARS,
+	voiceView
+} from '#lib/server/tts/settings';
+import { speechSpendThisMonth } from '#lib/server/tts/usage';
+import { normaliseSpeechProviderId, SPEECH_PRESETS } from '#lib/server/tts/presets';
 
 const NEEDS_PASSWORD_TO_DISCONNECT = 'Set a password first, then you can disconnect this.';
 
@@ -239,6 +248,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			'notifications',
 			'pagesetup',
 			'assistant',
+			'voice',
 			'invites',
 			'apps',
 			'activity',
@@ -315,7 +325,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		reviewAreaLimitMin: MIN_REVIEW_AREA_BUDGET,
 		reviewAreaLimitMax: MAX_REVIEW_AREA_BUDGET,
 		// Only the Usage page reads it; each source pages through its own
-		// ?assistant=N, ?embeddings=N (zero-based, newest first).
+		// ?assistant=N, ?embeddings=N, ?voice=N (zero-based, newest first).
 		usage:
 			params.section === 'usage'
 				? await accountUsage(
@@ -337,6 +347,13 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		})),
 		embeddings,
 		embeddingProviders: EMBEDDING_PRESETS,
+		// The Voice section: the speech service settings without the key, and
+		// the services on offer.
+		voice: await voiceView(db, user.id),
+		// What listening has cost this calendar month, in the writer's zone.
+		voiceSpend: await speechSpendThisMonth(db, user.id, requestTimeZone(cookies)),
+		speechProviders: SPEECH_PRESETS,
+		secretsAvailable: secretsAvailable(),
 		// The search index of each universe. With embeddings off, only the
 		// indexed ones, so their passages can still be deleted.
 		embeddingIndexes: (await embeddingIndexStatus(db, user.id)).filter(
@@ -620,6 +637,50 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 		return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
 	}
 	return { notice: await embeddingsNotices(userId, result) };
+}
+
+// The service the Voice form was shown with ('' for none), as on the
+// Assistant forms.
+function shownVoiceConnection(data: FormData) {
+	return {
+		shownProvider: data.has('voiceShownProvider')
+			? formText(data, 'voiceShownProvider')
+			: undefined,
+		shownEndpoint: data.has('voiceShownEndpoint') ? formText(data, 'voiceShownEndpoint') : undefined
+	};
+}
+
+// Save the Voice form; null when it saved. Only the posted fields are
+// written. Test connection submits the same form and saves it first.
+async function saveVoiceForm(userId: string, data: FormData) {
+	// A blank box clears the figure; anything else must be an amount.
+	const usd = (name: string): number | null | undefined | 'invalid' => {
+		if (!data.has(name)) return undefined;
+		const raw = formText(data, name).trim();
+		if (!raw) return null;
+		const value = Number(raw);
+		return Number.isFinite(value) && value >= 0 ? value : 'invalid';
+	};
+	const price = usd('voicePrice');
+	const cap = usd('voiceSpendCap');
+	if (price === 'invalid' || cap === 'invalid') {
+		return fail(400, { scope: 'voice', message: 'Enter an amount in dollars, or leave it blank.' });
+	}
+	const posted = (name: string) => (data.has(name) ? formText(data, name) : undefined);
+	const result = await saveVoiceSettings(db, userId, {
+		apiKey: formText(data, 'voiceApiKey'),
+		voiceId: posted('voice'),
+		voiceName: posted('voiceName'),
+		model: posted('voiceModel'),
+		format: posted('voiceFormat'),
+		pricePer1kCharsUsd: price,
+		spendCapUsd: cap,
+		...shownVoiceConnection(data)
+	});
+	if (!result.ok) {
+		return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
+	}
+	return null;
 }
 
 export const actions: Actions = {
@@ -999,6 +1060,65 @@ export const actions: Actions = {
 			scope: 'embeddings-test',
 			dimensions: result.dimensions,
 			...(saved.notice ? { message: saved.notice } : {})
+		};
+	},
+	saveVoice: async ({ request, locals }) => {
+		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
+		return refused ?? { scope: 'voice', saved: true };
+	},
+	// A change of voice service or base URL, on its own, like
+	// switchAssistantConnection.
+	switchVoiceConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await saveVoiceSettings(db, locals.user!.id, {
+			provider: normaliseSpeechProviderId(data.get('voiceProvider')),
+			endpoint: data.has('voiceEndpoint') ? formText(data, 'voiceEndpoint') : undefined,
+			...shownVoiceConnection(data),
+			mayClear: mayClear(data, VOICE_CLEARS),
+			signal: request.signal
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
+		}
+		const cleared = (result.cleared ?? []).map((kind) => VOICE_CLEAR_PHRASE[kind]);
+		const phrase = listPhrase(cleared);
+		return {
+			scope: 'voice',
+			saved: true,
+			...(cleared.length > 0
+				? {
+						message: `Saved. ${phrase[0].toUpperCase()}${phrase.slice(1)} ${cleared.length === 1 ? 'was' : 'were'} cleared because the service or its address changed.`
+					}
+				: {})
+		};
+	},
+	// Lists the service's voices, which also shows whether the key works. A
+	// server checked by trying it also reads a short sample (see probeSummary).
+	testVoice: async ({ request, locals, cookies }) => {
+		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
+		if (refused) return refused;
+		const result = await testVoiceConnection(db, locals.user!.id, {
+			signal: request.signal,
+			timeZone: requestTimeZone(cookies)
+		});
+		const voices = (result.voices ?? []).map((voice) => ({
+			id: voice.id,
+			name: voice.name,
+			category: voice.category ?? ''
+		}));
+		// Not a fail(): the save landed, and only a success reloads the page data.
+		// A failed sample still brings the voices the server listed.
+		if (!result.ok) {
+			return {
+				scope: 'voice-test',
+				message: result.reason,
+				...(voices.length > 0 ? { found: voices } : {})
+			};
+		}
+		return {
+			scope: 'voice-test',
+			voices,
+			...(result.summary ? { summary: result.summary } : {})
 		};
 	},
 	discoverAssistantModels: async ({ locals }) => {

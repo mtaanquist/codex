@@ -16,6 +16,7 @@ import {
 } from '#lib/activity.svelte';
 import type { PatternScope, ReviewCategory } from '#lib/review-shape';
 import { withQuery } from '#lib/href';
+import type { JobKind } from '#lib/job-kinds';
 
 // Asks the Assistant to review one scene inline. Stages comments and suggested
 // edits, then opens the review page when anything was staged. An empty category
@@ -73,11 +74,13 @@ export async function reviewSceneWithAssistant(
 // Why a job never got a job id. 'network' means the request never landed;
 // 'rejected' means the server refused to queue it (including the duplicate that
 // is coalesced into a run already going). The message is what the server said,
-// so a caller can show it rather than guessing.
+// so a caller can show it rather than guessing. unconfirmed: the server said
+// yes but its answer could not be read, so the job may be running.
 export type JobStartFailure = {
 	reason: 'network' | 'rejected';
 	status?: number;
 	message: string;
+	unconfirmed?: boolean;
 };
 
 // Handed the queued job id so a caller can follow the job's own progress
@@ -91,6 +94,33 @@ export type JobIdHandler = (jobId: string | null, failure?: JobStartFailure) => 
 // picked up instead. The
 // caller supplies the endpoint, its payload, the activity labels, and the
 // fallback messages for a network blip and a server rejection.
+// How long starting a background job may take before the page gives up on
+// the answer. Queuing is quick; this only bounds a request that hangs.
+const START_TIME_LIMIT_MS = 30_000;
+export const UNCONFIRMED_START_MESSAGE =
+	'The site did not confirm that it started. If it did, it shows in Background jobs in a moment.';
+export const START_NOT_CONFIRMED_LABEL = 'Start not confirmed';
+export const NOT_RUNNING_MESSAGE =
+	'The site did not confirm the start, and nothing like it is running now. Try again.';
+
+// Whether a running job is over what a start asked for. A job over a
+// universe carries no story or chapter (see findRunningAssistantJobs), so a
+// start naming a story in it counts as a match. Otherwise the story, chapter
+// and scene must be the same, a missing chapter meaning the whole story (a
+// chapter review and a story review are different jobs), and so must the
+// mode when the start names one (a continuity check is not a full review).
+export function sameScope(job: JobScope, scope: JobScope | undefined): boolean {
+	if (!scope) return true;
+	if (scope.mode && scope.mode !== (job.mode ?? 'full')) return false;
+	if (job.universeId) return !scope.universeId || scope.universeId === job.universeId;
+	if (scope.universeId) return false;
+	return (
+		(!scope.storyId || scope.storyId === job.storyId) &&
+		(scope.chapterId ?? null) === (job.chapterId ?? null) &&
+		(scope.sceneId ?? null) === (job.sceneId ?? null)
+	);
+}
+
 async function launchJob(opts: {
 	url: string;
 	payload: unknown;
@@ -102,18 +132,44 @@ async function launchJob(opts: {
 	// Refusals the caller shows itself, through onJobId: no failure card.
 	quietStatuses?: number[];
 }): Promise<void> {
-	let response: Response;
-	try {
-		response = await fetch(opts.url, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(opts.payload)
-		});
-	} catch {
+	const lost = () => {
 		const message = 'Check your connection and try again.';
 		opts.onJobId?.(null, { reason: 'network', message });
 		flashActivity('failed', opts.failLabel, message);
+	};
+	let response: Response;
+	let body: { jobId?: string | null; title?: string | null } = {};
+	try {
+		// Covers reading the reply too, so a caller waiting on onJobId (a prompt
+		// that stays open while it starts) is always answered.
+		response = await fetch(opts.url, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(opts.payload),
+			signal: AbortSignal.timeout(START_TIME_LIMIT_MS)
+		});
+	} catch {
+		lost();
 		return;
+	}
+	if (response.ok) {
+		try {
+			body = await response.json();
+		} catch {
+			// The server said yes, so the job may well be running: its card is
+			// picked up from the jobs list rather than a failure shown. With no
+			// such job running, a card says the start was not confirmed.
+			opts.onJobId?.(null, {
+				reason: 'network',
+				message: UNCONFIRMED_START_MESSAGE,
+				unconfirmed: true
+			});
+			const running = await resumeRunningJobs();
+			if (!running.some((job) => job.kind === opts.kind && sameScope(job, opts.track.scope))) {
+				flashActivity('done', START_NOT_CONFIRMED_LABEL, NOT_RUNNING_MESSAGE);
+			}
+			return;
+		}
 	}
 	if (!response.ok) {
 		const message = await apiErrorMessage(response, opts.startFallback);
@@ -129,10 +185,14 @@ async function launchJob(opts: {
 		flashActivity('failed', opts.failLabel, message);
 		return;
 	}
-	const { jobId } = (await response.json()) as { jobId: string | null };
+	const jobId = typeof body?.jobId === 'string' ? body.jobId : null;
+	const title = typeof body?.title === 'string' ? body.title : null;
 	if (jobId) opts.onJobId?.(jobId);
 	else opts.onJobId?.(null, { reason: 'rejected', message: opts.startFallback });
-	await trackJob({ jobId, kind: opts.kind, ...opts.track });
+	// A job the server names is labelled as the jobs list labels it, so the card
+	// does not change name when the list is next read (see resumeRunningJobs).
+	const named = title ? jobLabels(opts.kind, opts.track.scope?.mode ?? 'full', `"${title}"`) : {};
+	await trackJob({ jobId, kind: opts.kind, ...opts.track, ...named });
 }
 
 // Queues a whole-chapter or whole-story review (a background job, too long to
@@ -293,6 +353,33 @@ export async function startEmbeddingsIndex(opts: {
 	});
 }
 
+// Queues the narration of a chapter or a whole story and tracks it in the
+// activity center. expect is the voice and price of the estimate the writer
+// confirmed: the server refuses with 412 when they no longer match, which
+// onJobId hears and no failure card shows.
+export async function startNarration(opts: {
+	storyId: string;
+	chapterId?: string;
+	label: string;
+	expect: { voiceKey: string; price: number | null };
+	onJobId?: JobIdHandler;
+}): Promise<void> {
+	await launchJob({
+		url: '/api/speech/narrate',
+		payload: { storyId: opts.storyId, chapterId: opts.chapterId, expect: opts.expect },
+		kind: 'narration',
+		onJobId: opts.onJobId,
+		quietStatuses: [412],
+		failLabel: `Could not narrate ${opts.label}`,
+		startFallback: 'Could not start narrating.',
+		track: {
+			...jobLabels('narration', 'full', opts.label),
+			scope: { storyId: opts.storyId, chapterId: opts.chapterId },
+			href: resolve('/stories/[id]', { id: opts.storyId })
+		}
+	});
+}
+
 // Where a scene's draft shows: the scene in Write, with the draft open in the
 // Assistant panel.
 export function sceneDraftPath(storyId: string, sceneId: string): ResolvedPathname {
@@ -331,8 +418,18 @@ export async function startSceneDraft(opts: {
 	if (!response.ok) {
 		return { ok: false, message: await apiErrorMessage(response, 'Could not start the draft.') };
 	}
-	const { jobId } = (await response.json()) as { jobId: string };
-	return { ok: true, jobId, done: followSceneDraft({ ...opts, jobId }) };
+	const { jobId, title } = (await response.json()) as { jobId: string; title?: string | null };
+	return {
+		ok: true,
+		jobId,
+		done: followSceneDraft({ ...opts, jobId, label: named(title, opts.label) })
+	};
+}
+
+// The label for a job the server names: as the jobs list labels it, so the
+// card does not change name when the list is next read (see resumeRunningJobs).
+function named(title: string | null | undefined, label: string): string {
+	return title ? `"${title}"` : label;
 }
 
 // Follows a scene draft's job in the activity center, for one just started or
@@ -390,8 +487,12 @@ export async function startChapterDraft(opts: {
 	if (!response.ok) {
 		return { ok: false, message: await apiErrorMessage(response, 'Could not start the draft.') };
 	}
-	const { jobId, skipped } = (await response.json()) as { jobId: string; skipped: unknown[] };
-	void followChapterDraft({ ...opts, jobId });
+	const { jobId, skipped, title } = (await response.json()) as {
+		jobId: string;
+		skipped: unknown[];
+		title?: string | null;
+	};
+	void followChapterDraft({ ...opts, jobId, label: named(title, opts.label) });
 	return { ok: true, jobId, skipped: skipped.length };
 }
 
@@ -416,7 +517,7 @@ export function followChapterDraft(opts: {
 // ("your story", or a quoted title for a job picked up after a reload); a
 // summary pass started from the panel needs none.
 function jobLabels(
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings',
+	kind: JobKind,
 	mode: 'full' | 'continuity',
 	label?: string
 ): { runningLabel: string; doneLabel: string; failedLabel: string } {
@@ -425,6 +526,13 @@ function jobLabels(
 			runningLabel: `Drafting ${label}...`,
 			doneLabel: `Draft of ${label} ready`,
 			failedLabel: `Could not draft ${label}`
+		};
+	}
+	if (kind === 'narration') {
+		return {
+			runningLabel: `Narrating ${label}...`,
+			doneLabel: `Finished narrating ${label}`,
+			failedLabel: `Could not finish narrating ${label}`
 		};
 	}
 	if (kind === 'embeddings') {
@@ -481,10 +589,10 @@ function jobLabels(
 	};
 }
 
-// A job the server still has queued or running (GET /api/assistant/jobs).
+// A job the server still has queued or running (GET /api/jobs).
 export type RunningJob = JobScope & {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind: JobKind;
 	mode: 'full' | 'continuity';
 	title: string;
 	startedAt?: string;
@@ -492,15 +600,16 @@ export type RunningJob = JobScope & {
 
 // Picks up the writer's unfinished Assistant jobs after a page load, so their
 // activity cards and the story's run note come back. Jobs this tab already
-// follows are skipped by trackJob.
-export async function resumeRunningJobs(): Promise<void> {
+// follows are skipped by trackJob. Returns the jobs found (none when the list
+// could not be read).
+export async function resumeRunningJobs(): Promise<RunningJob[]> {
 	let jobs: RunningJob[];
 	try {
-		const response = await fetch('/api/assistant/jobs');
-		if (!response.ok) return;
+		const response = await fetch('/api/jobs');
+		if (!response.ok) return [];
 		jobs = ((await response.json()) as { jobs: RunningJob[] }).jobs;
 	} catch {
-		return;
+		return [];
 	}
 	for (const job of jobs) {
 		const { id, kind, mode, title, storyId, chapterId, sceneId, universeId } = job;
@@ -521,11 +630,14 @@ export async function resumeRunningJobs(): Promise<void> {
 							? chapterDraftPath(storyId, chapterId)
 							: kind === 'embeddings'
 								? EMBEDDINGS_INDEX_PATH
-								: undefined
+								: kind === 'narration' && storyId
+									? resolve('/stories/[id]', { id: storyId })
+									: undefined
 		});
 		// One this tab started itself gets its title in the background jobs list.
 		labelJob(id, labels.runningLabel);
 	}
+	return jobs;
 }
 
 // How soon a tab coming back into view checks for new jobs again.

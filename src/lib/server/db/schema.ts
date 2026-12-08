@@ -91,6 +91,10 @@ export const users = pgTable('users', {
 	// The Assistant's BYO endpoint, key (encrypted at rest), and per-role
 	// models; see #lib/server/llm/config.ts.
 	llmConfig: jsonb('llm_config').notNull().default({}),
+	// The writer's own speech service (provider, key encrypted at rest), default
+	// voice, model, format, price and spend cap; see #lib/server/tts/settings.ts.
+	// Separate from llm_config: the Assistant's switch does not cover it.
+	voiceConfig: jsonb('voice_config').notNull().default({}),
 	// Theme, content width, autocomplete mode, entity underline toggle, etc.
 	preferences: jsonb('preferences').notNull().default({}),
 	// The account's default print/PDF page setup; stories may override per
@@ -232,6 +236,10 @@ export const universes = pgTable(
 		// and under a story's own: { models }. Normalised in
 		// #lib/server/llm/config.ts.
 		llmConfig: jsonb('llm_config').notNull().default({}),
+		// The voice chosen to read this universe, laid over the account's
+		// default and under a story's own: { voice }. Normalised in
+		// #lib/server/tts/scope-voice.ts.
+		voiceConfig: jsonb('voice_config').notNull().default({}),
 		// The auto-created home for one-off stories outside any universe; at
 		// most one per owner, made lazily the first time it is needed.
 		standalone: boolean('standalone').notNull().default(false),
@@ -332,6 +340,9 @@ export const stories = pgTable(
 		// Per-story Assistant overrides (the mute, model choices); merged over
 		// users.llm_config in #lib/server/llm/config.ts.
 		llmConfig: jsonb('llm_config').notNull().default({}),
+		// The voice chosen to read this story, laid over the universe's and the
+		// account's: { voice }. See #lib/server/tts/scope-voice.ts.
+		voiceConfig: jsonb('voice_config').notNull().default({}),
 		// Per-story overrides of the owner's editor preferences; keys absent
 		// here fall back to users.preferences at load time.
 		preferences: jsonb('preferences').notNull().default({}),
@@ -1846,6 +1857,78 @@ export const assistantUsage = pgTable(
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(table) => [index('assistant_usage_user_idx').on(table.userId, table.createdAt)]
+);
+
+// One row per request sent to the writer's speech service (listening to a
+// scene in a service voice). Written before the request goes out, as a
+// reservation the monthly spend cap counts, and settled with the billed count
+// once the service answers; an error reply removes it. Metadata only: the text
+// read is never stored.
+export const speechUsage = pgTable(
+	'speech_usage',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		sceneId: uuid('scene_id').references(() => scenes.id, { onDelete: 'set null' }),
+		provider: text('provider').notNull(),
+		model: text('model').notNull(),
+		voiceId: text('voice_id').notNull(),
+		characters: integer('characters').notNull(),
+		// True until the service reported its own count: the count is the text
+		// length sent.
+		estimated: boolean('estimated').notNull().default(true),
+		// The writer's price per 1,000 characters when the request was sent, and
+		// the cost at it. Null when no price was set: the characters still count,
+		// but nothing is priced.
+		pricePer1kCharsUsd: doublePrecision('price_per_1k_chars_usd'),
+		costUsd: doublePrecision('cost_usd'),
+		requestId: text('request_id'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		index('speech_usage_user_idx').on(table.userId, table.createdAt),
+		// Every scene delete sets scene_id to null through this foreign key.
+		index('speech_usage_scene_idx').on(table.sceneId)
+	]
+);
+
+// Audio a speech service made for one chunk of a scene, saved in the asset
+// bucket so listening again costs nothing (see tts/saved-audio.ts). Filed
+// under the chunk hash, which covers the prepared text, voice, model and
+// format; one row serves every place the same text appears in the scene.
+// Derived data: not exported, and a restore that finds the object gone makes
+// it again.
+export const sceneAudioChunks = pgTable(
+	'scene_audio_chunks',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		// Purges queue the object before the scene goes; the cascade only
+		// catches a path that forgot to.
+		sceneId: uuid('scene_id')
+			.references(() => scenes.id, { onDelete: 'cascade' })
+			.notNull(),
+		hash: text('hash').notNull(),
+		// The voice the chunk was read in (voiceKey in tts/chunk-hash.ts), so the
+		// unused-audio sweep finds chunks of a voice no longer used without
+		// cutting every scene.
+		voiceKey: text('voice_key').notNull(),
+		storageKey: text('storage_key').notNull().unique(),
+		contentType: text('content_type').notNull(),
+		byteSize: integer('byte_size').notNull(),
+		requestId: text('request_id'),
+		characters: integer('characters').notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		uniqueIndex('scene_audio_chunks_scene_hash_idx').on(table.sceneId, table.hash),
+		index('scene_audio_chunks_user_idx').on(table.userId, table.lastUsedAt)
+	]
 );
 
 // One degraded outcome in a review run: a scene whose pass threw, a scene the

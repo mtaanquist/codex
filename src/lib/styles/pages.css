@@ -712,6 +712,13 @@
 	background-position: right 12px center;
 	padding-right: 32px;
 }
+/* A compact select for a toolbar row (the scene player's voice list). */
+.select.sm {
+	padding: 5px 28px 5px 8px;
+	background-position: right 9px center;
+	border-radius: var(--radius-sm);
+	font-size: var(--text-sm);
+}
 .settings-actions {
 	display: flex;
 	justify-content: flex-end;

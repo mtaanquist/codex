@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { scheduleObjectDeletions } from './assets.ts';
+import { dropSceneAudio } from './tts/saved-audio.ts';
 import {
 	assistantChatMessages,
 	assistantChatSummaries,
@@ -136,6 +137,8 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 		await tx.delete(notes).where(eq(notes.storyId, storyId));
 	}
 
+	// Saved speech audio is queued for the object sweep before its scenes go.
+	await dropSceneAudio(tx, sceneIds);
 	// Scenes reference chapters, so scenes first.
 	await tx.delete(scenes).where(eq(scenes.storyId, storyId));
 	await tx.delete(chapters).where(eq(chapters.storyId, storyId));

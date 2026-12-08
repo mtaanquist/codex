@@ -485,7 +485,8 @@ primitive's own class too, but do not copy the pattern.
   (see "Setting rows" above). `.input.short` caps a field for a short value (a display name,
   a pen name, a handle) at 36ch instead of the full column. `.input.sm` is the
   compact field at the top of a popover (the chat list search, the command
-  menu filter, the context picker search). The focus ring
+  menu filter, the context picker search). `.select.sm` is its select twin, for a
+  compact pick inside a toolbar row (the scene player's voice list). The focus ring
   (accent border plus `--accent-soft` glow) comes from the shared rule;
   never redefine it.
 - `.slider` (`primitives.css`) is a range input for a bounded value that is
@@ -538,8 +539,8 @@ primitive's own class too, but do not copy the pattern.
   plain save. A button without `formaction` posts to the form's own action
   and counts as a plain save.
 - The account Assistant forms (Identity, Endpoint, Models per role with its
-  Tune window, Embeddings) are the exception: they save with a Save button
-  (`savedForm` in `AccountAssistant.svelte`), because autosaving forms whose
+  Tune window, Embeddings) and the account Voice form are the exception: they
+  save with a Save button (`savedForm` in `#lib/saved-form.svelte`), because autosaving forms whose
   fields belong to a provider and base URL kept losing edits to timing races.
   A save posts only the fields edited (an `input` or `change` event) since the
   form last loaded or saved, plus the connection it was shown with in hidden
@@ -567,19 +568,24 @@ primitive's own class too, but do not copy the pattern.
   connection and press Save again." Discard changes (shown only with unsaved
   changes) builds the form again, after reloading the page data when the last
   save had no answer. Leaving the page or the section with unsaved changes
-  asks first (`holdsLeaving`, called before the page's autosave flush); a
-  link that stays on the same path does not. A save
+  asks first, once for all sections together (`leaveGuard` over each section's
+  `leaveState`, called before the page's autosave flush); a link that stays on
+  the same path does not. A save
   carrying a key posts the connection shown when the key box was first typed
   into (`keyBox`), so a key is only stored for the connection it was typed
   under. Tune's Done hands the fields edited in the window to the Models form
   as unsaved changes (hidden fields, and "(not saved)" on the role's line);
   Cancel, Escape and a click outside ask before discarding the window's
-  changes. The provider select and the custom base URL box have no `name`: a
+  changes. The provider select and the custom base URL box (Assistant, Embeddings,
+  and the Voice form for an OpenAI-compatible server) have no `name`: a
   change of either is its own step (`changeConnection`), posted to its own
-  action (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only
+  action (`switchAssistantConnection`, `switchEmbeddingsConnection`, `switchVoiceConnection`) with only
   the new provider and base URL and the ones the page showed (read before any
   question), and the server refuses it with a 409 if those are no longer
-  stored. It is turned down while the forms it clears (Endpoint and Models;
+  stored. A base URL box applies when it loses focus or on Enter
+  (`onRealChange` in `#lib/saved-form.svelte`, which waits out the moment
+  kit's focus reset blurs it; `urlParts` tells a new server from a new path).
+  It is turned down while the forms it clears (Endpoint and Models;
   Embeddings) hold unsaved changes or a save ("Save or discard your changes
   first."); a base URL turned down this way is not kept in the box, which goes
   back to the stored URL, and the note names the typed one ("..., then enter
@@ -683,7 +689,7 @@ focus mode does not also fire), and focus returns to the opener on close
 unless something run from the dialog moved it on purpose. A backdrop click
 closes only when nothing is unsaved. Every modal uses the action
 (`CommandPalette`, `ImportStoryModal`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`,
-`ClearReviewsModal`, `ReviewDecideModal`,
+`ClearReviewsModal`, `ReviewDecideModal`, `NarrateModal`,
 `PenNamePrompt`); `QuickNote` is a floating card, not a modal, and keeps its
 own focus return. A search modal keeps focus in its box and drives the
 results with `role="combobox"` and `aria-activedescendant` (the options are
@@ -1203,7 +1209,7 @@ Shared composites: `AppBar`, `SettingsShell`, `SettingsNavItem`, `DocsShell`, `A
 
 Single-purpose surfaces: `Landing`, `CommandPalette`,
 `SceneEditor`, `StoryPreview`, `NoteEditor`, `RevisionPreview`,
-`ExportPanel`, `AssistantPanel`, `AssistantCommandMenu`, `AssistantModelMenu`, `ScopeModels`, `AssistantContextPicker`, `CoauthorPanel`,
-`ReviewWorkspace`, `ReviewEditor`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`,
+`ExportPanel`, `AssistantPanel`, `AssistantCommandMenu`, `AssistantModelMenu`, `ScopeModels`, `ScopeVoice`, `AssistantContextPicker`, `CoauthorPanel`,
+`ReviewWorkspace`, `ReviewEditor`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`, `NarrateModal`,
 `EntityEditor`,
 `EntityCard`, `RelationshipWeb`, `SceneBoard`, `StoryBoard`.

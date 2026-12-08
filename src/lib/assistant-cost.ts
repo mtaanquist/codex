@@ -147,6 +147,12 @@ export function usageTotalPhrase(
 		}
 		if (cost === null || row.unreported > 0) partial = true;
 	}
+	return costTotalPhrase(total, known, partial);
+}
+
+// A period's cost as a phrase: null when nothing in it could be priced (known
+// false), and a note when part of it could not (partial).
+export function costTotalPhrase(total: number, known: boolean, partial: boolean): string | null {
 	if (!known) return null;
 	const amount = 'about $' + total.toFixed(2);
 	if (!partial) return amount;

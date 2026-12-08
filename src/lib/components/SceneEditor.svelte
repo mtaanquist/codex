@@ -41,6 +41,9 @@
 	import { searchScopeChanged, type WiderSearch } from '#lib/editor-search-scope';
 	import EditorToolbar from './EditorToolbar.svelte';
 	import CoauthorPanel from './CoauthorPanel.svelte';
+	import ScenePlayer from './ScenePlayer.svelte';
+	import { deviceSpeechAvailable } from '#lib/speech-device';
+	import { loadPlayerVoice } from '#lib/speech-server';
 	import SceneConflictBanner from './SceneConflictBanner.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
@@ -199,6 +202,14 @@
 	function toggleCoauthor() {
 		coauthorOpen = !coauthorOpen;
 	}
+
+	// Listen: the player that reads the scene aloud with the device's voices or
+	// the writer's service voice.
+	// Offered where the browser has a speech API, which is known after mount, or
+	// failing that where the writer has a service voice set up.
+	let speechAvailable = $state(false);
+	let listenOpen = $state(false);
+	let listenButton = $state<HTMLButtonElement>();
 
 	// The editor owns the value after mount; the page keys this component by
 	// scene id, so a different scene means a fresh instance.
@@ -667,6 +678,14 @@
 	const flushTitle = autosave.flushSoon;
 
 	onMount(() => {
+		speechAvailable = !compact && deviceSpeechAvailable();
+		if (!compact && !speechAvailable) {
+			loadPlayerVoice(sceneId)
+				.then(({ service }) => {
+					if (service && !tornDown) speechAvailable = true;
+				})
+				.catch(() => {});
+		}
 		// The page keys the editor by scene, so this one stays on its scene.
 		const mountedSceneId = sceneId;
 		view = new EditorView({
@@ -799,7 +818,22 @@
 			{onToggleCommandMarkers}
 			onCoauthor={assistantContinuation && storyId ? toggleCoauthor : undefined}
 			coauthorActive={coauthorOpen}
+			onListen={speechAvailable ? () => (listenOpen = !listenOpen) : undefined}
+			listenActive={listenOpen}
+			bind:listenButton
 		/>
+		{#if listenOpen}
+			<ScenePlayer
+				{sceneId}
+				getText={() => (view ? storedText(view.state).text : '')}
+				saveFirst={autosave.flush}
+				language={writingLanguage}
+				onClose={() => {
+					listenOpen = false;
+					listenButton?.focus();
+				}}
+			/>
+		{/if}
 		{#if coauthorOpen}
 			<CoauthorPanel
 				getView={() => view}

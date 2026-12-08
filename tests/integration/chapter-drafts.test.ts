@@ -50,7 +50,8 @@ const jobs = vi.hoisted(() => ({
 	getAssistantJobState: vi.fn(async () => 'running'),
 	reviewJobState: vi.fn(),
 	queueSceneMentions: vi.fn(async () => undefined),
-	stopRunningAssistantJob: vi.fn(async () => true)
+	stopRunningAssistantJob: vi.fn(async () => true),
+	runningJobTitle: vi.fn(async () => null)
 }));
 vi.mock('#lib/server/jobs', () => jobs);
 
@@ -89,7 +90,7 @@ const { deleteChapter, trashScene } = await import('../../src/lib/server/scene-l
 const { mergeScenes } = await import('../../src/lib/server/scene-split-merge');
 const chapterRoute = await import('../../src/routes/api/assistant/draft/chapter/+server');
 const decideRoute = await import('../../src/routes/api/assistant/draft/[id=uuid]/+server');
-const statusRoute = await import('../../src/routes/api/assistant/job-status/+server');
+const statusRoute = await import('../../src/routes/api/jobs/status/+server');
 
 // Every prompt the stub was sent. Each request is answered "Draft N."; a hook
 // runs while request N is being written, and may throw.

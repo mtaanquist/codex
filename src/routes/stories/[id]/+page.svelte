@@ -15,6 +15,8 @@
 	import { assistantIntent } from '#lib/assistant.svelte';
 	import { openReviewModal } from '#lib/review-modal.svelte';
 	import ReviewModal from '#lib/components/ReviewModal.svelte';
+	import NarrateModal from '#lib/components/NarrateModal.svelte';
+	import { closeNarrate, narrateModal, openNarrate } from '#lib/narrate-modal.svelte';
 	import FindReplaceModal from '#lib/components/FindReplaceModal.svelte';
 	import { openFindReplace } from '#lib/find-replace.svelte';
 	import type { WiderSearch } from '#lib/editor-search-scope';
@@ -660,6 +662,25 @@
 		rowMenu = null;
 		assistantIntent.pending = { kind: 'draft-chapter', chapterId };
 	}
+
+	// What the narrate prompt is open for (a chapter, or the whole story with
+	// no chapter), from a chapter's row menu or the command palette.
+	function narrateChapter(chapterId: string) {
+		closeRowMenu(true);
+		openNarrate(chapterId);
+	}
+	const narrating = $derived.by(() => {
+		if (!narrateModal.open || data.revisionPreview) return null;
+		if (!narrateModal.chapterId) return { chapterId: undefined, label: `"${data.story.title}"` };
+		const index = data.chapters.findIndex((chapter) => chapter.id === narrateModal.chapterId);
+		return index < 0 ? null : { chapterId: narrateModal.chapterId, label: chapterNames[index] };
+	});
+	// A request the page cannot show (a revision previewed, a chapter that is
+	// gone) is dropped, so it does not open later on its own.
+	$effect(() => {
+		if (narrateModal.open && !narrating) closeNarrate();
+	});
+	onDestroy(() => closeNarrate());
 	// The Assistant tab shows: the account has it on, or it is off but drafts
 	// it wrote before still wait here.
 	const assistantTab = $derived(data.assistant.tabEnabled || data.assistant.draftsWaiting);
@@ -1454,6 +1475,16 @@
 			rowMenu = null;
 			openFindReplace({ chapterId });
 		}}
+		onNarrateChapter={data.revisionPreview ? undefined : narrateChapter}
+	/>
+{/if}
+
+{#if narrating}
+	<NarrateModal
+		storyId={data.story.id}
+		chapterId={narrating.chapterId}
+		label={narrating.label}
+		onClose={closeNarrate}
 	/>
 {/if}
 
