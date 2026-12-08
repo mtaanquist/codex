@@ -14,7 +14,7 @@ import {
 } from '../import-document-structure';
 import type { ImportedAsset, ImportedFreeformNote, ImportPlan } from '../import-markdown';
 import { extensionFor } from './media-types';
-import { decodeCharRefs, parseAo3Bodies, type Ao3Work } from './import-ao3';
+import { ao3Series, decodeCharRefs, parseAo3Bodies, type Ao3Work } from './import-ao3';
 
 // Builds an ImportPlan from a Word (.docx) or EPUB (.epub) manuscript: convert
 // the document to markdown blocks, let detectStructure guess chapters and
@@ -552,6 +552,14 @@ function buildAo3Plan(
 	plan.story.descriptionMd = md(work.summaryHtml);
 	plan.story.isAdult = rating.some((value) => value === 'Explicit' || value === 'Mature');
 	plan.freeformNotes = notes;
+	// A story is in one series here, so a work in several joins the first.
+	const [series, ...others] = ao3Series(work.tags);
+	if (series) plan.story.series = { title: series.title, number: series.number || null };
+	for (const other of others) {
+		plan.problems.push(
+			`The work is also part ${other.number} of "${other.title}". A story can be in only one series, so it joins "${series.title}".`
+		);
+	}
 	return plan;
 }
 

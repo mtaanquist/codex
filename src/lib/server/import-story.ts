@@ -39,6 +39,7 @@ import {
 	universeFandom,
 	type ListKind
 } from './tags';
+import { importSeriesOutcome, seriesForImport, SERIES_TITLE_MAX } from './series';
 import { cleanTagName, MAX_FANDOMS, MAX_GENRES, MAX_TAGS, tagSlug } from '../story-tags';
 
 // Turns a parsed story zip into a new story in the chosen universe. The
@@ -66,6 +67,10 @@ export type ImportPreview = {
 	waitingDraftCount: number;
 	assetCount: number;
 	assetsConfigured: boolean;
+	// The series the story goes into: one of the universe's, or a new one.
+	// Null when the file names none, or the story cannot go into it (a
+	// problem then says why).
+	series: { title: string; number: number | null; isNew: boolean } | null;
 	problems: string[];
 };
 
@@ -166,6 +171,16 @@ export async function previewImport(
 		if (reason === undefined) throw err;
 		problems.unshift(reason);
 	}
+	let series: ImportPreview['series'] = null;
+	if (plan.story.series) {
+		const { title, number } = plan.story.series;
+		const outcome = await importSeriesOutcome(db, universe.id, title);
+		if (outcome === 'join' || outcome === 'create') {
+			series = { title: title.trim(), number, isNew: outcome === 'create' };
+		} else {
+			problems.push(seriesProblem(title, outcome, 'will be'));
+		}
+	}
 	const assetsConfigured = (await effectiveAssetConfig(db)) !== null;
 	const limits = await accountLimits(db, universe.ownerId);
 	const maxImage = imageLimit(limits);
@@ -204,8 +219,20 @@ export async function previewImport(
 		waitingDraftCount: plan.waitingDrafts?.length ?? 0,
 		assetCount: plan.assets.length,
 		assetsConfigured,
+		series,
 		problems
 	};
+}
+
+function seriesProblem(
+	title: string,
+	outcome: 'ambiguous' | 'invalid',
+	tense: 'will be' | 'was'
+): string {
+	const not = tense === 'was' ? 'was not' : 'will not be';
+	return outcome === 'ambiguous'
+		? `More than one series here is named "${title.trim()}", so the story ${not} put in one.`
+		: `The series name "${title.trim()}" cannot be used (a series name can be at most ${SERIES_TITLE_MAX} characters), so the story ${not} put in a series.`;
 }
 
 export type ImportResult = {
@@ -372,6 +399,23 @@ export async function runImport(
 						assistantNotes: plan.story.assistantNotes ?? null
 					})
 					.returning({ id: stories.id });
+				if (plan.story.series) {
+					const target = await seriesForImport(tx, universe, plan.story.series.title);
+					if (target.id === null) {
+						problems.push(seriesProblem(plan.story.series.title, target.outcome, 'was'));
+					} else {
+						// The reading number is the sort key; ties go to the older story.
+						// Without one the story goes at the end.
+						await tx.execute(sql`
+							update stories set series_id = ${target.id},
+								position_in_series = coalesce(${plan.story.series.number}::int, (
+									select coalesce(max(position_in_series), 0) + 1
+									from stories where series_id = ${target.id}
+								))
+							where id = ${story.id}
+						`);
+					}
+				}
 				if (checkedTags.ok) {
 					const { skipped } = await setStoryTags(tx, story.id, checkedTags.tags);
 					for (const name of skipped) {

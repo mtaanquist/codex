@@ -1,0 +1,239 @@
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { eq } from 'drizzle-orm';
+import { strFromU8, unzipSync, zipSync } from 'fflate';
+import pg from 'pg';
+import * as schema from '../../src/lib/server/db/schema';
+import { series, stories, universes, users } from '../../src/lib/server/db/schema';
+import {
+	buildStoryZip,
+	buildUniverseExport,
+	gatherStory,
+	type AssetLoader
+} from '../../src/lib/server/export';
+import { parseStoryZip, type ImportPlan } from '../../src/lib/import-markdown';
+import { previewImport, runImport } from '../../src/lib/server/import-story';
+import { createSeries, listSeries, setStorySeries } from '../../src/lib/server/series';
+import type { Database } from '../../src/lib/server/auth';
+import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { zipBytes } from '../../src/lib/server/zip-stream';
+
+let pool: pg.Pool;
+let db: Database;
+let ownerId: string;
+let universe: typeof universes.$inferSelect;
+
+const noAssets: AssetLoader = async () => [];
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	pool = new pg.Pool({ connectionString: TEST_DATABASE_URL });
+	db = drizzle(pool, { schema });
+	await migrate(db, { migrationsFolder: 'drizzle' });
+});
+
+afterAll(async () => {
+	await pool.end();
+});
+
+beforeEach(async () => {
+	await pool.query('truncate table series, scenes, chapters, stories, universes, users cascade');
+	const [owner] = await db
+		.insert(users)
+		.values({ email: 'series-io@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
+		.returning();
+	ownerId = owner.id;
+	[universe] = await db.insert(universes).values({ ownerId, name: 'Mythos' }).returning();
+});
+
+async function story(title: string, universeId = universe.id) {
+	const [row] = await db
+		.insert(stories)
+		.values({ universeId, ownerId, title, slug: `${title.toLowerCase()}-${universeId}` })
+		.returning();
+	return row;
+}
+
+async function newSeries(title: string, descriptionMd: string | null = null) {
+	const created = await createSeries(db, ownerId, universe.id, { title, descriptionMd });
+	if (!created?.ok) throw new Error('series not created');
+	return created.id;
+}
+
+async function universeZip() {
+	const bytes = await zipBytes((await buildUniverseExport(db, universe, noAssets)).entries);
+	const files = unzipSync(bytes);
+	return { files, text: (path: string) => strFromU8(files[path]) };
+}
+
+// One story folder of a universe archive, zipped on its own as the import takes it.
+function storyFolder(files: Record<string, Uint8Array>, dir: string): Uint8Array {
+	return zipSync(
+		Object.fromEntries(
+			Object.entries(files)
+				.filter(([name]) => name.startsWith(dir))
+				.map(([name, data]) => [name.slice(dir.length), data])
+		)
+	);
+}
+
+async function seriesOf(universeId: string) {
+	return (await listSeries(db, universeId)).map((row) => ({
+		title: row.title,
+		descriptionMd: row.descriptionMd,
+		stories: row.stories.map((s) => s.title)
+	}));
+}
+
+describe('universe export', () => {
+	it('writes a file per series and names it in each story', async () => {
+		const saga = await newSeries('Saga', 'The first saga.');
+		const twin = await newSeries('Saga', 'A second series with the same title.');
+		const [one, two, three] = [await story('One'), await story('Two'), await story('Three')];
+		await setStorySeries(db, ownerId, two.id, saga);
+		await setStorySeries(db, ownerId, one.id, saga);
+		await setStorySeries(db, ownerId, three.id, twin);
+
+		const zip = await universeZip();
+		expect(zip.text('series/saga.md')).toBe('---\ntitle: "Saga"\n---\nThe first saga.');
+		expect(zip.text('series/saga-2.md')).toBe(
+			'---\ntitle: "Saga"\n---\nA second series with the same title.'
+		);
+		expect(zip.text('stories/two/story.md')).toContain(
+			'series: "Saga"\nseries-position: "1"\nseries-file: "series/saga.md"'
+		);
+		expect(zip.text('stories/one/story.md')).toContain(
+			'series: "Saga"\nseries-position: "2"\nseries-file: "series/saga.md"'
+		);
+		expect(zip.text('stories/three/story.md')).toContain(
+			'series: "Saga"\nseries-position: "1"\nseries-file: "series/saga-2.md"'
+		);
+	});
+
+	it('round-trips series and order through the story import', async () => {
+		const saga = await newSeries('The Long Road', 'Three books.');
+		const books = [await story('Dawn'), await story('Noon'), await story('Dusk')];
+		for (const book of books) await setStorySeries(db, ownerId, book.id, saga);
+		const zip = await universeZip();
+		expect(zip.text('series/the-long-road.md')).toContain('Three books.');
+
+		// Into another universe, last book first.
+		const [target] = await db.insert(universes).values({ ownerId, name: 'Copy' }).returning();
+		const into = { id: target.id, ownerId };
+		for (const dir of ['stories/dusk/', 'stories/dawn/', 'stories/noon/']) {
+			const imported = await runImport(db, into, parseStoryZip(storyFolder(zip.files, dir)));
+			expect(imported.problems).toEqual([]);
+		}
+		expect(await seriesOf(target.id)).toEqual([
+			{ title: 'The Long Road', descriptionMd: null, stories: ['Dawn', 'Noon', 'Dusk'] }
+		]);
+
+		// Into a universe that has the series already, which keeps its description.
+		const [again] = await db.insert(universes).values({ ownerId, name: 'Again' }).returning();
+		await createSeries(db, ownerId, again.id, {
+			title: 'The Long Road',
+			descriptionMd: 'Kept.'
+		});
+		await runImport(
+			db,
+			{ id: again.id, ownerId },
+			parseStoryZip(storyFolder(zip.files, 'stories/noon/'))
+		);
+		expect(await seriesOf(again.id)).toEqual([
+			{ title: 'The Long Road', descriptionMd: 'Kept.', stories: ['Noon'] }
+		]);
+	});
+});
+
+describe('story export and import', () => {
+	it('carries the series title and reading number in story.md', async () => {
+		const saga = await newSeries('Saga');
+		const [one, two] = [await story('One'), await story('Two')];
+		await setStorySeries(db, ownerId, one.id, saga);
+		await setStorySeries(db, ownerId, two.id, saga);
+		const built = await buildStoryZip(two, await gatherStory(db, two), noAssets);
+		const text = strFromU8(unzipSync(await zipBytes(built.entries))['two/story.md']);
+		expect(text).toContain('series: "Saga"\nseries-position: "2"\n');
+		expect(text).not.toContain('series-file');
+
+		const alone = await story('Alone');
+		const plain = await buildStoryZip(alone, await gatherStory(db, alone), noAssets);
+		expect(strFromU8(unzipSync(await zipBytes(plain.entries))['alone/story.md'])).not.toContain(
+			'series'
+		);
+	});
+
+	it('leaves the story out of a series when two here share its title', async () => {
+		await newSeries('Saga');
+		await newSeries('Saga');
+		const plan = parseStoryZip(
+			zipSync({ 'x/story.md': new TextEncoder().encode('---\ntitle: "X"\nseries: "Saga"\n---\n') })
+		);
+		const preview = await previewImport(db, { id: universe.id, ownerId }, plan);
+		expect(preview.series).toBeNull();
+		expect(preview.problems).toContain(
+			'More than one series here is named "Saga", so the story will not be put in one.'
+		);
+		const imported = await runImport(db, { id: universe.id, ownerId }, plan);
+		expect(imported.problems).toContain(
+			'More than one series here is named "Saga", so the story was not put in one.'
+		);
+		const [row] = await db.select().from(stories).where(eq(stories.id, imported.storyId));
+		expect(row.seriesId).toBeNull();
+		expect(await db.select().from(series)).toHaveLength(2);
+	});
+
+	it('leaves the story out of a series whose name is too long', async () => {
+		const plan = parseStoryZip(
+			zipSync({
+				'x/story.md': new TextEncoder().encode(
+					`---\ntitle: "X"\nseries: "${'a'.repeat(201)}"\n---\n`
+				)
+			})
+		);
+		const imported = await runImport(db, { id: universe.id, ownerId }, plan);
+		expect(imported.problems.some((p) => p.includes('at most 200 characters'))).toBe(true);
+		expect(await db.select().from(series)).toHaveLength(0);
+	});
+});
+
+describe('AO3 series line', () => {
+	// The plan an AO3 download gives for "Part N of The Series" (see
+	// import-document.test.ts for the parsing).
+	const ao3Plan = (title: string, number: number): ImportPlan => ({
+		story: {
+			title,
+			author: null,
+			brief: null,
+			descriptionMd: '',
+			series: { title: 'The Series', number }
+		},
+		chapters: [{ title: null, scenes: [{ title: null, status: null, bodyMd: 'Prose.' }] }],
+		unfiled: [],
+		notes: [],
+		assets: [],
+		problems: []
+	});
+
+	it('creates the series once and orders the parts by their numbers', async () => {
+		const into = { id: universe.id, ownerId };
+		const preview = await previewImport(db, into, ao3Plan('Part Three', 3));
+		expect(preview.series).toEqual({ title: 'The Series', number: 3, isNew: true });
+		await runImport(db, into, ao3Plan('Part Three', 3));
+		expect((await previewImport(db, into, ao3Plan('Part One', 1))).series).toEqual({
+			title: 'The Series',
+			number: 1,
+			isNew: false
+		});
+		await runImport(db, into, ao3Plan('Part One', 1));
+		expect(await seriesOf(universe.id)).toEqual([
+			{ title: 'The Series', descriptionMd: null, stories: ['Part One', 'Part Three'] }
+		]);
+		const rows = await db.select().from(stories);
+		expect(rows.map((r) => [r.title, r.positionInSeries]).sort()).toEqual([
+			['Part One', 1],
+			['Part Three', 3]
+		]);
+	});
+});

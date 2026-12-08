@@ -236,3 +236,82 @@ export async function reorderSeries(
 		return { ok: true } as const;
 	});
 }
+
+/** A story's series title and reading number, or null when it is in none. */
+export async function storySeriesPlace(
+	db: Database,
+	storyId: string
+): Promise<{ title: string; number: number } | null> {
+	const result = await db.execute(sql`
+		select s.title, (
+			select count(*) from stories o
+			where o.series_id = st.series_id and o.deleted_at is null and o.id <> st.id
+				and (o.position_in_series, o.created_at, o.id)
+					< (st.position_in_series, st.created_at, st.id)
+		)::int + 1 as number
+		from stories st join series s on s.id = st.series_id
+		where st.id = ${storyId}
+	`);
+	const row = result.rows[0] as { title: string; number: number } | undefined;
+	return row ? { title: row.title, number: Number(row.number) } : null;
+}
+
+/** The ids of the universe's series with exactly this title. */
+export async function seriesIdsByTitle(
+	db: Database | Tx,
+	universeId: string,
+	title: string
+): Promise<string[]> {
+	const rows = await db
+		.select({ id: series.id })
+		.from(series)
+		.where(and(eq(series.universeId, universeId), eq(series.title, title)))
+		.orderBy(asc(series.createdAt), asc(series.id));
+	return rows.map((row) => row.id);
+}
+
+// A title from an import file is checked here rather than by cleanSeriesInput,
+// which answers a null character with an HTTP error.
+function usableImportTitle(title: string): boolean {
+	const trimmed = title.trim();
+	return trimmed !== '' && trimmed.length <= SERIES_TITLE_MAX && !trimmed.includes('\u0000');
+}
+
+export type ImportSeriesOutcome = 'join' | 'create' | 'ambiguous' | 'invalid';
+
+/** What an import naming this series title would do in the universe. */
+export async function importSeriesOutcome(
+	db: Database,
+	universeId: string,
+	title: string
+): Promise<ImportSeriesOutcome> {
+	if (!usableImportTitle(title)) return 'invalid';
+	const ids = await seriesIdsByTitle(db, universeId, title.trim());
+	return ids.length === 0 ? 'create' : ids.length === 1 ? 'join' : 'ambiguous';
+}
+
+/**
+ * Inside an import's transaction: the id of the universe's one series with
+ * this title, created when there is none. When several share the title, or
+ * the title is not usable, the outcome says so instead. A lock per title
+ * keeps two imports of one series from creating it twice.
+ */
+export async function seriesForImport(
+	tx: Tx,
+	universe: { id: string; ownerId: string },
+	title: string
+): Promise<{ id: string } | { id: null; outcome: 'ambiguous' | 'invalid' }> {
+	if (!usableImportTitle(title)) return { id: null, outcome: 'invalid' };
+	const name = title.trim();
+	await tx.execute(
+		sql`select pg_advisory_xact_lock(hashtextextended(${`series-title:${universe.id}:${name}`}, 0))`
+	);
+	const ids = await seriesIdsByTitle(tx, universe.id, name);
+	if (ids.length > 1) return { id: null, outcome: 'ambiguous' };
+	if (ids.length === 1) return { id: ids[0] };
+	const [row] = await tx
+		.insert(series)
+		.values({ universeId: universe.id, ownerId: universe.ownerId, title: name })
+		.returning({ id: series.id });
+	return { id: row.id };
+}

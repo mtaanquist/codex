@@ -78,6 +78,9 @@ export type ImportPlan = {
 		language?: WritingLanguage;
 		assistantPreferences?: StoredPreferences;
 		assistantNotes?: string;
+		// The series the story joins by exact title, at this reading number
+		// when the source gives one (story.md, or an AO3 "Part N of" line).
+		series?: { title: string; number: number | null };
 	};
 	chapters: ImportedChapter[];
 	unfiled: ImportedScene[];
@@ -217,6 +220,22 @@ function assistantSettings(fields: FrontMatter, problems: string[]) {
 	return out;
 }
 
+// story.md's series title and reading number; a number that is not a
+// positive whole number is dropped, which puts the story at the series' end.
+function seriesField(fields: FrontMatter): { series?: { title: string; number: number | null } } {
+	const title = scalar(fields, 'series')?.trim();
+	if (!title) return {};
+	return { series: { title, number: seriesNumber(scalar(fields, 'series-position')) } };
+}
+
+// The reading number as a sort key: a positive whole number, capped well
+// inside the column's range.
+export function seriesNumber(value: string | null): number | null {
+	if (!value || !/^\d{1,9}$/.test(value.trim())) return null;
+	const number = Number(value.trim());
+	return number >= 1 ? number : null;
+}
+
 // "01-the-toll-road" -> "The toll road"; the readable fallback when a title
 // only survives as a slug (chapter folders from zips older than chapter.md).
 function deslug(name: string): string | null {
@@ -314,7 +333,8 @@ export function parseStoryZip(bytes: Uint8Array): ImportPlan {
 		descriptionMd: bodyText(storyDoc.body),
 		...(scalar(storyDoc.fields, 'adult') === 'true' && { isAdult: true }),
 		...labelLists(storyDoc.fields),
-		...assistantSettings(storyDoc.fields, problems)
+		...assistantSettings(storyDoc.fields, problems),
+		...seriesField(storyDoc.fields)
 	};
 	if (!scalar(storyDoc.fields, 'title')) {
 		problems.push(`story.md has no title; the story will be named "${story.title}".`);

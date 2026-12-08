@@ -4,6 +4,7 @@ import {
 	parseFrontMatter,
 	parseStoryZip,
 	rewriteBundledAssetLinks,
+	seriesNumber,
 	StoryZipError
 } from './import-markdown';
 import { overlappingStoredZip } from '../../tests/zip-fixtures';
@@ -93,6 +94,22 @@ describe('parseStoryZip', () => {
 			assistantNotes: 'Keep "ye".\nNo modern slang.'
 		});
 		expect(plan.problems).toEqual([]);
+	});
+
+	it('reads the series title and reading number', () => {
+		const plan = parseStoryZip(
+			zip({
+				'halden/story.md':
+					'---\ntitle: "Halden"\nseries: " The Long Road "\nseries-position: "2"\nseries-file: "series/the-long-road-2.md"\n---\n'
+			})
+		);
+		expect(plan.story.series).toEqual({ title: 'The Long Road', number: 2 });
+		const bare = parseStoryZip(
+			zip({ 'halden/story.md': '---\ntitle: "Halden"\nseries: "Saga"\n---\n' })
+		);
+		expect(bare.story.series).toEqual({ title: 'Saga', number: null });
+		const none = parseStoryZip(zip({ 'halden/story.md': '---\ntitle: "Halden"\n---\n' }));
+		expect(none.story).not.toHaveProperty('series');
 	});
 
 	it('leaves the settings out when story.md has none', () => {
@@ -392,5 +409,15 @@ describe('rewriteBundledAssetLinks', () => {
 	it('leaves links untouched when the map declines', () => {
 		const body = `![a](../assets/${ASSET_ID}.png)`;
 		expect(rewriteBundledAssetLinks(body, () => null)).toBe(body);
+	});
+});
+
+describe('seriesNumber', () => {
+	it('takes a positive whole number and drops anything else', () => {
+		expect(seriesNumber('3')).toBe(3);
+		expect(seriesNumber(' 12 ')).toBe(12);
+		for (const value of [null, '', '0', '-1', '1.5', 'two', '1e3', '9999999999']) {
+			expect(seriesNumber(value)).toBeNull();
+		}
 	});
 });

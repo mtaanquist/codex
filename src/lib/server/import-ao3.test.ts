@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { decodeCharRefs, parseAo3Bodies } from './import-ao3';
+import { ao3Series, decodeCharRefs, parseAo3Bodies } from './import-ao3';
 
 describe('parseAo3Bodies', () => {
 	it('returns null for markup that is not an AO3 download', () => {
@@ -76,5 +76,27 @@ describe('decodeCharRefs', () => {
 		expect(decodeCharRefs('&#x110000;&#xD800;&#57343;&#0;&#99999999999999999999;')).toBe(
 			'\ufffd'.repeat(5)
 		);
+	});
+});
+
+describe('ao3Series', () => {
+	it('reads each "Part N of" line, a work in several series included', () => {
+		expect(ao3Series([['Series', ['Part 2 of The Long Road']]])).toEqual([
+			{ title: 'The Long Road', number: 2 }
+		]);
+		expect(
+			ao3Series([
+				['Fandom', ['Part 1 of Nothing']],
+				['Series', ['Part 1 of Roads, Rivers, and Ruin, Part 12 of Side Stories']]
+			])
+		).toEqual([
+			{ title: 'Roads, Rivers, and Ruin', number: 1 },
+			{ title: 'Side Stories', number: 12 }
+		]);
+		expect(ao3Series([['Series', ['Part 3 of APart 4 of B']]])).toEqual([
+			{ title: 'A', number: 3 },
+			{ title: 'B', number: 4 }
+		]);
+		expect(ao3Series([['Series', ['Something else']]])).toEqual([]);
 	});
 });
