@@ -692,6 +692,9 @@ The writer sets it as "Lookups per reply" on the Account Assistant page
 (1 to 100, default 20; #990). It is stored under `toolCallLimit` only once the
 writer sets it: the older `toolCallBudget` key was written on every save while
 no screen could set it, so it only holds the old default of 8 and is ignored.
+A second setting, "Lookups per review area" (16 to 100, default 64; #2219),
+sizes the focused and full review passes; see "Background jobs" below for how it
+combines with this one.
 When a chat reply stops because the limit ran out or the context window
 filled, the stream carries a `stopped` frame, the reason persists in the
 message meta, and the panel shows a note under the reply.
@@ -1889,12 +1892,15 @@ bound. A later pass is shown the notes still open on or covering the scene
 (its own open notes and the chapter pattern notes that cover it). The list
 has its own budget, 15% of the model's whole window (`priorNotesBudget`), or
 12,000 tokens when the window is unknown (`UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS`),
-since the gateway has no context guard then. Within it every note is listed in
+since the gateway has no context guard then. The unknown-window figure is for
+the default lookups per review area and scales with that setting, to about
+14,063 tokens at 100 (#2219). Within it every note is listed in
 full (clipped to 280 characters); when they do not all fit, each goes in a
 shorter line (a comment cut to 120 characters, a suggestion's passage to 70
 and its replacement to 60), and only when even that is too much are the oldest
 left out (`newestNotesWithin`). So a long run of stopped passes cannot crowd a
-small window, while the 256 notes of a full review's three passes are all
+small window, while the 256 notes of a full review's three passes (at the
+default lookups per review area) are all
 listed, shorter where needed, on an unknown window or any window from about
 80k up.
 While one
@@ -1916,10 +1922,14 @@ within a continued run the continuation that reviews the failed scene again
 carries on from them rather than starting over. A scene that stays done drops
 its sequence start when a run is continued. A pass that stopped without staging anything, or a scene's
 third stopped pass, is reported as stopped early. A focused or full pass asks
-for 64 tool calls per area it checks (192 for a full review, under the
-gateway's 200); a later pass asks for one area's 64. The gateway takes the
-larger of that and the account limit L, so a full-review scene's worst case is
-max(192, L) + 2 x max(64, L) calls, halved under the minimal tool profile. A
+for the account's lookups per review area A for each area it checks; a later
+pass asks for one area's A. A is "Lookups per review area" on the Account
+Assistant page, stored as `reviewAreaBudget` in `users.llm_config` only once
+the writer sets it (16 to 100, default 64; #2219). The gateway takes the
+larger of that and the account limit L and caps it at its 200, so a
+full-review scene's worst case is min(max(3A, L), 200) + 2 x max(A, L) calls
+(max(192, L) + 2 x max(64, L) at the default), halved under the minimal tool
+profile. A
 general review (no areas ticked) asks for no budget of its own, so every pass
 runs on L and its worst case is 3 x L calls (3 x L/2 under the minimal
 profile), where before #2187 it ran once. A
