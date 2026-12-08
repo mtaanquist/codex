@@ -24,12 +24,15 @@ export type ItemDay = {
 	words: number;
 };
 
-export type ItemDayChange = ItemDay & { change: number };
+// `change` is null on an item's first save on record: with nothing earlier to
+// compare with (an imported scene, or one saved before version history), its
+// whole text would count as written that day.
+export type ItemDayChange = ItemDay & { change: number | null };
 
 /**
  * Each item-day's change in words: its end-of-day count minus its count at
  * the end of the item's previous day with a save, or its count from before
- * the window (`baseline`), or zero for an item first saved in the window.
+ * the window (`baseline`), or null for the first save on record.
  * Newest day first; within a day, the larger change first.
  */
 export function itemDayChanges(
@@ -44,14 +47,14 @@ export function itemDayChanges(
 	const out: ItemDayChange[] = [];
 	for (const row of sorted) {
 		const k = key(row);
-		const before = previous.get(k) ?? baseline.get(k) ?? 0;
-		out.push({ ...row, change: row.words - before });
+		const before = previous.get(k) ?? baseline.get(k);
+		out.push({ ...row, change: before === undefined ? null : row.words - before });
 		previous.set(k, row.words);
 	}
 	return out.sort(
 		(a, b) =>
 			b.day.localeCompare(a.day) ||
-			Math.abs(b.change) - Math.abs(a.change) ||
+			Math.abs(b.change ?? b.words) - Math.abs(a.change ?? a.words) ||
 			key(a).localeCompare(key(b))
 	);
 }

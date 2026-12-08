@@ -65,6 +65,26 @@ function ownedItems(userId: string) {
 		where x.owner_id = ${userId} and u.deleted_at is null`;
 }
 
+// Local midnight ACTIVITY_DAYS - 1 days back, so the window holds today. A
+// zone Node knows but Postgres does not (their zone data can differ) falls
+// back to UTC instead of failing the page.
+async function windowStart(db: Database, timezone: string): Promise<{ at: Date; zone: string }> {
+	const query = (zone: string) =>
+		db.execute(sql`
+			select (((now() at time zone ${zone})::date - ${ACTIVITY_DAYS}::int + 1)::timestamp
+				at time zone ${zone}) as bound
+		`);
+	let zone = timezone;
+	let result;
+	try {
+		result = await query(zone);
+	} catch {
+		zone = 'UTC';
+		result = await query(zone);
+	}
+	return { at: (result.rows[0] as { bound: Date }).bound, zone };
+}
+
 /**
  * The writer's editing over the last ACTIVITY_DAYS days, from version
  * history: one row per item per day it was saved, with the change in its word
@@ -80,49 +100,34 @@ export async function accountActivity(
 	// Rows from before revisions.word_count existed are counted from the body.
 	const words = (alias: string) =>
 		sql.raw(`coalesce(${alias}.word_count, ${WORDS_SQL(`${alias}.body_md`)})`);
-	const clock = await db.execute(sql`
-		select (((now() at time zone ${timezone})::date - ${ACTIVITY_DAYS}::int + 1)::timestamp
-			at time zone ${timezone}) as bound
-	`);
-	const { bound } = clock.rows[0] as { bound: Date };
+	const bound = await windowStart(db, timezone);
+	const zone = bound.zone;
 
-	// The last revision per item per day carries its end-of-day word count;
-	// the day lands in an inner select so distinct-on and order-by name the
-	// same expression.
+	// Per item, through the revisions index: the last revision of each day in
+	// the window (its end-of-day count, counted after the pick) and the last
+	// one before the window (the count its first day is compared with).
 	const dayRows = await db.execute(sql`
 		with items as (${ownedItems(userId)})
-		select picked.kind, picked.id, picked.day, picked.words,
-			picked.name, picked.context, picked.story_slug, picked.universe_slug
-		from (
-			select distinct on (x.kind, x.id, x.day) x.*
-			from (
-				select i.kind, i.id, i.name, i.context, i.story_slug, i.universe_slug,
-					((r.created_at at time zone ${timezone})::date)::text as day,
-					${words('r')}::int as words, r.created_at
-				from items i
-				join revisions r on r.entity_type = i.kind and r.entity_id = i.id
-					and r.created_at >= ${bound}
-			) x
-			order by x.kind, x.id, x.day, x.created_at desc
-		) picked
-	`);
-	// Each touched item's last count from before the window, so its first day
-	// in the window diffs against real prior work instead of zero.
-	const baselineRows = await db.execute(sql`
-		with items as (${ownedItems(userId)})
-		select i.kind, i.id, ${words('r')}::int as words
+		select i.kind, i.id, i.name, i.context, i.story_slug, i.universe_slug,
+			d.day, ${words('d')}::int as words, case when b.found then ${words('b')}::int end as baseline
 		from items i
 		cross join lateral (
-			select rv.word_count, rv.body_md
+			select distinct on (x.day) x.day, x.word_count, x.body_md
+			from (
+				select ((r.created_at at time zone ${zone})::date)::text as day,
+					r.created_at, r.word_count, r.body_md
+				from revisions r
+				where r.entity_type = i.kind and r.entity_id = i.id and r.created_at >= ${bound.at}
+			) x
+			order by x.day, x.created_at desc
+		) d
+		left join lateral (
+			select true as found, rv.word_count, rv.body_md
 			from revisions rv
-			where rv.entity_type = i.kind and rv.entity_id = i.id and rv.created_at < ${bound}
+			where rv.entity_type = i.kind and rv.entity_id = i.id and rv.created_at < ${bound.at}
 			order by rv.created_at desc
 			limit 1
-		) r
-		where exists (
-			select 1 from revisions w
-			where w.entity_type = i.kind and w.entity_id = i.id and w.created_at >= ${bound}
-		)
+		) b on true
 	`);
 
 	type DayRow = {
@@ -134,6 +139,7 @@ export async function accountActivity(
 		context: string | null;
 		story_slug: string | null;
 		universe_slug: string | null;
+		baseline: number | null;
 	};
 	const info = new Map<string, ItemInfo>();
 	const days = (dayRows.rows as DayRow[]).map((row) => {
@@ -145,12 +151,10 @@ export async function accountActivity(
 		});
 		return { kind: row.kind, id: row.id, day: row.day, words: row.words };
 	});
-	const baseline = new Map(
-		(baselineRows.rows as { kind: string; id: string; words: number }[]).map((row) => [
-			`${row.kind}:${row.id}`,
-			row.words
-		])
-	);
+	const baseline = new Map<string, number>();
+	for (const row of dayRows.rows as DayRow[]) {
+		if (row.baseline !== null) baseline.set(`${row.kind}:${row.id}`, row.baseline);
+	}
 	// A save that left the word count as it was (a rename, a relationship
 	// recorded on both entries) is not shown.
 	const all = itemDayChanges(days, baseline).filter((row) => row.change !== 0);

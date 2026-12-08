@@ -6,7 +6,10 @@ import { eq } from 'drizzle-orm';
 import * as schema from '../../src/lib/server/db/schema';
 import {
 	characters,
+	entityCategories,
+	loreEntries,
 	notes,
+	places,
 	revisions,
 	scenes,
 	stories,
@@ -26,6 +29,7 @@ let storyId: string;
 let sceneId: string;
 let aliceId: string;
 let noteId: string;
+let universeId: string;
 
 const now = new Date();
 const todayNoon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12));
@@ -47,7 +51,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query(
-		'truncate table revisions, notes, scenes, chapters, characters, stories, universes, users cascade'
+		'truncate table revisions, notes, scenes, chapters, characters, places, lore_entries, entity_categories, stories, universes, users cascade'
 	);
 	const [owner, other] = await db
 		.insert(users)
@@ -62,6 +66,7 @@ beforeEach(async () => {
 		.insert(universes)
 		.values({ ownerId, name: 'Harbour', slug: 'harbour' })
 		.returning();
+	universeId = universe.id;
 	const [story] = await db
 		.insert(stories)
 		.values({
@@ -127,8 +132,8 @@ beforeEach(async () => {
 		},
 		// Today: words cut.
 		{ entityType: 'scene', entityId: sceneId, bodyMd: '', wordCount: 170, createdAt: daysAgo(0) },
-		// An entity first saved in the window counts from zero; a null count
-		// is read from the body.
+		// An entity first saved in the window has nothing to compare with; a
+		// null count is read from the body.
 		{
 			entityType: 'character',
 			entityId: aliceId,
@@ -161,11 +166,12 @@ describe('accountActivity', () => {
 		expect(
 			activity.rows.map((row) => [row.kind, row.day, row.change, row.name, row.context])
 		).toEqual([
-			['note', dayOf(daysAgo(0)), 12, 'Ideas', 'Alpha'],
+			['note', dayOf(daysAgo(0)), null, 'Ideas', 'Alpha'],
 			['scene', dayOf(daysAgo(0)), -10, 'Arrival', 'Alpha'],
 			['scene', dayOf(daysAgo(1)), 80, 'Arrival', 'Alpha'],
-			['character', dayOf(daysAgo(2)), 5, 'Alice', 'Harbour']
+			['character', dayOf(daysAgo(2)), null, 'Alice', 'Harbour']
 		]);
+		expect(activity.rows[0].words).toBe(12);
 		const scene = activity.rows.find((row) => row.kind === 'scene')!;
 		expect(scene.storySlug).toBe('alpha');
 		expect(scene.universeSlug).toBe('harbour');
@@ -206,5 +212,138 @@ describe('accountActivity', () => {
 		expect(second.hasMore).toBe(false);
 		// A huge page number is clamped, not an error.
 		expect((await accountActivity(db, ownerId, 'UTC', 1e12)).rows).toEqual([]);
+	});
+
+	it('leaves out a trashed scene, and a trashed universe with its entries and notes', async () => {
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		const [universeNote] = await db
+			.insert(notes)
+			.values({ ownerId, universeId, title: 'Tides', bodyMd: '' })
+			.returning();
+		await db.insert(revisions).values({
+			entityType: 'note',
+			entityId: universeNote.id,
+			bodyMd: '',
+			wordCount: 3,
+			createdAt: daysAgo(3)
+		});
+		expect((await accountActivity(db, ownerId, 'UTC')).rows.map((row) => row.name)).toEqual([
+			'Ideas',
+			'Alice',
+			'Tides'
+		]);
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universeId));
+		expect((await accountActivity(db, ownerId, 'UTC')).rows).toEqual([]);
+	});
+
+	it("never shows another writer's entries or notes", async () => {
+		const [theirs] = await db
+			.insert(universes)
+			.values({ ownerId: otherId, name: 'Theirs', slug: 'theirs' })
+			.returning();
+		const [category] = await db
+			.insert(entityCategories)
+			.values({ universeId: theirs.id, ownerId: otherId, name: 'Lore', sortOrder: 0 })
+			.returning();
+		const [character] = await db
+			.insert(characters)
+			.values({ universeId: theirs.id, ownerId: otherId, name: 'Bob', bodyMd: '' })
+			.returning();
+		const [place] = await db
+			.insert(places)
+			.values({ universeId: theirs.id, ownerId: otherId, name: 'Quay', bodyMd: '' })
+			.returning();
+		const [lore] = await db
+			.insert(loreEntries)
+			.values({
+				universeId: theirs.id,
+				ownerId: otherId,
+				categoryId: category.id,
+				title: 'Tide law',
+				bodyMd: ''
+			})
+			.returning();
+		const [note] = await db
+			.insert(notes)
+			.values({ ownerId: otherId, universeId: theirs.id, title: 'Plans', bodyMd: '' })
+			.returning();
+		await db.insert(revisions).values(
+			[
+				['character', character.id],
+				['place', place.id],
+				['lore_entry', lore.id],
+				['note', note.id]
+			].map(([entityType, entityId]) => ({
+				entityType: entityType as 'character' | 'place' | 'lore_entry' | 'note',
+				entityId,
+				bodyMd: '',
+				wordCount: 7,
+				createdAt: daysAgo(0)
+			}))
+		);
+		const names = (await accountActivity(db, ownerId, 'UTC')).rows.map((row) => row.name);
+		expect(names).toEqual(['Ideas', 'Arrival', 'Arrival', 'Alice']);
+		const own = (await accountActivity(db, otherId, 'UTC')).rows.map((row) => row.kind).sort();
+		expect(own).toEqual(['character', 'lore_entry', 'note', 'place', 'scene']);
+	});
+
+	it('cuts the window at local midnight and files saves under the local day', async () => {
+		const zone = 'America/Los_Angeles';
+		const [category] = await db
+			.insert(entityCategories)
+			.values({ universeId, ownerId, name: 'Lore', sortOrder: 0 })
+			.returning();
+		const [place] = await db
+			.insert(places)
+			.values({ universeId, ownerId, name: 'Quay', bodyMd: '' })
+			.returning();
+		const [lore] = await db
+			.insert(loreEntries)
+			.values({ universeId, ownerId, categoryId: category.id, title: 'Tide law', bodyMd: '' })
+			.returning();
+		const local = (date: Date) => date.toLocaleDateString('en-CA', { timeZone: zone });
+		// Local midnight 29 days back, as the server works it out.
+		const { rows } = await pool.query<{ bound: Date }>(
+			`select (((now() at time zone $1)::date - 29)::timestamp at time zone $1) as bound`,
+			[zone]
+		);
+		const bound = rows[0].bound.getTime();
+		const minute = 60 * 1000;
+		// 03:00 UTC today is still yesterday evening in Los Angeles.
+		const early = daysAgo(0, 3);
+		await db.insert(revisions).values([
+			{ entityType: 'place', entityId: place.id, bodyMd: '', wordCount: 10, createdAt: daysAgo(3) },
+			{ entityType: 'place', entityId: place.id, bodyMd: '', wordCount: 25, createdAt: early },
+			// Just before the window: the baseline. Just inside: the first day.
+			{
+				entityType: 'lore_entry',
+				entityId: lore.id,
+				bodyMd: '',
+				wordCount: 50,
+				createdAt: new Date(bound - minute)
+			},
+			{
+				entityType: 'lore_entry',
+				entityId: lore.id,
+				bodyMd: '',
+				wordCount: 60,
+				createdAt: new Date(bound + minute)
+			}
+		]);
+		const activity = await accountActivity(db, ownerId, zone);
+		const placeRows = activity.rows.filter((row) => row.kind === 'place');
+		expect(placeRows.map((row) => [row.day, row.change])).toEqual([
+			[local(early), 15],
+			[local(daysAgo(3)), null]
+		]);
+		const loreRows = activity.rows.filter((row) => row.kind === 'lore_entry');
+		expect(loreRows.map((row) => [row.day, row.change])).toEqual([
+			[local(new Date(bound + minute)), 10]
+		]);
+	});
+
+	it('falls back to UTC for a zone the database does not know', async () => {
+		const activity = await accountActivity(db, ownerId, 'Nowhere/Atlantis');
+		expect(activity.rows).toEqual((await accountActivity(db, ownerId, 'UTC')).rows);
 	});
 });
