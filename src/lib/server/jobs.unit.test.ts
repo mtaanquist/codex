@@ -61,6 +61,15 @@ describe('Assistant job send options (long runs)', () => {
 			reviewScopeKey({ storyId: 's', chapterId: 'c', categories: ['prose'] })
 		);
 	});
+
+	it('keys a start-over the same as a carry-on, so the two cannot both run', async () => {
+		await queueAssistantReview({ userId: 'u', storyId: 's', categories: [] });
+		await queueAssistantReview({ userId: 'u', storyId: 's', categories: [], startOver: true });
+
+		expect(sends[1].options.singletonKey).toBe(sends[0].options.singletonKey);
+		expect(sends[1].data).toMatchObject({ startOver: true });
+		expect(sends[0].data).not.toHaveProperty('startOver');
+	});
 });
 
 describe('reviewScopeKey', () => {

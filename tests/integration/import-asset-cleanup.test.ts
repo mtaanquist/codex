@@ -50,7 +50,10 @@ vi.mock('../../src/lib/server/assets', async (importOriginal) => {
 	};
 });
 
-vi.mock('../../src/lib/server/jobs', () => ({ queueUniverseMentions: async () => {} }));
+vi.mock('../../src/lib/server/jobs', () => ({
+	queueUniverseMentions: async () => {},
+	queueAutoIndex: async () => {}
+}));
 
 const { runImport } = await import('../../src/lib/server/import-story');
 

@@ -3,6 +3,7 @@ import {
 	assistantGate,
 	chatModelInfo,
 	modelContextWindow,
+	normaliseReviewAreaBudget,
 	pickModel,
 	type ResolvedConfig,
 	type StoredAccountConfig,
@@ -22,6 +23,7 @@ function account(partial: Partial<StoredAccountConfig> = {}): StoredAccountConfi
 		tuning: {},
 		webSearch: false,
 		toolCallBudget: 8,
+		reviewAreaBudget: 64,
 		toolProfile: 'full',
 		cacheTtl: '5m',
 		...partial
@@ -39,12 +41,37 @@ function resolved(partial: Partial<ResolvedConfig> = {}): ResolvedConfig {
 		tuning: {},
 		webSearch: false,
 		toolCallBudget: 8,
+		reviewAreaBudget: 64,
 		toolProfile: 'full',
 		modelContext: {},
 		cacheTtl: '5m',
 		...partial
 	};
 }
+
+describe('normaliseReviewAreaBudget', () => {
+	it('defaults to 64 when nothing usable is stored', () => {
+		expect(normaliseReviewAreaBudget(undefined)).toBe(64);
+		expect(normaliseReviewAreaBudget('80')).toBe(64);
+		expect(normaliseReviewAreaBudget(Number.NaN)).toBe(64);
+		expect(normaliseReviewAreaBudget(Number.POSITIVE_INFINITY)).toBe(64);
+		expect(normaliseReviewAreaBudget(-5)).toBe(64);
+	});
+
+	it('keeps a whole number in range and rounds a fraction down', () => {
+		expect(normaliseReviewAreaBudget(16)).toBe(16);
+		expect(normaliseReviewAreaBudget(80)).toBe(80);
+		expect(normaliseReviewAreaBudget(100)).toBe(100);
+		expect(normaliseReviewAreaBudget(40.9)).toBe(40);
+	});
+
+	it('clamps to 16 to 100', () => {
+		expect(normaliseReviewAreaBudget(0)).toBe(16);
+		expect(normaliseReviewAreaBudget(15)).toBe(16);
+		expect(normaliseReviewAreaBudget(101)).toBe(100);
+		expect(normaliseReviewAreaBudget(5000)).toBe(100);
+	});
+});
 
 describe('modelContextWindow', () => {
 	it('returns the window of the model the role runs on', () => {

@@ -17,3 +17,8 @@ export function isSerializationFailure(err: unknown): boolean {
 export function isForeignKeyViolation(err: unknown): boolean {
 	return (err as { cause?: { code?: string } })?.cause?.code === '23503';
 }
+
+/** Whether a thrown database error is a lock not taken within lock_timeout. */
+export function isLockTimeout(err: unknown): boolean {
+	return (err as { cause?: { code?: string } })?.cause?.code === '55P03';
+}

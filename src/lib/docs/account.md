@@ -142,8 +142,18 @@ contacts a model on its own.
   in your work (read a scene, check a character, run a search) before it has
   to answer. The default is 20. A question about a whole chapter needs one
   lookup per scene, so raise it if replies say they ran out of lookups. Lower
-  it if your endpoint charges per request. It also applies to reviews. With
+  it if your endpoint charges per request. It also applies to reviews, except
+  that a review checking Spelling and grammar, Prose and style, or Entities
+  and lore uses Lookups per review area instead when that gives it more. With
   Fewer tools picked, the Assistant gets half this number.
+- **Lookups per review area**: how many lookups a review gets for each thing
+  you tick to check (Spelling and grammar, Prose and style, Entities and
+  lore). The default is 64, and you can pick from 16 to 100. A review that
+  checks all three gets three times this number, up to 200. If a scene has more
+  to note than that, the Assistant goes over it again with this number once
+  per extra pass. A review uses Lookups per reply instead if that is higher.
+  Raise it if reviews list scenes as stopped early; lower it if your endpoint
+  charges per request. With Fewer tools picked, a review gets half.
 - **Spend cap per background run**: the most one background review, summary
   update, pass suggesting details for the entries, or character arc may spend. Before
   each request to the model it works out what that request could cost with its
@@ -423,6 +433,12 @@ the Assistant off for is never sent.
    and tells you how many numbers each passage becomes.
 5. Turn on "Use embeddings" and press Save.
 
+"Index universes automatically", under "Use embeddings", lets Codex index your
+universes without you selecting Index for each one (see Search index below).
+It is on when you set up embeddings for the first time. If you set them up
+before this setting was added, it starts off: turn it on and press Save to
+use it.
+
 Models that work well, as a place to start:
 
 - **OpenAI**: `text-embedding-3-small`, cheap and good enough for most books.
@@ -453,7 +469,37 @@ kept. OpenAI and Voyage AI need a saved key before embeddings run.
 ### Search index
 
 Once embeddings are on, the Search index list under Embeddings shows each
-universe you have stories in. Nothing is sent until you index a universe.
+universe you have stories in.
+
+With "Index universes automatically" on, Codex indexes a universe on its own
+once embeddings are on and fully set up, and the universe has scene text: right
+after you import a story into it, and otherwise within about five minutes of
+its first scene text, or of you turning the setting on for universes you
+already have. It does this once per universe, and it shows in "Background
+jobs" with Stop like any other indexing. It skips stories you turned the
+Assistant off for and anything in the trash. With the setting off, nothing is
+indexed until you select Index.
+
+A universe large enough that indexing it would send more than about 50,000
+tokens is not started on its own: it reads "Nothing indexed yet", and selecting
+Index shows the estimate before anything is sent. The limit also applies to
+the smaller universes waiting for their first index at one time: when together
+they would send more than about 50,000 tokens, none of them starts on its own.
+They read "Waiting for you": select Index next to each one you want. Codex looks at
+them again once a universe joins or leaves that group, for example when another
+universe gets its first scene text or you index one of them, and indexes the
+rest on its own if they are then under that amount.
+
+If you stop an automatic index, change your embeddings settings while it runs,
+or turn the setting off before it starts, the universe reads "Not finished", or
+"Nothing indexed yet" when it stopped before indexing any scene. Select Continue
+(or Index, when nothing is indexed yet) to carry on. If you delete a universe's index, it reads "It will not be indexed
+on its own": it is not indexed again until you select Index. An index you
+deleted before "Index universes automatically" was added is not remembered
+this way, so turning the setting on indexes that universe again. Delete its
+index again afterwards if you do not want it.
+
+To index a universe yourself, or to carry on one that stopped:
 
 1. Select Index next to a universe. For a large one you first see how many
    scenes it covers, roughly how many tokens that sends, and the cost when you
@@ -467,6 +513,24 @@ universe you have stories in. Nothing is sent until you index a universe.
 3. When it finishes, the universe reads "Up to date". From then on, a scene you
    change is indexed again within a few minutes, and usually only the passages
    you changed are sent.
+
+You can also index a universe from its own page. Open the universe's settings
+and find Search index under Details. A label shows how the index stands:
+
+- **Indexed**: the universe can be searched by meaning.
+- **Indexing**: indexing is running now.
+- **Partly indexed**: indexing stopped before it finished.
+- **Out of date**: it was indexed with another embeddings model or server, so
+  it cannot be searched until you index it again.
+- **Waiting for you**: it was not indexed on its own because of its size.
+- **Not indexed** or **Index deleted**: nothing is indexed.
+
+A line under the label says how many scenes are done. Select Index, Continue
+when it is partly done, or Index again when it is out of date. It works the
+same as here: a large universe shows the estimate first, and indexing stops at
+your spend cap for background work. Search index shows there only while the
+Assistant and embeddings are on, and only when at least one of your stories in
+the universe has the Assistant on.
 
 Once a universe is up to date, you can search it by meaning: press Ctrl+K in
 that universe or one of its stories and select **Meaning** next to the search

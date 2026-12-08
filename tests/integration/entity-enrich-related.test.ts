@@ -262,6 +262,29 @@ describe('Suggest details with an embeddings index', () => {
 		expect(usage.filter((u) => u.role === 'embeddings')).toHaveLength(1);
 	});
 
+	it('leaves the scenes read out of the search, so a long one cannot fill the candidates', async () => {
+		// The scene that names Bram, in more passages than the search returns,
+		// each closer to the query than anything else.
+		const filler = 'and so on '.repeat(140);
+		const long = Array.from(
+			{ length: 60 },
+			(_, i) => `LONG-${i} the grey fisherman and his net. ${filler}`
+		).join('\n\n');
+		await writeScenes(storyId, [
+			`Bram counted the boats.\n\n${long}`,
+			'NEIGHBOUR the tide came in.',
+			'FILLER the gulls cried.',
+			'FILLER-TWO the bells rang.',
+			'UNNAMED the grey fisherman sat with his net, grey eyes on the water.'
+		]);
+		await indexUniverse();
+		const result = await read();
+		const prompt = prompts.join('\n');
+		expect(prompt).toContain(RELATED_HEADING);
+		expect(prompt.slice(prompt.indexOf(RELATED_HEADING))).toContain('UNNAMED');
+		expect(result.related).toBeGreaterThanOrEqual(1);
+	});
+
 	it('counts the query against the read spend meter', async () => {
 		await writeBook();
 		await indexUniverse();
