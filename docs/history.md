@@ -10,6 +10,27 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+OpenDocument import (2026-12-08, `feat/odt-import`, #2279, review fixes
+#2293-#2297). `.odt` goes through the same document path as Word and EPUB
+(worker thread, zip guards, the 10 MB XML cap, Turndown, detectStructure). No
+dependency was added: mammoth is Word-only, and the XML is read by a small
+reader in `import-odt.ts` that refuses a document type declaration, decodes only
+the five XML entities and character references, caps nesting at 256 and
+namespace declarations at 2000 (each declaring element copies the scope), and
+maps prefixes by namespace URI. Style resolution is memoised per style, since a
+chain resolved per span was quadratic. Formatting is emitted as nested open
+tags rather than per run, because LibreOffice splits text into many identical
+automatic styles and sibling `<em>`/`<strong>` gave stray asterisks (the Word
+path still has that, #2298). The review's real LibreOffice files drove the list
+rules: a list item holding a heading (Word's numbered headings) is written
+outside the list, and an item holding only a nested list continues the item
+before it. Embedded objects keep only an `ObjectReplacements/` metafile, so
+those are skipped and pictures are named by their sniffed type; the preview
+counts what was left out. Footnotes are appended as a list, as mammoth does.
+Not handled: flat `.fodt`, `text:c` space counts (a run of spaces becomes one),
+italic switched off inside an italic paragraph, and a change of emphasis inside a
+word with no space (markdown cannot say "**a*b****c*" cleanly).
+
 v4.3.0 sync with 4.2.2 (2026-12-08, `chore/v4-3-sync-4-2-2`, #2248). Merging
 main brought the new account sidebar, the Usage and Activity pages and the
 search-index flow into the voice branch. Both sides had changed how the

@@ -45,7 +45,7 @@ async function searchIndex(userId: string, universeId: string) {
 	return status ? { status, autoIndex: settings.autoIndex } : null;
 }
 
-// The uploaded file, parsed into a plan: a Codex export zip, or a Word/EPUB
+// The uploaded file, parsed into a plan: a Codex export zip, or a Word, OpenDocument or EPUB
 // manuscript by its extension. Returns a fail() the action passes straight back.
 async function planFromUpload(userId: string, data: FormData) {
 	if (!importLimit(userId).allowed) {
@@ -61,7 +61,7 @@ async function planFromUpload(userId: string, data: FormData) {
 		return { fail: fail(400, { action: 'import' as const, message: 'Choose a file first.' }) };
 	}
 	const bytes = new Uint8Array(await file.arrayBuffer());
-	const isManuscript = /\.(docx|epub)$/i.test(file.name);
+	const isManuscript = /\.(docx|odt|epub)$/i.test(file.name);
 	try {
 		const plan = isManuscript
 			? await parseDocumentInWorker(bytes, file.name)

@@ -84,7 +84,7 @@
 	}
 
 	const IMPORT_NOTE =
-		"Import reads a Codex export, a Word document (.docx) and an EPUB; the document's headings become your chapters. A universe holds stories that share a world, cast and notes.";
+		"Import reads a Codex export, a Word document (.docx), an OpenDocument file (.odt) and an EPUB; the document's headings become your chapters. A universe holds stories that share a world, cast and notes.";
 	const UNIVERSE_STORY_NOTE = 'A story in a universe shares its cast, places and notes.';
 	const STANDALONE_NOTE = 'A standalone story keeps its own cast and notes.';
 </script>

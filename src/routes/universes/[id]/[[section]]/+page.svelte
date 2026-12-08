@@ -766,8 +766,8 @@
 				<h2 class="admin-block-title">Import a story</h2>
 				<p class="admin-block-sub">
 					Bring a manuscript in as a new story in this universe: a Codex export zip, a Word document
-					(.docx), or an EPUB (.epub). You check a preview of what is coming before anything is
-					written.
+					(.docx), an OpenDocument file (.odt), or an EPUB (.epub). You check a preview of what is
+					coming before anything is written.
 				</p>
 			</div>
 			<button
