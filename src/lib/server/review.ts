@@ -558,6 +558,8 @@ export async function addComment(
 		// In a pattern note: the edit of the note the comment is about. Refused
 		// unless the edit belongs to this note.
 		suggestionId?: string;
+		// For the Assistant's background answer: the writer comment it answers.
+		answersCommentId?: string;
 	}
 ): Promise<{ ok: true; commentId: string } | { ok: false; reason: string }> {
 	const body = input.body.trim();
@@ -609,6 +611,7 @@ export async function addComment(
 				threadId: thread.id,
 				...commentAuthorColumns(input.author),
 				suggestionId: input.suggestionId ?? null,
+				answersCommentId: input.answersCommentId ?? null,
 				bodyMd: body
 			})
 			.returning({ id: reviewComments.id });

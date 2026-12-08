@@ -1,6 +1,6 @@
-import { and, desc, eq, isNull, or } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { reviewComments, scenes, stories } from '../db/schema.ts';
+import { reviewComments, reviewSuggestions, scenes, stories } from '../db/schema.ts';
 import { addComment, listSuggestions, listThreads, type ThreadView } from '../review.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { createAnchorMapper, WRITER_DIFF_BUDGET } from '../../review-anchor.ts';
@@ -81,6 +81,12 @@ export async function prepareReviewReply(
 	}
 	const pending = edit?.status === 'pending' ? edit : null;
 
+	// The newest comment someone other than the Assistant wrote in this
+	// conversation: an edit's own comments, or the note-level ones.
+	const asked = thread.comments
+		.filter((c) => !c.isAssistant && c.suggestionId === (input.suggestionId ?? null))
+		.at(-1);
+
 	// A named edit may sit on another scene of the story than the note, so the
 	// passage shown is the edit's own.
 	const sceneId = input.suggestionId && edit ? edit.sceneId : thread.sceneId;
@@ -143,6 +149,7 @@ export async function prepareReviewReply(
 			// that again when it runs.
 			suggestionId: input.suggestionId ?? thread.suggestionId ?? undefined,
 			...(input.suggestionId ? { noteEditId: input.suggestionId } : {}),
+			...(asked ? { answersCommentId: asked.id } : {}),
 			storyOnly: true
 		},
 		messages
@@ -151,16 +158,19 @@ export async function prepareReviewReply(
 
 export type ReviewReplyOutcome =
 	| { outcome: 'replied' | 'answered' | 'nothing' | 'missing' }
-	| { outcome: 'capped'; spentUsd: number; spentEstimated?: boolean };
+	| { outcome: 'capped'; spentUsd: number; spentEstimated?: boolean; revised?: boolean };
 
 // The Assistant's answer in a review thread, run by the worker after the
 // writer wrote there. It only posts in the thread and may revise the edit
 // under discussion while that edit is still pending: whatever the writer
-// decided in the meantime stands. retriedSince is when the job was queued,
-// set when pg-boss runs it again: an answer posted since then, after the
-// writer last wrote, was this job's earlier attempt, so it is not answered
-// twice. 'missing': the story, thread or edit is gone, or no longer the
-// writer's. 'capped': the spend cap held the request back.
+// decided in the meantime stands. Each answer records the newest writer
+// comment of its conversation that the run read, and a run whose newest
+// writer comment is already answered ('answered') posts nothing: a retry
+// after an attempt that answered, or a follow-up queued for a question the
+// running answer had already read. 'missing': the story, thread or edit is
+// gone, or no longer the writer's. 'capped': the spend cap held a request
+// back before anything was posted; revised says the edit's wording changed
+// first.
 export async function answerReviewThread(
 	db: Database,
 	input: {
@@ -169,7 +179,6 @@ export async function answerReviewThread(
 		threadId: string;
 		suggestionId?: string;
 		jobId?: string;
-		retriedSince?: Date;
 		signal?: AbortSignal;
 	},
 	deps: GatewayDeps = {}
@@ -180,24 +189,6 @@ export async function answerReviewThread(
 		.from(stories)
 		.where(and(eq(stories.id, storyId), eq(stories.ownerId, userId), storyIsLive()));
 	if (!story) return { outcome: 'missing' };
-
-	const [last] = await db
-		.select({ assistant: reviewComments.assistant, createdAt: reviewComments.createdAt })
-		.from(reviewComments)
-		.where(
-			and(
-				eq(reviewComments.threadId, threadId),
-				suggestionId
-					? or(isNull(reviewComments.suggestionId), eq(reviewComments.suggestionId, suggestionId))
-					: undefined
-			)
-		)
-		.orderBy(desc(reviewComments.createdAt))
-		.limit(1);
-	if (!last) return { outcome: 'missing' };
-	if (input.retriedSince && last.assistant && last.createdAt > input.retriedSince) {
-		return { outcome: 'answered' };
-	}
 
 	const layout = await assistantLayout(db, userId, storyId);
 	let turn: Omit<GatewayRequest, 'signal'>;
@@ -213,25 +204,36 @@ export async function answerReviewThread(
 		if (err instanceof ReviewReplyRefused) return { outcome: 'missing' };
 		throw err;
 	}
+	const answers = turn.toolScope?.answersCommentId;
+	if (!answers) return { outcome: 'answered' };
+	const [answered] = await db
+		.select({ id: reviewComments.id })
+		.from(reviewComments)
+		.where(and(eq(reviewComments.threadId, threadId), eq(reviewComments.answersCommentId, answers)))
+		.limit(1);
+	if (answered) return { outcome: 'answered' };
 
 	// Counted towards the spend cap like any other background run; the meter
 	// carries what earlier attempts of the job spent.
 	const meter = await jobSpendMeter(db, { userId, jobId: input.jobId });
-	const capped = () => ({
+	const capped = (revised = false) => ({
 		outcome: 'capped' as const,
 		spentUsd: meter.spentUsd,
-		...(meter.spentEstimated ? { spentEstimated: true } : {})
+		...(meter.spentEstimated ? { spentEstimated: true } : {}),
+		...(revised ? { revised: true } : {})
 	});
 	if (meter.capReached) return capped();
+	const editId = turn.toolScope?.suggestionId;
+	const wordingBefore = editId ? await editWording(db, editId) : null;
 	const before = await assistantComments(db, threadId);
 	let content: string;
 	try {
 		content = await complete(db, { ...turn, meter, signal: input.signal }, deps);
 	} catch (err) {
 		if (err instanceof SpendCapError) {
-			await meter.flush();
 			// An answer posted before the cap held the next request back stands.
-			return (await assistantComments(db, threadId)) > before ? { outcome: 'replied' } : capped();
+			if ((await assistantComments(db, threadId)) > before) return { outcome: 'replied' };
+			return capped(editId ? (await editWording(db, editId)) !== wordingBefore : false);
 		}
 		throw err;
 	} finally {
@@ -246,9 +248,18 @@ export async function answerReviewThread(
 		threadId,
 		author: { assistant: true },
 		body: content.trim(),
+		answersCommentId: answers,
 		...(suggestionId ? { suggestionId } : {})
 	});
 	return { outcome: staged.ok ? 'replied' : 'missing' };
+}
+
+async function editWording(db: Database, id: string): Promise<string | null> {
+	const [edit] = await db
+		.select({ replacement: reviewSuggestions.replacement })
+		.from(reviewSuggestions)
+		.where(eq(reviewSuggestions.id, id));
+	return edit?.replacement ?? null;
 }
 
 async function assistantComments(db: Database, threadId: string): Promise<number> {

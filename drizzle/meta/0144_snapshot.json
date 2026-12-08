@@ -1,5 +1,5 @@
 {
-	"id": "5017ac0d-6424-4d0e-a691-b5ee338f8f32",
+	"id": "f7b0dcd8-4c6a-47bf-b6c4-93a007893936",
 	"prevId": "adbd131f-7798-4e80-940e-2bdf089efec3",
 	"version": "7",
 	"dialect": "postgresql",
@@ -5110,6 +5110,12 @@
 				},
 				"suggestion_id": {
 					"name": "suggestion_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"answers_comment_id": {
+					"name": "answers_comment_id",
 					"type": "uuid",
 					"primaryKey": false,
 					"notNull": false

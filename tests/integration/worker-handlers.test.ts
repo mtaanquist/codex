@@ -876,7 +876,7 @@ describe('a reply in a review thread', () => {
 
 	it('answers with what the job names and leaves no notice', async () => {
 		const { owner, data } = await seedReply();
-		const asked: { jobId?: string; retriedSince?: Date }[] = [];
+		const asked: { jobId?: string }[] = [];
 		const { handlers, completed } = harness({
 			answerReviewThread: async (_db, input) => {
 				asked.push(input);
@@ -886,13 +886,19 @@ describe('a reply in a review thread', () => {
 		const first = job(data);
 		await handlers.assistantReply([first]);
 		expect(asked).toMatchObject([{ ...data, jobId: first.id }]);
-		// The first attempt answers; only a retry looks for its own answer.
-		expect(asked[0].retriedSince).toBeUndefined();
-		const created = new Date('2026-01-01T00:00:00Z');
-		await handlers.assistantReply([{ ...job(data), retryCount: 1, createdOn: created }]);
-		expect(asked[1].retriedSince).toEqual(created);
 		expect(completed).toEqual([]);
 		expect(await titles(owner.id)).toEqual([]);
+	});
+
+	it('says the edit changed when the cap stopped it after a revision', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers } = harness({
+			answerReviewThread: async () => ({ outcome: 'capped', spentUsd: 1.25, revised: true })
+		});
+		await handlers.assistantReply([job(data)]);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant did not answer your comment in the review of "Halden": it stopped before the next request could take it past your spend cap, having spent about $1.25. It had already changed the wording of the edit, so read it again before you decide. Raise the cap in settings, then write in the thread again.'
+		]);
 	});
 
 	it('stops at the spend cap, settled as failed with the reason, and says so', async () => {

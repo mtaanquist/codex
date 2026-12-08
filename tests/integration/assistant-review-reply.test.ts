@@ -45,6 +45,7 @@ const {
 } = await import('../../src/lib/server/review');
 const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { complete } = await import('../../src/lib/server/llm/gateway');
+const { SpendCapError } = await import('../../src/lib/server/llm/spend');
 const { reviewReplyToolNames } = await import('../../src/lib/server/llm/prompts/review-reply');
 const { answerReviewThread, prepareReviewReply } =
 	await import('../../src/lib/server/llm/review-reply');
@@ -585,7 +586,12 @@ describe('prepareReviewReply', () => {
 			threadId,
 			assistantName: 'Muse'
 		});
-		expect(turn.toolScope).toEqual({ threadId, suggestionId: undefined, storyOnly: true });
+		expect(turn.toolScope).toEqual({
+			threadId,
+			suggestionId: undefined,
+			answersCommentId: expect.any(String),
+			storyOnly: true
+		});
 		expect(turn.toolNames).toEqual(['list_scenes', 'get_scene', 'reply_in_thread']);
 		const system = turn.messages.find((m) => m.role === 'system')?.content ?? '';
 		expect(system).toContain('MIRA QUICK CARD');
@@ -759,10 +765,15 @@ describe('discussing one edit of a pattern note', () => {
 			suggestionId: first,
 			assistantName: 'Muse'
 		});
+		const [asked] = await db
+			.select({ id: reviewComments.id })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, 'Why swift?'));
 		expect(turn.toolScope).toEqual({
 			threadId: noteId,
 			suggestionId: first,
 			noteEditId: first,
+			answersCommentId: asked.id,
 			storyOnly: true
 		});
 		expect(turn.toolNames).toContain('update_suggestion');
@@ -840,7 +851,6 @@ describe('discussing one edit of a pattern note', () => {
 			},
 			{ content: 'Done.' }
 		]);
-		const queuedAt = new Date(Date.now() - 1000);
 		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
 		expect(await answerReviewThread(db, input, { provider, http: noHttp })).toEqual({
 			outcome: 'replied'
@@ -858,8 +868,8 @@ describe('discussing one edit of a pattern note', () => {
 			.where(eq(reviewComments.bodyMd, 'Fast, then.'));
 		expect(reply.suggestionId).toBe(first);
 
-		// Run again by pg-boss (a retry): its earlier attempt answered since the
-		// job was queued, so nothing is sent.
+		// Run again by pg-boss (a retry): its earlier attempt answered the
+		// writer's newest comment, so nothing is sent.
 		const silent: Provider = {
 			async *chatStream() {
 				yield { type: 'done' };
@@ -871,13 +881,9 @@ describe('discussing one edit of a pattern note', () => {
 				return [];
 			}
 		};
-		expect(
-			await answerReviewThread(
-				db,
-				{ ...input, retriedSince: queuedAt },
-				{ provider: silent, http: noHttp }
-			)
-		).toEqual({ outcome: 'answered' });
+		expect(await answerReviewThread(db, input, { provider: silent, http: noHttp })).toEqual({
+			outcome: 'answered'
+		});
 
 		// An accept of the wording the writer saw before the revision is refused.
 		const stale = await decideSuggestion(
@@ -948,19 +954,35 @@ describe('discussing one edit of a pattern note', () => {
 		await configure();
 		const { noteId, first } = await patternNote();
 		await ask(noteId, first, 'Something plainer?');
-		const answer = (comment: string) =>
-			scriptedProvider([
-				{
-					content: '',
-					toolCalls: [{ id: 'c1', name: 'reply_in_thread', arguments: JSON.stringify({ comment }) }]
+		const answer = (comment: string, meanwhile?: () => Promise<void>): Provider => {
+			let turn = 0;
+			return {
+				async *chatStream() {
+					yield { type: 'done' };
 				},
-				{ content: '' }
-			]);
-		// The first answer lands after the writer asked again; the follow-up
-		// job queued for that second question still answers it.
-		await ask(noteId, first, 'And shorter?');
+				async respond() {
+					turn += 1;
+					if (turn > 1) return { content: '', toolCalls: [] };
+					await meanwhile?.();
+					return {
+						content: '',
+						toolCalls: [
+							{ id: 'c1', name: 'reply_in_thread', arguments: JSON.stringify({ comment }) }
+						]
+					};
+				},
+				async listModels() {
+					return [];
+				}
+			};
+		};
+		// The writer asks again after the first answer read the thread; the
+		// follow-up job queued for that question answers it.
 		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
-		await answerReviewThread(db, input, { provider: answer('Plainer: fast.'), http: noHttp });
+		await answerReviewThread(db, input, {
+			provider: answer('Plainer: fast.', () => ask(noteId, first, 'And shorter?')),
+			http: noHttp
+		});
 		expect(
 			await answerReviewThread(db, input, { provider: answer('Shorter: fast.'), http: noHttp })
 		).toEqual({ outcome: 'replied' });
@@ -971,7 +993,99 @@ describe('discussing one edit of a pattern note', () => {
 				.where(eq(reviewComments.threadId, noteId))
 				.orderBy(reviewComments.createdAt)
 		).map((r) => r.body);
-		expect(bodies.slice(-2)).toEqual(['Plainer: fast.', 'Shorter: fast.']);
+		expect(bodies.slice(-3)).toEqual(['And shorter?', 'Plainer: fast.', 'Shorter: fast.']);
+	});
+
+	it('does not answer twice a question the last answer already read', async () => {
+		await configure();
+		const { noteId, first } = await patternNote();
+		await ask(noteId, first, 'Something plainer?');
+		// Asked before the first answer read the thread: the follow-up job
+		// queued for it finds it answered.
+		await ask(noteId, first, 'And shorter?');
+		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
+		const provider = scriptedProvider([{ content: 'Fast covers both.' }]);
+		expect(await answerReviewThread(db, input, { provider, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
+		const silent: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				throw new Error('should not be asked again');
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		expect(await answerReviewThread(db, input, { provider: silent, http: noHttp })).toEqual({
+			outcome: 'answered'
+		});
+		// An answer about another edit, or about the note, is not this
+		// conversation's: a note-level question still gets its answer.
+		const note = await addComment(db, {
+			storyId,
+			threadId: noteId,
+			author: { userId: authorId },
+			body: 'And the note as a whole?'
+		});
+		if (!note.ok) throw new Error(note.reason);
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId: noteId },
+				{ provider: scriptedProvider([{ content: 'It reads well.' }]), http: noHttp }
+			)
+		).toEqual({ outcome: 'replied' });
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId: noteId },
+				{ provider: silent, http: noHttp }
+			)
+		).toEqual({ outcome: 'answered' });
+	});
+
+	it('says the wording changed when the cap stops it after a revision', async () => {
+		await configure();
+		const { noteId, first } = await patternNote();
+		await ask(noteId, first, 'Something plainer?');
+		let turn = 0;
+		const provider: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				turn += 1;
+				if (turn > 1) throw new SpendCapError();
+				return {
+					content: '',
+					toolCalls: [
+						{
+							id: 'c1',
+							name: 'update_suggestion',
+							arguments: JSON.stringify({ replacement: 'fast' })
+						}
+					]
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId: noteId, suggestionId: first },
+				{ provider, http: noHttp }
+			)
+		).toMatchObject({ outcome: 'capped', revised: true });
+		const [row] = await db
+			.select({ replacement: reviewSuggestions.replacement })
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.id, first));
+		expect(row.replacement).toBe('fast');
 	});
 
 	it('stops at the spend cap without asking the model', async () => {

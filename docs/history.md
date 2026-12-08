@@ -26,16 +26,19 @@ edit first, so a refusal still reaches the page, then queues; the page
 follows the job through the activity center and `job-status`, and reads the
 threads again when a reply job of the story settles (also one resumed after a
 reload), which leaves the pass's current step where it was. The job runs
-under a job spend meter like the other Assistant jobs. On a retry it skips an
-answer its earlier attempt already posted; a follow-up job's first attempt
-always answers, since the answer before it was most likely written without
-the newer question (a rare race can then answer twice, which beats leaving a
-question unanswered). It touches nothing but the thread and the
+under a job spend meter like the other Assistant jobs; a cap that stops it
+after it revised the edit says the wording changed. Each answer records the
+newest writer comment of its conversation the run read
+(`review_comments.answers_comment_id`), and a run whose newest writer comment
+is already answered posts nothing. That covers both a retry after an attempt
+that answered and a follow-up queued for a question the running answer had
+already read; the first try compared timestamps with the job's queue time,
+which could answer the same question twice. It touches nothing but the thread and the
 pending edit under discussion: `update_suggestion` already refuses a decided
 edit under the row lock, and the seen stamp refuses an accept of wording the
 writer never read. A pattern note is one thread with many edits, so
-`review_comments.suggestion_id` (migration 0144, nullable, `on delete set
-null`) says which edit a comment is about; the reply request may name one
+`review_comments.suggestion_id` (migration 0144 with the marker above, both
+nullable; `on delete set null`) says which edit a comment is about; the reply request may name one
 (`suggestionId`, checked against the note), and the run then sees that edit,
 its reason and status, the note, and only the comments about it. Over MCP,
 `reply_in_thread` takes the same optional `suggestionId`, `get_review_note`

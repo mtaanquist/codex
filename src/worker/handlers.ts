@@ -703,7 +703,6 @@ export function createHandlers(deps: WorkerDeps) {
 				services.answerReviewThread(db, {
 					...job.data,
 					jobId: job.id,
-					...(job.retryCount > 0 ? { retriedSince: job.createdOn } : {}),
 					signal
 				})
 			);
@@ -714,7 +713,10 @@ export function createHandlers(deps: WorkerDeps) {
 			if (result.outcome === 'capped') {
 				// Settled as failed with the reason, which the page shows; a retry
 				// would stop at the same request.
-				const title = `The Assistant did not answer ${about}: it stopped ${capStopPhrase(result.spentUsd, result.spentEstimated)}. Raise the cap in settings, then write in the thread again.`;
+				const revised = result.revised
+					? ' It had already changed the wording of the edit, so read it again before you decide.'
+					: '';
+				const title = `The Assistant did not answer ${about}: it stopped ${capStopPhrase(result.spentUsd, result.spentEstimated)}.${revised} Raise the cap in settings, then write in the thread again.`;
 				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
 				await queueDigests(
 					await insertNotifications(db, [userId], 'assistant_reply', { title, href })
@@ -751,8 +753,9 @@ export function createHandlers(deps: WorkerDeps) {
 				);
 				return;
 			}
-			// A retry answers only if this attempt did not (answerReviewThread
-			// answers while the writer wrote last), so say nothing until the last.
+			// A retry answers only if this attempt did not (an answer records the
+			// writer comment it answers, and answerReviewThread skips one already
+			// answered), so say nothing until the last.
 			if (!job.signal?.aborted && job.retryCount < job.retryLimit) throw error;
 			await notifyFailure(
 				job.signal?.aborted

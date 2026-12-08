@@ -1591,6 +1591,11 @@ export const reviewComments = pgTable(
 		suggestionId: uuid('suggestion_id').references((): AnyPgColumn => reviewSuggestions.id, {
 			onDelete: 'set null'
 		}),
+		// On an Assistant answer posted by a background reply: the newest
+		// writer comment of the conversation that run read, so a later run
+		// (a retry or a queued follow-up) does not answer it again. No foreign
+		// key: it is only a marker, and comments go with their thread.
+		answersCommentId: uuid('answers_comment_id'),
 		bodyMd: text('body_md').notNull(),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()

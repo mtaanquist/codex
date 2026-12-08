@@ -2696,8 +2696,10 @@ calls the gateway, which proxies through the egress guard.
   through `job-status` (kind `reply`) and Background jobs, and reads the
   threads again when it settles, without moving the guided pass. The job
   (`answerReviewThread`) counts towards the spend cap (`jobSpendMeter`, a
-  capped run settles failed with the reason); on a retry it does not answer
-  again if its earlier attempt already did. It can only post in the thread
+  capped run settles failed with the reason). Each answer records the newest
+  writer comment of its conversation that the run read (`answers_comment_id`),
+  and a run (a retry, or a follow-up) whose newest writer comment is already
+  answered posts nothing. It can only post in the thread
   and revise the edit under discussion while that edit is still pending
   (`updateAssistantSuggestion` checks under the row lock): a decision the
   writer made meanwhile stands. An answer that could not be written is an

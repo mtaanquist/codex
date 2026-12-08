@@ -74,6 +74,9 @@ export type ToolScope = {
 	// In a pattern note: the edit of the note the reply is about, so the reply
 	// shows under that edit in the guided pass.
 	noteEditId?: string;
+	// The newest writer comment of the conversation this turn read, recorded
+	// on the reply so a later background run does not answer it again.
+	answersCommentId?: string;
 	// Confine the scene reads (list_scenes, get_scene) to the focus story. Set
 	// where the reply is posted somewhere a guest reviewer can read it, so an
 	// injected instruction cannot pull in stories the guest was never shown.
@@ -1150,7 +1153,10 @@ async function replyInThread(
 		author: stagingAuthor(ctx),
 		body: comment,
 		waitsItsTurn: Boolean(ctx.external),
-		...(editId ? { suggestionId: editId } : {})
+		...(editId ? { suggestionId: editId } : {}),
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { answersCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) return { result: result.reason, staged: false };
 	return { result: 'Your reply was posted to the thread.', staged: true, note: true };
