@@ -46,3 +46,35 @@ describe('nestInlineFormatting', () => {
 		).toBe('<ul><li><em>a <strong>b</strong></em><ul><li>c</li></ul></li></ul>');
 	});
 });
+
+describe('nestInlineFormatting around breaks and pictures', () => {
+	it('puts a line break or picture after emphasis outside it', () => {
+		expect(nest('<p><em>a</em><br>b <em>c</em></p>')).toBe('<p><em>a</em><br>b <em>c</em></p>');
+		expect(nest('<p><strong>Name:</strong><br><em>Ann</em> <em>x</em></p>')).toBe(
+			'<p><strong>Name:</strong><br><em>Ann x</em></p>'
+		);
+		expect(nest('<p><em>a</em><img src="x"><strong>b</strong><strong>c</strong></p>')).toBe(
+			'<p><em>a</em><img src="x"><strong>bc</strong></p>'
+		);
+		expect(nest('<p><em>a</em><em>b</em><br></p>')).toBe('<p><em>ab</em><br></p>');
+	});
+
+	it('keeps a line break inside emphasis that carries on past it', () => {
+		expect(nest('<p><em>a</em><br><em>b</em></p>')).toBe('<p><em>a<br>b</em></p>');
+	});
+
+	it('keeps the link around a picture', () => {
+		expect(nest('<p><a href="h"><img src="c.jpg"></a> <em>x</em><em>y</em></p>')).toBe(
+			'<p><a href="h"><img src="c.jpg"></a> <em>xy</em></p>'
+		);
+	});
+
+	it('leaves emphasis that already nests as it is', () => {
+		const html = '<p><strong><em>Note</em> that</strong></p><p><em><a href="h">x</a> y</em></p>';
+		expect(nest(html)).toBe(html);
+	});
+
+	it('turns a line break anywhere in a heading into a space', () => {
+		expect(nest('<h1><s>A<br>B</s></h1>')).toBe('<h1><s>A B</s></h1>');
+	});
+});

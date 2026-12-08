@@ -24,33 +24,41 @@ const TAG_ORDER: Tag[] = ['a', 'em', 'strong'];
 // the same, so the formatting is followed as a set of open tags rather than
 // wrapped run by run: a tag stays open while the text keeps it, and bold
 // inside italic nests inside the italic. "*a**b*" or "*She* ***never****.*"
-// would not read back as the writer's emphasis.
+// would not read back as the writer's emphasis. Runs that change no
+// formatting (spaces, a line break, a picture) wait for the next run that
+// does, so they land outside any tag that closes there: "*a  \n*b" would show
+// its asterisks.
 export function joinRuns(runs: Run[]): string {
 	let html = '';
+	let held = '';
 	const open: { tag: Tag; href: string | null }[] = [];
 	const close = (depth: number) => {
 		while (open.length > depth) html += `</${open.pop()!.tag}>`;
 	};
 	for (const run of runs) {
 		const format = run.kind === 'text' ? (run.text.trim() !== '' ? run : null) : run.format;
-		// Text that is only spaces, and markup holding no text, change no formatting.
-		if (format) {
-			const wanted = (tag: Tag, href: string | null) =>
-				tag === 'a'
-					? format.href !== null && format.href === href
-					: format[tag === 'em' ? 'italic' : 'bold'];
-			const keep = open.findIndex((o) => !wanted(o.tag, o.href));
-			if (keep !== -1) close(keep);
-			for (const tag of TAG_ORDER) {
-				if (open.some((o) => o.tag === tag) || !wanted(tag, format.href)) continue;
-				html += tag === 'a' ? `<a href="${escapeHtml(format.href!)}">` : `<${tag}>`;
-				open.push({ tag, href: tag === 'a' ? format.href : null });
-			}
+		const content = run.kind === 'text' ? escapeHtml(run.text) : run.html;
+		if (!format) {
+			held += content;
+			continue;
 		}
-		html += run.kind === 'text' ? escapeHtml(run.text) : run.html;
+		const wanted = (tag: Tag, href: string | null) =>
+			tag === 'a'
+				? format.href !== null && format.href === href
+				: format[tag === 'em' ? 'italic' : 'bold'];
+		const keep = open.findIndex((o) => !wanted(o.tag, o.href));
+		if (keep !== -1) close(keep);
+		html += held;
+		held = '';
+		for (const tag of TAG_ORDER) {
+			if (open.some((o) => o.tag === tag) || !wanted(tag, format.href)) continue;
+			html += tag === 'a' ? `<a href="${escapeHtml(format.href!)}">` : `<${tag}>`;
+			open.push({ tag, href: tag === 'a' ? format.href : null });
+		}
+		html += content;
 	}
 	close(0);
-	return html;
+	return html + held;
 }
 
 const BLOCK = new Set([
@@ -111,20 +119,28 @@ function isBlockless(node: Node): boolean {
 	return true;
 }
 
-// Whether rebuilding a stretch of inline nodes changes anything: it holds
-// emphasis, or a line break that a heading would otherwise keep.
-function needsRebuild(nodes: Node[], heading: boolean): boolean {
-	const formatting = heading ? /^(EM|I|STRONG|B|BR)$/ : /^(EM|I|STRONG|B)$/;
+// Whether a stretch of inline nodes wraps one kind of emphasis more than
+// once, as runs wrapped one by one do. Markup that already nests is left as
+// it is.
+function needsRebuild(nodes: Node[]): boolean {
+	let italic = 0;
+	let bold = 0;
+	const count = (element: Element) => {
+		if (/^(EM|I)$/.test(element.tagName)) italic++;
+		else if (/^(STRONG|B)$/.test(element.tagName)) bold++;
+	};
 	for (const node of nodes) {
 		if (node.nodeType !== ELEMENT_NODE) continue;
-		const element = node as Element;
-		if (formatting.test(element.tagName)) return true;
-		if (element.querySelector(heading ? 'em, i, strong, b, br' : 'em, i, strong, b')) return true;
+		count(node as Element);
+		for (const inner of Array.from((node as Element).querySelectorAll('em, i, strong, b'))) {
+			count(inner);
+		}
+		if (italic > 1 || bold > 1) return true;
 	}
 	return false;
 }
 
-function collectRuns(node: Node, format: Format, heading: boolean, runs: Run[]): void {
+function collectRuns(node: Node, format: Format, runs: Run[]): void {
 	if (node.nodeType === TEXT_NODE) {
 		runs.push({ kind: 'text', text: node.nodeValue ?? '', ...format });
 		return;
@@ -138,15 +154,17 @@ function collectRuns(node: Node, format: Format, heading: boolean, runs: Run[]):
 	else if (tag === 'A' && element.getAttribute('href') !== null) {
 		inner = { ...format, href: element.getAttribute('href') };
 	} else if (tag === 'BR') {
-		runs.push(heading ? { kind: 'text', text: ' ', ...format } : { kind: 'html', html: '<br>' });
+		runs.push({ kind: 'html', html: '<br>' });
 		return;
 	} else if (tag !== 'A' && !TRANSPARENT.has(tag)) {
-		const hasText = (element.textContent ?? '').trim() !== '';
-		runs.push({ kind: 'html', html: element.outerHTML, format: hasText ? format : undefined });
+		// Markup holding text, or a picture inside a link, keeps the formatting
+		// around it.
+		const formatted = (element.textContent ?? '').trim() !== '' || format.href !== null;
+		runs.push({ kind: 'html', html: element.outerHTML, format: formatted ? format : undefined });
 		return;
 	}
 	for (let child = element.firstChild; child; child = child.nextSibling) {
-		collectRuns(child, inner, heading, runs);
+		collectRuns(child, inner, runs);
 	}
 }
 
@@ -159,10 +177,14 @@ export function nestInlineFormatting(root: Element): void {
 	const pending: Element[] = [root];
 	while (pending.length > 0) {
 		const element = pending.pop()!;
-		const heading = HEADING.test(element.tagName);
+		if (HEADING.test(element.tagName)) {
+			for (const br of Array.from(element.querySelectorAll('br'))) {
+				br.parentNode!.replaceChild(element.ownerDocument.createTextNode(' '), br);
+			}
+		}
 		let stretch: Node[] = [];
 		const flush = () => {
-			if (stretch.length > 0 && needsRebuild(stretch, heading)) rebuild(element, stretch, heading);
+			if (needsRebuild(stretch)) rebuild(element, stretch);
 			stretch = [];
 		};
 		for (let child = element.firstChild; child; child = child.nextSibling) {
@@ -177,10 +199,10 @@ export function nestInlineFormatting(root: Element): void {
 	}
 }
 
-function rebuild(parent: Element, nodes: Node[], heading: boolean): void {
+function rebuild(parent: Element, nodes: Node[]): void {
 	const runs: Run[] = [];
 	const none: Format = { bold: false, italic: false, href: null };
-	for (const node of nodes) collectRuns(node, none, heading, runs);
+	for (const node of nodes) collectRuns(node, none, runs);
 	const holder = parent.ownerDocument.createElement('div');
 	holder.innerHTML = joinRuns(runs);
 	const anchor = nodes[0];

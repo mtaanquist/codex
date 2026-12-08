@@ -251,6 +251,17 @@ describe('parseDocument (docx)', () => {
 		expect(plan.chapters[0].scenes[0].bodyMd).toBe('*She **never**.*\n\n**Bold *both*** plain.');
 	});
 
+	it('keeps a line break after emphasis outside the emphasis', async () => {
+		const docx = buildDocx(
+			'<w:p><w:r><w:rPr><w:i/></w:rPr><w:t>The rose is red,</w:t></w:r><w:r><w:br/><w:t>and the violet blue.</w:t></w:r></w:p>' +
+				'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Name:</w:t></w:r><w:r><w:br/></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>Ann</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> and </w:t></w:r></w:p>'
+		);
+		const plan = await parseDocument(docx, 'verse.docx');
+		expect(plan.chapters[0].scenes[0].bodyMd).toBe(
+			'*The rose is red,*  \nand the violet blue.\n\n**Name:**  \n*Ann* **and**'
+		);
+	});
+
 	it('reads a heading with a line break in it as one heading', async () => {
 		const heading = (first: string, second: string) =>
 			`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>${first}</w:t></w:r><w:r><w:br/><w:t>${second}</w:t></w:r></w:p>`;

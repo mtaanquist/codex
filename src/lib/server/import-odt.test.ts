@@ -305,7 +305,7 @@ describe('odtToHtml', () => {
 			none
 		);
 		expect(html).toBe(
-			'<p><em>She <strong>never</strong>. </em><strong>Bold <em>both</em></strong></p>'
+			'<p><em>She <strong>never</strong>.</em> <strong>Bold <em>both</em></strong></p>'
 		);
 	});
 
