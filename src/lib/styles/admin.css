@@ -310,7 +310,6 @@ a.nav-item {
 	font-size: 13.5px;
 	line-height: 1.55;
 	margin: 8px 0 0;
-	max-width: 64ch;
 }
 
 .admin-block {
@@ -320,12 +319,20 @@ a.nav-item {
 .admin-block[id] {
 	scroll-margin-top: calc(52px + var(--space-4));
 }
+/* A title with an action beside it (a wrapper div, then the action) sits in
+   one row; a title with its help text directly inside stacks, so the text
+   reads under the heading. */
 .admin-block-head {
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
 	gap: 16px;
 	margin-bottom: var(--space-4);
+}
+.admin-block-head:has(> .admin-block-sub) {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 0;
 }
 .admin-block-title {
 	font-family: var(--font-serif);
@@ -346,7 +353,6 @@ a.nav-item {
 	font-size: 13px;
 	line-height: 1.5;
 	margin: 5px 0 0;
-	max-width: 60ch;
 }
 /* A GET search above a paged admin list: the field, Find, and Show all. */
 .admin-search {
@@ -367,11 +373,6 @@ a.nav-item {
 .admin-block-sub a:hover,
 .list-title a:hover {
 	text-decoration-color: currentColor;
-}
-/* Inside a bordered card the frame sets the measure; a tighter cap there
-   makes the text look cut off against the empty remainder. */
-.admin-card .admin-block-sub {
-	max-width: none;
 }
 /* On the work canvas, grouping cards are hairline-bordered regions, not filled chrome */
 .admin-card {

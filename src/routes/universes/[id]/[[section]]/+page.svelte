@@ -392,7 +392,6 @@
 		<div class="admin-block">
 			<div class="admin-block-head">
 				<h2 class="admin-block-title">Contents</h2>
-				<p class="admin-block-sub">What this universe currently contains.</p>
 			</div>
 			<div class="stat-grid">
 				<div class="stat-tile">

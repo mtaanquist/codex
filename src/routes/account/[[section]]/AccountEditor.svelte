@@ -104,7 +104,6 @@
 <div class="admin-block">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Editor behavior</h2>
-		<p class="admin-block-sub">How the editor helps while you type.</p>
 	</div>
 	<div class="settings-group">
 		<form
