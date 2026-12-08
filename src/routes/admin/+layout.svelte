@@ -52,13 +52,13 @@
 			</span>
 			<div>
 				<div class="tt">Administration</div>
-				<div class="st">Codex instance</div>
+				<div class="st">Codex site</div>
 			</div>
 		</div>
 
 		<nav class="admin-nav">
 			{#if data.health}
-				<div class="admin-nav-label">Instance</div>
+				<div class="admin-nav-label">Site</div>
 				<a class="nav-item" class:active={active === 'overview'} href={sectionHref('overview')}>
 					<svg
 						viewBox="0 0 24 24"
@@ -202,7 +202,7 @@
 							rx="2"
 						/>
 					</svg>
-					<span class="lbl">Instance</span>
+					<span class="lbl">Site settings</span>
 				</a>
 			{/if}
 			<div class="admin-nav-label">Moderation</div>

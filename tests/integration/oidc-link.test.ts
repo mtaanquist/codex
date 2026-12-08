@@ -303,7 +303,7 @@ describe('connecting a provider', () => {
 	it('says plainly when the provider did not report a sign-in time', () => {
 		expect(oidc.oidcLinkMessage('no_auth_time', 'Test ID')).toEqual({
 			ok: false,
-			text: 'Test ID did not say when you signed in, so it was not connected. Ask whoever runs this instance to check the Test ID settings.'
+			text: 'Test ID did not say when you signed in, so it was not connected. Ask whoever runs this site to check the Test ID settings.'
 		});
 	});
 

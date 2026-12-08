@@ -16,7 +16,7 @@
 </script>
 
 <div class="admin-head">
-	<p class="admin-eyebrow">Instance</p>
+	<p class="admin-eyebrow">Site</p>
 	<h1 class="admin-title">Plans</h1>
 	<p class="admin-lede">
 		A plan sets how many universes and stories an account can have, how much space its uploaded

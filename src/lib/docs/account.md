@@ -68,7 +68,7 @@ show this page to visitors; leave it off to keep it hidden. Either way, "Open
 your page" next to the page address shows you the page as visitors would see
 it; while it is hidden, a note on top says only you can see it.
 
-You can upload an avatar when image storage is set up on the instance. Without
+You can upload an avatar when image storage is set up on the site. Without
 it, your initials stand in.
 
 ## Invites

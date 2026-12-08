@@ -1041,7 +1041,7 @@ export const actions: Actions = {
 		if (!secretsAvailable()) {
 			return fail(503, {
 				scope: 'totp',
-				message: 'Two-factor authentication is not configured on this instance.'
+				message: 'Two-factor authentication is not configured on this site.'
 			});
 		}
 		const result = await beginEnrollment(db, locals.user!.id, locals.user!.email);
