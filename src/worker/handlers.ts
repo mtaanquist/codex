@@ -91,6 +91,8 @@ import {
 	universesToAutoIndex,
 	type IndexResult
 } from '../lib/server/llm/embeddings/scene-index.ts';
+import { embeddingsSettings } from '../lib/server/llm/embeddings/config.ts';
+import { expectChanged } from '../lib/server/llm/embeddings/embed.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
 import { purgeSessions } from '../lib/server/auth.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
@@ -721,6 +723,15 @@ export function createHandlers(deps: WorkerDeps) {
 		// would repeat (a refused key, a rejected request) hands the universe
 		// back to the writer too; one a busy server failed waits for the sweep.
 		async embeddingsIndex(jobs: JobWithMetadata<EmbeddingsIndexData>[]) {
+			const autoIndexGrew = async (
+				userId: string,
+				universeId: string,
+				expect: EmbeddingsIndexData['expect']
+			) => {
+				const now = await embeddingsSettings(db, userId);
+				if (!now.ready || (expect && expectChanged(expect, now))) return false;
+				return (await estimateEmbeddingIndex(db, userId, { universeId })).confirm;
+			};
 			for (const job of jobs) {
 				const { userId, universeId, storyId, expect } = job.data;
 				let result: IndexResult;
@@ -754,12 +765,14 @@ export function createHandlers(deps: WorkerDeps) {
 					// A first index started on its own that grew past what one may
 					// send without asking (a long story added since it was queued)
 					// waits for the writer instead, with its index left unfinished.
-					if (job.data.auto && (await estimateEmbeddingIndex(db, userId, { universeId })).confirm) {
+					// Settings that moved or are no longer ready are told first, by
+					// the run below: under them every scene counts as one to read.
+					if (job.data.auto && (await autoIndexGrew(userId, universeId, expect))) {
 						logEvent('info', 'embeddings.auto_index_waiting', { userId, universeId });
 						await boss.complete(job.name, job.id, {
 							failed: true,
 							reason:
-								'This universe grew too large to index without asking first. Select Continue under Search index on the Assistant page to see the estimate.'
+								'This universe grew too large to index without asking first. See the estimate under Search index on the Assistant page.'
 						});
 						continue;
 					}
