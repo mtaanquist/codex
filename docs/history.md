@@ -14,15 +14,23 @@ Discussing a pass edit with the Assistant (2026-12-08,
 `feat/discuss-pass-edit` into `staging/assistant-copyedit`, #2275). Every
 Assistant reply in a review thread now runs as a background job (decided by
 Mads on the issue), so a slow local model no longer holds a web request open:
-queue `assistant-reply`, exclusive, one job per thread (`reply:<threadId>`),
-grouped by writer, with its own per-queue concurrency so a reply does not
-wait behind the writer's running review. The route checks the thread and
+queue `assistant-reply`, grouped by writer, with its own per-queue
+concurrency so a reply does not wait behind the writer's running review. It
+is keyed per conversation (`reply:<threadId>:<suggestionId or note>`) under
+pg-boss's `stately` policy (one job per state per key): the first review kept
+one job per thread under `exclusive`, which turned away a question about
+another edit, or a second question while the first was being answered, and
+left it unanswered. Now a question written during an answer queues one
+follow-up, and one written while that waits joins it. The route checks the thread and
 edit first, so a refusal still reaches the page, then queues; the page
 follows the job through the activity center and `job-status`, and reads the
 threads again when a reply job of the story settles (also one resumed after a
-reload), which leaves the pass's current step where it was. The job answers
-only while the writer wrote last in the conversation, which makes a retry or
-a second request harmless, and it touches nothing but the thread and the
+reload), which leaves the pass's current step where it was. The job runs
+under a job spend meter like the other Assistant jobs. On a retry it skips an
+answer its earlier attempt already posted; a follow-up job's first attempt
+always answers, since the answer before it was most likely written without
+the newer question (a rare race can then answer twice, which beats leaving a
+question unanswered). It touches nothing but the thread and the
 pending edit under discussion: `update_suggestion` already refuses a decided
 edit under the row lock, and the seen stamp refuses an accept of wording the
 writer never read. A pattern note is one thread with many edits, so
@@ -36,8 +44,10 @@ its note counts as answering in that edit's discussion. In the pass,
 **Discuss** opens a reply box under the current change or an earlier one
 opened from the list; the conversation shows under the change, and on the
 review page the note's card shows those comments marked "About one of the
-edits". A finished reply is not a notification (it shows in the thread); a
-failed one is a `review_reply` notice.
+edits". A finished reply is not a notification (it shows in the thread); one
+that could not be written (an endpoint failure, the spend cap) is an
+`assistant_reply` notice, a new kind so that muting replies from reviewers
+does not hide it (the kind is a text enum, so no migration).
 
 Copy editing fixes from staging review round 1 (2026-12-08,
 `fix/copyedit-round1-prompts` into `staging/assistant-copyedit`, #2306,

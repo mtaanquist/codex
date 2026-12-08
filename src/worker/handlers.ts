@@ -697,12 +697,29 @@ export function createHandlers(deps: WorkerDeps) {
 		const href = `/stories/${storyId}/review`;
 		const about = `your comment in the review of "${story?.title ?? 'your story'}"`;
 		const notifyFailure = (title: string) =>
-			notifyWriter(ASSISTANT_REPLY_QUEUE, job, userId, 'review_reply', { title, href });
+			notifyWriter(ASSISTANT_REPLY_QUEUE, job, userId, 'assistant_reply', { title, href });
 		try {
-			const outcome = await withJobRunSignal(boss, job, (signal) =>
-				services.answerReviewThread(db, { ...job.data, signal })
+			const result = await withJobRunSignal(boss, job, (signal) =>
+				services.answerReviewThread(db, {
+					...job.data,
+					jobId: job.id,
+					...(job.retryCount > 0 ? { retriedSince: job.createdOn } : {}),
+					signal
+				})
 			);
-			logEvent('info', 'assistant.review_reply', { threadId: job.data.threadId, outcome });
+			logEvent('info', 'assistant.review_reply', {
+				threadId: job.data.threadId,
+				outcome: result.outcome
+			});
+			if (result.outcome === 'capped') {
+				// Settled as failed with the reason, which the page shows; a retry
+				// would stop at the same request.
+				const title = `The Assistant did not answer ${about}: it stopped ${capStopPhrase(result.spentUsd, result.spentEstimated)}. Raise the cap in settings, then write in the thread again.`;
+				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
+				await queueDigests(
+					await insertNotifications(db, [userId], 'assistant_reply', { title, href })
+				);
+			}
 		} catch (error) {
 			logEvent('error', 'assistant.review_reply_failed', {
 				threadId: job.data.threadId,
@@ -718,7 +735,7 @@ export function createHandlers(deps: WorkerDeps) {
 				// as completed with a failed output, which the page reads as failed.
 				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true });
 				await queueDigests(
-					await insertNotifications(db, [userId], 'review_reply', {
+					await insertNotifications(db, [userId], 'assistant_reply', {
 						title:
 							error instanceof ReplyCutOffError
 								? `The Assistant could not answer ${about}. ${error.message}`

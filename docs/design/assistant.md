@@ -2685,18 +2685,24 @@ calls the gateway, which proxies through the egress guard.
   `list_scenes` and `get_scene` under `toolScope.storyOnly` (live scenes of that
   story only), and no `get_entity`, `find_appearances`, or `search_text`.
 - [built] Review-thread replies run as a background job (#2275): queue
-  `assistant-reply`, exclusive, `singletonKey` `reply:<threadId>`, so one
-  reply per thread is queued or running at a time, grouped by writer like
-  the other Assistant queues. `/api/assistant/review-reply` checks the thread
+  `assistant-reply`, policy `stately`, `singletonKey`
+  `reply:<threadId>:<suggestionId or note>` (one conversation: the thread, or
+  one edit's part of a pattern note), grouped by writer like the other
+  Assistant queues. Per conversation one job may wait while another runs: a
+  question written while an answer is being written queues one follow-up,
+  and a question while one waits joins it (409), since the waiting job reads
+  the thread when it starts. `/api/assistant/review-reply` checks the thread
   (and edit) up front, queues the job and returns its id; the page follows it
   through `job-status` (kind `reply`) and Background jobs, and reads the
   threads again when it settles, without moving the guided pass. The job
-  (`answerReviewThread`) answers only while the writer wrote last in the
-  conversation, so a retry never answers twice, and it can only post in the
-  thread and revise the edit under discussion while that edit is still
-  pending (`updateAssistantSuggestion` checks under the row lock): a decision
-  the writer made meanwhile stands. A failed answer is a `review_reply`
-  notice; a finished one shows in the thread only.
+  (`answerReviewThread`) counts towards the spend cap (`jobSpendMeter`, a
+  capped run settles failed with the reason); on a retry it does not answer
+  again if its earlier attempt already did. It can only post in the thread
+  and revise the edit under discussion while that edit is still pending
+  (`updateAssistantSuggestion` checks under the row lock): a decision the
+  writer made meanwhile stands. An answer that could not be written is an
+  `assistant_reply` notice, its own kind so muting reviewer replies does not
+  hide it; a finished one shows in the thread only.
 - [built] Discussing one edit of a pattern note (#2275): the request may name
   `suggestionId`, which must be an edit of that note. The run then gets that
   edit (original, replacement, reason, and whether it is still pending) with

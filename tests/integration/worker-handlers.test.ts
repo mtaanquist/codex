@@ -876,17 +876,40 @@ describe('a reply in a review thread', () => {
 
 	it('answers with what the job names and leaves no notice', async () => {
 		const { owner, data } = await seedReply();
-		const asked: unknown[] = [];
+		const asked: { jobId?: string; retriedSince?: Date }[] = [];
 		const { handlers, completed } = harness({
 			answerReviewThread: async (_db, input) => {
 				asked.push(input);
-				return 'replied';
+				return { outcome: 'replied' };
 			}
 		});
-		await handlers.assistantReply([job(data)]);
-		expect(asked).toMatchObject([data]);
+		const first = job(data);
+		await handlers.assistantReply([first]);
+		expect(asked).toMatchObject([{ ...data, jobId: first.id }]);
+		// The first attempt answers; only a retry looks for its own answer.
+		expect(asked[0].retriedSince).toBeUndefined();
+		const created = new Date('2026-01-01T00:00:00Z');
+		await handlers.assistantReply([{ ...job(data), retryCount: 1, createdOn: created }]);
+		expect(asked[1].retriedSince).toEqual(created);
 		expect(completed).toEqual([]);
 		expect(await titles(owner.id)).toEqual([]);
+	});
+
+	it('stops at the spend cap, settled as failed with the reason, and says so', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers, completed } = harness({
+			answerReviewThread: async () => ({ outcome: 'capped', spentUsd: 1.25 })
+		});
+		await handlers.assistantReply([job(data)]);
+		const title =
+			'The Assistant did not answer your comment in the review of "Halden": it stopped before the next request could take it past your spend cap, having spent about $1.25. Raise the cap in settings, then write in the thread again.';
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true, reason: title }]);
+		expect(await titles(owner.id)).toEqual([title]);
+		const [notice] = await db
+			.select()
+			.from(notifications)
+			.where(eq(notifications.userId, owner.id));
+		expect(notice.kind).toBe('assistant_reply');
 	});
 
 	it('retries a failed answer quietly, and reports on the last attempt', async () => {

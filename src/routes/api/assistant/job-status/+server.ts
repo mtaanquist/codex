@@ -1,6 +1,6 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
-import { embeddingsJobReason, getAssistantJobState, reviewJobState } from '#lib/server/jobs';
+import { assistantJobReason, getAssistantJobState, reviewJobState } from '#lib/server/jobs';
 import { loadReviewRun } from '#lib/server/review-runs';
 import { chapterDraftProgress } from '#lib/server/scene-drafts';
 
@@ -33,8 +33,8 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		const progress = await chapterDraftProgress(db, locals.user.id, id);
 		return Response.json(progress ? { state, phase: 'scenes', ...progress } : { state });
 	}
-	if (kind === 'embeddings' && state === 'failed') {
-		const reason = await embeddingsJobReason(locals.user.id, id);
+	if ((kind === 'embeddings' || kind === 'reply') && state === 'failed') {
+		const reason = await assistantJobReason(kind, locals.user.id, id);
 		return Response.json(reason ? { state, reason } : { state });
 	}
 	if (kind !== 'review') return Response.json({ state });

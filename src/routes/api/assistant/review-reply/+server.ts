@@ -67,11 +67,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		threadId,
 		...(suggestionId ? { suggestionId } : {})
 	});
+	// A reply to this conversation is already waiting to start; it reads the
+	// thread when it does, so this question is answered with it.
 	if (jobId === 'coalesced') {
-		error(
-			409,
-			'The Assistant is already answering in this thread. Its answer will show here; write again after it.'
-		);
+		error(409, 'The Assistant will answer this together with your last question.');
 	}
 	if (!jobId) error(503, 'Could not ask the Assistant. Try again in a moment.');
 	return Response.json({ jobId });

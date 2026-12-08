@@ -12,6 +12,8 @@ import {
 } from './prompts/review-reply.ts';
 import { complete, type GatewayDeps, type GatewayRequest } from './gateway.ts';
 import { assistantLayout } from './config.ts';
+import { jobSpendMeter } from './job-spend.ts';
+import { SpendCapError } from './spend.ts';
 import { storyLanguage } from '../language.ts';
 import { storyAssistantPreferences } from '../assistant-preferences.ts';
 import type { ChatMessage } from './providers/types.ts';
@@ -147,15 +149,18 @@ export async function prepareReviewReply(
 	};
 }
 
-export type ReviewReplyOutcome = 'replied' | 'answered' | 'nothing' | 'missing';
+export type ReviewReplyOutcome =
+	| { outcome: 'replied' | 'answered' | 'nothing' | 'missing' }
+	| { outcome: 'capped'; spentUsd: number; spentEstimated?: boolean };
 
 // The Assistant's answer in a review thread, run by the worker after the
-// writer wrote there. It answers only while the writer wrote last in the
-// conversation, so a job run again (a retry, or a second request) does not
-// answer twice. It only posts in the thread and may revise the edit under
-// discussion while that edit is still pending: whatever the writer decided
-// in the meantime stands. 'missing': the story, thread or edit is gone, or
-// no longer the writer's.
+// writer wrote there. It only posts in the thread and may revise the edit
+// under discussion while that edit is still pending: whatever the writer
+// decided in the meantime stands. retriedSince is when the job was queued,
+// set when pg-boss runs it again: an answer posted since then, after the
+// writer last wrote, was this job's earlier attempt, so it is not answered
+// twice. 'missing': the story, thread or edit is gone, or no longer the
+// writer's. 'capped': the spend cap held the request back.
 export async function answerReviewThread(
 	db: Database,
 	input: {
@@ -163,6 +168,8 @@ export async function answerReviewThread(
 		storyId: string;
 		threadId: string;
 		suggestionId?: string;
+		jobId?: string;
+		retriedSince?: Date;
 		signal?: AbortSignal;
 	},
 	deps: GatewayDeps = {}
@@ -172,10 +179,10 @@ export async function answerReviewThread(
 		.select({ id: stories.id })
 		.from(stories)
 		.where(and(eq(stories.id, storyId), eq(stories.ownerId, userId), storyIsLive()));
-	if (!story) return 'missing';
+	if (!story) return { outcome: 'missing' };
 
 	const [last] = await db
-		.select({ assistant: reviewComments.assistant })
+		.select({ assistant: reviewComments.assistant, createdAt: reviewComments.createdAt })
 		.from(reviewComments)
 		.where(
 			and(
@@ -187,8 +194,10 @@ export async function answerReviewThread(
 		)
 		.orderBy(desc(reviewComments.createdAt))
 		.limit(1);
-	if (!last) return 'missing';
-	if (last.assistant) return 'answered';
+	if (!last) return { outcome: 'missing' };
+	if (input.retriedSince && last.assistant && last.createdAt > input.retriedSince) {
+		return { outcome: 'answered' };
+	}
 
 	const layout = await assistantLayout(db, userId, storyId);
 	let turn: Omit<GatewayRequest, 'signal'>;
@@ -201,16 +210,37 @@ export async function answerReviewThread(
 			assistantName: layout.name
 		});
 	} catch (err) {
-		if (err instanceof ReviewReplyRefused) return 'missing';
+		if (err instanceof ReviewReplyRefused) return { outcome: 'missing' };
 		throw err;
 	}
 
+	// Counted towards the spend cap like any other background run; the meter
+	// carries what earlier attempts of the job spent.
+	const meter = await jobSpendMeter(db, { userId, jobId: input.jobId });
+	const capped = () => ({
+		outcome: 'capped' as const,
+		spentUsd: meter.spentUsd,
+		...(meter.spentEstimated ? { spentEstimated: true } : {})
+	});
+	if (meter.capReached) return capped();
 	const before = await assistantComments(db, threadId);
-	const content = await complete(db, { ...turn, signal: input.signal }, deps);
-	if ((await assistantComments(db, threadId)) > before) return 'replied';
+	let content: string;
+	try {
+		content = await complete(db, { ...turn, meter, signal: input.signal }, deps);
+	} catch (err) {
+		if (err instanceof SpendCapError) {
+			await meter.flush();
+			// An answer posted before the cap held the next request back stands.
+			return (await assistantComments(db, threadId)) > before ? { outcome: 'replied' } : capped();
+		}
+		throw err;
+	} finally {
+		await meter.flush();
+	}
+	if ((await assistantComments(db, threadId)) > before) return { outcome: 'replied' };
 	// The writer asked a question and must hear back in the thread: if the turn
 	// ended in prose without a reply_in_thread call, that prose is the reply.
-	if (!content.trim()) return 'nothing';
+	if (!content.trim()) return { outcome: 'nothing' };
 	const staged = await addComment(db, {
 		storyId,
 		threadId,
@@ -218,7 +248,7 @@ export async function answerReviewThread(
 		body: content.trim(),
 		...(suggestionId ? { suggestionId } : {})
 	});
-	return staged.ok ? 'replied' : 'missing';
+	return { outcome: staged.ok ? 'replied' : 'missing' };
 }
 
 async function assistantComments(db: Database, threadId: string): Promise<number> {

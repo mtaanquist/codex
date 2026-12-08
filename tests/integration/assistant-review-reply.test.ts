@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -5,6 +6,7 @@ import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
+	assistantJobSpend,
 	characters,
 	characterStoryMemberships,
 	entityMentions,
@@ -838,8 +840,11 @@ describe('discussing one edit of a pattern note', () => {
 			},
 			{ content: 'Done.' }
 		]);
+		const queuedAt = new Date(Date.now() - 1000);
 		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
-		expect(await answerReviewThread(db, input, { provider, http: noHttp })).toBe('replied');
+		expect(await answerReviewThread(db, input, { provider, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
 
 		const rows = await db
 			.select({ id: reviewSuggestions.id, replacement: reviewSuggestions.replacement })
@@ -853,7 +858,8 @@ describe('discussing one edit of a pattern note', () => {
 			.where(eq(reviewComments.bodyMd, 'Fast, then.'));
 		expect(reply.suggestionId).toBe(first);
 
-		// Run again (a retry): the Assistant spoke last, so nothing is sent.
+		// Run again by pg-boss (a retry): its earlier attempt answered since the
+		// job was queued, so nothing is sent.
 		const silent: Provider = {
 			async *chatStream() {
 				yield { type: 'done' };
@@ -865,9 +871,13 @@ describe('discussing one edit of a pattern note', () => {
 				return [];
 			}
 		};
-		expect(await answerReviewThread(db, input, { provider: silent, http: noHttp })).toBe(
-			'answered'
-		);
+		expect(
+			await answerReviewThread(
+				db,
+				{ ...input, retriedSince: queuedAt },
+				{ provider: silent, http: noHttp }
+			)
+		).toEqual({ outcome: 'answered' });
 
 		// An accept of the wording the writer saw before the revision is refused.
 		const stale = await decideSuggestion(
@@ -882,27 +892,45 @@ describe('discussing one edit of a pattern note', () => {
 		expect(stale).toEqual({ ok: false, reason: SUGGESTION_CHANGED });
 	});
 
-	it('leaves an edit the writer decided in the meantime as they left it', async () => {
+	it('leaves an edit the writer decided while it answered as they left it', async () => {
 		await configure();
 		const { noteId, first } = await patternNote();
 		await ask(noteId, first, 'Something plainer?');
-		await decideSuggestion(db, authorId, storyId, first, false);
-		const provider = scriptedProvider([
-			{
-				content: '',
-				toolCalls: [
-					{ id: 'c1', name: 'update_suggestion', arguments: JSON.stringify({ replacement: 'x' }) }
-				]
+		let turn = 0;
+		const provider: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
 			},
-			{ content: 'I would keep it.' }
-		]);
+			async respond() {
+				turn += 1;
+				if (turn === 1) {
+					// The writer rejects the edit while the model is still thinking.
+					await decideSuggestion(db, authorId, storyId, first, false);
+					return {
+						content: '',
+						toolCalls: [
+							{
+								id: 'c1',
+								name: 'update_suggestion',
+								arguments: JSON.stringify({ replacement: 'x' })
+							}
+						]
+					};
+				}
+				return { content: 'I would keep it.', toolCalls: [] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
 		expect(
 			await answerReviewThread(
 				db,
 				{ userId: authorId, storyId, threadId: noteId, suggestionId: first },
 				{ provider, http: noHttp }
 			)
-		).toBe('replied');
+		).toEqual({ outcome: 'replied' });
+		expect(turn).toBe(2);
 		const [row] = await db
 			.select({ replacement: reviewSuggestions.replacement, status: reviewSuggestions.status })
 			.from(reviewSuggestions)
@@ -914,5 +942,70 @@ describe('discussing one edit of a pattern note', () => {
 			.from(reviewComments)
 			.where(eq(reviewComments.bodyMd, 'I would keep it.'));
 		expect(reply.suggestionId).toBe(first);
+	});
+
+	it('answers a question asked while the last answer was being written', async () => {
+		await configure();
+		const { noteId, first } = await patternNote();
+		await ask(noteId, first, 'Something plainer?');
+		const answer = (comment: string) =>
+			scriptedProvider([
+				{
+					content: '',
+					toolCalls: [{ id: 'c1', name: 'reply_in_thread', arguments: JSON.stringify({ comment }) }]
+				},
+				{ content: '' }
+			]);
+		// The first answer lands after the writer asked again; the follow-up
+		// job queued for that second question still answers it.
+		await ask(noteId, first, 'And shorter?');
+		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
+		await answerReviewThread(db, input, { provider: answer('Plainer: fast.'), http: noHttp });
+		expect(
+			await answerReviewThread(db, input, { provider: answer('Shorter: fast.'), http: noHttp })
+		).toEqual({ outcome: 'replied' });
+		const bodies = (
+			await db
+				.select({ body: reviewComments.bodyMd })
+				.from(reviewComments)
+				.where(eq(reviewComments.threadId, noteId))
+				.orderBy(reviewComments.createdAt)
+		).map((r) => r.body);
+		expect(bodies.slice(-2)).toEqual(['Plainer: fast.', 'Shorter: fast.']);
+	});
+
+	it('stops at the spend cap without asking the model', async () => {
+		await saveAccountLlmConfig(db, authorId, {
+			enabled: true,
+			assistantName: 'Muse',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { chat: 'chat-model' },
+			toolCallBudget: 8,
+			spendCapUsd: 1
+		});
+		const { noteId, first } = await patternNote();
+		await ask(noteId, first, 'Something plainer?');
+		const jobId = randomUUID();
+		await db.insert(assistantJobSpend).values({ jobId, userId: authorId, spentUsd: 1 });
+		const refuse: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				throw new Error('should not be asked');
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId: noteId, suggestionId: first, jobId },
+				{ provider: refuse, http: noHttp }
+			)
+		).toMatchObject({ outcome: 'capped', spentUsd: 1 });
 	});
 });

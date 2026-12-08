@@ -43,6 +43,8 @@
 
 	let replyText = $state('');
 	let assistantBusy = $state(false);
+	// Under one edit of a pattern note, an answer about that edit; on a card
+	// for the whole thread, any answer in it.
 	const answering = $derived(
 		assistantBusy ||
 			(threadId !== null &&
@@ -50,7 +52,7 @@
 					(job) =>
 						job.kind === 'reply' &&
 						job.threadId === threadId &&
-						(job.suggestionId ?? null) === aboutEdit
+						(aboutEdit === null || job.suggestionId === aboutEdit)
 				))
 	);
 

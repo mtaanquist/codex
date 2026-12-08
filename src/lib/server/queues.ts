@@ -52,7 +52,13 @@ export const ASSISTANT_DRAFT_QUEUE = 'assistant-draft';
 // The Assistant answering the writer in a review thread it opened (see
 // llm/review-reply.ts). Its own queue, so a reply does not wait behind the
 // writer's running review: the worker runs one job per writer on each queue.
+// Stately, not exclusive: per conversation (singletonKey) one job may wait
+// while another runs, so a question written while the Assistant is answering
+// the last one is answered next instead of turned away. A second question
+// while one waits joins it, since the waiting job reads the thread when it
+// starts.
 export const ASSISTANT_REPLY_QUEUE = 'assistant-reply';
+export const ASSISTANT_REPLY_QUEUE_OPTIONS = { policy: 'stately' } as const;
 // Embeds a story's or a universe's scenes for search by meaning (see
 // llm/embeddings/scene-index.ts). Exclusive like the Assistant queues: one
 // queued or running job per singletonKey. The sweep queues a story whose
@@ -107,4 +113,9 @@ export function embeddingsSendOptions(userId: string) {
 // exclusive, so the key does hold).
 export function universeIndexSendOptions(userId: string, universeId: string) {
 	return { singletonKey: `universe:${userId}:${universeId}`, ...embeddingsSendOptions(userId) };
+}
+
+// The singleton key of a reply job: one conversation of a review thread.
+export function replyKey(threadId: string, suggestionId?: string): string {
+	return `reply:${threadId}:${suggestionId ?? 'note'}`;
 }
