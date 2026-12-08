@@ -10,6 +10,17 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Book series on public pages and Browse (2026-12-08, `feat/series-public`,
+#2284). The series page (`/@handle/series/<id>`, no slug) is `publicShelf`
+scoped to the series and ordered by `position_in_series`, so it shows exactly
+the books the shelf shows (public, current edition, not taken down) and
+numbers them among those alone; an unlisted, private or unpublished book leaves
+no gap. The title and description are live, like a universe's name. A story
+page gets "Book N of" and previous and next links only when the story is one of
+those books, so an unlisted story names no series. Browse cards count the same
+way in SQL (`SERIES_NUMBER` in `browse.ts`); a story removed from Browse still
+counts, since it stays on the series page.
+
 Settings layout milestone (2026-12-08, `staging/settings-layout`, milestone 27:
 #2220, #2222-#2225, #2231, #2237 and review issues). The account sidebar's
 "On this page" links now nest under the active item (`SettingsNavItem.svelte`),

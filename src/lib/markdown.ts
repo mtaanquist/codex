@@ -78,14 +78,19 @@ export function renderMarkdown(markdown: string): string {
 // serves itself. Any other image becomes a plain link to it, labelled with its
 // alt text, so a listed author cannot learn who reads their page from an image
 // request. The writer's own views keep remote images (renderMarkdown).
-function localImagesOnly(isLocal: (src: string) => boolean) {
+// With showLocal false, a Codex image is replaced by its alt text, for text
+// whose images readers cannot load (see renderPublicMarkdownWithoutImages).
+function localImagesOnly(isLocal: (src: string) => boolean, showLocal = true) {
 	return (md: MarkdownItInstance) => {
 		const defaultImage = md.renderer.rules.image!;
 		md.renderer.rules.image = (tokens, index, options, env, self) => {
 			const token = tokens[index];
 			const src = String(token.attrGet('src') ?? '');
-			if (src && isLocal(src)) return defaultImage(tokens, index, options, env, self);
 			const escape = md.utils.escapeHtml;
+			if (src && isLocal(src)) {
+				if (showLocal) return defaultImage(tokens, index, options, env, self);
+				return escape(self.renderInlineAsText(token.children ?? [], options, env));
+			}
 			// renderInlineAsText returns raw token content, so it must be escaped here.
 			const label = self.renderInlineAsText(token.children ?? [], options, env) || src;
 			// Inside a link the label alone stands in, since anchors cannot nest.
@@ -109,6 +114,19 @@ const publicRenderer = new MarkdownIt({ html: false, linkify: false, typographer
 
 export function renderPublicMarkdown(markdown: string): string {
 	return publicRenderer.render(markdown);
+}
+
+// Public markdown whose images are not served to signed-out readers (a
+// series description: the asset check knows only editions, covers and
+// avatars). Codex images show as their alt text; other images as links.
+const publicNoImagesRenderer = new MarkdownIt({ html: false, linkify: false, typographer: false })
+	.use(pageBreaks)
+	.use(alignments)
+	.use(indents)
+	.use(localImagesOnly((src) => OWN_ASSET.test(src), false));
+
+export function renderPublicMarkdownWithoutImages(markdown: string): string {
+	return publicNoImagesRenderer.render(markdown);
 }
 
 // EPUB chapters are XHTML, which wants self-closed void elements. An EPUB can
