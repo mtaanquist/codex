@@ -4,6 +4,8 @@
 // by a small reader of our own that expands no entities and follows no
 // document type declaration, and that stops at a fixed nesting depth.
 
+import { escapeHtml, joinRuns, type Run } from './import-inline';
+
 export class XmlError extends Error {}
 export class XmlTooDeep extends Error {}
 // An OpenDocument file that holds a spreadsheet, presentation or drawing.
@@ -242,14 +244,6 @@ const DIVIDER_STYLE = 'Horizontal_20_Line';
 // object are in a format browsers cannot show.
 const OBJECT_REPLACEMENT = /(^|\/)ObjectReplacements\//i;
 
-function escapeHtml(text: string): string {
-	return text
-		.replace(/&/g, '&amp;')
-		.replace(/</g, '&lt;')
-		.replace(/>/g, '&gt;')
-		.replace(/"/g, '&quot;');
-}
-
 function elementChildren(element: XmlElement): XmlElement[] {
 	return element.children.filter((child): child is XmlElement => typeof child !== 'string');
 }
@@ -366,10 +360,6 @@ class Styles {
 		return 'ul';
 	}
 }
-
-type Run =
-	| { kind: 'text'; text: string; bold: boolean; italic: boolean; href: string | null }
-	| { kind: 'html'; html: string };
 
 type ImageResolver = (path: string) => string | null;
 
@@ -636,7 +626,14 @@ class Converter {
 				}
 				case 'draw:frame': {
 					const image = this.image(node);
-					if (image) runs.push({ kind: 'html', html: image });
+					// A picture inside a link keeps the link.
+					if (image) {
+						runs.push({
+							kind: 'html',
+							html: image,
+							format: href ? { ...format, href } : undefined
+						});
+					}
 					for (const box of elementChildren(node)) {
 						if (box.name === 'draw:text-box') {
 							this.blocks(box, after, { listStyle: undefined, listLevel: 0 });
@@ -685,45 +682,6 @@ function textContent(el: XmlElement | undefined): string {
 		else for (let k = node.children.length - 1; k >= 0; k--) pending.push(node.children[k]);
 	}
 	return text.replace(/\s+/g, ' ').trim();
-}
-
-type Tag = 'a' | 'em' | 'strong';
-const TAG_ORDER: Tag[] = ['a', 'em', 'strong'];
-
-// Joins runs into HTML. Office suites split text into many spans that look
-// the same, so the formatting is followed as a set of open tags rather than
-// wrapped run by run: a tag stays open while the text keeps it, and bold
-// inside italic nests inside the italic. "*a**b*" or "*She* ***never****.*"
-// would not read back as the writer's emphasis.
-function joinRuns(runs: Run[]): string {
-	let html = '';
-	const open: { tag: Tag; href: string | null }[] = [];
-	const close = (depth: number) => {
-		while (open.length > depth) html += `</${open.pop()!.tag}>`;
-	};
-	for (const run of runs) {
-		if (run.kind === 'html') {
-			html += run.html;
-			continue;
-		}
-		// Text that is only spaces changes no formatting.
-		if (run.text.trim() !== '') {
-			const wanted = (tag: Tag, href: string | null) =>
-				tag === 'a'
-					? run.href !== null && run.href === href
-					: run[tag === 'em' ? 'italic' : 'bold'];
-			const keep = open.findIndex((o) => !wanted(o.tag, o.href));
-			if (keep !== -1) close(keep);
-			for (const tag of TAG_ORDER) {
-				if (open.some((o) => o.tag === tag) || !wanted(tag, run.href)) continue;
-				html += tag === 'a' ? `<a href="${escapeHtml(run.href!)}">` : `<${tag}>`;
-				open.push({ tag, href: tag === 'a' ? run.href : null });
-			}
-		}
-		html += escapeHtml(run.text);
-	}
-	close(0);
-	return html;
 }
 
 // The body of an OpenDocument text file as HTML, with the number of pictures

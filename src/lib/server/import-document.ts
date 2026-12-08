@@ -6,6 +6,7 @@ import { unzipSync, zipSync, strFromU8 } from 'fflate';
 import TurndownService from 'turndown';
 import HTMLParser from '@mixmark-io/domino/lib/HTMLParser.js';
 import mammoth from 'mammoth';
+import { nestInlineFormatting } from './import-inline';
 import {
 	detectStructure,
 	markdownToBlocks,
@@ -229,6 +230,7 @@ function newBudget(): MarkdownBudget {
 function htmlToMarkdown(html: string, budget: MarkdownBudget): string {
 	const root = parseHtml(html);
 	if (nestingDepth(root) > MAX_NESTING_DEPTH) throw new DocumentImportError(NESTED_TOO_DEEPLY);
+	nestInlineFormatting(root);
 	const service = new TurndownService({
 		headingStyle: 'atx',
 		bulletListMarker: '-',
