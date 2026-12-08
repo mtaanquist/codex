@@ -10,6 +10,26 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Copyedit checks the review prompts did not name (2026-12-08,
+`feat/copyedit-checks`, #2272). The exhaustive category lines in
+`llm/prompts/review.ts` gained one short line each for the checks a fiction
+copyedit expects: dialogue punctuation and consistency of hyphenation,
+capitalization and number style (mechanics); unclear pronouns and speakers
+folded into the existing pacing and clarity line, plus tense slips and
+point-of-view slips (prose); physical continuity within a scene (lore). Tense
+and point of view are checked against what the narration or scene has
+established, so they run without a house-style tense or narration; the
+house-style line still sharpens them when set; the point-of-view line is
+dropped when the house style sets third person omniscient, which moves
+between heads on purpose. Point-of-view slips, tense slips and dialogue
+punctuation became habit switches beside the seven (new keys in the
+existing jsonb object, so no migration); the form, export lines, the
+leave-alone line and the MCP prompts pick them up from `HABIT_CHECKS` and
+`HABIT_PHRASES`. Lines were kept short for slow local models. The pattern
+survey's kinds were left alone: these are one-off slips rather than habits
+that repeat, and the survey already excludes grammar. The sparing general
+review was not given the new list either; it stays a few high-value notes.
+
 Settings layout milestone (2026-12-08, `staging/settings-layout`, milestone 27:
 #2220, #2222-#2225, #2231, #2237 and review issues). The account sidebar's
 "On this page" links now nest under the active item (`SettingsNavItem.svelte`),

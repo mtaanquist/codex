@@ -236,6 +236,42 @@ describe('the prompts that carry the preferences', () => {
 		);
 	});
 
+	it('does not look for point-of-view slips under omniscient narration', () => {
+		const omniscient = prefs({ houseStyle: { narration: 'third-omniscient' } as never });
+		expect(review(['prose'], omniscient)).not.toContain('- Point of view:');
+		const limited = prefs({ houseStyle: { narration: 'third-limited' } as never });
+		expect(review(['prose'], limited)).toContain('- Point of view:');
+	});
+
+	it('drops tense slips when left alone', () => {
+		expect(review(['prose'], NO_PREFERENCES)).toContain('- Tense:');
+		const off = review(['prose'], leave('tenseSlips'));
+		expect(off).not.toContain('- Tense:');
+		expect(off).toContain('tense slips in the narration');
+	});
+
+	it('drops point-of-view slips and dialogue punctuation when left alone', () => {
+		const all = review([...REVIEW_CATEGORIES], NO_PREFERENCES);
+		expect(all).toContain(
+			'- Point of view: slips from the point of view the scene has established'
+		);
+		expect(all).toContain('- Dialogue punctuation:');
+
+		const p = leave('pointOfViewSlips', 'dialoguePunctuation');
+		const off = review([...REVIEW_CATEGORIES], p);
+		expect(off).not.toContain('- Point of view:');
+		expect(off).not.toContain('- Dialogue punctuation:');
+		expect(off).toContain(
+			'Leave them alone, and do not flag, comment on, or change them: point-of-view slips and head-hopping; how dialogue tags and action beats are punctuated.'
+		);
+		// The checks the issue names without a switch stay.
+		expect(off).toContain('- Tense:');
+		expect(off).toContain('a run of dialogue where the speaker is unclear');
+		// The sparing review and the pattern survey are told to leave them too.
+		expect(review([], p)).toContain(leaveAloneLine(p, 'check'));
+		expect(survey(p)).toContain(leaveAloneLine(p, 'check'));
+	});
+
 	it('states house style, the leave-alone list and the notes in the passes that read wording', () => {
 		const p = prefs({ ...STYLE, leaveAlone: ['filterVerbs'], notes: 'Watch "suddenly".' });
 		for (const categories of [[], ['mechanics'], ['prose'], [...REVIEW_CATEGORIES]]) {

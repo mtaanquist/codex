@@ -111,6 +111,10 @@ const categoryLines = (
 	mechanics: [
 		'- Spelling and typos, including doubled or missing words.',
 		`- Grammar and punctuation: ${checks(preferences, 'commaSplices') ? 'comma splices, ' : ''}missing question marks on questions, possessives, missing commas around direct address and appositives.`,
+		checks(preferences, 'dialoguePunctuation')
+			? '- Dialogue punctuation: a period where a comma should lead into a tag, a capital after a tag, an action beat punctuated as a tag.'
+			: '',
+		'- Consistency: hyphenation, capitalization, and numbers (words or numerals) styled one way throughout.',
 		spellingCheckLine(language)
 	],
 	prose: [
@@ -126,12 +130,22 @@ const categoryLines = (
 		checks(preferences, 'repetition')
 			? '- Repetition: words or constructions repeated closely enough to register as a tic.'
 			: '',
-		'- Pacing and clarity within the scene.'
+		'- Pacing and clarity within the scene, including a pronoun that could mean two characters and a run of dialogue where the speaker is unclear.',
+		checks(preferences, 'tenseSlips')
+			? '- Tense: narration that slips from the tense it has established (dialogue and quoted thoughts keep their own).'
+			: '',
+		// Omniscient narration moves between heads on purpose, so a slip check
+		// would contradict the house style line.
+		checks(preferences, 'pointOfViewSlips') &&
+		preferences.houseStyle.narration !== 'third-omniscient'
+			? '- Point of view: slips from the point of view the scene has established, such as a thought or feeling the viewpoint character could not know (head-hopping).'
+			: ''
 	],
 	lore: [
 		`- Continuity: names, titles, dates, and facts checked against the world and entity details ${source.where}.`,
 		`- Characterisation: behaviour or voice that contradicts what ${source.establishes} about a character.`,
-		`- Lore: contradictions with the established world, places, and history ${source.where}.`
+		`- Lore: contradictions with the established world, places, and history ${source.where}.`,
+		'- Physical continuity within the scene: who is present, who sits or stands, what is in whose hand, the time of day and the light.'
 	]
 });
 
