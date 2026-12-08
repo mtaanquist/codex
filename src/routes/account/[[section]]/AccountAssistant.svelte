@@ -1241,11 +1241,23 @@
 		if (indexing(index.universeId)) return `Indexing: ${of}.`;
 		if (index.state === 'off') return 'Not indexed.';
 		if (index.state === 'deleted') return 'Index deleted. Select Index to build it again.';
+		// The buttons named below show only while embeddings are ready.
+		const ready = data.embeddings.ready;
 		if (index.state === 'model-changed') {
-			return 'Indexed with another embeddings model or server. Index it again to search it.';
+			return ready
+				? 'Indexed with another embeddings model or server. Index it again to search it.'
+				: 'Indexed with another embeddings model or server.';
 		}
-		if (index.state === 'waiting') return 'Large universe. Select Index to see the estimate first.';
-		if (index.state === 'partial') return `Not finished: ${of}. Select Continue to index the rest.`;
+		if (index.state === 'partial') {
+			if (index.indexed === 0) {
+				return ready
+					? 'Nothing indexed yet. Select Continue to see the estimate and start.'
+					: 'Nothing indexed yet.';
+			}
+			return ready
+				? `Not finished: ${of}. Select Continue to index the rest.`
+				: `Not finished: ${of}.`;
+		}
 		return index.indexed === index.scenes
 			? `Up to date: ${of}. Changes are indexed as you write.`
 			: `Catching up: ${of}. Changes are indexed as you write.`;
@@ -2300,9 +2312,7 @@
 												disabled={indexBusy === index.universeId}
 												onclick={() => askIndex(index)}
 											>
-												{index.state === 'off' ||
-												index.state === 'deleted' ||
-												index.state === 'waiting'
+												{index.state === 'off' || index.state === 'deleted'
 													? 'Index'
 													: index.state === 'partial'
 														? 'Continue'

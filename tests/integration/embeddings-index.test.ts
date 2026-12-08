@@ -1424,8 +1424,7 @@ describe('the worker job', () => {
 		await handlers.embeddingsIndex([job({ userId, storyId })]);
 		expect(inputs).toEqual([]);
 		expect(await storyIndexOwner(db, storyId)).toBeNull();
-		// Nothing current is left, so it reads as a large universe to index.
-		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('waiting');
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('partial');
 
 		// Upkeep that reaches the cap does the same.
 		await handlers.embeddingsIndex([job({ userId, universeId })]);

@@ -719,6 +719,9 @@ export async function estimateEmbeddingIndex(
 // whose index the writer deleted is left alone, so each universe starts on its
 // own at most once.
 
+// How long the sweep waits on a writer's held users row to settle them.
+const SETTLE_LOCK_TIMEOUT_MS = 2_000;
+
 // Universes to index on their own now, each writer's in turn, at most limit:
 // live universes with scene text in a live story the writer has not muted.
 export async function universesToAutoIndex(
@@ -744,7 +747,7 @@ export async function universesToAutoIndex(
 		// next sweep, without holding up anyone else's.
 		if (!row.settled) {
 			try {
-				await settleAutoIndexStart(db, row.id);
+				await settleAutoIndexStart(db, row.id, { lockTimeoutMs: SETTLE_LOCK_TIMEOUT_MS });
 			} catch (error) {
 				logEvent('error', 'embeddings.auto_index_settle_failed', {
 					userId: row.id,
@@ -869,13 +872,11 @@ export type IndexStatus = {
 	universeId: string;
 	name: string;
 	// 'off': not turned on. 'partial': turned on, its first full index not
-	// finished (stopped, or still running). 'waiting': turned on with nothing
-	// indexed yet, and too large to index without the writer seeing the
-	// estimate first (as an automatic first index leaves it). 'current': kept current
+	// finished (stopped, still running, or too large to start on its own). 'current': kept current
 	// automatically. 'model-changed': indexed with another model or server, so
 	// it needs a full index again. 'deleted': off because the writer deleted its
 	// index, so it is not indexed on its own.
-	state: 'off' | 'deleted' | 'partial' | 'waiting' | 'current' | 'model-changed';
+	state: 'off' | 'deleted' | 'partial' | 'current' | 'model-changed';
 	// Scenes with text in the writer's stories there, and how many of them are
 	// indexed as they stand now with the current model and server.
 	scenes: number;
@@ -896,7 +897,6 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 		deleted: boolean;
 		scenes: number;
 		indexed: number;
-		stale_chars: number;
 	}>(sql`
 		select u.id as universe_id, u.name,
 			ei.user_id is not null as enabled, ei.model, ei.server,
@@ -908,10 +908,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 			count(s.id)::int as scenes,
 			count(s.id) filter (
 				where not ${sceneStale(sql`${config.model}`, sql`${config.indexServer}`)}
-			)::int as indexed,
-			coalesce(sum(length(s.body_md)) filter (
-				where ${sceneStale(sql`${config.model}`, sql`${config.indexServer}`)}
-			), 0)::bigint as stale_chars
+			)::int as indexed
 		from universes u
 		left join stories st on st.universe_id = u.id and st.owner_id = ${userId}
 			and st.deleted_at is null and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
@@ -929,9 +926,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 				? 'deleted'
 				: 'off'
 			: !r.completed
-				? r.indexed === 0 && tokensForChars(Number(r.stale_chars)) > EMBED_CONFIRM_TOKENS
-					? 'waiting'
-					: 'partial'
+				? 'partial'
 				: r.model === config.model && r.server === config.indexServer
 					? 'current'
 					: 'model-changed',

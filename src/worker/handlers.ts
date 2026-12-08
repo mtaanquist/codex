@@ -772,7 +772,7 @@ export function createHandlers(deps: WorkerDeps) {
 						await boss.complete(job.name, job.id, {
 							failed: true,
 							reason:
-								'This universe grew too large to index without asking first. Select Index under Search index on the Assistant page to see the estimate.'
+								'This universe grew too large to index without asking first. See the estimate under Search index on the Assistant page.'
 						});
 						continue;
 					}

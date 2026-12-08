@@ -39,15 +39,24 @@ export async function addIndexDeleted(tx: Database, userId: string, ids: SQL): P
 export const AUTO_INDEX_SINCE_KEY = 'embeddingAutoIndexSince';
 
 // Runs once per writer, before anything that could add their first index row
-// or start indexing on its own: a settings save that leaves them ready, their
-// first Index on the account page, or the sweep. One who indexed a universe by
+// or start indexing on its own: their first Index on the account page, or the
+// sweep (and an import, which asks the same way). One who indexed a universe by
 // hand before indexing started on its own may have deleted other indexes, and
 // that was not recorded then. Every universe of theirs with no index row is
 // taken as one they chose not to index, so they are not charged for it now. A
 // writer with no index rows starts with none on the list. Inside a caller's
-// transaction it runs as a savepoint.
-export async function settleAutoIndexStart(db: Database, userId: string): Promise<void> {
+// transaction it runs as a savepoint. lockTimeoutMs gives up on a held users
+// row after that long, for the sweep; set local, so only for a caller that owns
+// the whole transaction.
+export async function settleAutoIndexStart(
+	db: Database,
+	userId: string,
+	opts: { lockTimeoutMs?: number } = {}
+): Promise<void> {
 	await db.transaction(async (tx) => {
+		if (opts.lockTimeoutMs !== undefined) {
+			await tx.execute(sql.raw(`set local lock_timeout = ${Math.floor(opts.lockTimeoutMs)}`));
+		}
 		const { rows } = await tx.execute<{ settled: boolean; indexed: boolean }>(sql`
 			select llm_config ? ${AUTO_INDEX_SINCE_KEY}::text as settled,
 				exists (select 1 from embedding_indexes ei where ei.user_id = users.id) as indexed

@@ -288,13 +288,13 @@ universe job with the estimate's settings as `expect` and `auto: true`. A
 universe with nothing left to read (a story moved in from an indexed universe
 keeps its passages) is claimed and queued all the same, and its job only
 records the index as finished, so the sweep does not meet it again. A first
-index above `EMBED_CONFIRM_TOKENS` gets the row but no job; with nothing indexed
-yet and that much to read, the account page shows it as state `waiting`
-("Large universe. Select Index to see the estimate first."), not as a stopped
-run. The worker checks an `auto` job's size again before it runs (after the
+index above `EMBED_CONFIRM_TOKENS` gets the row but no job, so it reads as
+`partial` with Continue, which shows the estimate first (with nothing indexed
+yet: "Nothing indexed yet. Select Continue to see the estimate and start."),
+the same hand-back upkeep uses. The worker checks an `auto` job's size again before it runs (after the
 `expect` check, so a model change is reported as one) and hands it back the
 same way if a long story landed meanwhile, settling that job as failed with a
-reason that points at Index. The row is what makes each universe start on its own at most once:
+reason that points at the estimate under Search index. The row is what makes each universe start on its own at most once:
 one stopped, capped, cancelled by a settings change, or waiting stays with the
 writer. A queue that refuses the job takes the row out again, matched on the
 `created_at` the claim wrote (Index on the account page moves `created_at`, so
@@ -310,11 +310,12 @@ writer without `users.llm_config.embeddingAutoIndexSince` is met
 (`settleAutoIndexStart` in `auto-index-start.ts`), a writer with any index row
 has every universe of theirs without one added to the deleted list, and the
 marker is set (the time, as text); a writer with no rows only gets the marker.
-They are met by an embeddings settings save that leaves them ready, by their
-Index on the account page (inside its transaction, before the row goes in, so
-a new writer's own first Index does not put their other universes on the
-list), or by the sweep. A settle that fails in the sweep (a held row, a
-timeout) leaves that writer for the next sweep without stopping the others. A model or server change
+They are met by their Index on the account page (inside its transaction,
+before the row goes in, so a new writer's own first Index does not put their
+other universes on the list) or by `universesToAutoIndex`, which the sweep and
+the import both call before any automatic row can go in. In the sweep a settle
+waits at most two seconds for the users row (`lock_timeout`), and one that
+fails leaves that writer for the next sweep without stopping the others. A model or server change
 does not start anything: those universes read "Indexed with another embeddings
 model or server" until the writer indexes them again. Each universe in the
 sweep is tried on its own, so one that fails does not stop the rest.
