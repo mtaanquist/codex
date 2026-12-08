@@ -33,8 +33,12 @@
 	function changeLabel(row: Row): string {
 		const { change } = row;
 		if (change === null) return `First saved, ${wordsLabel(row.words)}`;
-		if (change === 0) return 'No change in words';
 		return `${change > 0 ? '+' : '-'}${wordsLabel(Math.abs(change))}`;
+	}
+
+	// The sign alone is easy to miss when read aloud.
+	function changeSpoken(change: number): string {
+		return `${wordsLabel(Math.abs(change))} ${change > 0 ? 'added' : 'removed'}`;
 	}
 
 	function itemHref(row: Row): ResolvedPathname | null {
@@ -97,26 +101,27 @@
 							</div>
 							<div class="list-sub">{row.context ?? ''}</div>
 						</div>
-						<div
-							class="activity-change"
-							class:up={row.change !== null && row.change > 0}
-							class:down={row.change !== null && row.change < 0}
-						>
-							{changeLabel(row)}
+						<div class="activity-change" class:up={row.change !== null && row.change > 0}>
+							{#if row.change === null}
+								{changeLabel(row)}
+							{:else}
+								<span aria-hidden="true">{changeLabel(row)}</span>
+								<span class="visually-hidden">{changeSpoken(row.change)}</span>
+							{/if}
 						</div>
 					</div>
 				{/each}
 			</div>
 		{/each}
 		{#if data.activity.page > 0 || data.activity.hasMore}
-			<div class="settings-actions">
+			<nav class="settings-actions" aria-label="Activity pages">
 				{#if data.activity.page > 0}
 					<a class="btn btn-ghost" href={pageHref(data.activity.page - 1)}>Newer</a>
 				{/if}
 				{#if data.activity.hasMore}
 					<a class="btn btn-ghost" href={pageHref(data.activity.page + 1)}>Older</a>
 				{/if}
-			</div>
+			</nav>
 		{/if}
 	{/if}
 </div>

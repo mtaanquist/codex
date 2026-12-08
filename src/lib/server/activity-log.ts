@@ -107,31 +107,40 @@ export async function accountActivity(
 	const bound = await windowStart(db, timezone);
 	const zone = bound.zone;
 
-	// Per item, through the revisions index: the last revision of each day in
-	// the window (its end-of-day count, counted after the pick) and the last
-	// one before the window (the count its first day is compared with).
+	// Per item, through the revisions index: the last revision before the
+	// window (the count its first day is compared with), once per item that
+	// has a save in the window, then the last revision of each day in the
+	// window (its end-of-day count). Bodies are read only for the picked rows.
 	const dayRows = await db.execute(sql`
-		with items as (${ownedItems(userId)})
-		select i.kind, i.id, i.name, i.context, i.story_slug, i.universe_slug,
-			d.day, ${words('d')}::int as words, case when b.found then ${words('b')}::int end as baseline
-		from items i
+		with items as (${ownedItems(userId)}),
+		touched as materialized (
+			select i.*, case when b.found then ${words('b')}::int end as baseline
+			from items i
+			left join lateral (
+				select true as found, rv.word_count, rv.body_md
+				from revisions rv
+				where rv.entity_type = i.kind and rv.entity_id = i.id and rv.created_at < ${bound.at}
+				order by rv.created_at desc, rv.id desc
+				limit 1
+			) b on true
+			where exists (
+				select 1 from revisions w
+				where w.entity_type = i.kind and w.entity_id = i.id and w.created_at >= ${bound.at}
+			)
+		)
+		select t.kind, t.id, t.name, t.context, t.story_slug, t.universe_slug, t.baseline,
+			p.day, ${words('d')}::int as words
+		from touched t
 		cross join lateral (
-			select distinct on (x.day) x.day, x.word_count, x.body_md
+			select distinct on (x.day) x.day, x.id
 			from (
-				select ((r.created_at at time zone ${zone})::date)::text as day,
-					r.created_at, r.id, r.word_count, r.body_md
+				select ((r.created_at at time zone ${zone})::date)::text as day, r.created_at, r.id
 				from revisions r
-				where r.entity_type = i.kind and r.entity_id = i.id and r.created_at >= ${bound.at}
+				where r.entity_type = t.kind and r.entity_id = t.id and r.created_at >= ${bound.at}
 			) x
 			order by x.day, x.created_at desc, x.id desc
-		) d
-		left join lateral (
-			select true as found, rv.word_count, rv.body_md
-			from revisions rv
-			where rv.entity_type = i.kind and rv.entity_id = i.id and rv.created_at < ${bound.at}
-			order by rv.created_at desc
-			limit 1
-		) b on true
+		) p
+		join revisions d on d.id = p.id
 	`);
 
 	type DayRow = {

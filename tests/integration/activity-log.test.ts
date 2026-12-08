@@ -236,6 +236,12 @@ describe('accountActivity', () => {
 		expect((await accountActivity(db, ownerId, 'UTC')).rows).toEqual([]);
 	});
 
+	it('leaves out scenes of a live story in a trashed universe', async () => {
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universeId));
+		const kinds = (await accountActivity(db, ownerId, 'UTC')).rows.map((row) => row.kind);
+		expect(kinds).toEqual([]);
+	});
+
 	it("never shows another writer's entries or notes", async () => {
 		const [theirs] = await db
 			.insert(universes)
