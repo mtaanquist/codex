@@ -4,7 +4,14 @@ import { asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { PgBoss } from 'pg-boss';
-import { chapters, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import {
+	chapters,
+	scenes,
+	stories,
+	universes,
+	users,
+	type ReviewRunState
+} from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -47,8 +54,14 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes } = await import('../../src/lib/server/llm/scene-review');
-const { adoptCappedRun, emptyReviewRun, loadReviewRun, reviewScopeKey, saveReviewRun } =
-	await import('../../src/lib/server/review-runs');
+const {
+	adoptCappedRun,
+	dropCappedRuns,
+	emptyReviewRun,
+	loadReviewRun,
+	reviewScopeKey,
+	saveReviewRun
+} = await import('../../src/lib/server/review-runs');
 const { ASSISTANT_QUEUE_OPTIONS, ASSISTANT_REVIEW_QUEUE } =
 	await import('../../src/lib/server/queues');
 const reviewJobRoute = await import('../../src/routes/api/assistant/review-job/+server');
@@ -94,6 +107,7 @@ function post(body: object): Promise<Response> {
 
 type EstimateBody = {
 	scenes: number;
+	lines?: EstimateLine[];
 	carryOn?: { read: number; total: number };
 	running?: { title: string; areas: string; same: boolean }[];
 };
@@ -104,24 +118,31 @@ async function estimate(body: object = {}): Promise<EstimateBody> {
 	return (await response.json()) as EstimateBody;
 }
 
-// A run over the whole story's general pass that stopped at the cap after
-// reading the first `read` scenes.
-async function seedCappedRun(read: number, jobId = randomUUID()): Promise<string> {
+// A run that stopped at the cap after reading the first `read` scenes; by
+// default over the whole story's general pass.
+async function seedCappedRun(
+	read: number,
+	jobId = randomUUID(),
+	over: { scope?: string; owner?: string; state?: Partial<ReviewRunState> } = {}
+): Promise<string> {
 	await saveReviewRun(db, {
 		jobId,
-		userId,
+		userId: over.owner ?? userId,
 		state: {
 			...emptyReviewRun(),
 			phase: 'scenes',
-			scope: reviewScopeKey({ storyId }),
+			scope: over.scope ?? reviewScopeKey({ storyId }),
 			total: sceneIds.length,
 			completed: sceneIds.slice(0, read),
 			reviewed: read,
-			capped: true
+			capped: true,
+			...over.state
 		}
 	});
 	return jobId;
 }
+
+type EstimateLine = { label: string; tokens?: number; note?: string };
 
 function sendReview(data: Record<string, unknown>) {
 	return boss.send(ASSISTANT_REVIEW_QUEUE, { userId, ...data }, { singletonKey: randomUUID() });
@@ -303,6 +324,114 @@ describe('carry on or start over (#2234)', () => {
 		const { provider: p, reviewed } = provider();
 		await reviewStoryScenes(db, { userId, storyId, startOver: true, jobId }, { provider: p });
 		expect(reviewed).toEqual(['Scene 2', 'Scene 3', 'Scene 4']);
+	});
+
+	it('starting over drops only adoptable runs over its own scope, for its own writer', async () => {
+		const [chapter] = await db
+			.insert(chapters)
+			.values({ storyId, position: 1, title: 'The Tidewall' })
+			.returning({ id: chapters.id });
+		const [other] = await db
+			.insert(users)
+			.values({ email: 'o@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		const target = await seedCappedRun(2);
+		const survivors = [
+			await seedCappedRun(2, randomUUID(), {
+				scope: reviewScopeKey({ storyId, categories: ['prose'] })
+			}),
+			await seedCappedRun(2, randomUUID(), {
+				scope: reviewScopeKey({ storyId, chapterId: chapter.id })
+			}),
+			await seedCappedRun(2, randomUUID(), {
+				scope: reviewScopeKey({ storyId, patterns: 'chapter' })
+			}),
+			await seedCappedRun(2, randomUUID(), { owner: other.id }),
+			// A finished run over the same scope is not one a later run adopts.
+			await seedCappedRun(4, randomUUID(), { state: { phase: 'done', capped: false } })
+		];
+
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, startOver: true, jobId: randomUUID() },
+			{ provider: provider().provider }
+		);
+
+		expect(await loadReviewRun(db, target)).toBeNull();
+		for (const jobId of survivors) expect(await loadReviewRun(db, jobId)).not.toBeNull();
+	});
+
+	it("keeps the job's own row when it drops the stopped runs", async () => {
+		const older = await seedCappedRun(3);
+		// The job's own row is adoptable too (an unfinished continuation).
+		const own = await seedCappedRun(1, randomUUID(), {
+			state: { capped: false, carriedForward: true }
+		});
+		expect(
+			await dropCappedRuns(db, { userId, scope: reviewScopeKey({ storyId }), keepJobId: own })
+		).toBe(1);
+		expect(await loadReviewRun(db, older)).toBeNull();
+		expect(await loadReviewRun(db, own)).not.toBeNull();
+	});
+
+	it('a retry whose own row has other settings starts over and drops the stopped run', async () => {
+		const older = await seedCappedRun(3);
+		// The same job's earlier attempt, under settings since changed: openRun
+		// sets it aside, so the retry starts over and must not delete it.
+		const jobId = await seedCappedRun(1, randomUUID(), {
+			state: { capped: false, carriedForward: true, settings: 'settings-before' }
+		});
+		const { provider: p, reviewed } = provider();
+		await reviewStoryScenes(db, { userId, storyId, startOver: true, jobId }, { provider: p });
+
+		expect(reviewed).toEqual(['Scene 1', 'Scene 2', 'Scene 3', 'Scene 4']);
+		expect(await loadReviewRun(db, older)).toBeNull();
+		const own = await loadReviewRun(db, jobId);
+		expect(own?.completed).toHaveLength(4);
+		expect(own?.settings).not.toBe('settings-before');
+	});
+
+	it('offers nothing when the stopped run kept nothing worth carrying on', async () => {
+		await seedCappedRun(0);
+		const body = await estimate();
+		expect(body.carryOn).toBeUndefined();
+		expect(body.scenes).toBe(4);
+	});
+
+	it('offers to carry on a run that read no scenes but finished a habit survey', async () => {
+		await seedCappedRun(0, randomUUID(), {
+			state: { phase: 'patterns', patterns: [{ key: 'unfiled', surveyed: true, patterns: [] }] }
+		});
+		expect((await estimate()).carryOn).toEqual({ read: 0, total: 4 });
+	});
+
+	it('leaves the habit surveys the stopped run finished out of the estimate', async () => {
+		const [one, two] = await db
+			.insert(chapters)
+			.values([
+				{ storyId, position: 1, title: 'One' },
+				{ storyId, position: 2, title: 'Two' }
+			])
+			.returning({ id: chapters.id });
+		await db.update(scenes).set({ chapterId: one.id }).where(eq(scenes.id, sceneIds[0]));
+		await db.update(scenes).set({ chapterId: one.id }).where(eq(scenes.id, sceneIds[1]));
+		await db.update(scenes).set({ chapterId: two.id }).where(eq(scenes.id, sceneIds[2]));
+		await db.update(scenes).set({ chapterId: two.id }).where(eq(scenes.id, sceneIds[3]));
+		await seedCappedRun(2, randomUUID(), {
+			scope: reviewScopeKey({ storyId, patterns: 'chapter' }),
+			state: { patterns: [{ key: one.id, surveyed: true, patterns: [] }] }
+		});
+		const habits = (body: EstimateBody) =>
+			body.lines?.find((line) => line.label.includes('repeated habits'))?.tokens ?? 0;
+		const fixes = (body: EstimateBody) =>
+			body.lines?.some((line) => line.label === 'Fixing the habits it finds');
+
+		const carrying = await estimate({ patterns: 'chapter' });
+		const fresh = await estimate({ patterns: 'chapter', startOver: true });
+		expect(carrying.carryOn).toEqual({ read: 2, total: 4 });
+		expect(habits(carrying)).toBeGreaterThan(0);
+		expect(habits(carrying)).toBeLessThan(habits(fresh));
+		expect(fixes(carrying)).toBe(true);
 	});
 });
 

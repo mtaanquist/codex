@@ -286,13 +286,24 @@ export async function estimateStoryReview(
 		settings: storyReviewSettingsKey(settings, categories, runPatterns)
 	});
 	const alreadyRead = new Set(stopped?.completed ?? []);
-	const carryOn = stopped
-		? { read: targets.filter((scene) => alreadyRead.has(scene.id)).length, total: targets.length }
-		: undefined;
-	// The scenes this run reads one by one; the cross-scene and pattern passes
-	// below still look at the whole scope.
-	const toRead =
-		stopped && !opts.startOver ? targets.filter((scene) => !alreadyRead.has(scene.id)) : targets;
+	const read = targets.filter((scene) => alreadyRead.has(scene.id)).length;
+	// The choice is offered only when carrying on keeps something: a scene read,
+	// or habit-survey work. Summaries are kept on the scenes whichever way the
+	// writer chooses, so they do not count.
+	const keeps =
+		!!stopped && (read > 0 || !!stopped.patterns?.some((unit) => unit.surveyed || unit.partial));
+	const carryOn = keeps ? { read, total: targets.length } : undefined;
+	const carrying = keeps && !opts.startOver;
+	// The scenes this run reads one by one; the cross-scene pass below still
+	// looks at the whole scope.
+	const toRead = carrying ? targets.filter((scene) => !alreadyRead.has(scene.id)) : targets;
+	// Habit-survey units the stopped run finished, which a continuation does not
+	// survey again. A part-way whole-book survey is still priced in full.
+	const surveyed = new Set(
+		carrying
+			? (stopped?.patterns ?? []).filter((unit) => unit.surveyed).map((unit) => unit.key)
+			: []
+	);
 
 	const frame =
 		targets.length > 0
@@ -415,12 +426,14 @@ export async function estimateStoryReview(
 				settings
 			});
 			wholeBook = plan.fit;
-			patternTokens = plan.tokens;
-			units = [plan.unit];
-			fixRequests = maxApplyRequests(units);
+			fixRequests = maxApplyRequests([plan.unit]);
+			units = surveyed.has(plan.unit.key) ? [] : [plan.unit];
+			patternTokens = units.length ? plan.tokens : 0;
 		} else if (patterns === 'chapter') {
-			units = chapterPatternUnits(targets);
-			fixRequests = maxApplyRequests(units);
+			const all = chapterPatternUnits(targets);
+			// The fixes still count every unit: a surveyed one may have fixes left.
+			fixRequests = maxApplyRequests(all);
+			units = all.filter((unit) => !surveyed.has(unit.key));
 			patternTokens = units.length
 				? patternSurveyTokens(
 						units,
@@ -450,6 +463,9 @@ export async function estimateStoryReview(
 							: 'Looking for repeated habits, chapter by chapter',
 				tokens: patternTokens
 			});
+		}
+		// Also when a carried-on survey is already done, since its fixes may not be.
+		if (patternTokens > 0 || surveyed.size > 0) {
 			lines.push({
 				label: 'Fixing the habits it finds',
 				note: `Not known before the run: one round of fixes per habit for each scene it shows up in, at most ${fixRequests} rounds. A round can take several requests.`

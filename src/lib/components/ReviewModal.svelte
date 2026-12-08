@@ -198,12 +198,22 @@
 	let carryOn = $state(true);
 	const running = $derived(estimate?.running ?? []);
 	const runningSame = $derived(running.find((r) => r.same) ?? null);
+	// Bumped by every reset of the confirm step, so an estimate request still in
+	// flight from before it (the first one, or a carry-on refresh) is dropped
+	// rather than landing on a later opening or scope.
+	let estimateToken = 0;
+
+	function resetEstimate() {
+		estimateToken += 1;
+		estimate = null;
+		estimating = false;
+		carryOn = true;
+	}
 
 	function close() {
 		runToken += 1;
 		progress = null;
-		estimate = null;
-		estimating = false;
+		resetEstimate();
 		closeReviewModal();
 	}
 
@@ -267,9 +277,7 @@
 			checkedFor = null;
 			runToken += 1;
 			progress = null;
-			estimate = null;
-			estimating = false;
-			carryOn = true;
+			resetEstimate();
 		}
 		lastOpen = reviewModal.open;
 	});
@@ -306,15 +314,19 @@
 			);
 			return;
 		}
+		resetEstimate();
+		const token = estimateToken;
 		estimating = true;
 		try {
-			const body = await fetchEstimate(!carryOn);
+			const body = await fetchEstimate(false);
+			if (token !== estimateToken) return;
 			estimating = false;
 			if (body) {
 				estimate = body;
 				return;
 			}
 		} catch (err) {
+			if (token !== estimateToken) return;
 			console.warn('review estimate unavailable, starting the review anyway:', err);
 			estimating = false;
 		}
@@ -341,30 +353,22 @@
 
 	// The figures follow the carry-on choice: carrying on reads fewer scenes.
 	// A refresh that fails keeps the figures shown; the choice still applies.
-	let refreshToken = 0;
 	async function setCarryOn(next: boolean) {
 		carryOn = next;
-		const token = ++refreshToken;
+		const token = ++estimateToken;
 		try {
 			const body = await fetchEstimate(!next);
-			if (body && token === refreshToken && estimate) estimate = body;
+			if (body && token === estimateToken && estimate) estimate = body;
 		} catch (err) {
 			console.warn('review estimate refresh failed:', err);
 		}
-	}
-
-	function back() {
-		estimate = null;
-		carryOn = true;
-		refreshToken += 1;
 	}
 
 	async function run() {
 		// A chapter or story pass runs in the background: the modal turns into a
 		// progress panel over it until the writer closes it.
 		const startOver = !!estimate?.carryOn && !carryOn;
-		refreshToken += 1;
-		estimate = null;
+		resetEstimate();
 		runToken += 1;
 		const token = runToken;
 		progress = { state: 'running' };
@@ -535,7 +539,7 @@
 								estimate.estTokens
 							)} tokens to send.
 						</p>
-						{#if estimate.carryOn}
+						{#if estimate.carryOn && !runningSame}
 							<label class="choice rm-carry">
 								<input
 									type="checkbox"
@@ -692,7 +696,9 @@
 				{#if progress}
 					<button class="btn btn-sm btn-primary" type="button" onclick={close}>Close</button>
 				{:else if estimate}
-					<button class="btn btn-sm btn-secondary" type="button" onclick={back}>Back</button>
+					<button class="btn btn-sm btn-secondary" type="button" onclick={resetEstimate}>
+						Back
+					</button>
 					{#if !runningSame}
 						<button class="btn btn-sm btn-primary" type="button" onclick={run}>
 							{warned || running.length ? 'Start anyway' : 'Start review'}

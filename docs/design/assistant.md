@@ -1888,8 +1888,10 @@ attempt for pg-boss to retry rather than starting over.
 
 Carrying on is the default, and the writer can opt out (#2234). The review
 window's estimate runs the same `adoptCappedRun` lookup and, when a run would
-be adopted, reports `carryOn: { read, total }` (scenes in scope it already
-read) and prices only the scenes left; the window then shows a checkbox, ticked
+be adopted and keeps something (a scene read, or a habit-survey unit surveyed
+or part-way; summaries stay on the scenes either way, so they do not count),
+reports `carryOn: { read, total }` (scenes in scope it already read) and
+prices only the scenes left and the habit-survey units not yet surveyed; the window then shows a checkbox, ticked
 by default, to carry on. Unticked, the estimate is asked again with
 `startOver: true` and prices every scene, and the job is queued with
 `startOver: true` in its payload (left out otherwise, so every other caller

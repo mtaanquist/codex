@@ -17,9 +17,13 @@ the confirm step. For #2234 the estimate runs `adoptCappedRun` with the scope
 and settings keys the run would use and reports `carryOn: { read, total }`;
 carrying on prices only the unread scenes (the estimate did not account for
 them before, so its figure was high for a continuation). Toggling the box asks
-for the estimate again with `startOver`. The cross-scene and pattern passes
-are still priced over the whole scope, which errs high when a stopped run
-already did the pattern survey. Starting over is a payload flag
+for the estimate again with `startOver`. Carrying on also leaves out the
+habit-survey units the stopped run finished; a part-way whole-book survey is
+still priced in full. The choice is offered only when carrying on keeps
+something (a scene read, or survey work), so a run capped during the
+summaries does not show "0 of N scenes read"; the refreshed summaries live on
+the scenes either way. The window drops a late estimate after Back, close or
+reopen through one shared reset token. Starting over is a payload flag
 (`startOver: true`, left out otherwise so existing callers carry on) and not
 part of the singleton key, since a start-over and a carry-on of one scope are
 the same review. Passing over the capped row was not enough on its own: a
