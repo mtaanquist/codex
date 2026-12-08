@@ -13,7 +13,7 @@ You need two things:
 
 ## Connect the app
 
-1. In Codex, open the account menu at the top right and select Account, then Connected apps.
+1. In Codex, open the account menu at the top right and select Account settings, then Connected apps.
 2. Under "Allow other apps to connect", type your password (or select "Confirm with" at the top of the page if you sign in with an outside provider), and the code from your authenticator app if you use two-factor authentication, then select "Turn on access for apps". Nothing can connect while this is off.
 3. Select Copy next to "Address to give the app".
 4. In your app, open its settings and find where connectors are added. Choose to add a custom connector, give it a name such as Codex, and paste the address. In Claude this is under Settings, then Connectors. The names of these menus differ between apps and change over time.
@@ -68,7 +68,7 @@ Accept and Edit on the card are meant for you alone. Codex relies on the app to 
 
 ## Disconnect an app
 
-Open Account, then Connected apps. Under "Apps with access", select Disconnect next to the app. It stops working at once. What it already left stays for you to decide on.
+Open Account settings, then Connected apps. Under "Apps with access", select Disconnect next to the app. It stops working at once. What it already left stays for you to decide on.
 
 To disconnect every app at once, turn off "Allow other apps to connect". To use an app again afterwards, turn access on again with your password, then connect the app again.
 

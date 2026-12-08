@@ -3,8 +3,9 @@
 Open your account page from the avatar menu at the top right of any page. Under
 You are Profile, Security, Connected apps, and Notifications, plus Invites once
 an admin has given you invites. Under Workspace are Assistant, Appearance (with
-its two pages, Display and Editor), Page setup, Activity, and Usage. Connected apps is
-missing when the person who runs your Codex has turned it off.
+its two pages, Display and Editor), Page setup, Activity, and Usage. Connected
+apps is missing when the person who runs your Codex has turned it off. If you
+run the site, an Administration group links to Site admin.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
 text field saves when you leave it. A "Saved." note confirms each save. If a
@@ -691,8 +692,12 @@ with a "use my account setting" option.
 Activity lists what you changed in the last 30 days, newest day first. Each
 row is a scene, note, character, place, or lore entry whose word count changed
 that day, with the story or universe it belongs to and how many words it gained
-or lost over the day. Select a name to open it; its History tab has every saved
-version. Items in a story or universe you moved to the trash are left out.
+or lost over the day. The first time an item is saved, such as an imported
+scene you edit for the first time, the row shows its word count instead. Select
+a name to open it; its History tab has every saved version. Scenes you moved to
+the trash, items you deleted, and items in a story or universe you moved to the
+trash are left out. Counts come from saved versions, so a save just after
+midnight can land on the next day.
 
 ## Usage
 

@@ -238,7 +238,9 @@ scroll away. A parent item with `subroutes` (account Appearance, with
 Display and Editor) lists its pages under it as `.nav-subitem` links; the
 open page takes the active mark and `aria-current="page"`, and the parent
 gets `parent-active`. Do not combine `subroutes` with `contents` on one
-item; give the anchors to the sub-page instead. Split a section
+item: sub-pages do not carry contents, so a sub-page's sections are not
+listed in the sidebar. If a sub-page grows long enough to need anchors,
+make it its own sidebar item. Split a section
 into its own sidebar item instead when its groups are independent and it
 keeps growing, as Assistant preferences was split out of story and universe
 Details (#1548).

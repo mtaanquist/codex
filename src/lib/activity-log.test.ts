@@ -10,12 +10,12 @@ describe('itemDayChanges', () => {
 		expect(rows).toEqual([{ kind: 'scene', id: 'a', day: '2026-06-04', words: 1200, change: 200 }]);
 	});
 
-	it('counts an item first saved in the window from zero', () => {
+	it('marks the first save on record instead of counting its whole text', () => {
 		const [row] = itemDayChanges(
 			[{ kind: 'note', id: 'n', day: '2026-06-04', words: 40 }],
 			new Map()
 		);
-		expect(row.change).toBe(40);
+		expect(row.change).toBeNull();
 	});
 
 	it('chains day over day per item, and keeps kinds with the same id apart', () => {
@@ -29,7 +29,7 @@ describe('itemDayChanges', () => {
 		);
 		expect(rows.map((row) => [row.kind, row.day, row.change])).toEqual([
 			['scene', '2026-06-05', -50],
-			['note', '2026-06-05', 10],
+			['note', '2026-06-05', null],
 			['scene', '2026-06-03', 300]
 		]);
 	});

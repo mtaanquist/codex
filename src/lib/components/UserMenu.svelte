@@ -75,7 +75,7 @@
 							onclick={() => (open = false)}
 						>
 							<Icon name="shield" size={16} />
-							<span class="lbl">Admin panel</span>
+							<span class="lbl">Site admin</span>
 							<span class="avatar-dd-tag">Admin</span>
 						</a>
 					{:else if user.isModerator}

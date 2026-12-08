@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import pg from 'pg';
+import { e2eDatabaseUrl } from './database';
 import { openRowMenu } from './context-menu';
 import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
@@ -99,6 +101,28 @@ test('account settings: rename and see the current session', async ({ page }) =>
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
 	await page.reload();
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
+
+	// The reader bar keeps a theme picker of its own; signed in, its choice
+	// saves to the account and survives a reload (regression: it used to
+	// write only localStorage, so the next server render reverted it).
+	await gotoReady(page, '/@e2e-tester');
+	const themeButton = page.getByRole('button', { name: /^Theme/ });
+	await themeButton.click();
+	const dark = page.getByRole('menuitemradio', { name: 'Dark' });
+	const themeSave = page.waitForResponse((r) => r.url().includes('/api/appearance') && r.ok());
+	await dark.click();
+	await themeSave;
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await page.reload();
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await themeButton.click();
+	await expect(page.getByRole('menuitemradio', { name: 'Dark' })).toHaveAttribute(
+		'aria-checked',
+		'true'
+	);
+	await page.keyboard.press('Escape');
+	await gotoReady(page, '/account/display');
+	await expect(page.getByLabel('Theme', { exact: true })).toHaveValue('dark');
 
 	// System follows the device, and keeps following it while the page is open.
 	await page.emulateMedia({ colorScheme: 'dark' });
@@ -534,20 +558,52 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 });
 
 test('account activity: lists recent edits by day', async ({ page }) => {
-	await gotoReady(page, '/account');
-	await page.getByRole('link', { name: 'Activity' }).click();
-	await expect(page).toHaveURL(/\/account\/activity$/);
-	await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Activity' })).toHaveAttribute(
-		'aria-current',
-		'page'
-	);
-	// Other specs write as this user, so the page holds either day groups or
-	// the empty note; a day group opens with a heading and links its items.
-	const days = page.locator('.activity-day');
-	if ((await days.count()) > 0) {
-		await expect(page.locator('.admin-section.active .list-row').first()).toBeVisible();
-	} else {
-		await expect(page.getByText('Nothing changed in the last 30 days.')).toBeVisible();
+	const stamp = Date.now();
+	const name = `Harbourmaster ${stamp}`;
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
+	let universeId = '';
+	try {
+		const { rows } = await pool.query<{ universe: string; character: string }>(
+			`with owner as (select id from users where email = 'e2e@example.com'),
+				u as (insert into universes (owner_id, name, slug)
+					select id, $1, $2 from owner returning id, owner_id)
+			insert into characters (universe_id, owner_id, name, body_md)
+			select id, owner_id, $3, '' from u returning universe_id as universe, id as character`,
+			[`Activity ${stamp}`, `activity-${stamp}`, name]
+		);
+		universeId = rows[0].universe;
+		// A save from before the window and one on a day no other spec writes to,
+		// so the row is on the first page: it shows the change.
+		await pool.query(
+			`insert into revisions (entity_type, entity_id, body_md, word_count, created_at)
+			 values ('character', $1, '', 40, now() - interval '40 days'),
+			        ('character', $1, '', 52, now() - interval '20 days')`,
+			[rows[0].character]
+		);
+
+		await gotoReady(page, '/account');
+		const nav = page.getByRole('navigation', { name: 'Account settings' });
+		await nav.getByRole('link', { name: 'Activity', exact: true }).click();
+		await expect(page).toHaveURL(/\/account\/activity$/);
+		await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
+		await expect(nav.getByRole('link', { name: 'Activity', exact: true })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+		const row = page.locator('.list-row', { hasText: name });
+		await expect(row).toContainText('+12 words');
+		await expect(row).toContainText(`Activity ${stamp}`);
+		await row.getByRole('link', { name }).click();
+		await expect(page).toHaveURL(new RegExp(`/universes/activity-${stamp}/plan\\?entity=`));
+	} finally {
+		if (universeId) {
+			await pool.query(
+				`delete from revisions where entity_id in (select id from characters where universe_id = $1)`,
+				[universeId]
+			);
+			await pool.query(`delete from characters where universe_id = $1`, [universeId]);
+			await pool.query(`delete from universes where id = $1`, [universeId]);
+		}
+		await pool.end();
 	}
 });
