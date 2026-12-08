@@ -62,3 +62,34 @@ test('an entity summary typed before the page is ready still saves', async ({ pa
 	await page.reload();
 	await expect(summary).toHaveValue('A ferrywoman.');
 });
+
+// The check for early typing stays quiet on a plain load: opening a note or an
+// entry with nothing typed sends no save.
+test('opening a note or an entity without typing sends no save', async ({ page }) => {
+	await gotoReady(page, '/');
+
+	const stamp = Date.now();
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Quietload ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await gotoReady(page, `/universes/quietload-${stamp}/plan`);
+	await addEntity(page, 'Add character', 'Maren');
+	await expect(page).toHaveURL(/entity=/);
+	const entityUrl = page.url();
+	await gotoReady(page, `/universes/quietload-${stamp}/notes`);
+	await page.getByRole('button', { name: 'New note' }).click();
+	await expect(page).toHaveURL(/note=/);
+	const noteUrl = page.url();
+
+	const saves: string[] = [];
+	page.on('request', (request) => {
+		if (request.method() === 'PUT') saves.push(request.url());
+	});
+	for (const url of [entityUrl, noteUrl]) {
+		await gotoReady(page, url);
+		// Past the 800ms autosave pause.
+		await page.waitForTimeout(1500);
+	}
+	expect(saves).toEqual([]);
+	await expect(page.locator('.saved')).toHaveCount(0);
+});

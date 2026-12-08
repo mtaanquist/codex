@@ -52,7 +52,8 @@
 		});
 		// A title typed into the server-rendered field before hydration reaches
 		// `title` through bind:value, but its input event fired before the
-		// handler was attached, so nothing scheduled a save for it.
+		// handler was attached, so nothing scheduled a save for it. The field has autocomplete off, so
+		// browser form restoration cannot put stale text there to be saved.
 		if (title !== (note.title ?? '')) scheduleSave();
 		return () => {
 			// Last-chance flush so navigating away does not lose the tail edit.
@@ -72,6 +73,7 @@
 			class="detail-title-input"
 			type="text"
 			placeholder="Untitled note"
+			autocomplete="off"
 			bind:value={title}
 			oninput={scheduleSave}
 		/>
