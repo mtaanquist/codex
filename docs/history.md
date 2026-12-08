@@ -10,6 +10,21 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Related passages, low-severity fixes (2026-12-08, `fix/related-passages-lows`,
+#2198, #2199, #2200). A bracketed marker anywhere in a passage line (the
+opening or `[End of passage]`, however spaced), and the block's end line after
+any quote, emphasis or zero-width prefix, now go in parentheses, and titles are collapsed to one line with double quotes turned
+single, so a passage cannot close its own wrapper. This happens inside
+`relatedPassageText`, which is also what `pickRelated` costs each passage
+with, so the budget still matches what is sent. In `relatedPassages` only the
+caller's own stop signal counts as an expected abort; an `AbortError` from
+anywhere else is logged and calls `onFailure`, so a review run stops asking a
+server that drops requests. A Suggest details test now fails if the SQL
+exclusion before the 40-candidate limit is removed (the review path takes one
+passage per scene, so it cannot show this), the resume test passes the real
+`stoppedSince` option, and the review help says the searches are not in the
+estimate.
+
 Review and index staging, review round 2 (2026-12-08, `fix/round2-review`).
 A pass after a budget stop was cut to one area's budget and told to carry on
 even when the writer had rejected or resolved every note the stopped pass
