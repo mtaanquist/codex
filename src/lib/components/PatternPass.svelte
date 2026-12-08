@@ -5,6 +5,8 @@
 	import { enhance } from '#lib/enhance';
 	import Icon from './Icon.svelte';
 	import PatternPassCard from './PatternPassCard.svelte';
+	import ReviewReplyForm from './ReviewReplyForm.svelte';
+	import ReviewReplyRow from './ReviewReplyRow.svelte';
 	import { passageAround } from '#lib/paragraphs';
 	import { patternName, type ReviewSuggestion, type ReviewThread } from '#lib/review-ui';
 
@@ -15,7 +17,10 @@
 	// accepts, edits, or skips each, and can stop at any point. An earlier card
 	// opens in place to be read again or changed (PatternPassCard); a later one
 	// can be picked to work next. The pass itself (which edit is current, what
-	// was skipped) lives in the review workspace.
+	// was skipped) lives in the review workspace. Any edit can be discussed
+	// with the Assistant in the note's thread: the comments about an edit show
+	// under it, and the Assistant answers in the background while the writer
+	// carries on.
 
 	let {
 		note,
@@ -35,7 +40,9 @@
 		onRevised,
 		onReopened,
 		beforeAccept,
-		onStop
+		onStop,
+		assistant = null,
+		onAssistantReply = null
 	}: {
 		note: ReviewThread;
 		// Every edit of the note, decided or not, in the order the pass shows them.
@@ -79,7 +86,25 @@
 		// writer's latest text; false when that save failed.
 		beforeAccept: () => Promise<boolean>;
 		onStop: () => void;
+		// Set when the Assistant answers in the note; carries its name.
+		assistant?: { name: string } | null;
+		// Asks the Assistant to answer about one edit of the note.
+		onAssistantReply?: ((threadId: string, suggestionId?: string) => Promise<void>) | null;
 	} = $props();
+
+	// The note's opener can answer about its edits: the Assistant, or an outside
+	// app that reads the note.
+	const canDiscuss = $derived(Boolean(note.comments[0]?.isAssistant || note.comments[0]?.isApp));
+	const assistantAnswers = $derived(
+		Boolean(assistant && onAssistantReply && note.comments[0]?.isAssistant)
+	);
+	// The edits the writer opened a reply box under.
+	const talking = new SvelteSet<string>();
+	async function discuss(id: string) {
+		talking.add(id);
+		await tick();
+		cardOf(id)?.querySelector<HTMLInputElement>('.rv-reply input[name="body"]')?.focus();
+	}
 
 	const name = $derived(patternName(note.comments[0]?.body ?? ''));
 
@@ -243,6 +268,40 @@
 			{/if}
 		{/snippet}
 
+		{#snippet editTalk(edit: ReviewSuggestion)}
+			{@const said = note.comments.filter((comment) => comment.suggestionId === edit.id)}
+			{#if said.length > 0}
+				<div class="rv-replies">
+					{#each said as reply (reply.id)}
+						<ReviewReplyRow
+							reply={{ ...reply, suggestionId: null }}
+							retractAction="?/deleteComment"
+						/>
+					{/each}
+				</div>
+			{/if}
+			{#if canDiscuss && (said.length > 0 || talking.has(edit.id))}
+				<ReviewReplyForm
+					action="?/reply"
+					fieldName="threadId"
+					fieldValue={note.id}
+					threadId={note.id}
+					aboutEdit={edit.id}
+					placeholder="Ask about this change..."
+					{assistant}
+					{assistantAnswers}
+					threadIdFromResult={(result) => (result.type === 'success' ? note.id : null)}
+					{onAssistantReply}
+				/>
+			{:else if canDiscuss}
+				<div class="rv-actions">
+					<button class="btn btn-sm btn-ghost" type="button" onclick={() => discuss(edit.id)}>
+						<Icon name="comment" size={13} /> Discuss
+					</button>
+				</div>
+			{/if}
+		{/snippet}
+
 		{#each edits as edit (edit.id)}
 			{#if step && edit.id === step.id}
 				<div
@@ -379,6 +438,7 @@
 							</button>
 						</div>
 					</form>
+					{@render editTalk(step)}
 				</div>
 			{:else}
 				{@const done = outcome(edit)}
@@ -399,6 +459,7 @@
 					{beforeAccept}
 					{onRevised}
 					onReopened={reopened}
+					talk={editTalk}
 				/>
 			{/if}
 		{/each}

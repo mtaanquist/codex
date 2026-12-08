@@ -49,6 +49,10 @@ export const ASSISTANT_SUMMARIES_QUEUE = 'assistant-summaries-v2';
 export const ASSISTANT_ENRICH_QUEUE = 'assistant-enrich';
 // A scene the Assistant drafts from the writer's brief (see llm/scene-draft.ts).
 export const ASSISTANT_DRAFT_QUEUE = 'assistant-draft';
+// The Assistant answering the writer in a review thread it opened (see
+// llm/review-reply.ts). Its own queue, so a reply does not wait behind the
+// writer's running review: the worker runs one job per writer on each queue.
+export const ASSISTANT_REPLY_QUEUE = 'assistant-reply';
 // Embeds a story's or a universe's scenes for search by meaning (see
 // llm/embeddings/scene-index.ts). Exclusive like the Assistant queues: one
 // queued or running job per singletonKey. The sweep queues a story whose

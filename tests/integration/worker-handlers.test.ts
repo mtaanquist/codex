@@ -862,6 +862,69 @@ describe('a details read for one entry', () => {
 	});
 });
 
+describe('a reply in a review thread', () => {
+	async function seedReply() {
+		const { owner, story } = await seedStory();
+		const data = {
+			userId: owner.id,
+			storyId: story.id,
+			threadId: randomUUID(),
+			suggestionId: randomUUID()
+		};
+		return { owner, data };
+	}
+
+	it('answers with what the job names and leaves no notice', async () => {
+		const { owner, data } = await seedReply();
+		const asked: unknown[] = [];
+		const { handlers, completed } = harness({
+			answerReviewThread: async (_db, input) => {
+				asked.push(input);
+				return 'replied';
+			}
+		});
+		await handlers.assistantReply([job(data)]);
+		expect(asked).toMatchObject([data]);
+		expect(completed).toEqual([]);
+		expect(await titles(owner.id)).toEqual([]);
+	});
+
+	it('retries a failed answer quietly, and reports on the last attempt', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers } = harness(
+			{
+				answerReviewThread: async () => {
+					throw new Error('endpoint down');
+				}
+			},
+			{ state: 'active', startedOn: STARTED }
+		);
+		await expect(handlers.assistantReply([job(data)])).rejects.toThrow('endpoint down');
+		expect(await titles(owner.id)).toEqual([]);
+
+		await expect(handlers.assistantReply([{ ...job(data), retryCount: 2 }])).rejects.toThrow(
+			'endpoint down'
+		);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant could not answer your comment in the review of "Halden". Check the endpoint in your settings.'
+		]);
+	});
+
+	it('ends without retrying when the Assistant is off, settled as failed', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers, completed } = harness({
+			answerReviewThread: async () => {
+				throw new AssistantDisabledError();
+			}
+		});
+		await handlers.assistantReply([job(data)]);
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true }]);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant is off for this story, so it did not answer your comment in the review of "Halden".'
+		]);
+	});
+});
+
 describe('a scene draft', () => {
 	async function seedDraft() {
 		const { owner, story } = await seedStory();

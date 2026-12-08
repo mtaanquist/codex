@@ -10,6 +10,35 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Discussing a pass edit with the Assistant (2026-12-08,
+`feat/discuss-pass-edit` into `staging/assistant-copyedit`, #2275). Every
+Assistant reply in a review thread now runs as a background job (decided by
+Mads on the issue), so a slow local model no longer holds a web request open:
+queue `assistant-reply`, exclusive, one job per thread (`reply:<threadId>`),
+grouped by writer, with its own per-queue concurrency so a reply does not
+wait behind the writer's running review. The route checks the thread and
+edit first, so a refusal still reaches the page, then queues; the page
+follows the job through the activity center and `job-status`, and reads the
+threads again when a reply job of the story settles (also one resumed after a
+reload), which leaves the pass's current step where it was. The job answers
+only while the writer wrote last in the conversation, which makes a retry or
+a second request harmless, and it touches nothing but the thread and the
+pending edit under discussion: `update_suggestion` already refuses a decided
+edit under the row lock, and the seen stamp refuses an accept of wording the
+writer never read. A pattern note is one thread with many edits, so
+`review_comments.suggestion_id` (migration 0144, nullable, `on delete set
+null`) says which edit a comment is about; the reply request may name one
+(`suggestionId`, checked against the note), and the run then sees that edit,
+its reason and status, the note, and only the comments about it. Over MCP,
+`reply_in_thread` takes the same optional `suggestionId`, `get_review_note`
+marks such comments `aboutEditId`, and a writer's comment about an edit in
+its note counts as answering in that edit's discussion. In the pass,
+**Discuss** opens a reply box under the current change or an earlier one
+opened from the list; the conversation shows under the change, and on the
+review page the note's card shows those comments marked "About one of the
+edits". A finished reply is not a notification (it shows in the thread); a
+failed one is a `review_reply` notice.
+
 Copy editing fixes from staging review round 1 (2026-12-08,
 `fix/copyedit-round1-prompts` into `staging/assistant-copyedit`, #2306,
 #2307, #2308, #2310). A check's house-style line now drops the tense whose

@@ -157,6 +157,8 @@ export type ReviewComment = {
 	isApp?: boolean;
 	// The current viewer authored this comment, so they may retract it.
 	mine: boolean;
+	// In a pattern note, the edit of the note this comment is about.
+	suggestionId?: string | null;
 	createdAt: Date | string;
 };
 export type ReviewThread = {

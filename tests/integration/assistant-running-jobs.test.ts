@@ -21,6 +21,7 @@ import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
+	ASSISTANT_REPLY_QUEUE,
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
 	EMBEDDINGS_INDEX_QUEUE
@@ -33,6 +34,7 @@ const ASSISTANT_QUEUES = [
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_DRAFT_QUEUE,
+	ASSISTANT_REPLY_QUEUE,
 	EMBEDDINGS_INDEX_QUEUE
 ];
 let pool: pg.Pool;
@@ -108,6 +110,29 @@ describe('findRunningAssistantJobs', () => {
 		// When it was queued, for the list of background work.
 		const queued = Date.parse(jobs[0].startedAt);
 		expect(Math.abs(Date.now() - queued)).toBeLessThan(60_000);
+	});
+
+	it('lists a reply in a review thread with its thread and edit, and can stop it', async () => {
+		const threadId = randomUUID();
+		const suggestionId = randomUUID();
+		const id = await boss.send(
+			ASSISTANT_REPLY_QUEUE,
+			{ userId, storyId, threadId, suggestionId },
+			{ singletonKey: `reply:${threadId}` }
+		);
+		// One reply per thread at a time.
+		expect(
+			await boss.send(
+				ASSISTANT_REPLY_QUEUE,
+				{ userId, storyId, threadId },
+				{ singletonKey: `reply:${threadId}` }
+			)
+		).toBeNull();
+		expect(await findRunningAssistantJobs(db, userId)).toMatchObject([
+			{ id, kind: 'reply', storyId, threadId, suggestionId, title: 'Saltglass' }
+		]);
+		expect(await stopAssistantJob(db, boss, userId, id!)).toBe(true);
+		expect((await boss.getJobById(ASSISTANT_REPLY_QUEUE, id!))?.state).toBe('cancelled');
 	});
 
 	it('lists a universe index as the embeddings kind, and leaves a story upkeep out', async () => {

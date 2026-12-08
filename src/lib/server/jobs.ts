@@ -26,7 +26,8 @@ export {
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
-	ASSISTANT_DRAFT_QUEUE
+	ASSISTANT_DRAFT_QUEUE,
+	ASSISTANT_REPLY_QUEUE
 } from './queues.ts';
 import {
 	DIGEST_DELAY_SECONDS,
@@ -44,6 +45,7 @@ import {
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_DRAFT_QUEUE,
+	ASSISTANT_REPLY_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
 	ASSISTANT_JOB_EXPIRY_SECONDS,
 	EMBEDDINGS_INDEX_QUEUE,
@@ -88,6 +90,7 @@ function getBoss(): Promise<PgBoss> {
 		await boss.createQueue(ASSISTANT_SUMMARIES_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+		await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		return boss;
 	})();
@@ -424,6 +427,32 @@ export async function queueAssistantDetails(input: {
 	}
 }
 
+// Queues the Assistant's answer in a review thread it opened, after the
+// writer wrote there. suggestionId names the edit of a pattern note the
+// writer asked about. The singleton key holds one unfinished reply per thread.
+export async function queueAssistantReply(input: {
+	userId: string;
+	storyId: string;
+	threadId: string;
+	suggestionId?: string;
+}): Promise<string | 'coalesced' | null> {
+	try {
+		const boss = await getBoss();
+		const jobId = await boss.send(ASSISTANT_REPLY_QUEUE, input, {
+			singletonKey: `reply:${input.threadId}`,
+			...assistantSendOptions(input.userId)
+		});
+		return jobId ?? 'coalesced';
+	} catch (error) {
+		logEvent('error', 'job.queue_failed', {
+			queue: ASSISTANT_REPLY_QUEUE,
+			threadId: input.threadId,
+			...errorFields(error)
+		});
+		return null;
+	}
+}
+
 // Queues the job that writes one scene draft (the row it fills is staged
 // first, see scene-drafts.ts). The singleton key holds one unfinished draft
 // per scene.
@@ -678,6 +707,7 @@ const JOB_QUEUES = {
 	arc: ASSISTANT_ENRICH_QUEUE,
 	details: ASSISTANT_ENRICH_QUEUE,
 	draft: ASSISTANT_DRAFT_QUEUE,
+	reply: ASSISTANT_REPLY_QUEUE,
 	embeddings: EMBEDDINGS_INDEX_QUEUE
 } as const;
 

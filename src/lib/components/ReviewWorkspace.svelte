@@ -11,8 +11,10 @@
 		dismissActivity,
 		flashActivity,
 		resolveActivity,
-		startActivity
+		startActivity,
+		trackedJobs
 	} from '#lib/activity.svelte';
+	import { startReviewReply } from '#lib/assistant-actions';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Icon from './Icon.svelte';
@@ -200,21 +202,32 @@
 		return m;
 	});
 
-	// The Assistant answering in its own threads: POST the trigger, then pull
-	// the fresh thread in. Failures stay quiet - the author's reply already
-	// landed; the Assistant just has not answered.
-	async function assistantReply(threadId: string) {
-		try {
-			await fetch('/api/assistant/review-reply', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ threadId })
-			});
-		} catch {
-			// reported by the missing reply itself
-		}
-		await refreshAll();
+	// The Assistant answering in its own threads, as a background job followed
+	// in the activity center. suggestionId names the edit of a pattern note the
+	// author asked about. A failure shows as the job's card; the author's reply
+	// already landed.
+	async function assistantReply(threadId: string, suggestionId?: string) {
+		if (!storyId) return;
+		await startReviewReply({
+			storyId,
+			threadId,
+			suggestionId,
+			label: `"${book?.title ?? 'your story'}"`
+		});
 	}
+	// When an answer settles, also one asked for before this page loaded, the
+	// threads are read again so it shows. Nothing else moves: the pass keeps
+	// its step, and an edit the answer revised shows its new wording.
+	const replyJobs = $derived(
+		trackedJobs.list.filter((job) => job.kind === 'reply' && job.storyId === storyId)
+	);
+	let lastReplyJobs: string[] = [];
+	$effect(() => {
+		const ids = replyJobs.map((job) => job.id);
+		const settled = lastReplyJobs.some((id) => !ids.includes(id));
+		lastReplyJobs = ids;
+		if (settled) void untrack(() => refreshAll());
+	});
 
 	let filter = $state<ReviewFilter>('all');
 	let focusedId = $state<string | null>(null);
@@ -907,6 +920,8 @@
 						onReopened={(id) => passRequeue(id, false)}
 						beforeAccept={flushEditor}
 						onStop={() => (pass = null)}
+						{assistant}
+						onAssistantReply={assistantSurfaces ? assistantReply : null}
 					/>
 				{:else if selectedScene}
 					<ReviewPanel

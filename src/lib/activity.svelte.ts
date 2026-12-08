@@ -72,6 +72,9 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // The Assistant jobs this tab is following, by job id, with their latest
 // progress. Separate from the cards so dismissing a card does not hide the run
 // from the story's mode strip (RunningJobsNote), which reads this list.
+export type AssistantJobKind =
+	'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'reply' | 'embeddings';
+
 export type JobScope = {
 	storyId?: string | null;
 	chapterId?: string | null;
@@ -79,6 +82,10 @@ export type JobScope = {
 	sceneId?: string | null;
 	universeId?: string | null;
 	mode?: 'full' | 'continuity';
+	// The review thread a reply answers in, and the edit of a pattern note it
+	// is about.
+	threadId?: string;
+	suggestionId?: string;
 };
 
 export type JobProgress = {
@@ -89,7 +96,7 @@ export type JobProgress = {
 
 export type TrackedJob = JobScope & {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind: AssistantJobKind;
 	progress?: JobProgress;
 	// What the job is doing, as its card says it ("Reviewing "Tides"").
 	label: string;
@@ -161,7 +168,7 @@ const following: Record<string, Promise<void>> = {};
 // follows is not tracked twice: the second call settles with the first.
 type TrackOptions = {
 	jobId: string | null;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind: AssistantJobKind;
 	scope?: JobScope;
 	runningLabel: string;
 	doneLabel: string;

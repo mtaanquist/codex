@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { enhance } from '#lib/enhance';
 	import Icon from './Icon.svelte';
@@ -24,7 +25,8 @@
 		onBack,
 		beforeAccept,
 		onRevised,
-		onReopened
+		onReopened,
+		talk
 	}: {
 		edit: ReviewSuggestion;
 		// The scene the edit sits in, as it now reads.
@@ -49,6 +51,8 @@
 			reworded: boolean
 		) => void;
 		onReopened: (id: string) => void;
+		// The edit's discussion, shown while the card is open.
+		talk?: Snippet<[ReviewSuggestion]>;
 	} = $props();
 
 	// The paragraph as it now reads, split where the edit sits: the accepted
@@ -260,6 +264,7 @@
 				</button>
 			</div>
 		{/if}
+		{@render talk?.(edit)}
 	{/if}
 
 	{#if onShowFollowed}

@@ -37,12 +37,15 @@ const {
 	decideSuggestion,
 	ensureSuggestionThread,
 	listThreads,
+	suggestionStamp,
+	SUGGESTION_CHANGED,
 	updateAssistantSuggestion
 } = await import('../../src/lib/server/review');
 const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { complete } = await import('../../src/lib/server/llm/gateway');
 const { reviewReplyToolNames } = await import('../../src/lib/server/llm/prompts/review-reply');
-const { prepareReviewReply } = await import('../../src/lib/server/llm/review-reply');
+const { answerReviewThread, prepareReviewReply } =
+	await import('../../src/lib/server/llm/review-reply');
 
 let pool: pg.Pool;
 let db: Database;
@@ -661,5 +664,255 @@ describe('prepareReviewReply', () => {
 				assistantName: 'Muse'
 			})
 		).rejects.toMatchObject({ status: 400 });
+	});
+});
+
+describe('discussing one edit of a pattern note', () => {
+	async function configure() {
+		await saveAccountLlmConfig(db, authorId, {
+			enabled: true,
+			assistantName: 'Muse',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { chat: 'chat-model' },
+			toolCallBudget: 8
+		});
+	}
+
+	// A note of the Assistant's with two edits: "quick" and "lazy". A tag
+	// tells a second note's words apart from the first's.
+	async function patternNote(tag = '') {
+		const note = await createThread(db, {
+			storyId,
+			sceneId,
+			anchor: null,
+			author: { assistant: true },
+			body: `Pattern note: plain adjectives.${tag}`
+		});
+		if (!note.ok) throw new Error(note.reason);
+		const edit = async (word: string, replacement: string, reason: string) => {
+			const start = BODY.indexOf(word);
+			const made = await createSuggestion(db, {
+				storyId,
+				sceneId,
+				author: { assistant: true },
+				range: { start, end: start + word.length },
+				replacement: `${replacement}${tag}`,
+				reason,
+				patternThreadId: note.threadId
+			});
+			if (!made.ok) throw new Error(made.reason);
+			return made.suggestionId;
+		};
+		return {
+			noteId: note.threadId,
+			first: await edit('quick', 'swift', 'A sharper word.'),
+			second: await edit('lazy', 'idle', 'Less of a cliche.')
+		};
+	}
+
+	async function ask(noteId: string, suggestionId: string, body: string) {
+		const asked = await addComment(db, {
+			storyId,
+			threadId: noteId,
+			author: { userId: authorId },
+			body,
+			suggestionId
+		});
+		if (!asked.ok) throw new Error(asked.reason);
+	}
+
+	it('stores the comment with its edit, and refuses an edit of another note', async () => {
+		const { noteId, first } = await patternNote();
+		await ask(noteId, first, 'Why swift?');
+		const [row] = await db
+			.select({ suggestionId: reviewComments.suggestionId })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, 'Why swift?'));
+		expect(row.suggestionId).toBe(first);
+		const threads = await listThreads(db, storyId, reanchorRange, { userId: authorId });
+		const comments = threads.find((t) => t.id === noteId)?.comments ?? [];
+		expect(comments.map((c) => c.suggestionId)).toEqual([null, first]);
+
+		const other = await patternNote(' Again.');
+		const refused = await addComment(db, {
+			storyId,
+			threadId: noteId,
+			author: { userId: authorId },
+			body: 'Wrong note.',
+			suggestionId: other.first
+		});
+		expect(refused).toEqual({ ok: false, reason: 'That edit is not part of this note.' });
+	});
+
+	it('scopes the reply to the named edit and its own comments', async () => {
+		const { noteId, first, second } = await patternNote();
+		await ask(noteId, second, 'ABOUT THE OTHER EDIT');
+		await ask(noteId, first, 'Why swift?');
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId: noteId,
+			suggestionId: first,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolScope).toEqual({
+			threadId: noteId,
+			suggestionId: first,
+			noteEditId: first,
+			storyOnly: true
+		});
+		expect(turn.toolNames).toContain('update_suggestion');
+		const task = turn.messages.at(-1)?.content ?? '';
+		expect(task).toContain('one edit of your pattern note');
+		expect(task).toContain('- It replaces: quick');
+		expect(task).toContain('- Your reason: A sharper word.');
+		expect(task).toContain('Pattern note: plain adjectives.');
+		expect(task).toContain('Why swift?');
+		expect(task).not.toContain('ABOUT THE OTHER EDIT');
+	});
+
+	it('refuses an edit that is not one of the note', async () => {
+		const { noteId } = await patternNote(' One.');
+		const loose = await assistantSuggestion();
+		const other = await patternNote(' Two.');
+		// Another writer's edit, in a story of theirs.
+		const [stranger] = await db
+			.insert(users)
+			.values({ email: 'b@example.com', displayName: 'B', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		const [theirUniverse] = await db
+			.insert(universes)
+			.values({ ownerId: stranger.id, name: 'Theirs' })
+			.returning({ id: universes.id });
+		const [theirStory] = await db
+			.insert(stories)
+			.values({ universeId: theirUniverse.id, ownerId: stranger.id, title: 'T' })
+			.returning({ id: stories.id });
+		const [theirScene] = await db
+			.insert(scenes)
+			.values({ storyId: theirStory.id, globalPosition: 1, bodyMd: BODY })
+			.returning({ id: scenes.id });
+		const theirs = await createSuggestion(db, {
+			storyId: theirStory.id,
+			sceneId: theirScene.id,
+			author: { assistant: true },
+			range: { start: 4, end: 9 },
+			replacement: 'swift'
+		});
+		if (!theirs.ok) throw new Error(theirs.reason);
+
+		for (const suggestionId of [loose, other.first, theirs.suggestionId]) {
+			await expect(
+				prepareReviewReply(db, {
+					userId: authorId,
+					storyId,
+					threadId: noteId,
+					suggestionId,
+					assistantName: 'Muse'
+				})
+			).rejects.toMatchObject({ status: 404 });
+		}
+	});
+
+	it('answers once, under the edit, and revises only that edit', async () => {
+		await configure();
+		const { noteId, first, second } = await patternNote();
+		await ask(noteId, first, 'Something plainer?');
+		const provider = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					{
+						id: 'c1',
+						name: 'update_suggestion',
+						arguments: JSON.stringify({ replacement: 'fast', suggestionId: second })
+					},
+					{
+						id: 'c2',
+						name: 'reply_in_thread',
+						arguments: JSON.stringify({ comment: 'Fast, then.' })
+					}
+				]
+			},
+			{ content: 'Done.' }
+		]);
+		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
+		expect(await answerReviewThread(db, input, { provider, http: noHttp })).toBe('replied');
+
+		const rows = await db
+			.select({ id: reviewSuggestions.id, replacement: reviewSuggestions.replacement })
+			.from(reviewSuggestions);
+		const now = new Map(rows.map((r) => [r.id, r.replacement]));
+		expect(now.get(first)).toBe('fast');
+		expect(now.get(second)).toBe('idle');
+		const [reply] = await db
+			.select({ suggestionId: reviewComments.suggestionId })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, 'Fast, then.'));
+		expect(reply.suggestionId).toBe(first);
+
+		// Run again (a retry): the Assistant spoke last, so nothing is sent.
+		const silent: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				throw new Error('should not be asked again');
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		expect(await answerReviewThread(db, input, { provider: silent, http: noHttp })).toBe(
+			'answered'
+		);
+
+		// An accept of the wording the writer saw before the revision is refused.
+		const stale = await decideSuggestion(
+			db,
+			authorId,
+			storyId,
+			first,
+			true,
+			undefined,
+			suggestionStamp('swift')
+		);
+		expect(stale).toEqual({ ok: false, reason: SUGGESTION_CHANGED });
+	});
+
+	it('leaves an edit the writer decided in the meantime as they left it', async () => {
+		await configure();
+		const { noteId, first } = await patternNote();
+		await ask(noteId, first, 'Something plainer?');
+		await decideSuggestion(db, authorId, storyId, first, false);
+		const provider = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					{ id: 'c1', name: 'update_suggestion', arguments: JSON.stringify({ replacement: 'x' }) }
+				]
+			},
+			{ content: 'I would keep it.' }
+		]);
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId: noteId, suggestionId: first },
+				{ provider, http: noHttp }
+			)
+		).toBe('replied');
+		const [row] = await db
+			.select({ replacement: reviewSuggestions.replacement, status: reviewSuggestions.status })
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.id, first));
+		expect(row).toEqual({ replacement: 'swift', status: 'rejected' });
+		// The prose answer is still the reply, under the edit.
+		const [reply] = await db
+			.select({ suggestionId: reviewComments.suggestionId })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, 'I would keep it.'));
+		expect(reply.suggestionId).toBe(first);
 	});
 });

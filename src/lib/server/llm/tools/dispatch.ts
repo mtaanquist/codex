@@ -71,6 +71,9 @@ export type ToolScope = {
 	// suggestion even by inventing ids.
 	threadId?: string;
 	suggestionId?: string;
+	// In a pattern note: the edit of the note the reply is about, so the reply
+	// shows under that edit in the guided pass.
+	noteEditId?: string;
 	// Confine the scene reads (list_scenes, get_scene) to the focus story. Set
 	// where the reply is posted somewhere a guest reviewer can read it, so an
 	// injected instruction cannot pull in stories the guest was never shown.
@@ -431,7 +434,12 @@ async function runTool(
 				brief: asString(args.brief)
 			});
 		case 'reply_in_thread':
-			return await replyInThread(ctx, asString(args.comment), asString(args.threadId));
+			return await replyInThread(
+				ctx,
+				asString(args.comment),
+				asString(args.threadId),
+				asString(args.suggestionId)
+			);
 		case 'update_suggestion':
 			return await updateSuggestion(ctx, asString(args.replacement), asString(args.suggestionId));
 		default:
@@ -1111,14 +1119,19 @@ async function getReviewNote(ctx: ToolContext, noteId: string): Promise<string> 
 // names the thread instead (see reachableStory). It may speak only in a
 // thread of its own (a note it opened, or the discussion under its own edit),
 // and may not answer itself: it replies once, then waits for someone else.
+// In a pattern note the reply may be about one of its edits (noteEditId, or
+// the suggestionId an app names), which addComment checks belongs to the note.
 async function replyInThread(
 	ctx: ToolContext,
 	comment: string,
-	threadArgument: string
+	threadArgument: string,
+	editArgument: string
 ): Promise<ToolOutcome> {
 	let threadId = ctx.scope?.threadId;
 	let storyId = ctx.storyId;
+	let editId = ctx.scope?.noteEditId;
 	if (ctx.external) {
+		editId = editArgument || undefined;
 		const reached = await reachableStory(ctx, reviewThreads, threadArgument);
 		if (!reached || !(await isOwnThread(ctx.db, threadArgument, stagingAuthor(ctx)))) {
 			return { result: 'No thread with that id.', staged: false };
@@ -1136,7 +1149,8 @@ async function replyInThread(
 		threadId,
 		author: stagingAuthor(ctx),
 		body: comment,
-		waitsItsTurn: Boolean(ctx.external)
+		waitsItsTurn: Boolean(ctx.external),
+		...(editId ? { suggestionId: editId } : {})
 	});
 	if (!result.ok) return { result: result.reason, staged: false };
 	return { result: 'Your reply was posted to the thread.', staged: true, note: true };
