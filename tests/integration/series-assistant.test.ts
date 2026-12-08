@@ -303,19 +303,67 @@ describe('search_passages with a series scope', () => {
 			.returning({ id: universes.id });
 		const other = await createSeries(db, userId, elsewhere.id, { title: 'X', descriptionMd: null });
 		if (!other?.ok) throw new Error('series not made');
-		expect((await inApp('search_passages', { query: 'sea', seriesId: other.id })).result).toBe(
-			NO_SERIES
-		);
-		expect((await inApp('search_passages', { query: 'sea', seriesId: 'nope' })).result).toBe(
-			NO_SERIES
-		);
-		expect(
-			(await inApp('search_passages', { query: 'sea', beforeStoryId: book.lone })).result
-		).toBe(NO_EARLIER_BOOKS);
+		const mcpIdentity = await identity();
+		const cases: [Record<string, unknown>, string][] = [
+			[{ seriesId: other.id }, NO_SERIES],
+			[{ seriesId: 'nope' }, NO_SERIES],
+			[{ beforeStoryId: book.lone }, NO_EARLIER_BOOKS],
+			[{ beforeStoryId: 'nope' }, NO_EARLIER_BOOKS]
+		];
+		for (const [args, answer] of cases) {
+			const app = await inApp('search_passages', { query: 'sea', ...args });
+			expect(app.result, JSON.stringify(args)).toBe(answer);
+			const mcp = await callMcpTool(
+				db,
+				mcpIdentity,
+				'search_passages',
+				{ universeId, query: 'sea', ...args },
+				ORIGIN,
+				{ embeddings: embedDeps }
+			);
+			expect(mcp).toEqual({ text: answer, isError: false });
+		}
 		expect(
 			(await inApp('search_passages', { query: 'sea', seriesId: sideId, beforeStoryId: book.two }))
 				.result
 		).toContain('another series');
+	});
+
+	it('is refused, not told of a missing series, once access is gone', async () => {
+		// The series lookup is one of the search's reads, so it asks first.
+		const refused = await dispatchToolCall(
+			{
+				db,
+				userId,
+				universeId,
+				embedDeps,
+				external: {
+					sceneBodyCap: 1000,
+					client: { id: 'c', name: 'App', host: 'app.example' },
+					maxNotesPerScene: 5,
+					origin: ORIGIN,
+					stillAllowed: async () => false
+				}
+			},
+			{
+				id: 'call',
+				name: 'search_passages',
+				arguments: JSON.stringify({ query: 'sea', seriesId: 'nope' })
+			}
+		);
+		expect(refused.refused).toBe(true);
+		// Over MCP: a universe trashed under the app reads as one that does not exist.
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universeId));
+		expect(
+			await callMcpTool(
+				db,
+				await identity(),
+				'search_passages',
+				{ universeId, query: 'sea', seriesId: 'nope' },
+				ORIGIN,
+				{ embeddings: embedDeps }
+			)
+		).toEqual({ text: 'No universe with that id.', isError: true });
 	});
 
 	it("refuses another writer's series and a story from another universe", async () => {

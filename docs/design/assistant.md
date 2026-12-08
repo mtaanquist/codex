@@ -1034,10 +1034,14 @@ the series, and other series, keep the universe-wide treatment. Per place:
 - Enrich reads have no focus story (a story-scoped read reads only that
   story), so they only follow the order.
 
-- The universe continuity pass (in-app survey and confirm, and the MCP
-  brief) labels each story in a series with its place and, where a series
-  is in play, says that the earlier books are canon, so a note goes on the
-  later book.
+- The universe continuity pass labels each story in a series with its place
+  (the in-app survey and confirm stages, and `list_scenes` for the MCP brief)
+  and says that the earlier books of a series are canon, so a note goes on
+  the later book: the survey only when a series is listed, the confirm stage
+  only when its scenes are in different books of one series. The MCP
+  universe brief cannot know, so it always carries the rule as a conditional
+  sentence ("If list_scenes shows stories in a series ..."); it is not
+  fingerprinted.
 
 Known limit: entity summaries and details the enrich pass writes are read
 from the entity's appearances across the whole universe, so an accepted

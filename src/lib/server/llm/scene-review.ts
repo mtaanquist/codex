@@ -1113,7 +1113,8 @@ function surveyScene(row: SceneSummarySource & Omit<SurveyScene, 'summaryMd'>): 
 		summaryMd: sceneSummaryToSend(row),
 		bodyMd: row.bodyMd,
 		storyTitle: row.storyTitle,
-		storySeries: row.storySeries
+		storySeries: row.storySeries,
+		storySeriesId: row.storySeriesId
 	};
 }
 
@@ -1516,7 +1517,11 @@ export async function reviewUniverseContinuity(
 			.orderBy(storyReadingOrder(), asc(scenes.globalPosition))
 	).map(({ storyId, ...row }) => {
 		const place = places.get(storyId);
-		return surveyScene({ ...row, storySeries: place ? seriesPlaceLine(place) : undefined });
+		return surveyScene({
+			...row,
+			storySeries: place ? seriesPlaceLine(place) : undefined,
+			storySeriesId: place?.seriesId
+		});
 	});
 	run.state.total = rows.length;
 	if (rows.length < 2) {

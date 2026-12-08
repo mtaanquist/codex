@@ -354,10 +354,22 @@ describe('reviewUniverseContinuity', () => {
 	});
 
 	it('leaves the series rule out where no story is in a series', async () => {
-		await seedStory('First Light', ['Gate', 'Road'], 1);
-		const { provider, seen } = recordingProvider();
+		await seedStory('First Light', ['Gate'], 1);
+		await seedStory('Second Dawn', ['Harbour'], 1);
+		const [gate] = await db.select({ id: scenes.id }).from(scenes).where(eq(scenes.title, 'Gate'));
+		const [harbour] = await db
+			.select({ id: scenes.id })
+			.from(scenes)
+			.where(eq(scenes.title, 'Harbour'));
+		const { provider, seen } = scriptedProvider([
+			{ content: candidates([{ sceneIds: [gate.id, harbour.id], claim: 'The gate moves.' }]) },
+			{ content: 'discarded' }
+		]);
 		await reviewUniverseContinuity(db, { userId, universeId }, { provider });
+		expect(seen.length).toBeGreaterThanOrEqual(2);
 		expect(userText(seen[0])).not.toContain(SERIES_CANON);
+		expect(userText(seen[1])).toContain('Suspected contradiction: The gate moves.');
+		expect(userText(seen[1])).not.toContain(SERIES_CANON);
 	});
 
 	it('labels an Assistant scene summary written before the scene last changed', async () => {
