@@ -22,6 +22,7 @@
 	import SettingsDanger from './SettingsDanger.svelte';
 	import ScopeModels from '#lib/components/ScopeModels.svelte';
 	import AssistantPreferences from '#lib/components/AssistantPreferences.svelte';
+	import StyleSheet from '#lib/components/StyleSheet.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -38,6 +39,7 @@
 		pagesetup: 'publishing',
 		review: 'reviewing',
 		preferences: 'reviewing',
+		stylesheet: 'reviewing',
 		assistant: 'account',
 		editor: 'editor',
 		goals: 'planning',
@@ -65,6 +67,7 @@
 		[
 			{ id: 'details', label: 'Details' },
 			{ id: 'preferences', label: 'Assistant preferences' },
+			{ id: 'stylesheet', label: 'Style sheet' },
 			{ id: 'editor', label: 'Editor' },
 			{ id: 'pagesetup', label: 'Page setup' },
 			{ id: 'goals', label: 'Goals' },
@@ -80,7 +83,10 @@
 			.filter((item) => item.id !== 'cover' || data.assetsConfigured)
 			.filter((item) => item.id !== 'publish' || (data.archive?.enabled && data.archive?.handle))
 			.filter((item) => item.id !== 'assistant' || data.assistantModels)
-			.filter((item) => item.id !== 'preferences' || data.assistantPreferencesShown)
+			.filter(
+				(item) =>
+					(item.id !== 'preferences' && item.id !== 'stylesheet') || data.assistantPreferencesShown
+			)
 	);
 </script>
 
@@ -158,6 +164,21 @@
 					submitted={form?.action === 'assistant-preferences' && 'submitted' in form
 						? form.submitted
 						: null}
+				/>
+			{/key}
+		</div>
+	{/if}
+
+	{#if data.assistantPreferencesShown}
+		<div class="admin-block" class:active={active === 'stylesheet'} id="stylesheet">
+			{#key data.story.id}
+				<StyleSheet
+					level="story"
+					sheet={data.story.styleSheet}
+					inherited={data.universe.styleSheet}
+					standalone={data.universe.standalone}
+					saved={form?.action === 'style-sheet' && form.saved === true}
+					error={form?.action === 'style-sheet' && form.message ? form.message : null}
 				/>
 			{/key}
 		</div>

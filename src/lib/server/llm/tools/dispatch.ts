@@ -494,7 +494,9 @@ function languageFields(tag: string | null) {
 
 // The Assistant preferences as the list tools give them: each house-style
 // choice (null when not set: infer it from the text), the habit checks the
-// writer leaves alone, their own notes (null when none), how much a review
+// writer leaves alone, their own notes and style sheet (each null when none;
+// on a story, the universe's sheet beside its own, since both apply),
+// how much a review
 // points out, reasons on suggested edits, the summary length and the default
 // draft length (each null when not set), and the content limits by warning.
 function preferenceFields(setting: PreferenceSetting) {
@@ -502,6 +504,8 @@ function preferenceFields(setting: PreferenceSetting) {
 		...setting.houseStyle,
 		leaveAlone: setting.leaveAlone,
 		notes: setting.notes,
+		styleSheet: setting.styleSheet,
+		universeStyleSheet: setting.universeStyleSheet,
 		feedback: setting.feedback,
 		editReasons: setting.editReasons,
 		summaryLength: setting.summaryLength,
@@ -521,7 +525,8 @@ async function listUniverses(ctx: ToolContext): Promise<string> {
 			establishedSetting: universes.establishedSetting,
 			language: universes.language,
 			assistantPreferences: universes.assistantPreferences,
-			assistantNotes: universes.assistantNotes
+			assistantNotes: universes.assistantNotes,
+			styleSheet: universes.styleSheet
 		})
 		.from(universes)
 		.where(and(eq(universes.ownerId, ctx.userId), isNull(universes.deletedAt)))
@@ -535,13 +540,13 @@ async function listUniverses(ctx: ToolContext): Promise<string> {
 	const storyCount = new Map(counts.map((row) => [row.universeId, row.n]));
 	const warnings = await liveWarnings(ctx.db);
 	return JSON.stringify({
-		universes: rows.map(({ assistantPreferences, assistantNotes, ...row }) => ({
+		universes: rows.map(({ assistantPreferences, assistantNotes, styleSheet, ...row }) => ({
 			...row,
 			...languageFields(row.language),
 			preferences: preferenceFields(
 				effectivePreferences(
 					null,
-					{ preferences: assistantPreferences, notes: assistantNotes },
+					{ preferences: assistantPreferences, notes: assistantNotes, styleSheet },
 					warnings
 				)
 			),
@@ -563,8 +568,10 @@ async function listStories(ctx: ToolContext): Promise<string> {
 			universeLanguage: universes.language,
 			assistantPreferences: stories.assistantPreferences,
 			assistantNotes: stories.assistantNotes,
+			styleSheet: stories.styleSheet,
 			universePreferences: universes.assistantPreferences,
-			universeNotes: universes.assistantNotes
+			universeNotes: universes.assistantNotes,
+			universeSheet: universes.styleSheet
 		})
 		.from(stories)
 		.innerJoin(universes, eq(stories.universeId, universes.id))
@@ -601,16 +608,18 @@ async function listStories(ctx: ToolContext): Promise<string> {
 				universeLanguage,
 				assistantPreferences,
 				assistantNotes,
+				styleSheet,
 				universePreferences,
 				universeNotes,
+				universeSheet,
 				...row
 			}) => ({
 				...row,
 				...languageFields(effectiveLanguage(language, universeLanguage)),
 				preferences: preferenceFields(
 					effectivePreferences(
-						{ preferences: assistantPreferences, notes: assistantNotes },
-						{ preferences: universePreferences, notes: universeNotes },
+						{ preferences: assistantPreferences, notes: assistantNotes, styleSheet },
+						{ preferences: universePreferences, notes: universeNotes, styleSheet: universeSheet },
 						warnings
 					)
 				),

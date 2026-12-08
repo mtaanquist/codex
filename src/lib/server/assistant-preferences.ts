@@ -78,8 +78,10 @@ export async function storyAssistantPreferences(
 		.select({
 			story: stories.assistantPreferences,
 			storyNotes: stories.assistantNotes,
+			storySheet: stories.styleSheet,
 			universe: universes.assistantPreferences,
-			universeNotes: universes.assistantNotes
+			universeNotes: universes.assistantNotes,
+			universeSheet: universes.styleSheet
 		})
 		.from(stories)
 		.innerJoin(universes, eq(stories.universeId, universes.id))
@@ -93,8 +95,8 @@ export async function storyAssistantPreferences(
 		);
 	if (!row) return NO_PREFERENCES;
 	return effectivePreferences(
-		{ preferences: row.story, notes: row.storyNotes },
-		{ preferences: row.universe, notes: row.universeNotes },
+		{ preferences: row.story, notes: row.storyNotes, styleSheet: row.storySheet },
+		{ preferences: row.universe, notes: row.universeNotes, styleSheet: row.universeSheet },
 		await liveWarnings(db)
 	);
 }
@@ -105,7 +107,11 @@ export async function universePreferences(
 	ownerId?: string
 ): Promise<PreferenceSetting> {
 	const [row] = await db
-		.select({ preferences: universes.assistantPreferences, notes: universes.assistantNotes })
+		.select({
+			preferences: universes.assistantPreferences,
+			notes: universes.assistantNotes,
+			styleSheet: universes.styleSheet
+		})
 		.from(universes)
 		.where(
 			and(
@@ -380,4 +386,27 @@ export async function savePreferences(
 		if (saved.length === 0) return 'missing';
 		return outdated ? 'outdated' : 'saved';
 	});
+}
+
+// Saves the style sheet of a story or a universe the caller owns (null
+// clears it): 'missing' when there is no such live row of theirs.
+export async function saveStyleSheet(
+	db: Database,
+	ownerId: string,
+	target: { storyId: string } | { universeId: string },
+	styleSheet: string | null
+): Promise<'saved' | 'missing'> {
+	const table = 'storyId' in target ? stories : universes;
+	const saved = await db
+		.update(table)
+		.set({ styleSheet })
+		.where(
+			and(
+				'storyId' in target ? eq(stories.id, target.storyId) : eq(universes.id, target.universeId),
+				eq(table.ownerId, ownerId),
+				isNull(table.deletedAt)
+			)
+		)
+		.returning({ id: table.id });
+	return saved.length > 0 ? 'saved' : 'missing';
 }

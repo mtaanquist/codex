@@ -195,6 +195,7 @@ export type ExportStory = {
 	language?: string | null;
 	assistantPreferences?: unknown;
 	assistantNotes?: string | null;
+	styleSheet?: string | null;
 };
 
 // The content the builders consume: a live story gathered from the database,
@@ -272,12 +273,14 @@ function assistantFront(owner: {
 	language?: string | null;
 	assistantPreferences?: unknown;
 	assistantNotes?: string | null;
+	styleSheet?: string | null;
 }) {
 	return {
 		'style-notes': owner.styleNotes,
 		language: owner.language,
 		'assistant-preferences': preferenceLines(owner.assistantPreferences),
-		'assistant-notes': owner.assistantNotes
+		'assistant-notes': owner.assistantNotes,
+		'style-sheet': owner.styleSheet
 	};
 }
 

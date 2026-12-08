@@ -48,7 +48,7 @@ export function reviewScopeKey(input: ScopeInput): string {
 }
 
 // A short hash of the settings a review's prompts read: the story language,
-// the Assistant preferences each pass states (see storyReviewSettingsKey for
+// the Assistant preferences (the style sheet among them) each pass states (see storyReviewSettingsKey for
 // which), the story's style notes for a pass that reads the wording (null
 // otherwise, so changing them does not restart a lore-only review), and the
 // native language only where the prompts hint at it (see readsNative). Kept
@@ -75,7 +75,13 @@ export function reviewSettingsKey(
 		preferences: preferences && {
 			houseStyle: Object.entries(preferences.houseStyle).sort(([a], [b]) => a.localeCompare(b)),
 			leaveAlone: [...preferences.leaveAlone].sort(),
-			notes: preferences.notes
+			notes: preferences.notes,
+			// Only when set, so a run made before the style sheet was keyed keeps
+			// its key.
+			...(preferences.styleSheet ? { styleSheet: preferences.styleSheet } : {}),
+			...(preferences.universeStyleSheet
+				? { universeStyleSheet: preferences.universeStyleSheet }
+				: {})
 		},
 		// Only when set, so a run made before style notes were keyed, on a story
 		// without them, keeps its key.

@@ -141,7 +141,8 @@ describe('buildAccountExport', () => {
 				name: 'Mythos',
 				language: 'da',
 				assistantPreferences: { serialComma: 'no', repetition: 'leave' },
-				assistantNotes: 'Danish names keep their letters.'
+				assistantNotes: 'Danish names keep their letters.',
+				styleSheet: 'grey, not gray'
 			})
 			.returning();
 		await db.insert(stories).values({
@@ -151,7 +152,8 @@ describe('buildAccountExport', () => {
 			styleNotes: 'Formal prose.',
 			language: 'en-US',
 			assistantPreferences: { thoughts: 'italics' },
-			assistantNotes: 'Line one.\nLine two.'
+			assistantNotes: 'Line one.\nLine two.',
+			styleSheet: 'firebolt, one word\nthe Order'
 		});
 		await db.insert(stories).values({ universeId: universe.id, ownerId, title: 'Plain' });
 
@@ -164,7 +166,8 @@ describe('buildAccountExport', () => {
 				'assistant-preferences:',
 				'  - "serialComma: no"',
 				'  - "repetition: leave"',
-				'assistant-notes: "Danish names keep their letters."'
+				'assistant-notes: "Danish names keep their letters."',
+				'style-sheet: "grey, not gray"'
 			].join('\n')
 		);
 		const story = zip.text('universes/mythos/stories/halden/story.md');
@@ -174,12 +177,13 @@ describe('buildAccountExport', () => {
 				'language: "en-US"',
 				'assistant-preferences:',
 				'  - "thoughts: italics"',
-				'assistant-notes: "Line one.\\nLine two."'
+				'assistant-notes: "Line one.\\nLine two."',
+				'style-sheet: "firebolt, one word\\nthe Order"'
 			].join('\n')
 		);
 		// A story with nothing set writes none of the keys.
 		const plain = zip.text('universes/mythos/stories/plain/story.md');
-		expect(plain).not.toMatch(/style-notes|language|assistant-/);
+		expect(plain).not.toMatch(/style-notes|style-sheet|language|assistant-/);
 	});
 
 	it('produces a readable archive for an empty account', async () => {
