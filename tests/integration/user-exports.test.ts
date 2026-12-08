@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Readable } from 'node:stream';
+import { strFromU8, unzipSync } from 'fflate';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
@@ -25,6 +26,7 @@ import {
 	runUserExport
 } from '../../src/lib/server/user-exports';
 import type { Database } from '../../src/lib/server/auth';
+import { createSeries, setStorySeries } from '../../src/lib/server/series';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 let pool: pg.Pool;
@@ -175,6 +177,24 @@ describe('runUserExport', () => {
 		const [epubRow] = await db.select().from(userExports).where(eq(userExports.id, epub.id));
 		expect(epubRow.contentType).toBe('application/epub+zip');
 		expect(epubRow.filename).toMatch(/\.epub$/);
+	});
+
+	it("writes the story's series into a story zip", async () => {
+		const created = await createSeries(db, ownerId, universeId, {
+			title: 'The Gate Cycle',
+			descriptionMd: null
+		});
+		if (!created?.ok) throw new Error('series not created');
+		await setStorySeries(db, ownerId, storyId, created.id);
+		const zip = await build('story', 'zip', storyId);
+		expect(zip.ran).toMatchObject({ ok: true });
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, zip.id));
+		const files = unzipSync(new Uint8Array(zip.objects.get(row.storageKey!)!));
+		const storyMd = Object.entries(files).find(([name]) => name.endsWith('story.md'));
+		expect(storyMd).toBeDefined();
+		const text = strFromU8(storyMd![1]);
+		expect(text).toContain('series: "The Gate Cycle"');
+		expect(text).toContain('series-position: "1"');
 	});
 
 	it('builds a universe zip', async () => {

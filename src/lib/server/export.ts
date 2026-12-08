@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { logEvent } from './log.ts';
 import { tagsForStories, universeFandom } from './tags.ts';
+import { listSeries, storyReadingOrder } from './series.ts';
 import {
 	assistantDrafts,
 	assets,
@@ -37,7 +38,6 @@ import {
 	namesByType,
 	type EntityType
 } from './entity-lookups.ts';
-import { storyReadingOrder } from './series.ts';
 
 // Story export: a zip of markdown files with YAML front matter, in
 // chapter order, with referenced images bundled into assets/ and the
@@ -243,11 +243,23 @@ export type StoryContent = {
 	drafts?: ExportDraft[];
 	// The story's genres, warnings, fandoms and tags, for a live story.
 	labels?: { kind: string; name: string }[];
+	// The series a live story is in and its reading number there; set by the
+	// single-story export only.
+	series?: StorySeries | null;
 };
+
+// A story's series in story.md: the title an import matches on, the reading
+// number, and in a universe archive the series file, which tells apart two
+// series with the same title.
+type StorySeries = { title: string; number: number; file?: string };
 
 // The story.md front matter: what the story is, and how it is labelled for
 // readers, so an export round-trips the labels too.
-function storyFront(story: ExportStory, labels: { kind: string; name: string }[] = []) {
+function storyFront(
+	story: ExportStory,
+	labels: { kind: string; name: string }[] = [],
+	series: StorySeries | null = null
+) {
 	// Includes the fandom the story gets from its universe, so a story exported
 	// on its own keeps it; an import into a universe with that fandom does not
 	// store it on the story again.
@@ -261,6 +273,9 @@ function storyFront(story: ExportStory, labels: { kind: string; name: string }[]
 		'content-warnings': names('warning'),
 		fandoms: names('fandom'),
 		tags: names('tag'),
+		series: series?.title,
+		'series-position': series ? String(series.number) : null,
+		'series-file': series?.file,
 		...assistantFront(story)
 	};
 }
@@ -441,7 +456,7 @@ export async function buildStoryZip(
 	entries.push(
 		textEntry(
 			`${root}/story.md`,
-			frontMatter(storyFront(story, content.labels)) +
+			frontMatter(storyFront(story, content.labels, content.series)) +
 				rewriteAssetReferences(story.descriptionMd ?? '', (id) =>
 					assetPath.has(id) ? assetPath.get(id)! : `/assets/${id}`
 				)
@@ -709,6 +724,27 @@ async function gatherUniverseDocs(
 			}
 		}
 
+		// One file per series, named apart like story folders; each story.md
+		// names its series file as well as the title.
+		const seriesOf = new Map<string, StorySeries>();
+		const seriesFile = uniqueNamer();
+		for (const row of await listSeries(db, universe.id)) {
+			const name = `${seriesFile(slugify(row.title, row.id))}.md`;
+			docs.push({
+				dir: `${uDir}/series`,
+				name,
+				front: { title: row.title },
+				body: row.descriptionMd ?? ''
+			});
+			for (const member of row.stories) {
+				seriesOf.set(member.id, {
+					title: row.title,
+					number: member.number,
+					file: `series/${name}`
+				});
+			}
+		}
+
 		const storyList = await db
 			.select()
 			.from(stories)
@@ -724,7 +760,7 @@ async function gatherUniverseDocs(
 			docs.push({
 				dir: sDir,
 				name: 'story.md',
-				front: storyFront(story, storyTagNames.get(story.id)),
+				front: storyFront(story, storyTagNames.get(story.id), seriesOf.get(story.id)),
 				body: story.descriptionMd ?? '',
 				coverId: story.coverAssetId
 			});
