@@ -1024,17 +1024,23 @@ the series, and other series, keep the universe-wide treatment. Per place:
   (`character_book_arcs`, #2300), written only from what is canon for the
   book (`arcRequests` with `canonFor`: every story but the later books of its
   series) and labelled "Across the stories up to this book". The arc job
-  writes one for each book of a series with a later book the character
-  appears in (every live, read scene that mentions them, not only the
-  sampled ones), one request per book, per-book arcs first so a retried job skips
+  writes one for every live, read book of a series that comes before the
+  character's last appearance in it (every live, read scene that mentions
+  them counts, not only the sampled ones; a book between two appearances
+  qualifies too), one request per book, reusing an arc already written for
+  the same request (a book they are not in reads what the book before it
+  does), per-book arcs first so a retried job skips
   the ones already current (by input hash) before it rewrites the universe
   arc; rows for books that no longer qualify are deleted. A per-book arc out
   of date is still given, labelled like the universe arc, unless a story it
   was written from is muted, trashed or gone, or is now a later book than the
   focus (after a reorder); then the book has no arc until a refresh. `get_entity` returns a character's arc
   (universe, or with `storyId` the one that story's context would get, the
-  per-book arc for a series book) with `outOfDate` and `upToBook`; none where
-  scene reads are confined to the focus story.
+  per-book arc for a series book; in an in-app story session the focus story
+  is used when no `storyId` is given) with `outOfDate` and `upToBook`; none
+  where scene reads are confined to the focus story. The Plan page marks the
+  arc out of date when a qualifying book's per-book arc is missing or out of
+  date, as well as when the universe arc is.
 - A story-scoped entity enrich already reads only the focus story (its
   appearances, excerpts and related passages are all scoped to the story),
   so it cannot carry a later book into a book's suggested summary.

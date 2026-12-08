@@ -17,13 +17,18 @@ the writer's own field), so the per-book text is an arc:
 `character_book_arcs`, one row per character and book. The request is the
 universe arc's with `canonFor` (everything but the later books of the book's
 series, matching `universeSkeleton` and `IndexScope`). The arc job writes a
-per-book arc for a book with a later book of its series the character appears
-in (`booksBeforeOthers` over every story they appear in, not only the sampled
-scenes, so sampling never skips a book), per-book arcs before the universe arc so a retry skips
+per-book arc for every live, read book that comes before the character's last
+appearance in its series (`booksBeforeLastAppearance` over every story they
+appear in, not only the sampled scenes, so sampling never skips a book, and a
+book between two appearances counts; a request already answered in the run is
+reused), per-book arcs before the universe arc so a retry skips
 the current ones by hash, and deletes rows that no longer apply. The arc
 choice moved from `buildScopeEntities` to `arcsInScope` so `get_entity`
 (which now returns the arc, with an optional `storyId`) gives the same arc as
-context. An out-of-date per-book arc is sent labelled, like the universe arc,
+context; in an in-app story session it falls back to the focus story. The
+Plan page's out-of-date mark also covers a missing or out-of-date per-book
+arc, so a series change that leaves the universe arc current still asks for a
+refresh. An out-of-date per-book arc is sent labelled, like the universe arc,
 unless a story it read is muted or gone or is now a later book than the focus
 (a reorder); then the book has no arc until a refresh. A story-scoped enrich
 was checked and reads only the focus story, so it needed no change. No new UI:
