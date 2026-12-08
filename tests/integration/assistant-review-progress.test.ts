@@ -1004,7 +1004,7 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		}
 	});
 
-	it('carries every open note in full when the window is unknown', async () => {
+	it('carries every open note when the window is unknown, shorter if needed', async () => {
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);
 		const count = 200;
@@ -1018,7 +1018,7 @@ describe('the tool budget of a scene pass (#2187)', () => {
 
 		const prompt = asked(passes[0]);
 		for (let i = 1; i <= count; i++) {
-			expect(prompt).toContain(`[comment] Open ${label(i)}.${long}`);
+			expect(prompt).toContain(`[comment] Open ${label(i)}.`);
 		}
 	});
 

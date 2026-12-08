@@ -47,15 +47,17 @@ export type PriorNote = {
 	// inside the body already.
 	quote?: string;
 	body: string;
-	// Listed in a shorter line (see newestNotesWithin): a suggestion by its
-	// passage alone, a comment cut shorter.
+	// Listed in a shorter line (see newestNotesWithin): each part cut shorter.
 	compact?: boolean;
 };
 
 // Keep each carried note short: the model needs enough to recognise its own
 // note, not the full text.
 const NOTE_CLAMP = 280;
-const COMPACT_CLAMP = 120;
+// The shorter line: about 35 tokens for a comment, 45 for a suggestion.
+const COMPACT_COMMENT_CLAMP = 120;
+const COMPACT_QUOTE_CLAMP = 70;
+const COMPACT_REPLACEMENT_CLAMP = 60;
 function clamp(text: string, max = NOTE_CLAMP): string {
 	const trimmed = text.trim().replace(/\s+/g, ' ');
 	return trimmed.length <= max ? trimmed : trimmed.slice(0, max) + '...';
@@ -64,8 +66,8 @@ function clamp(text: string, max = NOTE_CLAMP): string {
 function priorLine(note: PriorNote): string {
 	if (note.compact) {
 		return note.kind === 'suggestion'
-			? `- [suggested edit] on "${clamp(note.quote ?? '', COMPACT_CLAMP)}"`
-			: `- [comment] ${clamp(note.body, COMPACT_CLAMP)}`;
+			? `- [suggested edit] replace "${clamp(note.quote ?? '', COMPACT_QUOTE_CLAMP)}" with "${clamp(note.body, COMPACT_REPLACEMENT_CLAMP)}"`
+			: `- [comment] ${clamp(note.body, COMPACT_COMMENT_CLAMP)}`;
 	}
 	if (note.kind === 'suggestion') {
 		return `- [suggested edit] replace "${clamp(note.quote ?? '')}" with "${clamp(note.body)}"`;
@@ -78,13 +80,10 @@ function linesTokens(notes: PriorNote[]): number {
 }
 
 // The notes to list within budgetTokens, oldest first: all of them in full when
-// they fit or the budget is unknown; otherwise all in the compact line, and
-// when even that is too much, the newest (the end of the list) that fit. Pure.
-export function newestNotesWithin(
-	notes: PriorNote[],
-	budgetTokens: number | undefined
-): PriorNote[] {
-	if (budgetTokens === undefined || linesTokens(notes) <= budgetTokens) return notes;
+// they fit; otherwise all in the compact line, and when even that is too much,
+// the newest (the end of the list) that fit. Pure.
+export function newestNotesWithin(notes: PriorNote[], budgetTokens: number): PriorNote[] {
+	if (linesTokens(notes) <= budgetTokens) return notes;
 	const compact = notes.map((note) => ({ ...note, compact: true }));
 	let used = 0;
 	let start = compact.length;

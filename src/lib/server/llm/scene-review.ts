@@ -572,12 +572,16 @@ export async function openAssistantNotes(
 }
 
 // The most a pass may spend listing its carried notes: a share of the model's
-// whole window, so they are trimmed only where they would crowd it, and no
-// limit when the window is unknown (the context guard is the backstop there).
+// whole window, so they are trimmed only where they would crowd it. An unknown
+// window has no context guard, so it gets a fixed budget, sized so a full
+// review's three passes (192 + 64 notes) still fit in the compact line.
 const PRIOR_NOTES_WINDOW_SHARE = 0.15;
+export const UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS = 12_000;
 
-export function priorNotesBudget(contextWindow: number | undefined): number | undefined {
-	return contextWindow ? Math.floor(contextWindow * PRIOR_NOTES_WINDOW_SHARE) : undefined;
+export function priorNotesBudget(contextWindow: number | undefined): number {
+	return contextWindow
+		? Math.floor(contextWindow * PRIOR_NOTES_WINDOW_SHARE)
+		: UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS;
 }
 
 // What one pass produced: the notes it staged, and why it had to stop calling

@@ -559,10 +559,22 @@ describe('newestNotesWithin', () => {
 		body: `Note ${i}. ${'x'.repeat(400)}`
 	}));
 
-	it('keeps every note in full when they fit or the budget is unknown', () => {
+	it('keeps every note in full when they fit', () => {
 		expect(newestNotesWithin(notes, 100_000)).toEqual(notes);
-		expect(newestNotesWithin(notes, undefined)).toEqual(notes);
 		expect(newestNotesWithin([], 0)).toEqual([]);
+	});
+
+	it("fits a full review's three passes of long edits in the unknown-window budget", () => {
+		// 192 + 64 notes, every one a long suggestion; 12,000 tokens is
+		// UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS in scene-review.ts.
+		const many = Array.from({ length: 256 }, (_, i) => ({
+			kind: 'suggestion' as const,
+			quote: 'q'.repeat(400),
+			body: `Fix ${i}. ${'x'.repeat(400)}`
+		}));
+		const kept = newestNotesWithin(many, 12_000);
+		expect(kept).toHaveLength(many.length);
+		expect(kept.every((note) => note.compact)).toBe(true);
 	});
 
 	it('lists every note in the shorter line before it drops any', () => {
@@ -570,9 +582,18 @@ describe('newestNotesWithin', () => {
 		expect(kept).toHaveLength(notes.length);
 		expect(kept.every((note) => note.compact)).toBe(true);
 		const message = buildReviewMessage({ id: 's1', title: 'One' }, kept);
-		expect(message).toContain(`- [suggested edit] on "${'q'.repeat(120)}..."`);
+		expect(message).toContain(
+			`- [suggested edit] replace "${'q'.repeat(70)}..." with "Note 1. ${'x'.repeat(52)}..."`
+		);
 		expect(message).toContain(`- [comment] Note 0. ${'x'.repeat(112)}...`);
-		expect(message).not.toContain('with "Note');
+		// An insertion still shows what it adds.
+		const insertion = newestNotesWithin(
+			[...notes, { kind: 'suggestion', quote: '', body: 'Then she left.' }],
+			800
+		);
+		expect(buildReviewMessage({ id: 's1', title: 'One' }, insertion)).toContain(
+			'- [suggested edit] replace "" with "Then she left."'
+		);
 	});
 
 	it('then keeps the newest that fit, in their order', () => {

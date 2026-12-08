@@ -19,10 +19,15 @@ next pass only 30 of them, so it staged the rest again. The cap is now by
 size, and a review of the PR moved it off the world context budget, which is
 6000 tokens on an unknown window and capped at 16000 on a large one, so it
 still trimmed a 192-note pass there. The carried notes now have their own
-budget, 15% of the model's whole window (`priorNotesBudget`), with no limit
-when the window is unknown; past it every note goes in a shorter line first
-(a suggestion by its passage alone), and only then are the oldest dropped
-(`newestNotesWithin`). Only small known windows are trimmed. `openAssistantNotes`
+budget, 15% of the model's whole window (`priorNotesBudget`). "No limit when
+the window is unknown" was tried next and dropped, since the gateway has no
+context guard without a window, so a third pass could send about 38k tokens of
+notes to a small self-hosted model; an unknown window gets 12,000 tokens
+instead. Past the budget every note goes in a shorter line first (each part
+clipped shorter, the replacement kept so an insertion still reads), and only
+then are the oldest dropped (`newestNotesWithin`). The 256 notes of a full
+review's three passes are all listed, compact where needed, on an unknown
+window or a large one; only small known windows drop notes. `openAssistantNotes`
 now returns both kinds oldest first so "newest" means the same across them.
 The scene-pass passage cache (#2207) keeps the database time just before each
 lookup and looks again when a scene its passages came from was edited or
