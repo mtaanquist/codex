@@ -1026,7 +1026,7 @@ describe('keeping the index current', () => {
 			confirm: false
 		});
 		expect(await embeddingIndexStatus(db, userId)).toEqual([
-			{ universeId, name: 'Saltmarsh', state: 'off', scenes: 2, indexed: 0 }
+			{ universeId, name: 'Saltmarsh', state: 'off', held: false, scenes: 2, indexed: 0 }
 		]);
 
 		await enableEmbeddingIndex(db, userId, universeId);
@@ -1058,7 +1058,7 @@ describe('the index list', () => {
 		await run();
 		await saveStoryLlmOverride(db, storyId, { enabled: false });
 		expect(await embeddingIndexStatus(db, userId)).toEqual([
-			{ universeId, name: 'Saltmarsh', state: 'partial', scenes: 0, indexed: 0 }
+			{ universeId, name: 'Saltmarsh', state: 'partial', held: false, scenes: 0, indexed: 0 }
 		]);
 		await saveStoryLlmOverride(db, storyId, { enabled: null });
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
@@ -1077,7 +1077,7 @@ describe('a stored key that no longer decrypts', () => {
 		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
 		await storeUnreadableKey(userId);
 		expect(await embeddingIndexStatus(db, userId)).toEqual([
-			{ universeId, name: 'Saltmarsh', state: 'current', scenes: 1, indexed: 1 }
+			{ universeId, name: 'Saltmarsh', state: 'current', held: false, scenes: 1, indexed: 1 }
 		]);
 		expect(await estimateEmbeddingIndex(db, userId, { universeId })).toMatchObject({
 			model: 'fake-embed',

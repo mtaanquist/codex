@@ -563,7 +563,9 @@ export async function runImport(
 	// One universe-wide rebuild covers every imported scene.
 	await queueUniverseMentions(universe.id);
 	// A universe's first scenes start its search index, when the writer has
-	// embeddings ready.
+	// embeddings ready. Inline, so the import can wait up to the claim's lock
+	// timeout (two seconds) on a busy users row; the sweep would also start it,
+	// so this only saves the wait.
 	await queueAutoIndex(db, universe.ownerId, universe.id);
 
 	return {

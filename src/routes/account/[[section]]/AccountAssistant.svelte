@@ -1240,6 +1240,7 @@
 		const of = `${formatNumber(index.indexed)} of ${formatNumber(index.scenes)} scene${pluralSuffix(index.scenes)} indexed`;
 		if (indexing(index.universeId)) return `Indexing: ${of}.`;
 		// A deleted index is worth saying only while others index on their own.
+		if (index.held) return 'Not indexed. Waiting for you: select Index to build it.';
 		if (index.state === 'off' || (index.state === 'deleted' && !data.embeddings.autoIndex)) {
 			return 'Not indexed.';
 		}
@@ -2279,7 +2280,7 @@
 					<p class="settings-group-subtitle">
 						Index a universe so Codex can find passages in your stories there by what they mean.
 						Each scene is sent to your embeddings model once, and again when you change it.
-						{#if data.embeddings.autoIndex}
+						{#if data.embeddings.ready && data.embeddings.autoIndex}
 							With Index universes automatically on, a universe is indexed on its own once it has
 							scene text, unless you deleted its index, it would send more than about 50,000 tokens,
 							or the universes waiting to be indexed would together send more than that.

@@ -86,6 +86,7 @@ import {
 	MODEL_CHANGED_MESSAGE,
 	reopenEmbeddingIndex,
 	autoIndexHeldBack,
+	AUTO_INDEX_GONE,
 	startAutoIndex,
 	storiesBehindIndex,
 	storyIndexStamp,
@@ -756,8 +757,19 @@ export function createHandlers(deps: WorkerDeps) {
 					const heldBack = autoClaimedAt
 						? await autoIndexHeldBack(db, { userId, universeId, autoClaimedAt, expect })
 						: null;
-					if (heldBack) {
-						logEvent('info', 'embeddings.auto_index_waiting', { userId, universeId });
+					// A row that is back means the writer selected Index just after
+					// the read, and their job joined this one: it runs as theirs.
+					// Checked again here to narrow that window; see assistant.md.
+					const stop =
+						heldBack === AUTO_INDEX_GONE
+							? !(await embeddingIndexFor(db, userId, universeId))
+							: heldBack !== null;
+					if (heldBack && stop) {
+						logEvent('info', 'embeddings.auto_index_held_back', {
+							userId,
+							universeId,
+							reason: heldBack
+						});
 						await boss.complete(job.name, job.id, { failed: true, reason: heldBack });
 						continue;
 					}

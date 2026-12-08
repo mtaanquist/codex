@@ -46,6 +46,29 @@ help text on when an edit resets a scene's passes are documented. The review
 tests note that the SQL exclusion before the candidate limit is covered in
 `entity-enrich-related.test.ts`.
 
+Automatic indexing, review round 4 lows (2026-12-08, `fix/round4-index-lows`,
+#2211, #2212, #2213). Universes the total rule held back read "Not indexed",
+the same as one the next sweep would start. `embeddingAutoIndexHeld` now holds
+the sorted held ids instead of a hash (still no migration; an old hash string
+is cleared at the next sweep), and `embeddingIndexStatus` returns `held`, so
+the page says "Waiting for you: select Index". The key is also cleared for a
+writer with no candidates left, so emptied universes stop reading as waiting.
+A held
+universe that grows past `EMBED_CONFIRM_TOKENS` still stays held until the set
+changes: telling over from under needs the count the held set exists to skip,
+and both cases wait for the writer's Index anyway, so it is documented rather
+than fixed. `autoIndexHeldBack` used to read a missing index row (Delete index
+after the worker's first check) as the writer taking over, and ran the job
+until the route's cancel caught up; no row now stops it with a reason, after
+one more read just before stopping in case the writer's Index put the row back
+and joined the active job (a narrower window remains, noted in assistant.md). The
+"With Index universes automatically on" subtitle shows only while embeddings
+are ready. The inline `queueAutoIndex` after an import (up to two seconds on a
+busy users row) is kept and noted, since the sweep is the backstop. The help
+says indexes deleted before the setting existed are not remembered. The sweep
+test for one failing universe now makes the estimate throw, which
+`startAutoIndex` does not catch, so the sweep's own catch is what is tested.
+
 Review and index staging, review round 3 (2026-12-08, `fix/round3-review`,
 part of #2187). The owner kept the multi-pass resume and had it patched; a
 single-pass redesign (closed PR #2203) was turned down, and only its smaller
