@@ -247,7 +247,7 @@ stories (
   author              text,
   brief               text,
   description_md      text,
-  series_id           uuid references series(id) on delete set null,  -- a series of the story's own universe ((series_id, universe_id) references series(id, universe_id))
+  series_id           uuid,             -- a series of the story's own universe: (series_id, universe_id) references series(id, universe_id); cleared before a series is deleted
   position_in_series  int,              -- sort key within the series (gaps allowed); set whenever series_id is
   visibility          text not null default 'private',  -- 'private' | 'unlisted' | 'public'
   is_adult            boolean not null default false,   -- author-flagged adult content; readers avoid it by default

@@ -13,7 +13,6 @@ ALTER TABLE "stories" ADD COLUMN "series_id" uuid;--> statement-breakpoint
 ALTER TABLE "series" ADD CONSTRAINT "series_universe_id_universes_id_fk" FOREIGN KEY ("universe_id") REFERENCES "public"."universes"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "series" ADD CONSTRAINT "series_owner_id_users_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "series_universe_idx" ON "series" USING btree ("universe_id");--> statement-breakpoint
-ALTER TABLE "stories" ADD CONSTRAINT "stories_series_id_series_id_fk" FOREIGN KEY ("series_id") REFERENCES "public"."series"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stories" ADD CONSTRAINT "stories_series_universe_fk" FOREIGN KEY ("series_id","universe_id") REFERENCES "public"."series"("id","universe_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "stories_series_idx" ON "stories" USING btree ("series_id");--> statement-breakpoint
 ALTER TABLE "stories" ADD CONSTRAINT "stories_series_position_check" CHECK ("stories"."series_id" is null or "stories"."position_in_series" is not null);--> statement-breakpoint

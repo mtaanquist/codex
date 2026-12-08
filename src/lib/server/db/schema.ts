@@ -328,11 +328,10 @@ export const stories = pgTable(
 		// effectivePreferences.
 		assistantPreferences: jsonb('assistant_preferences').notNull().default({}),
 		assistantNotes: text('assistant_notes'),
-		// The series the story is in, always one of its own universe's; null
-		// when it is in none.
-		seriesId: uuid('series_id').references((): AnyPgColumn => series.id, {
-			onDelete: 'set null'
-		}),
+		// The series the story is in, always one of its own universe's (the
+		// stories_series_universe_fk key below); null when it is in none. A
+		// series is only deleted once its stories have left it.
+		seriesId: uuid('series_id'),
 		// The story's place in its series, a sort key (gaps allowed): the
 		// reading number is its rank among the series' live stories. Null when
 		// in no series.

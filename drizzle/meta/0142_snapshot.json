@@ -1,5 +1,5 @@
 {
-	"id": "bb9dc107-ce7b-4057-96b0-6186a4e01d75",
+	"id": "eb6eacb1-bc4e-41e5-99da-5def5bee77e1",
 	"prevId": "2c175f53-a52c-45a0-82e3-47c756c2dc6b",
 	"version": "7",
 	"dialect": "postgresql",
@@ -7341,15 +7341,6 @@
 					"columnsFrom": ["owner_id"],
 					"columnsTo": ["id"],
 					"onDelete": "no action",
-					"onUpdate": "no action"
-				},
-				"stories_series_id_series_id_fk": {
-					"name": "stories_series_id_series_id_fk",
-					"tableFrom": "stories",
-					"tableTo": "series",
-					"columnsFrom": ["series_id"],
-					"columnsTo": ["id"],
-					"onDelete": "set null",
 					"onUpdate": "no action"
 				},
 				"stories_browse_blocked_by_users_id_fk": {
