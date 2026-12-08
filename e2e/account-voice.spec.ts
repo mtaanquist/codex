@@ -1,10 +1,21 @@
 import { expect, test } from '@playwright/test';
+import pg from 'pg';
+import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
 import { acceptPrompts } from './confirm';
 
 // Runs as an account of its own: connecting a voice service on the shared
 // account would change what the listening and palette specs see.
 test.use({ storageState: 'e2e/.auth/voice.json' });
+
+async function withDb<T>(run: (pool: pg.Pool) => Promise<T>): Promise<T> {
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
+	try {
+		return await run(pool);
+	} finally {
+		await pool.end();
+	}
+}
 
 test('account voice: connect a service, save its settings, and disconnect', async ({ page }) => {
 	await gotoReady(page, '/account/voice');
@@ -132,4 +143,65 @@ test('account voice: point Codex at an OpenAI-compatible speech server', async (
 
 	await service.selectOption('');
 	await expect(voice.getByLabel('Base URL', { exact: true })).toHaveCount(0);
+});
+
+// #2248: Voice sits under Workspace in the sidebar, and what the voice service
+// read is listed on the Usage page.
+test('account voice: the sidebar opens Voice, and Usage lists what was read', async ({ page }) => {
+	const EMAIL = 'voice-e2e@example.com';
+	await withDb(async (pool) => {
+		await pool.query(
+			`delete from speech_usage where user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		await pool.query(
+			`insert into speech_usage
+			   (user_id, provider, model, voice_id, characters, estimated, price_per_1k_chars_usd, cost_usd, created_at)
+			 select id, 'elevenlabs', 'e2e-priced-voice-model', 'v', 1234, false, 0.1, 0.1234, now() - interval '2 minutes'
+			 from users where email = $1`,
+			[EMAIL]
+		);
+		await pool.query(
+			`insert into speech_usage (user_id, provider, model, voice_id, characters, created_at)
+			 select id, 'elevenlabs', 'e2e-unpriced-voice-model', 'v', 500, now() - interval '1 minute'
+			 from users where email = $1`,
+			[EMAIL]
+		);
+	});
+	try {
+		await gotoReady(page, '/account');
+		const nav = page.getByRole('navigation', { name: 'Account settings' });
+		await nav.getByRole('link', { name: 'Voice', exact: true }).click();
+		await expect(page).toHaveURL(/\/account\/voice$/);
+		await expect(page.getByRole('heading', { name: 'Voice', level: 1 })).toBeVisible();
+		await expect(nav.getByRole('link', { name: 'Voice', exact: true })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+
+		await page.locator('.admin-section.active').getByRole('link', { name: 'Usage' }).click();
+		await expect(page).toHaveURL(/\/account\/usage$/);
+		const usage = page.locator('#usage-voice');
+		await expect(usage.getByRole('heading', { name: 'Voice' })).toBeVisible();
+		const row = (model: string) =>
+			usage
+				.locator('.list-row')
+				.filter({ has: page.locator('.list-title').getByText(model, { exact: true }) });
+		await expect(row('e2e-priced-voice-model').locator('.list-sub')).toContainText(
+			'Read aloud - 1,234 characters - about $0.1234'
+		);
+		const unpriced = row('e2e-unpriced-voice-model').locator('.list-sub');
+		await expect(unpriced).toContainText('500 characters, estimated');
+		await expect(unpriced).not.toContainText('$');
+		await expect(usage.getByText(/Last 30 days: 2 requests/)).toContainText(
+			'1,734 characters, about $0.12, and some requests could not be priced'
+		);
+	} finally {
+		await withDb((pool) =>
+			pool.query(
+				`delete from speech_usage where user_id = (select id from users where email = $1)`,
+				[EMAIL]
+			)
+		);
+	}
 });

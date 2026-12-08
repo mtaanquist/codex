@@ -3,6 +3,7 @@ import {
 	WEB_SEARCH_FEE_USD,
 	cacheReadRate,
 	cacheWriteRate,
+	costTotalPhrase,
 	usageCostUsd,
 	usageRowCostUsd,
 	usageTotalPhrase
@@ -122,6 +123,19 @@ describe('usageRowCostUsd', () => {
 		expect(
 			usageRowCostUsd(pricing, { ...row, promptTokens: null, completionTokens: null }, 'openai')
 		).toBeNull();
+	});
+});
+
+describe('costTotalPhrase', () => {
+	it('is null when nothing could be priced', () => {
+		expect(costTotalPhrase(0, false, true)).toBeNull();
+	});
+	it('gives the amount, and says when part of it could not be priced', () => {
+		expect(costTotalPhrase(1.234, true, false)).toBe('about $1.23');
+		expect(costTotalPhrase(1.234, true, true)).toBe(
+			'about $1.23, and some requests could not be priced'
+		);
+		expect(costTotalPhrase(0.001, true, true)).toBe('some requests could not be priced');
 	});
 });
 

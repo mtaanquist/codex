@@ -325,7 +325,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		reviewAreaLimitMin: MIN_REVIEW_AREA_BUDGET,
 		reviewAreaLimitMax: MAX_REVIEW_AREA_BUDGET,
 		// Only the Usage page reads it; each source pages through its own
-		// ?assistant=N, ?embeddings=N (zero-based, newest first).
+		// ?assistant=N, ?embeddings=N, ?voice=N (zero-based, newest first).
 		usage:
 			params.section === 'usage'
 				? await accountUsage(

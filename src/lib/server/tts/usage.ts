@@ -1,6 +1,8 @@
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { speechUsage } from '../db/schema.ts';
+import { USAGE_PAGE_SIZE, USAGE_TOTALS_DAYS } from '../llm/usage.ts';
+import { pageIndex } from '../paging.ts';
 
 // Speech spend: every request to the writer's speech service is a row in
 // speech_usage, priced per character at the price the writer entered. The
@@ -137,4 +139,69 @@ export async function settleSpeech(
 // The request was refused or never reached the service, so nothing was billed.
 export async function releaseSpeech(db: Database, id: string): Promise<void> {
 	await db.delete(speechUsage).where(eq(speechUsage.id, id));
+}
+
+export type SpeechUsageSummary = {
+	// One page of requests, newest first.
+	recent: {
+		id: string;
+		model: string;
+		characters: number;
+		estimated: boolean;
+		costUsd: number | null;
+		createdAt: Date;
+	}[];
+	page: number;
+	hasMore: boolean;
+	// Thirty-day totals, like the Assistant's on the Usage page. unpriced counts
+	// the requests read while no price was set.
+	totals: {
+		requests: number;
+		characters: number;
+		estimatedRequests: number;
+		costUsd: number;
+		unpriced: number;
+	};
+};
+
+// The account Usage page's Voice section: one page of requests to the speech
+// service and the last thirty days' totals.
+export async function recentSpeechUsage(
+	db: Database,
+	userId: string,
+	page = 0
+): Promise<SpeechUsageSummary> {
+	const safePage = pageIndex(page);
+	// One row past the page tells whether an older page exists.
+	const rows = await db
+		.select({
+			id: speechUsage.id,
+			model: speechUsage.model,
+			characters: speechUsage.characters,
+			estimated: speechUsage.estimated,
+			costUsd: speechUsage.costUsd,
+			createdAt: speechUsage.createdAt
+		})
+		.from(speechUsage)
+		.where(eq(speechUsage.userId, userId))
+		.orderBy(desc(speechUsage.createdAt), desc(speechUsage.id))
+		.limit(USAGE_PAGE_SIZE + 1)
+		.offset(safePage * USAGE_PAGE_SIZE);
+	const since = new Date(Date.now() - USAGE_TOTALS_DAYS * 24 * 60 * 60 * 1000);
+	const [totals] = await db
+		.select({
+			requests: sql<number>`count(*)::int`,
+			characters: sql<number>`coalesce(sum(${speechUsage.characters}), 0)::float8`,
+			estimatedRequests: sql<number>`(count(*) filter (where ${speechUsage.estimated}))::int`,
+			costUsd: sql<number>`coalesce(sum(${speechUsage.costUsd}), 0)::float8`,
+			unpriced: sql<number>`(count(*) filter (where ${speechUsage.costUsd} is null))::int`
+		})
+		.from(speechUsage)
+		.where(and(eq(speechUsage.userId, userId), gte(speechUsage.createdAt, since)));
+	return {
+		recent: rows.slice(0, USAGE_PAGE_SIZE),
+		page: safePage,
+		hasMore: rows.length > USAGE_PAGE_SIZE,
+		totals: totals ?? { requests: 0, characters: 0, estimatedRequests: 0, costUsd: 0, unpriced: 0 }
+	};
 }

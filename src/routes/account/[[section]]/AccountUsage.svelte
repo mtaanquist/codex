@@ -29,6 +29,13 @@
 				'Every request sent to your embeddings model to build a search index or to search by meaning.',
 			empty: 'Requests show here once a universe is indexed for search or searched by meaning.',
 			rowLabel: 'Embeddings'
+		},
+		voice: {
+			title: 'Voice',
+			subtitle:
+				'Every request sent to your voice service to read your writing aloud, when you listen or narrate. Saved audio played again is not sent, so it is not listed.',
+			empty: 'Requests show here once a service voice reads something aloud for you.',
+			rowLabel: 'Read aloud'
 		}
 	};
 
@@ -51,8 +58,8 @@
 	<p class="admin-eyebrow">Account</p>
 	<h1 class="admin-title">Usage</h1>
 	<p class="admin-lede">
-		Every request Codex sends to your Assistant and embeddings models, with the token counts they
-		reported. Costs are estimates, shown for models that have a price.
+		Every request Codex sends to your Assistant and embeddings models and to your voice service,
+		with the tokens or characters each one counted. Costs are estimates, shown where a price is set.
 		<HelpLink topic="account" label="usage and cost" />
 	</p>
 </div>
@@ -71,13 +78,11 @@
 			{:else}
 				{#if source.totals.requests > 0}
 					<p class="field-hint">
-						Last 30 days: {source.totals.requests} request{pluralSuffix(source.totals.requests)}, {formatNumber(
-							source.totals.promptTokens
-						)} tokens sent{#if source.unit === 'tokens'}, {formatNumber(
-								source.totals.completionTokens
-							)} received{/if}{#if source.totals.webSearchRequests > 0}, {searchPhrase(
-								source.totals.webSearchRequests
-							)}{/if}{#if source.costPhrase !== null}, {source.costPhrase}{/if}.
+						Last 30 days: {source.totals.requests} request{pluralSuffix(source.totals.requests)}, {#if source.unit === 'characters'}{formatNumber(
+								source.totals.characters
+							)} characters{:else}{formatNumber(source.totals.promptTokens)} tokens sent{/if}{#if source.unit === 'tokens'},
+							{formatNumber(source.totals.completionTokens)} received{/if}{#if source.totals.webSearchRequests > 0},
+							{searchPhrase(source.totals.webSearchRequests)}{/if}{#if source.costPhrase !== null}, {source.costPhrase}{/if}.
 						{#if source.totals.estimatedRequests > 0}
 							Includes {source.totals.estimatedRequests} estimated request{pluralSuffix(
 								source.totals.estimatedRequests
@@ -100,7 +105,11 @@
 								<div class="list-sub">
 									{formatDateTime(entry.createdAt, page.data.timeZone)} - {SOURCE_TEXT[source.id]
 										.rowLabel ?? entry.role}
-									{#if entry.promptTokens !== null || entry.completionTokens !== null}
+									{#if entry.characters !== null}
+										- {formatNumber(entry.characters)} character{pluralSuffix(
+											entry.characters
+										)}{#if entry.estimated}, estimated{/if}
+									{:else if entry.promptTokens !== null || entry.completionTokens !== null}
 										{#if source.unit === 'tokens-sent'}
 											- {formatNumber(entry.promptTokens ?? 0)} tokens{#if entry.estimated},
 												estimated{/if}

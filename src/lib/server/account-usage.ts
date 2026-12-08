@@ -1,20 +1,26 @@
-import { usageRowCostUsd, usageTotalPhrase, type TokenPrice } from '../assistant-cost.ts';
+import {
+	costTotalPhrase,
+	usageRowCostUsd,
+	usageTotalPhrase,
+	type TokenPrice
+} from '../assistant-cost.ts';
 import type { Database } from './auth.ts';
 import { accountLlmConfig, effectivePricing } from './llm/config.ts';
 import { embeddingsSettings } from './llm/embeddings/config.ts';
 import { recentAssistantUsage, type UsageKind, type UsageSummary } from './llm/usage.ts';
+import { recentSpeechUsage } from './tts/usage.ts';
 
 // The account's Usage page: one section per metered source, each with its
 // thirty-day totals and a paged list of recent requests, priced on the server
-// so the page needs no price list. A new source (narration, say) adds its id,
-// a loader in USAGE_LOADERS, and its title on the page; a source that counts
-// something other than tokens adds a unit as well.
+// so the page needs no price list. A new source adds its id, a loader in
+// USAGE_LOADERS, and its title on the page; a source that counts something
+// other than tokens adds a unit as well.
 
-export type UsageSourceId = 'assistant' | 'embeddings';
+export type UsageSourceId = 'assistant' | 'embeddings' | 'voice';
 
 // What a source's counts measure. Chat requests count tokens sent and received,
-// embeddings only tokens sent.
-export type UsageUnit = 'tokens' | 'tokens-sent';
+// embeddings only tokens sent, and the voice service characters read.
+export type UsageUnit = 'tokens' | 'tokens-sent' | 'characters';
 
 export type UsageListRow = {
 	id: string;
@@ -25,6 +31,8 @@ export type UsageListRow = {
 	completionTokens: number | null;
 	estimated: boolean;
 	webSearchRequests: number | null;
+	// Characters read, for a 'characters' source; null for the others.
+	characters: number | null;
 	createdAt: Date;
 	// Null when the model has no price or the request reported no counts.
 	costUsd: number | null;
@@ -35,7 +43,9 @@ export type UsageSource = {
 	unit: UsageUnit;
 	page: number;
 	hasMore: boolean;
-	totals: UsageSummary['totals'];
+	// characters is 0 for a token source, and the token counts 0 for a
+	// 'characters' one.
+	totals: UsageSummary['totals'] & { characters: number };
 	// The thirty-day cost as a phrase (see usageTotalPhrase), or null.
 	costPhrase: string | null;
 	rows: UsageListRow[];
@@ -70,7 +80,7 @@ function priced(
 		unit,
 		page: summary.page,
 		hasMore: summary.hasMore,
-		totals: summary.totals,
+		totals: { ...summary.totals, characters: 0 },
 		costPhrase: usageTotalPhrase(pricing.prices, summary.byModel, pricing.provider),
 		rows: summary.recent.map((row) => ({
 			id: row.id,
@@ -80,6 +90,7 @@ function priced(
 			completionTokens: row.completionTokens,
 			estimated: row.estimated,
 			webSearchRequests: row.webSearchRequests,
+			characters: null,
 			createdAt: row.createdAt,
 			costUsd: usageRowCostUsd(pricing.prices, row, pricing.provider)
 		}))
@@ -102,17 +113,57 @@ function logSource(
 	};
 }
 
+// The speech_usage log: each row was priced when it was read, at the price
+// the writer had entered then, so no price list is needed.
+async function voiceSource(db: Database, userId: string, page: number): Promise<UsageSource> {
+	const summary = await recentSpeechUsage(db, userId, page);
+	const { totals } = summary;
+	return {
+		id: 'voice',
+		unit: 'characters',
+		page: summary.page,
+		hasMore: summary.hasMore,
+		totals: {
+			requests: totals.requests,
+			promptTokens: 0,
+			completionTokens: 0,
+			estimatedRequests: totals.estimatedRequests,
+			webSearchRequests: 0,
+			characters: totals.characters
+		},
+		costPhrase: costTotalPhrase(
+			totals.costUsd,
+			totals.requests > totals.unpriced,
+			totals.unpriced > 0
+		),
+		rows: summary.recent.map((row) => ({
+			id: row.id,
+			role: 'voice',
+			model: row.model,
+			promptTokens: null,
+			completionTokens: null,
+			estimated: row.estimated,
+			webSearchRequests: null,
+			characters: row.characters,
+			createdAt: row.createdAt,
+			costUsd: row.costUsd
+		}))
+	};
+}
+
 type UsageLoader = (db: Database, userId: string, page: number) => Promise<UsageSource>;
 
 // In the order the page shows them.
 const USAGE_LOADERS: Record<UsageSourceId, UsageLoader> = {
 	assistant: logSource('assistant', 'assistant', 'tokens', assistantPricing),
-	embeddings: logSource('embeddings', 'embeddings', 'tokens-sent', embeddingsPricing)
+	embeddings: logSource('embeddings', 'embeddings', 'tokens-sent', embeddingsPricing),
+	voice: voiceSource
 };
 
 export const USAGE_SOURCE_IDS = Object.keys(USAGE_LOADERS) as UsageSourceId[];
 
-// pages gives each source's zero-based page (from ?assistant=N, ?embeddings=N).
+// pages gives each source's zero-based page (from ?assistant=N, ?embeddings=N,
+// ?voice=N).
 export async function accountUsage(
 	db: Database,
 	userId: string,

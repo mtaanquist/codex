@@ -10,6 +10,26 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.0 sync with 4.2.2 (2026-12-08, `chore/v4-3-sync-4-2-2`, #2248). Merging
+main brought the new account sidebar, the Usage and Activity pages and the
+search-index flow into the voice branch. Both sides had changed how the
+account page asks before leaving unsaved changes: main kept a
+`holdsLeaving` in AccountAssistant and reworded its same-path rule, while
+the voice branch had moved it into one page-level `leaveGuard` (in
+`#lib/saved-form.svelte`) over each section's `leaveState`. The page-level
+guard was kept, since Voice relies on it and it already had the same-path
+rule; only its comment changed now that the usage pages live on Usage.
+For #2248, Voice is a `SettingsNavItem` under Workspace after Assistant,
+with no "On this page" list (it is one form), and it gained the page head
+the other sections have, with the help link in the lede instead of a group
+heading that repeated it. The Usage page has a third source, Voice, read
+from `speech_usage` (`recentSpeechUsage`) in characters, each row at the
+cost stored on it; the cost phrase logic was pulled out of
+`usageTotalPhrase` into `costTotalPhrase` so both share it. The Voice page
+keeps its "this month so far" line under the spend cap, since the cap counts
+the calendar month and Usage the last 30 days, and links to Usage for the
+list, as Assistant does.
+
 v4.3.0 follow-up (2026-12-06, `fix/v4-3-2134`, #2134). The "Start not
 confirmed" card now looks for a running job of the same kind over the same
 scope (`sameScope`), so a job running elsewhere no longer hides it. A

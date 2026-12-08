@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { SubmitFunction } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
 	import { ownAction } from '#lib/autosave-form';
@@ -230,18 +231,19 @@
 	}
 </script>
 
+<div class="admin-head">
+	<p class="admin-eyebrow">Account</p>
+	<h1 class="admin-title">Voice</h1>
+	<p class="admin-lede">
+		Codex can read your writing aloud. Your device's own voice works with no setup. To use voices
+		from a voice service instead, connect it with your own API key. The text you listen to is then
+		sent to that service, and it charges you for it.
+		<HelpLink topic="account" label="voice settings" />
+	</p>
+</div>
+
 <div class="admin-block" id="voice-service">
 	<div class="settings-group">
-		<header class="settings-group-header">
-			<h2 class="settings-group-title">
-				Voice <HelpLink topic="account" label="voice settings" />
-			</h2>
-			<p class="settings-group-subtitle">
-				Codex can read your writing aloud. Your device's own voice works with no setup. To use
-				voices from a voice service instead, connect it with your own API key. The text you listen
-				to is then sent to that service, and it charges you for it.
-			</p>
-		</header>
 		<form
 			method="POST"
 			action={ownAction('saveVoice')}
@@ -587,6 +589,16 @@
 			{/if}
 		</form>
 	</div>
+</div>
+
+<div class="admin-block">
+	<p class="field-hint">
+		To see what your voice service has read and what it cost, open <a
+			href={resolve('/account/[[section]]', { section: 'usage' })}
+		>
+			Usage
+		</a>.
+	</p>
 </div>
 
 <style>

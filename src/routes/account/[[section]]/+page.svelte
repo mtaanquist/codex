@@ -93,7 +93,8 @@
 		],
 		usage: [
 			{ id: 'usage-assistant', label: 'Assistant' },
-			{ id: 'usage-embeddings', label: 'Embeddings' }
+			{ id: 'usage-embeddings', label: 'Embeddings' },
+			{ id: 'usage-voice', label: 'Voice' }
 		]
 	};
 	// The provider block shows only while one is configured or still connected.

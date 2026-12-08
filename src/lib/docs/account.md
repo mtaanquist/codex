@@ -580,7 +580,8 @@ you run yourself (see below).
   empty for no cap. With a price set, enter 0 to stop anything new being
   read in a service voice; paragraphs already saved still play. Under the cap, the page shows
   how many characters you have listened to this month and, with a price set,
-  about what they cost.
+  about what they cost. Each request to the service is listed under Voice on
+  the Usage page (see Usage, below).
 
 Where the server has file storage, each paragraph you listen to in a service
 voice is saved, so listening to it again costs nothing (see
@@ -808,9 +809,10 @@ of the new scene, and merging shows as words added to the scene you keep.
 
 ## Usage
 
-Usage lists every request Codex sends to your models, with the token counts
-the endpoint reported. Only counts are kept; the text itself is never stored.
-The page has one list for each kind of request:
+Usage lists every request Codex sends to your models and to your voice
+service, with the tokens or characters each one counted. Only counts are kept;
+the text itself is never stored. The page has one list for each kind of
+request:
 
 - **Assistant**: every request the Assistant sends to your endpoint, with what
   it was for (chat, a review, a summary, and so on), the model, and the tokens
@@ -818,10 +820,18 @@ The page has one list for each kind of request:
 - **Embeddings**: every request sent to your embeddings model, to build or keep
   up a search index or to search by meaning. These show "Embeddings" and the
   tokens sent.
+- **Voice**: every paragraph sent to your voice service to be read aloud,
+  when you listen in a service voice or narrate a chapter or story. These show
+  "Read aloud", the model and the characters sent. A row says "estimated" until
+  the service reports its own count. Saved audio you play again is not sent,
+  so it is not listed. Reading with your device's voice sends nothing and is
+  not listed either.
 
 Each list starts with a total for the last 30 days. When a model has a price
 (see Prices and Embeddings, under Assistant above), the total and each request
-show an estimated cost too. A list shows 50 requests at a time; use Older and
+show an estimated cost too. A voice request is priced at the price per 1,000
+characters set under Voice when it was read; one read with no price set shows
+no cost. A list shows 50 requests at a time; use Older and
 Newer to page through the rest.
 
 ### Usage and cost
