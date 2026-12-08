@@ -2,8 +2,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
 
 // What users.llm_config records about a writer's automatic first indexing (see
-// startAutoIndex in scene-index.ts). Apart from scene-index.ts so the
-// embeddings settings save (config.ts) can settle a writer too.
+// startAutoIndex in scene-index.ts).
 
 // The universes a writer deleted the index for, as a jsonb array of ids under
 // this key of users.llm_config. Indexing one again from the account page takes
@@ -39,8 +38,9 @@ export async function addIndexDeleted(tx: Database, userId: string, ids: SQL): P
 export const AUTO_INDEX_SINCE_KEY = 'embeddingAutoIndexSince';
 
 // Runs once per writer, before anything that could add their first index row
-// or start indexing on its own: their first Index on the account page, or the
-// sweep (and an import, which asks the same way). One who indexed a universe by
+// or start indexing on its own, or remove one: their first Index or Delete
+// index on the account page, or the sweep (and an import, which asks the same
+// way). One who indexed a universe by
 // hand before indexing started on its own may have deleted other indexes, and
 // that was not recorded then. Every universe of theirs with no index row is
 // taken as one they chose not to index, so they are not charged for it now. A

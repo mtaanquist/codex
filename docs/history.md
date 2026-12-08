@@ -123,6 +123,24 @@ numbers, it also caught stopped runs and handed-back upkeep. An unfinished
 universe with nothing indexed now reads "Nothing indexed yet. Select Continue
 to start.", and row text names no button while
 embeddings are not ready.
+Review round 2 fixes (`fix/round2-index`): Delete index now settles the writer
+first, since a writer from before who deleted every index before being met
+would otherwise settle with no rows and have every other universe indexed on
+its own. The deleted state is worded neutrally ("Not indexed. It will not be
+indexed on its own."), because settling also lists universes the writer never
+deleted. The claim gives up after two seconds on a held users row, like the
+settle. Asked of Mads: the 50,000-token question now also applies to the total.
+When a writer's smaller candidates together would send more than
+`EMBED_CONFIRM_TOKENS`, none of them start on their own (no row, no job) and each reads "Not indexed" until the
+writer indexes enough of them; the rule is one function,
+`autoIndexWithinTotal`, so it is easy to change. A single large universe
+still gets the waiting row and is left out of the total, so one large book
+the writer chose not to index cannot hold up the small ones (an earlier draft
+that counted it kept every other universe from starting). The candidates are
+found first, cheaply, and only theirs are counted, per writer model and server;
+the round-robin and limit are applied in code. The story filter the index uses
+(not trashed, universe not trashed, not muted) is one fragment,
+`READABLE_STORY`.
 
 Review tool budget (2026-12-07, `fix/review-tool-budget`, #2187). A focused
 or full scene pass now asks for 64 tool calls per area it checks
