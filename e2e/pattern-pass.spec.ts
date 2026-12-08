@@ -321,6 +321,171 @@ test('an accept with another scene open leaves that scene alone', async ({ page 
 		.toEqual(['Kara crossed the ford.', 'The elf looked back. Twice.']);
 });
 
+// #2270: an accepted edit opens in place, and its original can be put back or
+// its wording changed; the open manuscript takes the change, and it is there
+// after a reload.
+test('an accepted edit can be put back or reworded from the pass list', async ({ page }) => {
+	const { name, storyPath } = await openNote(page);
+	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	await note.getByRole('button', { name: 'Work through this (2)' }).click();
+	const pass = page.locator('.review-panel');
+	await expect(pass.getByText('1 of 2')).toBeVisible();
+	await pass.getByRole('button', { name: 'Accept', exact: true }).click();
+	await expect(pass.getByText('2 of 2')).toBeVisible();
+	const editor = page.locator('.review-edit .cm-content');
+
+	// Read again without changing anything: the paragraph and the current step
+	// stay as they are.
+	const first = pass.locator('.pp-faded').first();
+	const toggle = first.getByRole('button', { expanded: false });
+	await expect(first.locator('.pill', { hasText: 'Accepted' })).toBeVisible();
+	await toggle.click();
+	await expect(first.getByRole('button', { expanded: true })).toBeVisible();
+	await expect(first.locator('.pp-para')).toContainText('crossed the ford.');
+	await expect(pass.locator('[aria-current="step"]')).toContainText('looked back.');
+
+	// The pass moved to the second scene; the first is opened to see the change.
+	await page.locator('.scene-row').first().click();
+	await expect(editor).toHaveText('Kara crossed the ford.');
+	await first.getByRole('button', { name: 'Change wording' }).click();
+	await first.getByLabel('Your wording').fill('She');
+	await first.getByRole('button', { name: 'Use my wording' }).click();
+	await expect(editor).toHaveText('She crossed the ford.');
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['She crossed the ford.', 'The elf looked back.']);
+
+	await first.getByRole('button', { name: 'Put back the original' }).click();
+	await expect(editor).toHaveText('The elf crossed the ford.');
+	await expect(first.locator('.pill', { hasText: 'Rejected' })).toBeVisible();
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['The elf crossed the ford.', 'The elf looked back.']);
+	await expect(pass.locator('[aria-current="step"]')).toContainText('looked back.');
+
+	await gotoReady(page, `${storyPath}/review`);
+	expect(await sceneBodies(name)).toEqual(['The elf crossed the ford.', 'The elf looked back.']);
+});
+
+// Typing onto the accepted words since the accept: the original is not put
+// back, and the typing stays.
+test('putting back the original is refused once the words were changed', async ({ page }) => {
+	const { name } = await openNote(page);
+	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	await note.getByRole('button', { name: 'Work through this (2)' }).click();
+	const pass = page.locator('.review-panel');
+	await pass.getByRole('button', { name: 'Accept', exact: true }).click();
+	await expect(pass.getByText('2 of 2')).toBeVisible();
+	await page.locator('.scene-row').first().click();
+	const editor = page.locator('.review-edit .cm-content');
+	await expect(editor).toHaveText('Kara crossed the ford.');
+	await editor.click();
+	await page.keyboard.press('ControlOrMeta+Home');
+	for (let i = 0; i < 'Kara'.length; i++) await page.keyboard.press('ArrowRight');
+	await page.keyboard.type('n');
+
+	const first = pass.locator('.pp-faded').first();
+	await first.getByRole('button', { expanded: false }).click();
+	await first.getByRole('button', { name: 'Put back the original' }).click();
+	await expect(first.getByRole('alert')).toHaveText(
+		'This passage has changed since you accepted it. Edit it in the manuscript instead.'
+	);
+	await expect(editor).toHaveText('Karan crossed the ford.');
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['Karan crossed the ford.', 'The elf looked back.']);
+});
+
+// An accepted suggestion's card on the review page offers Undo, which puts
+// the original back in the open manuscript and the stored scene.
+test('an accepted suggestion card can be undone', async ({ page }) => {
+	const { name } = await openNote(page);
+	const card = page.locator('.rv-card.sugg').first();
+	await card.getByRole('button', { name: 'Accept suggestion' }).click();
+	const editor = page.locator('.review-edit .cm-content');
+	await expect(editor).toHaveText('Kara crossed the ford.');
+	// Decided cards are under Done.
+	await page.getByRole('button', { name: /^Done/ }).click();
+	const done = page.locator('.rv-card.sugg').filter({ hasText: 'Kara' });
+	await done.getByRole('button', { name: 'Undo' }).click();
+	await expect(editor).toHaveText('The elf crossed the ford.');
+	await expect(done.getByText('Rejected')).toBeVisible();
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['The elf crossed the ford.', 'The elf looked back.']);
+});
+
+// Wording typed in Edit waits on its step while the writer works another
+// change, and is there when they come back to it.
+test('wording typed on a step is kept while another change is worked', async ({ page }) => {
+	const { name } = await openNote(page);
+	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	await note.getByRole('button', { name: 'Work through this (2)' }).click();
+	const pass = page.locator('.review-panel');
+	const step = pass.locator('[aria-current="step"]');
+	await expect(step).toContainText('crossed the ford.');
+	await step.getByRole('button', { name: 'Edit' }).click();
+	await step.getByLabel('Your wording').fill('Kara of the ford');
+
+	await pass
+		.locator('.pp-faded')
+		.getByRole('button', { name: /Go to this change/ })
+		.click();
+	await expect(step).toContainText('looked back.');
+	await expect(step.getByLabel('Your wording')).toHaveCount(0);
+	await pass
+		.locator('.pp-faded')
+		.getByRole('button', { name: /Go to this change/ })
+		.click();
+	await expect(step).toContainText('crossed the ford.');
+	await expect(step.getByLabel('Your wording')).toHaveValue('Kara of the ford');
+	await step.getByRole('button', { name: 'Accept my wording' }).click();
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['Kara of the ford crossed the ford.', 'The elf looked back.']);
+});
+
+// A later card can be picked to work next; the step it replaces stays pending
+// and the pass comes back to it. A rejected edit can be reopened.
+test('a later edit can be worked first, and a rejected one reopened', async ({ page }) => {
+	const { name } = await openNote(page);
+	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	await note.getByRole('button', { name: 'Work through this (2)' }).click();
+	const pass = page.locator('.review-panel');
+	const step = pass.locator('[aria-current="step"]');
+	await expect(step).toContainText('crossed the ford.');
+
+	const later = pass.locator('.pp-faded');
+	await expect(later).toHaveCount(1);
+	await later.getByRole('button', { name: /Go to this change/ }).click();
+	await expect(step).toContainText('looked back.');
+	await expect(pass.locator('.pp-faded')).toContainText('The elf');
+	await step.getByRole('button', { name: 'Accept', exact: true }).click();
+	// Back to the one left behind.
+	await expect(step).toContainText('crossed the ford.');
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['The elf crossed the ford.', 'Kara looked back.']);
+
+	// The second, accepted, is put back from the list, then reopened.
+	const second = pass.locator('.pp-faded').last();
+	await second.getByRole('button', { expanded: false }).click();
+	await second.getByRole('button', { name: 'Put back the original' }).click();
+	await expect(second.locator('.pill', { hasText: 'Rejected' })).toBeVisible();
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['The elf crossed the ford.', 'The elf looked back.']);
+	await second.getByRole('button', { name: 'Reopen this change' }).click();
+	await expect(second.getByRole('button', { name: /Go to this change/ })).toBeVisible();
+	await step.getByRole('button', { name: 'Accept', exact: true }).click();
+	await expect(step).toContainText('looked back.');
+	await step.getByRole('button', { name: 'Accept', exact: true }).click();
+	await expect(pass.getByText('You have been through every change in this note.')).toBeVisible();
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['Kara crossed the ford.', 'Kara looked back.']);
+});
+
 test.describe('with the Assistant on', () => {
 	test.use({ storageState: 'e2e/.auth/assistant.json' });
 
@@ -496,7 +661,11 @@ test.describe('with the Assistant on', () => {
 		try {
 			const cards = pass.locator('.pp-card');
 			await expect(cards).toHaveCount(2);
-			await expect(pass.locator('.pp-faded').getByRole('button')).toHaveCount(0);
+			// The later card is one button that makes it the current step.
+			await expect(pass.locator('.pp-faded').getByRole('button')).toHaveCount(1);
+			await expect(
+				pass.locator('.pp-faded').getByRole('button', { name: /Go to this change/ })
+			).toHaveCount(1);
 			await pass.getByRole('button', { name: 'Accept', exact: true }).click();
 			await expect(cards).toHaveCount(3);
 			await pass.getByRole('button', { name: 'Skip' }).click();

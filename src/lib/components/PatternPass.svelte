@@ -1,17 +1,21 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { invalidateAll } from '$app/navigation';
 	import { enhance } from '#lib/enhance';
 	import Icon from './Icon.svelte';
-	import { paragraphWindow } from '#lib/paragraphs';
+	import PatternPassCard from './PatternPassCard.svelte';
+	import { passageAround } from '#lib/paragraphs';
 	import { patternName, type ReviewSuggestion, type ReviewThread } from '#lib/review-ui';
 
 	// The guided pass over an Assistant pattern note: every edit of the note as
 	// one list of cards, worked one at a time. The current edit is shown inside
 	// its whole paragraph with the buttons; the rest are faded, with what became
 	// of them, so the writer can scroll back over what they did. The author
-	// accepts, edits, or skips each, and can stop at any point. The pass itself
-	// (which edit is current, what was skipped) lives in the review workspace.
+	// accepts, edits, or skips each, and can stop at any point. An earlier card
+	// opens in place to be read again or changed (PatternPassCard); a later one
+	// can be picked to work next. The pass itself (which edit is current, what
+	// was skipped) lives in the review workspace.
 
 	let {
 		note,
@@ -27,6 +31,9 @@
 		earlier,
 		onAccepted,
 		onSkip,
+		onChoose,
+		onRevised,
+		onReopened,
 		beforeAccept,
 		onStop
 	}: {
@@ -37,8 +44,10 @@
 		step: ReviewSuggestion | null;
 		// The scene the current edit sits in.
 		scene: { bodyMd: string; title: string | null; chapterTitle: string } | null;
-		// The title and chapter of any edit's scene, for the faded cards.
-		sceneOf: (sceneId: string) => { title: string | null; chapterTitle: string } | null;
+		// Any edit's scene as it now reads, for the faded cards.
+		sceneOf: (
+			sceneId: string
+		) => { bodyMd: string; title: string | null; chapterTitle: string } | null;
 		// Skipped in this pass: still pending, but behind the writer.
 		skipped: (id: string) => boolean;
 		// Accepted in this pass, before the page data says so.
@@ -55,6 +64,17 @@
 			replacement: string | undefined
 		) => void;
 		onSkip: (id: string) => void;
+		// Makes an edit the pass has not reached, or one skipped, the current
+		// step. The step it replaces stays pending, so the pass comes back to it.
+		onChoose: (id: string) => void;
+		// An accepted edit was put back or reworded (see PatternPassCard).
+		onRevised: (
+			id: string,
+			changed: { bodyMd: string; baseHash: string } | null,
+			reworded: boolean
+		) => void;
+		// A rejected edit is pending again.
+		onReopened: (id: string) => void;
 		// Saves the open editor first, so the accept is checked against the
 		// writer's latest text; false when that save failed.
 		beforeAccept: () => Promise<boolean>;
@@ -64,39 +84,34 @@
 	const name = $derived(patternName(note.comments[0]?.body ?? ''));
 
 	// The paragraph around the edit, split at the change so it renders inline.
-	const context = $derived.by(() => {
-		if (!step?.anchor || !scene) return null;
-		const body = scene.bodyMd;
-		const span = paragraphWindow(body, step.anchor.start, step.anchor.end);
-		const from = Math.min(span.start, step.anchor.start);
-		const to = Math.max(span.end, step.anchor.end);
-		return {
-			before: body.slice(from, step.anchor.start),
-			after: body.slice(step.anchor.end, to)
-		};
-	});
+	const context = $derived(step?.anchor && scene ? passageAround(scene.bodyMd, step.anchor) : null);
 
-	let editing = $state(false);
-	let draft = $state('');
+	// The writer's own wording from Edit, by edit id, with the suggested wording
+	// it started from (so a revision that lands while they type can be shown
+	// beside it). Kept by id, so wording typed on a step the writer leaves for
+	// another change is there again when they come back to it.
+	const drafts = new SvelteMap<string, { text: string; from: string }>();
 	let busy = $state(false);
 	let failure = $state<string | null>(null);
-	// A new step starts clean. Keyed on the id, not the object: a data refresh
-	// rebuilds the step object and must not throw away wording being typed.
+	// A new step starts without the last one's refusal. Keyed on the id, not the
+	// object: a data refresh rebuilds the step object.
 	const stepId = $derived(step?.id);
 	$effect(() => {
 		void stepId;
-		editing = false;
 		failure = null;
 	});
-
-	// The suggested wording the writer's own started from, so a revision that
-	// lands while they type can be shown beside it.
-	let draftFrom = $state('');
+	const draft = $derived(stepId ? drafts.get(stepId) : undefined);
+	const editing = $derived(draft !== undefined);
 	function startEdit() {
-		draft = draftFrom = step?.replacement ?? '';
-		editing = true;
+		if (!step) return;
+		drafts.set(step.id, { text: step.replacement, from: step.replacement });
 	}
-	const revisedUnder = $derived(editing && step != null && step.replacement !== draftFrom);
+	function setDraft(text: string) {
+		if (step && draft) drafts.set(step.id, { ...draft, text });
+	}
+	const revisedUnder = $derived(
+		draft !== undefined && step != null && step.replacement !== draft.from
+	);
 
 	// Each new step scrolls its card to the top of the list, leaving a little of
 	// the card before it in view. Only a new step does, so a writer scrolling
@@ -178,11 +193,28 @@
 	}
 	const listed = $derived(new Set(edits.map((e) => e.id)));
 
-	function outcome(edit: ReviewSuggestion): string | null {
-		if (edit.status === 'accepted' || accepted(edit.id)) return 'Accepted';
+	// What became of an edit; null for one the pass has not reached. A rejection
+	// is read first: an edit accepted in this pass and then put back is rejected.
+	function outcome(edit: ReviewSuggestion): 'Accepted' | 'Rejected' | 'Skipped' | null {
 		if (edit.status === 'rejected') return 'Rejected';
+		if (edit.status === 'accepted' || accepted(edit.id)) return 'Accepted';
 		if (skipped(edit.id)) return 'Skipped';
 		return null;
+	}
+
+	// The earlier cards the writer opened to read again.
+	const expanded = new SvelteSet<string>();
+	function toggle(id: string) {
+		if (expanded.has(id)) expanded.delete(id);
+		else expanded.add(id);
+	}
+	function choose(id: string) {
+		expanded.delete(id);
+		onChoose(id);
+	}
+	function reopened(id: string) {
+		expanded.delete(id);
+		onReopened(id);
 	}
 </script>
 
@@ -260,7 +292,7 @@
 							busy = true;
 							failure = null;
 							// The wording as submitted, not as it reads after the save.
-							const replacement = editing ? draft : undefined;
+							const replacement = draft?.text;
 							if (!(await beforeAccept())) {
 								busy = false;
 								failure = 'Your latest typing could not be saved, so nothing was accepted.';
@@ -273,6 +305,7 @@
 								busy = false;
 								if (result.type === 'success') {
 									const { bodyMd, baseHash } = result.data ?? {};
+									drafts.delete(id);
 									onAccepted(
 										id,
 										typeof bodyMd === 'string' && typeof baseHash === 'string'
@@ -314,7 +347,7 @@
 								name="replacement"
 								class="rv-draft-input"
 								aria-label="Your wording"
-								bind:value={draft}></textarea>
+								bind:value={() => draft?.text ?? '', setDraft}></textarea>
 						{/if}
 						<!-- Once the passage is gone the notice above says so, and
 						     there is no Accept left for this line to be about. -->
@@ -324,7 +357,8 @@
 								<button
 									class="btn btn-sm btn-primary"
 									type="submit"
-									disabled={busy || (editing && !draft.trim() && step.replacement !== '')}
+									disabled={busy ||
+										(draft !== undefined && !draft.text.trim() && step.replacement !== '')}
 								>
 									<Icon name="check" size={13} />
 									{editing ? 'Accept my wording' : 'Accept'}
@@ -347,34 +381,25 @@
 					</form>
 				</div>
 			{:else}
-				{@const where = sceneOf(edit.sceneId)}
 				{@const done = outcome(edit)}
-				<div
-					class="rv-card pp-card pp-faded"
-					class:pp-flash={flashId === edit.id}
-					tabindex="-1"
-					style="--auth: var(--cat-violet);"
-					data-edit={edit.id}
-				>
-					<div class="rv-card-top">
-						<div class="rv-who">
-							<div class="rv-who-name">{where?.title?.trim() || 'Untitled scene'}</div>
-							<div class="rv-when">{where?.chapterTitle ?? ''}</div>
-						</div>
-						{@render followUpPill(edit)}
-						{#if done}<span class="pill">{done}</span>{/if}
-					</div>
-					<div class="rv-diff">
-						{#if edit.original}<span class="rv-diff-del">{edit.original}</span>{/if}
-						{#if edit.replacement}<span class="rv-diff-ins">{edit.replacement}</span>{/if}
-					</div>
-					{@render followsLink(edit)}
-					{#if step && shownId === edit.id}
-						<button class="pp-follows" type="button" onclick={backToCurrent}>
-							Back to the current change
-						</button>
-					{/if}
-				</div>
+				<PatternPassCard
+					{edit}
+					scene={sceneOf(edit.sceneId)}
+					outcome={done}
+					expanded={done !== null && expanded.has(edit.id)}
+					flash={flashId === edit.id}
+					onToggle={() => toggle(edit.id)}
+					onChoose={() => choose(edit.id)}
+					onShowFollowed={edit.followsId && listed.has(edit.followsId)
+						? () => showOriginal(edit.followsId!)
+						: null}
+					onBack={step && (shownId === edit.id || (done !== null && expanded.has(edit.id)))
+						? backToCurrent
+						: null}
+					{beforeAccept}
+					{onRevised}
+					onReopened={reopened}
+				/>
 			{/if}
 		{/each}
 
@@ -435,49 +460,5 @@
 	}
 	.pp-earlier {
 		display: block;
-	}
-	/* Leaves a little of the card before in view when a step scrolls up. */
-	.pp-card {
-		scroll-margin-top: 36px;
-		cursor: default;
-	}
-	/* The cards around the current one: faded and without buttons, so the
-	   current one stands out. */
-	.pp-faded {
-		opacity: 0.7;
-		transition: opacity 0.2s;
-	}
-	.pp-faded:hover,
-	.pp-faded:focus-within {
-		opacity: 0.85;
-	}
-	.pp-faded .rv-card-top {
-		margin-bottom: 6px;
-	}
-	.pp-flash {
-		opacity: 1;
-		border-color: color-mix(in oklab, var(--auth) 55%, transparent);
-		box-shadow: 0 0 0 3px color-mix(in oklab, var(--auth) 13%, transparent);
-	}
-	.pp-follows {
-		display: block;
-		margin-top: 8px;
-		border: 0;
-		background: none;
-		padding: 0;
-		color: var(--accent, var(--text));
-		font: inherit;
-		font-size: var(--text-meta);
-		cursor: pointer;
-	}
-	.pp-follows:hover {
-		text-decoration: underline;
-	}
-	.pp-card .pill + .pill {
-		margin-left: -4px;
-	}
-	/* The paragraph keeps its line breaks, like the manuscript. */
-	.pp-para {
-		white-space: pre-wrap;
 	}
 </style>

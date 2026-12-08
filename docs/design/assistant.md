@@ -1825,7 +1825,10 @@ Exceptions to "one toolbox for both", each with its reason:
   sent in the result's `_meta`. The reference client hands `_meta` to the
   card; the spec does not promise it stays away from the model, so the key
   narrows the risk and the guarantee rests on the client. The residual risk is an arbitrary write, not only an accept: Edit sends the card's own `replacement`, so a client that leaked the key to its model would let the model write any wording into the scene (the help says to tick the permission only for a trusted app). A revised edit
-  needs a new key. Skip stays in the card (the edit waits in Codex). Discuss
+  needs a new key. Skip stays in the card (the edit waits in Codex). Decided
+  edits stay read-only in the card: putting back or rewording an accepted
+  edit, and reopening a rejected one (#2270), are writer actions in Codex's
+  own pass and review page only, with no tool for either side. Discuss
   sends the edit to the conversation as the writer's message (`ui/message`),
   and each accept is told to the model through `ui/update-model-context`;
   the in-app re-read after an accept is not run, since the app's own model
@@ -2403,7 +2406,27 @@ calls the gateway, which proxies through the egress guard.
   edits, oldest first (#1296), so the pass only moves forward. The pass shows every edit of
   the note as one list (#1297): the current one full with its buttons, the rest
   faded with their outcome, and a follow-up links back to its original. The
-  re-read's status shows as a corner activity card (#1295).
+  re-read's status shows as a corner activity card (#1295). An earlier card
+  opens in place (`PatternPassCard.svelte`) with its paragraph and reason, and
+  a later one can be picked as the current step, the one it replaces staying
+  pending (#2270). The writer can change their mind there: an accept records
+  where it landed (`review_suggestions.applied_revision_id`, the `suggestion`
+  revision it wrote, and `applied_start`, the offset of the replacement in it),
+  and `reviseAcceptedSuggestion` maps that span onto the scene as it now reads,
+  under the same locks as an accept (scene, then edit). It puts back the
+  original (the edit becomes rejected) or writes new wording (the edit stays
+  accepted with that wording, so `get_review_note` reports what is in the
+  text), and records a revision. It is refused when the accepted words, or the
+  characters touching them, changed since: nothing the writer typed is
+  overwritten (a line break saved from \r\n to \n still counts as the same),
+  and on a scene in the trash, as every decision now is. The revision is
+  labelled "Put back the original" or "Changed wording". The re-read and an
+  app's follow-up place the edit from its landing too (`placeAcceptedEdit`).
+  A rejected pattern-note edit can be set back to pending
+  (`reopenRejectedSuggestion`). Accepts from before the columns stay closed.
+  New wording is re-read like an accept, unless a follow-up to the edit
+  already exists. Accepted cards on the review page offer Undo through the
+  same function; rewording stays with pattern-note edits.
 - [built] Reasons on suggested edits (#1304): `suggest_edit` and each
   `leave_pattern_note` edit take an optional one-sentence `reason`, stored on
   `review_suggestions.reason` (nullable, whitespace collapsed, cut at 300

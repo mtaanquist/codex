@@ -12,6 +12,7 @@ import {
 	reviewProse,
 	suggestionKind,
 	insertionFits,
+	changeOverTyping,
 	isServerChange,
 	suggestionSnippet,
 	suggestionInFilter,
@@ -484,5 +485,33 @@ describe('isServerChange', () => {
 		const held = new Set(['A', 'C']);
 		expect(isServerChange('A', 'A', 'C', (body) => held.has(body))).toBe(false);
 		expect(isServerChange('C', 'A', 'C', (body) => held.has(body))).toBe(false);
+	});
+});
+
+describe('changeOverTyping', () => {
+	// The server put back "quick" where "swift" was.
+	const base = 'The swift fox. It ran.';
+	const stored = 'The quick fox. It ran.';
+	const apply = (live: string, change: { from: number; to: number; insert: string } | null) =>
+		change && live.slice(0, change.from) + change.insert + live.slice(change.to);
+
+	it('is the server change itself with no typing', () => {
+		expect(apply(base, changeOverTyping(base, base, stored))).toBe(stored);
+	});
+
+	it('lands around typing after it', () => {
+		const live = 'The swift fox. It ran away.';
+		expect(apply(live, changeOverTyping(base, live, stored))).toBe('The quick fox. It ran away.');
+	});
+
+	it('lands around typing before it', () => {
+		const live = 'Then: The swift fox. It ran.';
+		expect(apply(live, changeOverTyping(base, live, stored))).toBe('Then: The quick fox. It ran.');
+	});
+
+	it('gives up when the typing touches the change', () => {
+		expect(changeOverTyping(base, 'The swiftest fox. It ran.', stored)).toBeNull();
+		expect(changeOverTyping(base, 'The very swift fox. It ran.', stored)).toBeNull();
+		expect(changeOverTyping(base, 'The swoft fox. It ran.', stored)).toBeNull();
 	});
 });

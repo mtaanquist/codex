@@ -108,6 +108,28 @@ export function insertionFits(
 	return base.slice(0, place) + insert + base.slice(place) === stored;
 }
 
+// A change the server made to base (giving stored), as one change to live,
+// the editor's text: base with the writer's unsaved typing since. Null unless
+// the two are apart, with unchanged text between them, so the server's change
+// cannot land on or against anything the writer typed. Used for an accepted
+// edit put back or reworded, which has no mark in the editor to apply at.
+export function changeOverTyping(
+	base: string,
+	live: string,
+	stored: string
+): { from: number; to: number; insert: string } | null {
+	const server = editSpan(base, stored);
+	const from = server.prefix;
+	const to = base.length - server.suffix;
+	const insert = stored.slice(server.prefix, stored.length - server.suffix);
+	if (live === base) return { from, to, insert };
+	const typed = editSpan(base, live);
+	if (to < typed.prefix) return { from, to, insert };
+	const shift = live.length - base.length;
+	if (from > base.length - typed.suffix) return { from: from + shift, to: to + shift, insert };
+	return null;
+}
+
 // Whether a scene body from a page data reload is a change made elsewhere
 // that the review editor must take: a new value of the prop (seen is the one
 // it last saw) that is neither the text the editor last took from or saved to
@@ -173,6 +195,9 @@ export type ReviewSuggestion = {
 	status: 'pending' | 'accepted' | 'rejected';
 	anchor: { start: number; end: number } | null;
 	anchorLost: boolean;
+	// Where it sits in the current text, also for a decided edit that left
+	// nothing to mark (an accepted removal).
+	position?: number | null;
 	// Lost only because that part of the scene could not be compared with
 	// the version it was made on.
 	anchorNotSought?: boolean;
@@ -182,6 +207,9 @@ export type ReviewSuggestion = {
 	followsId: string | null;
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
+	// The writer can change their mind about it: an accepted edit can be put
+	// back or reworded, a rejected pattern-note edit reopened.
+	reopenable?: boolean;
 	createdAt: Date | string;
 };
 

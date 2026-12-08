@@ -10,6 +10,45 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Reopening an accepted edit (2026-12-08, `feat/reopen-pass-edits` into
+`staging/assistant-copyedit`, #2270). An accept now records where it landed:
+`review_suggestions.applied_revision_id` (the `suggestion` revision it wrote,
+`on delete set null`) and `applied_start` (the offset of the replacement in
+that revision). The issue proposed only the revision id; the offset was added
+because the accept's anchor cannot be worked out again from the revision
+alone without guessing between repeats of the same words. `recordRevision`
+returns the id of a revision it inserts for that. `reviseAcceptedSuggestion`
+maps the span onto the scene with `placeSuggestion` (which holds it to exactly
+the accepted words) under the accept's lock order, and also refuses when the
+characters touching the span changed, since `placeSuggestion` accepts a span
+that only starts or ends at the mapped edge ("swift" typed on to make
+"swiftest" would otherwise have been undone to "quickest"). Undo makes the
+edit rejected and clears the landing; new wording keeps it accepted and moves
+the landing to the new revision, carrying the same `seen` stamp check as an
+accept so a second change from a stale page is refused. Accepts from before
+the migration stay closed (the issue's simpler option). The revision is
+labelled "Put back the original" or "Changed wording" in scene history, a
+line break a save turned from \r\n into \n still counts as the same edge, and
+every decision (accept, reject, undo, reword, reopen) is refused on a scene in
+the trash. The open editor takes the change through `applyAccepted`: with
+nothing typed waiting it takes the server's text, and over unsaved typing it
+makes the server's change only when the typing is apart from it
+(`changeOverTyping`); otherwise the save check reports the difference. The
+re-read and an app's follow-up place the edit from its landing too
+(`placeAcceptedEdit`), so all three agree. Wording typed in Edit, or in Change
+wording, is kept per edit while the writer works another change. The re-read memo is keyed by the
+wording, so new wording is re-read once, and is skipped when a follow-up to
+the edit already exists (the tool would refuse a second one). Mads also asked,
+the same day, for earlier pass cards to open in place for reading without
+reopening anything, and for a later card to become the current step when
+picked (the step it replaces stays pending); both are in
+`PatternPassCard.svelte`, which took the faded cards out of `PatternPass`, and
+the pass card styles moved to `review.css` so both components share them.
+Reopening a rejected edit and an Undo on accepted cards on the review page
+were decided by Mads the same day. Not done: rewording outside pattern-note
+edits (as for accepts), and reopening from the MCP guided-pass card, which
+keeps decided edits read-only.
+
 Fact queries in the review (2026-12-08, `feat/review-queries`, #2274). A copy
 editor queries what the book's own lore cannot settle, so `queries` became a
 fourth review category rather than more lines on lore: lore stays "does this

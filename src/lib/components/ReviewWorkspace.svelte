@@ -612,6 +612,26 @@
 		if (assistantSurfaces) void rereadAfter(id);
 	}
 
+	// An accepted edit put back or reworded from the pass list: the server
+	// changed the text, so the open editor takes it the way it takes an accept.
+	// New wording is re-read like an accept.
+	function passRevised(
+		id: string,
+		changed: { bodyMd: string; baseHash: string } | null,
+		reworded: boolean
+	) {
+		editorRef?.applyAccepted([id], changed);
+		if (reworded && pass && assistantSurfaces) void rereadAfter(id);
+	}
+	// A later edit picked to work next, or a skipped one gone back to, or a
+	// rejected one reopened: back in the queue, and for the first two, current.
+	function passRequeue(id: string, current: boolean) {
+		if (!pass) return;
+		pass.done.delete(id);
+		pass.skipped.delete(id);
+		if (current) pass.currentId = id;
+	}
+
 	// The Assistant re-reads the changed paragraph and its neighbours and may
 	// stage one follow-up edit on the same note. A follow-up joins the back of
 	// the queue (patternEdits), so the pass only moves forward. Each re-read
@@ -882,6 +902,9 @@
 							pass?.skipped.add(id);
 							pass?.done.add(id);
 						}}
+						onChoose={(id) => passRequeue(id, true)}
+						onRevised={passRevised}
+						onReopened={(id) => passRequeue(id, false)}
 						beforeAccept={flushEditor}
 						onStop={() => (pass = null)}
 					/>

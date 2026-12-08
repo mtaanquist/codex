@@ -1662,12 +1662,23 @@ export const reviewSuggestions = pgTable(
 		// When its author last revised the replacement. An app gets one revision
 		// for each thing the writer says in the edit's discussion.
 		revisedAt: timestamp('revised_at', { withTimezone: true }),
+		// Where an accept landed: the revision it recorded, and the offset in
+		// that revision's text where the replacement starts. Together they find
+		// the accepted text again, so the writer can put back the original or
+		// change the wording. Null while pending or rejected, and for accepts
+		// from before these columns.
+		appliedRevisionId: uuid('applied_revision_id').references(() => revisions.id, {
+			onDelete: 'set null'
+		}),
+		appliedStart: integer('applied_start'),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
 			.default(sql`clock_timestamp()`)
 	},
 	(table) => [
 		index('review_suggestions_scene_idx').on(table.sceneId),
+		// Every revision delete checks this foreign key.
+		index('review_suggestions_applied_revision_idx').on(table.appliedRevisionId),
 		index('review_suggestions_story_idx').on(table.storyId),
 		index('review_suggestions_base_revision_idx').on(table.baseRevisionId),
 		index('review_suggestions_pattern_thread_idx').on(table.patternThreadId),
