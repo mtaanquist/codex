@@ -63,10 +63,12 @@ type PageData = {
 	resumeAt: { sceneId: string; offset: number } | null;
 };
 
-function loadPage(search = '') {
+function loadPage(search = '', method = 'GET') {
+	const url = new URL(`http://localhost/stories/${storyId}${search}`);
 	return writePage.load({
 		params: { id: storyId },
-		url: new URL(`http://localhost/stories/${storyId}${search}`),
+		url,
+		request: new Request(url, { method }),
 		locals: { user: { id: ownerId, displayName: 'O' }, session: null },
 		cookies: { get: vi.fn(), set: vi.fn(), delete: vi.fn(), getAll: vi.fn(() => []) }
 	} as never) as Promise<PageData>;
@@ -80,7 +82,7 @@ async function openBare(search = ''): Promise<PageData & { redirectedTo: string 
 		await loadPage(search);
 		throw new Error('expected a redirect');
 	} catch (err) {
-		expect((err as { status: number }).status).toBe(307);
+		expect((err as { status: number }).status).toBe(302);
 		location = (err as { location: string }).location;
 	}
 	const to = new URL(location, 'http://localhost');
@@ -185,6 +187,12 @@ describe('reopening a story where the writer left off', () => {
 		expect(params.get('draftChapter')).toBe('abc');
 		// A broken scene id is treated as none.
 		expect((await openBare('?scene=nope')).selectedScene?.id).toBe(firstId);
+	});
+
+	it('does not redirect the page a form post renders, and shows the resumed scene', async () => {
+		await put({ sceneId: firstId, offset: 4 });
+		const data = await loadPage('?/createChapter', 'POST');
+		expect(data.selectedScene?.id).toBe(firstId);
 	});
 
 	it('does not redirect the whole-story view', async () => {

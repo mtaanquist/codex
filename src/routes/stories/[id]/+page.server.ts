@@ -24,7 +24,7 @@ import { sceneManageActions } from '#lib/server/scene-manage-actions';
 import { formText } from '#lib/server/validation';
 import { listDrafts } from '#lib/server/story-drafts';
 
-export const load: PageServerLoad = async ({ params, locals, url }) => {
+export const load: PageServerLoad = async ({ params, locals, url, request }) => {
 	const { story, universe } = await ownedStory(params.id, locals.user!.id);
 
 	// scene: edit one scene; story: the continuous editor; preview: the
@@ -42,24 +42,27 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	// Opening the story without naming a scene (or with a broken ?scene=):
 	// go to the scene the writer last had open, else the one edited last, by
 	// a redirect, so the history entry names the scene and Back from another
-	// scene returns to it. Other parameters ride along.
-	if (view === 'scene' && !(selectedId && isUuid(selectedId))) {
+	// scene returns to it. Other parameters ride along. Only for a GET: a form
+	// posting to the bare URL renders here after its action, and a redirect
+	// would send the browser back to repeat or lose it, so that render just
+	// shows the scene.
+	let openId = selectedId && isUuid(selectedId) ? selectedId : null;
+	if (view === 'scene' && !openId) {
 		const scene = await resumeScene(db, story);
-		if (scene) {
+		if (scene && request.method === 'GET') {
 			const to = new URL(url);
 			to.searchParams.set('scene', scene.id);
-			redirect(307, to.pathname + to.search + to.hash);
+			redirect(302, to.pathname + to.search + to.hash);
 		}
+		openId = scene?.id ?? null;
 	}
 
 	const selectScene = async () => {
-		if (!selectedId || !isUuid(selectedId)) return null;
+		if (!openId) return null;
 		const [row] = await db
 			.select()
 			.from(scenes)
-			.where(
-				and(eq(scenes.id, selectedId), eq(scenes.storyId, story.id), isNull(scenes.deletedAt))
-			);
+			.where(and(eq(scenes.id, openId), eq(scenes.storyId, story.id), isNull(scenes.deletedAt)));
 		return row ?? null;
 	};
 

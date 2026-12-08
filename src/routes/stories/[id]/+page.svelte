@@ -267,9 +267,16 @@
 	// link) puts the caret back where it was. Not on Back or Forward, where the
 	// history snapshot does it, and not on a data refresh (afterNavigate does
 	// not run for those). The editor ignores it once the writer has touched it.
-	afterNavigate(({ type }) => {
+	afterNavigate(({ type, from }) => {
 		const resume = data.resumeAt;
 		if (type === 'popstate' || !resume || resume.sceneId !== data.selectedScene?.id) return;
+		// A link to the scene already open (the breadcrumb, its own row) keeps
+		// the view the writer has.
+		if (
+			from?.url.pathname === page.url.pathname &&
+			from.url.searchParams.get('scene') === resume.sceneId
+		)
+			return;
 		sceneEditor?.resumeAt(resume.offset);
 	});
 
