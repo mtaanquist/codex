@@ -100,3 +100,36 @@ test('series: a save refused because the series went keeps focus in the section'
 	await expect(page.getByRole('button', { name: 'Save series' })).toHaveCount(0);
 	await expect(page.locator('#series-heading')).toBeFocused();
 });
+
+test('series: the story Details field moves the story only when saved', async ({ page }) => {
+	const stamp = Date.now();
+	const universe = `Pick ${stamp}`;
+	await gotoReady(page, '/');
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(universe);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await expect(page).toHaveURL(`/universes/pick-${stamp}`);
+	for (const title of ['North', 'South']) {
+		await page.getByRole('button', { name: 'New series' }).first().click();
+		await page.getByRole('menuitem', { name: 'New series' }).click();
+		await page.getByLabel('Series title').fill(title);
+		await page.getByRole('button', { name: 'Create series' }).click();
+		await expect(page.getByRole('heading', { name: title })).toBeFocused();
+	}
+	await newStory(page, universe, 'Wanderer');
+	const settings = `${new URL(page.url()).pathname}/settings`;
+
+	// Picking alone saves nothing.
+	await gotoReady(page, settings);
+	const field = page.getByLabel('Series', { exact: true });
+	await field.selectOption({ label: 'North' });
+	await field.selectOption({ label: 'South' });
+	await page.reload();
+	await expect(field).toHaveValue('');
+
+	await field.selectOption({ label: 'South' });
+	await page.getByRole('button', { name: 'Save series' }).click();
+	await expect(page.getByText('Book 1 of South')).toBeVisible();
+	await page.reload();
+	await expect(page.getByText('Book 1 of South')).toBeVisible();
+});

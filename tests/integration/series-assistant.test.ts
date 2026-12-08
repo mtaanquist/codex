@@ -256,6 +256,20 @@ describe('reading order and series on the tools', () => {
 	});
 });
 
+describe('find_appearances', () => {
+	it('gives each appearance its story series place', async () => {
+		const found = JSON.parse(
+			(await inApp('find_appearances', { entityId: characterId })).result
+		) as {
+			storyId: string;
+			series: { id: string; title: string; number: number } | null;
+		}[];
+		const places = new Map(found.map((a) => [a.storyId, a.series]));
+		expect(places.get(book.two)).toEqual({ id: sagaId, title: 'Saga', number: 2 });
+		expect(places.get(book.lone)).toBeNull();
+	});
+});
+
 type Passages = {
 	passages: { storyId: string; series: { id: string; number: number } | null }[];
 };
@@ -435,6 +449,26 @@ describe('search_passages with a series scope', () => {
 		expect(
 			(await inApp('search_passages', { query: 'sea', beforeStoryId: awayStory.id })).result
 		).toBe(NO_EARLIER_BOOKS);
+	});
+
+	it('leaves the later books out of an in-app search on a book with no series arguments', async () => {
+		const onBook = await inApp('search_passages', { query: 'sea', limit: 20 }, book.two);
+		expect(storiesFound(onBook.result)).toEqual([book.one, book.two, book.spin, book.lone].sort());
+		const onLone = await inApp('search_passages', { query: 'sea', limit: 20 }, book.lone);
+		expect(storiesFound(onLone.result)).toEqual(Object.values(book).sort());
+		// Series arguments still say where to look.
+		const whole = await inApp(
+			'search_passages',
+			{ query: 'sea', limit: 20, seriesId: sagaId },
+			book.one
+		);
+		expect(storiesFound(whole.result)).toEqual([book.one, book.two, book.three].sort());
+	});
+
+	it('refuses a trashed story as beforeStoryId', async () => {
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, book.three));
+		const app = await inApp('search_passages', { query: 'sea', beforeStoryId: book.three });
+		expect(app.result).toBe(NO_EARLIER_BOOKS);
 	});
 
 	it('leaves a muted earlier book out of the earlier-books search', async () => {
