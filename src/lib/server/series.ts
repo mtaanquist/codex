@@ -28,7 +28,8 @@ export type Result = { ok: true } | { ok: false; reason: string };
  * The order stories of a universe are read in: each series in the order it
  * was made, its stories in series order, then stories in no series, oldest
  * first. An ORDER BY list for queries over stories; alias is the stories
- * table's alias in raw SQL, left out for Drizzle queries on the table itself.
+ * table's alias in raw SQL. Left out, the table must appear under its own
+ * name "stories" (not aliased) in the query.
  */
 export function storyReadingOrder(alias?: string): SQL {
 	const t = sql.raw(alias ?? '"stories"');
@@ -215,6 +216,21 @@ export async function setStorySeries(
 	storyId: string,
 	seriesId: string | null
 ): Promise<Result | null> {
+	// A move that lands between the first read and the locks only means the
+	// read was stale; nothing is written yet, so read again.
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const result = await trySetStorySeries(db, ownerId, storyId, seriesId);
+		if (result !== 'stale') return result;
+	}
+	return { ok: false, reason: 'The story changed meanwhile. Try again.' };
+}
+
+async function trySetStorySeries(
+	db: Database,
+	ownerId: string,
+	storyId: string,
+	seriesId: string | null
+): Promise<Result | null | 'stale'> {
 	return db.transaction(async (tx) => {
 		const [seen] = await tx
 			.select({ universeId: stories.universeId, seriesId: stories.seriesId })
@@ -233,11 +249,10 @@ export async function setStorySeries(
 			.from(stories)
 			.where(eq(stories.id, storyId))
 			.for('no key update');
+		if (!story) return null;
 		// Moved by another write between the first read and the locks: its
 		// series is not locked here, so start over rather than race it.
-		if (!story || story.seriesId !== seen.seriesId) {
-			return { ok: false, reason: 'The story changed meanwhile. Try again.' } as const;
-		}
+		if (story.seriesId !== seen.seriesId) return 'stale' as const;
 		if (story.seriesId === seriesId) return { ok: true } as const;
 		if (seriesId === null) {
 			await tx
