@@ -13,6 +13,9 @@ import {
 	parsePatterns,
 	patternNoteBody,
 	readsNative,
+	relatedPassagesBlock,
+	REVIEW_RELATED_HEADING,
+	REVIEW_RELATED_END,
 	reviewSettingsText,
 	splitPatternChunks,
 	splitSurveyChunks,
@@ -639,5 +642,42 @@ describe('pattern pass prompts', () => {
 		expect(message).toContain('(id: s1)');
 		expect(message).toContain('the rest of this scene is cut to fit');
 		expect(message).not.toContain('again');
+	});
+});
+
+describe('passages from elsewhere in the universe', () => {
+	const passages = [
+		{ storyTitle: 'The Salt Road', title: 'The quay', bodyMd: 'Her eyes were grey.' },
+		{ storyTitle: ' ', title: null, bodyMd: ' The boat. ' }
+	];
+
+	it('is empty with no passages', () => {
+		expect(relatedPassagesBlock([])).toBe('');
+		const message = buildConfirmMessage('Eyes change colour.', [], 1000);
+		expect(message).not.toContain(REVIEW_RELATED_HEADING);
+	});
+
+	it('lists each under its story and scene, after a heading that says not to note them', () => {
+		const block = relatedPassagesBlock(passages);
+		expect(block.startsWith(REVIEW_RELATED_HEADING)).toBe(true);
+		expect(block).toContain('leave no notes on them');
+		expect(block).toContain(
+			'[Passage from "The Salt Road", scene "The quay"]\nHer eyes were grey.\n[End of passage]'
+		);
+		expect(block).toContain(
+			'[Passage from "Untitled story", scene "Untitled scene"]\nThe boat.\n[End of passage]'
+		);
+		expect(block.endsWith(REVIEW_RELATED_END)).toBe(true);
+	});
+
+	it('goes after the scenes involved in a confirm round', () => {
+		const message = buildConfirmMessage(
+			'Eyes change colour.',
+			[{ id: 's1', title: 'One', bodyMd: 'Her eyes were blue.' }],
+			1000,
+			undefined,
+			passages
+		);
+		expect(message.indexOf('(id: s1)')).toBeLessThan(message.indexOf(REVIEW_RELATED_HEADING));
 	});
 });
