@@ -94,6 +94,7 @@ const HABIT_PHRASES: Record<HabitCheck, string> = {
 	petPhrases: 'recurring pet words and phrases',
 	sentenceShapes: 'repeated sentence shapes, openings, and character gestures',
 	pointOfViewSlips: 'point-of-view slips and head-hopping',
+	tenseSlips: 'tense slips in the narration',
 	dialoguePunctuation: 'how dialogue tags and action beats are punctuated'
 };
 

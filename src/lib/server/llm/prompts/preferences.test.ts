@@ -236,6 +236,20 @@ describe('the prompts that carry the preferences', () => {
 		);
 	});
 
+	it('does not look for point-of-view slips under omniscient narration', () => {
+		const omniscient = prefs({ houseStyle: { narration: 'third-omniscient' } as never });
+		expect(review(['prose'], omniscient)).not.toContain('- Point of view:');
+		const limited = prefs({ houseStyle: { narration: 'third-limited' } as never });
+		expect(review(['prose'], limited)).toContain('- Point of view:');
+	});
+
+	it('drops tense slips when left alone', () => {
+		expect(review(['prose'], NO_PREFERENCES)).toContain('- Tense:');
+		const off = review(['prose'], leave('tenseSlips'));
+		expect(off).not.toContain('- Tense:');
+		expect(off).toContain('tense slips in the narration');
+	});
+
 	it('drops point-of-view slips and dialogue punctuation when left alone', () => {
 		const all = review([...REVIEW_CATEGORIES], NO_PREFERENCES);
 		expect(all).toContain(

@@ -1140,10 +1140,10 @@ These cut across the surfaces and the architecture.
   `#lib/assistant-preferences` (absent is not set), and `assistant_notes`, one
   markdown field capped at 1,000 characters (migration 0123). The keys are a
   house style (quote marks, serial comma, thoughts, tense, narration, each a
-  fixed choice) and nine habit checks (filter verbs, point-of-view epithets,
+  fixed choice) and ten habit checks (filter verbs, point-of-view epithets,
   dangling modifiers, close repetition, comma splices, pet phrases, repeated
-  sentence shapes, point-of-view slips, dialogue punctuation; the last two
-  added in #2272), each "check" or "leave". A story's own key wins over the
+  sentence shapes, point-of-view slips, tense slips, dialogue punctuation; the
+  last three added in #2272), each "check" or "leave". A story's own key wins over the
   universe's, key by key; its notes replace the universe's when set.
   `#lib/server/assistant-preferences` reads the effective setting and
   `llm/prompts/preferences.ts` writes every line once. Review and copyedit
@@ -1171,9 +1171,10 @@ These cut across the surfaces and the architecture.
   (#2272): mechanics adds dialogue punctuation (a switch) and consistency of
   hyphenation, capitalization and number style; prose adds unclear pronoun
   reference and unclear speakers, tense slips against the tense the narration
-  has established, and point-of-view slips against the point of view the
-  scene has established (a switch; looked for with or without a narration in
-  the house style); lore adds physical continuity within the scene. The
+  has established (a switch), and point-of-view slips against the point of
+  view the scene has established (a switch; looked for with or without a
+  narration in the house style, but dropped when the house style sets third
+  person omniscient); lore adds physical continuity within the scene. The
   pattern survey's kinds are unchanged: these are one-off slips, not habits.
   Items 4 to 8 (#1778 to #1782) add keys to the same object, so no migration:
   `feedback` (sparing, normal, thorough) swaps the default review's "specific

@@ -19,8 +19,10 @@ folded into the existing pacing and clarity line, plus tense slips and
 point-of-view slips (prose); physical continuity within a scene (lore). Tense
 and point of view are checked against what the narration or scene has
 established, so they run without a house-style tense or narration; the
-house-style line still sharpens them when set. Point-of-view slips and
-dialogue punctuation became habit switches beside the seven (new keys in the
+house-style line still sharpens them when set; the point-of-view line is
+dropped when the house style sets third person omniscient, which moves
+between heads on purpose. Point-of-view slips, tense slips and dialogue
+punctuation became habit switches beside the seven (new keys in the
 existing jsonb object, so no migration); the form, export lines, the
 leave-alone line and the MCP prompts pick them up from `HABIT_CHECKS` and
 `HABIT_PHRASES`. Lines were kept short for slow local models. The pattern

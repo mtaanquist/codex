@@ -131,8 +131,13 @@ const categoryLines = (
 			? '- Repetition: words or constructions repeated closely enough to register as a tic.'
 			: '',
 		'- Pacing and clarity within the scene, including a pronoun that could mean two characters and a run of dialogue where the speaker is unclear.',
-		'- Tense: narration that slips from the tense it has established (dialogue and quoted thoughts keep their own).',
-		checks(preferences, 'pointOfViewSlips')
+		checks(preferences, 'tenseSlips')
+			? '- Tense: narration that slips from the tense it has established (dialogue and quoted thoughts keep their own).'
+			: '',
+		// Omniscient narration moves between heads on purpose, so a slip check
+		// would contradict the house style line.
+		checks(preferences, 'pointOfViewSlips') &&
+		preferences.houseStyle.narration !== 'third-omniscient'
 			? '- Point of view: slips from the point of view the scene has established, such as a thought or feeling the viewpoint character could not know (head-hopping).'
 			: ''
 	],

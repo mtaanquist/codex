@@ -64,7 +64,11 @@ export const HABIT_CHECKS = [
 	{ key: 'commaSplices', label: 'Comma splices (it rained, we stayed in)' },
 	{ key: 'petPhrases', label: 'Pet words and phrases' },
 	{ key: 'sentenceShapes', label: 'Repeated sentence shapes and gestures' },
-	{ key: 'pointOfViewSlips', label: 'Point-of-view slips and head-hopping' },
+	{
+		key: 'pointOfViewSlips',
+		label: 'Point-of-view slips (a thought the viewpoint character could not know)'
+	},
+	{ key: 'tenseSlips', label: 'Tense slips in the narration' },
 	{ key: 'dialoguePunctuation', label: 'Dialogue punctuation ("Hi," she said.)' }
 ] as const;
 
