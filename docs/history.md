@@ -28,6 +28,31 @@ pattern in that scene, and the ones the writer rejected
 (`earlierPatternEdits`), so it neither stages them twice nor suggests a
 turned-down edit again. The account help says focused reviews get room of their own.
 
+Related passages in review passes (2026-12-07, `feat/review-related-passages`,
+#2186). Of the issue's two options, the request-building one was taken: embed a
+query and add the closest passages to the request. Offering `search_passages`
+to the review rounds would leave it to the model whether to look, cost a round
+trip per search inside the tool budget the passes already run out of, and do
+nothing on endpoints without tools; the confirm rounds deliberately offer only
+the two note tools. The query for a scene pass is the scene itself (title,
+summary, opening), so the passages are what reads most like it elsewhere: the
+same event told earlier, the same character described before. The query for a
+confirm round is the suspected contradiction, which names exactly what to look
+for. `relatedPassages` from Suggest details is reused as it is, with a
+`feature` field only for its failure log. To keep spend bounded, a story run
+caches each scene's passages across the up-to-three budget passes, and the
+survey stage sends none. The cross-scene pass of a full review is the same
+two-stage run, so its confirm rounds get passages too. The pattern pass was
+left alone: it reads whole chapters or the whole book for habits of style, and
+passages tuned to one scene would not help it. Review round 1: a story in the
+owner's standalone universe searches only itself, since that universe gathers
+unrelated one-off stories; spelling-only and prose-only passes send no passages
+(they are told to stay inside their categories, and the block would be re-sent
+on every tool round); the scene pass budget is a quarter of the context budget
+and the confirm round's is what the scene bodies leave; each passage sits
+between markers with a closing line restating the task; a stopped run no longer
+logs a warning from the passage search.
+
 Review note count at the spend cap (2026-12-07, `fix/review-spend-cap-count`,
 #2190). A pass that the spend cap stopped part-way had its staged notes left
 on the scene but out of the run's count. `SpendCapError` now carries `notes`,

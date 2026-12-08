@@ -359,6 +359,17 @@ export function relatedQuery(fields: {
 	return lines.filter(Boolean).join('\n').slice(0, RELATED_QUERY_CHARS);
 }
 
+// A scene as the text passages are compared with: its title, its summary when
+// it has one, then the opening of its body. Pure.
+export function sceneRelatedQuery(scene: {
+	title: string | null;
+	summaryMd: string | null;
+	bodyMd: string;
+}): string {
+	const lines = [(scene.title ?? '').trim(), (scene.summaryMd ?? '').trim(), scene.bodyMd.trim()];
+	return lines.filter(Boolean).join('\n').slice(0, RELATED_QUERY_CHARS);
+}
+
 // The nearest passages, nearest first, without those from scenes already read,
 // up to RELATED_PASSAGES and the token budget. Pure.
 export function pickRelated(
@@ -420,6 +431,8 @@ export async function relatedPassages(
 		budgetTokens: number;
 		meter?: SpendMeter;
 		signal?: AbortSignal;
+		// What asked, for the log line of a failure.
+		feature?: 'enrich' | 'review';
 	},
 	deps: EmbedDeps = {}
 ): Promise<ExcerptScene[]> {
@@ -442,12 +455,15 @@ export async function relatedPassages(
 		);
 		return pickRelated(chunks, opts.exclude, opts.budgetTokens);
 	} catch (err) {
+		// A stopped run is not a failure worth a warning.
 		const expected =
 			err instanceof EmbeddingsDisabledError ||
 			err instanceof SpendCapError ||
-			err instanceof ModelChangedError;
+			err instanceof ModelChangedError ||
+			opts.signal?.aborted === true ||
+			(err instanceof Error && err.name === 'AbortError');
 		if (!expected) {
-			logEvent('warn', 'assistant.enrich_related_failed', {
+			logEvent('warn', `assistant.${opts.feature ?? 'enrich'}_related_failed`, {
 				userId: opts.userId,
 				...errorFields(err)
 			});
