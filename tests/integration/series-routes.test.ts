@@ -252,6 +252,19 @@ describe('the universe page series forms', () => {
 		expect(await order(second)).toEqual([]);
 	});
 
+	it('refuses an add for a story trashed meanwhile', async () => {
+		const id = await makeSeries();
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, bookIds[0]));
+		const result = (await onUniverse(universePage.actions.setStorySeries, {
+			seriesId: id,
+			storyId: bookIds[0]
+		})) as { status: number; data: { message: string } };
+		expect(result.status).toBe(404);
+		expect(result.data.message).toBe('That story is no longer there.');
+		const [story] = await db.select().from(stories).where(eq(stories.id, bookIds[0]));
+		expect(story.seriesId).toBeNull();
+	});
+
 	it('deletes a series and leaves its stories in the universe', async () => {
 		const id = await makeSeries();
 		await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] });
@@ -313,6 +326,24 @@ describe('the library', () => {
 		expect(data.series).toEqual([{ id, universeId, title: 'Saga' }]);
 		expect(data.stories.find((s) => s.id === bookIds[2])?.seriesId).toBe(id);
 		expect(data.stories.find((s) => s.id === bookIds[0])?.seriesId).toBeNull();
+	});
+
+	it("leaves out a trashed universe's series and another writer's", async () => {
+		await makeSeries('Far Saga', otherUniverseId);
+		await db
+			.update(universes)
+			.set({ deletedAt: new Date() })
+			.where(eq(universes.id, otherUniverseId));
+		const [theirs] = await db
+			.insert(universes)
+			.values({ ownerId: stranger.id, name: 'Theirs', slug: 'theirs' })
+			.returning();
+		await db.insert(series).values({ universeId: theirs.id, ownerId: stranger.id, title: 'X' });
+		const id = await makeSeries();
+		const data = (await libraryPage.load({ locals: { user: owner } } as never)) as {
+			series: { id: string }[];
+		};
+		expect(data.series.map((s) => s.id)).toEqual([id]);
 	});
 });
 

@@ -10,6 +10,25 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Book series, review round 3 fixes (2026-12-08, `fix/series-review-3`). The
+arc job wrote a per-book arc for every series book before the character's
+last appearance, though a book only goes without the universe arc when that
+arc reads a later book of its series; with sampling the universe arc can
+stop short of the last appearance, so those extra per-book requests bought
+nothing. Books now qualify only before the last book of the series the
+universe arc request reads (`booksBeforeLastRead` over its sampled
+`storyIds`), in the job, the Plan page and so the context alike. The rows
+for books that no longer qualify are deleted only after the new universe arc
+is stored: the context checks the stored universe arc's stories too, so a
+run that failed or hit the cap in between left such a book with no arc. The
+`search_passages` description no longer assumes a focus book (MCP has none),
+and the MCP prompt frame tells clients to pass storyId and beforeStoryId for
+a book. get_entity's storyId and beforeStoryId refuse a story the Assistant
+is off for; the universe page's Add refuses a story trashed meanwhile; the
+library finds series through the writer's universes, so
+`series_universe_idx` serves it. Help wording for restore after a reorder
+and for where the Series section is was corrected.
+
 Book series, review round 2 fixes (2026-12-08, `fix/series-review-2`). The
 story Details Series picker is gone: Details now shows the story's place read
 only ("Book N of <series>", nothing when in no series) with a link to the

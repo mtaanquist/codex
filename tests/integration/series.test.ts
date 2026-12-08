@@ -205,6 +205,21 @@ describe('series', () => {
 		expect(await titles(id)).toEqual(['Three', 'Two', 'One']);
 	});
 
+	it('restores a story after the books there at the last reorder, before ones added since', async () => {
+		const id = await newSeries();
+		const [a, b, c] = bookIds;
+		for (const book of bookIds) await setStorySeries(db, ownerId, book, id);
+		await trashStory(db, ownerId, b);
+		expect(await reorderSeries(db, ownerId, id, [c, a])).toEqual({ ok: true });
+		const [d] = await db
+			.insert(stories)
+			.values({ universeId, ownerId, title: 'Four', slug: 'four' })
+			.returning();
+		await setStorySeries(db, ownerId, d.id, id);
+		await restoreStory(db, ownerId, b);
+		expect(await titles(id)).toEqual(['Three', 'One', 'Two', 'Four']);
+	});
+
 	it('deleting a series keeps its stories, outside any series', async () => {
 		const id = await newSeries();
 		await setStorySeries(db, ownerId, bookIds[0], id);

@@ -125,11 +125,14 @@ export const load: PageServerLoad = async ({ locals }) => {
 		};
 	});
 
-	// The writer's series, oldest first, so each universe can group its stories.
+	// The series of the writer's live universes, oldest first, so each universe
+	// can group its stories. Found through the universes, so series_universe_idx
+	// serves the lookup.
 	const seriesList = await db
 		.select({ id: series.id, universeId: series.universeId, title: series.title })
-		.from(series)
-		.where(eq(series.ownerId, user.id))
+		.from(universes)
+		.innerJoin(series, eq(series.universeId, universes.id))
+		.where(and(eq(universes.ownerId, user.id), isNull(universes.deletedAt)))
 		.orderBy(asc(series.createdAt), asc(series.id));
 
 	// What the Assistant or an app left for the writer to decide, per universe.

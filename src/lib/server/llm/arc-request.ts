@@ -3,7 +3,7 @@ import type { Database } from '../auth.ts';
 import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
 import {
-	booksBeforeLastAppearance,
+	booksBeforeLastRead,
 	canonForBook,
 	storyReadingOrder,
 	universeStoryOrder
@@ -39,9 +39,6 @@ export type ArcRequest = {
 	input: string;
 	storyIds: string[];
 	staleSummaryStories: string[];
-	// Every story with a scene the request could draw on, before the scenes are
-	// sampled down to the most a request reads, in reading order.
-	appearsIn: string[];
 };
 
 // The request an arc refresh would send for each of these characters as
@@ -203,7 +200,6 @@ function buildArcRequest(
 		messages,
 		input: requestHash(fingerprinted),
 		storyIds: [...new Set(sampled.map((scene) => scene.storyId))],
-		appearsIn: [...new Set(all.map((scene) => scene.storyId))],
 		staleSummaryStories: [
 			...new Set(sampled.filter((scene) => scene.staleSummary).map((scene) => scene.storyTitle))
 		]
@@ -211,8 +207,11 @@ function buildArcRequest(
 }
 
 // A character's universe arc request and, for each book of a series that gets
-// a per-book arc (see booksBeforeLastAppearance), that book's request, from
-// one read of their scenes. Null when no live scene the Assistant reads
+// a per-book arc, that book's request, from one read of their scenes. A book
+// gets one when the universe arc reads a later book of its series (see
+// booksBeforeLastRead over the request's storyIds): only then is the universe
+// arc left out of the book's context (arcsInScope), so a universe arc that
+// reads no later book costs no per-book requests. Null when no live scene the Assistant reads
 // mentions them. A book's request is null when none of the scenes canon for
 // it does.
 export async function bookArcRequests(
@@ -227,7 +226,7 @@ export async function bookArcRequests(
 	const request = buildArcRequest(character.name, all, length);
 	if (!request) return null;
 	const order = await universeStoryOrder(db, character.universeId);
-	const books = booksBeforeLastAppearance(order, request.appearsIn).map((storyId) => {
+	const books = booksBeforeLastRead(order, request.storyIds).map((storyId) => {
 		const keep = canonForBook(order, storyId);
 		return {
 			storyId,

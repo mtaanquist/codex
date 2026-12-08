@@ -471,11 +471,11 @@ export function canonForBook(
 
 /**
  * The readable books that come before a later book of their series among
- * these stories (the ones a character appears in, say), in reading order. A
- * book need not be among the stories itself: a book between two the
- * character appears in counts too.
+ * these stories (the ones a character's universe arc reads, say), in reading
+ * order. A book need not be among the stories itself: a book between two of
+ * them counts too.
  */
-export function booksBeforeLastAppearance(order: OrderedStory[], storyIds: string[]): string[] {
+export function booksBeforeLastRead(order: OrderedStory[], storyIds: string[]): string[] {
 	const given = new Set(storyIds);
 	const lastIn = new Map<string, number>();
 	order.forEach((story, i) => {
