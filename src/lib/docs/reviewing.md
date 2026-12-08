@@ -103,7 +103,7 @@ When the Assistant spots a habit that repeats through a scene, such as calling a
 To work on a later change first, select its card in the list. It becomes the current step, and the pass comes back to the one you left once you are done with it. To read an earlier change again, select its card: it opens in place to show its paragraph and the reason, and the current step stays where it is. From there you can change your mind:
 
 - On an accepted change, choose **Put back the original** to undo it, or **Change wording** to write different words in its place. Each is saved in the scene's history like an accept. If you have edited those words in the manuscript since you accepted the change, it cannot be undone or reworded here; edit the passage in the manuscript instead.
-- On a rejected change, choose **Reopen this change** to put it back in the pass. A change you put back while it held your own wording cannot be reopened, and neither can one while another waiting change covers the same words; decide that one first.
+- On a rejected change, choose **Reopen this change** to put it back in the pass. If you had used your own wording, the change comes back as it was first suggested. A change cannot be reopened while another waiting change covers the same words; decide that one first.
 - On a skipped change, choose **Go to this change** to make it the current step.
 
 Some older accepted changes cannot be undone from the list; edit them in the manuscript.

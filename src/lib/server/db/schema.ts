@@ -1673,6 +1673,11 @@ export const reviewSuggestions = pgTable(
 			onDelete: 'set null'
 		}),
 		appliedStart: integer('applied_start'),
+		// The author's proposed wording while the writer's own is in its place
+		// (an accept with other wording, or new wording after it), so reopening
+		// the edit once it is put back offers the proposal again. Null while
+		// the replacement is the proposal.
+		proposedReplacement: text('proposed_replacement'),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
 			.default(sql`clock_timestamp()`)

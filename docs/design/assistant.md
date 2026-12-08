@@ -2440,12 +2440,12 @@ calls the gateway, which proxies through the egress guard.
   same function; rewording stays with pattern-note edits.
   Round 1 fixes (#2311): an undo keeps the landing, which marks the edit as
   put back, so any edit put back can be reopened (Reopen on its card), not
-  only a pattern note's. One put back while it held the writer's own wording
-  is not: the row keeps no copy of the proposal, so reopening would show the
-  writer's words as the Assistant's. That is read from the landing
-  revision's history note ("Your wording" on an accept in the writer's own
-  wording, with ", your wording" after an app's label; "Changed wording" on
-  new wording), so no column was added. Reopening is also refused while
+  only a pattern note's. While the writer's own wording is in the text (an
+  accept with other wording, or new wording after it),
+  `review_suggestions.proposed_replacement` (migration 0144) keeps the
+  author's proposal, and a reopen puts it back as the replacement, so the
+  writer's words never show as the Assistant's. The history notes "Your
+  wording" and "Changed wording" are labels only. Reopening is refused while
   another pending edit placed on the same span overlaps it. An undo rejects
   the edit's pending follow-ups, and `createSuggestion` checks again under the
   scene lock (which an undo also takes) that the followed edit is still

@@ -22,10 +22,12 @@ direct comparison is the fallback, then the base revision when the page
 compared it already. The shared mapper prepares pending edits first. Undo now
 keeps the landing, which marks an edit as put back, so any such edit can be
 reopened from its card (the alternative, a confirmation before Undo, was
-dropped as less consistent with the pass). An edit put back while it held the
-writer's own wording is not reopened: no column keeps the proposal, and a
-migration was avoided by reading the landing revision's history note ("Your
-wording", or "Changed wording"). Reopening is refused while another pending
+dropped as less consistent with the pass). Migration 0144 adds
+`review_suggestions.proposed_replacement`, the proposal kept while the
+writer's own wording is in the text, so a reopen offers the proposal again. A
+first version read this from the landing revision's history note instead,
+avoiding the migration, but that made UI text into data. Reopening is
+refused while another pending
 edit overlaps the same span. Undo rejects pending follow-ups, and
 `createSuggestion` checks under the scene lock that the followed edit is
 still accepted and has no follow-up yet. `changeOverTyping` now lets typing

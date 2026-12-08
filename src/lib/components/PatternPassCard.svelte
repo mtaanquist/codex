@@ -249,11 +249,6 @@
 					</button>
 				</div>
 			</form>
-		{:else if edit.status === 'rejected'}
-			<p class="pp-note">
-				This change was in your own wording, so it cannot be offered again. To change it, edit the
-				passage in the manuscript.
-			</p>
 		{:else if closedAccept}
 			<p class="pp-note">
 				This change cannot be undone from here. To change it, edit the passage in the manuscript.

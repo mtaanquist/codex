@@ -1080,8 +1080,7 @@ export type SuggestionView = {
 	reason: string | null;
 	// The writer can change their mind: an accepted edit whose landing was
 	// recorded (see reviseAcceptedSuggestion), or a rejected edit that is a
-	// pattern note's or was put back, unless it held the writer's own wording
-	// (see reopenRejectedSuggestion).
+	// pattern note's or was put back (see reopenRejectedSuggestion).
 	reopenable: boolean;
 	createdAt: Date;
 	decidedAt: Date | null;
@@ -1182,16 +1181,12 @@ export async function listSuggestions(
 	only?: { id: string } | { patternThreadId: string }
 ): Promise<SuggestionView[]> {
 	const applied = alias(revisions, 'applied_revision');
-	// The note on the revision an edit put back had landed in, which says
-	// whether it was the writer's own wording.
-	const landing = alias(revisions, 'landing');
 	const rows = await db
 		.select({
 			suggestion: reviewSuggestions,
 			baseBody: revisions.bodyMd,
 			appliedBody: applied.bodyMd,
 			appliedAt: applied.createdAt,
-			landingLabel: landing.label,
 			currentBody: scenes.bodyMd,
 			reviewerName: reviewers.displayName,
 			ownerName: users.displayName
@@ -1204,13 +1199,6 @@ export async function listSuggestions(
 			and(
 				eq(reviewSuggestions.appliedRevisionId, applied.id),
 				eq(reviewSuggestions.status, 'accepted')
-			)
-		)
-		.leftJoin(
-			landing,
-			and(
-				eq(reviewSuggestions.appliedRevisionId, landing.id),
-				eq(reviewSuggestions.status, 'rejected')
 			)
 		)
 		.leftJoin(reviewers, eq(reviewSuggestions.reviewerId, reviewers.id))
@@ -1353,9 +1341,7 @@ export async function listSuggestions(
 				row.suggestion.status === 'accepted'
 					? row.suggestion.appliedRevisionId !== null
 					: row.suggestion.status === 'rejected' &&
-						(row.suggestion.appliedRevisionId !== null
-							? !inOwnWording(row.landingLabel)
-							: row.suggestion.patternThreadId !== null),
+						(row.suggestion.appliedRevisionId !== null || row.suggestion.patternThreadId !== null),
 			createdAt: row.suggestion.createdAt,
 			decidedAt: row.suggestion.decidedAt
 		};
@@ -2121,7 +2107,15 @@ export async function decideSuggestion(
 			// both apply; the loser matches no pending row and changes nothing.
 			const decided = await tx
 				.update(reviewSuggestions)
-				.set({ status: 'accepted', decidedByUserId: userId, decidedAt: sql`now()`, replacement })
+				.set({
+					status: 'accepted',
+					decidedByUserId: userId,
+					decidedAt: sql`now()`,
+					replacement,
+					// The proposal, kept while the writer's own wording is in its place,
+					// so a reopen offers it again (see reopenRejectedSuggestion).
+					proposedReplacement: replacement !== current.replacement ? current.replacement : null
+				})
 				.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.status, 'pending')))
 				.returning({ id: reviewSuggestions.id });
 			if (decided.length === 0)
@@ -2134,8 +2128,6 @@ export async function decideSuggestion(
 			// Record the revision in the same transaction so the body change and
 			// its snapshot commit together; a failure here rolls the accept back
 			// rather than leaving an unsnapshotted edit.
-			// An accept in the writer's own wording says so, so that once put back
-			// it is not offered again as the proposal (see reopenRejectedSuggestion).
 			const ownWording = replacement !== current.replacement;
 			const revision = await recordRevision(tx, 'scene', row.scene.id, newBody, 'suggestion', {
 				label: ownWording
@@ -2170,15 +2162,6 @@ export const PASSAGE_CHANGED_SINCE_ACCEPT =
 const OWN_WORDING_LABEL = 'Your wording';
 const OWN_WORDING_SUFFIX = ', your wording';
 const CHANGED_WORDING_LABEL = 'Changed wording';
-function inOwnWording(label: string | null): boolean {
-	return (
-		label === OWN_WORDING_LABEL ||
-		label === CHANGED_WORDING_LABEL ||
-		(label?.endsWith(OWN_WORDING_SUFFIX) ?? false)
-	);
-}
-export const OWN_WORDING_NOT_REOPENED =
-	'This change was in your own wording, so it cannot be offered again. Edit the passage in the manuscript instead.';
 export const REOPEN_OVERLAPS =
 	'Another change waiting on this passage overlaps it. Decide that one first.';
 export const ACCEPTED_BEFORE_REOPEN =
@@ -2325,6 +2308,9 @@ export async function reviseAcceptedSuggestion(
 						{ status: 'rejected', decidedByUserId: userId, decidedAt: sql`now()` }
 					: {
 							replacement: change.wording,
+							// The first wording replaced is the proposal; later ones are the
+							// writer's own.
+							proposedReplacement: sql`coalesce(${reviewSuggestions.proposedReplacement}, ${reviewSuggestions.replacement})`,
 							decidedByUserId: userId,
 							decidedAt: sql`now()`,
 							appliedRevisionId: revision.id ?? null,
@@ -2351,23 +2337,21 @@ export async function reviseAcceptedSuggestion(
 // A rejected edit back to pending, so it is offered again: a pattern note's
 // edit (the guided pass), or any edit the writer put back after accepting it
 // (its landing is kept for this). Nothing in the text changes: the edit is not
-// in it. One put back while it held the writer's own wording is not reopened,
-// as that wording would show as the proposal. Nor is one whose passage
-// another waiting change overlaps, as accepting one would leave the other
-// unplaceable.
+// in it. One put back while it held the writer's own wording is offered with
+// the proposal again (proposed_replacement). One whose passage another
+// waiting change overlaps is not reopened, as accepting one would leave the
+// other unplaceable.
 export async function reopenRejectedSuggestion(
 	db: Database,
 	userId: string,
 	storyId: string,
 	suggestionId: string
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-	const landing = alias(revisions, 'landing');
 	const [row] = await db
 		.select({
 			suggestion: reviewSuggestions,
 			baseBody: revisions.bodyMd,
 			currentBody: scenes.bodyMd,
-			landingLabel: landing.label,
 			ownerId: stories.ownerId,
 			sceneDeletedAt: scenes.deletedAt
 		})
@@ -2375,7 +2359,6 @@ export async function reopenRejectedSuggestion(
 		.innerJoin(scenes, eq(reviewSuggestions.sceneId, scenes.id))
 		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
 		.innerJoin(stories, eq(reviewSuggestions.storyId, stories.id))
-		.leftJoin(landing, eq(reviewSuggestions.appliedRevisionId, landing.id))
 		.where(
 			and(
 				eq(reviewSuggestions.id, suggestionId),
@@ -2394,14 +2377,14 @@ export async function reopenRejectedSuggestion(
 	if (!putBack && !row.suggestion.patternThreadId) {
 		return { ok: false, reason: 'Only the edits of a pattern note can be reopened here.' };
 	}
-	if (putBack && inOwnWording(row.landingLabel)) {
-		return { ok: false, reason: OWN_WORDING_NOT_REOPENED };
-	}
 	if (await overlapsPending(db, row)) return { ok: false, reason: REOPEN_OVERLAPS };
 	const reopened = await db
 		.update(reviewSuggestions)
 		.set({
 			status: 'pending',
+			// The proposal again, where the writer's own wording had replaced it.
+			replacement: sql`coalesce(${reviewSuggestions.proposedReplacement}, ${reviewSuggestions.replacement})`,
+			proposedReplacement: null,
 			decidedByUserId: null,
 			decidedAt: null,
 			appliedRevisionId: null,
