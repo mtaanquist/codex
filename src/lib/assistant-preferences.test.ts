@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	effectivePreferences,
+	MAX_STYLE_SHEET,
+	readStyleSheetForm,
 	foldedLimit,
 	foldedPreferences,
 	HABIT_CHECKS,
@@ -638,5 +640,42 @@ describe('content limits folded with the warnings merged in', () => {
 		expect(
 			limitNote({ 'warning:violence': 'write' }, { 'warning:violence': 'avoid' }, violence)
 		).toBeNull();
+	});
+});
+
+describe('the style sheet', () => {
+	const form = (value?: string) => {
+		const data = new FormData();
+		if (value !== undefined) data.set('styleSheet', value);
+		return data;
+	};
+
+	it("uses the story's own sheet, else the universe's", () => {
+		const universe = { preferences: {}, notes: null, styleSheet: 'grey, not gray' };
+		expect(effectivePreferences(null, null).styleSheet).toBeNull();
+		expect(effectivePreferences({ preferences: {}, notes: null }, universe).styleSheet).toBe(
+			'grey, not gray'
+		);
+		expect(
+			effectivePreferences({ preferences: {}, notes: null, styleSheet: '  firebolt  ' }, universe)
+				.styleSheet
+		).toBe('firebolt');
+		// A blank sheet on the story is not set.
+		expect(
+			effectivePreferences({ preferences: {}, notes: null, styleSheet: '  ' }, universe).styleSheet
+		).toBe('grey, not gray');
+	});
+
+	it('reads the form: trimmed, blank clears it, and over the cap is refused', () => {
+		expect(readStyleSheetForm(form(' firebolt\r\nthe Order '))).toEqual({
+			ok: true,
+			styleSheet: 'firebolt\nthe Order'
+		});
+		expect(readStyleSheetForm(form(''))).toEqual({ ok: true, styleSheet: null });
+		expect(readStyleSheetForm(form('x'.repeat(MAX_STYLE_SHEET))).ok).toBe(true);
+		expect(readStyleSheetForm(form('x'.repeat(MAX_STYLE_SHEET + 1)))).toEqual({
+			ok: false,
+			reason: `Keep the style sheet to ${MAX_STYLE_SHEET} characters or fewer.`
+		});
 	});
 });

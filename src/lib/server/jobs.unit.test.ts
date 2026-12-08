@@ -141,6 +141,18 @@ describe('reviewSettingsKey', () => {
 		).not.toBe(plain);
 	});
 
+	it('changes with the style sheet, and keeps the old key without one', () => {
+		const plain = reviewSettingsKey(NO_LANGUAGE, NO_PREFERENCES, true);
+		expect(reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, styleSheet: null }, true)).toBe(
+			plain
+		);
+		const grey = reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, styleSheet: 'grey' }, true);
+		expect(grey).not.toBe(plain);
+		expect(
+			reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, styleSheet: 'gray' }, true)
+		).not.toBe(grey);
+	});
+
 	it("changes when a story turns its universe's notes off", () => {
 		const universe = { preferences: {}, notes: 'Fragments are on purpose.' };
 		const using = effectivePreferences({ preferences: {}, notes: null }, universe);

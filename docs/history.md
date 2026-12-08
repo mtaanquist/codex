@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Style sheet (#2271, 2026-12-08, `feat/style-sheet` into
+`staging/assistant-copyedit`, migration 0142). A writer-authored list of word
+decisions (spellings of names and coined terms, hyphenation and compounds,
+capitalization, variant spellings), stored as markdown in `style_sheet` on
+universes and stories and capped at 4,000 characters (`MAX_STYLE_SHEET`), so
+it stays a fixed, small part of each review request. It rides on
+`PreferenceSetting` (`styleSheet`) rather than a separate read, so every
+place that already passes the preferences (the review and copyedit passes
+that read wording, the pattern survey, the MCP prompts that build on the same
+builders, the chat's story frame, `list_stories` and `list_universes`) gets it
+without new plumbing, and the review estimate counts it through
+`reviewPreferenceText`. A story's own sheet replaces the universe's, the way
+the notes do; merging the two was considered (a series shares coined terms)
+but left as a question for review. It joins the review run's settings key only
+when set, so runs keyed before it keep their key. The pattern survey is told
+that a term written against the sheet in several scenes counts as a pattern,
+though the survey otherwise skips spelling. The editor is its own settings
+section beside Assistant preferences, shown under the same condition, with
+one autosaving textarea. Export writes `style-sheet` in story.md and
+universe.md as one JSON-quoted line, and the story import reads it back.
+Deferred: offering to add an entry when the writer accepts a consistency fix;
+drafts and `/write` do not get the sheet yet.
+
 Copyedit checks the review prompts did not name (2026-12-08,
 `feat/copyedit-checks`, #2272). The exhaustive category lines in
 `llm/prompts/review.ts` gained one short line each for the checks a fiction

@@ -632,6 +632,7 @@ export async function newStoryFromDraft(
 					language: story.language,
 					assistantPreferences,
 					assistantNotes: story.assistantNotes,
+					styleSheet: story.styleSheet,
 					isAdult: story.isAdult,
 					coverColor: story.coverColor,
 					// The copy holds the same text, so a mute carries over. Only

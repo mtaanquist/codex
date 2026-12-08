@@ -223,6 +223,10 @@ export const universes = pgTable(
 		// The writer's own notes for review and the pattern pass (habits to look
 		// for or leave alone), markdown, capped at MAX_ASSISTANT_NOTES.
 		assistantNotes: text('assistant_notes'),
+		// The style sheet its stories default to: the writer's word decisions
+		// (spellings of coined terms, hyphenation, capitalization), markdown,
+		// capped at MAX_STYLE_SHEET. A story's own sheet replaces it.
+		styleSheet: text('style_sheet'),
 		// The known setting from the curated fandom list this universe is set in.
 		// Every story in it carries the fandom on its public pages and in Browse.
 		fandomId: uuid('fandom_id').references((): AnyPgColumn => tags.id, {
@@ -298,6 +302,8 @@ export const stories = pgTable(
 		// effectivePreferences.
 		assistantPreferences: jsonb('assistant_preferences').notNull().default({}),
 		assistantNotes: text('assistant_notes'),
+		// The story's style sheet, which replaces the universe's when set.
+		styleSheet: text('style_sheet'),
 		// Null if standalone or unordered.
 		positionInSeries: integer('position_in_series'),
 		visibility: text('visibility', { enum: ['private', 'unlisted', 'public'] })

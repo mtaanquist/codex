@@ -36,6 +36,7 @@ import {
 	houseStyleLine,
 	leaveAloneLine,
 	reviewPreferenceText,
+	styleSheetLine,
 	withReason
 } from './preferences.ts';
 
@@ -309,7 +310,8 @@ export function buildReviewMessage(
 			: focusInstruction(categories, source, language, preferences),
 		contentLimitsLine(preferences, 'check'),
 		wording ? leaveAloneLine(preferences, 'check') : '',
-		wording ? habitNotesLine(preferences, 'review') : ''
+		wording ? habitNotesLine(preferences, 'review') : '',
+		wording ? styleSheetLine(preferences, 'review') : ''
 	].filter(Boolean);
 	if (carryOn && prior.length > 0) {
 		lines.push(
@@ -825,7 +827,8 @@ const patternLooksFor = (preferences: PreferenceSetting) => {
 	return [
 		...(kinds.length ? kinds : [OTHER_HABITS]),
 		leaveAloneLine(preferences, 'check'),
-		habitNotesLine(preferences, 'pattern')
+		habitNotesLine(preferences, 'pattern'),
+		styleSheetLine(preferences, 'pattern')
 	];
 };
 

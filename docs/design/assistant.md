@@ -1307,6 +1307,29 @@ These cut across the surfaces and the architecture.
   with the Assistant tab on or with connected apps on for the account
   (`assistantPreferencesShown`), since both read the preferences, and a save
   changes only the keys the form posts.
+- **Style sheet (#2271).** A universe and a story each carry `style_sheet`
+  (migration 0142), the writer's list of word decisions: spellings of names
+  and coined terms, hyphenation and compounds, capitalization, and words with
+  more than one accepted spelling. Markdown, capped at 4,000 characters
+  (`MAX_STYLE_SHEET`) so it cannot crowd a review's context; the form refuses
+  a longer one and the import leaves it off with a notice. A story's own sheet
+  replaces the universe's (as the notes do). It is part of
+  `PreferenceSetting` (`styleSheet`), so it reaches every surface the
+  preferences reach: review and copyedit passes that read the wording check
+  the text against it and flag a word written another way (a lore-only pass
+  does not carry it); the pattern survey and the MCP pattern brief report a
+  term written against it across scenes as a pattern; the chat's story frame
+  keeps to it; and `list_stories` and `list_universes` return it as
+  `styleSheet`. It sits between its own begin and end markers, fenced the
+  same way as the notes (`styleSheetLine`). It joins the review run's
+  settings key (`reviewSettingsKey`) only when set, so a changed sheet starts
+  a capped run over, like any preference. Drafts and `/write` do not carry
+  it. It is edited in its own settings section ("Style sheet") beside the
+  Assistant preferences, shown under the same condition
+  (`assistantPreferencesShown`). Exports write `style-sheet` in story.md and
+  universe.md as one JSON-quoted line; the story import reads it back. Not
+  built yet: offering to add an entry when the writer accepts a consistency
+  fix.
 - **Accessibility.** The streaming chat and the ghost-text continuation follow
   the same WCAG 2.1 AA bar as the rest of the app: streamed output is
   announced to assistive tech, and the inline suggestion is operable and
@@ -1713,8 +1736,8 @@ nothing set. `list_universes` and `list_stories` return the setting as
 effective one. The Assistant preferences are looked up the same way
 (`workPreferences`), and both list tools return them as `preferences`: the
 five house-style keys (null when not set), `leaveAlone` (the habit keys),
-`notes`, `feedback`, `editReasons`, `summaryLength` and `draftWords` (each
-null when not set) and `contentLimits` (the warning's name and the limit); a
+`notes`, `styleSheet`, `feedback`, `editReasons`, `summaryLength` and
+`draftWords` (each null when not set) and `contentLimits` (the warning's name and the limit); a
 story's is its effective one, a universe's is the default for its
 stories. The prompts that stage
 notes are offered only to a connection that may suggest. `rewrite` stages its
@@ -2099,6 +2122,8 @@ context assembly and the cross-scene pass read them.
   `stories.assistant_preferences` (jsonb, not null, default `{}`) with
   `assistant_notes` text beside each (migration 0123). See "Assistant
   preferences" above.
+- Style sheet: `universes.style_sheet` and `stories.style_sheet` (nullable
+  text, migration 0142). See "Style sheet" above.
 - Persisted chats: `assistant_chats`, with `chat_id` on
   `assistant_chat_messages` and `assistant_chat_summaries` (migration 0080,
   which made each earlier conversation its scope's first chat).

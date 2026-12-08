@@ -608,7 +608,8 @@ describe('newStoryFromDraft', () => {
 			.set({
 				language: 'en-GB',
 				assistantPreferences: { quoteMarks: 'single', filterVerbs: 'leave' },
-				assistantNotes: 'Keep the dialect.'
+				assistantNotes: 'Keep the dialect.',
+				styleSheet: 'grey, not gray'
 			})
 			.where(eq(stories.id, storyId));
 		const id = await save();
@@ -619,7 +620,8 @@ describe('newStoryFromDraft', () => {
 		expect(copy).toMatchObject({
 			language: 'en-GB',
 			assistantPreferences: { quoteMarks: 'single', filterVerbs: 'leave' },
-			assistantNotes: 'Keep the dialect.'
+			assistantNotes: 'Keep the dialect.',
+			styleSheet: 'grey, not gray'
 		});
 	});
 

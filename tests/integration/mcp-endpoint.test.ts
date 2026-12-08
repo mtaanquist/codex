@@ -690,7 +690,11 @@ describe('the protocol', () => {
 			.where(eq(universes.id, alice.universeId));
 		await db
 			.update(stories)
-			.set({ assistantPreferences: { tense: 'present' }, assistantNotes: 'I overuse "just".' })
+			.set({
+				assistantPreferences: { tense: 'present' },
+				assistantNotes: 'I overuse "just".',
+				styleSheet: 'firebolt, one word'
+			})
 			.where(eq(stories.id, alice.storyId));
 		await db
 			.update(universes)
@@ -702,6 +706,7 @@ describe('the protocol', () => {
 		expect(own).toContain('present tense');
 		expect(own).toContain('Leave them alone');
 		expect(own).toContain('I overuse "just".');
+		expect(own).toContain("--- the writer's style sheet ---\nfirebolt, one word");
 		expect(
 			await get({ universeId: alice.universeId, sceneId: alice.sceneId, brief: 'b' }, 'draft')
 		).toContain('present tense. Keep to it.');
@@ -838,6 +843,7 @@ describe('the Assistant preferences on the list tools', () => {
 			narration: null,
 			leaveAlone: [],
 			notes: null,
+			styleSheet: null,
 			feedback: null,
 			editReasons: null,
 			summaryLength: null,
@@ -854,7 +860,8 @@ describe('the Assistant preferences on the list tools', () => {
 					draftWords: 1200,
 					'warning:gore': 'avoid'
 				},
-				assistantNotes: 'U'
+				assistantNotes: 'U',
+				styleSheet: 'grey, not gray'
 			})
 			.where(eq(universes.id, alice.universeId));
 		await db
@@ -866,6 +873,7 @@ describe('the Assistant preferences on the list tools', () => {
 			narration: 'first',
 			leaveAlone: [],
 			notes: 'U',
+			styleSheet: 'grey, not gray',
 			draftWords: 1200,
 			contentLimits: [{ name: 'Gore', limit: 'avoid' }]
 		});
@@ -875,8 +883,15 @@ describe('the Assistant preferences on the list tools', () => {
 		}[];
 		expect(universesListed.find((row) => row.id === alice.universeId)!.preferences).toMatchObject({
 			quoteMarks: 'single',
-			leaveAlone: ['epithets']
+			leaveAlone: ['epithets'],
+			styleSheet: 'grey, not gray'
 		});
+		// A story's own sheet replaces the universe's.
+		await db
+			.update(stories)
+			.set({ styleSheet: 'firebolt, one word' })
+			.where(eq(stories.id, alice.storyId));
+		expect(await listed()).toMatchObject({ styleSheet: 'firebolt, one word' });
 		expect(
 			universesListed.find((row) => row.id === alice.otherUniverseId)!.preferences.quoteMarks
 		).toBeNull();
