@@ -27,7 +27,7 @@ describe('indexStatusLabel', () => {
 		expect(indexStatusLabel(status({ state: 'partial', indexed: 0 }), false)).toBe('Not indexed');
 		expect(indexStatusLabel(status({ state: 'off' }), false)).toBe('Not indexed');
 		expect(indexStatusLabel(status({ state: 'model-changed', indexed: 0 }), false)).toBe(
-			'Not indexed'
+			'Out of date'
 		);
 		expect(indexStatusLabel(status({ state: 'deleted' }), false)).toBe('Index deleted');
 	});
@@ -41,11 +41,19 @@ describe('indexStatusLabel', () => {
 
 describe('indexActionLabel', () => {
 	it('offers Index, Continue or Index again, and nothing when current', () => {
-		expect(indexActionLabel('off')).toBe('Index');
-		expect(indexActionLabel('deleted')).toBe('Index');
-		expect(indexActionLabel('partial')).toBe('Continue');
-		expect(indexActionLabel('model-changed')).toBe('Index again');
-		expect(indexActionLabel('current')).toBeNull();
+		expect(indexActionLabel(status({ state: 'off' }))).toBe('Index');
+		expect(indexActionLabel(status({ state: 'deleted' }))).toBe('Index');
+		expect(indexActionLabel(status({ state: 'partial', indexed: 2 }))).toBe('Continue');
+		expect(indexActionLabel(status({ state: 'model-changed' }))).toBe('Index again');
+		expect(indexActionLabel(status({ state: 'current', indexed: 4 }))).toBeNull();
+	});
+
+	it('offers Index, not Continue, when nothing is indexed yet', () => {
+		const started = status({ state: 'partial', indexed: 0 });
+		expect(indexActionLabel(started)).toBe('Index');
+		expect(indexStatusText(started, { running: false, ready: true, autoIndex: true })).toBe(
+			'Nothing indexed yet. Select Index to start.'
+		);
 	});
 });
 

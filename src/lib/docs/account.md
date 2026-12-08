@@ -473,7 +473,7 @@ indexed until you select Index.
 
 A universe large enough that indexing it would send more than about 50,000
 tokens is not started on its own: it reads "Nothing indexed yet", and selecting
-Continue shows the estimate before anything is sent. The limit also applies to
+Index shows the estimate before anything is sent. The limit also applies to
 the smaller universes waiting for their first index at one time: when together
 they would send more than about 50,000 tokens, none of them starts on its own.
 They read "Waiting for you": select Index next to each one you want. Codex looks at
@@ -484,7 +484,7 @@ rest on its own if they are then under that amount.
 If you stop an automatic index, change your embeddings settings while it runs,
 or turn the setting off before it starts, the universe reads "Not finished", or
 "Nothing indexed yet" when it stopped before indexing any scene. Select Continue
-to carry on. If you delete a universe's index, it reads "It will not be indexed
+(or Index, when nothing is indexed yet) to carry on. If you delete a universe's index, it reads "It will not be indexed
 on its own": it is not indexed again until you select Index. An index you
 deleted before "Index universes automatically" was added is not remembered
 this way, so turning the setting on indexes that universe again. Delete its
@@ -506,12 +506,22 @@ To index a universe yourself, or to carry on one that stopped:
    you changed are sent.
 
 You can also index a universe from its own page. Open the universe's settings
-and find Search index under Details: a label shows whether the universe is
-Indexed, Partly indexed, Waiting for you, Not indexed, or Index deleted, with a
-line saying how many scenes are done. Select Index, or Continue when it is
-partly done, and it works the same as here: a large universe shows the estimate
-first, and indexing stops at your spend cap for background work. Search index
-shows there only while the Assistant and embeddings are on.
+and find Search index under Details. A label shows how the index stands:
+
+- **Indexed**: the universe can be searched by meaning.
+- **Indexing**: indexing is running now.
+- **Partly indexed**: indexing stopped before it finished.
+- **Out of date**: it was indexed with another embeddings model or server, so
+  it cannot be searched until you index it again.
+- **Waiting for you**: it was not indexed on its own because of its size.
+- **Not indexed** or **Index deleted**: nothing is indexed.
+
+A line under the label says how many scenes are done. Select Index, Continue
+when it is partly done, or Index again when it is out of date. It works the
+same as here: a large universe shows the estimate first, and indexing stops at
+your spend cap for background work. Search index shows there only while the
+Assistant and embeddings are on, and only when at least one of your stories in
+the universe has the Assistant on.
 
 Once a universe is up to date, you can search it by meaning: press Ctrl+K in
 that universe or one of its stories and select **Meaning** next to the search

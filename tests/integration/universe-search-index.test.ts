@@ -157,6 +157,15 @@ describe('the universe page search index', () => {
 		});
 	});
 
+	it('loads only on Details', async () => {
+		const data = (await universePage.load({
+			params: { id: 'saltmarsh', section: 'history' },
+			locals: { user: owner, session: null },
+			url: new URL('http://localhost/universes/saltmarsh/history')
+		} as never)) as Loaded;
+		expect(data.searchIndex).toBeNull();
+	});
+
 	it('is not there for anyone but the owner', async () => {
 		await expect(load(other)).rejects.toMatchObject({ status: 404 });
 	});

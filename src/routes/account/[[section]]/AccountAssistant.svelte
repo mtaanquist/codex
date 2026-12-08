@@ -2138,7 +2138,7 @@
 						<div class="attn-list">
 							{#each data.embeddingIndexes as row (row.universeId)}
 								{@const running = indexRunning(row.universeId)}
-								{@const action = indexActionLabel(row.state)}
+								{@const action = indexActionLabel(row)}
 								<div class="list-row">
 									<div class="list-main">
 										<div class="list-title">{row.name}</div>

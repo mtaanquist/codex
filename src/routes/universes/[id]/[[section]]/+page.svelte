@@ -432,7 +432,7 @@
 		{#if data.searchIndex}
 			{@const index = data.searchIndex.status}
 			{@const running = indexRunning(index.universeId)}
-			{@const action = indexActionLabel(index.state)}
+			{@const action = indexActionLabel(index)}
 			<div class="admin-block" id="search-index">
 				<div class="admin-block-head">
 					<h2 class="admin-block-title">

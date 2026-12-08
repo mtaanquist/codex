@@ -1070,13 +1070,14 @@ export type IndexStatus = {
 };
 
 // Every universe the writer has a live, unmuted story in, or an index they can
-// still delete, with how far its index is. universeId keeps only that one.
+// still delete, with how far its index is. universeId keeps only that one;
+// settings saves reading them again when the caller already has them.
 export async function embeddingIndexStatus(
 	db: Database,
 	userId: string,
-	opts: { universeId?: string } = {}
+	opts: { universeId?: string; settings?: EmbeddingsSettings } = {}
 ): Promise<IndexStatus[]> {
-	const config = await embeddingsSettings(db, userId);
+	const config = opts.settings ?? (await embeddingsSettings(db, userId));
 	const { rows } = await db.execute<{
 		universe_id: string;
 		name: string;

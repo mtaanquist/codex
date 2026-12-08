@@ -14,18 +14,20 @@ Review and index staging, the Index button and status on the universe page
 (2026-12-08, `feat/universe-index-button`, #2217). The universe's Details page
 gets a Search index block for its owner while embeddings are ready (which
 already needs the Assistant on): a `.pill` with the short state (Indexed,
-Partly indexed, Waiting for you, Not indexed, Index deleted, or Indexing while
-a run goes), the account page's status sentence, and Index, Continue or Index
+Partly indexed, Out of date, Waiting for you, Not indexed, Index deleted, or
+Indexing while a run goes), the account page's status sentence, and Index, Continue or Index
 again. Nothing new on the server: the load calls `embeddingIndexStatus` with a
-new optional `universeId` filter, and the button goes through
+new optional `universeId` filter (and the settings the load already read, so
+they are not read twice; only Details loads it), and the button goes through
 `/api/assistant/embeddings-index`, so the estimate, the 50,000-token question
 and the spend cap (enforced in the job) are the account page's. The account
 page's flow moved into `SearchIndexFlow` (`#lib/search-index.svelte.ts`), its
 status wording into `#lib/search-index.ts`, and the estimate question into
 `SearchIndexAsk.svelte`, so both pages share them. The account page keeps its
 own check that drops an estimate made under other saved settings, since only
-that page can change them in place. A model-changed index reads Not indexed
-on the pill, since it cannot be searched; the sentence beside it says why.
+that page can change them in place. A model-changed index reads Out of date
+beside Index again. A started index with nothing done yet offers Index rather
+than Continue, on both pages, and its sentence says so.
 Delete index stays on the account page only. Universes have no Assistant mute
 of their own (only stories do), so there is nothing extra to check there. No
 Playwright test: none covers the universe page with embeddings set up, and

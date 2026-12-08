@@ -49,7 +49,7 @@ export function indexStatusText(index: SearchIndexStatus, shown: Shown): string 
 	}
 	if (index.state === 'partial') {
 		if (index.indexed === 0) {
-			return ready ? 'Nothing indexed yet. Select Continue to start.' : 'Nothing indexed yet.';
+			return ready ? 'Nothing indexed yet. Select Index to start.' : 'Nothing indexed yet.';
 		}
 		return ready
 			? `Not finished: ${of}. Select Continue to index the rest.`
@@ -71,18 +71,19 @@ export function indexStatusLabel(index: SearchIndexStatus, running: boolean): st
 			return index.indexed > 0 ? 'Partly indexed' : 'Not indexed';
 		case 'deleted':
 			return 'Index deleted';
-		// An index of another model or server cannot be searched.
+		// Made with another model or server, so it cannot be searched.
 		case 'model-changed':
+			return 'Out of date';
 		case 'off':
 			return 'Not indexed';
 	}
 }
 
 // The button that builds the index, or null when there is nothing to do.
-export function indexActionLabel(state: SearchIndexState): string | null {
-	if (state === 'current') return null;
-	if (state === 'partial') return 'Continue';
-	if (state === 'model-changed') return 'Index again';
+export function indexActionLabel(index: SearchIndexStatus): string | null {
+	if (index.state === 'current') return null;
+	if (index.state === 'partial') return index.indexed > 0 ? 'Continue' : 'Index';
+	if (index.state === 'model-changed') return 'Index again';
 	return 'Index';
 }
 
