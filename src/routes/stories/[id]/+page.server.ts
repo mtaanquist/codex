@@ -19,7 +19,7 @@ import { waitingDrafts } from '#lib/server/scene-drafts';
 import { assistantDraftJobState } from '#lib/server/jobs';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { listTrashedScenes } from '#lib/server/scene-lifecycle';
-import { lastTouchedScene } from '#lib/server/scene-access';
+import { resumeScene } from '#lib/server/last-place';
 import { sceneManageActions } from '#lib/server/scene-manage-actions';
 import { formText } from '#lib/server/validation';
 import { listDrafts } from '#lib/server/story-drafts';
@@ -39,12 +39,16 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	const wholeStory = view === 'story' || view === 'preview';
 	const selectedId = view === 'scene' ? url.searchParams.get('scene') : null;
 
+	// The caret offset to put back when the story opens bare on the scene the
+	// writer last had open.
+	let resumeAt = null as { sceneId: string; offset: number } | null;
+
 	// The open scene: the named one, or - opening the story bare - the one
-	// edited last.
+	// the writer last had open, else the one edited last.
 	const selectScene = async () => {
 		if (view !== 'scene') return null;
-		// A non-uuid ?scene= would throw on the uuid cast; fall back to the
-		// last-edited scene instead of 500ing.
+		// A non-uuid ?scene= would throw on the uuid cast; open as if bare
+		// instead of 500ing.
 		if (selectedId && isUuid(selectedId)) {
 			const [row] = await db
 				.select()
@@ -54,7 +58,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 				);
 			return row ?? null;
 		}
-		return await lastTouchedScene(db, story.id);
+		const { scene, offset } = await resumeScene(db, story);
+		if (scene && offset !== null) resumeAt = { sceneId: scene.id, offset };
+		return scene;
 	};
 
 	// Everything below needs only the story and universe ids, so it runs as
@@ -204,6 +210,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		chapters: chapterList,
 		scenes: sceneList,
 		selectedScene,
+		resumeAt,
 		sceneNotes,
 		storyNotes,
 		drafts: drafts.map((draft) => ({ id: draft.id, label: draft.label })),
