@@ -30,15 +30,16 @@ export class ReviewReplyRefused extends Error {
 }
 
 // The checks a reply request must pass, without building the turn: the thread
-// is this story's and the Assistant opened it, and a named edit is one of
-// this note's. Throws ReviewReplyRefused. The endpoint runs only this; the job
+// is this story's and the Assistant opened it, a named edit is one of this
+// note's, and the scene the answer is about (the edit's, or the thread's) is
+// not in the trash. Throws ReviewReplyRefused. The endpoint runs only this; the job
 // runs it again through prepareReviewReply, against the thread as it is then.
 export async function checkReviewReplyTarget(
 	db: Database,
 	input: { storyId: string; threadId: string; suggestionId?: string }
 ): Promise<void> {
 	const [thread] = await db
-		.select({ id: reviewThreads.id })
+		.select({ sceneId: reviewThreads.sceneId })
 		.from(reviewThreads)
 		.where(and(eq(reviewThreads.id, input.threadId), eq(reviewThreads.storyId, input.storyId)));
 	if (!thread) throw new ReviewReplyRefused(404, 'That thread does not exist.');
@@ -52,9 +53,10 @@ export async function checkReviewReplyTarget(
 	if (!first?.assistant) {
 		throw new ReviewReplyRefused(400, 'The Assistant only replies in threads it opened.');
 	}
+	let sceneId = thread.sceneId;
 	if (input.suggestionId) {
 		const [edit] = await db
-			.select({ id: reviewSuggestions.id })
+			.select({ sceneId: reviewSuggestions.sceneId })
 			.from(reviewSuggestions)
 			.where(
 				and(
@@ -64,7 +66,13 @@ export async function checkReviewReplyTarget(
 				)
 			);
 		if (!edit) throw new ReviewReplyRefused(404, 'That edit is not part of this note.');
+		sceneId = edit.sceneId;
 	}
+	const [scene] = await db
+		.select({ id: scenes.id })
+		.from(scenes)
+		.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)));
+	if (!scene) throw new ReviewReplyRefused(404, 'That scene does not exist.');
 }
 
 // The comments of the conversation being answered: the whole thread, or,

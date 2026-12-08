@@ -2711,8 +2711,10 @@ calls the gateway, which proxies through the egress guard.
   and a question while one waits joins it (409), since the waiting job reads
   the thread when it starts. The page sends every question, also one asked
   while an answer is on its way, and shows "is replying..." until each
-  request it made has settled. `/api/assistant/review-reply` checks the thread
-  (and edit) up front (`checkReviewReplyTarget`, without building the turn),
+  request it made has settled (a question that joined a waiting answer shows
+  no card of its own). `/api/assistant/review-reply` checks the thread (and
+  edit, and that its scene is not in the trash) up front
+  (`checkReviewReplyTarget`, without building the turn),
   queues the job and returns its id; the page follows it
   through `job-status` (kind `reply`) and Background jobs, and reads the
   threads again when it settles, without moving the guided pass. The job

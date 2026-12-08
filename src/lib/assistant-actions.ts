@@ -100,7 +100,8 @@ async function launchJob(opts: {
 	startFallback: string;
 	track: Omit<Parameters<typeof trackJob>[0], 'jobId' | 'kind'>;
 	onJobId?: JobIdHandler;
-	// Refusals the caller shows itself, through onJobId: no failure card.
+	// Refusals that need no card: the caller shows them itself (through
+	// onJobId, or a note of its own for a 409).
 	quietStatuses?: number[];
 }): Promise<void> {
 	let response: Response;
@@ -121,8 +122,9 @@ async function launchJob(opts: {
 		opts.onJobId?.(null, { reason: 'rejected', status: response.status, message });
 		if (response.status === 409) {
 			// The request joined a job that is already queued or running, so its own
-			// card is shown rather than a failure.
-			flashActivity('done', 'Already running', message);
+			// card is shown rather than a failure, with a note unless the caller
+			// shows that itself.
+			if (!opts.quietStatuses?.includes(409)) flashActivity('done', 'Already running', message);
 			void resumeRunningJobs();
 			return;
 		}
@@ -280,6 +282,9 @@ export async function startReviewReply(opts: {
 		kind: 'reply',
 		failLabel: `Could not ask the Assistant in the review of ${opts.label}`,
 		startFallback: 'Could not ask the Assistant.',
+		// A question that joined an answer still waiting to start: the form's
+		// "is replying..." note already covers it.
+		quietStatuses: [409],
 		track: {
 			...jobLabels('reply', 'full', opts.label),
 			scope: { storyId, threadId, ...(suggestionId ? { suggestionId } : {}) },
