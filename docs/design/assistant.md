@@ -2490,7 +2490,11 @@ calls the gateway, which proxies through the egress guard.
   discussed since the page loaded, and takes the comments of one it clears
   with it, as does deleting a scene for good (a pattern note may sit on
   another scene); the trash keeps them, so a restore brings them back as
-  they were. Accept and Undo on a review page card say so on the card when
+  they were. An edit whose note sits on a scene in the deleted list is not
+  cleared, as its comments stay with that note. A comment on a pass edit
+  locks the edit before the note thread (#2342), and deleting a scene for
+  good locks its suggestions before anything else (#2343), the order Clear
+  review notes takes them in. Accept and Undo on a review page card say so on the card when
   the open editor could not be saved first.
 - [built] Reasons on suggested edits (#1304): `suggest_edit` and each
   `leave_pattern_note` edit take an optional one-sentence `reason`, stored on

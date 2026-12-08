@@ -296,6 +296,48 @@ describe('clearReviews', () => {
 		expect(left.map((row) => row.body)).toEqual(['Pattern note (speed): fast words.']);
 	});
 
+	it('keeps a pass edit whose note sits on a scene in the deleted list, with its comments', async () => {
+		const [second] = await db
+			.insert(scenes)
+			.values({ storyId, globalPosition: 2, bodyMd: BODY })
+			.returning({ id: scenes.id });
+		const note = await createThread(db, {
+			storyId,
+			sceneId: second.id,
+			anchor: null,
+			author: { assistant: true },
+			body: 'Pattern note (speed): fast words.'
+		});
+		if (!note.ok) throw new Error(note.reason);
+		const start = BODY.indexOf('quick');
+		const edit = await createSuggestion(db, {
+			storyId,
+			sceneId,
+			author: { assistant: true },
+			range: { start, end: start + 'quick'.length },
+			replacement: 'swift',
+			patternThreadId: note.threadId
+		});
+		if (!edit.ok) throw new Error(edit.reason);
+		await decideSuggestion(db, authorId, storyId, edit.suggestionId, false);
+		const said = await addComment(db, {
+			storyId,
+			threadId: note.threadId,
+			author: { userId: authorId },
+			body: 'Too fast.',
+			suggestionId: edit.suggestionId
+		});
+		if (!said.ok) throw new Error(said.reason);
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, second.id));
+		await clearReviews(db, storyId, 'all', await reviewSeenCutoff(db));
+		expect(await suggestionIds()).toEqual([edit.suggestionId]);
+		const [kept] = await db
+			.select()
+			.from(reviewComments)
+			.where(eq(reviewComments.id, said.commentId));
+		expect(kept?.suggestionId).toBe(edit.suggestionId);
+	});
+
 	it('leaves saved drafts as they were', async () => {
 		await seed();
 		const saved = await saveDraft(db, authorId, storyId, { label: 'First draft', note: '' });

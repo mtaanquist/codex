@@ -574,26 +574,33 @@ export async function addComment(
 	// takes the same lock. The turn check reads under it too, so two replies
 	// sent at once cannot both find the other's missing.
 	const inserted = await db.transaction(async (tx) => {
+		// The edit a comment is about is locked before the thread (its foreign
+		// key would lock it after), the order clearReviews takes them in.
+		const edit =
+			input.suggestionId === undefined
+				? undefined
+				: isUuid(input.suggestionId)
+					? ((
+							await tx
+								.select({ patternThreadId: reviewSuggestions.patternThreadId })
+								.from(reviewSuggestions)
+								.where(
+									and(
+										eq(reviewSuggestions.id, input.suggestionId),
+										eq(reviewSuggestions.storyId, input.storyId)
+									)
+								)
+								.for('key share')
+						)[0] ?? null)
+					: null;
 		const [thread] = await tx
 			.select({ id: reviewThreads.id })
 			.from(reviewThreads)
 			.where(and(eq(reviewThreads.id, input.threadId), eq(reviewThreads.storyId, input.storyId)))
 			.for('update');
 		if (!thread) return null;
-		if (input.suggestionId !== undefined) {
-			const [edit] = isUuid(input.suggestionId)
-				? await tx
-						.select({ id: reviewSuggestions.id })
-						.from(reviewSuggestions)
-						.where(
-							and(
-								eq(reviewSuggestions.id, input.suggestionId),
-								eq(reviewSuggestions.storyId, input.storyId),
-								eq(reviewSuggestions.patternThreadId, thread.id)
-							)
-						)
-				: [];
-			if (!edit) return 'not-in-note' as const;
+		if (edit !== undefined && edit?.patternThreadId !== thread.id) {
+			return 'not-in-note' as const;
 		}
 		if (input.waitsItsTurn && isMachine(author)) {
 			const [last] = await tx
@@ -2865,6 +2872,7 @@ export async function clearReviews(
 				id: reviewSuggestions.id,
 				status: reviewSuggestions.status,
 				followsId: reviewSuggestions.followsSuggestionId,
+				patternThreadId: reviewSuggestions.patternThreadId,
 				fresh: after(reviewSuggestions.createdAt)
 			})
 			.from(reviewSuggestions)
@@ -2928,13 +2936,17 @@ export async function clearReviews(
 							)
 						);
 		const talkedSince = new Set(talkedAbout.map((row) => row.suggestionId));
+		// A pass edit whose note sits on a scene in the deleted list stays: its
+		// comments are in that note, which stays with its scene.
+		const liveThreads = new Set(threads.map((thread) => thread.id));
 		const going = clearedSuggestions(
 			suggestions,
 			(suggestion) =>
 				(scope === 'all' || suggestion.status !== 'pending') &&
 				!suggestion.fresh &&
 				!newSince.has(discussed.get(suggestion.id) ?? '') &&
-				!talkedSince.has(suggestion.id)
+				!talkedSince.has(suggestion.id) &&
+				(suggestion.patternThreadId === null || liveThreads.has(suggestion.patternThreadId))
 		);
 		const goingSuggestions = [...going];
 		const goingThreads = threads

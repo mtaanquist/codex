@@ -74,6 +74,7 @@ import {
 import { recordRevision, restoreRevision } from '../../src/lib/server/revisions';
 import {
 	clearReviews,
+	addComment,
 	createSuggestion,
 	decideSuggestion,
 	reopenRejectedSuggestion,
@@ -167,7 +168,8 @@ const KEYS = {
 	image: 41,
 	passEdit: 52,
 	followUpB: 51,
-	followUpA: 53
+	followUpA: 53,
+	passNote: 54
 };
 type Key = keyof typeof KEYS;
 const S = {} as Record<Key, string>;
@@ -191,7 +193,8 @@ const NAMES: Record<Key, string> = {
 	image: 'image',
 	passEdit: 'accepted pass edit',
 	followUpA: 'follow-up A',
-	followUpB: 'follow-up B'
+	followUpB: 'follow-up B',
+	passNote: 'pattern note'
 };
 
 // What a holder takes: a row, or an advisory lock by the text its key hashes.
@@ -216,7 +219,8 @@ const ROWS: { table: string; key: Key }[] = [
 	// Only there when an operation's prepare made them (seedPassEdits).
 	{ table: 'review_suggestions', key: 'passEdit' },
 	{ table: 'review_suggestions', key: 'followUpA' },
-	{ table: 'review_suggestions', key: 'followUpB' }
+	{ table: 'review_suggestions', key: 'followUpB' },
+	{ table: 'review_threads', key: 'passNote' }
 ];
 
 // The advisory locks the write paths take (row-locks.ts, revisions.ts,
@@ -430,7 +434,7 @@ async function seedPassEdits() {
 		.returning({ id: revisions.id });
 	const [note] = await db
 		.insert(reviewThreads)
-		.values({ storyId: S.story, sceneId: S.D })
+		.values({ id: S.passNote, storyId: S.story, sceneId: S.D })
 		.returning({ id: reviewThreads.id });
 	const followUp = (key: Key, word: string) => {
 		const start = scene.bodyMd.indexOf(word);
@@ -820,6 +824,21 @@ const OPS: Op[] = [
 				.where(eq(reviewSuggestions.id, S.followUpB));
 		},
 		run: async (db) => ok(await reopenRejectedSuggestion(db, S.user, S.story, S.followUpB))
+	},
+	{
+		// Locks the edit, then the note thread it is discussed in.
+		name: 'add a comment on a pass edit',
+		prepare: seedPassEdits,
+		run: async (db) =>
+			ok(
+				await addComment(db, {
+					storyId: S.story,
+					threadId: S.passNote,
+					author: { userId: S.user },
+					body: 'Not this one.',
+					suggestionId: S.followUpA
+				})
+			)
 	},
 	{
 		name: 'clear review notes',

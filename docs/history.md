@@ -33,7 +33,13 @@ trash needed nothing. The lock-order harness gained suggestion rows (made
 only by the two operations' prepare steps, under fixed ids) and found the
 undo and clear pair before the fix. Not done: a review page card for a
 follow-up that can no longer be reopened says nothing about why; it simply
-has no Reopen button.
+has no Reopen button. Review of the PR found three more (#2341 to #2343):
+Clear review notes deleted the comments of an edit whose note sat on a
+trashed scene, so it now keeps such an edit; and a comment on a pass edit
+locked the note thread before its foreign key locked the edit, the reverse
+of Clear review notes (a deadlock the harness reproduced once it had that
+step), so the comment now locks the edit first, as deleting a scene for
+good now locks its suggestions first.
 
 Review replies, staging review round 2 (2026-12-08,
 `fix/copyedit-round2-replies` into `staging/assistant-copyedit`, #2321,
