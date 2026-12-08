@@ -62,7 +62,7 @@
 			class="nav-contents-toggle"
 			aria-expanded={settingsContents.open}
 			aria-controls={listId}
-			aria-label={settingsContents.open ? `Hide ${label} sections` : `Show ${label} sections`}
+			aria-label={`${label} sections`}
 			title={settingsContents.open ? 'Hide sections' : 'Show sections'}
 			onclick={() => setSettingsContentsOpen(!settingsContents.open)}
 		>

@@ -346,7 +346,7 @@
 			</SettingsNavItem>
 
 			{#if data.isAdmin}
-				<div class="admin-nav-label">Administration</div>
+				<div class="admin-nav-label">Site admin</div>
 				<a class="nav-item nav-item-out" href={resolve('/admin/[[section]]', {})}>
 					<svg
 						viewBox="0 0 24 24"
@@ -358,7 +358,7 @@
 					>
 						<path d="M12 2 4 5v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V5z" />
 					</svg>
-					<span class="lbl">Admin panel</span>
+					<span class="lbl">Site admin</span>
 					<svg
 						class="nav-out-arrow"
 						viewBox="0 0 24 24"

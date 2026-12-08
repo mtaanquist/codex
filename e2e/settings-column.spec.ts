@@ -93,13 +93,17 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 	expect(first!.y - (item!.y + item!.height)).toBeLessThan(12);
 
 	// The toggle hides the list, and the choice holds on the next page.
-	const toggle = page.getByRole('button', { name: 'Hide Security sections' });
+	const toggle = page.getByRole('button', { name: 'Security sections' });
 	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 	await expect(contents).toBeHidden();
 	await gotoReady(page, '/account/assistant');
 	await expect(page.getByRole('navigation', { name: 'On this page' })).toBeHidden();
-	await page.getByRole('button', { name: 'Show Assistant sections' }).click();
+	const assistantToggle = page.getByRole('button', { name: 'Assistant sections' });
+	await expect(assistantToggle).toHaveAttribute('aria-expanded', 'false');
+	await assistantToggle.click();
+	await expect(assistantToggle).toHaveAttribute('aria-expanded', 'true');
 	await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
 	await gotoReady(page, '/account/security');
 
@@ -108,6 +112,16 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 	await expect(contents).toBeVisible();
 	const row = await contents.getByRole('link', { name: 'Email' }).boundingBox();
 	expect(row!.height).toBeGreaterThanOrEqual(26);
+
+	// On a short window the sidebar overflows and scrolls to its last item.
+	await page.setViewportSize({ width: 1280, height: 600 });
+	const sidebarNav = page.locator('.admin-nav');
+	const overflow = await sidebarNav.evaluate((el) => el.scrollHeight - el.clientHeight);
+	expect(overflow).toBeGreaterThan(0);
+	const last = sidebarNav.locator('a').last();
+	await sidebarNav.evaluate((el) => (el.scrollTop = el.scrollHeight));
+	expect(await sidebarNav.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+	await expect(last).toBeInViewport();
 
 	// Where the sidebar stacks above the content, the list is left out.
 	await page.setViewportSize({ width: 760, height: 900 });

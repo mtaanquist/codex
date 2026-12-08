@@ -7,18 +7,24 @@ export const SETTINGS_CONTENTS_KEY = 'codex-settings-contents';
 
 export const settingsContents = $state<{ open: boolean }>({ open: true });
 
+// The pre-paint attribute hides the list in CSS, so it must follow the state
+// or another tab's reopen would leave this tab's list hidden.
+function applySettingsContents(open: boolean) {
+	settingsContents.open = open;
+	if (open) delete document.documentElement.dataset.settingsContents;
+	else document.documentElement.dataset.settingsContents = 'closed';
+}
+
 export function syncSettingsContents() {
 	try {
-		settingsContents.open = localStorage.getItem(SETTINGS_CONTENTS_KEY) !== 'closed';
+		applySettingsContents(localStorage.getItem(SETTINGS_CONTENTS_KEY) !== 'closed');
 	} catch {
 		// Storage can be blocked; the links stay open then.
 	}
 }
 
 export function setSettingsContentsOpen(open: boolean) {
-	settingsContents.open = open;
-	if (open) delete document.documentElement.dataset.settingsContents;
-	else document.documentElement.dataset.settingsContents = 'closed';
+	applySettingsContents(open);
 	try {
 		if (open) localStorage.removeItem(SETTINGS_CONTENTS_KEY);
 		else localStorage.setItem(SETTINGS_CONTENTS_KEY, 'closed');
