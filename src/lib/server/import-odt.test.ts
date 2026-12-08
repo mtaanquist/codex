@@ -374,6 +374,34 @@ describe('odtToHtml', () => {
 		expect(() => parseXml(`<a>${fewer}</a>`)).not.toThrow();
 	});
 
+	it('writes the paragraphs of a drawn shape after the paragraph it sits in', () => {
+		const html = odtToHtml(
+			content(
+				p(
+					'Before the shape.<draw:custom-shape>' +
+						p('Shape line one') +
+						p('Shape line two') +
+						'</draw:custom-shape>'
+				)
+			),
+			null,
+			none
+		);
+		expect(html).toBe('<p>Before the shape.</p><p>Shape line one</p><p>Shape line two</p>');
+	});
+
+	it("reads Word's drawn horizontal rule as a divider", () => {
+		const html = odtToHtml(
+			content(
+				p('<draw:rect text:anchor-type="as-char" style:rel-width="100%"><text:p/></draw:rect>') +
+					p('<draw:rect style:rel-width="50%"><text:p/></draw:rect>')
+			),
+			null,
+			none
+		);
+		expect(html).toBe('<hr><p></p><p></p>');
+	});
+
 	it('refuses XML that is not an OpenDocument text', () => {
 		expect(() => odtToHtml('<a/>', null, none)).toThrow(XmlError);
 	});

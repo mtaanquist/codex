@@ -378,16 +378,42 @@ type ListState = { open: ListKind | null; itemOpen: boolean };
 
 // Whether a list item holds a heading, directly or in a list inside it. Word
 // documents number their headings through a list, which LibreOffice keeps.
+// Remembered per item, since every level of a nested list asks about the
+// items under it.
+const heldHeadings = new WeakMap<XmlElement, boolean>();
+
 function holdsHeading(item: XmlElement): boolean {
-	return elementChildren(item).some(
-		(c) =>
-			c.name === 'text:h' ||
-			(c.name === 'text:list' &&
-				elementChildren(c).some(
-					(i) => (i.name === 'text:list-item' || i.name === 'text:list-header') && holdsHeading(i)
-				))
+	let held = heldHeadings.get(item);
+	if (held === undefined) {
+		held = elementChildren(item).some(
+			(c) =>
+				c.name === 'text:h' ||
+				(c.name === 'text:list' &&
+					elementChildren(c).some(
+						(i) => (i.name === 'text:list-item' || i.name === 'text:list-header') && holdsHeading(i)
+					))
+		);
+		heldHeadings.set(item, held);
+	}
+	return held;
+}
+
+// A paragraph holding nothing but an empty full-width rectangle: the drawn
+// line Word saves for a horizontal rule, as LibreOffice reads it.
+function drawnRule(paragraph: XmlElement): boolean {
+	const kids = elementChildren(paragraph);
+	return (
+		kids.length === 1 &&
+		kids[0].name === 'draw:rect' &&
+		kids[0].attrs['style:rel-width'] === '100%' &&
+		textContent(kids[0]) === '' &&
+		paragraph.children.every((c) => typeof c !== 'string' || c.trim() === '')
 	);
 }
+
+// Elements that hold paragraphs of their own wherever they sit, such as the
+// text inside a drawn shape.
+const BLOCKS = new Set(['text:p', 'text:h', 'text:list', 'table:table', 'text:section']);
 
 // Whether a list item holds nothing but a list nested in it.
 function onlyNestedList(item: XmlElement): boolean {
@@ -445,14 +471,18 @@ class Converter {
 			case 'text:p': {
 				const style = this.styles.resolve('paragraph', el.attrs['text:style-name']);
 				if (style.hidden) return;
+				if (drawnRule(el)) {
+					out.push('<hr>');
+					return;
+				}
 				const after: string[] = [];
 				const html = this.inline(
 					el,
 					{ bold: style.bold ?? false, italic: style.italic ?? false },
 					after
 				);
-				// An empty paragraph in the "Horizontal Line" style is a drawn
-				// divider, which manuscripts use as a scene break.
+				// An empty paragraph in the "Horizontal Line" style is a divider,
+				// which manuscripts use as a scene break, as is a drawn line.
 				out.push(style.divider && html === '' ? '<hr>' : `<p>${html}</p>`, ...after);
 				return;
 			}
@@ -560,6 +590,11 @@ class Converter {
 				return;
 			}
 			if (SKIP.has(node.name)) return;
+			// Paragraphs inside a paragraph (in a shape or caption) follow it.
+			if (BLOCKS.has(node.name)) {
+				this.block(node, after, { listStyle: undefined, listLevel: 0 });
+				return;
+			}
 			switch (node.name) {
 				case 'text:span': {
 					const style = this.styles.resolve('text', node.attrs['text:style-name']);

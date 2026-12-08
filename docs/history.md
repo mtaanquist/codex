@@ -28,7 +28,8 @@ before it. Embedded objects keep only an `ObjectReplacements/` metafile, so
 those are skipped and pictures are named by their sniffed type; the preview
 counts what was left out. Footnotes are appended as a list, as mammoth does.
 Not handled: flat `.fodt`, `text:c` space counts (a run of spaces becomes one),
-italic switched off inside an italic paragraph.
+italic switched off inside an italic paragraph, and a change of emphasis inside a
+word with no space (markdown cannot say "**a*b****c*" cleanly).
 
 v4.3.0 sync with 4.2.2 (2026-12-08, `chore/v4-3-sync-4-2-2`, #2248). Merging
 main brought the new account sidebar, the Usage and Activity pages and the
