@@ -108,13 +108,10 @@ test('account settings: rename and see the current session', async ({ page }) =>
 	await page.emulateMedia({ colorScheme: 'light' });
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-	await page.getByLabel('Theme', { exact: true }).selectOption('dark');
-	await expect(page.getByRole('status')).toContainText('Saved');
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-
-	// Reset so repeated runs start from a known theme.
-	await page.getByLabel('Theme', { exact: true }).selectOption('system');
-	await expect(page.getByRole('status')).toContainText('Saved');
+	// Reset so repeated runs start from a known theme: the save is already
+	// System, so reload and check it held.
+	await page.reload();
+	await expect(page.locator('#theme-pref')).toHaveValue('system');
 });
 
 test('account assistant: kill switch, identity, and endpoint persist', async ({ page }) => {

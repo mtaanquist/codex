@@ -234,7 +234,11 @@ closed choice is shared by every settings page and kept in localStorage
 so a short window scrolls the whole sidebar. Each group's `.admin-block`
 carries the anchor id (with a `scroll-margin-top` that clears the sticky
 bar). The list and toggle are hidden below 820px wide; the headings are a
-scroll away. Split a section
+scroll away. A parent item with `subroutes` (account Appearance, with
+Display and Editor) lists its pages under it as `.nav-subitem` links; the
+open page takes the active mark and `aria-current="page"`, and the parent
+gets `parent-active`. Do not combine `subroutes` with `contents` on one
+item; give the anchors to the sub-page instead. Split a section
 into its own sidebar item instead when its groups are independent and it
 keeps growing, as Assistant preferences was split out of story and universe
 Details (#1548).
@@ -251,7 +255,7 @@ none adds a second bar.
 
 | Shell | Brand | Path | Tools |
 |---|---|---|---|
-| `.appbar` (author) | links to your library | Library / Universe / Story / Page, each place a menu | Search, Help, Background jobs, Notifications, You (the theme picker is in the account menu) |
+| `.appbar` (author) | links to your library | Library / Universe / Story / Page, each place a menu | Search, Help, Background jobs, Notifications, You (the theme is set under Account > Appearance > Display) |
 | `.appbar.guest` | lockup, not a link | the one story they were sent, plus a "Review only" pill | Theme, Help, "Reviewing as ..." |
 | `.appbar.reader` | links to Codex | the story and its author, as text | Theme, Help |
 | `.appbar.public` | links home | none at all: a signed-out visitor is not anywhere in the library | Theme, Help |
@@ -304,8 +308,8 @@ Tools:
   hint, not an icon. Ctrl+K does the same.
 - The theme is one component, `ThemePicker` (Light / Warm / Dark / System,
   the current choice checked, applied through `setTheme` in `#lib/theme.ts`).
-  In the author bar it is a radio group inside the account menu
-  (`variant="items"`); the guest, reader and public bars have no account
+  The author bar has none: a signed-in writer sets the theme under Account >
+  Appearance > Display. The guest, reader and public bars have no account
   menu, so they carry it as their own small menu button. A signed-in
   viewer's choice persists through the appearance API (so "System" is stored
   as a choice, not as a palette); a signed-out viewer's is kept in
