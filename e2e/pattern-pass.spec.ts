@@ -397,7 +397,8 @@ test('putting back the original is refused once the words were changed', async (
 });
 
 // An accepted suggestion's card on the review page offers Undo, which puts
-// the original back in the open manuscript and the stored scene.
+// the original back in the open manuscript and the stored scene, and then
+// Reopen, which offers the suggestion again.
 test('an accepted suggestion card can be undone', async ({ page }) => {
 	const { name } = await openNote(page);
 	const card = page.locator('.rv-card.sugg').first();
@@ -413,6 +414,14 @@ test('an accepted suggestion card can be undone', async ({ page }) => {
 	await expect
 		.poll(() => sceneBodies(name))
 		.toEqual(['The elf crossed the ford.', 'The elf looked back.']);
+	// Reopen takes the Undo back: the suggestion waits again.
+	await done.getByRole('button', { name: 'Reopen' }).click();
+	await page.getByRole('button', { name: /^Open/ }).click();
+	await expect(
+		page.locator('.rv-card.sugg').filter({ hasText: 'Kara' }).getByRole('button', {
+			name: 'Accept suggestion'
+		})
+	).toBeVisible();
 });
 
 // Wording typed in Edit waits on its step while the writer works another

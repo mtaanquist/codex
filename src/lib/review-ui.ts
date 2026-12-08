@@ -110,9 +110,12 @@ export function insertionFits(
 
 // A change the server made to base (giving stored), as one change to live,
 // the editor's text: base with the writer's unsaved typing since. Null unless
-// the two are apart, with unchanged text between them, so the server's change
-// cannot land on or against anything the writer typed. Used for an accepted
-// edit put back or reworded, which has no mark in the editor to apply at.
+// the two are apart, so the server's change cannot land on anything the
+// writer typed. Used for an accepted edit put back or reworded, which has no
+// mark in the editor to apply at. Typing may touch the change, as the server
+// allows (see reviseAcceptedSuggestion): "very " typed before "swift" is
+// kept, but only while the character next to the change still reads as in
+// base, so "swift" made "swiftest" is not.
 export function changeOverTyping(
 	base: string,
 	live: string,
@@ -124,9 +127,16 @@ export function changeOverTyping(
 	const insert = stored.slice(server.prefix, stored.length - server.suffix);
 	if (live === base) return { from, to, insert };
 	const typed = editSpan(base, live);
-	if (to < typed.prefix) return { from, to, insert };
+	const typedEnd = base.length - typed.suffix;
 	const shift = live.length - base.length;
-	if (from > base.length - typed.suffix) return { from: from + shift, to: to + shift, insert };
+	// Both at one point: which goes first is a guess.
+	if (from === to && typed.prefix === typedEnd && from === typed.prefix) return null;
+	if (to < typed.prefix) return { from, to, insert };
+	if (to === typed.prefix && live.charAt(to) === base.charAt(to)) return { from, to, insert };
+	if (from > typedEnd) return { from: from + shift, to: to + shift, insert };
+	if (from === typedEnd && live.charAt(from + shift - 1) === base.charAt(from - 1)) {
+		return { from: from + shift, to: to + shift, insert };
+	}
 	return null;
 }
 

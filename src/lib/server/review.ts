@@ -893,6 +893,8 @@ export async function clientNotesWaiting(
 }
 
 export const FOLLOW_UP_EXISTS = 'You have already staged a follow-up to that edit.';
+export const FOLLOWED_EDIT_UNDONE =
+	'The writer has put back the original of that edit; there is nothing to follow up.';
 
 export async function createSuggestion(
 	db: Database,
@@ -992,7 +994,7 @@ export async function createSuggestion(
 		}
 	}
 
-	let rows: { id: string }[] | null;
+	let rows: { id: string }[] | null | 'not-followed' | 'followed-up';
 	try {
 		rows = await db.transaction(async (tx) => {
 			await sceneRevisionLock(tx, scene.id);
@@ -1005,6 +1007,30 @@ export async function createSuggestion(
 				.where(eq(scenes.id, scene.id));
 			if (!current || current.deletedAt) return null;
 			if (current.bodyMd !== scene.bodyMd) return [];
+			// Checked again under the lock, which an undo of the followed edit
+			// also takes (it locks the scene row): a re-read that was still
+			// running when the writer put the edit back stages nothing, and two
+			// re-reads of one edit (one per wording) stage one follow-up.
+			if (input.followsSuggestionId) {
+				const [followed] = await tx
+					.select({ status: reviewSuggestions.status, sceneId: reviewSuggestions.sceneId })
+					.from(reviewSuggestions)
+					.where(eq(reviewSuggestions.id, input.followsSuggestionId));
+				if (!followed || followed.status !== 'accepted' || followed.sceneId !== scene.id) {
+					return 'not-followed' as const;
+				}
+				const [twin] = await tx
+					.select({ id: reviewSuggestions.id })
+					.from(reviewSuggestions)
+					.where(
+						and(
+							eq(reviewSuggestions.followsSuggestionId, input.followsSuggestionId),
+							isMachine(input.author) ? writtenBy(reviewSuggestions, input.author) : undefined
+						)
+					)
+					.limit(1);
+				if (twin) return 'followed-up' as const;
+			}
 			const baseRevisionId = await ensureBaseRevision(tx, scene.id, scene.bodyMd);
 			return await tx
 				.insert(reviewSuggestions)
@@ -1031,6 +1057,8 @@ export async function createSuggestion(
 		throw err;
 	}
 	if (!rows) return { ok: false, gone: true, reason: 'That scene does not exist.' };
+	if (rows === 'not-followed') return { ok: false, reason: FOLLOWED_EDIT_UNDONE };
+	if (rows === 'followed-up') return { ok: false, reason: FOLLOW_UP_EXISTS };
 	const [row] = rows;
 	if (!row) {
 		return {
@@ -1080,8 +1108,8 @@ export type SuggestionView = {
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
 	// The writer can change their mind: an accepted edit whose landing was
-	// recorded (see reviseAcceptedSuggestion), or a rejected pattern-note edit
-	// (see reopenRejectedSuggestion).
+	// recorded (see reviseAcceptedSuggestion), or a rejected edit that is a
+	// pattern note's or was put back (see reopenRejectedSuggestion).
 	reopenable: boolean;
 	createdAt: Date;
 	decidedAt: Date | null;
@@ -1131,6 +1159,43 @@ function landedAnchor(
 	);
 }
 
+// Where an accepted edit's new text now sits (a removal: the point it was
+// taken out at), found from where its accept landed. Each accept recorded a
+// revision of its own, and comparing each with the scene as it now reads
+// would cost one full comparison per accept. So a landing is first mapped
+// onto the scene's latest landing (they differ only by what was done between
+// the two accepts) and from there onto the current text, one comparison for
+// the whole scene; only when that fails is it compared with the current text
+// directly.
+function landedSpot(
+	mapper: AnchorMapper,
+	landed: { body: string; start: number },
+	latest: string | null,
+	currentText: string,
+	length: number
+): { start: number; end: number } | null {
+	const step = (from: string, to: string, start: number, end: number) => {
+		if (start < end) return placeSuggestion(mapper, from, to, start, end);
+		const point = mapper.point(from, to, start);
+		return point === null ? null : { start: point, end: point };
+	};
+	const end = landed.start + length;
+	if (latest !== null && latest !== landed.body) {
+		const between = step(landed.body, latest, landed.start, end);
+		const spot = between && step(latest, currentText, between.start, between.end);
+		if (spot) return spot;
+	}
+	return step(landed.body, currentText, landed.start, end);
+}
+
+// Placing accepted edits from their landings has a mapper of its own, with a
+// fifth of the page's budget, so however many accepts a page holds they
+// never use up the comparing its pending edits and comments need.
+const landingBudget = (budget: DiffBudget): DiffBudget => ({
+	...budget,
+	total: Math.ceil(budget.total / 5)
+});
+
 // The mapper is shared with listThreads when both run for the same story, so
 // each scene revision is diffed once for the whole page rather than once per
 // thread and once per suggestion.
@@ -1150,6 +1215,7 @@ export async function listSuggestions(
 			suggestion: reviewSuggestions,
 			baseBody: revisions.bodyMd,
 			appliedBody: applied.bodyMd,
+			appliedAt: applied.createdAt,
 			currentBody: scenes.bodyMd,
 			reviewerName: reviewers.displayName,
 			ownerName: users.displayName
@@ -1179,33 +1245,93 @@ export async function listSuggestions(
 	const assistantName = rows.some((r) => r.suggestion.assistant)
 		? await assistantDisplayName(db, storyId)
 		: 'Assistant';
-	// Compared up front, letting the server answer others between pairs.
+	// Where an accept that recorded its landing put the replacement.
+	const landedOf = (row: (typeof rows)[number]) =>
+		row.appliedBody !== null && row.suggestion.appliedStart !== null
+			? { body: row.appliedBody, start: row.suggestion.appliedStart, at: row.appliedAt }
+			: null;
+	// Each scene's latest landing, the step between an older one and the
+	// current text (see landedSpot).
+	const latest = new Map<string, { body: string; at: Date | null }>();
+	for (const row of rows) {
+		const landed = landedOf(row);
+		if (!landed) continue;
+		const known = latest.get(row.suggestion.sceneId);
+		if (!known || (landed.at && known.at && landed.at > known.at)) {
+			latest.set(row.suggestion.sceneId, { body: landed.body, at: landed.at });
+		}
+	}
+	const landings = createAnchorMapper(landingBudget(mapper.budget));
+	// Compared up front, letting the server answer others between pairs: the
+	// pending edits first, so they have the page's budget before anything else
+	// of this list's.
 	await mapper.prepare(
-		rows.map((row) => [row.appliedBody ?? row.baseBody, row.currentBody] as [string, string])
+		rows
+			.filter((row) => !landedOf(row))
+			.sort(
+				(a, b) =>
+					Number(b.suggestion.status === 'pending') - Number(a.suggestion.status === 'pending')
+			)
+			.map((row) => [row.baseBody, row.currentBody] as [string, string])
 	);
+	await landings.prepare([
+		...[...latest].map(([sceneId, hub]) => {
+			const current = rows.find((row) => row.suggestion.sceneId === sceneId)!.currentBody;
+			return [hub.body, current] as [string, string];
+		}),
+		...rows
+			.filter(landedOf)
+			.reverse()
+			.map(
+				(row) => [row.appliedBody!, latest.get(row.suggestion.sceneId)!.body] as [string, string]
+			)
+	]);
 	return rows.map((row) => {
-		const { rangeStart, rangeEnd, appliedStart } = row.suggestion;
-		// Where an accept that recorded its landing put the replacement.
-		const landed =
-			row.appliedBody !== null && appliedStart !== null
-				? { body: row.appliedBody, start: appliedStart }
-				: null;
+		const { rangeStart, rangeEnd } = row.suggestion;
+		const landed = landedOf(row);
 		// A pending suggestion anchors to where it would apply; a decided one
 		// anchors to where it now sits, so the Done view can point at it.
-		const anchor =
-			row.suggestion.status === 'pending'
-				? placeSuggestion(mapper, row.baseBody, row.currentBody, rangeStart, rangeEnd)
-				: landed
-					? landedAnchor(mapper, landed, row.currentBody, row.suggestion.replacement)
-					: decidedAnchor(
-							mapper,
-							row.suggestion.status,
-							row.baseBody,
-							row.currentBody,
-							rangeStart,
-							rangeEnd,
-							row.suggestion.replacement
-						);
+		let anchor: { start: number; end: number } | null;
+		let position: number | null;
+		if (row.suggestion.status === 'pending') {
+			anchor = placeSuggestion(mapper, row.baseBody, row.currentBody, rangeStart, rangeEnd);
+			position = anchor?.start ?? null;
+		} else {
+			const length = row.suggestion.replacement.length;
+			const spot = landed
+				? landedSpot(
+						landings,
+						landed,
+						latest.get(row.suggestion.sceneId)?.body ?? null,
+						row.currentBody,
+						length
+					)
+				: null;
+			// Without a landing, or when finding it cost more than its budget,
+			// from the text the edit was proposed on; for a landed edit only
+			// when that comparison was made for the page already.
+			const fromBase =
+				!landed ||
+				(!spot &&
+					landings.unchecked(landed.body, row.currentBody, landed.start, landed.start + length) &&
+					mapper.compared(row.baseBody, row.currentBody));
+			if (fromBase) {
+				anchor = decidedAnchor(
+					mapper,
+					row.suggestion.status,
+					row.baseBody,
+					row.currentBody,
+					rangeStart,
+					rangeEnd,
+					row.suggestion.replacement
+				);
+				position = anchor?.start ?? mapper.point(row.baseBody, row.currentBody, rangeStart);
+			} else {
+				// A removal leaves nothing to mark.
+				anchor = spot && length > 0 ? spot : null;
+				position = spot?.start ?? null;
+			}
+		}
 		const isOwner = row.suggestion.authorUserId !== null;
 		const isAssistant = row.suggestion.assistant;
 		const mine = viewer
@@ -1231,13 +1357,7 @@ export async function listSuggestions(
 			status: row.suggestion.status,
 			anchor,
 			anchorLost: row.suggestion.status === 'pending' && anchor === null,
-			position:
-				anchor?.start ??
-				(row.suggestion.status === 'pending'
-					? null
-					: landed
-						? mapper.point(landed.body, row.currentBody, landed.start)
-						: mapper.point(row.baseBody, row.currentBody, rangeStart)),
+			position,
 			...(row.suggestion.status === 'pending' &&
 			anchor === null &&
 			mapper.unchecked(row.baseBody, row.currentBody, rangeStart, rangeEnd)
@@ -1249,7 +1369,8 @@ export async function listSuggestions(
 			reopenable:
 				row.suggestion.status === 'accepted'
 					? row.suggestion.appliedRevisionId !== null
-					: row.suggestion.status === 'rejected' && row.suggestion.patternThreadId !== null,
+					: row.suggestion.status === 'rejected' &&
+						(row.suggestion.appliedRevisionId !== null || row.suggestion.patternThreadId !== null),
 			createdAt: row.suggestion.createdAt,
 			decidedAt: row.suggestion.decidedAt
 		};
@@ -2036,7 +2157,15 @@ export async function decideSuggestion(
 			// both apply; the loser matches no pending row and changes nothing.
 			const decided = await tx
 				.update(reviewSuggestions)
-				.set({ status: 'accepted', decidedByUserId: userId, decidedAt: sql`now()`, replacement })
+				.set({
+					status: 'accepted',
+					decidedByUserId: userId,
+					decidedAt: sql`now()`,
+					replacement,
+					// The proposal, kept while the writer's own wording is in its place,
+					// so a reopen offers it again (see reopenRejectedSuggestion).
+					proposedReplacement: replacement !== current.replacement ? current.replacement : null
+				})
 				.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.status, 'pending')))
 				.returning({ id: reviewSuggestions.id });
 			if (decided.length === 0)
@@ -2049,8 +2178,13 @@ export async function decideSuggestion(
 			// Record the revision in the same transaction so the body change and
 			// its snapshot commit together; a failure here rolls the accept back
 			// rather than leaving an unsnapshotted edit.
+			const ownWording = replacement !== current.replacement;
 			const revision = await recordRevision(tx, 'scene', row.scene.id, newBody, 'suggestion', {
-				label: revisionLabel
+				label: ownWording
+					? revisionLabel
+						? `${revisionLabel}${OWN_WORDING_SUFFIX}`
+						: OWN_WORDING_LABEL
+					: revisionLabel
 			});
 			// Where the replacement landed, so the accept can be reopened.
 			await tx
@@ -2072,6 +2206,14 @@ export async function decideSuggestion(
 export const SCENE_IN_TRASH = 'That scene is in the trash. Restore it first.';
 export const PASSAGE_CHANGED_SINCE_ACCEPT =
 	'This passage has changed since you accepted it. Edit it in the manuscript instead.';
+// History notes on a revision that put the writer's own wording in the text:
+// an accept with it (in Codex, or with an app's name before the suffix), and
+// new wording for an accepted edit.
+const OWN_WORDING_LABEL = 'Your wording';
+const OWN_WORDING_SUFFIX = ', your wording';
+const CHANGED_WORDING_LABEL = 'Changed wording';
+export const REOPEN_OVERLAPS =
+	'Another change waiting on this passage overlaps it. Decide that one first.';
 export const ACCEPTED_BEFORE_REOPEN =
 	'This change cannot be undone from here. Edit it in the manuscript instead.';
 
@@ -2205,21 +2347,20 @@ export async function reviseAcceptedSuggestion(
 			.where(eq(scenes.id, sceneId));
 		await remapMarkerAnchors(tx, sceneId, scene.bodyMd, newBody);
 		const revision = await recordRevision(tx, 'scene', sceneId, newBody, 'suggestion', {
-			label: 'undo' in change ? 'Put back the original' : 'Changed wording'
+			label: 'undo' in change ? 'Put back the original' : CHANGED_WORDING_LABEL
 		});
 		await tx
 			.update(reviewSuggestions)
 			.set(
 				'undo' in change
-					? {
-							status: 'rejected',
-							decidedByUserId: userId,
-							decidedAt: sql`now()`,
-							appliedRevisionId: null,
-							appliedStart: null
-						}
+					? // The landing stays: it marks the edit as put back, which can be
+						// reopened (see reopenRejectedSuggestion).
+						{ status: 'rejected', decidedByUserId: userId, decidedAt: sql`now()` }
 					: {
 							replacement: change.wording,
+							// The first wording replaced is the proposal; later ones are the
+							// writer's own.
+							proposedReplacement: sql`coalesce(${reviewSuggestions.proposedReplacement}, ${reviewSuggestions.replacement})`,
 							decidedByUserId: userId,
 							decidedAt: sql`now()`,
 							appliedRevisionId: revision.id ?? null,
@@ -2227,12 +2368,29 @@ export async function reviseAcceptedSuggestion(
 						}
 			)
 			.where(eq(reviewSuggestions.id, suggestionId));
+		// A follow-up still waiting builds on wording that is no longer there.
+		if ('undo' in change) {
+			await tx
+				.update(reviewSuggestions)
+				.set({ status: 'rejected', decidedByUserId: userId, decidedAt: sql`now()` })
+				.where(
+					and(
+						eq(reviewSuggestions.followsSuggestionId, suggestionId),
+						eq(reviewSuggestions.status, 'pending')
+					)
+				);
+		}
 		return { ok: true, sceneId, bodyMd: newBody, baseHash: textHash(scene.bodyMd) };
 	});
 }
 
-// A rejected edit of a pattern note back to pending, so the guided pass offers
-// it again. Nothing in the text changes: a rejection left it alone.
+// A rejected edit back to pending, so it is offered again: a pattern note's
+// edit (the guided pass), or any edit the writer put back after accepting it
+// (its landing is kept for this). Nothing in the text changes: the edit is not
+// in it. One put back while it held the writer's own wording is offered with
+// the proposal again (proposed_replacement). One whose passage another
+// waiting change overlaps is not reopened, as accepting one would leave the
+// other unplaceable.
 export async function reopenRejectedSuggestion(
 	db: Database,
 	userId: string,
@@ -2242,11 +2400,14 @@ export async function reopenRejectedSuggestion(
 	const [row] = await db
 		.select({
 			suggestion: reviewSuggestions,
+			baseBody: revisions.bodyMd,
+			currentBody: scenes.bodyMd,
 			ownerId: stories.ownerId,
 			sceneDeletedAt: scenes.deletedAt
 		})
 		.from(reviewSuggestions)
 		.innerJoin(scenes, eq(reviewSuggestions.sceneId, scenes.id))
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
 		.innerJoin(stories, eq(reviewSuggestions.storyId, stories.id))
 		.where(
 			and(
@@ -2259,18 +2420,72 @@ export async function reopenRejectedSuggestion(
 		return { ok: false, reason: 'That suggestion does not exist.' };
 	}
 	if (row.sceneDeletedAt) return { ok: false, reason: SCENE_IN_TRASH };
-	if (!row.suggestion.patternThreadId) {
+	if (row.suggestion.status !== 'rejected') {
+		return { ok: false, reason: 'Only a rejected change can be reopened.' };
+	}
+	const putBack = row.suggestion.appliedRevisionId !== null;
+	if (!putBack && !row.suggestion.patternThreadId) {
 		return { ok: false, reason: 'Only the edits of a pattern note can be reopened here.' };
 	}
+	if (await overlapsPending(db, row)) return { ok: false, reason: REOPEN_OVERLAPS };
 	const reopened = await db
 		.update(reviewSuggestions)
-		.set({ status: 'pending', decidedByUserId: null, decidedAt: null })
+		.set({
+			status: 'pending',
+			// The proposal again, where the writer's own wording had replaced it.
+			replacement: sql`coalesce(${reviewSuggestions.proposedReplacement}, ${reviewSuggestions.replacement})`,
+			proposedReplacement: null,
+			decidedByUserId: null,
+			decidedAt: null,
+			appliedRevisionId: null,
+			appliedStart: null
+		})
 		.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.status, 'rejected')))
 		.returning({ id: reviewSuggestions.id });
 	if (reopened.length === 0) {
 		return { ok: false, reason: 'Only a rejected change can be reopened.' };
 	}
 	return { ok: true };
+}
+
+// Whether an edit, placed on its scene as it now reads, overlaps a pending
+// edit there (two insertions at one point count). One that cannot be placed
+// overlaps nothing: it is reopened as lost, and can only be rejected again.
+async function overlapsPending(
+	db: Database,
+	edit: {
+		suggestion: { id: string; sceneId: string; rangeStart: number; rangeEnd: number };
+		baseBody: string;
+		currentBody: string;
+	}
+): Promise<boolean> {
+	const others = await db
+		.select({
+			rangeStart: reviewSuggestions.rangeStart,
+			rangeEnd: reviewSuggestions.rangeEnd,
+			baseBody: revisions.bodyMd
+		})
+		.from(reviewSuggestions)
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewSuggestions.sceneId, edit.suggestion.sceneId),
+				eq(reviewSuggestions.status, 'pending'),
+				ne(reviewSuggestions.id, edit.suggestion.id)
+			)
+		);
+	if (others.length === 0) return false;
+	const mapper = createAnchorMapper(WRITER_DIFF_BUDGET);
+	const place = (baseBody: string, start: number, end: number) =>
+		placeSuggestion(mapper, baseBody, edit.currentBody, start, end);
+	const mine = place(edit.baseBody, edit.suggestion.rangeStart, edit.suggestion.rangeEnd);
+	if (!mine) return false;
+	return others.some((other) => {
+		const at = place(other.baseBody, other.rangeStart, other.rangeEnd);
+		if (!at) return false;
+		if (at.start === mine.start && at.end === mine.end) return true;
+		return at.start < mine.end && mine.start < at.end;
+	});
 }
 
 // The most suggestions one bulk decision takes. A scene rarely holds more

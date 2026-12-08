@@ -304,6 +304,34 @@
 					{/if}
 				{:else}
 					<span class="rv-status rejected"><Icon name="close" size={12} /> Rejected</span>
+					{#if role === 'author' && suggestion.reopenable}
+						<!-- Takes back an Undo or a rejection: the change waits again. -->
+						<form
+							method="POST"
+							action="?/reopenSuggestion"
+							use:enhance={({ cancel }) => {
+								if (deciding) return cancel();
+								deciding = true;
+								return async ({ update }) => {
+									try {
+										await update();
+									} finally {
+										deciding = false;
+									}
+								};
+							}}
+						>
+							<input type="hidden" name="suggestionId" value={suggestion.id} />
+							<button
+								class="btn btn-sm btn-ghost"
+								type="submit"
+								title="Offer this change again"
+								aria-disabled={deciding}
+							>
+								<Icon name="restore" size={13} /> Reopen
+							</button>
+						</form>
+					{/if}
 				{/if}
 			</div>
 		{/if}

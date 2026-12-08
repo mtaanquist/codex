@@ -10,6 +10,33 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Reopen and undo, staging review round 1 (2026-12-08,
+`fix/copyedit-round1-reopen` into `staging/assistant-copyedit`, #2309, #2311).
+Placing accepted edits from their landings cost one full comparison per
+accept against the page's shared budget, so a page with many accepts in an
+edited scene left pending edits and comments unchecked. Accepted edits now
+have a mapper of their own (a fifth of the page's budget), and a landing is
+mapped onto the scene's latest landing first and from there onto the current
+text, so most accepts cost a small comparison and the scene one large one; a
+direct comparison is the fallback, then the base revision when the page
+compared it already. The shared mapper prepares pending edits first. Undo now
+keeps the landing, which marks an edit as put back, so any such edit can be
+reopened from its card (the alternative, a confirmation before Undo, was
+dropped as less consistent with the pass). Migration 0145 adds
+`review_suggestions.proposed_replacement`, the proposal kept while the
+writer's own wording is in the text, so a reopen offers the proposal again. A
+first version read this from the landing revision's history note instead,
+avoiding the migration, but that made UI text into data. Reopening is
+refused while another pending
+edit overlaps the same span. Undo rejects pending follow-ups, and
+`createSuggestion` checks under the scene lock that the followed edit is
+still accepted and has no follow-up yet. `changeOverTyping` now lets typing
+touch the change, as the server does, while the characters beside it are
+unchanged. Wording from the review page's forms is turned to \n line breaks.
+The refusal of rejects on a trashed scene stays, documented in
+`assistant.md`. Deferred: pending follow-ups of an edit given new wording
+stay as they are.
+
 Discussing a pass edit with the Assistant (2026-12-08,
 `feat/discuss-pass-edit` into `staging/assistant-copyedit`, #2275). Every
 Assistant reply in a review thread now runs as a background job (decided by

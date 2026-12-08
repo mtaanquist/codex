@@ -1,0 +1,1 @@
+ALTER TABLE "review_suggestions" ADD COLUMN "proposed_replacement" text;

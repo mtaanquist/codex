@@ -26,6 +26,9 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'review-reopen-test-secret';
 
 const {
 	ACCEPTED_BEFORE_REOPEN,
+	FOLLOW_UP_EXISTS,
+	FOLLOWED_EDIT_UNDONE,
+	REOPEN_OVERLAPS,
 	PASSAGE_CHANGED_SINCE_ACCEPT,
 	SCENE_IN_TRASH,
 	SUGGESTION_CHANGED,
@@ -194,11 +197,9 @@ describe('putting back the original', () => {
 		expect(result).toMatchObject({ ok: true, sceneId, bodyMd: BODY, baseHash: textHash(ACCEPTED) });
 		expect(await sceneBody()).toBe(BODY);
 		const found = await row(id);
-		expect(found).toMatchObject({
-			status: 'rejected',
-			appliedRevisionId: null,
-			appliedStart: null
-		});
+		// The landing stays, marking it as put back, so it can be reopened.
+		expect(found.status).toBe('rejected');
+		expect(found.appliedRevisionId).not.toBeNull();
 		const [latest] = await db
 			.select()
 			.from(revisions)
@@ -436,6 +437,136 @@ describe('reopening a rejected edit', () => {
 		expect(await reopenRejectedSuggestion(db, authorId, storyId, loose)).toMatchObject({
 			ok: false
 		});
+	});
+});
+
+describe('reopening an edit that was put back', () => {
+	it('offers any edit put back with Undo again, also one outside a pattern note', async () => {
+		const id = await accepted('quick', 'swift', true);
+		expect(await undo(id)).toMatchObject({ ok: true });
+		const [view] = await listSuggestions(db, storyId);
+		expect(view).toMatchObject({ status: 'rejected', reopenable: true });
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
+		expect(await row(id)).toMatchObject({
+			status: 'pending',
+			appliedRevisionId: null,
+			appliedStart: null
+		});
+		expect(await sceneBody()).toBe(BODY);
+		// Accepted again, from the start.
+		expect(await decideSuggestion(db, authorId, storyId, id, true)).toMatchObject({ ok: true });
+		expect(await sceneBody()).toBe(ACCEPTED);
+	});
+
+	it('still refuses an edit outside a pattern note that was rejected outright', async () => {
+		const id = await stage('quick', 'swift', true);
+		await decideSuggestion(db, authorId, storyId, id, false);
+		const [view] = await listSuggestions(db, storyId);
+		expect(view.reopenable).toBe(false);
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toMatchObject({ ok: false });
+	});
+
+	it('offers the proposal again after an accept in the writer own wording', async () => {
+		const id = await stage('quick', 'swift');
+		const seen = await stampOf(id);
+		expect(await decideSuggestion(db, authorId, storyId, id, true, 'nimble', seen)).toMatchObject({
+			ok: true
+		});
+		expect(await row(id)).toMatchObject({ replacement: 'nimble', proposedReplacement: 'swift' });
+		const [landing] = await db
+			.select({ label: revisions.label })
+			.from(revisions)
+			.where(eq(revisions.id, (await row(id)).appliedRevisionId!));
+		expect(landing.label).toBe('Your wording');
+		expect(await undo(id)).toMatchObject({ ok: true });
+		const [view] = await listSuggestions(db, storyId);
+		expect(view.reopenable).toBe(true);
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
+		expect(await row(id)).toMatchObject({
+			status: 'pending',
+			replacement: 'swift',
+			proposedReplacement: null
+		});
+	});
+
+	it('offers the proposal again after new wording, however many times reworded', async () => {
+		const id = await accepted();
+		expect((await row(id)).proposedReplacement).toBeNull();
+		expect(await reword(id, 'nimble')).toMatchObject({ ok: true });
+		expect(await reword(id, 'fleet')).toMatchObject({ ok: true });
+		expect(await row(id)).toMatchObject({ replacement: 'fleet', proposedReplacement: 'swift' });
+		expect(await undo(id)).toMatchObject({ ok: true });
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
+		expect(await row(id)).toMatchObject({ replacement: 'swift', proposedReplacement: null });
+	});
+
+	it('keeps nothing aside for an accept as proposed, wording sent or not', async () => {
+		const id = await stage('quick', 'swift');
+		const seen = await stampOf(id);
+		expect(await decideSuggestion(db, authorId, storyId, id, true, 'swift', seen)).toMatchObject({
+			ok: true
+		});
+		expect((await row(id)).proposedReplacement).toBeNull();
+		expect(await undo(id)).toMatchObject({ ok: true });
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
+		expect((await row(id)).replacement).toBe('swift');
+	});
+
+	it('refuses while another waiting change overlaps the passage', async () => {
+		const id = await stage('quick brown', 'swift tan');
+		await decideSuggestion(db, authorId, storyId, id, false);
+		const other = await stage('brown', 'tan');
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({
+			ok: false,
+			reason: REOPEN_OVERLAPS
+		});
+		// One elsewhere in the scene is no reason to refuse.
+		await decideSuggestion(db, authorId, storyId, other, false);
+		await stage('lazy', 'sleepy');
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
+	});
+});
+
+describe('follow-ups of an edit that was put back', () => {
+	async function followUp(follows: string, word: string, replacement: string) {
+		const start = (await sceneBody()).indexOf(word);
+		return createSuggestion(db, {
+			storyId,
+			sceneId,
+			author: { assistant: true },
+			range: { start, end: start + word.length },
+			replacement,
+			patternThreadId: (await row(follows)).patternThreadId!,
+			followsSuggestionId: follows
+		});
+	}
+
+	it('rejects a follow-up still waiting when the edit is put back', async () => {
+		const id = await accepted();
+		const made = await followUp(id, 'lazy', 'sleepy');
+		if (!made.ok) throw new Error(made.reason);
+		expect(await undo(id)).toMatchObject({ ok: true });
+		expect((await row(made.suggestionId)).status).toBe('rejected');
+	});
+
+	it('stages none once the edit is put back, as a re-read still running would', async () => {
+		const id = await accepted();
+		expect(await undo(id)).toMatchObject({ ok: true });
+		expect(await followUp(id, 'lazy', 'sleepy')).toEqual({
+			ok: false,
+			reason: FOLLOWED_EDIT_UNDONE
+		});
+	});
+
+	it('stages one follow-up per edit, as two re-reads of one edit would try', async () => {
+		const id = await accepted();
+		const [first, second] = await Promise.all([
+			followUp(id, 'lazy', 'sleepy'),
+			followUp(id, 'brown', 'tan')
+		]);
+		const results = [first, second];
+		expect(results.filter((r) => r.ok)).toHaveLength(1);
+		expect(results.find((r) => !r.ok)).toEqual({ ok: false, reason: FOLLOW_UP_EXISTS });
 	});
 });
 
