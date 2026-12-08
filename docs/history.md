@@ -10,6 +10,30 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review and index staging, review round 3 (2026-12-08, `fix/round3-review`,
+part of #2187). The owner kept the multi-pass resume and had it patched; a
+single-pass redesign (closed PR #2203) was turned down, and only its smaller
+pieces were borrowed. An edit after a budget stop still starts the count over,
+but the fresh pass was no longer shown the notes the writer had rejected or
+resolved from the stopped passes, so it could raise them again. The start of
+the stop sequence is now kept on its own (`stopSequenceStart`, jsonb, no
+migration), survives the reset, and the fresh pass gets the full budget with
+the turned-down notes since that start (`turnedDownSince`); it is dropped once
+a pass finishes without a stop, and rows saved before it fall back to the
+reviewed-at stamp. A pass that failed after a stop used to clear the count, so
+the continuation that retried the failed scene got a fresh 192-call pass and
+two more; a failed scene now keeps its count and sequence start, and
+`carryForward` keeps its reviewed-at stamp so the count still resets on an
+edit. The turned-down list is capped at the newest 40 of each kind
+(`TURNED_DOWN_CAP`). The cross-scene confirm rounds now count notes staged
+before any error: the whole round loop, passage lookups included, records its
+running count against the error (`keepNotesStagedBefore`), and the pattern fix
+rounds count them on every error, saving before a cancel rethrows. The prompt
+says "tool calls" rather than "lookups", and leaves out the "already strong"
+invitation after a stop or when turned-down notes are listed. A pass the spend
+cap interrupts, or one that fails, is still not counted toward the bound; the
+design doc now says so, since each needs the writer to run the review again.
+
 Automatic indexing gets its own setting (2026-12-08, `feat/auto-index-setting`,
 part of #2185, the recommended redesign, awaiting the owner's answer). Three
 review rounds kept finding medium defects in the upgrade handling, nearly all

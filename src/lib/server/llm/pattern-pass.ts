@@ -789,10 +789,15 @@ export async function runPatternPass(
 						});
 					}
 				} catch (err) {
-					if (opts.signal?.aborted) throw err;
+					// What the round staged before it stopped stays on the scene.
+					notes += notesStagedBefore(err);
+					if (opts.signal?.aborted) {
+						// So the run's count, taken from the last save, has them.
+						await save();
+						throw err;
+					}
 					// Left unmarked, so a continued run asks about this scene again.
 					if (err instanceof SpendCapError) {
-						notes += notesStagedBefore(err);
 						capped = true;
 						break units;
 					}

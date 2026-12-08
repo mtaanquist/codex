@@ -13,7 +13,8 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'review-progress-test-secret'
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 
 const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
-const { reviewStoryScenes } = await import('../../src/lib/server/llm/scene-review');
+const { reviewStoryScenes, TURNED_DOWN_CAP } =
+	await import('../../src/lib/server/llm/scene-review');
 const {
 	adoptCappedRun,
 	loadReviewRun,
@@ -479,6 +480,34 @@ const stagedComments = async () =>
 		.sort();
 
 describe('the tool budget of a scene pass (#2187)', () => {
+	const note = (storyId: string, sceneId: string, body: string) =>
+		createThread(db, { storyId, sceneId, anchor: null, author: { assistant: true }, body });
+	const resolveNote = (body: string) =>
+		pool.query(
+			`update review_threads set resolved_at = now() where id in
+				(select thread_id from review_comments where body_md = $1)`,
+			[body]
+		);
+	const rejectedEdit = async (storyId: string, sceneId: string, replacement = 'Text') => {
+		const edit = await createSuggestion(db, {
+			storyId,
+			sceneId,
+			author: { assistant: true },
+			range: { start: 0, end: 4 },
+			replacement
+		});
+		if (!edit.ok) throw new Error(edit.reason);
+		await pool.query(`update review_suggestions set status = 'rejected' where id = $1`, [
+			edit.suggestionId
+		]);
+	};
+	const dbNow = async (offset = '0 seconds') =>
+		(
+			await pool.query<{ at: string }>(`select (clock_timestamp() - $1::interval)::text as at`, [
+				offset
+			])
+		).rows[0].at;
+
 	it('gives a full review room for each area it checks', async () => {
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);
@@ -510,8 +539,8 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		);
 
 		expect(passes).toHaveLength(2);
-		expect(asked(passes[0])).not.toContain('ran out of lookups');
-		expect(asked(passes[1])).toContain('ran out of lookups');
+		expect(asked(passes[0])).not.toContain('ran out of tool calls');
+		expect(asked(passes[1])).toContain('ran out of tool calls');
 		expect(asked(passes[1])).toContain(`[comment] ${wanted[0]}`);
 		expect(await stagedComments()).toEqual(wanted);
 		expect(result.failures).toEqual([]);
@@ -520,6 +549,8 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		const run = await loadReviewRun(db, 'budget-1');
 		expect(run?.completed).toEqual([sceneId]);
 		expect(run?.budgetStops).toEqual({});
+		// Finished without a stop, so nothing is left to carry.
+		expect(run?.stopSequenceStart).toEqual({});
 	});
 
 	it('a continuation carries on with a scene that stopped on the budget', async () => {
@@ -658,6 +689,7 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		const run = await loadReviewRun(db, 'budget-abort');
 		expect(run?.completed).toEqual([]);
 		expect(run?.budgetStops).toEqual({ [sceneId]: 1 });
+		expect(run?.stopSequenceStart).toEqual({ [sceneId]: run?.reviewedAt?.[sceneId] });
 		expect(run?.notes).toBe(8);
 	});
 
@@ -692,13 +724,13 @@ describe('the tool budget of a scene pass (#2187)', () => {
 
 		// Passes two and three of three, the first of them told to carry on.
 		expect(passes).toHaveLength(2);
-		expect(asked(passes[0])).toContain('ran out of lookups');
+		expect(asked(passes[0])).toContain('ran out of tool calls');
 		expect(result.notes).toBe(24);
 		expect(result.failures[0].message).toContain('Stopped early');
 		expect(await stagedComments()).toEqual(wanted.slice(0, 24));
 	});
 
-	it('a pass that fails after a stopped one clears the count and lists the scene', async () => {
+	it('a pass that fails after a stopped one keeps the count and lists the scene', async () => {
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);
 		const { provider: p, passes } = noteReviewer(sceneId, notesList(100), 4, (_req, count) => {
@@ -720,7 +752,53 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		const run = await loadReviewRun(db, 'budget-throw');
 		expect(run?.failedScenes).toEqual([sceneId]);
 		expect(run?.completed).toEqual([sceneId]);
-		expect(run?.budgetStops).toEqual({});
+		// No edit happened, so the failure does not start the count over.
+		expect(run?.budgetStops).toEqual({ [sceneId]: 1 });
+		expect(run?.stopSequenceStart).toEqual({ [sceneId]: run?.reviewedAt?.[sceneId] });
+	});
+
+	it('a continuation retries a failed scene at its count and shows its turned-down notes', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const stamp = await dbNow();
+		// What the stopped pass left: one note still open, one resolved since,
+		// and a rejected edit.
+		await note(storyId, sceneId, 'Note 001.');
+		await note(storyId, sceneId, 'The gate is open here.');
+		await resolveNote('The gate is open here.');
+		await rejectedEdit(storyId, sceneId);
+		await saveReviewRun(db, {
+			jobId: 'failed-capped',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId }),
+				phase: 'scenes',
+				total: 1,
+				capped: true,
+				completed: [sceneId],
+				failed: 1,
+				failedScenes: [sceneId],
+				reviewedAt: { [sceneId]: stamp },
+				budgetStops: { [sceneId]: 1 },
+				stopSequenceStart: { [sceneId]: stamp }
+			}
+		});
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(100), 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'failed-next' },
+			{ provider: p }
+		);
+
+		// Passes two and three of three, not a fresh three.
+		expect(passes).toHaveLength(2);
+		const first = asked(passes[0]);
+		expect(first).toContain('ran out of tool calls');
+		expect(first).toContain('- [comment] The gate is open here.');
+		expect(first).toContain('- [suggested edit] replace "Body" with "Text"');
+		expect(first).not.toContain('already strong');
+		expect(result.failures[0].message).toContain('Stopped early');
 	});
 
 	it('a continuation starts the count over for a scene edited since its stopped pass', async () => {
@@ -744,13 +822,148 @@ describe('the tool budget of a scene pass (#2187)', () => {
 				scope: 'scope-2187',
 				capped: true,
 				reviewedAt: { [edited]: stamp, [untouched]: stamp },
-				budgetStops: { [edited]: 2, [untouched]: 1 }
+				budgetStops: { [edited]: 2, [untouched]: 1 },
+				stopSequenceStart: { [edited]: stamp, [untouched]: stamp }
 			}
 		});
 
 		const adopted = await adoptCappedRun(db, { userId, scope: 'scope-2187' });
 
 		expect(adopted?.budgetStops).toEqual({ [untouched]: 1 });
+		// The start of the sequence outlives the reset.
+		expect(adopted?.stopSequenceStart).toEqual({ [edited]: stamp, [untouched]: stamp });
+	});
+
+	it('an edit after a stop still shows the turned-down notes to a fresh full-budget pass', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const stamp = await dbNow();
+		await note(storyId, sceneId, 'The gate is open here.');
+		await resolveNote('The gate is open here.');
+		await rejectedEdit(storyId, sceneId);
+		// The writer edits the scene after the stopped passes.
+		await pool.query(
+			`update scenes set updated_at = $1::timestamptz + interval '1 second' where id = $2`,
+			[stamp, sceneId]
+		);
+		await saveReviewRun(db, {
+			jobId: 'edited-capped',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId, categories: ['mechanics', 'prose'] }),
+				phase: 'scenes',
+				total: 1,
+				capped: true,
+				reviewedAt: { [sceneId]: stamp },
+				budgetStops: { [sceneId]: 2 },
+				stopSequenceStart: { [sceneId]: stamp }
+			}
+		});
+		const wanted = notesList(100);
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 10);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose'], jobId: 'edited-next' },
+			{ provider: p }
+		);
+
+		// Two areas' 128 calls, so one pass stages all 100.
+		expect(passes).toHaveLength(1);
+		expect(result.notes).toBe(100);
+		expect(result.failures).toEqual([]);
+		const first = asked(passes[0]);
+		expect(first).not.toContain('ran out of tool calls');
+		expect(first).toContain('The writer rejected or resolved these notes');
+		expect(first).toContain('- [comment] The gate is open here.');
+		expect(first).toContain('- [suggested edit] replace "Body" with "Text"');
+		expect(first).not.toContain('already strong');
+		const run = await loadReviewRun(db, 'edited-next');
+		expect(run?.budgetStops ?? {}).toEqual({});
+		expect(run?.stopSequenceStart).toEqual({});
+	});
+
+	it('lists only the newest turned-down notes of each kind', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const count = TURNED_DOWN_CAP + 5;
+		const stamp = await dbNow('2 hours');
+		await pool.query(
+			`update scenes set updated_at = $1::timestamptz - interval '1 second' where id = $2`,
+			[stamp, sceneId]
+		);
+		const label = (i: number) => String(i).padStart(2, '0');
+		for (let i = 1; i <= count; i++) {
+			await note(storyId, sceneId, `Gone ${label(i)}.`);
+			await rejectedEdit(storyId, sceneId, `Edit ${label(i)}`);
+		}
+		await pool.query(`update review_threads set resolved_at = now()`);
+		// Number i staged i minutes after the first, all after the stamp, so the
+		// order is certain.
+		await pool.query(
+			`update review_threads t set created_at = now() - make_interval(mins => $1 - substring(c.body_md from 'Gone ([0-9]+)')::int)
+				from review_comments c where c.thread_id = t.id`,
+			[count]
+		);
+		await pool.query(
+			`update review_suggestions set created_at = now() - make_interval(mins => $1 - substring(replacement from 'Edit ([0-9]+)')::int)`,
+			[count]
+		);
+		await saveReviewRun(db, {
+			jobId: 'cap-turned-down',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId }),
+				phase: 'scenes',
+				total: 1,
+				reviewedAt: { [sceneId]: stamp },
+				budgetStops: { [sceneId]: 1 },
+				stopSequenceStart: { [sceneId]: stamp }
+			}
+		});
+		const { provider: p, passes } = noteReviewer(sceneId, [], 4);
+		await reviewStoryScenes(db, { userId, storyId, jobId: 'cap-turned-down' }, { provider: p });
+
+		const prompt = asked(passes[0]);
+		for (let i = 1; i <= count; i++) {
+			const listed = i > count - TURNED_DOWN_CAP;
+			expect(prompt.includes(`[comment] Gone ${label(i)}.`)).toBe(listed);
+			expect(prompt.includes(`with "Edit ${label(i)}"`)).toBe(listed);
+		}
+	});
+
+	it('still resumes a row saved before the sequence start was kept', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const stamp = await dbNow();
+		await note(storyId, sceneId, 'The gate is open here.');
+		await resolveNote('The gate is open here.');
+		await saveReviewRun(db, {
+			jobId: 'old-row',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId }),
+				phase: 'scenes',
+				total: 1,
+				reviewedAt: { [sceneId]: stamp },
+				budgetStops: { [sceneId]: 1 }
+			}
+		});
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(12), 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'old-row' },
+			{ provider: p }
+		);
+
+		// Passes two and three; the turned-down notes are listed from the
+		// reviewed-at stamp instead.
+		expect(passes).toHaveLength(2);
+		expect(asked(passes[0])).toContain('- [comment] The gate is open here.');
+		expect(result.failures).toEqual([]);
+		expect(await stagedComments()).toHaveLength(13);
 	});
 
 	it("gives a later pass of a full review one area's budget", async () => {
@@ -801,8 +1014,8 @@ describe('the tool budget of a scene pass (#2187)', () => {
 
 		// A fresh first pass, then one that carries on, as for a new scene.
 		expect(passes).toHaveLength(2);
-		expect(asked(passes[0])).not.toContain('ran out of lookups');
-		expect(asked(passes[1])).toContain('ran out of lookups');
+		expect(asked(passes[0])).not.toContain('ran out of tool calls');
+		expect(asked(passes[1])).toContain('ran out of tool calls');
 		expect(result.failures).toEqual([]);
 		expect(await stagedComments()).toEqual(wanted);
 	});
@@ -869,14 +1082,14 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		const first = asked(passes[0]);
 		// The older open note is prior, but not a reason to carry on.
 		expect(first).toContain('[comment] Older open note.');
-		expect(first).not.toContain('ran out of lookups');
+		expect(first).not.toContain('ran out of tool calls');
 		expect(first).toContain('The writer rejected or resolved these notes');
 		expect(first).toContain('- [comment] The gate is open here.');
 		expect(first).toContain('- [suggested edit] replace "Body" with "Text"');
 		expect(first).not.toContain('Older resolved note.');
 		expect(first).not.toContain('Other scene note.');
 		// The second pass carries on from the first one's open notes.
-		expect(asked(passes[1])).toContain('ran out of lookups');
+		expect(asked(passes[1])).toContain('ran out of tool calls');
 	});
 
 	it('counts the notes a pass staged before a cancel', async () => {
@@ -937,5 +1150,124 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		expect(result.notes).toBe(4);
 		expect((await loadReviewRun(db, 'fail-notes'))?.notes).toBe(4);
 		expect(await stagedComments()).toHaveLength(4);
+	});
+
+	it('counts the notes the cross-scene pass staged before it failed', async () => {
+		const storyId = await seedStory(2);
+		const [one, two] = await sceneIds(storyId);
+		const p: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				const text = asked(req.messages);
+				if (text.includes('survey stage of the cross-scene continuity pass')) {
+					return {
+						content: JSON.stringify([
+							{ sceneIds: [one, two], claim: 'The gate moves.' },
+							{ sceneIds: [one, two], claim: 'The bell changes.' }
+						]),
+						toolCalls: []
+					};
+				}
+				if (!text.includes('confirm stage of the continuity pass')) {
+					return { content: 'no notes', toolCalls: [] };
+				}
+				const gate = text.includes('The gate moves.');
+				// The second round stages its note, then its next request fails.
+				if (req.messages.some((m) => m.role === 'tool')) {
+					if (!gate) throw new Error('The endpoint refused the request.');
+					return { content: 'Done.', toolCalls: [] };
+				}
+				return {
+					content: '',
+					toolCalls: [
+						{
+							id: gate ? 'c1' : 'c2',
+							name: 'leave_comment',
+							arguments: JSON.stringify({
+								sceneId: two,
+								comment: gate ? 'The gate is open here.' : 'The bell is silver here.'
+							})
+						}
+					]
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose', 'lore'], jobId: 'cross-fail' },
+			{ provider: p }
+		);
+
+		expect(result.failures.map((f) => f.message)).toEqual([
+			'The cross-scene pass failed: The endpoint refused the request.'
+		]);
+		expect(await stagedComments()).toEqual(['The bell is silver here.', 'The gate is open here.']);
+		expect(result.notes).toBe(2);
+		expect((await loadReviewRun(db, 'cross-fail'))?.notes).toBe(2);
+	});
+
+	it('counts the notes the cross-scene pass staged before a cancel between its rounds', async () => {
+		const storyId = await seedStory(2);
+		const [one, two] = await sceneIds(storyId);
+		const controller = new AbortController();
+		const p: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				const text = asked(req.messages);
+				if (text.includes('survey stage of the cross-scene continuity pass')) {
+					return {
+						content: JSON.stringify([
+							{ sceneIds: [one, two], claim: 'The gate moves.' },
+							{ sceneIds: [one, two], claim: 'The bell changes.' }
+						]),
+						toolCalls: []
+					};
+				}
+				if (!text.includes('confirm stage of the continuity pass')) {
+					return { content: 'no notes', toolCalls: [] };
+				}
+				// The first round stages its note and finishes; the writer cancels
+				// before the second starts.
+				if (req.messages.some((m) => m.role === 'tool')) {
+					controller.abort();
+					return { content: 'Done.', toolCalls: [] };
+				}
+				return {
+					content: '',
+					toolCalls: [
+						{
+							id: 'c1',
+							name: 'leave_comment',
+							arguments: JSON.stringify({ sceneId: two, comment: 'The gate is open here.' })
+						}
+					]
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const result = await reviewStoryScenes(
+			db,
+			{
+				userId,
+				storyId,
+				categories: ['mechanics', 'prose', 'lore'],
+				jobId: 'cross-abort',
+				signal: controller.signal
+			},
+			{ provider: p }
+		);
+
+		expect(result.aborted).toBe(true);
+		expect(await stagedComments()).toEqual(['The gate is open here.']);
+		expect(result.notes).toBe(1);
 	});
 });

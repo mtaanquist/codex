@@ -1860,22 +1860,36 @@ all (`MAX_BUDGET_PASSES`). The count is kept in the state (`budgetStops`) and
 the scene stays out of the completed list until it finishes, so a retry or a
 continuation that picks the run up part-way carries on with it under the same
 bound. A later pass is shown the notes still open on the scene and, while one
-from the stopped passes is still open, told the last pass ran out of lookups
-and to carry on with what it had not covered; if the writer has decided all of
-those, it gets the usual wording. It is also shown the notes the stopped passes
-staged that the writer has since rejected or resolved. The reviewed-at stamp
-is the first pass's for the whole sequence, and a retry or a continuation drops
-the count of a scene edited since then, so the bound is per edit: accepting one
-of the scene's suggestions and continuing starts the count over. A pass that
-stopped without staging anything, or a scene's third stopped pass, is reported
-as stopped early. A focused or full pass asks for 64 tool calls per area it
-checks (192 for a full review, under the gateway's 200); a later pass asks for
-one area's 64. The gateway takes the larger of that and the account limit L,
-so a full-review scene's worst case is max(192, L) + 2 x max(64, L) calls,
-halved under the minimal tool profile. Notes a scene pass staged before it
-threw (the spend cap, a cancel, a refusal, a provider failure) stay on the
-scene and count toward the run's total (`notesStagedBefore`); the consistency
-confirm rounds and the pattern fix rounds count them only at the spend cap.
+from the stopped passes is still open, told the last pass ran out of tool
+calls and to carry on with what it had not covered; if the writer has decided
+all of those, it gets the usual wording. It is also shown the notes the stopped
+passes staged that the writer has since rejected or resolved, newest first and
+at most 40 of each kind (`TURNED_DOWN_CAP`), and is not invited to say the
+scene is already strong. The reviewed-at stamp is the first pass's for the
+whole sequence, and a retry or a continuation drops the count of a scene
+edited since then, so the bound is per edit: accepting one of the scene's
+suggestions and continuing starts the count over. The start of the sequence
+is kept apart (`stopSequenceStart`) and survives that reset, so the fresh pass
+gets the full budget but is still shown the notes from the stopped passes the
+writer turned down; it is dropped once a pass on the scene finishes without a
+stop. A row saved before it was kept falls back to the reviewed-at stamp. A
+pass that fails after a stop keeps the count and the sequence start, and the
+continuation that reviews the failed scene again carries on from them rather
+than starting over. A pass that stopped without staging anything, or a scene's
+third stopped pass, is reported as stopped early. A focused or full pass asks
+for 64 tool calls per area it checks (192 for a full review, under the
+gateway's 200); a later pass asks for one area's 64. The gateway takes the
+larger of that and the account limit L, so a full-review scene's worst case is
+max(192, L) + 2 x max(64, L) calls, halved under the minimal tool profile. A
+pass the spend cap interrupts, or one that fails, is not counted toward
+`MAX_BUDGET_PASSES`; after each such stop the scene is not tried again until
+the writer runs the review again, so the calls those passes spend stay bounded
+too. Notes a pass
+staged before it threw (the spend cap, a cancel, a refusal, a provider
+failure) stay on the scene and count toward the run's total
+(`notesStagedBefore`). The same holds for the consistency confirm rounds,
+where a stop between rounds or in a passage lookup keeps the earlier rounds'
+notes (`keepNotesStagedBefore`), and for the pattern fix rounds.
 
 A copyedit capped
 under the key from before v3.21.3 (no categories in it) is not continued; it

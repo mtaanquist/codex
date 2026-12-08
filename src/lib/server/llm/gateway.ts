@@ -768,12 +768,18 @@ async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise
 	try {
 		return await agentLoop(db, p, req, progress);
 	} catch (err) {
-		if (typeof err === 'object' && err !== null) stagedBeforeError.set(err, progress.notes);
+		keepNotesStagedBefore(err, progress.notes);
 		throw err;
 	}
 }
 
 const stagedBeforeError = new WeakMap<object, number>();
+
+// Records notes against an error on its way out, for a caller that runs several
+// agent loops and rethrows: its own count so far plus the failing loop's.
+export function keepNotesStagedBefore(err: unknown, notes: number): void {
+	if (typeof err === 'object' && err !== null) stagedBeforeError.set(err, notes);
+}
 
 // How many review notes the agent loop had staged before it threw this error.
 // Read once: the entry goes, so the same error cannot be counted twice.

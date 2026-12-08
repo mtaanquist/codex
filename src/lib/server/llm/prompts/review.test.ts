@@ -197,11 +197,15 @@ describe('buildReviewMessage', () => {
 		expect(message).toContain('If you have nothing new to add, leave no notes.');
 	});
 
-	it('tells a pass after one that ran out of lookups to carry on from its notes (#2187)', () => {
+	it('tells a pass after one that ran out of tool calls to carry on from its notes (#2187)', () => {
 		const prior = [{ kind: 'comment' as const, body: 'The flashback timing is unclear.' }];
 		const args = [false, false, IN_CONTEXT, NO_LANGUAGE, NO_PREFERENCES] as const;
-		const message = buildReviewMessage({ id: 's1', title: null }, prior, [], ...args, true);
-		expect(message).toContain('ran out of lookups before it finished');
+		const message = buildReviewMessage({ id: 's1', title: null }, prior, [], ...args, {
+			carryOn: true,
+			stopped: true
+		});
+		expect(message).toContain('ran out of tool calls before it finished');
+		expect(message).not.toContain('lookups');
 		expect(message).toContain('- [comment] The flashback timing is unclear.');
 		expect(message).toContain('Carry on with the parts of the scene');
 		expect(message).toContain('Do not repeat or rephrase these notes');
@@ -209,10 +213,14 @@ describe('buildReviewMessage', () => {
 		expect(message).toContain('still open on this scene, including the ones that pass left');
 		expect(message).toContain('If you have nothing new to add, leave no notes.');
 		expect(message).not.toContain('reviewed this scene before');
-		// With no notes left open there is nothing to carry on from.
-		const empty = buildReviewMessage({ id: 's1', title: null }, [], [], ...args, true);
-		expect(empty).not.toContain('ran out of lookups');
-		expect(empty).toContain('already strong');
+		// With no notes left open there is nothing to carry on from, and no
+		// invitation to praise the scene either.
+		const empty = buildReviewMessage({ id: 's1', title: null }, [], [], ...args, {
+			carryOn: true,
+			stopped: true
+		});
+		expect(empty).not.toContain('ran out of tool calls');
+		expect(empty).not.toContain('already strong');
 	});
 
 	it('lists the notes the writer turned down after a stopped pass', () => {
@@ -221,17 +229,14 @@ describe('buildReviewMessage', () => {
 			{ kind: 'comment' as const, body: 'The gate is open here.' },
 			{ kind: 'suggestion' as const, quote: 'sighed', body: 'paused' }
 		];
-		const message = buildReviewMessage(
-			{ id: 's1', title: null },
-			[],
-			[],
-			...args,
-			false,
+		const message = buildReviewMessage({ id: 's1', title: null }, [], [], ...args, {
 			turnedDown
-		);
+		});
 		expect(message).toContain('The writer rejected or resolved these notes');
 		expect(message).toContain('- [comment] The gate is open here.');
 		expect(message).toContain('- [suggested edit] replace "sighed" with "paused"');
+		// A fresh pass after an edit is shown them without the invitation to praise.
+		expect(message).not.toContain('already strong');
 		expect(buildReviewMessage({ id: 's1', title: null })).not.toContain('turned down');
 	});
 

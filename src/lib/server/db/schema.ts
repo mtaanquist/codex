@@ -1926,8 +1926,16 @@ export type ReviewRunState = {
 	failedScenes?: string[];
 	// How many passes each unfinished scene has had that stopped on the tool
 	// budget. Such a scene stays out of completed and is reviewed again from its
-	// staged notes, up to a bound (see MAX_BUDGET_PASSES in scene-review.ts).
+	// staged notes, up to a bound (see MAX_BUDGET_PASSES in scene-review.ts). A
+	// scene whose later pass failed keeps its count too, so the continuation
+	// that reviews it again stays under the bound.
 	budgetStops?: Record<string, number>;
+	// When the first pass of a scene's run of stopped passes read it (ISO
+	// time). Kept when an edit starts the count over, so the fresh pass is still
+	// shown the notes from those passes the writer turned down; dropped once a
+	// pass on the scene finishes without a stop. Absent on older rows, which
+	// fall back to reviewedAt.
+	stopSequenceStart?: Record<string, string>;
 };
 
 // The progress of one queued review, keyed by its pg-boss job id: what the

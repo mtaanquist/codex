@@ -357,6 +357,29 @@ describe('the chapter pattern pass', () => {
 		expect(result.notes).toBe(2);
 	});
 
+	it('counts the edit a fix round staged before it failed', async () => {
+		// Scene 1's round stages its edit, then the request after it fails.
+		const { provider } = patternProvider((messages) => {
+			if (
+				isApply(messages) &&
+				messages.some((m) => m.role === 'tool') &&
+				asked(messages).includes(`(id: ${sceneIds[0]})`)
+			) {
+				throw new Error('Endpoint fell over.');
+			}
+		});
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter' },
+			{ provider }
+		);
+		expect(result.failures.some((f) => f.sceneId === sceneIds[0])).toBe(true);
+		const edits = await db.select({ id: reviewSuggestions.id }).from(reviewSuggestions);
+		expect(edits).toHaveLength(2);
+		// The pattern note and both edits, the failed round's included.
+		expect(result.notes).toBe(3);
+	});
+
 	it('shows a continued fix round the edits the stopped one staged', async () => {
 		const capTo = async (spendCapUsd: number) => {
 			await saveAccountLlmConfig(db, userId, {
