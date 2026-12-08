@@ -3,9 +3,13 @@
 	import { browseHomeHref } from '#lib/browse-adult.svelte';
 	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
 	import FormStatus from '#lib/components/FormStatus.svelte';
+	import { connectionForm } from './connection-form.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	const smtp = connectionForm();
+	export const leaveState = smtp.leaveState;
 
 	const TYPE_OPTIONS = [
 		{
@@ -133,8 +137,12 @@
 	{/if}
 
 	<div class="admin-card">
-		<form method="POST" action="?/saveSmtp">
-			{#if form?.scope === 'smtp' && form.message}
+		<form method="POST" action="?/saveSmtp" use:enhance={smtp.submit} oninput={smtp.oninput}>
+			{#if smtp.lost}
+				<div class="status-banner error" role="alert">
+					<span class="x">{smtp.lost}</span>
+				</div>
+			{:else if form?.scope === 'smtp' && form.message}
 				<div class="status-banner error" role="alert">
 					<span class="x">{form.message}</span>
 				</div>
@@ -221,11 +229,21 @@
 			</div>
 			<div class="field" style="margin-bottom:0;">
 				<label for="smtp-test-to">Send the test to</label>
-				<input id="smtp-test-to" class="input" type="email" name="testTo" value={data.meEmail} />
+				<input
+					id="smtp-test-to"
+					class="input"
+					type="email"
+					name="testTo"
+					value={data.meEmail}
+					data-not-saved
+				/>
 				<span class="field-hint">Only used by the test button below.</span>
 			</div>
 
 			<div class="settings-actions">
+				{#if smtp.dirty}
+					<span class="field-hint unsaved-hint" role="status">Unsaved changes</span>
+				{/if}
 				<button type="submit" formaction="?/testEmail" class="btn btn-ghost">
 					Send test email
 				</button>

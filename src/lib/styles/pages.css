@@ -731,6 +731,12 @@
 	justify-content: flex-start;
 	flex-wrap: wrap;
 }
+/* "Unsaved changes" at the left of a Save-button form's action row. */
+.settings-actions .unsaved-hint {
+	margin: 0 auto 0 0;
+	align-self: center;
+	color: var(--status-draft-ink);
+}
 
 /* accent swatch picker (account -> display) */
 .swatch-row {

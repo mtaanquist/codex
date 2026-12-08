@@ -612,6 +612,17 @@ primitive's own class too, but do not copy the pattern.
   save lays its posted picks, tuning (`patchRoleTuning`), context windows and
   prices over the stored maps under the users-row lock (`patch` in
   `SaveAccountInput`).
+- The admin connection forms (asset storage, backups, email relay) save with
+  Save, and their test button (Test connection, Send test email) tries the
+  values in the form without saving them (`#lib/server/connection-test`): a
+  blank secret uses the stored one only while the fields it was saved with
+  are unchanged. They are enhanced with `connectionForm`
+  (`src/routes/admin/[[section]]/connection-form.svelte.ts`), which never
+  resets the fields, shows "Unsaved changes" (`.unsaved-hint`, first in
+  `.settings-actions`) while they hold edits, and empties the secret box once a
+  save lands. Leaving the admin page with unsaved changes asks first
+  (`leaveGuard`). A new admin form with a secret or a test button follows the
+  same pattern.
 - In an autosaving form, while more of its saves are queued, an answer skips its reload of the
   page data, and a later success with nothing queued reloads for all of them.
   A refusal or an error never reloads, since a reload would put the stored

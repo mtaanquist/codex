@@ -65,4 +65,41 @@ test.describe('signed in with a role', () => {
 		await expect(page).toHaveURL('/admin/genres');
 		await expect(page.locator('.list-title', { hasText: 'Fantasy' })).toBeVisible();
 	});
+
+	// Test connection tries what the form holds and keeps it there (#2301).
+	test('a storage test before saving keeps what was typed', async ({ page }) => {
+		await signIn(page, 'admin-e2e@example.com');
+		await gotoReady(page, '/admin/backups');
+		// Every section stays mounted; only the one shown counts.
+		const shown = page.locator('.admin-section.active');
+		await shown.getByLabel('Endpoint').fill('http://127.0.0.1:9');
+		await shown.getByLabel('Bucket').fill('typed-bucket');
+		await shown.getByLabel('Access key id').fill('typed-key');
+		await shown.getByLabel('Secret access key').fill('typed-secret');
+		await expect(shown.getByText('Unsaved changes')).toBeVisible();
+
+		await shown.getByRole('button', { name: 'Test connection' }).click();
+		await expect(shown.getByRole('alert')).toContainText('Could not reach the bucket');
+		await expect(shown.getByLabel('Bucket')).toHaveValue('typed-bucket');
+		await expect(shown.getByLabel('Secret access key')).toHaveValue('typed-secret');
+		await expect(shown.getByText('Unsaved changes')).toBeVisible();
+
+		// Leaving with the changes asks first; staying keeps them.
+		await page.locator('.admin-nav').getByRole('link', { name: 'Overview' }).click();
+		const ask = page.getByRole('alertdialog', { name: 'Leave without saving?' });
+		await expect(ask).toBeVisible();
+		await ask.getByRole('button', { name: 'Cancel' }).click();
+		await expect(page).toHaveURL('/admin/backups');
+		await expect(shown.getByLabel('Bucket')).toHaveValue('typed-bucket');
+	});
+
+	test('the test email address is not an unsaved change', async ({ page }) => {
+		await signIn(page, 'admin-e2e@example.com');
+		await gotoReady(page, '/admin/instance');
+		const shown = page.locator('.admin-section.active');
+		await shown.getByLabel('Send the test to').fill('someone@example.com');
+		await expect(shown.getByText('Unsaved changes')).toHaveCount(0);
+		await shown.getByLabel('Host').fill('smtp.example.com');
+		await expect(shown.getByText('Unsaved changes')).toBeVisible();
+	});
 });
