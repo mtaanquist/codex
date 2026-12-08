@@ -10,6 +10,20 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review and index staging, review round 2 (2026-12-08, `fix/round2-review`).
+A pass after a budget stop was cut to one area's budget and told to carry on
+even when the writer had rejected or resolved every note the stopped pass
+left (deciding a note does not touch `updated_at`), so it could re-suggest
+what had just been turned down. It now carries on only when notes are still
+open, and is shown the stopped passes' rejected suggestions and resolved
+comments as turned down (`turnedDownAssistantNotes`, staged since the first
+pass of the sequence). That first pass's reviewed-at stamp is now kept for the
+whole sequence, so an edit made while a later pass ran still starts the count
+over. Notes staged before any error the agent loop throws now count, not only
+before the spend cap: `runAgent` keeps the running count against the error in
+a WeakMap (`notesStagedBefore`), replacing the `notes` field on
+`SpendCapError`.
+
 Review and index staging, review round 1 (2026-12-07, `fix/round1-review`).
 The resumed passes from #2187 asked for the full scaled budget each time, so
 a full-review scene could take 3 x 192 = 576 tool calls. A later pass on a

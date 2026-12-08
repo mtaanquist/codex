@@ -33,7 +33,7 @@ import {
 	type PatternScene,
 	type PriorNote
 } from './prompts/review.ts';
-import { completeDetailed, type GatewayDeps } from './gateway.ts';
+import { completeDetailed, notesStagedBefore, type GatewayDeps } from './gateway.ts';
 import { BOOK_PATTERN_CAP, CHAPTER_PATTERN_CAP } from './prompts/review.ts';
 import { logEvent } from '../log.ts';
 import { chapterLabels } from '../../chapter-role.ts';
@@ -792,7 +792,7 @@ export async function runPatternPass(
 					if (opts.signal?.aborted) throw err;
 					// Left unmarked, so a continued run asks about this scene again.
 					if (err instanceof SpendCapError) {
-						notes += err.notes;
+						notes += notesStagedBefore(err);
 						capped = true;
 						break units;
 					}

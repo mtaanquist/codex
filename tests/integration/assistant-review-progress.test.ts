@@ -4,7 +4,14 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { reviewComments, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import {
+	reviewComments,
+	reviewThreads,
+	scenes,
+	stories,
+	universes,
+	users
+} from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -421,7 +428,10 @@ function noteReviewer(
 	sceneId: string,
 	wanted: string[],
 	perRound: number,
-	onRequest?: (req: { toolChoice?: 'none' }, passes: number) => void
+	onRequest?: (
+		req: { toolChoice?: 'none'; messages: ChatMessage[] },
+		passes: number
+	) => void | Promise<void>
 ): { provider: Provider; passes: ChatMessage[][] } {
 	const passes: ChatMessage[][] = [];
 	let call = 0;
@@ -433,7 +443,7 @@ function noteReviewer(
 			},
 			async respond(req) {
 				if (!req.messages.some((m) => m.role === 'assistant')) passes.push(req.messages);
-				onRequest?.(req, passes.length);
+				await onRequest?.(req, passes.length);
 				const prompt = req.messages
 					.filter((m) => m.role === 'user')
 					.map((m) => m.content)
@@ -799,5 +809,89 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		expect(asked(passes[1])).toContain('ran out of lookups');
 		expect(result.failures).toEqual([]);
 		expect(await stagedComments()).toEqual(wanted);
+	});
+
+	it('gives a fresh pass when the writer dismissed every note the stopped one left', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const { rows } = await pool.query<{ at: string }>(`select clock_timestamp()::text as at`);
+		const stamp = rows[0].at;
+		// The stopped pass's note, then resolved by the writer.
+		await createThread(db, {
+			storyId,
+			sceneId,
+			anchor: null,
+			author: { assistant: true },
+			body: 'The gate is open here.'
+		});
+		await db
+			.update(reviewThreads)
+			.set({ resolvedAt: new Date() })
+			.where(eq(reviewThreads.sceneId, sceneId));
+		await saveReviewRun(db, {
+			jobId: 'dismissed-capped',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId, categories: ['mechanics', 'prose'] }),
+				phase: 'scenes',
+				total: 1,
+				capped: true,
+				reviewedAt: { [sceneId]: stamp },
+				budgetStops: { [sceneId]: 1 }
+			}
+		});
+		const wanted = notesList(130);
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 10);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose'], jobId: 'dismissed-next' },
+			{ provider: p }
+		);
+
+		// The whole 128 for two areas, not one area's 64, then one more pass.
+		expect(passes).toHaveLength(2);
+		expect(asked(passes[0])).not.toContain('ran out of lookups');
+		expect(asked(passes[0])).toContain('The writer turned down these notes');
+		expect(asked(passes[0])).toContain('- [comment] The gate is open here.');
+		expect(result.notes).toBe(130);
+	});
+
+	it('keeps the first stamp of a stop sequence, so an edit during a later pass counts', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const stamps: (string | undefined)[] = [];
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(12), 4, async (req, count) => {
+			if (!req.messages.some((m) => m.role === 'assistant')) {
+				stamps[count - 1] = (await loadReviewRun(db, 'stamp-1'))?.reviewedAt?.[sceneId];
+			}
+		});
+		await reviewStoryScenes(db, { userId, storyId, jobId: 'stamp-1' }, { provider: p });
+
+		expect(passes).toHaveLength(2);
+		expect(stamps[0]).toBeDefined();
+		expect(stamps[1]).toBe(stamps[0]);
+		expect((await loadReviewRun(db, 'stamp-1'))?.reviewedAt?.[sceneId]).toBe(stamps[0]);
+	});
+
+	it('counts the notes a pass staged before it failed', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		// The first round stages four notes; every later request fails.
+		const { provider: p } = noteReviewer(sceneId, notesList(12), 4, (req) => {
+			if (req.messages.some((m) => m.role === 'assistant')) {
+				throw new Error('The endpoint refused the request.');
+			}
+		});
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'fail-notes' },
+			{ provider: p }
+		);
+
+		expect(result.failed).toBe(1);
+		expect(result.notes).toBe(4);
+		expect((await loadReviewRun(db, 'fail-notes'))?.notes).toBe(4);
+		expect(await stagedComments()).toHaveLength(4);
 	});
 });

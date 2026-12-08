@@ -233,7 +233,9 @@ export function buildReviewMessage(
 	preferences: PreferenceSetting = NO_PREFERENCES,
 	// Set when the last pass over this scene ran out of tool calls before it
 	// finished, so this pass carries on from the notes it left.
-	resumed = false
+	resumed = false,
+	// Notes from the stopped passes the writer has rejected or resolved since.
+	turnedDown: PriorNote[] = []
 ): string {
 	const title = (scene.title ?? '').trim();
 	const sparing = categories.length === 0;
@@ -277,6 +279,12 @@ export function buildReviewMessage(
 			'You have reviewed this scene before and these notes of yours are still open:',
 			...prior.map(priorLine),
 			'Do not repeat or rephrase them, and do not leave a new note on a passage an open note already covers. Leave only observations that are genuinely new. If a passage you flagged has since been revised and now reads well, you may say so briefly. If you have nothing new to add, leave no notes.'
+		);
+	}
+	if (turnedDown.length > 0) {
+		lines.push(
+			'The writer turned down these notes from your earlier pass on this scene. Do not raise them again, in these or other words:',
+			...turnedDown.map(priorLine)
 		);
 	}
 	return lines.join('\n');
