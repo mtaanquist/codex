@@ -222,11 +222,17 @@ with no single control to label (a `role="group"` field) takes a
 would.
 
 **"On this page".** A settings section too long for one screen (account
-Security and Assistant) lists its groups as `.contents-nav` anchors in the
-sidebar under the route list, with an `.admin-nav-label` heading that names
-the nav. Each group's `.admin-block` carries the anchor id (with a
-`scroll-margin-top` that clears the sticky bar). The list is hidden below
-820px wide or 640px tall; the headings are a scroll away. Split a section
+Security and Assistant) lists its groups as `.contents-nav.nested` anchors
+directly under its active sidebar item. Build sidebar routes with
+`SettingsNavItem.svelte` and pass the page's `contents` and the in-view id
+(`trackSectionInView`); the active item then shows the nested list and a
+toggle (`.nav-contents-toggle`, `aria-expanded`) that hides it. The open or
+closed choice is shared by every settings page and kept in localStorage
+(`#lib/settings-contents.svelte`). The nested list is part of `.admin-nav`,
+so a short window scrolls the whole sidebar. Each group's `.admin-block`
+carries the anchor id (with a `scroll-margin-top` that clears the sticky
+bar). The list and toggle are hidden below 820px wide; the headings are a
+scroll away. Split a section
 into its own sidebar item instead when its groups are independent and it
 keeps growing, as Assistant preferences was split out of story and universe
 Details (#1548).

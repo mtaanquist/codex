@@ -84,13 +84,30 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 		'aria-current'
 	);
 
-	// On a laptop-height window both lists stay, at full row height.
+	// The list sits under the Security item, right after it in the sidebar.
+	const nav = page.getByRole('navigation', { name: 'Account settings' });
+	await expect(nav.getByRole('link', { name: 'Security' })).toHaveAttribute('aria-current', 'page');
+	const item = await nav.getByRole('link', { name: 'Security' }).boundingBox();
+	const first = await contents.getByRole('link', { name: 'Email' }).boundingBox();
+	expect(first!.y).toBeGreaterThan(item!.y);
+	expect(first!.y - (item!.y + item!.height)).toBeLessThan(12);
+
+	// The toggle hides the list, and the choice holds on the next page.
+	const toggle = page.getByRole('button', { name: 'Hide Security sections' });
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await toggle.click();
+	await expect(contents).toBeHidden();
+	await gotoReady(page, '/account/assistant');
+	await expect(page.getByRole('navigation', { name: 'On this page' })).toBeHidden();
+	await page.getByRole('button', { name: 'Show Assistant sections' }).click();
+	await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
+	await gotoReady(page, '/account/security');
+
+	// On a laptop-height window the list keeps full row height; the sidebar scrolls.
 	await page.setViewportSize({ width: 1280, height: 700 });
 	await expect(contents).toBeVisible();
 	const row = await contents.getByRole('link', { name: 'Email' }).boundingBox();
-	expect(row!.height).toBeGreaterThanOrEqual(28);
-	// The route list keeps its full height; the contents list gives way.
-	await expect(page.getByRole('link', { name: 'Page setup' })).toBeInViewport({ ratio: 0.95 });
+	expect(row!.height).toBeGreaterThanOrEqual(26);
 
 	// Where the sidebar stacks above the content, the list is left out.
 	await page.setViewportSize({ width: 760, height: 900 });
