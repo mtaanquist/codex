@@ -204,7 +204,7 @@ describe('buildReviewMessage', () => {
 			carryOn: true,
 			stopped: true
 		});
-		expect(message).toContain('ran out of tool calls before it finished');
+		expect(message).toContain('An earlier pass over this scene ran out of tool calls');
 		expect(message).not.toContain('lookups');
 		expect(message).toContain('- [comment] The flashback timing is unclear.');
 		expect(message).toContain('Carry on with the parts of the scene');
@@ -221,6 +221,7 @@ describe('buildReviewMessage', () => {
 		});
 		expect(empty).not.toContain('ran out of tool calls');
 		expect(empty).not.toContain('already strong');
+		expect(empty).toContain('If you have nothing new to add, leave no notes.');
 	});
 
 	it('lists the notes the writer turned down after a stopped pass', () => {

@@ -267,7 +267,7 @@ export function buildReviewMessage(
 	].filter(Boolean);
 	if (carryOn && prior.length > 0) {
 		lines.push(
-			'Your last pass over this scene ran out of tool calls before it finished. These notes are still open on this scene, including the ones that pass left:',
+			'An earlier pass over this scene ran out of tool calls before it finished. These notes are still open on this scene, including the ones that pass left:',
 			...prior.map(priorLine),
 			'Carry on with the parts of the scene and the checks you had not covered yet. Do not repeat or rephrase these notes, and do not leave a new note on a passage one of them already covers. If you have nothing new to add, leave no notes.'
 		);
@@ -278,6 +278,8 @@ export function buildReviewMessage(
 			lines.push(
 				'If it is already strong, say so in one brief comment rather than inventing problems.'
 			);
+		} else {
+			lines.push('If you have nothing new to add, leave no notes.');
 		}
 	} else {
 		lines.push(

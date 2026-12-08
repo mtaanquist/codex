@@ -757,6 +757,77 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		expect(run?.stopSequenceStart).toEqual({ [sceneId]: run?.reviewedAt?.[sceneId] });
 	});
 
+	it('a continuation after a pass that failed after a stop carries on at that count', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const failing = noteReviewer(sceneId, notesList(100), 4, (_req, count) => {
+			if (count >= 2) throw new Error('The endpoint refused the request.');
+		});
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'chain-throw' },
+			{ provider: failing.provider }
+		);
+		// As if the spend cap had then stopped the run at a later scene, so the
+		// next review over the same scope continues it.
+		await pool.query(
+			`update assistant_review_runs set state = jsonb_set(state, '{capped}', 'true') where job_id = $1`,
+			['chain-throw']
+		);
+
+		const adopted = await adoptCappedRun(db, { userId, scope: reviewScopeKey({ storyId }) });
+		expect(adopted?.completed).toEqual([]);
+		expect(adopted?.budgetStops).toEqual({ [sceneId]: 1 });
+		expect(adopted?.reviewedAt?.[sceneId]).toBeDefined();
+
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(100), 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'chain-next' },
+			{ provider: p }
+		);
+
+		// Passes two and three of three, the first told to carry on.
+		expect(passes).toHaveLength(2);
+		expect(asked(passes[0])).toContain('ran out of tool calls');
+		expect(result.failed).toBe(0);
+		expect(result.failures[0].message).toContain('Stopped early');
+	});
+
+	it('a continuation drops the sequence start of a scene that stays done', async () => {
+		const storyId = await seedStory(2);
+		const [done, edited] = await sceneIds(storyId);
+		const stamp = await dbNow();
+		await pool.query(
+			`update scenes set updated_at = $1::timestamptz - interval '1 second' where id = $2`,
+			[stamp, done]
+		);
+		await pool.query(
+			`update scenes set updated_at = $1::timestamptz + interval '1 second' where id = $2`,
+			[stamp, edited]
+		);
+		// Both ended on a stopped pass (stopped early) and were marked done.
+		await saveReviewRun(db, {
+			jobId: 'done-stamps',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: 'scope-done-stamps',
+				capped: true,
+				completed: [done, edited],
+				reviewed: 2,
+				reviewedAt: { [done]: stamp, [edited]: stamp },
+				stopSequenceStart: { [done]: stamp, [edited]: stamp }
+			}
+		});
+
+		const adopted = await adoptCappedRun(db, { userId, scope: 'scope-done-stamps' });
+
+		expect(adopted?.completed).toEqual([done]);
+		// The edited scene is reviewed again and still lists what was turned down.
+		expect(adopted?.stopSequenceStart).toEqual({ [edited]: stamp });
+	});
+
 	it('a continuation retries a failed scene at its count and shows its turned-down notes', async () => {
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);

@@ -1873,9 +1873,10 @@ is kept apart (`stopSequenceStart`) and survives that reset, so the fresh pass
 gets the full budget but is still shown the notes from the stopped passes the
 writer turned down; it is dropped once a pass on the scene finishes without a
 stop. A row saved before it was kept falls back to the reviewed-at stamp. A
-pass that fails after a stop keeps the count and the sequence start, and the
-continuation that reviews the failed scene again carries on from them rather
-than starting over. A pass that stopped without staging anything, or a scene's
+pass that fails after a stop keeps the count and the sequence start, and
+within a continued run the continuation that reviews the failed scene again
+carries on from them rather than starting over. A scene that stays done drops
+its sequence start when a run is continued. A pass that stopped without staging anything, or a scene's
 third stopped pass, is reported as stopped early. A focused or full pass asks
 for 64 tool calls per area it checks (192 for a full review, under the
 gateway's 200); a later pass asks for one area's 64. The gateway takes the

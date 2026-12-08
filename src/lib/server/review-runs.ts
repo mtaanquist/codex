@@ -276,11 +276,17 @@ async function carryForward(
 			([id]) => !redo.has(id) || budgetStops[id] !== undefined
 		)
 	);
-	const stopSequenceStart = state.stopSequenceStart ?? {};
+	// A scene that stays done is not reviewed again, so its stamp has nothing
+	// left to do; an unfinished, failed or edited scene keeps its own.
+	const completed = kept.filter((id) => !edited.has(id));
+	const finished = new Set(completed);
+	const stopSequenceStart = Object.fromEntries(
+		Object.entries(state.stopSequenceStart ?? {}).filter(([id]) => !finished.has(id))
+	);
 	return {
 		...emptyReviewRun(),
 		scope,
-		completed: kept.filter((id) => !edited.has(id)),
+		completed,
 		reviewed: Math.max(0, state.reviewed - edited.size),
 		failed: Math.max(0, state.failed - failedScenes.size),
 		notes: state.notes,
