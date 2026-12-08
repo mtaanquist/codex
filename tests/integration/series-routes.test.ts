@@ -276,6 +276,11 @@ describe('storySeriesPlace', () => {
 		});
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, bookIds[2]));
 		expect((await storySeriesPlace(db, bookIds[0]))?.number).toBe(1);
+		// Agrees with listSeries for every live member.
+		const [row] = await listSeries(db, universeId);
+		for (const member of row.stories) {
+			expect((await storySeriesPlace(db, member.id))?.number).toBe(member.number);
+		}
 		expect(await storySeriesPlace(db, elsewhereStoryId)).toBeNull();
 	});
 });

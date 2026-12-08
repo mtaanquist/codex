@@ -6,7 +6,7 @@ A series is a group of stories in one universe that are read in order, such as t
 
 Open the universe's settings (select "Settings" on the universe in your library) and find the Series section on the Details page. Select "New series" at the top of the section and pick "New series", type its title, and select "Create series".
 
-To rename a series or give it a description, select "Edit" beside it, make your changes, and select "Save series". Press Escape to close the form without saving. The description shows on the series' public page once a story in the series is public. Write it as plain text: images in it do not show to readers.
+To rename a series or give it a description, select "Edit" beside it, make your changes, and select "Save series". Press Escape in the title box to close the form without saving. The description shows on the series' public page once a story in the series is public. Markdown is fine, but images in it do not show to readers.
 
 ## Adding stories
 

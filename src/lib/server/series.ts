@@ -112,7 +112,7 @@ export async function storySeriesPlace(
 				and (o.position_in_series, o.created_at, o.id)
 					<= (s.position_in_series, s.created_at, s.id)
 		)::int as number
-		from stories s join series se on se.id = s.series_id
+		from stories s join series se on se.id = s.series_id and se.universe_id = s.universe_id
 		where s.id = ${storyId}
 	`);
 	const row = result.rows[0] as { id: string; title: string; number: number } | undefined;
@@ -318,7 +318,7 @@ export async function reorderSeries(
 		) {
 			return {
 				ok: false,
-				reason: 'The series changed while you were ordering it. Reload and try again.'
+				reason: 'The series changed while you were ordering it. Try again.'
 			} as const;
 		}
 		const order = [...storyIds, ...members.filter((m) => m.deletedAt).map((m) => m.id)];

@@ -27,17 +27,19 @@ test('series: create, add two stories, reorder, and keep the order', async ({ pa
 	await newStory(page, universe, 'Second Dawn');
 
 	await gotoReady(page, `/universes/serial-${stamp}`);
-	await page.getByRole('button', { name: 'New series' }).click();
+	await page.getByRole('button', { name: 'New series' }).first().click();
 	await page.getByRole('menuitem', { name: 'New series' }).click();
 	await page.getByLabel('Series title').fill('The Long Road');
 	await page.getByRole('button', { name: 'Create series' }).click();
-	await expect(page.getByRole('heading', { name: 'The Long Road' })).toBeVisible();
+	// Focus lands on the new series.
+	await expect(page.getByRole('heading', { name: 'The Long Road' })).toBeFocused();
 
 	const pick = page.getByLabel('Story to add to The Long Road');
 	await pick.selectOption({ label: 'First Light' });
 	await page.getByRole('button', { name: 'Add to series' }).click();
 	const order = page.getByRole('list', { name: 'Reading order of The Long Road' });
 	await expect(order.getByRole('listitem')).toHaveCount(1);
+	await expect(pick).toBeFocused();
 	await pick.selectOption({ label: 'Second Dawn' });
 	await page.getByRole('button', { name: 'Add to series' }).click();
 	await expect(order.getByRole('listitem')).toHaveCount(2);
