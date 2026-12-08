@@ -2095,8 +2095,8 @@
 							</label>
 							<p class="field-hint">
 								Codex indexes each universe on its own once it has scene text, so you can search it
-								by meaning. When this is off, select Index under Search index for each universe you
-								want.
+								by meaning, unless indexing would send a lot: then it asks you first. When this is
+								off, select Index under Search index for each universe you want.
 							</p>
 						</div>
 					{/key}

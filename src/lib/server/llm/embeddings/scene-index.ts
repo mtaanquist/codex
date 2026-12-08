@@ -853,7 +853,8 @@ export async function universesToAutoIndex(
 		const pass = autoIndexWithinTotal(list.map((row) => row.tokens));
 		passed.push(...list.filter((_, k) => pass[k]));
 		const held = list.filter((_, k) => !pass[k]).map((row) => row.universe_id);
-		if (held.length > 0) await recordHeld(db, owner, candidateSet(held));
+		const fingerprint = held.length > 0 ? candidateSet(held) : null;
+		if (fingerprint !== ready.get(owner)!.held) await recordHeld(db, owner, fingerprint);
 	}
 	const turn = new Map<string, number>();
 	return passed
@@ -873,12 +874,17 @@ export async function universesToAutoIndex(
 		.map(({ row }) => ({ userId: row.owner_id, universeId: row.universe_id }));
 }
 
-// Records the universes the total rule held back (see AUTO_INDEX_HELD_KEY).
-// Never waits on a held users row: one that is busy is counted again next time.
-async function recordHeld(db: Database, userId: string, held: string): Promise<void> {
+// Records the universes the total rule held back (see AUTO_INDEX_HELD_KEY), or
+// with null that it holds none back now, so an old set cannot hold back a later
+// one. Never waits on a held users row: one that is busy is counted again next
+// time.
+async function recordHeld(db: Database, userId: string, held: string | null): Promise<void> {
+	const value =
+		held === null
+			? sql`llm_config - ${AUTO_INDEX_HELD_KEY}::text`
+			: sql`llm_config || jsonb_build_object(${AUTO_INDEX_HELD_KEY}::text, ${held}::text)`;
 	await db.execute(sql`
-		update users set llm_config = llm_config
-			|| jsonb_build_object(${AUTO_INDEX_HELD_KEY}::text, ${held}::text)
+		update users set llm_config = ${value}
 		where id = (
 			select id from users where id = ${userId}
 				and llm_config ->> ${AUTO_INDEX_HELD_KEY}::text is distinct from ${held}
@@ -1016,7 +1022,7 @@ export async function autoIndexHeldBack(
 	const now = await embeddingsSettings(db, userId);
 	if (!now.ready || (job.expect && expectChanged(job.expect, now))) return null;
 	if (!now.autoIndex) {
-		return 'Automatic indexing was turned off before this started. Select Continue under Search index on the Assistant page to index this universe.';
+		return 'Automatic indexing was turned off before this finished. Select Continue under Search index on the Assistant page to index this universe.';
 	}
 	if ((await estimateEmbeddingIndex(db, userId, { universeId })).confirm) {
 		return 'This universe grew too large to index without asking first. See the estimate under Search index on the Assistant page.';

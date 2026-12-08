@@ -493,6 +493,24 @@ export async function queueEmbeddingsIndex(input: {
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();
+		if (!input.autoClaimedAt) {
+			// The writer's own request takes the place of an automatic one still
+			// waiting, which may carry an older model, server or price and would
+			// then stop on it instead of running.
+			const { rows } = await db.execute<{ id: string }>(sql`
+				select id from pgboss.job
+				where name = ${EMBEDDINGS_INDEX_QUEUE}
+					and state in ('created', 'retry')
+					and data ? 'autoClaimedAt'
+					and data @> ${JSON.stringify({ userId: input.userId, universeId: input.universeId })}::jsonb
+			`);
+			if (rows.length > 0) {
+				await boss.cancel(
+					EMBEDDINGS_INDEX_QUEUE,
+					rows.map((row) => row.id)
+				);
+			}
+		}
 		const jobId = await boss.send(
 			EMBEDDINGS_INDEX_QUEUE,
 			input,

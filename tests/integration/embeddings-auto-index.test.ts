@@ -68,6 +68,7 @@ const {
 	EMBED_CONFIRM_TOKENS
 } = await import('../../src/lib/server/llm/embeddings/scene-index');
 const { runImport } = await import('../../src/lib/server/import-story');
+const { queueEmbeddingsIndex } = await import('../../src/lib/server/jobs');
 const { createHandlers } = await import('../../src/worker/handlers');
 type WorkerDeps = import('../../src/worker/handlers').WorkerDeps;
 type EmbeddingsIndexData = import('../../src/worker/handlers').EmbeddingsIndexData;
@@ -890,6 +891,8 @@ describe('universes held back by the total', () => {
 				.map((s) => s.data.universeId)
 				.sort()
 		).toEqual([universeId, second, third].sort());
+		// Nothing is held back now, so the old set is forgotten.
+		expect((await llmConfigOf(userId)).embeddingAutoIndexHeld).toBeUndefined();
 	});
 });
 
@@ -961,6 +964,36 @@ describe('an import', () => {
 		).toEqual([]);
 
 		expect(await universesToAutoIndex(db, { userId })).toEqual([{ userId, universeId: fresh.id }]);
+	});
+
+	it("cancels a waiting automatic job when the writer's own index is queued", async () => {
+		const old = { model: 'fake-embed', server: 'custom http://embeddings.test', price: 0.000001 };
+		const auto = await queueEmbeddingsIndex({
+			userId,
+			universeId,
+			expect: old,
+			autoClaimedAt: new Date().toISOString()
+		});
+		expect(auto).toEqual(expect.any(String));
+		// After a price change the writer's job carries the new price, and runs
+		// in place of the automatic one instead of joining it.
+		const own = await queueEmbeddingsIndex({
+			userId,
+			universeId,
+			expect: { ...old, price: 0.000002 }
+		});
+		expect(own).toEqual(expect.any(String));
+		expect(own).not.toBe('coalesced');
+		const { rows } = await pool.query<{ id: string; state: string }>(
+			`select id, state from pgboss.job where name = $1 and id = any($2::uuid[])`,
+			[EMBEDDINGS_INDEX_QUEUE, [auto, own]]
+		);
+		expect(new Map(rows.map((row) => [row.id, row.state]))).toEqual(
+			new Map([
+				[auto, 'cancelled'],
+				[own, 'created']
+			])
+		);
 	});
 
 	it('starts nothing when embeddings are not set up', async () => {
