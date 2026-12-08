@@ -3,7 +3,7 @@
 // a sort key with gaps allowed; the reading number shown to people is a
 // story's rank among the series' live stories, so trashing one needs no
 // renumbering.
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { series, stories, universes } from './db/schema.ts';
 import type { Tx } from './story-delete.ts';
@@ -235,4 +235,82 @@ export async function reorderSeries(
 		`);
 		return { ok: true } as const;
 	});
+}
+
+/**
+ * Reading order for a query over stories: series by age, each in its reading
+ * order, then the stories in no series by age. The other series columns rank
+ * only within one series, so ordering by position_in_series alone would
+ * interleave the books of two series. With no series in the universe this is
+ * the creation order the Assistant always used, so fingerprints of requests
+ * built in this order (#1197) stay as they were.
+ */
+export function storyReadingOrder(): SQL[] {
+	return [
+		asc(sql`(select ${series.createdAt} from ${series} where ${series.id} = ${stories.seriesId})`),
+		asc(stories.seriesId),
+		asc(stories.positionInSeries),
+		asc(stories.createdAt),
+		asc(stories.id)
+	];
+}
+
+// Compares a story (the row alias given, `stories` by default) with the focus
+// story in the focus story's series, in the reading order listSeries uses.
+// False for a story in another series or in none.
+function placeAgainst(focusStoryId: string, alias: string, op: '<' | '>'): SQL {
+	const t = sql.raw(alias);
+	return sql`exists (
+		select 1 from stories focus
+		where focus.id = ${focusStoryId}
+			and focus.series_id = ${t}.series_id
+			and (${t}.position_in_series, ${t}.created_at, ${t}.id)
+				${sql.raw(op)} (focus.position_in_series, focus.created_at, focus.id)
+	)`;
+}
+
+/** Whether a story is an earlier book than the focus story in the focus story's series. */
+export function earlierBookThan(focusStoryId: string, alias = 'stories'): SQL {
+	return placeAgainst(focusStoryId, alias, '<');
+}
+
+/**
+ * Whether a story is a later book than the focus story in the focus story's
+ * series. The Assistant leaves these out of what it treats as canon for the
+ * focus story: they have not happened yet for it.
+ */
+export function laterBookThan(focusStoryId: string, alias = 'stories'): SQL {
+	return placeAgainst(focusStoryId, alias, '>');
+}
+
+export type SeriesPlace = {
+	seriesId: string;
+	seriesTitle: string;
+	// The reading number, and how many live books the series has.
+	number: number;
+	of: number;
+};
+
+/** Each live story in a series of the universe, by story id, with its place there. */
+export async function seriesPlaces(
+	db: Database,
+	universeId: string
+): Promise<Map<string, SeriesPlace>> {
+	const places = new Map<string, SeriesPlace>();
+	for (const row of await listSeries(db, universeId)) {
+		for (const story of row.stories) {
+			places.set(story.id, {
+				seriesId: row.id,
+				seriesTitle: row.title,
+				number: story.number,
+				of: row.stories.length
+			});
+		}
+	}
+	return places;
+}
+
+/** "Book 2 of 3 in the series "Title"", for a line the Assistant reads. */
+export function seriesPlaceLine(place: SeriesPlace): string {
+	return `Book ${place.number} of ${place.of} in the series "${place.seriesTitle}"`;
 }

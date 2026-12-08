@@ -103,6 +103,8 @@ import { jobSpendMeter } from './job-spend.ts';
 import { errorFields, logEvent } from '../log.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { storyAssistantOn, storyIsLive } from '../universe-scope.ts';
+import { storyReadingOrder } from '../series.ts';
+import type { IndexScope } from './embeddings/scene-index.ts';
 
 // Tool budgets for the exhaustive passes. A focused or full pass stages one
 // tool call per note plus the scene read, so the account's conservative
@@ -211,7 +213,7 @@ function confirmBodyChars(budgetTokens: number): number {
 // story when it sits in the owner's standalone universe, which holds one-off
 // stories that have nothing to do with each other. Null when there is nowhere
 // to look (a story that is gone, or a universe pass over a standalone one).
-type RelatedWhere = { universeId: string; scope: { universeId: string } | { storyId: string } };
+type RelatedWhere = { universeId: string; scope: IndexScope };
 
 async function relatedWhere(
 	db: Database,
@@ -229,7 +231,17 @@ async function relatedWhere(
 				: eq(universes.id, scope.universeId)
 		);
 	if (!row) return null;
-	if (!row.standalone) return { universeId: row.universeId, scope: { universeId: row.universeId } };
+	// Passages found here are shown to the review as evidence, so for a book
+	// of a series the later books stay out: they have not happened yet for it.
+	if (!row.standalone) {
+		return {
+			universeId: row.universeId,
+			scope:
+				'storyId' in scope
+					? { universeId: row.universeId, canonFor: scope.storyId }
+					: { universeId: row.universeId }
+		};
+	}
 	return 'storyId' in scope ? { universeId: row.universeId, scope } : null;
 }
 
@@ -1473,8 +1485,9 @@ export async function reviewUniverseContinuity(
 		scope: reviewScopeKey({ universeId: opts.universeId, mode: 'continuity' })
 	});
 	const meter = await jobSpendMeter(db, { userId: opts.userId, jobId: opts.jobId });
-	// Ordered by story, then story order within it, so the survey listing groups
-	// each story's scenes together.
+	// In reading order (series by series, each book by book), so the survey
+	// listing groups each story's scenes together and reads earlier books
+	// first.
 	const rows = (
 		await db
 			.select({
@@ -1497,7 +1510,7 @@ export async function reviewUniverseContinuity(
 					isNull(scenes.deletedAt)
 				)
 			)
-			.orderBy(asc(stories.title), asc(scenes.globalPosition))
+			.orderBy(...storyReadingOrder(), asc(scenes.globalPosition))
 	).map(surveyScene);
 	run.state.total = rows.length;
 	if (rows.length < 2) {

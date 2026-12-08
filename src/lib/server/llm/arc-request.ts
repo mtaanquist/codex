@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
+import { storyReadingOrder } from '../series.ts';
 import { buildArcMessage, type ArcScene } from './prompts/arc.ts';
 import type { SummaryLength } from './prompts/summary.ts';
 import { requestHash } from './request-hash.ts';
@@ -99,7 +100,7 @@ export async function arcRequests(
 				storyAssistantOn()
 			)
 		)
-		.orderBy(asc(stories.positionInSeries), asc(stories.createdAt), asc(scenes.globalPosition));
+		.orderBy(...storyReadingOrder(), asc(scenes.globalPosition));
 	const found = new Map<string, (ArcScene & { storyId: string; staleSummary: boolean })[]>();
 	for (const row of rows) {
 		// A summary the Assistant wrote before the scene last changed tells an

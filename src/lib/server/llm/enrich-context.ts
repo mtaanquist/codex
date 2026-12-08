@@ -4,6 +4,7 @@ import { chapters, entityMentions, scenes, stories } from '../db/schema.ts';
 import { defaultMaxTokens } from '../../assistant-tuning.ts';
 import { entityAppearances } from '../plan-data.ts';
 import { storyAssistantOn, storyIsLive } from '../universe-scope.ts';
+import { storyReadingOrder } from '../series.ts';
 import { chapterShown } from '../chapter-sql.ts';
 import { estimateTokens, PERSONA_TOKENS, tokensForChars } from './context/budgets.ts';
 import { modelContextWindow, pickModel, resolveLlmConfig, roleMaxTokens } from './config.ts';
@@ -19,7 +20,7 @@ import {
 	ModelChangedError,
 	type EmbedDeps
 } from './embeddings/index.ts';
-import { embeddingIndexFor, nearestChunks } from './embeddings/scene-index.ts';
+import { embeddingIndexFor, nearestChunks, type IndexScope } from './embeddings/scene-index.ts';
 
 // What a "find more" read of an entity sends: the short snippets around each
 // indexed mention (the background pass), the full text of the scenes that
@@ -209,7 +210,7 @@ async function readableScenes(db: Database, userId: string, scope: Scope, ids?: 
 				ids ? inArray(scenes.id, ids) : undefined
 			)
 		)
-		.orderBy(asc(stories.positionInSeries), asc(stories.createdAt), asc(scenes.globalPosition));
+		.orderBy(...storyReadingOrder(), asc(scenes.globalPosition));
 }
 
 type ReadableScene = Awaited<ReturnType<typeof readableScenes>>[number];
@@ -428,7 +429,7 @@ export async function relatedPassages(
 	db: Database,
 	opts: {
 		userId: string;
-		scope: Scope;
+		scope: IndexScope;
 		universeId: string;
 		query: string;
 		exclude: ReadonlySet<string>;

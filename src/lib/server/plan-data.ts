@@ -13,6 +13,7 @@ import {
 import type { EntityKind } from '#lib/components/EntityEditor.svelte';
 import { listEntityRelationships } from './relationships.ts';
 import { storyAssistantOn } from './universe-scope.ts';
+import { storyReadingOrder } from './series.ts';
 import {
 	entityAliasColumn,
 	entityNameColumn,
@@ -130,12 +131,7 @@ export async function entityAppearances(
 				scopeFilter
 			)
 		)
-		.orderBy(
-			asc(stories.positionInSeries),
-			asc(stories.createdAt),
-			asc(scenes.globalPosition),
-			asc(entityMentions.position)
-		);
+		.orderBy(...storyReadingOrder(), asc(scenes.globalPosition), asc(entityMentions.position));
 }
 
 // Total mentions of an entity across every story in the universe, for the
