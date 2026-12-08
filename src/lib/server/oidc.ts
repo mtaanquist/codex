@@ -1425,7 +1425,7 @@ export function oidcLinkMessage(
 		case 'no_auth_time':
 			return {
 				ok: false,
-				text: `${providerName} did not say when you signed in, so it was not connected. Ask whoever runs this instance to check the ${providerName} settings.`
+				text: `${providerName} did not say when you signed in, so it was not connected. Ask whoever runs this site to check the ${providerName} settings.`
 			};
 		case 'taken':
 			return {

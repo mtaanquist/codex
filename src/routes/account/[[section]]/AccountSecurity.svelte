@@ -296,7 +296,7 @@
 					{:else if data.twoFactor.status === 'pending'}
 						Scan the code, then enter a code to confirm.
 					{:else if !data.twoFactor.available}
-						Two-factor authentication is not set up on this instance.
+						Two-factor authentication is not set up on this site.
 					{:else if data.reauth.hasPassword}
 						Not enabled. Anyone with your password can sign in.
 					{:else}
@@ -496,9 +496,7 @@
 	</div>
 	<div class="admin-card">
 		{#if !data.passkeysAvailable}
-			<p class="tfa-sub">
-				Passkeys need APP_SECRET set on the server. Ask whoever runs this instance.
-			</p>
+			<p class="tfa-sub">Passkeys need APP_SECRET set on the server. Ask whoever runs this site.</p>
 		{:else}
 			{#if data.passkeys.length > 0}
 				<div class="attn-list">
@@ -592,7 +590,7 @@
 						: `Sign in with your ${data.oidc.name} account.`}
 					Signing in with {data.oidc.name} does not ask for your authenticator code.
 				{:else}
-					This account is connected to a sign-in provider that this instance no longer uses.
+					This account is connected to a sign-in provider that this site no longer uses.
 				{/if}
 			</p>
 		</div>

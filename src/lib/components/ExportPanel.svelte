@@ -28,7 +28,7 @@
 
 {#if !assetsConfigured}
 	<p class="field-hint">
-		Exports need image storage set up on this instance. Ask an administrator to configure it.
+		Exports need image storage set up on this site. Ask an administrator to configure it.
 	</p>
 {:else}
 	<p class="field-hint">

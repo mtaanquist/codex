@@ -876,7 +876,7 @@ a `ShelfGrid`.
   "Written in Codex", names no author, and links to the handbook and Reading in
   Codex. Every link on these pages points at an article that exists.
 - **The landing page has a short face.** On a private instance (the default
-  instance type, set in Admin > Instance) it shows only the hero: title, one
+  instance type, set in Admin > Site settings) it shows only the hero: title, one
   line, the sign-in and sign-up buttons, and `.hero-note` saying who can get
   an account. The figure and the model grid below belong to the public
   service face.

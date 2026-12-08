@@ -51,7 +51,7 @@ passkey instead" signs you in with any passkey registered to the account.
 
 ## Sign-in provider
 
-If whoever runs this instance has set up an outside sign-in provider, the
+If whoever runs this site has set up an outside sign-in provider, the
 sign-in page shows a button for it, and the Security section has a Sign-in
 provider part where you connect it to your account and disconnect it again.
 Disconnecting signs out your other devices and disconnects your connected apps

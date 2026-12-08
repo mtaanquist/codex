@@ -8,7 +8,7 @@
 </script>
 
 <div class="admin-head">
-	<p class="admin-eyebrow">Instance</p>
+	<p class="admin-eyebrow">Site</p>
 	<h1 class="admin-title">AI</h1>
 	<p class="admin-lede">
 		Each writer connects their own model endpoint for the Assistant. The first setting controls
@@ -45,8 +45,8 @@
 				</select>
 				<span class="field-hint">
 					"Block private addresses" lets writers reach public endpoints while keeping the server
-					away from internal addresses. Choose "Allow any address" only when you run this instance
-					for yourself and need to reach a local model.
+					away from internal addresses. Choose "Allow any address" only when you run this site for
+					yourself and need to reach a local model.
 				</span>
 			</div>
 
@@ -100,8 +100,8 @@
 				<div style="flex:1;">
 					<div class="t-title">Allow writers to connect other apps</div>
 					<div class="t-sub">
-						When this is off, no app can connect to this instance, apps already connected stop
-						working, and writers do not see the setting.
+						When this is off, no app can connect to this site, apps already connected stop working,
+						and writers do not see the setting.
 					</div>
 				</div>
 			</div>

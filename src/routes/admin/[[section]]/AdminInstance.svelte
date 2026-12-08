@@ -23,7 +23,7 @@
 
 <div class="admin-head">
 	<p class="admin-eyebrow">Configuration</p>
-	<h1 class="admin-title">Instance</h1>
+	<h1 class="admin-title">Site settings</h1>
 	<p class="admin-lede">What visitors see before they sign in, and how this Codex sends email.</p>
 </div>
 
