@@ -70,7 +70,7 @@ export function assetConfig(env: Record<string, string | undefined> = process.en
 }
 
 const ASSETS_KEY = 'asset-storage';
-const ASSET_PREFIX_DEFAULT = 'codex-assets';
+export const ASSET_PREFIX_DEFAULT = 'codex-assets';
 
 // The effective asset storage: settings saved in the admin panel win, the
 // environment is the fallback for instances configured the old way. Every

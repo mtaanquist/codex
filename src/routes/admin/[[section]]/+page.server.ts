@@ -16,6 +16,7 @@ import {
 	setUserSuspended
 } from '#lib/server/admin';
 import {
+	BACKUP_PREFIX_DEFAULT,
 	backupStorageView,
 	effectiveBackupConfig,
 	listRecentBackupRuns,
@@ -38,6 +39,7 @@ import {
 	saveSavedAudioLimit,
 	saveSignupMode,
 	saveSmtp,
+	effectiveSmtp,
 	SIGNUP_MODES,
 	signupMode,
 	smtpView,
@@ -48,10 +50,12 @@ import { secretsAvailable } from '#lib/server/crypto';
 import { egressPolicy, saveEgressPolicy, type EgressPolicyName } from '#lib/server/llm/egress';
 import { mcpInstanceEnabled, saveMcpInstanceEnabled } from '#lib/server/mcp/settings';
 import { logEvent } from '#lib/server/log';
-import { sendEmail } from '#lib/server/email';
+import { sendEmailWith } from '#lib/server/email';
+import { s3TestConnection, smtpTestConfig } from '#lib/server/connection-test';
 import { adminCancelDeletion, purgeAccount } from '#lib/server/account-deletion';
 import { disableTotp } from '#lib/server/two-factor';
 import {
+	ASSET_PREFIX_DEFAULT,
 	assetMigrationResult,
 	assetMigrationSource,
 	assetStorageView,
@@ -133,6 +137,18 @@ function s3Input(data: FormData) {
 		prefix: formText(data, 'prefix'),
 		accessKeyId: formText(data, 'accessKeyId'),
 		secretAccessKey: formText(data, 'secretAccessKey')
+	};
+}
+
+// The relay fields of the email form, for Save and Send test email.
+function smtpInput(data: FormData) {
+	return {
+		host: formText(data, 'host'),
+		port: Number(data.get('port') ?? 587),
+		secure: data.get('secure') === 'on',
+		user: formText(data, 'user'),
+		from: formText(data, 'from'),
+		password: formText(data, 'password')
 	};
 }
 
@@ -340,13 +356,16 @@ export const actions: Actions = {
 		await applyBackupSchedule((await effectiveBackupConfig(db))?.cron ?? null);
 		return { scope: 'backups', saved: true };
 	},
-	testBackups: async ({ locals }) => {
+	// Tries what the form holds, saved or not (#2301).
+	testBackups: async ({ request, locals }) => {
 		requireAdmin(locals);
-		const config = await effectiveBackupConfig(db);
-		if (!config) {
-			return fail(400, { scope: 'backups', message: 'Save the backup settings first.' });
-		}
-		const probe = await probeS3(config);
+		const tried = s3TestConnection(
+			s3Input(await request.formData()),
+			await effectiveBackupConfig(db),
+			BACKUP_PREFIX_DEFAULT
+		);
+		if (!tried.ok) return fail(400, { scope: 'backups', message: tried.reason });
+		const probe = await probeS3(tried.connection);
 		if (!probe.ok) {
 			return fail(400, {
 				scope: 'backups',
@@ -362,13 +381,15 @@ export const actions: Actions = {
 		if (!result.ok) return fail(400, { scope: 'storage', message: result.reason });
 		return { scope: 'storage', saved: true };
 	},
-	testAssets: async ({ locals }) => {
+	testAssets: async ({ request, locals }) => {
 		requireAdmin(locals);
-		const config = await effectiveAssetConfig(db);
-		if (!config) {
-			return fail(400, { scope: 'storage', message: 'Save the asset storage settings first.' });
-		}
-		const probe = await probeS3(config);
+		const tried = s3TestConnection(
+			s3Input(await request.formData()),
+			await effectiveAssetConfig(db),
+			ASSET_PREFIX_DEFAULT
+		);
+		if (!tried.ok) return fail(400, { scope: 'storage', message: tried.reason });
+		const probe = await probeS3(tried.connection);
 		if (!probe.ok) {
 			return fail(400, {
 				scope: 'storage',
@@ -494,14 +515,7 @@ export const actions: Actions = {
 	saveSmtp: async ({ request, locals }) => {
 		requireAdmin(locals);
 		const data = await request.formData();
-		const result = await saveSmtp(db, {
-			host: formText(data, 'host'),
-			port: Number(data.get('port') ?? 587),
-			secure: data.get('secure') === 'on',
-			user: formText(data, 'user'),
-			from: formText(data, 'from'),
-			password: formText(data, 'password')
-		});
+		const result = await saveSmtp(db, smtpInput(data));
 		if (!result.ok) return fail(400, { scope: 'smtp', message: result.reason });
 		return { scope: 'smtp', saved: true };
 	},
@@ -512,9 +526,11 @@ export const actions: Actions = {
 		if (!EMAIL_RE.test(to)) {
 			return fail(400, { scope: 'smtp', message: 'Enter a valid address to send the test to.' });
 		}
+		const tried = smtpTestConfig(smtpInput(data), await effectiveSmtp(db));
+		if (!tried.ok) return fail(400, { scope: 'smtp', message: tried.reason });
 		// Sent inline (not queued) so the result is reported back to the admin.
 		try {
-			await sendEmail(db, {
+			await sendEmailWith(tried.config, {
 				to,
 				subject: 'Codex test email',
 				text: 'This is a test email from your Codex site. Email is working.'

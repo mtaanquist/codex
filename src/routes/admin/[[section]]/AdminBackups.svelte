@@ -3,10 +3,15 @@
 	import type { PageData, ActionData } from './$types';
 	import { formatDate } from '#lib/format';
 	import S3Fields from './S3Fields.svelte';
+	import { enhance } from '#lib/enhance';
+	import { connectionForm } from './connection-form.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	const lastBackup = $derived(data.backupRuns[0] ?? null);
+
+	const storage = connectionForm();
+	export const leaveState = storage.leaveState;
 </script>
 
 <div class="admin-head">
@@ -37,6 +42,15 @@
 {:else if form?.scope === 'backups' && form.done}
 	<div class="status-banner ok" role="status">
 		<span class="dot"></span><span class="v">Backup queued. Refresh to see the result.</span>
+	</div>
+{/if}
+
+{#if storage.lost}
+	<div class="status-banner error" role="alert">
+		<span class="x">
+			The server did not answer, so this may not have been saved. Your changes are still in the
+			form. Try again.
+		</span>
 	</div>
 {/if}
 
@@ -79,7 +93,12 @@
 		</div>
 	</div>
 	<div class="admin-card">
-		<form method="POST" action="?/saveBackups">
+		<form
+			method="POST"
+			action="?/saveBackups"
+			use:enhance={storage.submit}
+			oninput={storage.oninput}
+		>
 			<S3Fields idPrefix="backup" view={data.backupStorage} />
 			<div class="field-grid">
 				<div class="field">
@@ -106,6 +125,9 @@
 				</div>
 			</div>
 			<div class="settings-actions">
+				{#if storage.dirty}
+					<span class="field-hint unsaved-hint" role="status">Unsaved changes</span>
+				{/if}
 				<button type="submit" formaction="?/testBackups" class="btn btn-ghost">
 					Test connection
 				</button>

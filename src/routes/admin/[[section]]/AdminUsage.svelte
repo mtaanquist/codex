@@ -4,12 +4,16 @@
 	import { page } from '$app/state';
 	import type { PageData, ActionData } from './$types';
 	import { enhance } from '#lib/enhance';
+	import { connectionForm } from './connection-form.svelte';
 	import { withQuery } from '#lib/href';
 	import { formatBytes, formatDate, formatNumber } from '#lib/format';
 	import { megabytesValue, NO_LIMITS } from '#lib/quota';
 	import S3Fields from './S3Fields.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	const storage = connectionForm();
+	export const leaveState = storage.leaveState;
 
 	const usage = $derived(data.usage ?? { accounts: [], total: 0, page: 0, hasMore: false });
 	const query = $derived(page.url.searchParams.get('q') ?? '');
@@ -74,6 +78,15 @@
 	</div>
 {/if}
 
+{#if storage.lost}
+	<div class="status-banner error" role="alert">
+		<span class="x">
+			The server did not answer, so this may not have been saved. Your changes are still in the
+			form. Try again.
+		</span>
+	</div>
+{/if}
+
 {#if data.assetMigrationPending}
 	<div class="status-banner warn">
 		<span class="x">
@@ -121,9 +134,17 @@
 		</div>
 	</div>
 	<div class="admin-card">
-		<form method="POST" action="?/saveAssets">
+		<form
+			method="POST"
+			action="?/saveAssets"
+			use:enhance={storage.submit}
+			oninput={storage.oninput}
+		>
 			<S3Fields idPrefix="asset" view={data.assetStorage} />
 			<div class="settings-actions">
+				{#if storage.dirty}
+					<span class="field-hint unsaved-hint" role="status">Unsaved changes</span>
+				{/if}
 				<button type="submit" formaction="?/testAssets" class="btn btn-ghost">
 					Test connection
 				</button>

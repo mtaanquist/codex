@@ -221,6 +221,8 @@ export async function saveBrowseEnabled(db: Database, enabled: boolean): Promise
 	clearBrowseCache();
 }
 
+export const SMTP_DEFAULT_FROM = 'Codex <no-reply@localhost>';
+
 // What the worker needs to actually send: the password is decrypted here.
 export type SmtpConfig = {
 	host: string;
@@ -262,7 +264,7 @@ function fromEnv(): StoredSmtp | null {
 		port: Number(process.env.SMTP_PORT || 587),
 		secure: process.env.SMTP_SECURE === 'true',
 		user: process.env.SMTP_USER ?? '',
-		from: process.env.SMTP_FROM || 'Codex <no-reply@localhost>',
+		from: process.env.SMTP_FROM || SMTP_DEFAULT_FROM,
 		// The env password is plaintext from the operator's environment; mark it
 		// so resolution below uses it directly rather than trying to decrypt.
 		passwordEnc: null
@@ -354,7 +356,7 @@ export async function saveSmtp(
 		port: input.port,
 		secure: input.secure,
 		user: input.user.trim(),
-		from: input.from.trim() || 'Codex <no-reply@localhost>',
+		from: input.from.trim() || SMTP_DEFAULT_FROM,
 		passwordEnc
 	};
 	await writeSetting(db, SMTP_KEY, value);
