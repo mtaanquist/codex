@@ -1,3 +1,5 @@
+import { accountActivity } from '#lib/server/activity-log';
+import { requestTimeZone } from '#lib/server/timezone';
 import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { publicOrigin } from '#lib/server/origin';
@@ -73,7 +75,7 @@ import {
 import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
 import { patchRoleTuning, resolveRoleModel } from '#lib/assistant-tuning';
 import { EXTRA_PARAMS_MESSAGE } from '#lib/reserved-params';
-import { recentAssistantUsage } from '#lib/server/llm/usage';
+import { accountUsage, USAGE_SOURCE_IDS } from '#lib/server/account-usage';
 import { normalisePersona, PERSONAS } from '#lib/server/llm/prompts/persona';
 import { saveUserPageSetup, userPageSetup } from '#lib/server/page-setup';
 import {
@@ -238,7 +240,9 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			'pagesetup',
 			'assistant',
 			'invites',
-			'apps'
+			'apps',
+			'activity',
+			'usage'
 		].includes(params.section)
 	)
 		error(404, 'Not found');
@@ -297,15 +301,31 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		// window and a price like the account's own.
 		scopeModels: await scopeChosenModels(db, user.id),
 		toolCallLimitMax: MAX_TOOL_BUDGET,
+		// Only the Activity page reads it; it pages through ?page=N.
+		activity:
+			params.section === 'activity'
+				? await accountActivity(
+						db,
+						user.id,
+						requestTimeZone(cookies),
+						Number(url.searchParams.get('page')) || 0
+					)
+				: null,
 		reviewAreaLimitDefault: DEFAULT_REVIEW_AREA_BUDGET,
 		reviewAreaLimitMin: MIN_REVIEW_AREA_BUDGET,
 		reviewAreaLimitMax: MAX_REVIEW_AREA_BUDGET,
-		// The usage log pages through ?usage=N (zero-based, newest first).
-		assistantUsage: await recentAssistantUsage(
-			db,
-			user.id,
-			Number(url.searchParams.get('usage')) || 0
-		),
+		// Only the Usage page reads it; each source pages through its own
+		// ?assistant=N, ?embeddings=N (zero-based, newest first).
+		usage:
+			params.section === 'usage'
+				? await accountUsage(
+						db,
+						user.id,
+						Object.fromEntries(
+							USAGE_SOURCE_IDS.map((id) => [id, Number(url.searchParams.get(id)) || 0])
+						)
+					)
+				: null,
 		// The provider presets and tone presets, sent through so the client need
 		// not import the server-only modules.
 		providers: PROVIDER_PRESETS.map((p) => ({
@@ -1062,7 +1082,7 @@ export const actions: Actions = {
 		if (!secretsAvailable()) {
 			return fail(503, {
 				scope: 'totp',
-				message: 'Two-factor authentication is not configured on this instance.'
+				message: 'Two-factor authentication is not configured on this site.'
 			});
 		}
 		const result = await beginEnrollment(db, locals.user!.id, locals.user!.email);

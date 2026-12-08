@@ -740,6 +740,10 @@
 		// (and bailed) before the view existed, and will not re-run on their own.
 		applyFind();
 		applyFindAt();
+		// A title typed before hydration reaches titleValue through bind:value,
+		// but its input event fired before the handler was attached. The field has
+		// autocomplete off, so form restoration cannot put stale text there.
+		if (titleValue !== (title ?? '')) scheduleSave();
 		if (findText || findAt !== null) placeSettled = true;
 		return () => {
 			// Last-chance flush so navigating away does not lose the tail edit.
@@ -820,6 +824,7 @@
 					class="editor-title-input"
 					type="text"
 					placeholder="Untitled scene"
+					autocomplete="off"
 					bind:value={titleValue}
 					readonly={leaving}
 					oninput={scheduleSave}

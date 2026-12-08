@@ -1810,7 +1810,7 @@ export const assistantChatSummaries = pgTable(
 // One row per request the gateway sent to the writer's LLM endpoint: which
 // surface asked, which provider and model answered, and the token counts the
 // endpoint reported (null when it reported none). Metadata only; the prompt text itself
-// is never stored. Feeds the usage log on the account Assistant page.
+// is never stored. Feeds the account Usage page.
 export const assistantUsage = pgTable(
 	'assistant_usage',
 	{

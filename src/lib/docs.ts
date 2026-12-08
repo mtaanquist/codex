@@ -47,7 +47,7 @@ const REGISTRY: { slug: string; summary: string }[] = [
 	{ slug: 'security', summary: 'Password, two-factor, passkeys, sessions, export, and deletion.' },
 	{
 		slug: 'sign-in-provider',
-		summary: 'Signing in with an account from another service, when this instance offers one.'
+		summary: 'Signing in with an account from another service, when this site offers one.'
 	},
 	{ slug: 'shortcuts', summary: 'The keyboard shortcuts worth knowing.' },
 	{

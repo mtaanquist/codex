@@ -222,11 +222,26 @@ with no single control to label (a `role="group"` field) takes a
 would.
 
 **"On this page".** A settings section too long for one screen (account
-Security and Assistant) lists its groups as `.contents-nav` anchors in the
-sidebar under the route list, with an `.admin-nav-label` heading that names
-the nav. Each group's `.admin-block` carries the anchor id (with a
-`scroll-margin-top` that clears the sticky bar). The list is hidden below
-820px wide or 640px tall; the headings are a scroll away. Split a section
+Security, Assistant and Usage) lists its groups as `.contents-nav.nested` anchors
+directly under its active sidebar item. Build sidebar routes with
+`SettingsNavItem.svelte` (account settings does; the admin layout still
+writes its `a.nav-item` links by hand and should move to it when it needs
+nested links) and pass the page's `contents` and the in-view id
+(`trackSectionInView`); the active item then shows the nested list and a
+toggle (`.nav-contents-toggle`, `aria-expanded`) that hides it. The open or
+closed choice is shared by every settings page and kept in localStorage
+(`#lib/settings-contents.svelte`). The nested list is part of `.admin-nav`,
+so a short window scrolls the whole sidebar. Each group's `.admin-block`
+carries the anchor id (with a `scroll-margin-top` that clears the sticky
+bar). The list and toggle are hidden below 820px wide; the headings are a
+scroll away. A parent item with `subroutes` (account Appearance, with
+Display and Editor) lists its pages under it as `.nav-subitem` links; the
+open page takes the active mark and `aria-current="page"`, and the parent
+gets `parent-active`. Do not combine `subroutes` with `contents` on one
+item: sub-pages do not carry contents, so a sub-page's sections are not
+listed in the sidebar. The nested list is a `role="group"` named "On this
+page", not a second `<nav>` inside the sidebar's. If a sub-page grows long enough to need anchors,
+make it its own sidebar item. Split a section
 into its own sidebar item instead when its groups are independent and it
 keeps growing, as Assistant preferences was split out of story and universe
 Details (#1548).
@@ -243,7 +258,7 @@ none adds a second bar.
 
 | Shell | Brand | Path | Tools |
 |---|---|---|---|
-| `.appbar` (author) | links to your library | Library / Universe / Story / Page, each place a menu | Search, Help, Background jobs, Notifications, You (the theme picker is in the account menu) |
+| `.appbar` (author) | links to your library | Library / Universe / Story / Page, each place a menu | Search, Help, Background jobs, Notifications, You (the theme is set under Account > Appearance > Display) |
 | `.appbar.guest` | lockup, not a link | the one story they were sent, plus a "Review only" pill | Theme, Help, "Reviewing as ..." |
 | `.appbar.reader` | links to Codex | the story and its author, as text | Theme, Help |
 | `.appbar.public` | links home | none at all: a signed-out visitor is not anywhere in the library | Theme, Help |
@@ -296,8 +311,8 @@ Tools:
   hint, not an icon. Ctrl+K does the same.
 - The theme is one component, `ThemePicker` (Light / Warm / Dark / System,
   the current choice checked, applied through `setTheme` in `#lib/theme.ts`).
-  In the author bar it is a radio group inside the account menu
-  (`variant="items"`); the guest, reader and public bars have no account
+  The author bar has none: a signed-in writer sets the theme under Account >
+  Appearance > Display. The guest, reader and public bars have no account
   menu, so they carry it as their own small menu button. A signed-in
   viewer's choice persists through the appearance API (so "System" is stored
   as a choice, not as a palette); a signed-out viewer's is kept in
@@ -553,7 +568,7 @@ primitive's own class too, but do not copy the pattern.
   changes) builds the form again, after reloading the page data when the last
   save had no answer. Leaving the page or the section with unsaved changes
   asks first (`holdsLeaving`, called before the page's autosave flush); a
-  link that changes only the query (the usage list's pages) does not. A save
+  link that stays on the same path does not. A save
   carrying a key posts the connection shown when the key box was first typed
   into (`keyBox`), so a key is only stored for the connection it was typed
   under. Tune's Done hands the fields edited in the window to the Models form
@@ -864,7 +879,7 @@ a `ShelfGrid`.
   "Written in Codex", names no author, and links to the handbook and Reading in
   Codex. Every link on these pages points at an article that exists.
 - **The landing page has a short face.** On a private instance (the default
-  instance type, set in Admin > Instance) it shows only the hero: title, one
+  instance type, set in Site admin > Site settings) it shows only the hero: title, one
   line, the sign-in and sign-up buttons, and `.hero-note` saying who can get
   an account. The figure and the model grid below belong to the public
   service face.
@@ -956,6 +971,10 @@ From CLAUDE.md, repeated here because every screen touches it:
 - Help and instruction text tells a first-time user what to do, without
   explaining why the app is built the way it is.
 - No jargon or slang in user-facing text.
+- Section help text (`.admin-block-sub`, `.settings-group-subtitle`) sits
+  under its heading and runs the width of the column, as the page lede
+  (`.admin-lede`) does. Leave it out where the heading says it all, or where
+  it would repeat the lede.
 - User-facing functionality changes come with a check of the help articles
   in `src/lib/docs/`.
 - Dates, times and numbers go through the helpers in `#lib/format`, which
@@ -1172,7 +1191,7 @@ on for story tags so a typed or pasted comma ends a chip while a picked suggesti
 `SidebarSearch`, `HelpLink`, `FormStatus`, `ReviewAvatar`, `ReviewReplyForm`,
 `ReviewReplyRow`, `ReviewMarginRail`, `ReviewSelectionToolbar`.
 
-Shared composites: `AppBar`, `SettingsShell`, `DocsShell`, `AuthShell`,
+Shared composites: `AppBar`, `SettingsShell`, `SettingsNavItem`, `DocsShell`, `AuthShell`,
 `ReaderFooter`, `ShelfGrid`, `StoryLabels`,
 `UserMenu`, `NotificationBell`, `BackgroundJobs`, `ActivityCenter`, `ViewMenu`,
 `EditorToolbar`, `SelectionMenu`, `NotesWorkspace`, `NotesSidebar`, `PlanSidebar`,

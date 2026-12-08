@@ -16,7 +16,7 @@
 
 	// Appearance preview: local state seeded from the saved preferences, applied
 	// live as the user edits. Saving persists it; the layout re-applies on load.
-	// Follows the saved value, so a pick from the account menu's theme picker
+	// Follows the saved value, so a pick from a reader bar's theme picker
 	// shows here too; editing the select overrides it until the save lands.
 	let theme = $derived(data.preferences.theme);
 	// svelte-ignore state_referenced_locally
@@ -41,7 +41,7 @@
 </script>
 
 <div class="admin-head">
-	<p class="admin-eyebrow">Account</p>
+	<p class="admin-eyebrow">Appearance</p>
 	<h1 class="admin-title">Display</h1>
 	<p class="admin-lede">
 		The colour theme and accent used across the app, and how your library looks.
@@ -50,8 +50,7 @@
 
 <div class="admin-block">
 	<div class="admin-block-head">
-		<h2 class="admin-block-title">Appearance</h2>
-		<p class="admin-block-sub">The colour theme and accent used across the app.</p>
+		<h2 class="admin-block-title">Theme and accent</h2>
 	</div>
 	<div class="settings-group">
 		<form
@@ -166,7 +165,6 @@
 <div class="admin-block">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Library</h2>
-		<p class="admin-block-sub">How the library page shows your stories.</p>
 	</div>
 	<div class="settings-group">
 		<form

@@ -49,10 +49,19 @@ async function seed(modelPricingManual: Record<string, unknown> = {}) {
 			`delete from assistant_usage where user_id = (select id from users where email = $1)`,
 			[EMAIL]
 		);
+		// Models a failed run left on a universe or story would make every
+		// provider switch ask first on the retry.
+		for (const table of ['universes', 'stories']) {
+			await pool.query(
+				`update ${table} set llm_config = llm_config - 'models'
+				 where owner_id = (select id from users where email = $1) and llm_config ? 'models'`,
+				[EMAIL]
+			);
+		}
 	});
 }
 
-test('the usage list shows each priced request and the total cost', async ({ page }) => {
+test('the Usage page lists each priced request and the total cost', async ({ page }) => {
 	await seed(PRICED);
 	await withDb((pool) =>
 		pool.query(
@@ -69,8 +78,8 @@ test('the usage list shows each priced request and the total cost', async ({ pag
 		)
 	);
 
-	await gotoReady(page, '/account/assistant');
-	const usage = page.locator('#assistant-usage');
+	await gotoReady(page, '/account/usage');
+	const usage = page.locator('#usage-assistant');
 	// 100,000 sent at $2 per million and 20,000 received at $10 per million.
 	const row = (model: string) =>
 		usage
@@ -333,14 +342,14 @@ test('switching provider asks first when only universe choices and extra setting
 	page
 }) => {
 	await seed();
-	await withDb(async (pool) => {
+	const universeId = await withDb(async (pool) => {
 		const { rows } = await pool.query<{ id: string }>(
 			`update users set llm_config = llm_config || $2::jsonb where email = $1 returning id`,
 			[EMAIL, JSON.stringify({ tuning: { chat: { extraParams: { top_k: 20 } } } })]
 		);
 		const name = `Chosen ${Date.now()}`;
-		await pool.query(
-			`insert into universes (owner_id, name, slug, llm_config) values ($1, $2, $3, $4)`,
+		const universe = await pool.query<{ id: string }>(
+			`insert into universes (owner_id, name, slug, llm_config) values ($1, $2, $3, $4) returning id`,
 			[
 				rows[0].id,
 				name,
@@ -348,6 +357,7 @@ test('switching provider asks first when only universe choices and extra setting
 				JSON.stringify({ models: { chat: 'universe-model' } })
 			]
 		);
+		return universe.rows[0].id;
 	});
 	await gotoReady(page, '/account/assistant');
 	const provider = page.getByLabel('Provider', { exact: true });
@@ -361,11 +371,10 @@ test('switching provider asks first when only universe choices and extra setting
 	await expect(page.locator('#assistant-endpoint .fs-ok')).toContainText(
 		'The models chosen for your universes and stories, and your extra request settings were cleared'
 	);
-	await withDb((pool) =>
-		pool.query(`delete from universes where owner_id = (select id from users where email = $1)`, [
-			EMAIL
-		])
-	);
+	// Only the universe this test made: a bare delete of every universe the
+	// user owns fails on one another test (or an earlier attempt) gave
+	// characters, which reference it (#2237).
+	await withDb((pool) => pool.query(`delete from universes where id = $1`, [universeId]));
 });
 
 test('a character arc written from older scenes says it is out of date', async ({ page }) => {
@@ -1149,8 +1158,13 @@ test('after a landed switch and a 409 the provider shows what is stored', async 
 	const section = page.locator('#assistant-endpoint');
 	const provider = section.getByLabel('Provider', { exact: true });
 	const switched = page.waitForResponse(/\?\/switchAssistantConnection$/);
+	// The page reloads its data after the switch answers. A reload that ran
+	// after the other tab's change below would show that change, so the save
+	// would not be stale (#2237).
+	const reloaded = page.waitForResponse(/\/__data\.json/);
 	await provider.selectOption('openai');
 	await switched;
+	await reloaded;
 	await expect(provider).toHaveValue('openai');
 	// Another tab goes back to a custom endpoint.
 	await withDb((pool) =>
@@ -1376,7 +1390,7 @@ test('leaving the page with unsaved changes asks first and saves nothing', async
 	});
 	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
 	await name.fill('Unsaved');
-	await page.locator('.admin-nav').getByRole('link', { name: 'Display' }).click();
+	await page.locator('.admin-nav').getByRole('link', { name: 'Display', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
 	await expect(page).toHaveURL(/\/account\/assistant$/);
 	await expect(name).toHaveValue('Unsaved');
@@ -1622,8 +1636,8 @@ test('Discard after a save with no answer shows what is stored', async ({ page }
 	await expect(cap).toHaveValue('7');
 });
 
-// #2037: the usage list's own pages are not leaving the page.
-test('paging the usage list keeps unsaved changes without asking', async ({ page }) => {
+// #2224: the Assistant page links to the Usage page, whose lists page apart.
+test('the Usage page pages through older requests', async ({ page }) => {
 	await seed();
 	await withDb((pool) =>
 		pool.query(
@@ -1634,15 +1648,101 @@ test('paging the usage list keeps unsaved changes without asking', async ({ page
 		)
 	);
 	await gotoReady(page, '/account/assistant');
+	await page
+		.locator('.admin-section.active')
+		.getByRole('link', { name: 'Usage', exact: true })
+		.click();
+	await expect(page).toHaveURL(/\/account\/usage$/);
+	const usage = page.locator('#usage-assistant');
+	await expect(usage.locator('.list-row')).toHaveCount(50);
+	await expect(usage.getByText(/Last 30 days: 51 requests/)).toBeVisible();
+	await usage.getByRole('link', { name: 'Older Assistant requests', exact: true }).click();
+	await expect(page).toHaveURL(/\/account\/usage\?assistant=1#usage-assistant$/);
+	await expect(usage.locator('.list-row')).toHaveCount(1);
+	await usage.getByRole('link', { name: 'Newer Assistant requests', exact: true }).click();
+	await expect(page).toHaveURL(/\/account\/usage#usage-assistant$/);
+	await expect(usage.locator('.list-row')).toHaveCount(50);
+});
+
+// #2262: paging one source keeps the page the other source is on.
+test('paging one Usage source keeps the other source on its page', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into assistant_usage (user_id, role, model, prompt_tokens, completion_tokens, created_at)
+			 select u.id, r.role, 'paged-model', 10, 10, now() - (n || ' minutes')::interval
+			 from users u, generate_series(1, 51) n, (values ('chat'), ('embeddings')) r(role)
+			 where u.email = $1`,
+			[EMAIL]
+		)
+	);
+	try {
+		await gotoReady(page, '/account/usage?embeddings=1');
+		const embeddings = page.locator('#usage-embeddings');
+		await expect(embeddings.locator('.list-row')).toHaveCount(1);
+		await page
+			.locator('#usage-assistant')
+			.getByRole('link', { name: 'Older Assistant requests', exact: true })
+			.click();
+		await expect(page).toHaveURL(/[?&]assistant=1(&|#)/);
+		expect(new URL(page.url()).searchParams.get('embeddings')).toBe('1');
+		await expect(page.locator('#usage-assistant .list-row')).toHaveCount(1);
+		await expect(embeddings.locator('.list-row')).toHaveCount(1);
+		await expect(
+			embeddings.getByRole('link', { name: 'Newer Embeddings requests', exact: true })
+		).toBeVisible();
+	} finally {
+		await withDb((pool) =>
+			pool.query(
+				`delete from assistant_usage where user_id = (select id from users where email = $1)`,
+				[EMAIL]
+			)
+		);
+	}
+});
+
+// #2224: the link to Usage leaves the Assistant page, so unsaved changes ask first.
+test('the Usage link asks before leaving unsaved changes', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
 	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
 	await name.fill('Unsaved');
-	await page.locator('#assistant-usage').getByRole('link', { name: 'Older' }).click();
-	await expect(page).toHaveURL(/\/account\/assistant\?usage=1$/);
-	await expect(page.getByRole('alertdialog')).toHaveCount(0);
-	await expect(name).toHaveValue('Unsaved');
-	await page.locator('#assistant-usage').getByRole('link', { name: 'Newer' }).click();
+	await page
+		.locator('.admin-section.active')
+		.getByRole('link', { name: 'Usage', exact: true })
+		.click();
+	await expect(page.getByRole('alertdialog')).toContainText('Leave without saving?');
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
 	await expect(page).toHaveURL(/\/account\/assistant$/);
 	await expect(name).toHaveValue('Unsaved');
+	await page
+		.locator('.admin-section.active')
+		.getByRole('link', { name: 'Usage', exact: true })
+		.click();
+	await confirmPrompt(page, 'Leave without saving');
+	await expect(page).toHaveURL(/\/account\/usage$/);
+});
+
+// #2224: embeddings requests list on their own, priced at the stored price.
+test('the Usage page lists an embeddings request under Embeddings', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into assistant_usage (user_id, role, provider, model, prompt_tokens, price)
+			 select id, 'embeddings', 'openai', 'embed-model', 500000, $2::jsonb from users where email = $1`,
+			[EMAIL, JSON.stringify({ prompt: 0.0000001, completion: 0 })]
+		)
+	);
+	await gotoReady(page, '/account/usage');
+	const embeddings = page.locator('#usage-embeddings');
+	const row = embeddings.locator('.list-row').filter({ hasText: 'embed-model' });
+	// 500,000 tokens at $0.10 per million.
+	await expect(row.locator('.list-sub')).toContainText('Embeddings - 500,000 tokens');
+	await expect(row.locator('.list-sub')).toContainText('about $0.0500');
+	await expect(embeddings.getByText(/Last 30 days: 1 request,/)).toContainText('about $0.05');
+	await expect(page.locator('#usage-assistant')).toContainText(
+		'Requests show here once the Assistant sends one.'
+	);
 });
 
 // #2037: a save that leaves a price unfinished keeps that price unsaved.

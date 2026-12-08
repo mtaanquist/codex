@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { ROLE_META } from '#lib/assistant-roles';
 	import { page } from '$app/state';
-	import type { ResolvedPathname } from '$app/types';
-	import { withQuery } from '#lib/href';
 	import { resolve } from '$app/paths';
 	import { enhance, focusIsBeingRestored } from '#lib/enhance';
 	import { applyAction, deserialize, type ActionResult, type SubmitFunction } from '$app/forms';
@@ -18,14 +16,9 @@
 	import { editedNames, keepEdited } from '#lib/edited-fields';
 	import { limitTime } from '#lib/submit-time-limit';
 	import { CONNECTION_CLEAR_PHRASE, type ConnectionClear } from '#lib/assistant-connection';
-	import {
-		usageRowCostUsd,
-		usageTotalPhrase,
-		type TokenPrice,
-		type UsageCostRow
-	} from '#lib/assistant-cost';
+	import type { TokenPrice } from '#lib/assistant-cost';
 	import { askConfirm } from '#lib/confirm.svelte';
-	import { formatDateTime, formatNumber, listPhrase, pluralSuffix, spentPhrase } from '#lib/format';
+	import { formatNumber, listPhrase, pluralSuffix } from '#lib/format';
 	import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 	import { indexActionLabel, indexStatusText } from '#lib/search-index';
 	import { indexRunning, reloadWhenIndexingEnds, SearchIndexFlow } from '#lib/search-index.svelte';
@@ -707,23 +700,6 @@
 		].filter(Boolean);
 		return parts.length > 0 ? `${id} (${parts.join(', ')})` : id;
 	}
-	// A row's cost at the same cache rates the spend cap uses, at the price
-	// stored on the row and the rates of the provider it went to. A row from
-	// before those were stored falls back to the current price list and the
-	// saved provider.
-	const savedProvider = $derived(data.assistant.provider);
-	function usageCost(row: UsageCostRow) {
-		return usageRowCostUsd(modelPricing, row, savedProvider);
-	}
-	const usageTotal = $derived(
-		usageTotalPhrase(modelPricing, data.assistantUsage.byModel, savedProvider)
-	);
-
-	// The usage log pages through ?usage=N on the assistant section.
-	function usagePageHref(n: number): ResolvedPathname {
-		const base = resolve('/account/[[section]]', { section: 'assistant' });
-		return n > 0 ? withQuery(base, { usage: n }) : base;
-	}
 
 	// The provider picker: a preset prefills and locks the endpoint URL (the
 	// server stores the preset's URL regardless); custom keeps the free field.
@@ -1142,7 +1118,7 @@
 			[identitySave, endpointSave, modelsSave, embeddingsSave].some((saved) => saved.dirty) ||
 			(tuningRole !== null && !!tuningModal?.unsaved());
 		if (!unsaved) return false;
-		// The usage list's pages stay on this page, and the edits with them.
+		// Moving within this page keeps the edits.
 		// (On Back, location already shows where the browser is going.)
 		const next = navigation.to?.url;
 		if (
@@ -2202,77 +2178,13 @@
 		</div>
 	{/if}
 
-	<div class="admin-block" id="assistant-usage">
-		<div class="settings-group">
-			<header class="settings-group-header">
-				<h2 class="settings-group-title">
-					Usage <HelpLink topic="account" label="usage and cost" />
-				</h2>
-				<p class="settings-group-subtitle">
-					Every request the assistant sends to your endpoint, with the token counts it reported.
-					Costs are estimates, shown for models that have a price.
-				</p>
-			</header>
-			{#if data.assistantUsage.recent.length === 0 && data.assistantUsage.page === 0}
-				<p class="field-hint">No requests yet.</p>
-			{:else}
-				{#if data.assistantUsage.totals.requests > 0}
-					<p class="field-hint">
-						Last 30 days: {data.assistantUsage.totals.requests} request{pluralSuffix(
-							data.assistantUsage.totals.requests
-						)}, {formatNumber(data.assistantUsage.totals.promptTokens)} tokens sent,
-						{formatNumber(data.assistantUsage.totals.completionTokens)} received{#if data.assistantUsage.totals.webSearchRequests > 0},
-							{data.assistantUsage.totals.webSearchRequests} web search{data.assistantUsage.totals
-								.webSearchRequests === 1
-								? ''
-								: 'es'}{/if}{#if usageTotal !== null},
-							{usageTotal}{/if}.
-						{#if data.assistantUsage.totals.estimatedRequests > 0}
-							Includes {data.assistantUsage.totals.estimatedRequests} estimated request{pluralSuffix(
-								data.assistantUsage.totals.estimatedRequests
-							)}.
-						{/if}
-					</p>
-				{/if}
-				<div>
-					{#each data.assistantUsage.recent as entry (entry.id)}
-						{@const cost = usageCost(entry)}
-						<div class="list-row">
-							<div class="list-main">
-								<div class="list-title">{entry.model}</div>
-								<div class="list-sub">
-									{formatDateTime(entry.createdAt, page.data.timeZone)} - {entry.role}
-									{#if entry.promptTokens !== null || entry.completionTokens !== null}
-										- {formatNumber(entry.promptTokens ?? 0)} in / {formatNumber(
-											entry.completionTokens ?? 0
-										)} out{#if entry.estimated}, estimated{/if}
-									{:else}
-										- token counts not reported
-									{/if}
-									{#if entry.webSearchRequests}
-										- {entry.webSearchRequests} web search{entry.webSearchRequests === 1
-											? ''
-											: 'es'}
-									{/if}
-									{#if cost !== null}
-										- {spentPhrase(cost, false, 4)}
-									{/if}
-								</div>
-							</div>
-						</div>
-					{/each}
-				</div>
-				{#if data.assistantUsage.page > 0 || data.assistantUsage.hasMore}
-					<div class="settings-actions">
-						{#if data.assistantUsage.page > 0}
-							<a class="btn btn-ghost" href={usagePageHref(data.assistantUsage.page - 1)}>Newer</a>
-						{/if}
-						{#if data.assistantUsage.hasMore}
-							<a class="btn btn-ghost" href={usagePageHref(data.assistantUsage.page + 1)}>Older</a>
-						{/if}
-					</div>
-				{/if}
-			{/if}
-		</div>
+	<div class="admin-block">
+		<p class="field-hint">
+			To see the requests the Assistant has sent and what they cost, open <a
+				href={resolve('/account/[[section]]', { section: 'usage' })}
+			>
+				Usage
+			</a>.
+		</p>
 	</div>
 </div>

@@ -4,7 +4,7 @@ import { ceilingTokens } from '../context/budgets.ts';
 import { egressHttpRequest, egressPolicy } from '../egress.ts';
 import { isTransientFailure, RETRY_DELAYS_MS } from '../retry.ts';
 import { SpendCapError, type SpendMeter } from '../spend.ts';
-import { recordAssistantUsage } from '../usage.ts';
+import { EMBEDDINGS_ROLE, recordAssistantUsage } from '../usage.ts';
 import { EndpointReplyError, type HttpRequest, type TokenUsage } from '../providers/types.ts';
 import {
 	embeddingsSettings,
@@ -215,7 +215,7 @@ async function embedBatch(
 			recordAssistantUsage(db, {
 				userId,
 				storyId: opts.storyId,
-				role: 'embeddings',
+				role: EMBEDDINGS_ROLE,
 				provider: config.provider,
 				model: config.model,
 				usage: reply.usage,

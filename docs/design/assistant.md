@@ -264,7 +264,8 @@ all serve. It sends only `model` and `input`, and reads usage from
 `EmbeddingsDisabledError` unless ready or when `storyId` names a muted story,
 batches 64 texts a request through the egress guard, retries with the gateway's
 rule (`retry.ts`), logs one usage row per request (role `embeddings`, price
-stored), and checks and records a passed `SpendMeter` the way the gateway does,
+stored, tokens null when the server reports none; the connection test is not
+logged), and checks and records a passed `SpendMeter` the way the gateway does,
 so a background job counts against the account's spend cap. It returns `{ model,
 server, dimensions, vectors }`, where `server` is the provider and endpoint
 origin (`embeddingsServer`); vectors from another model, server or size are not
@@ -601,7 +602,7 @@ So: an admin setting (`app_settings`) for the egress policy, one of
   (the middle ground for a hosted operator who wants to permit a known set),
 - `open` - no restriction (the self-host flip).
 
-The whitelist is managed in the admin panel alongside the policy select.
+The whitelist is managed in Site admin alongside the policy select.
 Enforcement happens in the gateway on every outbound call, after DNS
 resolution, with protection against rebinding (resolve, validate, then
 connect to the validated address). This is specced from day one rather than
@@ -653,7 +654,7 @@ DeepSeek 0.26 from its earlier prices, OpenAI a half), or at the per-model `inpu
 OpenRouter's discovery reports, carried as `cacheRead` on the price. A custom
 endpoint, or OpenRouter with a typed price, gets the full price for cached
 tokens, since what it charges for them is not known. Those rates live in one place, `$lib/assistant-cost.ts`, shared by
-the meter, the estimate, and the usage list on the account page; each
+the meter, the estimate, and the account's Usage page; each
 `assistant_usage` row stores its cache shares (null on rows from before
 they were kept, which price at the plain rate) and the provider it went to,
 so the list prices a row's cache reads at that provider's rate after a
@@ -678,6 +679,20 @@ retried or given up on: the endpoint bills the tokens it had used, which the
 adapter attaches to the error. Claude reports the output count only at the
 end of a stream, so for a stream that failed before then the adapter
 estimates it from the characters streamed so far.
+
+The Usage page (`/account/usage`, #2224; `accountUsage` in
+`#lib/server/account-usage.ts`) lists `assistant_usage` in one section per
+source: Assistant (every role but `embeddings`) and Embeddings (role
+`embeddings`). Each section has its thirty-day totals and cost phrase
+(`usageTotalPhrase`) and a list of 50 rows a page, paged by its own query
+parameter (`?assistant=N`, `?embeddings=N`), each row priced on the server with
+`usageRowCostUsd`. A row with no stored price falls back to the Assistant's
+price list for Assistant rows and to the embeddings price for Embeddings rows,
+never across. Each source has its own loader (`USAGE_LOADERS`) and a `unit`
+the page reads its counts by, so narration joins as a third source in #2248
+without going through `assistant_usage`. The Assistant page
+keeps only a link to it. Spend caps are per run (`SpendMeter`) and do not read
+this table, so splitting the list changes no cap.
 
 The tool-call budget is a writer-set value in `users.llm_config`, not a
 fixed number Codex chooses. The point of bring-your-own-endpoint is that the
@@ -1162,7 +1177,7 @@ These cut across the surfaces and the architecture.
   `warning:<slug>` (write, avoid) is one content limit per entry of the
   admin's content warning list (decided on #1782), named from the live list
   at read time (`liveWarnings`), so a warning removed drops out with its
-  limits (the confirmation on Admin > Content warnings says so, and that
+  limits (the confirmation on Site admin > Content warnings says so, and that
   merging it instead keeps them; one merged away and removed afterwards drops
   out of its survivor's fold too, which its confirmation also says, and an undone merge leaves it out; a removed
   warning cannot be merged until it is restored, so its limits never come
@@ -2120,9 +2135,6 @@ Settled here, recorded so it is not re-litigated:
 - Per-content context exclusion (a "do not send this scene/note" flag) is not
   built. Lore already has `activation_mode` for injection control; a
   scene/note exclude flag is YAGNI until a real need appears.
-- Surfacing token/usage to the writer is deferred polish. `log.ts` captures
-  usage server-side; a writer-facing display can come later if wanted, BYO or
-  not.
 
 ## Sequencing sketch
 
@@ -2212,8 +2224,8 @@ calls the gateway, which proxies through the egress guard.
 
 - [built] `egressPolicy(db)` / `saveEgressPolicy(db, { policy, allowlist })`
   (`llm/egress.ts`); policy is `block-private | allowlist | open`.
-- [built] An admin panel section (policy select + host allowlist). No help
-  article needed (admin panel).
+- [built] A Site admin section (policy select + host allowlist). No help
+  article needed (Site admin).
 
 ### Per-story override (the Assistant tab's mute)
 

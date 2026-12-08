@@ -88,7 +88,7 @@ export function providerConnectedEmail(to: string, providerName: string): EmailM
 			'',
 			'To keep your account safe, Codex also signed it out on your other devices, disconnected the apps connected to it, and ended its personal access tokens and sign-in links.',
 			'',
-			`If this was you, sign in again on your other devices and connect your apps again. If it was not, sign in another way ("Forgot your password?" on the sign-in page sends a link that works even if you have no password), set or change your password in Account > Security, then disconnect ${providerName} there, and tell whoever runs this instance.`
+			`If this was you, sign in again on your other devices and connect your apps again. If it was not, sign in another way ("Forgot your password?" on the sign-in page sends a link that works even if you have no password), set or change your password in Account > Security, then disconnect ${providerName} there, and tell whoever runs this site.`
 		].join('\n')
 	};
 }

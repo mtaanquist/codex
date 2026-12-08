@@ -182,16 +182,16 @@
 	<div class="settings-group">
 		<header class="settings-group-header">
 			<h2 class="settings-group-title">Password</h2>
-			<p class="settings-group-subtitle">
-				{#if data.reauth.hasPassword}
-					Change the password you use to sign in.
-				{:else if data.reauth.provider}
-					You sign in with {data.reauth.provider} and have no password here. Set one to also sign in with
-					your email and a password.
-				{:else}
-					You have no password here.
-				{/if}
-			</p>
+			{#if !data.reauth.hasPassword}
+				<p class="settings-group-subtitle">
+					{#if data.reauth.provider}
+						You sign in with {data.reauth.provider} and have no password here. Set one to also sign in
+						with your email and a password.
+					{:else}
+						You have no password here.
+					{/if}
+				</p>
+			{/if}
 		</header>
 		<form method="POST" action="?/changePassword">
 			<ReauthField {reauth} id="current-password" name="currentPassword" label="Current password" />
@@ -296,7 +296,7 @@
 					{:else if data.twoFactor.status === 'pending'}
 						Scan the code, then enter a code to confirm.
 					{:else if !data.twoFactor.available}
-						Two-factor authentication is not set up on this instance.
+						Two-factor authentication is not set up on this site.
 					{:else if data.reauth.hasPassword}
 						Not enabled. Anyone with your password can sign in.
 					{:else}
@@ -496,9 +496,7 @@
 	</div>
 	<div class="admin-card">
 		{#if !data.passkeysAvailable}
-			<p class="tfa-sub">
-				Passkeys need APP_SECRET set on the server. Ask whoever runs this instance.
-			</p>
+			<p class="tfa-sub">Passkeys need APP_SECRET set on the server. Ask whoever runs this site.</p>
 		{:else}
 			{#if data.passkeys.length > 0}
 				<div class="attn-list">
@@ -592,7 +590,7 @@
 						: `Sign in with your ${data.oidc.name} account.`}
 					Signing in with {data.oidc.name} does not ask for your authenticator code.
 				{:else}
-					This account is connected to a sign-in provider that this instance no longer uses.
+					This account is connected to a sign-in provider that this site no longer uses.
 				{/if}
 			</p>
 		</div>
@@ -708,7 +706,6 @@
 <div class="admin-block" id="security-sessions">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Sessions</h2>
-		<p class="admin-block-sub">Devices currently signed in to your account.</p>
 	</div>
 	<div class="admin-card tight">
 		<div class="attn-list">

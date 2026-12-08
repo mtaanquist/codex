@@ -1,10 +1,10 @@
 # Signing in with a provider
 
-Some Codex instances let you sign in with an account you already have
+Some Codex sites let you sign in with an account you already have
 somewhere else, called a sign-in provider (for example Pocket ID, Authentik or
-Keycloak). When the instance you use has one, the sign-in page shows a button
+Keycloak). When the site you use has one, the sign-in page shows a button
 that says "Sign in with" followed by the provider's name. If you do not see that
-button, this instance has no provider and you can skip this article.
+button, this site has no provider and you can skip this article.
 
 ## Sign in with the provider
 
@@ -17,7 +17,7 @@ if you use two-factor authentication. Signing out of Codex does not sign you
 out of the provider.
 
 Signing out at the provider can sign you out of Codex too, if whoever runs
-this instance has set that up. The same can happen when the provider ends your
+this site has set that up. The same can happen when the provider ends your
 session there for another reason, for example when it runs out or an
 administrator ends it. It then signs you out of Codex in every browser and on
 every device where you were signed in at that moment, not only the one you
@@ -41,9 +41,9 @@ below if you do not have an account yet.
 Each account here can connect one provider account, and a provider account can
 be connected to only one account here.
 
-Some instances connect the provider for you the first time you use its button,
+Some sites connect the provider for you the first time you use its button,
 when the provider has confirmed the same email address your account here uses.
-You are signed in, and if this instance sends email, you get one saying the
+You are signed in, and if this site sends email, you get one saying the
 provider was connected. Any other device signed in to your account is signed
 out, your connected apps and personal access tokens stop working, and sign-in
 links already emailed to you no longer work, so connect your apps again
@@ -64,14 +64,14 @@ To disconnect the provider, you need a password. If your account has none, set
 one first (see "Accounts without a password" below), then disconnect. A passkey
 is not enough.
 
-If this instance stops using a provider you connected, the Security page still
+If this site stops using a provider you connected, the Security page still
 lists it so you can disconnect it, but it no longer signs you in or confirms
 changes.
 
 ## New accounts
 
 If you do not have an account here, selecting the provider's button can make
-one for you. What happens depends on how this instance takes new members:
+one for you. What happens depends on how this site takes new members:
 
 - **Anyone can sign up:** your account is made and you are signed in.
 - **Sign-ups need approval:** your account is made, and the page says an
@@ -86,7 +86,7 @@ and try again, or sign up here with a password and connect the provider
 afterwards.
 
 If you already have an account with the same email address, the button signs
-you in to it only on instances that connect accounts by email (see "Connect the
+you in to it only on sites that connect accounts by email (see "Connect the
 provider to your account" above). Otherwise, sign in another way and connect the
 provider from the Security page.
 
@@ -101,12 +101,12 @@ password, set one:
 2. Under Password, type a new password and select "Set password".
 
 You can also select "Forgot your password?" on the sign-in page, which emails
-you a link to set one. If no email arrives, ask whoever runs this instance.
+you a link to set one. If no email arrives, ask whoever runs this site.
 
-If this instance stops using its provider while your account has no password,
+If this site stops using its provider while your account has no password,
 the Security page says that nothing there can be confirmed. Sign out, select
 "Forgot your password?" on the sign-in page, and follow the link in the email
-to set a password. If no email arrives, ask whoever runs this instance.
+to set a password. If no email arrives, ask whoever runs this site.
 
 ## Confirming changes with the provider
 
@@ -133,5 +133,5 @@ To confirm with the provider:
 An account without a password always confirms this way. If the page says the
 provider did not ask you to sign in again, sign out of the provider, then try
 once more. If it says the provider did not say when you signed in, ask whoever
-runs this instance. If a change says your confirmation ran out, type your
+runs this site. If a change says your confirmation ran out, type your
 password or confirm with the provider again.

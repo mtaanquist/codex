@@ -67,7 +67,7 @@
 <div class="admin-head">
 	<div class="admin-head-top">
 		<div>
-			<p class="admin-eyebrow">Instance</p>
+			<p class="admin-eyebrow">Site</p>
 			<h1 class="admin-title">Users &amp; access</h1>
 		</div>
 	</div>
@@ -86,7 +86,7 @@
 	<div class="admin-block-head">
 		<div>
 			<h2 class="admin-block-title">Sign-up</h2>
-			<p class="admin-block-sub">Who can create an account on this instance.</p>
+			<p class="admin-block-sub">Who can create an account on this site.</p>
 		</div>
 	</div>
 

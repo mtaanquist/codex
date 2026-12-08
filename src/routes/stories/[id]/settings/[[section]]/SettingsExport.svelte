@@ -8,7 +8,6 @@
 
 <div class="admin-block-head">
 	<h2 class="admin-block-title">Export</h2>
-	<p class="admin-block-sub">Take your words with you; nothing is trapped here.</p>
 </div>
 <div class="settings-group">
 	<ExportPanel

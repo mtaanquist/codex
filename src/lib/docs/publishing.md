@@ -57,7 +57,7 @@ The files are prepared shortly after publishing. If they have not appeared, use 
 
 ## Page setup
 
-Page setup controls how print and PDF output is typeset: page size (including book trim sizes), margins, font and size, paragraph style, line spacing, the binding gutter, the scene-break text, and page numbers or a running title on the PDF. Set your defaults on your account page under Display; a story can override any of them in its own settings.
+Page setup controls how print and PDF output is typeset: page size (including book trim sizes), margins, font and size, paragraph style, line spacing, the binding gutter, the scene-break text, and page numbers or a running title on the PDF. Set your defaults on your account page under Page setup; a story can override any of them in its own settings.
 
 Line spacing (single through double) and paragraph style also show in the preview, so what you read while writing matches the export. The binding gutter adds extra margin on the inner, spine edge, alternating between left and right pages so a bound book has room at the seam; because that alternates per page, it shows in the Print view rather than the continuous preview, and it only affects PDF and print.
 

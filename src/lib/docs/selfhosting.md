@@ -17,12 +17,12 @@ If none of that sounds like something you want to do, use a hosted Codex instead
 
 ## Connecting AI apps
 
-People with an account can connect an AI app they use, such as Claude, so it can read their writing and leave suggestions; see [Connecting an app](/docs/connecting-apps). Apps that run on the internet connect from their own servers, so they can only reach a Codex that has a public web address starting with `https://`. A Codex that only answers on your own computer or your home network cannot be reached by them. If you run Codex for others and do not want this at all, turn it off in the admin panel.
+People with an account can connect an AI app they use, such as Claude, so it can read their writing and leave suggestions; see [Connecting an app](/docs/connecting-apps). Apps that run on the internet connect from their own servers, so they can only reach a Codex that has a public web address starting with `https://`. A Codex that only answers on your own computer or your home network cannot be reached by them. If you run Codex for others and do not want this at all, turn it off in Site admin.
 
 ## Running it for other people
 
-A Codex you run can hold accounts for other people, each with their own writing. Whoever runs it decides who gets in: nobody, invited people only, people who ask and get approved, or anybody who signs up. If you are the one running it, that setting is in the admin panel. The front page visitors see before signing in is short by default; to show the full introduction, set the type to Public service under Instance in the admin panel.
+A Codex you run can hold accounts for other people, each with their own writing. Whoever runs it decides who gets in: nobody, invited people only, people who ask and get approved, or anybody who signs up. If you are the one running it, that setting is in Site admin, under Users & access. The front page visitors see before signing in is short by default; to show the full introduction, set Site type to Public service under Site settings in Site admin.
 
-Nobody has limits unless you set them. To limit how many universes and stories an account can have, how much space its uploaded images take, or how large one image can be (never more than 10 MB), set the limits on a plan under Plans in the admin panel, then pick that plan for the account under Usage & storage. Usage & storage also shows what each account uses.
+Nobody has limits unless you set them. To limit how many universes and stories an account can have, how much space its uploaded images take, or how large one image can be (never more than 10 MB), set the limits on a plan under Plans in Site admin, then pick that plan for the account under Usage & storage. Usage & storage also shows what each account uses.
 
 Images that nothing has used for 30 days, and that were uploaded more than 30 days ago, are deleted by a job that runs every night at 03:00 UTC. The file of a deleted image is kept for 30 more days, and each deletion is written to the server log as `assets.unused_deleted` with the image's details, so you can put an image back by hand during that time.

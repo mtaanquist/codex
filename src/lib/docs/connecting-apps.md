@@ -13,7 +13,7 @@ You need two things:
 
 ## Connect the app
 
-1. In Codex, open the account menu at the top right and select Account, then Connected apps.
+1. In Codex, open the account menu at the top right and select Account settings, then Connected apps.
 2. Under "Allow other apps to connect", type your password (or select "Confirm with" at the top of the page if you sign in with an outside provider), and the code from your authenticator app if you use two-factor authentication, then select "Turn on access for apps". Nothing can connect while this is off.
 3. Select Copy next to "Address to give the app".
 4. In your app, open its settings and find where connectors are added. Choose to add a custom connector, give it a name such as Codex, and paste the address. In Claude this is under Settings, then Connectors. The names of these menus differ between apps and change over time.
@@ -27,7 +27,7 @@ The app is now connected. You are sent back to it, and it appears under "Apps wi
 
 You choose this on the page where you allow the app:
 
-- **Read your writing.** Your universes, stories, scenes, characters, places and lore. This is always included. The app also sees each story's language, its Assistant preferences, and your notes for the Assistant. A story where you have turned the Assistant off stays hidden from apps too, and so does anything in the trash. If a universe is indexed for search (see "Search index" in [Your account](/docs/account)), the app can also look there for passages by what they are about. Each such search sends the app's question to your own embeddings model, so it shows in your Usage list and costs what your provider charges.
+- **Read your writing.** Your universes, stories, scenes, characters, places and lore. This is always included. The app also sees each story's language, its Assistant preferences, and your notes for the Assistant. A story where you have turned the Assistant off stays hidden from apps too, and so does anything in the trash. If a universe is indexed for search (see "Search index" in [Your account](/docs/account)), the app can also look there for passages by what they are about. Each such search sends the app's question to your own embeddings model, so it shows on the Usage page of your account and costs what your provider charges.
 - **Leave suggestions and comments.** The app can add suggested edits and comments, suggest a character, place or lore entry your universe does not have yet, propose splitting a scene in two, and hand you a draft it wrote for a scene. Each of these waits for you to accept or turn down. Untick this if you want the app to read only.
 - **Let you accept its suggestions in the app.** This is off unless you tick it, and you can tick it only while "Leave suggestions and comments" is ticked. The app can then show you a card where you work through the edits of one of its notes and accept them without opening Codex. See "Work through a note in the app" below.
 
@@ -68,7 +68,7 @@ Accept and Edit on the card are meant for you alone. Codex relies on the app to 
 
 ## Disconnect an app
 
-Open Account, then Connected apps. Under "Apps with access", select Disconnect next to the app. It stops working at once. What it already left stays for you to decide on.
+Open Account settings, then Connected apps. Under "Apps with access", select Disconnect next to the app. It stops working at once. What it already left stays for you to decide on.
 
 To disconnect every app at once, turn off "Allow other apps to connect". To use an app again afterwards, turn access on again with your password, then connect the app again.
 

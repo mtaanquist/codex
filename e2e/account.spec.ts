@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import pg from 'pg';
+import { e2eDatabaseUrl } from './database';
 import { openRowMenu } from './context-menu';
 import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
@@ -56,34 +58,11 @@ test('account settings: rename and see the current session', async ({ page }) =>
 	await expect(avatar).toBeFocused();
 	await expect(page.getByRole('menuitem', { name: 'Account settings' })).toHaveCount(0);
 
-	// The author bar has no theme button: the theme picker is in the account
-	// menu, and a choice persists across a reload, not just the current view
-	// (regression: it used to write only localStorage, so the next
-	// server-rendered navigation reverted it).
+	// The author bar has no theme button and the account menu no theme
+	// choices: the theme is set under Account > Appearance > Display.
 	await expect(page.getByRole('button', { name: /^Theme/ })).toHaveCount(0);
 	await avatar.click();
-	const warm = page.getByRole('menuitemradio', { name: 'Warm' });
-	const themeSave = page.waitForResponse((r) => r.url().includes('/api/appearance') && r.ok());
-	await warm.click();
-	await themeSave;
-	await expect(warm).toHaveAttribute('aria-checked', 'true');
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
-	await page.reload();
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
-
-	// System follows the device, and keeps following it while the page is open.
-	await page.emulateMedia({ colorScheme: 'dark' });
-	await avatar.click();
-	const systemSave = page.waitForResponse((r) => r.url().includes('/api/appearance') && r.ok());
-	await page.getByRole('menuitemradio', { name: 'System' }).click();
-	await systemSave;
-	await expect(page.getByRole('menuitemradio', { name: 'System' })).toHaveAttribute(
-		'aria-checked',
-		'true'
-	);
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-	await page.emulateMedia({ colorScheme: 'light' });
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+	await expect(page.getByRole('menuitemradio')).toHaveCount(0);
 	await page.keyboard.press('Escape');
 
 	// Sessions live under Security, on its own page; the signed-in device
@@ -108,23 +87,55 @@ test('account settings: rename and see the current session', async ({ page }) =>
 	await replyEmail.check();
 	await expect(page.getByRole('status')).toContainText('Saved');
 
-	// Display: a saved theme applies app-wide via the data-theme attribute.
-	await page.getByRole('link', { name: 'Display' }).click();
+	// Appearance groups Display and Editor; a saved theme applies app-wide via
+	// the data-theme attribute and persists across a reload.
+	await expect(page.getByRole('group', { name: 'Appearance' })).toBeVisible();
+	await page.getByRole('link', { name: 'Display', exact: true }).click();
 	await expect(page).toHaveURL(/\/account\/display$/);
-	// The account-menu choice above is the same setting.
-	await expect(page.getByLabel('Theme', { exact: true })).toHaveValue('system');
-	// A pick from the account menu shows in the open Display section too.
-	await avatar.click();
-	await page.getByRole('menuitemradio', { name: 'Warm' }).click();
-	await expect(page.locator('#theme-pref')).toHaveValue('warm');
-	await page.keyboard.press('Escape');
-	await page.getByLabel('Theme', { exact: true }).selectOption('dark');
+	await expect(page.getByRole('link', { name: 'Display', exact: true })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
+	await page.getByLabel('Theme', { exact: true }).selectOption('warm');
 	await expect(page.getByRole('status')).toContainText('Saved');
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
+	await page.reload();
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
 
-	// Reset so repeated runs start from a known theme.
+	// The reader bar keeps a theme picker of its own; signed in, its choice
+	// saves to the account and survives a reload (regression: it used to
+	// write only localStorage, so the next server render reverted it).
+	await gotoReady(page, '/@e2e-tester');
+	const themeButton = page.getByRole('button', { name: /^Theme/ });
+	await themeButton.click();
+	const dark = page.getByRole('menuitemradio', { name: 'Dark' });
+	const themeSave = page.waitForResponse((r) => r.url().includes('/api/appearance') && r.ok());
+	await dark.click();
+	await themeSave;
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await page.reload();
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await themeButton.click();
+	await expect(page.getByRole('menuitemradio', { name: 'Dark' })).toHaveAttribute(
+		'aria-checked',
+		'true'
+	);
+	await page.keyboard.press('Escape');
+	await gotoReady(page, '/account/display');
+	await expect(page.getByLabel('Theme', { exact: true })).toHaveValue('dark');
+
+	// System follows the device, and keeps following it while the page is open.
+	await page.emulateMedia({ colorScheme: 'dark' });
 	await page.getByLabel('Theme', { exact: true }).selectOption('system');
 	await expect(page.getByRole('status')).toContainText('Saved');
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await page.emulateMedia({ colorScheme: 'light' });
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+	// Reset so repeated runs start from a known theme: the save is already
+	// System, so reload and check it held.
+	await page.reload();
+	await expect(page.locator('#theme-pref')).toHaveValue('system');
 });
 
 test('account assistant: kill switch, identity, and endpoint persist', async ({ page }) => {
@@ -544,4 +555,68 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	await expect(page.locator('.modal-panel')).toBeVisible();
 	await expect(page.locator('.modal-panel .menu-item', { hasText: 'Focus mode' })).toBeVisible();
 	await expect(page.locator('.modal-panel .menu-item', { hasText: 'Catch me up' })).toHaveCount(0);
+});
+
+test('account activity: lists recent edits by day', async ({ page }) => {
+	const stamp = Date.now();
+	const name = `Harbourmaster ${stamp}`;
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
+	let universeId = '';
+	try {
+		const { rows } = await pool.query<{ universe: string; character: string }>(
+			`with owner as (select id from users where email = 'e2e@example.com'),
+				u as (insert into universes (owner_id, name, slug)
+					select id, $1, $2 from owner returning id, owner_id)
+			insert into characters (universe_id, owner_id, name, body_md)
+			select id, owner_id, $3, '' from u returning universe_id as universe, id as character`,
+			[`Activity ${stamp}`, `activity-${stamp}`, name]
+		);
+		universeId = rows[0].universe;
+		// A save from before the window and a larger change today than any other
+		// spec makes, so the row leads the first page.
+		await pool.query(
+			`insert into revisions (entity_type, entity_id, body_md, word_count, created_at)
+			 values ('character', $1, '', 40, now() - interval '40 days'),
+			        ('character', $1, '', 100040, now())`,
+			[rows[0].character]
+		);
+
+		await gotoReady(page, '/account');
+		const nav = page.getByRole('navigation', { name: 'Account settings' });
+		await nav.getByRole('link', { name: 'Activity', exact: true }).click();
+		await expect(page).toHaveURL(/\/account\/activity$/);
+		await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
+		await expect(nav.getByRole('link', { name: 'Activity', exact: true })).toHaveAttribute(
+			'aria-current',
+			'page'
+		);
+		const row = page.locator('.list-row', { hasText: name });
+		await expect(row).toContainText('+100,000 words');
+		await expect(row).toContainText(`Activity ${stamp}`);
+		await row.getByRole('link', { name }).click();
+		await expect(page).toHaveURL(new RegExp(`/universes/activity-${stamp}/plan\\?entity=`));
+	} finally {
+		if (universeId) {
+			await pool.query(
+				`delete from revisions where entity_id in (select id from characters where universe_id = $1)`,
+				[universeId]
+			);
+			await pool.query(`delete from characters where universe_id = $1`, [universeId]);
+			await pool.query(`delete from universes where id = $1`, [universeId]);
+		}
+		await pool.end();
+	}
+});
+
+// #2262: Usage has its own sidebar item and page.
+test('account usage: the sidebar opens the Usage page', async ({ page }) => {
+	await gotoReady(page, '/account');
+	const nav = page.getByRole('navigation', { name: 'Account settings' });
+	await nav.getByRole('link', { name: 'Usage', exact: true }).click();
+	await expect(page).toHaveURL(/\/account\/usage$/);
+	await expect(page.getByRole('heading', { name: 'Usage', level: 1 })).toBeVisible();
+	await expect(nav.getByRole('link', { name: 'Usage', exact: true })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
 });
