@@ -301,6 +301,10 @@ export async function queueAssistantReview(input: {
 	mode?: 'full' | 'continuity';
 	// The pattern pass to add before the scene reviews, if any.
 	patterns?: PatternScope;
+	// Read every scene instead of carrying on from a stopped run over the same
+	// scope. Not part of the singleton key: a start-over and a carry-on of the
+	// same scope are still the same review.
+	startOver?: true;
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();

@@ -10,6 +10,32 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review and index staging, the review window's start-over choice and running
+review warning (2026-12-08, `feat/review-start-over`, #2234, #2235). Both ride
+on the estimate the window already asks for, so neither adds a request before
+the confirm step. For #2234 the estimate runs `adoptCappedRun` with the scope
+and settings keys the run would use and reports `carryOn: { read, total }`;
+carrying on prices only the unread scenes (the estimate did not account for
+them before, so its figure was high for a continuation). Toggling the box asks
+for the estimate again with `startOver`. The cross-scene and pattern passes
+are still priced over the whole scope, which errs high when a stopped run
+already did the pattern survey. Starting over is a payload flag
+(`startOver: true`, left out otherwise so existing callers carry on) and not
+part of the singleton key, since a start-over and a carry-on of one scope are
+the same review. Passing over the capped row was not enough on its own: a
+start-over run that fails before its first save would leave the capped row
+newest, and an older capped run sits behind an unfinished continuation, so
+`dropCappedRuns` deletes every adoptable row over the scope, keeping the job's
+own row for a retry. For #2235, pg-boss's singleton key already refused an
+identical scope with a 409 (the window showed "could not be started"); the
+warning now names it before starting and offers only Back. Overlap needs
+pg-boss job data, so `findRunningAssistantJobs` now carries a review's
+categories and pattern pass; `overlappingReviews` is pure. The general pass
+counts as overlapping any copyedit, lore as overlapping a continuity check,
+and a universe continuity check covers every story in its universe. The MCP
+endpoint cannot start background reviews, so there was nothing to keep in
+step there.
+
 Review and index staging, lookups per review area (2026-12-08,
 `feat/review-area-lookups`, #2219). The fixed `FOCUSED_PASS_BUDGET_PER_AREA`
 of 64 became a per-account setting, `reviewAreaBudget` in `users.llm_config`

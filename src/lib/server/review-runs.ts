@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { assistantReviewRuns, scenes, type ReviewRunState } from './db/schema.ts';
 import { parseCategories, type PatternScope, type ReviewCategory } from '../review-shape.ts';
@@ -182,6 +182,30 @@ export async function adoptCappedRun(
 	if (!row || !resumable(row.state)) return null;
 	if (opts.settings && row.state.settings && row.state.settings !== opts.settings) return null;
 	return carryForward(db, row.state, opts.scope);
+}
+
+// The writer chose to start a review over instead of carrying on from a run
+// that stopped: every run over the scope that a later run could adopt is
+// dropped, so neither this run nor one after it picks the old work up. Only
+// those rows go; a finished run's row stays for the status endpoint. keepJobId
+// is the starting run's own job, which a retry must not lose.
+export async function dropCappedRuns(
+	db: Database,
+	opts: { userId: string; scope: string; keepJobId?: string }
+): Promise<number> {
+	const where = [
+		eq(assistantReviewRuns.userId, opts.userId),
+		sql`${assistantReviewRuns.state} ->> 'scope' = ${opts.scope}`
+	];
+	if (opts.keepJobId) where.push(ne(assistantReviewRuns.jobId, opts.keepJobId));
+	const rows = await db
+		.select({ jobId: assistantReviewRuns.jobId, state: assistantReviewRuns.state })
+		.from(assistantReviewRuns)
+		.where(and(...where));
+	const drop = rows.filter((row) => resumable(row.state)).map((row) => row.jobId);
+	if (drop.length === 0) return 0;
+	await db.delete(assistantReviewRuns).where(inArray(assistantReviewRuns.jobId, drop));
+	return drop.length;
 }
 
 // The stopped-pass counts (see ReviewRunState.budgetStops) that still apply:

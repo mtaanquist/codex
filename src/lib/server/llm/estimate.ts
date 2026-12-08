@@ -52,6 +52,7 @@ import {
 	sceneRelatedTokens,
 	surveyBudgetTokens
 } from './scene-review.ts';
+import { adoptCappedRun, reviewScopeKey, storyReviewSettingsKey } from '../review-runs.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { MINIMAL_TOOL_NAMES, toolSpecs } from './tools/registry.ts';
 
@@ -151,6 +152,11 @@ export type ReviewEstimate = {
 	// the scene reading, the consistency survey, or the habits survey.
 	overCap?: true;
 	overCapAt?: OverCapPart;
+	// A run over the same scope stopped at the spend cap, and this review would
+	// carry on from it unless the writer starts over: read of the total scenes
+	// in scope are already done. Present whichever way the estimate was priced,
+	// so the review window can offer the choice.
+	carryOn?: { read: number; total: number };
 };
 
 export type OverCapPart = 'scene' | 'continuity' | 'habits';
@@ -198,6 +204,9 @@ export type EstimateOptions = {
 	chapterId?: string;
 	categories?: ReviewCategory[];
 	patterns?: PatternScope;
+	// Price a run that reads every scene, rather than one that carries on from
+	// a stopped run over the same scope (see carryOn on the estimate).
+	startOver?: boolean;
 };
 
 // Assembles what the run would send and counts it. Mirrors reviewStoryScenes:
@@ -262,6 +271,29 @@ export async function estimateStoryReview(
 		? allScenes.filter((scene) => scene.chapterId === opts.chapterId)
 		: allScenes;
 
+	// The scenes a stopped run over the same scope already read, which a run
+	// that carries on skips (as reviewStoryScenes does through adoptCappedRun).
+	// Keyed the way the run keys itself, so a changed setting offers nothing.
+	const runPatterns = runPatternScope(categories, opts.patterns, opts.chapterId);
+	const stopped = await adoptCappedRun(db, {
+		userId: opts.userId,
+		scope: reviewScopeKey({
+			storyId: opts.storyId,
+			chapterId: opts.chapterId,
+			categories,
+			patterns: runPatterns
+		}),
+		settings: storyReviewSettingsKey(settings, categories, runPatterns)
+	});
+	const alreadyRead = new Set(stopped?.completed ?? []);
+	const carryOn = stopped
+		? { read: targets.filter((scene) => alreadyRead.has(scene.id)).length, total: targets.length }
+		: undefined;
+	// The scenes this run reads one by one; the cross-scene and pattern passes
+	// below still look at the whole scope.
+	const toRead =
+		stopped && !opts.startOver ? targets.filter((scene) => !alreadyRead.has(scene.id)) : targets;
+
 	const frame =
 		targets.length > 0
 			? await assembleStoryFrame(db, {
@@ -291,7 +323,7 @@ export async function estimateStoryReview(
 	// The largest scene request as the spend cap counts it, for the over-cap
 	// warning. The task message's instructions are the same allowance as above.
 	let largestSceneCeiling = 0;
-	for (const scene of targets) {
+	for (const scene of toRead) {
 		const delta = frame
 			? await assembleSceneDelta(db, {
 					userId: opts.userId,
@@ -322,7 +354,7 @@ export async function estimateStoryReview(
 		db,
 		opts.userId,
 		model,
-		targets.length > 0 ? sceneTokens / targets.length : 0
+		toRead.length > 0 ? sceneTokens / toRead.length : 0
 	);
 
 	// What the reviewer writes back. On the measured basis the account's own
@@ -332,11 +364,11 @@ export async function estimateStoryReview(
 		basis === 'history' && avgCompletion > 0
 			? avgCompletion * multiplier
 			: STATIC_COMPLETION_TOKENS_PER_SCENE;
-	const estCompletionTokens = Math.round(completionPerScene * targets.length);
+	const estCompletionTokens = Math.round(completionPerScene * toRead.length);
 
 	const lines: EstimateLine[] = [
 		{
-			label: `Reading the ${targets.length} scene${targets.length === 1 ? '' : 's'}`,
+			label: `Reading the ${toRead.length} scene${toRead.length === 1 ? '' : 's'}`,
 			tokens: Math.round(sceneTokens * multiplier)
 		}
 	];
@@ -491,7 +523,7 @@ export async function estimateStoryReview(
 			: undefined;
 
 	return {
-		scenes: targets.length,
+		scenes: toRead.length,
 		estTokens,
 		model,
 		basis,
@@ -509,7 +541,8 @@ export async function estimateStoryReview(
 		capEnforceable: Boolean(price),
 		...(wholeBook ? { wholeBook } : {}),
 		...(webSearch ? { webSearch: true as const } : {}),
-		...(overCapAt ? { overCap: true as const, overCapAt } : {})
+		...(overCapAt ? { overCap: true as const, overCapAt } : {}),
+		...(carryOn ? { carryOn } : {})
 	};
 }
 

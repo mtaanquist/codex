@@ -247,7 +247,9 @@ describe('findRunningAssistantJobs', () => {
 			sceneId: null,
 			universeId: null,
 			title: 'Saltglass',
-			startedAt: expect.any(String)
+			startedAt: expect.any(String),
+			// What it checks, for the review window's overlap warning.
+			categories: []
 		});
 		expect(jobs.find((j) => j.id === summaries)).toMatchObject({
 			kind: 'summaries',
