@@ -13,17 +13,20 @@ version, date, branch or PR where it had one.
 Review and index staging, lookups per review area (2026-12-08,
 `feat/review-area-lookups`, #2219). The fixed `FOCUSED_PASS_BUDGET_PER_AREA`
 of 64 became a per-account setting, `reviewAreaBudget` in `users.llm_config`
-(16 to 100, default 64), normalised and written like the lookups per reply:
-only once the writer sets it, so the default can still move. `focusedPassBudget`
-now takes it as an argument from the run's resolved config. The gateway clamp
-is unchanged (the larger of the request and the account limit, capped at 200,
-halved under the minimal profile), so three areas at 100 ask for 300 and get
-200. The review cost estimate needed no change, since it never used the
-per-area figure. The MCP endpoint runs no reviewer passes through the gateway
-budget, so it has nothing to keep in step. At 100 a full review's three passes
-can carry about 400 notes, past what the 12,000-token unknown-window budget for
-carried notes was sized for; `newestNotesWithin` compacts and then drops the
-oldest, so this was left as is.
+(16 to 100, default 64), normalised like the lookups per reply. It is written
+only once the writer chooses a figure: the account form posts the box as
+shown, so a save that posts the default while no figure is stored writes
+nothing, and the default can still move. `focusedPassBudget` now takes it as
+an argument from the run's resolved config. The gateway clamp is unchanged
+(the larger of the request and the account limit, capped at 200, halved under
+the minimal profile), so three areas at 100 ask for 300 and get 200. The
+review cost estimate needed no change, since it never used the per-area
+figure. The MCP endpoint runs no reviewer passes through the gateway budget,
+so it has nothing to keep in step. At 100 a full review's first two passes
+leave up to 300 notes for the third to carry (plus any older open notes), past
+the 256 the 12,000-token unknown-window budget for carried notes was sized
+for, so that budget now scales with the setting (`priorNotesBudget`): 12,000
+tokens at the default, about 14,063 at 100.
 
 Review and index staging, review round 4 lows for the review passes and
 related passages (2026-12-08, `fix/round4-review-lows`, #2205 #2206 #2207

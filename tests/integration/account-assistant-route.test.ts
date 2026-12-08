@@ -592,6 +592,26 @@ describe('saveAssistantEndpoint lookups per review area', () => {
 		expect((await stored()).reviewAreaBudget).toBe(64);
 	});
 
+	it('does not pin the default when the whole form is posted as shown', async () => {
+		await saveEndpoint({
+			toolProfile: 'full',
+			toolCallLimit: '20',
+			reviewAreaLimit: '64',
+			spendCapUsd: '5',
+			spendWarnUsd: '',
+			cacheTtl: '5m',
+			extraParams: ''
+		});
+		expect(await storedAreaLimit()).toBeUndefined();
+		expect((await stored()).reviewAreaBudget).toBe(64);
+	});
+
+	it('stores the default once the writer has chosen another figure', async () => {
+		await storeConfig({ reviewAreaBudget: 80 });
+		await saveEndpoint({ reviewAreaLimit: '64' });
+		expect(await storedAreaLimit()).toBe(64);
+	});
+
 	it('stores a figure the writer changed, at either end of the range', async () => {
 		await saveEndpoint({ reviewAreaLimit: '90' });
 		expect(await storedAreaLimit()).toBe(90);

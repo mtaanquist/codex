@@ -45,6 +45,7 @@ import {
 	type ModelPricing,
 	type ModelMap,
 	MAX_TOOL_BUDGET,
+	DEFAULT_REVIEW_AREA_BUDGET,
 	MAX_REVIEW_AREA_BUDGET,
 	MIN_REVIEW_AREA_BUDGET,
 	TOOL_PROFILES,
@@ -296,6 +297,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		// window and a price like the account's own.
 		scopeModels: await scopeChosenModels(db, user.id),
 		toolCallLimitMax: MAX_TOOL_BUDGET,
+		reviewAreaLimitDefault: DEFAULT_REVIEW_AREA_BUDGET,
 		reviewAreaLimitMin: MIN_REVIEW_AREA_BUDGET,
 		reviewAreaLimitMax: MAX_REVIEW_AREA_BUDGET,
 		// The usage log pages through ?usage=N (zero-based, newest first).

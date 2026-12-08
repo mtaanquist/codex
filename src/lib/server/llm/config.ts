@@ -876,11 +876,17 @@ export async function saveAccountLlmConfig(
 			.from(users)
 			.where(eq(users.id, userId))
 			.for('no key update');
+		const raw = (row?.llmConfig ?? {}) as Record<string, unknown>;
+		// The account form posts the lookups per area box as shown, so the
+		// default it showed is not taken as a choice: an account that never set
+		// one keeps following the default.
+		const pinsDefault =
+			raw.reviewAreaBudget === undefined && input.reviewAreaBudget === DEFAULT_REVIEW_AREA_BUDGET;
 		return writeAccountLlmConfig(
 			tx,
 			userId,
-			normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>),
-			input
+			normaliseAccount(raw),
+			pinsDefault ? { ...input, reviewAreaBudget: undefined } : input
 		);
 	});
 }

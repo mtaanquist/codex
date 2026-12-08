@@ -1892,12 +1892,15 @@ bound. A later pass is shown the notes still open on or covering the scene
 (its own open notes and the chapter pattern notes that cover it). The list
 has its own budget, 15% of the model's whole window (`priorNotesBudget`), or
 12,000 tokens when the window is unknown (`UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS`),
-since the gateway has no context guard then. Within it every note is listed in
+since the gateway has no context guard then. The unknown-window figure is for
+the default lookups per review area and scales with that setting, to about
+14,063 tokens at 100 (#2219). Within it every note is listed in
 full (clipped to 280 characters); when they do not all fit, each goes in a
 shorter line (a comment cut to 120 characters, a suggestion's passage to 70
 and its replacement to 60), and only when even that is too much are the oldest
 left out (`newestNotesWithin`). So a long run of stopped passes cannot crowd a
-small window, while the 256 notes of a full review's three passes are all
+small window, while the 256 notes of a full review's three passes (at the
+default lookups per review area) are all
 listed, shorter where needed, on an unknown window or any window from about
 80k up.
 While one

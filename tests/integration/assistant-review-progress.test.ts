@@ -1106,7 +1106,9 @@ describe('the tool budget of a scene pass (#2187)', () => {
 	});
 
 	it("uses the account's lookups per review area for every pass (#2219)", async () => {
-		await saveAccountLlmConfig(db, userId, { reviewAreaBudget: 20 });
+		// Lookups per reply at 1, so each pass's budget can only come from the
+		// lookups per area.
+		await saveAccountLlmConfig(db, userId, { reviewAreaBudget: 20, toolCallBudget: 1 });
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);
 		const { provider: p, passes } = noteReviewer(sceneId, notesList(120), 10);
@@ -1127,16 +1129,17 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		await saveAccountLlmConfig(db, userId, { reviewAreaBudget: 100 });
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);
-		const { provider: p, passes } = noteReviewer(sceneId, notesList(250), 10);
+		const { provider: p, passes } = noteReviewer(sceneId, notesList(280), 10);
 		const result = await reviewStoryScenes(
 			db,
 			{ userId, storyId, categories: ['mechanics', 'prose', 'lore'] },
 			{ provider: p }
 		);
 
-		// 200 of the asked-for 300, then the last 50 within one area's 100.
+		// 200 of the asked-for 300, then the last 80 within one area's 100 (at
+		// 64 per area it would take three passes).
 		expect(passes).toHaveLength(2);
-		expect(result.notes).toBe(250);
+		expect(result.notes).toBe(280);
 		expect(result.failures).toEqual([]);
 	});
 

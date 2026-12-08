@@ -123,7 +123,7 @@ const PAUSED_MESSAGE =
 
 // The absolute ceiling on tool calls in one run, whatever the request asks
 // for; a cross-scene pass over a long story is the case that needs the room.
-const REQUEST_TOOL_BUDGET_CEILING = 200;
+export const REQUEST_TOOL_BUDGET_CEILING = 200;
 // The minimal tool profile halves the budget: a weaker model that keeps calling
 // tools is usually looping on malformed calls rather than making progress, so
 // it is pushed to answer sooner. Never below two, so it can read a scene and
