@@ -68,7 +68,7 @@ Accept and Edit on the card are meant for you alone. Codex relies on the app to 
 
 ## Disconnect an app
 
-Open Account, then Connected apps. Under "Apps with access", select Disconnect next to the app. It stops working at once. What it already left stays for you to decide on.
+Open Account settings, then Connected apps. Under "Apps with access", select Disconnect next to the app. It stops working at once. What it already left stays for you to decide on.
 
 To disconnect every app at once, turn off "Allow other apps to connect". To use an app again afterwards, turn access on again with your password, then connect the app again.
 

@@ -7,7 +7,7 @@ storage, backups and restore, monitoring, and updates.
 Codex is one Docker image run as three long-lived parts plus your database:
 
 - **app**: serves the web app on port 3000. Sign-in, editing, publishing,
-  uploads, and the admin panel.
+  uploads, and Site admin.
 - **worker**: runs background jobs. Mention indexing, outgoing email,
   publishing exports, scheduled backups, and the account and universe purges.
   Nothing in the app sends email or takes a backup directly; the worker does.
@@ -67,14 +67,14 @@ You are asked for a password, which is not echoed. For unattended provisioning,
 pass it as `ADMIN_PASSWORD` in the environment instead. This account is
 pre-verified and pre-approved, signs in immediately, and approves everyone who
 signs up after. Once any admin exists the command refuses; manage further
-admins from the admin panel.
+admins from Site admin.
 
 ## Environment variables
 
 Two things read `.env`: the dev tooling, and Docker Compose for variable
 substitution in `compose.yaml`. Start a deployment from `.env.example` and a
 development checkout from `.env.dev.example`. The app and worker receive the values Compose
-passes through. Settings saved in the admin panel (SMTP, asset storage, backup
+passes through. Settings saved in Site admin (SMTP, asset storage, backup
 storage) win over the matching environment variables, which act as the initial
 seed.
 
@@ -106,12 +106,12 @@ seed.
 | `SMTP_PORT`     | `587`                        | `465` for implicit TLS, `587` for STARTTLS.                           |
 | `SMTP_SECURE`   | `false`                      | `true` for port 465.                                                  |
 | `SMTP_USER`     | empty                        | SMTP username.                                                        |
-| `SMTP_PASSWORD` | unset                        | Stored encrypted when set from the admin panel.                       |
+| `SMTP_PASSWORD` | unset                        | Stored encrypted when set from Site admin.                            |
 | `SMTP_FROM`     | `Codex <no-reply@localhost>` | The From header.                                                      |
 
 ### Sign-in provider (OpenID Connect)
 
-Environment only; there is no admin panel setting. See
+Environment only; there is no Site admin setting. See
 [Sign-in through an OpenID Connect provider](#sign-in-through-an-openid-connect-provider)
 for the setup.
 
@@ -132,7 +132,7 @@ and the app logs `oidc.config_switch_unrecognised` once, naming the variable.
 ### Image storage (assets)
 
 Uploaded images go to an S3-compatible bucket and are served back through the
-app. Off until the bucket and both keys are set, here or in the admin panel's
+app. Off until the bucket and both keys are set, here or in Site admin's
 Usage and storage section. **Use a different bucket from the
 backups** (see the warning below).
 
@@ -149,7 +149,7 @@ backups** (see the warning below).
 
 Scheduled database dumps to any S3-compatible bucket. Off until the bucket and
 both keys are set. The schedule and retention are below; the bucket
-details can also be set in the admin panel's Backups section.
+details can also be set in Site admin's Backups section.
 
 | Variable                      | Default         | Notes                                       |
 | ----------------------------- | --------------- | ------------------------------------------- |
@@ -285,7 +285,7 @@ and set `ORIGIN` to the HTTPS URL.
 An account holder can connect an AI app to their account from Account,
 Connected apps. Codex is the OAuth authorization server and serves an MCP
 endpoint at `/api/mcp`; there is nothing to install or configure for it. It is
-on by default and can be turned off for the whole instance in the admin panel,
+on by default and can be turned off for the whole site in Site admin,
 after which these routes answer 404.
 
 What a deployment needs for it to work:
@@ -478,7 +478,7 @@ Signing out of Codex does not sign the person out of the provider
   existing account connects the provider from Account > Security (after
   entering their password, and their authenticator code when two-factor is
   on), and can then sign in with it.
-- An unknown provider account follows the sign-up setting in the admin panel
+- An unknown provider account follows the sign-up setting in Site admin
   (Users): **Open** makes the account and signs the person in, **Require
   approval** makes it and waits for an admin to approve it, **Invite only** and
   **No one** refuse it (there is no invite code entry on this path; such a
@@ -531,7 +531,7 @@ Signing out of Codex does not sign the person out of the provider
   anyone who can get a verified address at the provider can sign in to the
   Codex account with that address.
 - **An address you approved or confirmed by hand counts as verified here.**
-  Approving an account in the admin panel, or confirming its email there,
+  Approving an account in Site admin, or confirming its email there,
   marks the address confirmed without any proof that it belongs to the person.
   With `OIDC_LINK_BY_EMAIL` on, the owner of that address at the provider is
   then connected to that account. Ending the account's other sessions does not
@@ -542,7 +542,7 @@ Signing out of Codex does not sign the person out of the provider
   as with a passkey; set up multi-factor sign-in at the provider if you want
   it.
 - Roles are not read from the provider: the first admin still comes from
-  `scripts/seed-admin.ts`, and other roles are set in the admin panel.
+  `scripts/seed-admin.ts`, and other roles are set in Site admin.
 
 ### Example: Pocket ID
 
@@ -572,7 +572,7 @@ providers follow the same steps under their own names.
 
 With no SMTP configured, the worker writes the body of every message it would
 send to its log, which is enough to grab a verification or reset link during
-setup. For real use, set the `SMTP_*` variables, or fill in the admin panel's
+setup. For real use, set the `SMTP_*` variables, or fill in Site admin's
 Email relay section and send yourself a test message from there. The panel
 stores the password encrypted (this needs `APP_SECRET`), and its settings win
 over the environment seed.
@@ -592,7 +592,7 @@ docker compose exec app node scripts/run-backup.ts
 ```
 
 A manual dump also deletes old dumps by the same retention rules, using the
-retention saved in the admin panel or else `BACKUP_KEEP_RECENT_HOURS` and
+retention saved in Site admin or else `BACKUP_KEEP_RECENT_HOURS` and
 `BACKUP_KEEP_DAYS`. Give the app service the same `BACKUP_*` variables as the
 worker, as the repository's `compose.yaml` does; if the app has no
 `BACKUP_KEEP_*` values, the manual dump uses the defaults (48 hours and 30
@@ -646,7 +646,7 @@ take a fresh dump first if there is anything live worth keeping.
    out comes from your `.env`; if your compose file does not pass them to the
    app (the minimal file in the README does not), pass all of them.
 
-   The restore also replaces the backup settings saved in the admin panel
+   The restore also replaces the backup settings saved in Site admin
    with those of the server the dump came from. If that server set none in
    its panel, settings saved only in this server's panel are gone, and
    backups stay off unless the `BACKUP_S3_*` variables are set. After
@@ -744,7 +744,7 @@ restore a dump from the old server's backup bucket into it. Do not run
 
 3. Clone or copy your compose file and the old `.env` to the new server, and
    keep `APP_SECRET` exactly the same. The database holds secrets encrypted
-   with it: S3 keys and the SMTP password saved in the admin panel, writers'
+   with it: S3 keys and the SMTP password saved in Site admin, writers'
    saved Assistant API keys, and two-factor secrets. With a different value
    those cannot be read: images fail to load and backups fail when their
    bucket was set in the panel, the panel's email relay stops sending,
@@ -845,7 +845,7 @@ job fails instead of holding a connection.
 
 The worker logs one line per job to stdout; collect those if you want
 visibility into indexing, email, exports, and backups. A failed backup is
-logged there and shown in the admin panel's run history.
+logged there and shown in Site admin's run history.
 
 ## Updating
 
@@ -903,7 +903,7 @@ your objects across before switching, or uploaded images will not load:
    own credentials if you changed the defaults.
 
 3. Point `ASSET_S3_ENDPOINT` and `BACKUP_S3_ENDPOINT` at `http://rustfs:9000`
-   with the new keys, in `.env` or the admin panel, then run
+   with the new keys, in `.env` or Site admin, then run
    `docker compose up -d --remove-orphans` to stop MinIO.
 4. Once images load, remove the old volume with
    `docker volume rm codex_minio-data`.
@@ -1064,7 +1064,7 @@ in place yet.
   HTTPS address and `ORIGIN` must be that address. Open
   `<ORIGIN>/.well-known/oauth-protected-resource/api/mcp` from outside your
   network; it should return a small JSON document. A 404 there means connected
-  apps are turned off in the admin panel.
+  apps are turned off in Site admin.
 - **No emails arrive.** SMTP is not configured; check the worker log for the
   message body, then set the `SMTP_*` variables or the admin Email relay
   section and send a test.

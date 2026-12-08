@@ -115,7 +115,7 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 
 	// On a short window the sidebar overflows and scrolls to its last item.
 	await page.setViewportSize({ width: 1280, height: 600 });
-	const sidebarNav = page.locator('.admin-nav');
+	const sidebarNav = nav;
 	const overflow = await sidebarNav.evaluate((el) => el.scrollHeight - el.clientHeight);
 	expect(overflow).toBeGreaterThan(0);
 	const last = sidebarNav.locator('a').last();
