@@ -240,6 +240,34 @@ describe('parseDocument (docx)', () => {
 		expect(plan.notes).toEqual([]);
 	});
 
+	it('nests bold inside italic so no stray asterisks are left', async () => {
+		const run = (text: string, props: string) =>
+			`<w:r><w:rPr>${props}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+		const docx = buildDocx(
+			`<w:p>${run('She ', '<w:i/>')}${run('never', '<w:b/><w:i/>')}${run('.', '<w:i/>')}</w:p>` +
+				`<w:p>${run('Bold ', '<w:b/>')}${run('both', '<w:b/><w:i/>')}${run(' plain.', '')}</w:p>`
+		);
+		const plan = await parseDocument(docx, 'emphasis.docx');
+		expect(plan.chapters[0].scenes[0].bodyMd).toBe('*She **never**.*\n\n**Bold *both*** plain.');
+	});
+
+	it('reads a heading with a line break in it as one heading', async () => {
+		const heading = (first: string, second: string) =>
+			`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>${first}</w:t></w:r><w:r><w:br/><w:t>${second}</w:t></w:r></w:p>`;
+		const docx = buildDocx(
+			heading('Chapter One', 'The Storm') +
+				'<w:p><w:r><w:t>A line</w:t><w:br/><w:t>break.</w:t></w:r></w:p>' +
+				heading('Chapter Two', 'The Calm') +
+				paragraph('Sun.')
+		);
+		const plan = await parseDocument(docx, 'heading.docx');
+		expect(plan.chapters.map((c) => c.title)).toEqual([
+			'Chapter One The Storm',
+			'Chapter Two The Calm'
+		]);
+		expect(plan.chapters[0].scenes[0].bodyMd).toBe('A line  \nbreak.');
+	});
+
 	it('falls back to the filename when the document has no title', async () => {
 		const docx = buildDocx(paragraph('Lonely prose.'));
 		const plan = await parseDocument(docx, 'my-first-draft.docx');
