@@ -508,12 +508,16 @@ finished on the writer's current model and server (the same check as
   leave no notes on them, wraps each passage in `[Passage from ...]` and
   `[End of passage]` markers so a heading inside one cannot read as part of the
   task, and closes with `REVIEW_RELATED_END`, which restates the task. A marker
-  in a passage's text or in a story or scene title is put in parentheses, after
-  zero-width characters are dropped, so it cannot close or open a passage.
+  in a passage's text or in a story or scene title is put in parentheses, so it
+  cannot close or open a passage. The patterns treat zero-width characters as
+  space, so one inside a marker cannot hide it; elsewhere they are kept, since
+  Persian and Indic spelling and emoji sequences need them.
 - A story run keeps what each scene was sent in memory (`RelatedRun`), so a
   second or third pass after a budget stop in the same worker run does not embed
   it again, unless a scene those passages came from was edited or deleted since
-  the lookup, in which case the pass looks them up again. A retry of the job or a continuation of the run starts with an empty
+  the lookup, in which case the pass looks them up again. Known gap: a save
+  stamps `updated_at` with its transaction's start, so a save that started
+  before the lookup and committed after it is missed until the next run. A retry of the job or a continuation of the run starts with an empty
   cache and embeds each scene it reviews once more.
 - The request is recorded on the pass's meter and logged as embeddings usage. A
   failure, or the cap holding it back, leaves the passages out and the pass goes
@@ -1870,10 +1874,15 @@ all (`MAX_BUDGET_PASSES`). The count is kept in the state (`budgetStops`) and
 the scene stays out of the completed list until it finishes, so a retry or a
 continuation that picks the run up part-way carries on with it under the same
 bound. A later pass is shown the notes still open on or covering the scene
-(its own open notes and the chapter pattern notes that cover it). Every pass
-carries only the newest of those that fit in the world context budget
-(`newestNotesWithin`, with each note clipped to 280 characters), so a long run
-of stopped passes cannot push a small context window into the context guard.
+(its own open notes and the chapter pattern notes that cover it). The list
+has its own budget, 15% of the model's whole window (`priorNotesBudget`), and
+no limit when the window is unknown. Within it every note is listed in full
+(clipped to 280 characters); when they do not all fit, each goes in a shorter
+line (a suggestion by its passage alone, a comment cut to 120 characters), and
+only when even that is too much are the oldest left out
+(`newestNotesWithin`). So a long run of stopped passes cannot push a small
+window into the context guard, while a 192-note pass carries in full on an
+unknown or large window.
 While one
 from the stopped passes is still open, told the last pass ran out of tool
 calls and to carry on with what it had not covered; if the writer has decided

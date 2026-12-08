@@ -16,19 +16,29 @@ related passages (2026-12-08, `fix/round4-review-lows`, #2205 #2206 #2207
 carried open notes (#2208) were first capped at a fixed 30 of each kind, but
 that broke the resume: a full review that stopped after 192 notes showed the
 next pass only 30 of them, so it staged the rest again. The cap is now by
-size instead: every pass keeps the newest notes that fit in the world context
-budget (`newestNotesWithin`), which still carries all of a 192-note pass on a
-default or large window and only trims on a small one. `openAssistantNotes`
+size, and a review of the PR moved it off the world context budget, which is
+6000 tokens on an unknown window and capped at 16000 on a large one, so it
+still trimmed a 192-note pass there. The carried notes now have their own
+budget, 15% of the model's whole window (`priorNotesBudget`), with no limit
+when the window is unknown; past it every note goes in a shorter line first
+(a suggestion by its passage alone), and only then are the oldest dropped
+(`newestNotesWithin`). Only small known windows are trimmed. `openAssistantNotes`
 now returns both kinds oldest first so "newest" means the same across them.
 The scene-pass passage cache (#2207) keeps the database time just before each
 lookup and looks again when a scene its passages came from was edited or
 deleted since, rather than caching the query vector, which would have needed
 a seam in `relatedPassages`. Scene passes and the estimate skip the lookup
 when a quarter of the context budget cannot fit one passage (#2206). Titles
-go through the same marker filter as passage text, and zero-width characters
-are dropped before matching (#2205). The index check and `relatedWhere` now
+go through the same marker filter as passage text, and the patterns treat
+zero-width characters as space (#2205). Dropping them from every line was
+tried first and undone, since it changed Persian and Indic spelling and emoji
+sequences. The index check and `relatedWhere` now
 fail soft like the embeddings request (#2214); the retry wait in `embed()`
-ends when the signal aborts, so the passage timeout covers it. The stamp a
+ends when the signal aborts and clears its timer, so the passage timeout
+covers it. The cache check has a known narrow gap (a save that started before
+the lookup and committed after it), noted rather than fixed: taking the stamp
+from `now()` would not close it, and closing it would mean carrying each
+chunk's `updated_at` through `pickRelated`. The stamp a
 budget stop saves is now read before the pass, so no await sits between
 counting a pass's notes and saving them (#2210). The general
 review's 3 x L bound, the full-scan cost of `DISTINCT ON (scene_id)`, and the

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -20,6 +20,7 @@ const { saveEmbeddingsConfig, saveEmbeddingsDimensions } =
 const { ModelChangedError } = await import('../../src/lib/server/llm/embeddings/embed');
 const { egressHttpRequest } = await import('../../src/lib/server/llm/egress');
 const { SpendCapError, SpendMeter } = await import('../../src/lib/server/llm/spend');
+const { RETRY_DELAYS_MS } = await import('../../src/lib/server/llm/retry');
 
 // The embeddings setting and embed(), against the test database and a fake
 // embeddings server on loopback, reached through the real egress transport.
@@ -516,6 +517,38 @@ describe('embed', () => {
 		await expect(
 			embed(db, userId, ['a'], { signal: controller.signal }, { http, sleep: stalled })
 		).rejects.toThrow('timed out');
+		expect(requests).toHaveLength(1);
+	});
+
+	it('clears the retry timer when the signal aborts during the wait', async () => {
+		await assistantOn();
+		await setUp();
+		failNext = 1;
+		const controller = new AbortController();
+		const timers: unknown[] = [];
+		const realSet = globalThis.setTimeout;
+		const set = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+			fn: () => void,
+			ms?: number
+		) => {
+			const timer = realSet(fn, ms);
+			if (ms === RETRY_DELAYS_MS[0]) {
+				timers.push(timer);
+				queueMicrotask(() => controller.abort(new Error('timed out')));
+			}
+			return timer;
+		}) as typeof setTimeout);
+		const clear = vi.spyOn(globalThis, 'clearTimeout');
+		try {
+			await expect(
+				embed(db, userId, ['a'], { signal: controller.signal }, { http })
+			).rejects.toThrow('timed out');
+			expect(timers).toHaveLength(1);
+			expect(clear).toHaveBeenCalledWith(timers[0]);
+		} finally {
+			set.mockRestore();
+			clear.mockRestore();
+		}
 		expect(requests).toHaveLength(1);
 	});
 

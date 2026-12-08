@@ -266,7 +266,10 @@ async function lookupWhere(
 }
 
 // Whether any of these scenes was edited or deleted since at, so passages
-// taken from them may no longer read as they did.
+// taken from them may no longer read as they did. Known gap: a save stamps
+// updated_at with its transaction's start, so one that started before at and
+// committed after the lookup read the old text is not seen here. The window is
+// one save's length, and the next run looks the passages up afresh.
 async function scenesChangedSince(db: Database, ids: string[], at: string): Promise<boolean> {
 	if (ids.length === 0) return false;
 	const unique = [...new Set(ids)];
@@ -568,6 +571,15 @@ export async function openAssistantNotes(
 	return notes.sort((a, b) => a.at - b.at).map((n) => n.note);
 }
 
+// The most a pass may spend listing its carried notes: a share of the model's
+// whole window, so they are trimmed only where they would crowd it, and no
+// limit when the window is unknown (the context guard is the backstop there).
+const PRIOR_NOTES_WINDOW_SHARE = 0.15;
+
+export function priorNotesBudget(contextWindow: number | undefined): number | undefined {
+	return contextWindow ? Math.floor(contextWindow * PRIOR_NOTES_WINDOW_SHARE) : undefined;
+}
+
 // What one pass produced: the notes it staged, and why it had to stop calling
 // tools when it did not finish on its own.
 export type ScenePassResult = {
@@ -671,9 +683,9 @@ export async function reviewOneScene(
 		}
 	}
 	const own = await openAssistantNotes(db, opts.scene.id);
-	// The newest that fit in the world context budget, so a long run of stopped
-	// passes cannot crowd the scene out of the request. The chapter pattern notes
-	// go last, as the newest.
+	// Within their own share of the model's window (see priorNotesBudget), so a
+	// long run of stopped passes cannot crowd the scene out of the request. The
+	// chapter pattern notes go last, as the newest.
 	const prior = newestNotesWithin(
 		[
 			...own,
@@ -681,7 +693,7 @@ export async function reviewOneScene(
 				(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
 			)
 		],
-		contextBudgetTokens(modelContextWindow(config, 'reviewer'))
+		priorNotesBudget(modelContextWindow(config, 'reviewer'))
 	);
 	// The carry-on wording only while a note from the stopped passes is still
 	// open; the writer may have decided all of them. The budget stays cut either

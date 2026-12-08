@@ -1004,51 +1004,55 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		}
 	});
 
-	it('carries only the newest open notes that fit into a pass', async () => {
+	it('carries every open note in full when the window is unknown', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const count = 200;
+		const label = (i: number) => String(i).padStart(3, '0');
+		const long = ' and more'.repeat(25);
+		for (let i = 1; i <= count; i++) {
+			await note(storyId, sceneId, `Open ${label(i)}.${long}`);
+		}
+		const { provider: p, passes } = noteReviewer(sceneId, [], 4);
+		await reviewStoryScenes(db, { userId, storyId }, { provider: p });
+
+		const prompt = asked(passes[0]);
+		for (let i = 1; i <= count; i++) {
+			expect(prompt).toContain(`[comment] Open ${label(i)}.${long}`);
+		}
+	});
+
+	it('lists the open notes shorter, then only the newest, on a small window', async () => {
 		await pool.query(
 			`update users set llm_config = llm_config || '{"modelContextManual":{"review-model":8000}}'::jsonb where id = $1`,
 			[userId]
 		);
 		const storyId = await seedStory(1);
 		const [sceneId] = await sceneIds(storyId);
-		const count = 20;
+		const count = 60;
 		const label = (i: number) => String(i).padStart(2, '0');
 		const long = ' and more'.repeat(30);
 		for (let i = 1; i <= count; i++) {
 			await note(storyId, sceneId, `Open ${label(i)}.${long}`);
-			const edit = await createSuggestion(db, {
-				storyId,
-				sceneId,
-				author: { assistant: true },
-				range: { start: 0, end: 4 },
-				replacement: `Pending ${label(i)}.${long}`
-			});
-			if (!edit.ok) throw new Error(edit.reason);
 		}
-		// Comment i staged at minute 2i and edit i at minute 2i + 1, so the kinds
-		// interleave and the order is certain.
+		// Number i staged i minutes after the first, so the order is certain.
 		await pool.query(
-			`update review_comments set created_at = now() - make_interval(mins => 100 - 2 * substring(body_md from 'Open ([0-9]+)')::int)`
-		);
-		await pool.query(
-			`update review_suggestions set created_at = now() - make_interval(mins => 99 - 2 * substring(replacement from 'Pending ([0-9]+)')::int)`
+			`update review_comments set created_at = now() - make_interval(mins => 100 - substring(body_md from 'Open ([0-9]+)')::int)`
 		);
 		const { provider: p, passes } = noteReviewer(sceneId, [], 4);
 		await reviewStoryScenes(db, { userId, storyId }, { provider: p });
 
 		const prompt = asked(passes[0]);
-		const marks = Array.from({ length: count }, (_, i) => [
-			`[comment] Open ${label(i + 1)}.`,
-			`with "Pending ${label(i + 1)}.`
-		]).flat();
+		const marks = Array.from({ length: count }, (_, i) => `[comment] Open ${label(i + 1)}.`);
 		const listed = marks.map((mark) => prompt.includes(mark));
 		const first = listed.indexOf(true);
 		// The oldest are left out, and from the first listed on every newer one is
-		// there, oldest first.
+		// there, oldest first, each in the shorter line.
 		expect(first).toBeGreaterThan(0);
 		expect(listed.slice(first).every(Boolean)).toBe(true);
 		const at = marks.slice(first).map((mark) => prompt.indexOf(mark));
 		expect(at).toEqual([...at].sort((a, b) => a - b));
+		expect(prompt).not.toContain(`Open ${label(count)}.${long.slice(0, 200)}`);
 	});
 
 	it('still resumes a row saved before the sequence start was kept', async () => {

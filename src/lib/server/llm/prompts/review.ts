@@ -47,35 +47,54 @@ export type PriorNote = {
 	// inside the body already.
 	quote?: string;
 	body: string;
+	// Listed in a shorter line (see newestNotesWithin): a suggestion by its
+	// passage alone, a comment cut shorter.
+	compact?: boolean;
 };
 
 // Keep each carried note short: the model needs enough to recognise its own
 // note, not the full text.
 const NOTE_CLAMP = 280;
-function clamp(text: string): string {
+const COMPACT_CLAMP = 120;
+function clamp(text: string, max = NOTE_CLAMP): string {
 	const trimmed = text.trim().replace(/\s+/g, ' ');
-	return trimmed.length <= NOTE_CLAMP ? trimmed : trimmed.slice(0, NOTE_CLAMP) + '...';
+	return trimmed.length <= max ? trimmed : trimmed.slice(0, max) + '...';
 }
 
 function priorLine(note: PriorNote): string {
+	if (note.compact) {
+		return note.kind === 'suggestion'
+			? `- [suggested edit] on "${clamp(note.quote ?? '', COMPACT_CLAMP)}"`
+			: `- [comment] ${clamp(note.body, COMPACT_CLAMP)}`;
+	}
 	if (note.kind === 'suggestion') {
 		return `- [suggested edit] replace "${clamp(note.quote ?? '')}" with "${clamp(note.body)}"`;
 	}
 	return `- [comment] ${clamp(note.body)}`;
 }
 
-// The newest notes (the end of the list) whose lines fit in budgetTokens, in
-// their original order. Pure.
-export function newestNotesWithin(notes: PriorNote[], budgetTokens: number): PriorNote[] {
+function linesTokens(notes: PriorNote[]): number {
+	return notes.reduce((sum, note) => sum + estimateTokens(priorLine(note)) + 1, 0);
+}
+
+// The notes to list within budgetTokens, oldest first: all of them in full when
+// they fit or the budget is unknown; otherwise all in the compact line, and
+// when even that is too much, the newest (the end of the list) that fit. Pure.
+export function newestNotesWithin(
+	notes: PriorNote[],
+	budgetTokens: number | undefined
+): PriorNote[] {
+	if (budgetTokens === undefined || linesTokens(notes) <= budgetTokens) return notes;
+	const compact = notes.map((note) => ({ ...note, compact: true }));
 	let used = 0;
-	let start = notes.length;
+	let start = compact.length;
 	while (start > 0) {
-		const tokens = estimateTokens(priorLine(notes[start - 1])) + 1;
+		const tokens = linesTokens([compact[start - 1]]);
 		if (used + tokens > budgetTokens) break;
 		used += tokens;
 		start -= 1;
 	}
-	return notes.slice(start);
+	return compact.slice(start);
 }
 
 // What a review run looks for. An empty category set is the default: a few
@@ -497,17 +516,20 @@ export const REVIEW_RELATED_END =
 // Text in a passage that could pass for one of the markers around it: either
 // bracketed marker anywhere in a line, however spaced, and the block's end line
 // after any run of quote, emphasis, heading or space characters. Zero-width
-// characters go first: \s does not match them, so one inside a marker would hide
-// it from these patterns but not from the model.
-const ZERO_WIDTH = /[\u200b-\u200d\u2060\ufeff]/g;
-const OPENING_MARKER = /\[(\s*passage\s+from\b[^\]\n]*)(\]?)/gi;
-const CLOSING_MARKER = /\[(\s*end\s+of\s+passage\s*)\]/gi;
-const END_LINE = /^([>*_#\s]*)(that\s+is\s+the\s+end\s+of\s+the\s+passages\b.*)$/i;
+// characters count as space here (\s does not match them), so one inside a
+// marker cannot hide it; elsewhere they are left alone, since Persian and
+// Indic spelling and emoji sequences need them.
+const GAP = '[\\s\\u200b-\\u200d\\u2060\\ufeff]';
+const OPENING_MARKER = new RegExp(`\\[(${GAP}*passage${GAP}+from\\b[^\\]\\n]*)(\\]?)`, 'gi');
+const CLOSING_MARKER = new RegExp(`\\[(${GAP}*end${GAP}+of${GAP}+passage${GAP}*)\\]`, 'gi');
+const END_LINE = new RegExp(
+	`^([>*_#\\s\\u200b-\\u200d\\u2060\\ufeff]*)(that${GAP}+is${GAP}+the${GAP}+end${GAP}+of${GAP}+the${GAP}+passages\\b.*)$`,
+	'i'
+);
 
 // One line of passage text with any marker in it turned to parentheses.
 function neutralMarkers(line: string): string {
 	return line
-		.replace(ZERO_WIDTH, '')
 		.replace(OPENING_MARKER, (_, inner: string, close: string) => `(${inner}${close ? ')' : ''}`)
 		.replace(CLOSING_MARKER, (_, inner: string) => `(${inner})`)
 		.replace(END_LINE, (_, lead: string, rest: string) => `${lead}(${rest})`);

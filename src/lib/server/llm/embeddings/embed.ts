@@ -69,12 +69,27 @@ export function expectChanged(
 // not waste much.
 export const EMBED_BATCH_SIZE = 64;
 
-const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+// The wait before a retry. Its timer is cleared when signal aborts.
+function realSleep(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason);
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener('abort', onAbort, { once: true });
+	});
+}
 
 // A wait between retries that ends early, with the signal's reason, when the
-// signal aborts, so a caller's timeout also covers the wait.
+// signal aborts, so a caller's timeout also covers the wait. The sleep is
+// given the signal too (the real one clears its timer); one that ignores it
+// is raced against it.
 function abortableSleep(
-	sleep: (ms: number) => Promise<void>,
+	sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
 	ms: number,
 	signal: AbortSignal | undefined
 ): Promise<void> {
@@ -83,7 +98,7 @@ function abortableSleep(
 	return new Promise<void>((resolve, reject) => {
 		const onAbort = () => reject(signal.reason);
 		signal.addEventListener('abort', onAbort, { once: true });
-		sleep(ms).then(
+		sleep(ms, signal).then(
 			() => {
 				signal.removeEventListener('abort', onAbort);
 				resolve();
@@ -123,7 +138,7 @@ const noSlot = <T>(work: () => Promise<T>) => work();
 export type EmbedDeps = {
 	provider?: EmbeddingsProvider;
 	http?: HttpRequest;
-	sleep?: (ms: number) => Promise<void>;
+	sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
 
 export type EmbedResult = {
@@ -149,7 +164,7 @@ async function embedBatch(
 	opts: EmbedOptions,
 	provider: EmbeddingsProvider,
 	http: HttpRequest,
-	sleep: (ms: number) => Promise<void>,
+	sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
 	recheck: () => Promise<void>
 ): Promise<number[][]> {
 	const meter = opts.meter;
