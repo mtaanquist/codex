@@ -26,10 +26,15 @@
 		return formatLongDate(`${day}T12:00:00Z`, 'UTC');
 	}
 
-	function changeLabel(change: number): string {
+	function wordsLabel(n: number): string {
+		return `${formatNumber(n)} ${n === 1 ? 'word' : 'words'}`;
+	}
+
+	function changeLabel(row: Row): string {
+		const { change } = row;
+		if (change === null) return `First saved, ${wordsLabel(row.words)}`;
 		if (change === 0) return 'No change in words';
-		const words = Math.abs(change) === 1 ? 'word' : 'words';
-		return `${change > 0 ? '+' : '-'}${formatNumber(Math.abs(change))} ${words}`;
+		return `${change > 0 ? '+' : '-'}${wordsLabel(Math.abs(change))}`;
 	}
 
 	function itemHref(row: Row): ResolvedPathname | null {
@@ -92,8 +97,12 @@
 							</div>
 							<div class="list-sub">{row.context ?? ''}</div>
 						</div>
-						<div class="activity-change" class:up={row.change > 0} class:down={row.change < 0}>
-							{changeLabel(row.change)}
+						<div
+							class="activity-change"
+							class:up={row.change !== null && row.change > 0}
+							class:down={row.change !== null && row.change < 0}
+						>
+							{changeLabel(row)}
 						</div>
 					</div>
 				{/each}
