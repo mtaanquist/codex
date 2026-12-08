@@ -61,7 +61,7 @@ async function seed(modelPricingManual: Record<string, unknown> = {}) {
 	});
 }
 
-test('the usage list shows each priced request and the total cost', async ({ page }) => {
+test('the Usage page lists each priced request and the total cost', async ({ page }) => {
 	await seed(PRICED);
 	await withDb((pool) =>
 		pool.query(
@@ -78,8 +78,8 @@ test('the usage list shows each priced request and the total cost', async ({ pag
 		)
 	);
 
-	await gotoReady(page, '/account/assistant');
-	const usage = page.locator('#assistant-usage');
+	await gotoReady(page, '/account/usage');
+	const usage = page.locator('#usage-assistant');
 	// 100,000 sent at $2 per million and 20,000 received at $10 per million.
 	const row = (model: string) =>
 		usage
@@ -1636,8 +1636,8 @@ test('Discard after a save with no answer shows what is stored', async ({ page }
 	await expect(cap).toHaveValue('7');
 });
 
-// #2037: the usage list's own pages are not leaving the page.
-test('paging the usage list keeps unsaved changes without asking', async ({ page }) => {
+// #2224: the Assistant page links to the Usage page, whose lists page apart.
+test('the Usage page pages through older requests', async ({ page }) => {
 	await seed();
 	await withDb((pool) =>
 		pool.query(
@@ -1648,15 +1648,40 @@ test('paging the usage list keeps unsaved changes without asking', async ({ page
 		)
 	);
 	await gotoReady(page, '/account/assistant');
-	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
-	await name.fill('Unsaved');
-	await page.locator('#assistant-usage').getByRole('link', { name: 'Older' }).click();
-	await expect(page).toHaveURL(/\/account\/assistant\?usage=1$/);
-	await expect(page.getByRole('alertdialog')).toHaveCount(0);
-	await expect(name).toHaveValue('Unsaved');
-	await page.locator('#assistant-usage').getByRole('link', { name: 'Newer' }).click();
-	await expect(page).toHaveURL(/\/account\/assistant$/);
-	await expect(name).toHaveValue('Unsaved');
+	await page
+		.locator('.admin-section.active')
+		.getByRole('link', { name: 'Usage', exact: true })
+		.click();
+	await expect(page).toHaveURL(/\/account\/usage$/);
+	const usage = page.locator('#usage-assistant');
+	await expect(usage.locator('.list-row')).toHaveCount(50);
+	await expect(usage.getByText(/Last 30 days: 51 requests/)).toBeVisible();
+	await usage.getByRole('link', { name: 'Older' }).click();
+	await expect(page).toHaveURL(/\/account\/usage\?assistant=1#usage-assistant$/);
+	await expect(usage.locator('.list-row')).toHaveCount(1);
+	await usage.getByRole('link', { name: 'Newer' }).click();
+	await expect(page).toHaveURL(/\/account\/usage#usage-assistant$/);
+	await expect(usage.locator('.list-row')).toHaveCount(50);
+});
+
+// #2224: embeddings requests list on their own, priced at the stored price.
+test('the Usage page lists an embeddings request under Embeddings', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into assistant_usage (user_id, role, provider, model, prompt_tokens, price)
+			 select id, 'embeddings', 'openai', 'embed-model', 500000, $2::jsonb from users where email = $1`,
+			[EMAIL, JSON.stringify({ prompt: 0.0000001, completion: 0 })]
+		)
+	);
+	await gotoReady(page, '/account/usage');
+	const embeddings = page.locator('#usage-embeddings');
+	const row = embeddings.locator('.list-row').filter({ hasText: 'embed-model' });
+	// 500,000 tokens at $0.10 per million.
+	await expect(row.locator('.list-sub')).toContainText('Embeddings - 500,000 tokens');
+	await expect(row.locator('.list-sub')).toContainText('about $0.0500');
+	await expect(embeddings.getByText(/Last 30 days: 1 request,/)).toContainText('about $0.05');
+	await expect(page.locator('#usage-assistant')).toContainText('No requests yet.');
 });
 
 // #2037: a save that leaves a price unfinished keeps that price unsaved.

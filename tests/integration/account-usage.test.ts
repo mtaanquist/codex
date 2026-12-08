@@ -1,0 +1,141 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import pg from 'pg';
+import * as schema from '../../src/lib/server/db/schema';
+import { users } from '../../src/lib/server/db/schema';
+import type { Database } from '../../src/lib/server/auth';
+import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+
+process.env.APP_SECRET = process.env.APP_SECRET || 'account-usage-test-secret';
+
+const { accountUsage } = await import('../../src/lib/server/account-usage');
+const { recordAssistantUsage, USAGE_PAGE_SIZE } = await import('../../src/lib/server/llm/usage');
+
+// The account Usage page's loader (#2224): one section per source, each priced
+// with its own price list and paged on its own.
+
+let pool: pg.Pool;
+let db: Database;
+let userId: string;
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	pool = new pg.Pool({ connectionString: TEST_DATABASE_URL });
+	db = drizzle(pool, { schema });
+	await migrate(db, { migrationsFolder: 'drizzle' });
+});
+
+beforeEach(async () => {
+	await pool.query('truncate table assistant_usage, app_settings, users cascade');
+	const [user] = await db
+		.insert(users)
+		.values({ email: 'w@example.com', displayName: 'Wren', passwordHash: 'x', role: 'user' })
+		.returning({ id: users.id });
+	userId = user.id;
+});
+
+afterAll(async () => {
+	await pool.end();
+});
+
+// The Assistant prices 'shared-model' at $2/$10 per million; the embeddings
+// model of the same name costs $0.10 per million.
+async function configure() {
+	await pool.query(`update users set llm_config = $2 where id = $1`, [
+		userId,
+		JSON.stringify({
+			enabled: true,
+			provider: 'custom',
+			endpoint: 'https://api.example.com/v1',
+			modelPricingManual: { 'shared-model': { prompt: 0.000002, completion: 0.00001 } },
+			embeddings: {
+				enabled: true,
+				provider: 'custom',
+				endpoint: 'https://embed.example.com/v1',
+				model: 'shared-model',
+				pricePerToken: 0.0000001
+			}
+		})
+	]);
+}
+
+function source(list: Awaited<ReturnType<typeof accountUsage>>, id: string) {
+	const found = list.find((s) => s.id === id);
+	if (!found) throw new Error(`no ${id} source`);
+	return found;
+}
+
+describe('accountUsage', () => {
+	it('lists Assistant and embeddings requests apart, each with its own totals', async () => {
+		await configure();
+		await recordAssistantUsage(db, {
+			userId,
+			role: 'chat',
+			model: 'shared-model',
+			usage: { promptTokens: 100000, completionTokens: 20000 }
+		});
+		await recordAssistantUsage(db, {
+			userId,
+			role: 'embeddings',
+			provider: 'custom',
+			model: 'shared-model',
+			usage: { promptTokens: 500000, completionTokens: 0 }
+		});
+		const usage = await accountUsage(db, userId);
+		expect(usage.map((s) => s.id)).toEqual(['assistant', 'embeddings']);
+
+		const assistant = source(usage, 'assistant');
+		expect(assistant.rows.map((r) => r.role)).toEqual(['chat']);
+		expect(assistant.totals).toMatchObject({ requests: 1, promptTokens: 100000 });
+		// 100,000 sent at $2 and 20,000 received at $10 per million.
+		expect(assistant.rows[0].costUsd).toBeCloseTo(0.4);
+		expect(assistant.costPhrase).toBe('about $0.40');
+
+		// With no price stored on the row, the embeddings price applies, not the
+		// Assistant's price for a model of the same name.
+		const embeddings = source(usage, 'embeddings');
+		expect(embeddings.rows.map((r) => r.role)).toEqual(['embeddings']);
+		expect(embeddings.totals).toMatchObject({ requests: 1, promptTokens: 500000 });
+		expect(embeddings.rows[0].costUsd).toBeCloseTo(0.05);
+		expect(embeddings.costPhrase).toBe('about $0.05');
+	});
+
+	it('prices a row at the price stored on it, and leaves one with no counts unpriced', async () => {
+		await configure();
+		await recordAssistantUsage(db, {
+			userId,
+			role: 'embeddings',
+			model: 'old-model',
+			usage: { promptTokens: 1000000, completionTokens: 0 },
+			price: { prompt: 0.00000002, completion: 0 }
+		});
+		await recordAssistantUsage(db, { userId, role: 'embeddings', model: 'shared-model' });
+		const embeddings = source(await accountUsage(db, userId), 'embeddings');
+		const byModel = Object.fromEntries(embeddings.rows.map((r) => [r.model, r]));
+		expect(byModel['old-model'].costUsd).toBeCloseTo(0.02);
+		expect(byModel['shared-model']).toMatchObject({ promptTokens: null, costUsd: null });
+		expect(embeddings.costPhrase).toBe('about $0.02, and some requests could not be priced');
+	});
+
+	it('pages each source on its own', async () => {
+		await pool.query(
+			`insert into assistant_usage (user_id, role, model, prompt_tokens, completion_tokens, created_at)
+			 select $1, 'chat', 'm', 1, 1, now() - (n || ' minutes')::interval
+			 from generate_series(1, $2::int) n`,
+			[userId, USAGE_PAGE_SIZE + 1]
+		);
+		await recordAssistantUsage(db, { userId, role: 'embeddings', model: 'e' });
+		const usage = await accountUsage(db, userId, { assistant: 1 });
+		const assistant = source(usage, 'assistant');
+		expect(assistant).toMatchObject({ page: 1, hasMore: false });
+		expect(assistant.rows).toHaveLength(1);
+		expect(assistant.totals.requests).toBe(USAGE_PAGE_SIZE + 1);
+		const embeddings = source(usage, 'embeddings');
+		expect(embeddings).toMatchObject({ page: 0, hasMore: false });
+		expect(embeddings.rows).toHaveLength(1);
+		// No price list at all: nothing is priced.
+		expect(assistant.costPhrase).toBeNull();
+		expect(embeddings.rows[0].costUsd).toBeNull();
+	});
+});

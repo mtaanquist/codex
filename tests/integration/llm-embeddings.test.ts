@@ -35,6 +35,8 @@ let otherBase: string;
 let otherPort: number;
 let requests: { input: string[]; authorization?: string; port?: number }[] = [];
 let failNext = 0;
+// Whether the fake server reports token counts with its reply.
+let reportUsage = true;
 // Runs while a request is in flight, before the server replies.
 let duringRequest: (() => Promise<void>) | null = null;
 
@@ -66,7 +68,9 @@ beforeAll(async () => {
 			res.end(
 				JSON.stringify({
 					data: input.map((text, index) => ({ embedding: [text.length, index, 0.5, 1], index })),
-					usage: { prompt_tokens: input.length * 10, total_tokens: input.length * 10 }
+					...(reportUsage
+						? { usage: { prompt_tokens: input.length * 10, total_tokens: input.length * 10 } }
+						: {})
 				})
 			);
 		});
@@ -90,6 +94,7 @@ beforeEach(async () => {
 	userId = user.id;
 	requests = [];
 	failNext = 0;
+	reportUsage = true;
 	duringRequest = null;
 });
 
@@ -456,6 +461,24 @@ describe('embed', () => {
 		expect(rows.every((row) => row.role === 'embeddings' && row.provider === 'custom')).toBe(true);
 		expect(rows.map((row) => row.promptTokens).sort()).toEqual([20, EMBED_BATCH_SIZE * 10]);
 		expect(rows[0].price).toEqual({ prompt: 0.0000001, completion: 0 });
+	});
+
+	it('records null token counts when the server reports none (#2224)', async () => {
+		await assistantOn();
+		await setUp();
+		reportUsage = false;
+		await embed(db, userId, ['a text'], {}, { http });
+		const rows = await db.select().from(assistantUsage);
+		expect(rows).toEqual([
+			expect.objectContaining({
+				role: 'embeddings',
+				model: 'nomic-embed-text',
+				provider: 'custom',
+				promptTokens: null,
+				completionTokens: null,
+				estimated: false
+			})
+		]);
 	});
 
 	it('stops a long run when the kill switch is engaged during a request (#1965)', async () => {

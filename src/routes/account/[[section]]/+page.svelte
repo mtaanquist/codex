@@ -20,6 +20,7 @@
 	import AccountNotifications from './AccountNotifications.svelte';
 	import AccountPageSetup from './AccountPageSetup.svelte';
 	import AccountActivity from './AccountActivity.svelte';
+	import AccountUsage from './AccountUsage.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -46,7 +47,8 @@
 		| 'editor'
 		| 'notifications'
 		| 'pagesetup'
-		| 'activity';
+		| 'activity'
+		| 'usage';
 
 	// The Invites section only exists once an admin has granted invites (or
 	// codes remain from an earlier grant).
@@ -76,8 +78,11 @@
 			{ id: 'assistant-identity', label: 'Identity' },
 			{ id: 'assistant-endpoint', label: 'Endpoint' },
 			{ id: 'assistant-models', label: 'Models per role' },
-			{ id: 'assistant-embeddings', label: 'Embeddings' },
-			{ id: 'assistant-usage', label: 'Usage' }
+			{ id: 'assistant-embeddings', label: 'Embeddings' }
+		],
+		usage: [
+			{ id: 'usage-assistant', label: 'Assistant' },
+			{ id: 'usage-embeddings', label: 'Embeddings' }
 		]
 	};
 	// The provider block shows only while one is configured or still connected.
@@ -344,6 +349,31 @@
 					</svg>
 				{/snippet}
 			</SettingsNavItem>
+			<SettingsNavItem
+				href={sectionHref('usage')}
+				label="Usage"
+				active={active === 'usage'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<line x1="6" y1="20" x2="6" y2="13" /><line x1="12" y1="20" x2="12" y2="4" /><line
+							x1="18"
+							y1="20"
+							x2="18"
+							y2="9"
+						/>
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
 
 			{#if data.isAdmin}
 				<div class="admin-nav-label">Administration</div>
@@ -440,5 +470,10 @@
 	<!-- ========== ACTIVITY ========== -->
 	<section class="admin-section" class:active={active === 'activity'}>
 		<AccountActivity {data} />
+	</section>
+
+	<!-- ========== USAGE ========== -->
+	<section class="admin-section" class:active={active === 'usage'}>
+		<AccountUsage {data} />
 	</section>
 </SettingsShell>
