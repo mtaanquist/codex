@@ -291,6 +291,8 @@ describe('renderFrame', () => {
 		const begin = text.indexOf("--- the writer's style sheet ---");
 		expect(begin).toBeGreaterThan(-1);
 		expect(text.indexOf('firebolt, one word')).toBeGreaterThan(begin);
-		expect(text.indexOf('## World: Vael')).toBeGreaterThan(text.indexOf('end of the style sheet'));
+		const end = text.indexOf("--- end of the writer's style sheet ---");
+		expect(end).toBeGreaterThan(text.indexOf('firebolt, one word'));
+		expect(text.indexOf('## World: Vael')).toBeGreaterThan(end);
 	});
 });

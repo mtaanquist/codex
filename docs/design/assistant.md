@@ -1150,7 +1150,10 @@ These cut across the surfaces and the architecture.
   universe's, key by key; its notes replace the universe's when set.
   `#lib/server/assistant-preferences` reads the effective setting and
   `llm/prompts/preferences.ts` writes every line once. Review and copyedit
-  state the house style (judge against it rather than infer it) and, with
+  state the house style (judge against it rather than infer it; a tense whose
+  slips the writer left alone, or third-limited narration when they left
+  point-of-view slips alone, is dropped from that check line, so the two
+  lines never contradict) and, with
   the pattern survey and the MCP pattern brief, the habits to leave alone and
   the writer's notes; a habit left alone also drops out of the category lines,
   the survey's list of kinds and the pattern examples (with every kind left
@@ -1210,9 +1213,8 @@ These cut across the surfaces and the architecture.
   passages (`sendsRelated`). The settings key of a queries run includes the
   established flag, which its canon line depends on. The MCP `review` prompt
   takes `queries` in `focus`, so an agent asks for and reads the same
-  category and label; the one exception is the tool set, which over MCP is
-  the connection's and cannot be narrowed per prompt, so a queries-only
-  prompt relies on its "never suggest_edit" line.
+  category and label; the one exception is the tool set (listed under
+  "Exceptions to one toolbox for both").
   Items 4 to 8 (#1778 to #1782) add keys to the same object, so no migration:
   `feedback` (sparing, normal, thorough) swaps the default review's "specific
   and sparing" line (the exhaustive passes ignore it); `editReasons` (always,
@@ -1355,21 +1357,25 @@ These cut across the surfaces and the architecture.
   line saying the story's entry wins where they disagree; entries are not
   parsed or merged. It is part of `PreferenceSetting` (`styleSheet`, the
   story's own or a universe's own, and `universeStyleSheet`, the universe's
-  beside a story's), so it reaches every surface the
-  preferences reach: review and copyedit passes that read the wording check
+  beside a story's), so it reaches the surfaces that pass it on: review and copyedit passes that read the wording check
   the text against it and flag a word written another way (a lore-only pass
   does not carry it); the pattern survey and the MCP pattern brief report a
   term written against it across scenes as a pattern; the chat's story frame
-  keeps to it; and `list_stories` returns the story's own as `styleSheet` and
-  the universe's as `universeStyleSheet` (kept apart rather than combined, so
-  an app can see which entry wins), `list_universes` the universe's as
-  `styleSheet`. Each sheet sits between its own begin and end markers, fenced
+  keeps to it; and `list_stories` returns the story's own as `styleSheet`,
+  `list_universes` the universe's as `styleSheet` (given once there rather
+  than repeated on every story; the `list_stories` description says it applies
+  and that the story's entry wins). For the words it lists, the sheet
+  overrides the regional spelling (`spellingCheckLine`), so an en-US story
+  with "grey, not gray" flags only "gray". Each sheet sits between its own begin and end markers, fenced
   the same way as the notes (`styleSheetLine`). With a sheet set, the pattern
   survey's "not spelling" rule excepts words written against it. Each sheet
   joins the review run's settings key (`reviewSettingsKey`) only when set, so
-  a changed sheet starts a capped run over, like any preference. Drafts, `/write` and the
-  continuity (cross-scene) review do not carry it; the pattern survey covers
-  terms written against it across scenes. It is edited in its own settings section ("Style sheet") beside the
+  a changed sheet starts a capped run over, like any preference. Drafts, `/write`, the
+  continuity (cross-scene) review, pattern fixes, the re-read after an
+  accepted pattern fix and review-thread replies do not carry it (they write
+  prose and keep only the house style, to keep those prompts short); the
+  pattern survey covers terms written against it across scenes, and a fix
+  works from the pattern it names. It is edited in its own settings section ("Style sheet") beside the
   Assistant preferences, shown under the same condition
   (`assistantPreferencesShown`). Exports write `style-sheet` in story.md and
   universe.md as one JSON-quoted line; the story import reads it back. Not
@@ -1781,10 +1787,11 @@ nothing set. `list_universes` and `list_stories` return the setting as
 effective one. The Assistant preferences are looked up the same way
 (`workPreferences`), and both list tools return them as `preferences`: the
 eight house-style keys (null when not set), `leaveAlone` (the habit keys),
-`notes`, `styleSheet`, `universeStyleSheet`, `feedback`, `editReasons`, `summaryLength` and
+`notes`, `styleSheet`, `feedback`, `editReasons`, `summaryLength` and
 `draftWords` (each null when not set) and `contentLimits` (the warning's name and the limit); a
 story's is its effective one, a universe's is the default for its
-stories. The prompts that stage
+stories, except `styleSheet`: `list_stories` returns the story's own sheet
+and the universe's comes from `list_universes`, since both apply. The prompts that stage
 notes are offered only to a connection that may suggest. `rewrite` stages its
 result as a suggested edit when the connection may suggest. `write`, `draft`
 and `draft-chapter` hand their result over with `stage_scene_draft` when the
@@ -1805,6 +1812,10 @@ Exceptions to "one toolbox for both", each with its reason:
 - `suggest_edit` takes `patternNoteId` and `followsSuggestionId` over MCP
   only. In the app the run that calls it fixes both (the pattern pass, the
   re-read), so the model is never asked for them.
+- A queries-only review offers no edit tools in the app (`withoutTools`:
+  `suggest_edit`, `leave_pattern_note`). Over MCP the tool set is the
+  connection's and cannot be narrowed per prompt, so a queries-only `review`
+  prompt relies on its "never suggest_edit" line.
 - `stage_scene_draft` is offered over MCP only. In the app a draft is asked
   for by the writer with `/draft`, who sees its cost first and whose job
   writes the row; the model does not start one unasked.

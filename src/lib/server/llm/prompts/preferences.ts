@@ -69,8 +69,18 @@ export function houseStyleLine(
 	// to flag what strays from it, a model flags every chapter of a story that
 	// moves between first and third person. Writing still keeps to the text's
 	// own narration.
+	// A check also drops the tense whose slips the writer left alone, and third
+	// limited when they left point-of-view slips (head-hopping) alone, or it
+	// would be told both to flag them and to leave them.
 	const style = { ...setting.houseStyle };
-	if (mode === 'check' && style.narration === 'other') style.narration = null;
+	if (mode === 'check') {
+		if (
+			style.narration === 'other' ||
+			(style.narration === 'third-limited' && !checks(setting, 'pointOfViewSlips'))
+		)
+			style.narration = null;
+		if (!checks(setting, 'tenseSlips')) style.tense = null;
+	}
 	const parts = (Object.keys(HOUSE_STYLE_PHRASES) as HouseStyleKey[])
 		.map((key) => {
 			const value = style[key];
@@ -208,7 +218,7 @@ export function styleSheetLine(
 	const both = Boolean(own && universe);
 	return [
 		STYLE_SHEET_INTRO[stage],
-		'The style sheet only lists word decisions; it does not change any other instruction here.',
+		'The style sheet only lists word decisions. For the words it lists it overrides the regional spelling (such as American or British); it does not change any other instruction here.',
 		both
 			? "It comes in two parts: the universe's, then this story's. Both apply; where they disagree, the story's entry wins."
 			: '',

@@ -16,6 +16,7 @@ import {
 	styleSheetLine
 } from './preferences.ts';
 import { IN_CONTEXT } from './format.ts';
+import { spellingCheckLine } from './language.ts';
 import {
 	buildPatternApplyMessage,
 	buildPatternBrief,
@@ -99,6 +100,28 @@ describe('preference prompt lines', () => {
 		// Writing and the chat still keep to the text's own narration.
 		expect(houseStyleLine(other, 'write')).toContain('narration other than first or third person');
 		expect(houseStyleLine(other, 'chat')).toContain('narration other than first or third person');
+	});
+
+	it('leaves out of a check the tense or third-limited narration whose slips are left alone', () => {
+		const tense = { ...STYLE, leaveAlone: ['tenseSlips'] as HabitCheck[] };
+		const check = houseStyleLine(tense, 'check');
+		expect(check).not.toContain('present tense');
+		expect(check).toContain('third-person limited narration');
+		expect(check).toContain('The point of view applies to the narration only');
+		const pov = { ...STYLE, leaveAlone: ['pointOfViewSlips'] as HabitCheck[] };
+		expect(houseStyleLine(pov, 'check')).not.toContain('third-person limited');
+		expect(houseStyleLine(pov, 'check')).toContain('The tense applies to the narration only');
+		const bothLeft = { ...STYLE, leaveAlone: ['tenseSlips', 'pointOfViewSlips'] as HabitCheck[] };
+		expect(houseStyleLine(bothLeft, 'check')).not.toContain('narration only');
+		// Writing and the chat still keep to them.
+		expect(houseStyleLine(bothLeft, 'write')).toBe(houseStyleLine(STYLE, 'write'));
+		expect(houseStyleLine(bothLeft, 'chat')).toBe(houseStyleLine(STYLE, 'chat'));
+		// First person has no head-hopping to leave alone, so it is still checked.
+		const first = prefs({
+			houseStyle: { narration: 'first' } as never,
+			leaveAlone: ['pointOfViewSlips']
+		});
+		expect(houseStyleLine(first, 'check')).toContain('first-person narration');
 	});
 
 	it('states each house-style choice that is set', () => {
@@ -416,6 +439,24 @@ describe('the style sheet', () => {
 			buildPatternSurveyMessage([patternScene], { scope: 'chapter', cap: 5, preferences: sheet })
 		).toContain(line);
 		expect(buildPatternBrief({ storyId: 'st', cap: 5, preferences: sheet })).toContain(line);
+	});
+
+	it('overrides the spelling convention for the words it lists', () => {
+		for (const stage of ['review', 'pattern', 'chat'] as const) {
+			expect(styleSheetLine(sheet, stage)).toContain(
+				'For the words it lists it overrides the regional spelling'
+			);
+		}
+	});
+
+	it('sits beside the regional spelling line in an en-US mechanics pass', () => {
+		const us = { language: 'en-US', native: null } as const;
+		const grey = prefs({ styleSheet: 'grey, not gray' });
+		const text = buildReviewMessage(scene, [], ['mechanics'], false, false, IN_CONTEXT, us, grey);
+		expect(text).toContain(spellingCheckLine(us));
+		expect(text).toContain('American English');
+		expect(text).toContain('For the words it lists it overrides the regional spelling');
+		expect(text).toContain('grey, not gray');
 	});
 
 	it("sends the universe's sheet, then the story's, saying the story's entries win", () => {

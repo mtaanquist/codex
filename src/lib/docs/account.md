@@ -257,9 +257,10 @@ contacts a model on its own.
   way, do the same for Background work.
 - **Let the assistant search the web (Claude only)**: off unless you turn it on.
   With it on, Claude may look things up when it reviews your work or answers you
-  in the side panel, and only in a universe you have marked as an established
-  setting, where checking your draft against a published world's canon is the
-  point. Inline suggestions, drafting, and the summaries the Background work
+  in the side panel, in a universe you have marked as an established setting,
+  to check your draft against a published world's canon. A review with Fact
+  queries ticked may also search in any other universe, to check real-world
+  facts. Inline suggestions, drafting, and the summaries the Background work
   role keeps never search; a chapter or whole-story review can. The search runs on Anthropic's servers,
   not yours, and the results come back as part of Claude's answer; Codex itself
   still only ever talks to the endpoint you configured. Anthropic bills you for
