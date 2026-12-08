@@ -100,7 +100,7 @@ export async function arcRequests(
 				storyAssistantOn()
 			)
 		)
-		.orderBy(...storyReadingOrder(), asc(scenes.globalPosition));
+		.orderBy(storyReadingOrder(), asc(scenes.globalPosition));
 	const found = new Map<string, (ArcScene & { storyId: string; staleSummary: boolean })[]>();
 	for (const row of rows) {
 		// A summary the Assistant wrote before the scene last changed tells an

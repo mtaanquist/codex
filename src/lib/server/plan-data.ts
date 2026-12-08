@@ -131,7 +131,7 @@ export async function entityAppearances(
 				scopeFilter
 			)
 		)
-		.orderBy(...storyReadingOrder(), asc(scenes.globalPosition), asc(entityMentions.position));
+		.orderBy(storyReadingOrder(), asc(scenes.globalPosition), asc(entityMentions.position));
 }
 
 // Total mentions of an entity across every story in the universe, for the

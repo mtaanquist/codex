@@ -25,6 +25,7 @@ import { setUniverseFandom } from '#lib/server/tags';
 import { draftsByStory } from '#lib/server/story-drafts';
 import { countProposals } from '#lib/server/proposals';
 import { numberedChapterCount } from '#lib/server/chapter-sql';
+import { storyReadingOrder } from '#lib/server/series';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	// Signed-out visitors get the landing page. The page checks the layout's
@@ -77,7 +78,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		left join scenes s on s.story_id = st.id and s.deleted_at is null
 		where st.owner_id = ${user.id} and st.deleted_at is null
 		group by st.id
-		order by st.position_in_series asc nulls last, st.created_at asc
+		order by ${storyReadingOrder('st')}
 	`);
 	const storyList = result.rows.map((row) => {
 		const r = row as {

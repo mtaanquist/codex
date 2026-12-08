@@ -7,7 +7,6 @@ import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { series, stories, universes } from './db/schema.ts';
 import type { Tx } from './story-delete.ts';
-import { checkNoNull } from './validation.ts';
 
 export const SERIES_TITLE_MAX = 200;
 export const SERIES_DESCRIPTION_MAX = 20_000;
@@ -25,6 +24,20 @@ export type SeriesRow = {
 
 export type Result = { ok: true } | { ok: false; reason: string };
 
+/**
+ * The order stories of a universe are read in: each series in the order it
+ * was made, its stories in series order, then stories in no series, oldest
+ * first. An ORDER BY list for queries over stories; alias is the stories
+ * table's alias in raw SQL. Left out, the table must appear under its own
+ * name "stories" (not aliased) in the query.
+ */
+export function storyReadingOrder(alias?: string): SQL {
+	const t = sql.raw(alias ?? '"stories"');
+	return sql`(select se.created_at from series se where se.id = ${t}.series_id) asc nulls last,
+		${t}.series_id asc nulls last, ${t}.position_in_series asc nulls last,
+		${t}.created_at asc, ${t}.id asc`;
+}
+
 /** Trims and checks a series title and description; a reason on rejection. */
 export function cleanSeriesInput(
 	input: SeriesInput
@@ -41,17 +54,22 @@ export function cleanSeriesInput(
 			reason: `Series descriptions can be at most ${SERIES_DESCRIPTION_MAX} characters.`
 		};
 	}
-	checkNoNull(title, 'title');
-	if (descriptionMd) checkNoNull(descriptionMd, 'description');
+	// Postgres text cannot hold a NUL. (validation.ts has the same check, but
+	// it pulls in SvelteKit, and the worker loads this module.)
+	if (title.includes('\0') || descriptionMd?.includes('\0')) {
+		return { ok: false, reason: 'The series has a character that cannot be saved.' };
+	}
 	return { ok: true, value: { title, descriptionMd } };
 }
 
-/** The universe's series, oldest first, each with its live stories in order. */
+/** The universe's series, oldest first, each with its live stories in order;
+ * none while the universe is in the trash. Callers check who may see them. */
 export async function listSeries(db: Database, universeId: string): Promise<SeriesRow[]> {
 	const rows = await db
 		.select({ id: series.id, title: series.title, descriptionMd: series.descriptionMd })
 		.from(series)
-		.where(eq(series.universeId, universeId))
+		.innerJoin(universes, eq(universes.id, series.universeId))
+		.where(and(eq(series.universeId, universeId), isNull(universes.deletedAt)))
 		.orderBy(asc(series.createdAt), asc(series.id));
 	const members = await db
 		.select({
@@ -78,21 +96,56 @@ export async function listSeries(db: Database, universeId: string): Promise<Seri
 	return rows.map((row) => ({ ...row, stories: bySeries.get(row.id) ?? [] }));
 }
 
-// The series row if the user owns it and its universe is live, locked for
-// update so membership changes to one series take turns.
-async function lockOwnedSeries(
+// Lock order for every series write, matching restoreStory and the purges:
+// the account row (shared), then the universe row (shared), then series rows
+// (lowest id first), then story rows. A universe or account purge locks the
+// account first, so a series write either finishes before it or waits at the
+// start; and every series write locks a series before its stories, so a move
+// and a reorder take turns instead of deadlocking.
+async function lockOwnerAndUniverse(tx: Tx, ownerId: string, universeId: string): Promise<boolean> {
+	await tx.execute(sql`select id from users where id = ${ownerId} for share`);
+	const result = await tx.execute(sql`
+		select id from universes
+		where id = ${universeId} and owner_id = ${ownerId} and deleted_at is null
+		for share
+	`);
+	return result.rows.length > 0;
+}
+
+// The series rows the owner has in the universe, locked for update in id order.
+async function lockSeries(
 	tx: Tx,
 	ownerId: string,
-	seriesId: string
-): Promise<{ id: string; universeId: string } | null> {
-	const result = await tx.execute(sql`
-		select s.id, s.universe_id from series s
-		join universes u on u.id = s.universe_id and u.deleted_at is null
-		where s.id = ${seriesId} and s.owner_id = ${ownerId}
-		for update of s
-	`);
-	const row = result.rows[0] as { id: string; universe_id: string } | undefined;
-	return row ? { id: row.id, universeId: row.universe_id } : null;
+	universeId: string,
+	ids: string[]
+): Promise<Set<string>> {
+	const sorted = [...new Set(ids)].sort();
+	const found = new Set<string>();
+	for (const id of sorted) {
+		const result = await tx.execute(sql`
+			select id from series
+			where id = ${id} and owner_id = ${ownerId} and universe_id = ${universeId}
+			for update
+		`);
+		if (result.rows.length > 0) found.add(id);
+	}
+	return found;
+}
+
+// The series' universe, read without a lock to start the lock order above.
+async function seriesUniverse(tx: Tx, ownerId: string, seriesId: string): Promise<string | null> {
+	const [row] = await tx
+		.select({ universeId: series.universeId })
+		.from(series)
+		.where(and(eq(series.id, seriesId), eq(series.ownerId, ownerId)));
+	return row?.universeId ?? null;
+}
+
+// Locks the owner, the universe and the series; false when any is gone.
+async function lockOwnedSeries(tx: Tx, ownerId: string, seriesId: string): Promise<boolean> {
+	const universeId = await seriesUniverse(tx, ownerId, seriesId);
+	if (!universeId || !(await lockOwnerAndUniverse(tx, ownerId, universeId))) return false;
+	return (await lockSeries(tx, ownerId, universeId, [seriesId])).has(seriesId);
 }
 
 /** Creates a series in a universe the owner has; null when the universe is gone. */
@@ -104,21 +157,17 @@ export async function createSeries(
 ): Promise<({ ok: true; id: string } | { ok: false; reason: string }) | null> {
 	const clean = cleanSeriesInput(input);
 	if (!clean.ok) return clean;
-	const [universe] = await db
-		.select({ id: universes.id })
-		.from(universes)
-		.where(
-			and(eq(universes.id, universeId), eq(universes.ownerId, ownerId), isNull(universes.deletedAt))
-		);
-	if (!universe) return null;
-	const [row] = await db
-		.insert(series)
-		.values({ universeId, ownerId, ...clean.value })
-		.returning({ id: series.id });
-	return { ok: true, id: row.id };
+	return db.transaction(async (tx) => {
+		if (!(await lockOwnerAndUniverse(tx, ownerId, universeId))) return null;
+		const [row] = await tx
+			.insert(series)
+			.values({ universeId, ownerId, ...clean.value })
+			.returning({ id: series.id });
+		return { ok: true, id: row.id } as const;
+	});
 }
 
-/** Renames or re-describes a series; false when it is gone. */
+/** Renames or re-describes a series; null when it is gone. */
 export async function updateSeries(
 	db: Database,
 	ownerId: string,
@@ -154,8 +203,8 @@ export async function deleteSeries(
 /**
  * Puts a story into a series at the end, or takes it out with seriesId null.
  * The series must be in the story's own universe. Choosing the series the
- * story is already in leaves its place alone. Trashed stories can move too, so
- * the story only needs to be the owner's.
+ * story is already in leaves its place alone. Trashed stories can move too.
+ * Null when the story or its universe is gone.
  */
 export async function setStorySeries(
 	db: Database,
@@ -163,32 +212,57 @@ export async function setStorySeries(
 	storyId: string,
 	seriesId: string | null
 ): Promise<Result | null> {
+	// A move that lands between the first read and the locks only means the
+	// read was stale; nothing is written yet, so read again.
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const result = await trySetStorySeries(db, ownerId, storyId, seriesId);
+		if (result !== 'stale') return result;
+	}
+	return { ok: false, reason: 'The story changed meanwhile. Try again.' };
+}
+
+async function trySetStorySeries(
+	db: Database,
+	ownerId: string,
+	storyId: string,
+	seriesId: string | null
+): Promise<Result | null | 'stale'> {
 	return db.transaction(async (tx) => {
-		const [story] = await tx
-			.select({ id: stories.id, universeId: stories.universeId, seriesId: stories.seriesId })
+		const [seen] = await tx
+			.select({ universeId: stories.universeId, seriesId: stories.seriesId })
 			.from(stories)
 			.where(and(eq(stories.id, storyId), eq(stories.ownerId, ownerId)));
+		if (!seen || !(await lockOwnerAndUniverse(tx, ownerId, seen.universeId))) return null;
+		// The story's current series as well as the target, so a reorder of
+		// either waits for this move (or this waits for it).
+		const wanted = [seriesId, seen.seriesId].filter((id): id is string => id !== null);
+		const locked = await lockSeries(tx, ownerId, seen.universeId, wanted);
+		if (seriesId !== null && !locked.has(seriesId)) {
+			return { ok: false, reason: 'Pick a series from this universe.' } as const;
+		}
+		const [story] = await tx
+			.select({ seriesId: stories.seriesId })
+			.from(stories)
+			.where(eq(stories.id, storyId))
+			.for('no key update');
 		if (!story) return null;
+		// Moved by another write between the first read and the locks: its
+		// series is not locked here, so start over rather than race it.
+		if (story.seriesId !== seen.seriesId) return 'stale' as const;
+		if (story.seriesId === seriesId) return { ok: true } as const;
 		if (seriesId === null) {
 			await tx
 				.update(stories)
 				.set({ seriesId: null, positionInSeries: null })
-				.where(eq(stories.id, story.id));
+				.where(eq(stories.id, storyId));
 			return { ok: true } as const;
 		}
-		const target = await lockOwnedSeries(tx, ownerId, seriesId);
-		if (!target || target.universeId !== story.universeId) {
-			return { ok: false, reason: 'Pick a series from this universe.' } as const;
-		}
-		if (story.seriesId === seriesId) return { ok: true } as const;
-		// The series row is locked, so two stories joining at once take turns
-		// and get distinct places.
 		await tx.execute(sql`
 			update stories set series_id = ${seriesId},
 				position_in_series = coalesce(
 					(select max(position_in_series) from stories where series_id = ${seriesId}), 0
 				) + 1
-			where id = ${story.id}
+			where id = ${storyId}
 		`);
 		return { ok: true } as const;
 	});
@@ -225,34 +299,18 @@ export async function reorderSeries(
 			} as const;
 		}
 		const order = [...storyIds, ...members.filter((m) => m.deletedAt).map((m) => m.id)];
+		// Every move into or out of this series locks it, so the members read
+		// above still hold; the series check is a guard all the same.
 		await tx.execute(sql`
 			update stories set position_in_series = o.n
 			from unnest(array[${sql.join(
 				order.map((id) => sql`${id}`),
 				sql`, `
 			)}]::uuid[]) with ordinality as o(id, n)
-			where stories.id = o.id
+			where stories.id = o.id and stories.series_id = ${seriesId}
 		`);
 		return { ok: true } as const;
 	});
-}
-
-/**
- * Reading order for a query over stories: series by age, each in its reading
- * order, then the stories in no series by age. The other series columns rank
- * only within one series, so ordering by position_in_series alone would
- * interleave the books of two series. With no series in the universe this is
- * the creation order the Assistant always used, so fingerprints of requests
- * built in this order (#1197) stay as they were.
- */
-export function storyReadingOrder(): SQL[] {
-	return [
-		asc(sql`(select ${series.createdAt} from ${series} where ${series.id} = ${stories.seriesId})`),
-		asc(stories.seriesId),
-		asc(stories.positionInSeries),
-		asc(stories.createdAt),
-		asc(stories.id)
-	];
 }
 
 // Compares a story (the row alias given, `stories` by default) with the focus

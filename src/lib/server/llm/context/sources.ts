@@ -353,7 +353,7 @@ export async function universeSkeleton(
 				canonFor ? sql`not ${laterBookThan(canonFor)}` : undefined
 			)
 		)
-		.orderBy(...storyReadingOrder());
+		.orderBy(storyReadingOrder());
 	const places = await seriesPlaces(db, universeId);
 	const out: StorySkeleton[] = [];
 	for (const story of storyRows.slice(0, MAX_UNIVERSE_STORIES)) {

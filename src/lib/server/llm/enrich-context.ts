@@ -210,7 +210,7 @@ async function readableScenes(db: Database, userId: string, scope: Scope, ids?: 
 				ids ? inArray(scenes.id, ids) : undefined
 			)
 		)
-		.orderBy(...storyReadingOrder(), asc(scenes.globalPosition));
+		.orderBy(storyReadingOrder(), asc(scenes.globalPosition));
 }
 
 type ReadableScene = Awaited<ReturnType<typeof readableScenes>>[number];

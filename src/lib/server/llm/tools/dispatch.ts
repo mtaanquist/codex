@@ -596,7 +596,7 @@ async function listStories(ctx: ToolContext): Promise<string> {
 				storyAssistantOn()
 			)
 		)
-		.orderBy(...storyReadingOrder());
+		.orderBy(storyReadingOrder());
 	const places = await seriesPlaces(ctx.db, ctx.universeId);
 	const counts = rows.length
 		? await ctx.db
@@ -804,10 +804,24 @@ async function passageSearch(
 	where: { seriesId: string; beforeStoryId: string }
 ): Promise<string> {
 	if (ctx.scope?.storyOnly && !ctx.storyId) return JSON.stringify({ passages: [] });
-	const scope: IndexScope | string =
-		ctx.scope?.storyOnly && ctx.storyId ? { storyId: ctx.storyId } : await passageScope(ctx, where);
-	if (typeof scope === 'string') return scope;
 	const stillAllowed = ctx.external?.stillAllowed;
+	// The series lookups are reads of the search like any other (see
+	// PassageSearchContext): in a read place, and only while the app is still
+	// allowed, so a universe it lost reads as refused, not as a missing series.
+	const lookup = () =>
+		(ctx.external?.readSlot ?? (<T>(work: () => Promise<T>) => work()))(async () => {
+			if (stillAllowed && !(await stillAllowed(ctx.db))) throw new PassageSearchRefused();
+			return await passageScope(ctx, where);
+		}, false);
+	// A refusal or a full read line ends the call as the search's own reads do
+	// (toolFailure); nothing has been paid for yet.
+	const scope: IndexScope | string =
+		ctx.scope?.storyOnly && ctx.storyId
+			? { storyId: ctx.storyId }
+			: where.seriesId || where.beforeStoryId
+				? await lookup()
+				: { universeId: ctx.universeId };
+	if (typeof scope === 'string') return scope;
 	return await searchPassages(
 		{
 			db: ctx.db,
