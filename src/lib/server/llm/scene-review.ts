@@ -19,6 +19,7 @@ import {
 import {
 	adoptCappedRun,
 	currentBudgetStops,
+	dropCappedRuns,
 	emptyReviewRun,
 	loadReviewRun,
 	ReviewRunLoadError,
@@ -1281,6 +1282,10 @@ async function openRun(
 		// The run's settings key (see reviewSettingsKey); left out where the run
 		// carries nothing forward that the settings shape.
 		settings?: string;
+		// False when the writer chose to start over: a stopped run over the scope
+		// is dropped rather than adopted (see dropCappedRuns). A retry of this
+		// same job still picks up its own progress.
+		carryOn?: boolean;
 	}
 ): Promise<RunWriter> {
 	let state: ReviewRunState | null = null;
@@ -1298,11 +1303,19 @@ async function openRun(
 			// to continue" arrives as a new job with no row of its own. The capped
 			// run over the same scope is adopted under the new id, so the scenes it
 			// already reviewed are not reviewed (and billed) a second time.
-			state ??= await adoptCappedRun(db, {
-				userId: opts.userId,
-				scope: opts.scope,
-				settings: opts.settings
-			});
+			if (!state && opts.carryOn === false) {
+				await dropCappedRuns(db, {
+					userId: opts.userId,
+					scope: opts.scope,
+					keepJobId: opts.jobId
+				});
+			} else {
+				state ??= await adoptCappedRun(db, {
+					userId: opts.userId,
+					scope: opts.scope,
+					settings: opts.settings
+				});
+			}
 		} catch (err) {
 			logEvent('error', 'review_run.load_failed', { jobId: opts.jobId, ...errorFields(err) });
 			throw new ReviewRunLoadError(err);
@@ -1584,6 +1597,9 @@ export async function reviewStoryScenes(
 		categories?: ReviewCategory[];
 		// The pattern pass to run before the scene reviews; none when unset.
 		patterns?: PatternScope;
+		// Read every scene, rather than carry on from a run over the same scope
+		// that stopped at the spend cap (see openRun).
+		startOver?: boolean;
 		jobId?: string;
 		signal?: AbortSignal;
 	},
@@ -1601,7 +1617,8 @@ export async function reviewStoryScenes(
 		userId: opts.userId,
 		jobId: opts.jobId,
 		scope: reviewScopeKey(scope),
-		settings: storyReviewSettingsKey(settings, opts.categories, patterns)
+		settings: storyReviewSettingsKey(settings, opts.categories, patterns),
+		carryOn: !opts.startOver
 	});
 	const done = new Set(run.state.completed);
 	// Only the scene failures carry over from an earlier attempt, alongside the

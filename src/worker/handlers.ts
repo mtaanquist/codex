@@ -142,6 +142,9 @@ export type AssistantReviewData = {
 	categories?: ReviewCategory[];
 	mode?: 'full' | 'continuity';
 	patterns?: PatternScope;
+	// The writer chose to read every scene rather than carry on from a stopped
+	// run; left out (carry on) for every other caller.
+	startOver?: true;
 };
 
 export type AssistantSummariesData = { userId: string; storyId: string };
@@ -1057,6 +1060,8 @@ export function createHandlers(deps: WorkerDeps) {
 							chapterId,
 							categories,
 							patterns,
+							// Only a literal true starts over; anything else carries on.
+							startOver: job.data.startOver === true,
 							jobId: job.id,
 							signal
 						})

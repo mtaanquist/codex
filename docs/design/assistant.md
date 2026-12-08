@@ -1886,6 +1886,34 @@ scenes whose pass failed and those edited since their pass read them, which
 are reviewed again. A failure to read or adopt the earlier run fails the
 attempt for pg-boss to retry rather than starting over.
 
+Carrying on is the default, and the writer can opt out (#2234). The review
+window's estimate runs the same `adoptCappedRun` lookup and, when a run would
+be adopted and keeps something (a scene read, or a habit-survey unit surveyed
+or part-way; summaries stay on the scenes either way, so they do not count),
+reports `carryOn: { read, total }` (scenes in scope it already read) and
+prices only the scenes left and the habit-survey units not yet surveyed; the window then shows a checkbox, ticked
+by default, to carry on. Unticked, the estimate is asked again with
+`startOver: true` and prices every scene, and the job is queued with
+`startOver: true` in its payload (left out otherwise, so every other caller
+carries on as before; it is not part of the singleton key). A start-over run
+with no row of its own drops every row over its scope that a later run could
+adopt (`dropCappedRuns`: capped, or an unfinished continuation of one), so
+neither it nor a later run picks the old work up; a retry of the same job
+still keeps its own progress. Only the cap-stop continuation is affected:
+the summaries already brought up to date and the notes the stopped run left
+stay. The MCP endpoint cannot start a background review, so the choice is
+not exposed there.
+
+The same estimate also lists the writer's reviews still queued or running
+over overlapping ground (#2235, `overlappingReviews` over
+`findRunningAssistantJobs`): the same story, a chapter of a story reviewed
+whole or the reverse, or a universe continuity check over the story's
+universe, with areas that overlap (the general pass overlaps any copyedit;
+entities and lore overlaps a continuity check). The window warns and the
+writer can go back or start anyway. An identical request (same scope key)
+is marked `same`: the queue's singleton key would refuse it with a 409, so
+the window says so and offers only Back.
+
 A scene pass that stops on the tool-call limit with notes staged is not done
 (#2187): the run reviews the scene again straight away, up to three passes in
 all (`MAX_BUDGET_PASSES`). The count is kept in the state (`budgetStops`) and
