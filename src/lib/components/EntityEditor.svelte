@@ -452,6 +452,8 @@
 		}
 		return payload;
 	}
+	// The fields as stored, before hydration binds anything typed early.
+	const storedPayload = JSON.stringify(savePayload(''));
 
 	onMount(() => {
 		view = new EditorView({
@@ -468,6 +470,10 @@
 				})
 			})
 		});
+		// A field typed into before hydration reaches its state through
+		// bind:value, but its input event fired before the handler was attached,
+		// so nothing scheduled a save for it.
+		if (JSON.stringify(savePayload('')) !== storedPayload) scheduleSave();
 		return () => {
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {

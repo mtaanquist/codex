@@ -705,6 +705,9 @@
 		// (and bailed) before the view existed, and will not re-run on their own.
 		applyFind();
 		applyFindAt();
+		// A title typed before hydration reaches titleValue through bind:value,
+		// but its input event fired before the handler was attached.
+		if (titleValue !== (title ?? '')) scheduleSave();
 		return () => {
 			// Last-chance flush so navigating away does not lose the tail edit.
 			tornDown = true;
