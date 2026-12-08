@@ -58,6 +58,10 @@ describe('settings contents choice', () => {
 
 	it('is applied before first paint from the same storage key', () => {
 		const html = readFileSync('src/app.html', 'utf8');
-		expect(html).toContain(`localStorage.getItem('${SETTINGS_CONTENTS_KEY}') === 'closed'`);
+		expect(html).toMatch(
+			new RegExp(
+				`localStorage\\.getItem\\(['"]${SETTINGS_CONTENTS_KEY}['"]\\)\\s*===\\s*['"]closed['"]`
+			)
+		);
 	});
 });

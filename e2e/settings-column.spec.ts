@@ -55,7 +55,7 @@ test('settings rows put the label beside the control on wide screens', async ({ 
 test('security lists its groups under "On this page"', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await gotoReady(page, '/account/security');
-	const contents = page.getByRole('navigation', { name: 'On this page' });
+	const contents = page.getByRole('group', { name: 'On this page' });
 	await expect(contents.getByRole('link')).toHaveText([
 		'Email',
 		'Password',
@@ -99,12 +99,12 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 	await expect(contents).toBeHidden();
 	await gotoReady(page, '/account/assistant');
-	await expect(page.getByRole('navigation', { name: 'On this page' })).toBeHidden();
+	await expect(page.getByRole('group', { name: 'On this page' })).toBeHidden();
 	const assistantToggle = page.getByRole('button', { name: 'Assistant sections' });
 	await expect(assistantToggle).toHaveAttribute('aria-expanded', 'false');
 	await assistantToggle.click();
 	await expect(assistantToggle).toHaveAttribute('aria-expanded', 'true');
-	await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
+	await expect(page.getByRole('group', { name: 'On this page' })).toBeVisible();
 	await gotoReady(page, '/account/security');
 
 	// On a laptop-height window the list keeps full row height; the sidebar scrolls.
@@ -133,5 +133,5 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 
 	// Sections short enough for one screen have no such list.
 	await gotoReady(page, '/account/editor');
-	await expect(page.getByRole('navigation', { name: 'On this page' })).toHaveCount(0);
+	await expect(page.getByRole('group', { name: 'On this page' })).toHaveCount(0);
 });

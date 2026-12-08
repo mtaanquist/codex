@@ -581,7 +581,7 @@ this in a universe that reads "Up to date".
 
 ## Display
 
-Display is under Appearance in the sidebar. Choose a light, warm, or dark
+Display is under Appearance in the sidebar. Under Theme and accent, choose a light, warm, or dark
 theme, or follow your system, and pick an accent colour from the swatches or a
 custom one. The warm theme is a softer, sunlit
 version of the light one. When you follow your system, two extra choices let you

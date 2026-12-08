@@ -71,9 +71,10 @@
 	{/if}
 </div>
 {#if nested}
-	<nav
+	<div
 		id={listId}
 		class="contents-nav nested"
+		role="group"
 		aria-label="On this page"
 		hidden={!settingsContents.open}
 	>
@@ -82,7 +83,7 @@
 				{item.label}
 			</a>
 		{/each}
-	</nav>
+	</div>
 {/if}
 {#if subroutes}
 	<div class="nav-subroutes" role="group" aria-label={label}>
