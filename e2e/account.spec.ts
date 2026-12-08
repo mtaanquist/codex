@@ -607,3 +607,16 @@ test('account activity: lists recent edits by day', async ({ page }) => {
 		await pool.end();
 	}
 });
+
+// #2262: Usage has its own sidebar item and page.
+test('account usage: the sidebar opens the Usage page', async ({ page }) => {
+	await gotoReady(page, '/account');
+	const nav = page.getByRole('navigation', { name: 'Account settings' });
+	await nav.getByRole('link', { name: 'Usage', exact: true }).click();
+	await expect(page).toHaveURL(/\/account\/usage$/);
+	await expect(page.getByRole('heading', { name: 'Usage', level: 1 })).toBeVisible();
+	await expect(nav.getByRole('link', { name: 'Usage', exact: true })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
+});

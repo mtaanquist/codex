@@ -1656,12 +1656,49 @@ test('the Usage page pages through older requests', async ({ page }) => {
 	const usage = page.locator('#usage-assistant');
 	await expect(usage.locator('.list-row')).toHaveCount(50);
 	await expect(usage.getByText(/Last 30 days: 51 requests/)).toBeVisible();
-	await usage.getByRole('link', { name: 'Older' }).click();
+	await usage.getByRole('link', { name: 'Older Assistant requests', exact: true }).click();
 	await expect(page).toHaveURL(/\/account\/usage\?assistant=1#usage-assistant$/);
 	await expect(usage.locator('.list-row')).toHaveCount(1);
-	await usage.getByRole('link', { name: 'Newer' }).click();
+	await usage.getByRole('link', { name: 'Newer Assistant requests', exact: true }).click();
 	await expect(page).toHaveURL(/\/account\/usage#usage-assistant$/);
 	await expect(usage.locator('.list-row')).toHaveCount(50);
+});
+
+// #2262: paging one source keeps the page the other source is on.
+test('paging one Usage source keeps the other source on its page', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into assistant_usage (user_id, role, model, prompt_tokens, completion_tokens, created_at)
+			 select u.id, r.role, 'paged-model', 10, 10, now() - (n || ' minutes')::interval
+			 from users u, generate_series(1, 51) n, (values ('chat'), ('embeddings')) r(role)
+			 where u.email = $1`,
+			[EMAIL]
+		)
+	);
+	try {
+		await gotoReady(page, '/account/usage?embeddings=1');
+		const embeddings = page.locator('#usage-embeddings');
+		await expect(embeddings.locator('.list-row')).toHaveCount(1);
+		await page
+			.locator('#usage-assistant')
+			.getByRole('link', { name: 'Older Assistant requests', exact: true })
+			.click();
+		await expect(page).toHaveURL(/[?&]assistant=1(&|#)/);
+		expect(new URL(page.url()).searchParams.get('embeddings')).toBe('1');
+		await expect(page.locator('#usage-assistant .list-row')).toHaveCount(1);
+		await expect(embeddings.locator('.list-row')).toHaveCount(1);
+		await expect(
+			embeddings.getByRole('link', { name: 'Newer Embeddings requests', exact: true })
+		).toBeVisible();
+	} finally {
+		await withDb((pool) =>
+			pool.query(
+				`delete from assistant_usage where user_id = (select id from users where email = $1)`,
+				[EMAIL]
+			)
+		);
+	}
 });
 
 // #2224: the link to Usage leaves the Assistant page, so unsaved changes ask first.

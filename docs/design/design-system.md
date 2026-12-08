@@ -222,7 +222,7 @@ with no single control to label (a `role="group"` field) takes a
 would.
 
 **"On this page".** A settings section too long for one screen (account
-Security and Assistant) lists its groups as `.contents-nav.nested` anchors
+Security, Assistant and Usage) lists its groups as `.contents-nav.nested` anchors
 directly under its active sidebar item. Build sidebar routes with
 `SettingsNavItem.svelte` (account settings does; the admin layout still
 writes its `a.nav-item` links by hand and should move to it when it needs
