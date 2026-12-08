@@ -62,6 +62,22 @@ describe('createPlaceTracker', () => {
 		expect(bodies(send)).toEqual([{ sceneId: 'a', offset: 3 }]);
 	});
 
+	it('leave sends at once even while a request is in flight', async () => {
+		const send = vi
+			.fn()
+			.mockImplementationOnce(() => new Promise(() => {}))
+			.mockImplementation(async () => undefined);
+		const tracker = createPlaceTracker('s', send);
+		tracker.opened('a');
+		await Promise.resolve();
+		tracker.moved('a', 9);
+		tracker.leave();
+		expect(bodies(send)).toEqual([
+			{ sceneId: 'a', offset: null },
+			{ sceneId: 'a', offset: 9 }
+		]);
+	});
+
 	it('keeps going after a failed request', async () => {
 		const send = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
 		const tracker = createPlaceTracker('s', send);

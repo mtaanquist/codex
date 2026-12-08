@@ -17,19 +17,17 @@ export function createPlaceTracker(
 	// last caret position of the scene it left.
 	let chain: Promise<unknown> = Promise.resolve();
 
+	const request = (place: Place) =>
+		send(url, {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(place),
+			// Lets the last update finish when the page is closing.
+			keepalive: true
+		});
+
 	function post(place: Place) {
-		const body = JSON.stringify(place);
-		chain = chain
-			.then(() =>
-				send(url, {
-					method: 'PUT',
-					headers: { 'content-type': 'application/json' },
-					body,
-					// Lets the last update finish when the page is closing.
-					keepalive: true
-				})
-			)
-			.catch(() => {});
+		chain = chain.then(() => request(place)).catch(() => {});
 	}
 
 	function flush() {
@@ -53,8 +51,16 @@ export function createPlaceTracker(
 			if (timer) clearTimeout(timer);
 			timer = setTimeout(flush, PLACE_DELAY_MS);
 		},
-		// Leaving the scene or the page: send what is waiting at once.
+		// Leaving the scene: send what is waiting at once.
 		flush,
+		// The page is closing: send what is waiting now, not behind a request
+		// still in flight, which would leave it queued in a page that is gone.
+		leave() {
+			if (timer) clearTimeout(timer);
+			timer = null;
+			if (pending) request(pending).catch(() => {});
+			pending = null;
+		},
 		// For tests: resolves once every request so far has finished.
 		settled: () => chain
 	};

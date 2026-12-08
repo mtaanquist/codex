@@ -961,7 +961,7 @@
 		// Open menus consume Escape in the dismiss action before this fires.
 		if (e.key === 'Escape') focusMode.on = false;
 	}}
-	onpagehide={() => placeTracker?.tracker.flush()}
+	onpagehide={() => placeTracker?.tracker.leave()}
 />
 
 <svelte:head>
@@ -1322,7 +1322,9 @@
 									</div>
 								{/if}
 								{#if data.selectedScene}
-									<form method="POST" action="?/newSceneNote">
+									<!-- The scene stays in the URL, so a failed post renders this scene
+										and later refreshes reload it. -->
+									<form method="POST" action={`?scene=${data.selectedScene.id}&/newSceneNote`}>
 										<input type="hidden" name="sceneId" value={data.selectedScene.id} />
 										<button class="btn btn-sm btn-secondary" type="submit">
 											New note on this scene
