@@ -229,6 +229,28 @@
 					{/snippet}
 				</SettingsNavItem>
 			{/if}
+			<SettingsNavItem
+				href={sectionHref('notifications')}
+				label="Notifications"
+				active={active === 'notifications'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path
+							d="M13.7 21a2 2 0 0 1-3.4 0"
+						/>
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
 			<div class="admin-nav-label">Workspace</div>
 			<SettingsNavItem
 				href={sectionHref('assistant')}
@@ -254,10 +276,12 @@
 			</SettingsNavItem>
 			<SettingsNavItem
 				href={sectionHref('display')}
-				label="Display"
-				active={active === 'display'}
-				{contents}
-				inView={inView.id}
+				label="Appearance"
+				active={active === 'display' || active === 'editor'}
+				subroutes={[
+					{ href: sectionHref('display'), label: 'Display', active: active === 'display' },
+					{ href: sectionHref('editor'), label: 'Editor', active: active === 'editor' }
+				]}
 			>
 				{#snippet icon()}
 					<svg
@@ -268,53 +292,12 @@
 						stroke-linecap="round"
 						stroke-linejoin="round"
 					>
-						<rect x="2" y="3" width="20" height="14" rx="2" /><line
-							x1="8"
-							y1="21"
-							x2="16"
-							y2="21"
-						/><line x1="12" y1="17" x2="12" y2="21" />
-					</svg>
-				{/snippet}
-			</SettingsNavItem>
-			<SettingsNavItem
-				href={sectionHref('editor')}
-				label="Editor"
-				active={active === 'editor'}
-				{contents}
-				inView={inView.id}
-			>
-				{#snippet icon()}
-					<svg
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="1.7"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-					>
-						<path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-					</svg>
-				{/snippet}
-			</SettingsNavItem>
-			<SettingsNavItem
-				href={sectionHref('notifications')}
-				label="Notifications"
-				active={active === 'notifications'}
-				{contents}
-				inView={inView.id}
-			>
-				{#snippet icon()}
-					<svg
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="1.7"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-					>
-						<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path
-							d="M13.7 21a2 2 0 0 1-3.4 0"
+						<path
+							d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-2a2 2 0 0 0-1.4 3.4A1.6 1.6 0 0 1 12 22Z"
+						/><circle cx="7.5" cy="11.5" r="1" /><circle cx="10.5" cy="7.5" r="1" /><circle
+							cx="15.5"
+							cy="8.5"
+							r="1"
 						/>
 					</svg>
 				{/snippet}
@@ -343,7 +326,7 @@
 			</SettingsNavItem>
 
 			{#if data.isAdmin}
-				<div class="admin-nav-label">Instance</div>
+				<div class="admin-nav-label">Administration</div>
 				<a class="nav-item nav-item-out" href={resolve('/admin/[[section]]', {})}>
 					<svg
 						viewBox="0 0 24 24"

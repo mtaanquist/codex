@@ -1,9 +1,10 @@
 # Your account
 
-Open your account page from the avatar menu at the top right of any page. Its
-sections are Profile, Security, Connected apps, Assistant, Display, Editor,
-Notifications, and Page setup, plus Invites once an admin has given you invites.
-Connected apps is missing when the person who runs your Codex has turned it off.
+Open your account page from the avatar menu at the top right of any page. Under
+You are Profile, Security, Connected apps, and Notifications, plus Invites once
+an admin has given you invites. Under Workspace are Assistant, Appearance (with
+its two pages, Display and Editor), and Page setup. Connected apps is missing
+when the person who runs your Codex has turned it off.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
 text field saves when you leave it. A "Saved." note confirms each save. If a
@@ -515,8 +516,9 @@ this in a universe that reads "Up to date".
 
 ## Display
 
-Choose a light, warm, or dark theme, or follow your system, and pick an accent
-colour from the swatches or a custom one. The warm theme is a softer, sunlit
+Display is under Appearance in the sidebar. Choose a light, warm, or dark
+theme, or follow your system, and pick an accent colour from the swatches or a
+custom one. The warm theme is a softer, sunlit
 version of the light one. When you follow your system, two extra choices let you
 set which theme is used while your system is light and which is used while it is
 dark. The change applies across the app right away.
@@ -524,9 +526,6 @@ dark. The change applies across the app right away.
 Buttons and links use a darker shade of your accent so they stay readable. If
 you pick a custom colour that is too light or too dark to read in some themes,
 a note under the swatches says so and suggests a darker or lighter one.
-
-To switch the theme without leaving the page you are on, open your account menu
-(your initials in the top right corner) and pick Light, Warm, Dark, or System.
 
 Under Library, choose how the library page shows your stories: Covers shows each
 story as a book cover, No covers shows the same cards without the cover, and
@@ -536,7 +535,8 @@ changes the same setting.
 
 ## Editor
 
-How the writing area works, as your personal defaults.
+Editor is under Appearance in the sidebar. It sets how the writing area works,
+as your personal defaults.
 
 - **Writing appearance**: the font and line spacing of the writing area. Choose
   Custom for the font and type the name of a font installed on your device; if it

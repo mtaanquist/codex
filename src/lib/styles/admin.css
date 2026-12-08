@@ -133,6 +133,26 @@
 :root[data-settings-contents='closed'] .admin-nav > .contents-nav.nested {
 	display: none;
 }
+/* A parent route's pages, listed under it (account Appearance: Display and
+   Editor). Indented to the parent's label; the open page carries the usual
+   active treatment, and the parent keeps full-strength text. */
+.admin-nav .nav-item.parent-active {
+	color: var(--text);
+}
+.admin-nav .nav-item.parent-active svg {
+	opacity: 1;
+	color: var(--accent-ink);
+}
+.nav-subroutes {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	width: 100%;
+}
+.admin-nav .nav-item.nav-subitem {
+	padding: 6px 10px 6px 37px;
+	font-size: 13px;
+}
 /* Where the sidebar stacks above the content, the anchors go; the headings
    are a scroll away. */
 @media (max-width: 820px) {
