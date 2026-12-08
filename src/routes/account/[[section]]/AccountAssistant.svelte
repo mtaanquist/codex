@@ -25,17 +25,10 @@
 		type UsageCostRow
 	} from '#lib/assistant-cost';
 	import { askConfirm } from '#lib/confirm.svelte';
-	import {
-		apiErrorMessage,
-		formatDateTime,
-		formatNumber,
-		listPhrase,
-		pluralSuffix,
-		spentPhrase
-	} from '#lib/format';
+	import { formatDateTime, formatNumber, listPhrase, pluralSuffix, spentPhrase } from '#lib/format';
 	import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
-	import { trackedJobs } from '#lib/activity.svelte';
-	import { startEmbeddingsIndex } from '#lib/assistant-actions';
+	import { indexActionLabel, indexStatusText } from '#lib/search-index';
+	import { indexRunning, reloadWhenIndexingEnds, SearchIndexFlow } from '#lib/search-index.svelte';
 	import {
 		patchRoleTuning,
 		resolveRoleModel,
@@ -45,6 +38,7 @@
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
 	import RoleTuningModal from '#lib/components/RoleTuningModal.svelte';
+	import SearchIndexAsk from '#lib/components/SearchIndexAsk.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -1189,22 +1183,16 @@
 
 	// The search index of each universe. Indexing runs in the background and
 	// shows in Background jobs; the list reloads when it ends.
-	type IndexStatus = (typeof data.embeddingIndexes)[number];
-	type IndexEstimate = {
-		model: string;
-		server: string;
-		price: number | null;
-		scenes: number;
-		estTokens: number;
-		estCostUsd?: number;
-		confirm: boolean;
-	};
-	let indexAsk = $state<{ index: IndexStatus; estimate: IndexEstimate } | null>(null);
+	const indexFlow = new SearchIndexFlow(() => reloadKeepingTyped(invalidateAll));
+	reloadWhenIndexingEnds(
+		() => data.embeddingIndexes.map((row) => row.universeId),
+		() => reloadKeepingTyped(invalidateAll)
+	);
 	// An estimate made with other settings than the saved ones is out of date:
 	// the question goes once the embeddings form saves another model, server or
 	// price.
 	$effect(() => {
-		const ask = indexAsk;
+		const ask = indexFlow.ask;
 		if (!ask) return;
 		const e = data.embeddings;
 		if (
@@ -1212,158 +1200,9 @@
 			ask.estimate.server !== e.server ||
 			ask.estimate.price !== (e.pricePerToken ?? null)
 		) {
-			indexAsk = null;
+			indexFlow.ask = null;
 		}
 	});
-	let indexBusy = $state<string | null>(null);
-	let indexNote = $state<{ universeId: string; text: string } | null>(null);
-	const indexing = (universeId: string) =>
-		trackedJobs.list.some((job) => job.kind === 'embeddings' && job.universeId === universeId);
-	// Reload the list when indexing a listed universe ends, however it was
-	// picked up (started here, or found running after a reload or in another
-	// tab), so the row shows where it stopped rather than the load's state.
-	let indexingBefore = new Set<string>();
-	$effect(() => {
-		const now = new Set(
-			trackedJobs.list.flatMap((job) =>
-				job.kind === 'embeddings' && job.universeId ? [job.universeId] : []
-			)
-		);
-		const ended = [...indexingBefore].some(
-			(id) => !now.has(id) && data.embeddingIndexes.some((index) => index.universeId === id)
-		);
-		indexingBefore = now;
-		if (ended) void reloadKeepingTyped(invalidateAll);
-	});
-
-	function indexStatusText(index: IndexStatus): string {
-		const of = `${formatNumber(index.indexed)} of ${formatNumber(index.scenes)} scene${pluralSuffix(index.scenes)} indexed`;
-		if (indexing(index.universeId)) return `Indexing: ${of}.`;
-		// A deleted index is worth saying only while others index on their own.
-		if (index.held) return 'Not indexed. Waiting for you: select Index to build it.';
-		if (index.state === 'off' || (index.state === 'deleted' && !data.embeddings.autoIndex)) {
-			return 'Not indexed.';
-		}
-		// The buttons named below show only while embeddings are ready.
-		const ready = data.embeddings.ready;
-		if (index.state === 'deleted') {
-			return ready
-				? 'Not indexed. It will not be indexed on its own. Select Index to build it.'
-				: 'Not indexed. It will not be indexed on its own.';
-		}
-		if (index.state === 'model-changed') {
-			return ready
-				? 'Indexed with another embeddings model or server. Index it again to search it.'
-				: 'Indexed with another embeddings model or server.';
-		}
-		if (index.state === 'partial') {
-			if (index.indexed === 0) {
-				return ready ? 'Nothing indexed yet. Select Continue to start.' : 'Nothing indexed yet.';
-			}
-			return ready
-				? `Not finished: ${of}. Select Continue to index the rest.`
-				: `Not finished: ${of}.`;
-		}
-		return index.indexed === index.scenes
-			? `Up to date: ${of}. Changes are indexed as you write.`
-			: `Catching up: ${of}. Changes are indexed as you write.`;
-	}
-
-	function estimatePhrase(estimate: IndexEstimate): string {
-		const size = `${formatNumber(estimate.scenes)} scene${pluralSuffix(estimate.scenes)}, about ${formatNumber(estimate.estTokens)} tokens`;
-		if (estimate.estCostUsd === undefined) return size;
-		return estimate.estCostUsd < 0.01
-			? `${size} (less than $0.01)`
-			: `${size} (about $${estimate.estCostUsd.toFixed(2)})`;
-	}
-
-	async function postIndex(method: 'POST' | 'DELETE', body: Record<string, unknown>) {
-		return await fetch('/api/assistant/embeddings-index', {
-			method,
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(body)
-		});
-	}
-
-	// Count first, then index at once when it is small, or ask. always asks
-	// whatever the size, after the settings changed under an earlier estimate.
-	async function askIndex(index: IndexStatus, always = false) {
-		indexAsk = null;
-		if (!always) indexNote = null;
-		indexBusy = index.universeId;
-		let estimate: IndexEstimate | null = null;
-		try {
-			const response = await postIndex('POST', { universeId: index.universeId, estimate: true });
-			if (response.ok) estimate = (await response.json()) as IndexEstimate;
-			else {
-				indexNote = {
-					universeId: index.universeId,
-					text: await apiErrorMessage(response, 'Could not count what to index.')
-				};
-			}
-		} catch {
-			indexNote = { universeId: index.universeId, text: 'Check your connection and try again.' };
-		}
-		indexBusy = null;
-		if (!estimate) return;
-		if (estimate.confirm || always) {
-			indexAsk = { index, estimate };
-			return;
-		}
-		await runIndex(index, estimate);
-	}
-
-	async function runIndex(index: IndexStatus, estimate: IndexEstimate) {
-		indexAsk = null;
-		indexNote = null;
-		indexBusy = index.universeId;
-		let changed: string | null = null;
-		try {
-			await startEmbeddingsIndex({
-				universeId: index.universeId,
-				name: `"${index.name}"`,
-				estimated: { model: estimate.model, server: estimate.server, price: estimate.price },
-				onJobId: (_jobId, failure) => {
-					if (failure?.reason === 'rejected' && failure.status === 412) changed = failure.message;
-				}
-			});
-		} finally {
-			indexBusy = null;
-		}
-		if (changed !== null) {
-			// Reload first, so the settings shown match the new estimate.
-			await reloadKeepingTyped(invalidateAll);
-			indexNote = { universeId: index.universeId, text: changed };
-			await askIndex(index, true);
-			return;
-		}
-		// Also for a job that never started: the universe was turned on before
-		// it was queued.
-		await reloadKeepingTyped(invalidateAll);
-	}
-
-	async function removeIndex(index: IndexStatus) {
-		const go = await askConfirm({
-			title: `Delete the index of "${index.name}"?`,
-			body: 'Indexing stops, and what has been indexed is deleted. You can index it again later.',
-			confirmLabel: 'Delete index'
-		});
-		if (!go) return;
-		indexBusy = index.universeId;
-		try {
-			const response = await postIndex('DELETE', { universeId: index.universeId });
-			if (!response.ok) {
-				indexNote = {
-					universeId: index.universeId,
-					text: await apiErrorMessage(response, 'Could not delete the index.')
-				};
-			}
-		} catch {
-			indexNote = { universeId: index.universeId, text: 'Check your connection and try again.' };
-		}
-		indexBusy = null;
-		await reloadKeepingTyped(invalidateAll);
-	}
 </script>
 
 <div class="admin-head">
@@ -2317,58 +2156,38 @@
 				{:else}
 					<div class="admin-card tight">
 						<div class="attn-list">
-							{#each data.embeddingIndexes as index (index.universeId)}
-								{@const running = indexing(index.universeId)}
+							{#each data.embeddingIndexes as row (row.universeId)}
+								{@const running = indexRunning(row.universeId)}
+								{@const action = indexActionLabel(row)}
 								<div class="list-row">
 									<div class="list-main">
-										<div class="list-title">{index.name}</div>
-										<div class="list-sub">{indexStatusText(index)}</div>
-										{#if indexAsk?.index.universeId === index.universeId}
-											<p class="field-hint">
-												Indexing sends {estimatePhrase(indexAsk.estimate)} to your embeddings model.
-											</p>
-											<div class="settings-actions">
-												<button
-													type="button"
-													class="btn btn-primary btn-sm"
-													onclick={() => indexAsk && runIndex(indexAsk.index, indexAsk.estimate)}
-												>
-													Index
-												</button>
-												<button
-													type="button"
-													class="btn btn-secondary btn-sm"
-													onclick={() => (indexAsk = null)}
-												>
-													Cancel
-												</button>
-											</div>
-										{/if}
-										{#if indexNote?.universeId === index.universeId}
-											<FormStatus error={indexNote.text} />
-										{/if}
+										<div class="list-title">{row.name}</div>
+										<div class="list-sub">
+											{indexStatusText(row, {
+												running,
+												ready: data.embeddings.ready,
+												autoIndex: data.embeddings.autoIndex
+											})}
+										</div>
+										<SearchIndexAsk flow={indexFlow} universeId={row.universeId} />
 									</div>
-									{#if indexAsk?.index.universeId !== index.universeId}
-										{#if !running && index.state !== 'current' && data.embeddings.ready}
+									{#if indexFlow.ask?.index.universeId !== row.universeId}
+										{#if !running && action && data.embeddings.ready}
 											<button
 												type="button"
 												class="btn btn-ghost btn-sm"
-												disabled={indexBusy === index.universeId}
-												onclick={() => askIndex(index)}
+												disabled={indexFlow.busy === row.universeId}
+												onclick={() => indexFlow.askIndex(row)}
 											>
-												{index.state === 'off' || index.state === 'deleted'
-													? 'Index'
-													: index.state === 'partial'
-														? 'Continue'
-														: 'Index again'}
+												{action}
 											</button>
 										{/if}
-										{#if index.state !== 'off' && index.state !== 'deleted'}
+										{#if row.state !== 'off' && row.state !== 'deleted'}
 											<button
 												type="button"
 												class="btn btn-ghost btn-sm danger"
-												disabled={indexBusy === index.universeId}
-												onclick={() => removeIndex(index)}
+												disabled={indexFlow.busy === row.universeId}
+												onclick={() => indexFlow.removeIndex(row)}
 											>
 												Delete index
 											</button>
