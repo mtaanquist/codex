@@ -26,7 +26,7 @@
 		type ReviewMarksHandle
 	} from '#lib/editor-review-marks';
 	import { createAutosave, type SaveStatus } from '#lib/autosave';
-	import { createSceneSaver, type SceneConflict } from '#lib/scene-saver';
+	import { createSceneSaver, MAX_BASE_HASHES, type SceneConflict } from '#lib/scene-saver';
 	import { textHash } from '#lib/text-hash';
 	import { showsText, storedOffset, toLf } from '#lib/line-endings';
 	import {
@@ -138,6 +138,16 @@
 	let conflict = $state<SceneConflict | null>(null);
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
+	// The texts of the latest saves, by fingerprint, so a change the server made
+	// on top of a save still on its way can be found against that text. As
+	// many as the saver may count as the server's.
+	// Plain bookkeeping, not rendered.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const sentBodies = new Map<string, string>();
+	function sent(body: string) {
+		sentBodies.set(textHash(body), body);
+		if (sentBodies.size > MAX_BASE_HASHES) sentBodies.delete(sentBodies.keys().next().value!);
+	}
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
 		onStatus: (status) => onStatus(status),
@@ -147,6 +157,7 @@
 			// No markers field: the review centre does not load scene markers,
 			// and the endpoint leaves the stored anchors untouched when it is
 			// absent.
+			sent(body);
 			await saver.save({ keepalive, title: scene.title, bodyMd: body });
 			// What we just persisted is now the server's truth, so the external
 			// sync below does not mistake it for someone else's change.
@@ -221,12 +232,17 @@
 	// is apart from it (changeOverTyping), and otherwise the save check reports
 	// the difference.
 	function foldOverTyping(accepted: { bodyMd: string; baseHash: string } | null): boolean {
-		if (!view || !accepted || conflict || textHash(appliedBody) !== accepted.baseHash) return false;
-		const change = changeOverTyping(
-			toLf(appliedBody),
-			view.state.doc.toString(),
-			toLf(accepted.bodyMd)
-		);
+		if (!view || !accepted || conflict) return false;
+		// The text the server changed: the last one this editor settled on, or
+		// one it sent in a save that landed before the server's answer came.
+		const base =
+			textHash(appliedBody) === accepted.baseHash
+				? appliedBody
+				: saver.knows(accepted.baseHash)
+					? sentBodies.get(accepted.baseHash)
+					: undefined;
+		if (base === undefined) return false;
+		const change = changeOverTyping(toLf(base), view.state.doc.toString(), toLf(accepted.bodyMd));
 		if (!change) return false;
 		view.dispatch({ changes: change, annotations: landsWhilePaused.of(true) });
 		return true;

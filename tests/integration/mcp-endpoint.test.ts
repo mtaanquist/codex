@@ -1953,6 +1953,25 @@ describe('a follow-up to an accepted edit on a large scene that was mostly rewri
 		);
 	});
 
+	// From where the accept landed, the accepted words are found even inside the
+	// rewritten stretch they were joined to.
+	it('follows a landed edit joined to rewritten text, quickly', async () => {
+		const id = await acceptedEdit(
+			`${tide}\n\n${before}\n\n${paragraph}\n\n${before}\n\n${tide}`,
+			true
+		);
+		await setBody(
+			alice,
+			`${tide}\n\n${after}${paragraph.replace('lantern', 'lamp')} ${after}\n\n${tide}`
+		);
+		const staged = await stagedRows();
+		const { result, stall, took } = await longestStall(() => followUp(id));
+		expect(stall).toBeLessThan(STALL_MAX);
+		expect(took).toBeLessThan(400);
+		expect(result.text).toContain('Staged a suggested edit');
+		expect(await stagedRows()).toBe(staged + 1);
+	});
+
 	// Where the accept landed, the paragraph left as accepted is found, however
 	// much around it was rewritten.
 	it('follows an edit placed from where its accept landed', async () => {
