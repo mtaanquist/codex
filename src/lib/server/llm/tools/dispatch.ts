@@ -9,7 +9,7 @@ import {
 	stories,
 	universes
 } from '../../db/schema.ts';
-import { seriesPlaces, storyReadingOrder, type SeriesPlace } from '../../series.ts';
+import { seriesField, seriesPlaces, storyReadingOrder } from '../../series.ts';
 import { resolveOwnedEntity } from '../../entity-lookups.ts';
 import { ownedUniverseRow, storyAssistantOn, storyIsLive } from '../../universe-scope.ts';
 import { entityAppearances, getEntityCard } from '../../plan-data.ts';
@@ -570,11 +570,6 @@ async function listUniverses(ctx: ToolContext): Promise<string> {
 	});
 }
 
-// The series a story is in, as the tools give it: null when in none.
-function seriesField(place: SeriesPlace | undefined | null) {
-	return place ? { id: place.seriesId, title: place.seriesTitle, number: place.number } : null;
-}
-
 // The stories of the universe, in reading order (see storyReadingOrder). A
 // muted story is left out, as it is from every other tool; its book still
 // counts in the reading numbers, which are the ones the writer sees.
@@ -820,7 +815,7 @@ async function passageScope(
 					)
 			: [];
 		if (!story?.seriesId) return NO_EARLIER_BOOKS;
-		if (args.seriesId && args.seriesId !== story.seriesId) {
+		if (args.seriesId && args.seriesId.toLowerCase() !== story.seriesId) {
 			return 'That story is in another series. Give one of seriesId or beforeStoryId.';
 		}
 		return { seriesId: story.seriesId, before: args.beforeStoryId };
