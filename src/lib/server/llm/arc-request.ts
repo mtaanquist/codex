@@ -63,25 +63,47 @@ export async function arcRequests(
 	length: SummaryLength = 'short',
 	opts: { canonFor?: string } = {}
 ): Promise<Map<string, ArcRequest>> {
-	const out = new Map<string, ArcRequest>();
-	if (characters.length === 0) return out;
-	const found = await arcScenes(
+	if (characters.length === 0) return new Map();
+	const reader = await arcReader(
 		db,
 		universeId,
 		characters.map((c) => c.id)
 	);
-	const keep = opts.canonFor
-		? canonForBook(await universeStoryOrder(db, universeId), opts.canonFor)
-		: () => true;
-	for (const character of characters) {
-		const request = buildArcRequest(
-			character.name,
-			(found.get(character.id) ?? []).filter((scene) => keep(scene.storyId)),
-			length
-		);
-		if (request) out.set(character.id, request);
-	}
-	return out;
+	return await reader.requests(characters, length, opts);
+}
+
+// One read of these characters' scenes, from which the requests for the
+// universe arc and any book's arc are built in memory (see arcRequests).
+export async function arcReader(db: Database, universeId: string, characterIds: string[]) {
+	const found =
+		characterIds.length > 0
+			? await arcScenes(db, universeId, characterIds)
+			: new Map<string, ArcSceneRow[]>();
+	let order: Awaited<ReturnType<typeof universeStoryOrder>> | undefined;
+	return {
+		async requests(
+			characters: { id: string; name: string }[],
+			length: SummaryLength = 'short',
+			opts: { canonFor?: string } = {}
+		): Promise<Map<string, ArcRequest>> {
+			const out = new Map<string, ArcRequest>();
+			if (characters.length === 0) return out;
+			let keep: (storyId: string) => boolean = () => true;
+			if (opts.canonFor) {
+				order ??= await universeStoryOrder(db, universeId);
+				keep = canonForBook(order, opts.canonFor);
+			}
+			for (const character of characters) {
+				const request = buildArcRequest(
+					character.name,
+					(found.get(character.id) ?? []).filter((scene) => keep(scene.storyId)),
+					length
+				);
+				if (request) out.set(character.id, request);
+			}
+			return out;
+		}
+	};
 }
 
 type ArcSceneRow = ArcScene & { storyId: string; staleSummary: boolean };

@@ -25,7 +25,9 @@ reused), per-book arcs before the universe arc so a retry skips
 the current ones by hash, and deletes rows that no longer apply. The arc
 choice moved from `buildScopeEntities` to `arcsInScope` so `get_entity`
 (which now returns the arc, with an optional `storyId`) gives the same arc as
-context; in an in-app story session it falls back to the focus story. A per-book arc
+context; in an in-app story session the focus story decides. A declined,
+cut-off or empty per-book reply skips that book (reported as `skippedBooks`)
+rather than failing the job before the universe arc. A per-book arc
 is used only where the universe arc is not given, so a row left over after a
 series change never replaces an arc that is fine for the book. Every book's
 request is built in memory from one read of the character's scenes

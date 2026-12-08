@@ -3,7 +3,7 @@ import type { Database } from '../auth.ts';
 import { characterBookArcs, stories } from '../db/schema.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
 import { laterBookThan } from '../series.ts';
-import { arcIsCurrent, arcRequests } from './arc-request.ts';
+import { arcIsCurrent, arcReader } from './arc-request.ts';
 
 // Which arc the Assistant is given for each character, in the universe or
 // with a story in focus. Shared by the context builders and the get_entity
@@ -37,7 +37,13 @@ export async function arcsInScope(
 ): Promise<Map<string, ScopeArc>> {
 	const out = new Map<string, ScopeArc>();
 	const shown = characters.filter((c) => c.arcSummaryMd);
-	const arcs = await arcRequests(db, universeId, shown);
+	// One read of the scenes serves the universe arcs and the book's arcs.
+	const reader = await arcReader(
+		db,
+		universeId,
+		characters.map((c) => c.id)
+	);
+	const arcs = await reader.requests(shown);
 	const outOfDate = new Set(
 		shown.filter((c) => !arcIsCurrent(c, arcs.get(c.id) ?? null)).map((c) => c.id)
 	);
@@ -109,7 +115,7 @@ export async function arcsInScope(
 		// later book, say): a row left over for a book that no longer needs one
 		// never replaces an arc that is fine for it.
 		const without = characters.filter((c) => !out.has(c.id));
-		for (const [id, arc] of await bookArcs(db, universeId, without, storyId)) {
+		for (const [id, arc] of await bookArcs(db, reader, without, storyId)) {
 			out.set(id, { ...arc, upToBook: true });
 		}
 	}
@@ -122,7 +128,7 @@ export async function arcsInScope(
 // a later book than this one (a reorder can make it one).
 async function bookArcs(
 	db: Database,
-	universeId: string,
+	reader: Awaited<ReturnType<typeof arcReader>>,
 	characters: ArcCharacter[],
 	storyId: string
 ): Promise<Map<string, { summaryMd: string; outOfDate: boolean }>> {
@@ -147,9 +153,7 @@ async function bookArcs(
 		);
 	if (rows.length === 0) return out;
 	const withRow = new Set(rows.map((row) => row.characterId));
-	const requests = await arcRequests(
-		db,
-		universeId,
+	const requests = await reader.requests(
 		characters.filter((c) => withRow.has(c.id)),
 		'short',
 		{ canonFor: storyId }

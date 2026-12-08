@@ -59,6 +59,8 @@ const UNIVERSE_ARC = 'Mira becomes queen.';
 const ARC_TO_TWO = 'Mira wins the war.';
 const ARC_TO_ONE = 'Mira leaves home.';
 const prompts: string[] = [];
+// Prompts the stub declines, as a model refusing would.
+let refuses: ((prompt: string) => boolean) | null = null;
 const stubProvider: Provider = {
 	async *chatStream() {
 		yield { type: 'done' };
@@ -73,6 +75,7 @@ const stubProvider: Provider = {
 					? ARC_TO_TWO
 					: ARC_TO_ONE,
 			toolCalls: [],
+			finishReason: refuses?.(prompt) ? 'refusal' : undefined,
 			usage: { promptTokens: 1000, completionTokens: 0 }
 		};
 	},
@@ -122,6 +125,7 @@ beforeEach(async () => {
 	await pool.query('truncate table users, oauth_clients, assistant_job_spend cascade');
 	resetRateLimits();
 	prompts.length = 0;
+	refuses = null;
 	sceneOf = {};
 	const [user] = await db
 		.insert(users)
@@ -299,6 +303,33 @@ describe('the arc job', () => {
 			`Across the stories up to this book: ${ARC_TO_ONE}`
 		);
 		expect(await contextFor(book.two)).not.toContain(UNIVERSE_ARC);
+	});
+
+	it('writes the universe arc when a per-book arc is declined, and says so', async () => {
+		refuses = (prompt) => !prompt.includes('Book Three');
+		const result = await writeArcs();
+		expect(result).toEqual({ outcome: 'written', skippedBooks: 2 });
+		expect(await bookArcs()).toEqual({});
+		const [entity] = await db.select().from(characters).where(eq(characters.id, characterId));
+		expect(entity.arcSummaryMd).toBe(UNIVERSE_ARC);
+		expect((await planArc(db, { kind: 'character', entity }))!.stale).toBe(true);
+		refuses = null;
+		expect(await writeArcs()).toEqual({ outcome: 'written' });
+		expect(Object.keys(await bookArcs())).toHaveLength(2);
+	});
+
+	it('keeps a per-book arc written at the detailed length current', async () => {
+		await db
+			.update(universes)
+			.set({ assistantPreferences: { summaryLength: 'detailed' } })
+			.where(eq(universes.id, universeId));
+		await writeArcs();
+		expect(prompts[0]).not.toBe(
+			JSON.stringify((await arcRequest(db, mira(), 'short', { canonFor: book.one }))!.messages)
+		);
+		expect(await contextFor(book.two)).toContain(
+			`Across the stories up to this book: ${ARC_TO_TWO}`
+		);
 	});
 
 	it('removes the per-book arcs that no longer apply', async () => {
@@ -538,7 +569,16 @@ describe('get_entity', () => {
 			.insert(stories)
 			.values({ universeId: away.id, ownerId: userId, title: 'Away' })
 			.returning({ id: stories.id });
-		for (const storyId of [awayStory.id, '00000000-0000-0000-0000-000000000000', 'nope']) {
+		const [trashed] = await db
+			.insert(stories)
+			.values({ universeId, ownerId: userId, title: 'Gone', deletedAt: new Date() })
+			.returning({ id: stories.id });
+		for (const storyId of [
+			awayStory.id,
+			trashed.id,
+			'00000000-0000-0000-0000-000000000000',
+			'nope'
+		]) {
 			expect(await onBoth({ entityId: characterId, storyId })).toBe(NO_STORY);
 		}
 	});
@@ -560,6 +600,22 @@ describe('get_entity', () => {
 			upToBook: true
 		});
 		expect((await inSession(book.lone)).text).toBe(UNIVERSE_ARC);
+		// The open story decides, whatever storyId is passed.
+		for (const other of [book.three, book.lone]) {
+			const result = await dispatchToolCall(
+				{ db, userId, universeId, storyId: book.one },
+				{
+					id: 'call',
+					name: 'get_entity',
+					arguments: JSON.stringify({ entityId: characterId, storyId: other })
+				}
+			);
+			expect(JSON.parse(result.result).arc).toEqual({
+				text: ARC_TO_ONE,
+				outOfDate: false,
+				upToBook: true
+			});
+		}
 		// With no arc of its own, book one gets none, never the universe arc.
 		await db.delete(characterBookArcs).where(eq(characterBookArcs.storyId, book.one));
 		expect(await inSession(book.one)).toBeNull();

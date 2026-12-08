@@ -3,7 +3,13 @@ import type { Database } from '../auth.ts';
 import { characterBookArcs, characters } from '../db/schema.ts';
 import { isForeignKeyViolation } from '../db-errors.ts';
 import { inLiveUniverse } from '../universe-scope.ts';
-import { completeDetailed, ReplyCutOffError, type GatewayDeps } from './gateway.ts';
+import {
+	completeDetailed,
+	ReplyCutOffError,
+	ReplyRefusedError,
+	type GatewayDeps
+} from './gateway.ts';
+import { EndpointReplyError } from './providers/types.ts';
 import { arcIsCurrent, bookArcRequests, type ArcRequest } from './arc-request.ts';
 import { jobSpendMeter } from './job-spend.ts';
 import { SpendCapError } from './spend.ts';
@@ -31,6 +37,9 @@ export type ArcResult = {
 	// universe arc was asked for (per-book arcs written before it are kept).
 	outcome: 'written' | 'empty' | 'missing' | 'capped';
 	spentUsd?: number;
+	// Books of a series whose per-book arc could not be written (the reply was
+	// declined, cut off or empty); the universe arc was written all the same.
+	skippedBooks?: number;
 };
 
 // Write (or rewrite) one character's arc. Owner scoped. Throws when the
@@ -127,7 +136,7 @@ export async function summariseCharacterArc(
 			);
 		}
 		const text = result.content.trim();
-		if (!text) throw new Error('The Assistant returned an empty arc.');
+		if (!text) throw new EmptyArcError('The Assistant returned an empty arc.');
 		return text;
 	};
 
@@ -136,6 +145,7 @@ export async function summariseCharacterArc(
 	const written = new Map(
 		books.flatMap((book) => (book.stored ? [[book.stored.input, book.stored.arcMd] as const] : []))
 	);
+	let skippedBooks = 0;
 	for (const book of books) {
 		if (!book.request) {
 			await db
@@ -151,7 +161,17 @@ export async function summariseCharacterArc(
 		if (book.stored?.input === book.request.input) continue;
 		let text = written.get(book.request.input) ?? null;
 		if (text === null) {
-			text = await ask(book.request.messages);
+			try {
+				text = await ask(book.request.messages);
+			} catch (err) {
+				// A reply that depends on what this book's request holds (declined,
+				// cut off, empty, unreadable) leaves the book out rather than the
+				// universe arc; its arc stays out of date, so the Plan page still
+				// asks for a refresh.
+				if (!isBookArcFailure(err)) throw err;
+				skippedBooks += 1;
+				continue;
+			}
 			if (text === null) return { outcome: 'capped', spentUsd: meter.spentUsd };
 			written.set(book.request.input, text);
 		}
@@ -176,7 +196,18 @@ export async function summariseCharacterArc(
 			updatedAt: sql`${characters.updatedAt}`
 		})
 		.where(eq(characters.id, character.id));
-	return { outcome: 'written' };
+	return { outcome: 'written', ...(skippedBooks ? { skippedBooks } : {}) };
+}
+
+class EmptyArcError extends Error {}
+
+function isBookArcFailure(err: unknown): boolean {
+	return (
+		err instanceof ReplyRefusedError ||
+		err instanceof EndpointReplyError ||
+		err instanceof ReplyCutOffError ||
+		err instanceof EmptyArcError
+	);
 }
 
 // Stores a per-book arc with the fingerprint of the request it was written

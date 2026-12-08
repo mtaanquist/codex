@@ -712,14 +712,16 @@ async function getScene(ctx: ToolContext, sceneId: string): Promise<string> {
 
 export const NO_STORY = 'No story with that id in this universe.';
 
-// A character comes with the arc the Assistant wrote for them: with storyId,
-// or else the focus story of an in-app session (an outside app has none), the
+// A character comes with the arc the Assistant wrote for them: for the focus
+// story of an in-app session, or else (an outside app has none) storyId, the
 // arc as context for that story would give it (see arcsInScope), so for a
 // book of a series its per-book arc, and never one that tells a later book.
 // Left out where scene reads are confined to the focus story (ToolScope), as
 // an arc retells other stories.
 async function getEntity(ctx: ToolContext, entityId: string, storyId: string): Promise<string> {
-	if (storyId) {
+	// An in-app session's open story decides; the argument is for outside apps.
+	if (ctx.storyId) storyId = ctx.storyId;
+	else if (storyId) {
 		const [story] = isUuid(storyId)
 			? await ctx.db
 					.select({ id: stories.id })
@@ -728,7 +730,8 @@ async function getEntity(ctx: ToolContext, entityId: string, storyId: string): P
 						and(
 							eq(stories.id, storyId),
 							eq(stories.universeId, ctx.universeId),
-							eq(stories.ownerId, ctx.userId)
+							eq(stories.ownerId, ctx.userId),
+							isNull(stories.deletedAt)
 						)
 					)
 			: [];
@@ -746,7 +749,7 @@ async function getEntity(ctx: ToolContext, entityId: string, storyId: string): P
 		details: card.details,
 		related: card.related.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label })),
 		...(card.kind === 'character'
-			? { arc: await characterArc(ctx, card.id, storyId || ctx.storyId) }
+			? { arc: await characterArc(ctx, card.id, storyId || undefined) }
 			: {})
 	});
 }
