@@ -9,22 +9,38 @@ export function connectionForm() {
 	let dirty = $state(false);
 	let saving = $state(false);
 	let lost = $state(false);
+	let posting = false;
+	// The last post was a test, which saves nothing.
+	let press = $state(false);
 	return {
 		get dirty() {
 			return dirty;
 		},
-		// The last post got no answer, so it may not have landed.
-		get lost() {
-			return lost;
+		// What to say when the last post got no answer.
+		get lost(): string | null {
+			if (!lost) return null;
+			return press
+				? 'The test got no answer from the server. Your changes are still in the form. Try again.'
+				: 'The server did not answer, so this may not have been saved. Your changes are still in the form. Try again.';
 		},
 		leaveState(): LeaveState {
 			return { unsaved: dirty, saving };
 		},
-		oninput() {
+		// A field that is not a setting (the test email's address) is marked
+		// data-not-saved and does not count.
+		oninput(event: Event) {
+			if (event.target instanceof HTMLElement && event.target.hasAttribute('data-not-saved'))
+				return;
 			dirty = true;
 		},
-		submit: (({ submitter }) => {
-			const press = submitter?.hasAttribute('formaction') === true;
+		submit: (({ submitter, cancel }) => {
+			// One post at a time.
+			if (posting) {
+				cancel();
+				return;
+			}
+			posting = true;
+			press = submitter?.hasAttribute('formaction') === true;
 			lost = false;
 			if (!press) saving = true;
 			return async ({ result, update, formElement }) => {
@@ -46,6 +62,7 @@ export function connectionForm() {
 					await update({ reset: false });
 				} finally {
 					saving = false;
+					posting = false;
 				}
 			};
 		}) satisfies SubmitFunction

@@ -140,10 +140,7 @@
 		<form method="POST" action="?/saveSmtp" use:enhance={smtp.submit} oninput={smtp.oninput}>
 			{#if smtp.lost}
 				<div class="status-banner error" role="alert">
-					<span class="x">
-						The server did not answer, so this may not have been saved. Your changes are still in
-						the form. Try again.
-					</span>
+					<span class="x">{smtp.lost}</span>
 				</div>
 			{:else if form?.scope === 'smtp' && form.message}
 				<div class="status-banner error" role="alert">
@@ -232,7 +229,14 @@
 			</div>
 			<div class="field" style="margin-bottom:0;">
 				<label for="smtp-test-to">Send the test to</label>
-				<input id="smtp-test-to" class="input" type="email" name="testTo" value={data.meEmail} />
+				<input
+					id="smtp-test-to"
+					class="input"
+					type="email"
+					name="testTo"
+					value={data.meEmail}
+					data-not-saved
+				/>
 				<span class="field-hint">Only used by the test button below.</span>
 			</div>
 

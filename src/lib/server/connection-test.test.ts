@@ -86,10 +86,10 @@ describe('smtpTestConfig', () => {
 		});
 	});
 
-	it('uses the stored password for a blank box only on the same host, port and user', () => {
+	it('uses the stored password for a blank box only on the same host and user', () => {
 		const same = smtpTestConfig(SMTP, STORED_SMTP);
 		expect(same.ok && same.config.password).toBe('stored-pass');
-		for (const changed of [{ host: 'evil.example' }, { port: 2525 }, { user: 'other' }]) {
+		for (const changed of [{ host: 'evil.example' }, { user: 'other' }]) {
 			expect(smtpTestConfig({ ...SMTP, ...changed }, STORED_SMTP)).toEqual({
 				ok: false,
 				reason: 'Enter the password.'

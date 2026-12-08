@@ -80,10 +80,7 @@
 
 {#if storage.lost}
 	<div class="status-banner error" role="alert">
-		<span class="x">
-			The server did not answer, so this may not have been saved. Your changes are still in the
-			form. Try again.
-		</span>
+		<span class="x">{storage.lost}</span>
 	</div>
 {/if}
 

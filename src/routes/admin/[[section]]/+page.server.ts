@@ -140,6 +140,17 @@ function s3Input(data: FormData) {
 	};
 }
 
+// The stored settings a test may take a blank secret from, or null when they
+// cannot be read (a secret encrypted under another APP_SECRET): the test then
+// asks for the secret instead of failing.
+async function storedOrNull<T>(read: () => Promise<T | null>): Promise<T | null> {
+	try {
+		return await read();
+	} catch {
+		return null;
+	}
+}
+
 // The relay fields of the email form, for Save and Send test email.
 function smtpInput(data: FormData) {
 	return {
@@ -359,9 +370,10 @@ export const actions: Actions = {
 	// Tries what the form holds, saved or not (#2301).
 	testBackups: async ({ request, locals }) => {
 		requireAdmin(locals);
+		const input = s3Input(await request.formData());
 		const tried = s3TestConnection(
-			s3Input(await request.formData()),
-			await effectiveBackupConfig(db),
+			input,
+			input.secretAccessKey ? null : await storedOrNull(() => effectiveBackupConfig(db)),
 			BACKUP_PREFIX_DEFAULT
 		);
 		if (!tried.ok) return fail(400, { scope: 'backups', message: tried.reason });
@@ -383,9 +395,10 @@ export const actions: Actions = {
 	},
 	testAssets: async ({ request, locals }) => {
 		requireAdmin(locals);
+		const input = s3Input(await request.formData());
 		const tried = s3TestConnection(
-			s3Input(await request.formData()),
-			await effectiveAssetConfig(db),
+			input,
+			input.secretAccessKey ? null : await storedOrNull(() => effectiveAssetConfig(db)),
 			ASSET_PREFIX_DEFAULT
 		);
 		if (!tried.ok) return fail(400, { scope: 'storage', message: tried.reason });
@@ -526,7 +539,11 @@ export const actions: Actions = {
 		if (!EMAIL_RE.test(to)) {
 			return fail(400, { scope: 'smtp', message: 'Enter a valid address to send the test to.' });
 		}
-		const tried = smtpTestConfig(smtpInput(data), await effectiveSmtp(db));
+		const input = smtpInput(data);
+		const tried = smtpTestConfig(
+			input,
+			input.password ? null : await storedOrNull(() => effectiveSmtp(db))
+		);
 		if (!tried.ok) return fail(400, { scope: 'smtp', message: tried.reason });
 		// Sent inline (not queued) so the result is reported back to the admin.
 		try {

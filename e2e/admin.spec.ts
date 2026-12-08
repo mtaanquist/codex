@@ -92,4 +92,14 @@ test.describe('signed in with a role', () => {
 		await expect(page).toHaveURL('/admin/backups');
 		await expect(shown.getByLabel('Bucket')).toHaveValue('typed-bucket');
 	});
+
+	test('the test email address is not an unsaved change', async ({ page }) => {
+		await signIn(page, 'admin-e2e@example.com');
+		await gotoReady(page, '/admin/instance');
+		const shown = page.locator('.admin-section.active');
+		await shown.getByLabel('Send the test to').fill('someone@example.com');
+		await expect(shown.getByText('Unsaved changes')).toHaveCount(0);
+		await shown.getByLabel('Host').fill('smtp.example.com');
+		await expect(shown.getByText('Unsaved changes')).toBeVisible();
+	});
 });

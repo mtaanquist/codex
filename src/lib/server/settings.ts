@@ -67,8 +67,28 @@ export type SaveS3Input = {
 	secretAccessKey: string;
 };
 
+// Whether a stored secret stays with submitted settings whose secret box is
+// blank: only while the fields it was saved for are unchanged, so a stored
+// secret is never signed for or sent to a host or account typed in since.
+export function s3SecretCarriesOver(
+	stored: { endpoint?: string; accessKeyId: string },
+	input: { endpoint: string; accessKeyId: string }
+): boolean {
+	return (
+		(stored.endpoint ?? '').trim() === input.endpoint.trim() &&
+		stored.accessKeyId.trim() === input.accessKeyId.trim()
+	);
+}
+
+export function smtpPasswordCarriesOver(
+	stored: { host: string; user: string },
+	input: { host: string; user: string }
+): boolean {
+	return stored.host.trim() === input.host.trim() && stored.user.trim() === input.user.trim();
+}
+
 // Validates and stores one S3 connection under the given key. A blank secret
-// keeps the stored one, like the SMTP password. Extra fields (retention
+// keeps the stored one while its endpoint and key id stay, like the SMTP password. Extra fields (retention
 // numbers, say) ride along in the same row.
 export async function saveS3Settings(
 	db: Database,
@@ -81,14 +101,22 @@ export async function saveS3Settings(
 	if (!input.accessKeyId.trim()) return { ok: false, reason: 'Enter the access key id.' };
 
 	const existing = await readSetting<StoredS3>(db, key);
-	let secretAccessKeyEnc = existing?.secretAccessKeyEnc ?? null;
+	const carried = existing !== null && s3SecretCarriesOver(existing, input);
+	let secretAccessKeyEnc = carried ? existing.secretAccessKeyEnc : null;
 	if (input.secretAccessKey) {
 		if (!secretsAvailable()) {
 			return { ok: false, reason: 'Set APP_SECRET on the server before storing a secret here.' };
 		}
 		secretAccessKeyEnc = encryptSecret(input.secretAccessKey);
 	}
-	if (!secretAccessKeyEnc) return { ok: false, reason: 'Enter the secret access key.' };
+	if (!secretAccessKeyEnc) {
+		return {
+			ok: false,
+			reason: existing?.secretAccessKeyEnc
+				? 'Enter the secret access key again: the endpoint or access key id changed.'
+				: 'Enter the secret access key.'
+		};
+	}
 
 	const value: StoredS3 & Record<string, unknown> = {
 		...extra,
@@ -343,7 +371,14 @@ export async function saveSmtp(
 	}
 
 	const existing = await storedSmtp(db);
-	let passwordEnc = existing?.passwordEnc ?? null;
+	const carried = existing !== null && smtpPasswordCarriesOver(existing, input);
+	let passwordEnc = carried ? existing.passwordEnc : null;
+	if (!input.password && existing?.passwordEnc && !carried && input.user.trim()) {
+		return {
+			ok: false,
+			reason: 'Enter the password again: the host or username changed.'
+		};
+	}
 	if (input.password) {
 		if (!secretsAvailable()) {
 			return { ok: false, reason: 'Set APP_SECRET on the server before storing a password here.' };

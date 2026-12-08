@@ -124,6 +124,23 @@ describe('testAssets and testBackups', () => {
 		expect(probeS3).not.toHaveBeenCalled();
 	});
 
+	it('ask for the secret when the stored one cannot be decrypted', async () => {
+		await saveAssetStorage(db, { ...S3_FORM, secretAccessKey: 'saved' });
+		process.env.APP_SECRET = 'a-rotated-app-secret';
+		clearAssetConfigCache();
+		try {
+			const result = await run('testAssets', { ...S3_FORM, secretAccessKey: '' });
+			expect(result).toMatchObject({
+				status: 400,
+				data: { message: 'Enter the secret access key.' }
+			});
+			// A typed secret is tried without reading the stored one.
+			expect(await run('testAssets', S3_FORM)).toEqual({ scope: 'storage', tested: true });
+		} finally {
+			process.env.APP_SECRET = 'a-test-app-secret';
+		}
+	});
+
 	it('report a failed probe', async () => {
 		probeS3.mockResolvedValue({ ok: false, reason: 'Access Denied' });
 		expect(await run('testBackups', S3_FORM)).toMatchObject({
@@ -173,5 +190,37 @@ describe('testEmail', () => {
 		});
 		expect(result).toMatchObject({ status: 400, data: { message: 'Enter the password.' } });
 		expect(sendEmailWith).not.toHaveBeenCalled();
+	});
+});
+
+describe('saving keeps a stored secret only for the same destination', () => {
+	it('asks for the S3 secret again when the key id or endpoint changed', async () => {
+		await saveAssetStorage(db, { ...S3_FORM, secretAccessKey: 'saved' });
+		expect(await saveAssetStorage(db, { ...S3_FORM, bucket: 'b2', secretAccessKey: '' })).toEqual({
+			ok: true
+		});
+		for (const changed of [
+			{ accessKeyId: 'other-key' },
+			{ endpoint: 'https://elsewhere.example' }
+		]) {
+			expect(await saveAssetStorage(db, { ...S3_FORM, ...changed, secretAccessKey: '' })).toEqual({
+				ok: false,
+				reason: 'Enter the secret access key again: the endpoint or access key id changed.'
+			});
+		}
+	});
+
+	it('asks for the SMTP password again when the host or user changed', async () => {
+		const saved = { host: 'smtp.example.com', port: 587, secure: false, user: 'mailer', from: '' };
+		await saveSmtp(db, { ...saved, password: 'saved-pass' });
+		expect(await saveSmtp(db, { ...saved, port: 2525, secure: true, password: '' })).toEqual({
+			ok: true
+		});
+		for (const changed of [{ host: 'evil.example' }, { user: 'other' }]) {
+			expect(await saveSmtp(db, { ...saved, ...changed, password: '' })).toEqual({
+				ok: false,
+				reason: 'Enter the password again: the host or username changed.'
+			});
+		}
 	});
 });

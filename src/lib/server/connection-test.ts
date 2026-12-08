@@ -1,9 +1,16 @@
-import { SMTP_DEFAULT_FROM, type SaveS3Input, type SmtpConfig } from './settings.ts';
+import {
+	s3SecretCarriesOver,
+	SMTP_DEFAULT_FROM,
+	smtpPasswordCarriesOver,
+	type SaveS3Input,
+	type SmtpConfig
+} from './settings.ts';
 
 // What an admin "Test connection" or "Send test email" press tries: the values
 // in the form, saved or not. A blank secret falls back to the current one only
 // while the fields it was saved with are unchanged, so a stored secret is never
-// sent to, or signed for, a host or account the admin has just typed in.
+// sent to, or signed for, a host or account the admin has just typed in. Save
+// keeps a stored secret by the same rule (settings.ts).
 
 export type S3TestConnection = {
 	endpoint: string | undefined;
@@ -24,10 +31,7 @@ export function s3TestConnection(
 	const endpoint = input.endpoint.trim();
 	if (!bucket) return { ok: false, reason: 'Enter the bucket name.' };
 	if (!accessKeyId) return { ok: false, reason: 'Enter the access key id.' };
-	const reuse =
-		current !== null &&
-		current.accessKeyId === accessKeyId &&
-		(current.endpoint ?? '') === endpoint;
+	const reuse = current !== null && s3SecretCarriesOver(current, input);
 	const secretAccessKey = input.secretAccessKey || (reuse ? current.secretAccessKey : '');
 	if (!secretAccessKey) return { ok: false, reason: 'Enter the secret access key.' };
 	return {
@@ -55,11 +59,7 @@ export function smtpTestConfig(
 	if (!Number.isFinite(input.port) || input.port <= 0) {
 		return { ok: false, reason: 'Enter a valid port.' };
 	}
-	const reuse =
-		current !== null &&
-		current.host === host &&
-		current.port === input.port &&
-		current.user === user;
+	const reuse = current !== null && smtpPasswordCarriesOver(current, input);
 	if (user && !input.password && !reuse) return { ok: false, reason: 'Enter the password.' };
 	const password = input.password || (reuse ? current.password : '');
 	return {
