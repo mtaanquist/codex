@@ -112,6 +112,10 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 	// Where the sidebar stacks above the content, the list is left out.
 	await page.setViewportSize({ width: 760, height: 900 });
 	await expect(contents).toBeHidden();
+	// The stacked nav still lists one item a line.
+	const profile = await nav.getByRole('link', { name: 'Profile' }).boundingBox();
+	const security = await nav.getByRole('link', { name: 'Security' }).boundingBox();
+	expect(security!.y).toBeGreaterThan(profile!.y + profile!.height - 2);
 
 	// Sections short enough for one screen have no such list.
 	await gotoReady(page, '/account/editor');

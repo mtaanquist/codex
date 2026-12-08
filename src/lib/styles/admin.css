@@ -81,6 +81,8 @@
 	position: relative;
 	display: flex;
 	flex-direction: column;
+	/* Full width, so the stacked mobile nav (row-wrap) keeps one item a line. */
+	width: 100%;
 }
 .nav-item-row.has-contents .nav-item {
 	padding-right: 36px;
@@ -114,6 +116,9 @@
 .nav-contents-toggle[aria-expanded='true'] svg {
 	transform: rotate(90deg);
 }
+:root[data-settings-contents='closed'] .nav-contents-toggle svg {
+	transform: none;
+}
 .admin-nav > .contents-nav.nested {
 	flex: none;
 	margin: 2px 0 6px 19px;
@@ -124,7 +129,8 @@
 	height: 28px;
 	font-size: 13px;
 }
-.admin-nav > .contents-nav.nested[hidden] {
+.admin-nav > .contents-nav.nested[hidden],
+:root[data-settings-contents='closed'] .admin-nav > .contents-nav.nested {
 	display: none;
 }
 /* Where the sidebar stacks above the content, the anchors go; the headings

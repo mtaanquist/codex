@@ -224,7 +224,9 @@ would.
 **"On this page".** A settings section too long for one screen (account
 Security and Assistant) lists its groups as `.contents-nav.nested` anchors
 directly under its active sidebar item. Build sidebar routes with
-`SettingsNavItem.svelte` and pass the page's `contents` and the in-view id
+`SettingsNavItem.svelte` (account settings does; the admin layout still
+writes its `a.nav-item` links by hand and should move to it when it needs
+nested links) and pass the page's `contents` and the in-view id
 (`trackSectionInView`); the active item then shows the nested list and a
 toggle (`.nav-contents-toggle`, `aria-expanded`) that hides it. The open or
 closed choice is shared by every settings page and kept in localStorage
@@ -1178,7 +1180,7 @@ on for story tags so a typed or pasted comma ends a chip while a picked suggesti
 `SidebarSearch`, `HelpLink`, `FormStatus`, `ReviewAvatar`, `ReviewReplyForm`,
 `ReviewReplyRow`, `ReviewMarginRail`, `ReviewSelectionToolbar`.
 
-Shared composites: `AppBar`, `SettingsShell`, `DocsShell`, `AuthShell`,
+Shared composites: `AppBar`, `SettingsShell`, `SettingsNavItem`, `DocsShell`, `AuthShell`,
 `ReaderFooter`, `ShelfGrid`, `StoryLabels`,
 `UserMenu`, `NotificationBell`, `BackgroundJobs`, `ActivityCenter`, `ViewMenu`,
 `EditorToolbar`, `SelectionMenu`, `NotesWorkspace`, `NotesSidebar`, `PlanSidebar`,
