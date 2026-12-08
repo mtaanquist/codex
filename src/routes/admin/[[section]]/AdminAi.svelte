@@ -34,13 +34,13 @@
 				<label for="egress-policy">Outbound connections</label>
 				<select id="egress-policy" class="select" name="policy">
 					<option value="block-private" selected={data.egress.policy === 'block-private'}>
-						Block private addresses (recommended for shared instances)
+						Block private addresses (recommended for shared sites)
 					</option>
 					<option value="allowlist" selected={data.egress.policy === 'allowlist'}>
 						Only allow the hosts listed below
 					</option>
 					<option value="open" selected={data.egress.policy === 'open'}>
-						Allow any address (single-operator instances)
+						Allow any address (only for a site you run for yourself)
 					</option>
 				</select>
 				<span class="field-hint">

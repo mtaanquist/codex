@@ -1,6 +1,6 @@
 # Signing in with a provider
 
-Some Codex instances let you sign in with an account you already have
+Some Codex sites let you sign in with an account you already have
 somewhere else, called a sign-in provider (for example Pocket ID, Authentik or
 Keycloak). When the site you use has one, the sign-in page shows a button
 that says "Sign in with" followed by the provider's name. If you do not see that
@@ -41,7 +41,7 @@ below if you do not have an account yet.
 Each account here can connect one provider account, and a provider account can
 be connected to only one account here.
 
-Some instances connect the provider for you the first time you use its button,
+Some sites connect the provider for you the first time you use its button,
 when the provider has confirmed the same email address your account here uses.
 You are signed in, and if this site sends email, you get one saying the
 provider was connected. Any other device signed in to your account is signed
@@ -86,7 +86,7 @@ and try again, or sign up here with a password and connect the provider
 afterwards.
 
 If you already have an account with the same email address, the button signs
-you in to it only on instances that connect accounts by email (see "Connect the
+you in to it only on sites that connect accounts by email (see "Connect the
 provider to your account" above). Otherwise, sign in another way and connect the
 provider from the Security page.
 
