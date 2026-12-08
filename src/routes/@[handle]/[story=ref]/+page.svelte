@@ -61,6 +61,14 @@
 		return () => controller.abort();
 	});
 
+	const seriesHref = $derived(
+		data.series
+			? resolve('/@[handle]/series/[series=uuid]', { handle: data.handle, series: data.series.id })
+			: null
+	);
+	const bookHref = (story: string) =>
+		resolve('/@[handle]/[story=ref]', { handle: data.handle, story });
+
 	// The byline counts the numbered chapters: not front or back matter, nor
 	// the unfiled scenes.
 	const regularChapters = $derived(
@@ -114,6 +122,11 @@
 			<div class="reader-col">
 				<p class="reader-kicker">A story by <a href={shelfHref}>{data.author}</a></p>
 				<h1 class="reader-title">{data.title}</h1>
+				{#if data.series}
+					<p class="reader-byline">
+						Book {data.series.number} of <a href={seriesHref}>{data.series.title}</a>
+					</p>
+				{/if}
 				<p class="reader-byline">The author marked this story as adult content.</p>
 				<StoryLabels {...data.labels} />
 				<p class="reader-byline">
@@ -142,6 +155,11 @@
 						</a>{/if}
 				</p>
 				<h1 class="reader-title">{data.title}</h1>
+				{#if data.series}
+					<p class="reader-byline">
+						Book {data.series.number} of <a href={seriesHref}>{data.series.title}</a>
+					</p>
+				{/if}
 				<p class="reader-byline">
 					{#if regularChapters > 0}
 						{regularChapters}
@@ -191,6 +209,23 @@
 						{/each}
 					</div>
 				{/each}
+
+				{#if data.series && (data.series.previous || data.series.next)}
+					<nav class="reader-series-nav" aria-label="Books in {data.series.title}">
+						{#if data.series.previous}
+							<a href={bookHref(data.series.previous.story)} rel="prev">
+								<span class="reader-series-dir">Previous book</span>
+								{data.series.previous.title}
+							</a>
+						{/if}
+						{#if data.series.next}
+							<a class="reader-series-next" href={bookHref(data.series.next.story)} rel="next">
+								<span class="reader-series-dir">Next book</span>
+								{data.series.next.title}
+							</a>
+						{/if}
+					</nav>
+				{/if}
 			</div>
 			{#if similar && similar.length > 0}
 				<section class="reader-col wide" aria-labelledby="similar-stories">

@@ -8,7 +8,8 @@
 	// The covers on a public shelf: the author's shelf, a universe page and
 	// Browse. Each links to the story's reading page by its slug (see
 	// slugAddress). Browse mixes authors, so its books carry their own handle,
-	// and a byline under each names the author and universe.
+	// and a byline under each names the author, universe and series. A series
+	// page passes each book's number in the series.
 	type Book = {
 		storyId: string;
 		slug: string;
@@ -22,6 +23,8 @@
 		handle?: string;
 		byline?: string;
 		universe?: { name: string; slug: string } | null;
+		series?: { id: string; title: string; number: number } | null;
+		number?: number;
 	};
 
 	let { handle = '', books }: { handle?: string; books: Book[] } = $props();
@@ -53,6 +56,9 @@
 						{book.title}
 					</span>
 				{/if}
+				{#if book.number}
+					<span class="shelf-item-meta">Book {book.number}</span>
+				{/if}
 				<span class="shelf-item-title">{book.title}</span>
 				<span class="shelf-item-meta">
 					{formatLongDate(book.publishedAt, page.data.timeZone)}{#if book.isAdult}
@@ -83,6 +89,19 @@
 							{book.universe.name}
 						</a>{/if}
 				</span>
+				{#if book.series}
+					<span class="shelf-item-by">
+						Book {book.series.number} of
+						<a
+							href={resolve('/@[handle]/series/[series=uuid]', {
+								handle: book.handle,
+								series: book.series.id
+							})}
+						>
+							{book.series.title}
+						</a>
+					</span>
+				{/if}
 			{/if}
 		</li>
 	{/each}
