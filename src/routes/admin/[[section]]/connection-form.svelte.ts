@@ -10,6 +10,8 @@ export function connectionForm() {
 	let saving = $state(false);
 	let lost = $state(false);
 	let posting = false;
+	// Counts edits, so a save knows whether more were made while it was on its way.
+	let edits = 0;
 	// The last post was a test, which saves nothing.
 	let press = $state(false);
 	return {
@@ -32,6 +34,7 @@ export function connectionForm() {
 			if (event.target instanceof HTMLElement && event.target.hasAttribute('data-not-saved'))
 				return;
 			dirty = true;
+			edits += 1;
 		},
 		submit: (({ submitter, cancel }) => {
 			// One post at a time.
@@ -43,6 +46,7 @@ export function connectionForm() {
 			press = submitter?.hasAttribute('formaction') === true;
 			lost = false;
 			if (!press) saving = true;
+			const sent = edits;
 			return async ({ result, update, formElement }) => {
 				try {
 					// An error page would replace the form and everything typed in it.
@@ -50,7 +54,8 @@ export function connectionForm() {
 						lost = true;
 						return;
 					}
-					if (result.type === 'success' && !press) {
+					// Edits made while the save was on its way are still unsaved.
+					if (result.type === 'success' && !press && edits === sent) {
 						dirty = false;
 						// The secret is stored now; its box goes back to "leave blank".
 						for (const box of formElement.querySelectorAll<HTMLInputElement>(
