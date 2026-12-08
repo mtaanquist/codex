@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { eq } from 'drizzle-orm';
 import type pg from 'pg';
 import { scenes, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
@@ -157,6 +158,46 @@ describe('POST /api/assistant/review-reply', () => {
 			(await call(ownerId, { threadId: noteId, suggestionId: crypto.randomUUID() })).status
 		).toBe(404);
 		expect(queued).toEqual([]);
+	});
+
+	it('refuses a thread the Assistant did not open', async () => {
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		const mine = await createThread(db, {
+			storyId,
+			sceneId: scene.id,
+			anchor: null,
+			author: { userId: ownerId },
+			body: 'My own note.'
+		});
+		if (!mine.ok) throw new Error(mine.reason);
+		expect((await call(ownerId, { threadId: mine.threadId })).status).toBe(400);
+		expect(queued).toEqual([]);
+	});
+
+	it('refuses a thread or edit whose scene is in the trash (#2338)', async () => {
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		const [other] = await db
+			.insert(scenes)
+			.values({ storyId, globalPosition: 2, bodyMd: BODY })
+			.returning({ id: scenes.id });
+		const otherEdit = await createSuggestion(db, {
+			storyId,
+			sceneId: other.id,
+			author: { assistant: true },
+			range: { start: 4, end: 9 },
+			replacement: 'swift',
+			patternThreadId: noteId
+		});
+		if (!otherEdit.ok) throw new Error(otherEdit.reason);
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, other.id));
+		// The named edit's scene is trashed; the note's own scene is not.
+		expect(
+			(await call(ownerId, { threadId: noteId, suggestionId: otherEdit.suggestionId })).status
+		).toBe(404);
+		expect((await call(ownerId, { threadId: noteId, suggestionId: editId })).status).toBe(200);
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id));
+		expect((await call(ownerId, { threadId: noteId })).status).toBe(404);
+		expect(queued).toHaveLength(1);
 	});
 
 	it('says a question joins the answer already waiting, and when nothing could be queued', async () => {

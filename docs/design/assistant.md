@@ -2709,15 +2709,23 @@ calls the gateway, which proxies through the egress guard.
   Assistant queues. Per conversation one job may wait while another runs: a
   question written while an answer is being written queues one follow-up,
   and a question while one waits joins it (409), since the waiting job reads
-  the thread when it starts. `/api/assistant/review-reply` checks the thread
-  (and edit) up front, queues the job and returns its id; the page follows it
+  the thread when it starts. The page sends every question, also one asked
+  while an answer is on its way, and shows "is replying..." until each
+  request it made has settled (a question that joined a waiting answer shows
+  no card of its own). `/api/assistant/review-reply` checks the thread (and
+  edit, and that its scene is not in the trash) up front
+  (`checkReviewReplyTarget`, without building the turn),
+  queues the job and returns its id; the page follows it
   through `job-status` (kind `reply`) and Background jobs, and reads the
   threads again when it settles, without moving the guided pass. The job
   (`answerReviewThread`) counts towards the spend cap (`jobSpendMeter`, a
   capped run settles failed with the reason). Each answer records the newest
-  writer comment of its conversation that the run read (`answers_comment_id`),
-  and a run (a retry, or a follow-up) whose newest writer comment is already
-  answered posts nothing. It can only post in the thread
+  writer comment of its conversation that the run read (`answers_comment_id`;
+  only the owner's comments count, so a guest's comment is read but never
+  answered), and a run (a retry, or a follow-up) whose newest writer comment
+  is already answered posts nothing. Whether the run itself answered is
+  judged by that column too, so an answer in another conversation of the
+  thread (another edit of the note) never stands in for it. It can only post in the thread
   and revise the edit under discussion while that edit is still pending
   (`updateAssistantSuggestion` checks under the row lock): a decision the
   writer made meanwhile stands. An answer that could not be written is an

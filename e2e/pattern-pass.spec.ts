@@ -888,4 +888,43 @@ test.describe('with the Assistant on', () => {
 			await done();
 		}
 	});
+	// #2321: a second question asked while the first answer is on its way is
+	// sent too, and "is replying..." stays until every answer has settled.
+	test('a question asked while the Assistant replies is sent and waited on', async ({ page }) => {
+		const { current, done } = await openPass(page);
+		const asked: string[] = [];
+		const settled = new Set<string>();
+		try {
+			await page.route('**/api/assistant/review-reply', async (route) => {
+				asked.push(route.request().postDataJSON().threadId);
+				await route.fulfill({ json: { jobId: `reply-${asked.length}` } });
+			});
+			await page.route('**/api/assistant/job-status*', async (route) => {
+				const id = new URL(route.request().url()).searchParams.get('id') ?? '';
+				await route.fulfill({ json: { state: settled.has(id) ? 'done' : 'running' } });
+			});
+
+			await current.getByRole('button', { name: 'Discuss' }).click();
+			const ask = current.getByPlaceholder('Ask about this change...');
+			await ask.fill('Why Kara here?');
+			await ask.press('Enter');
+			await expect(current.getByText('is replying...')).toBeVisible();
+			await expect.poll(() => asked.length).toBe(1);
+			await ask.fill('And not her title?');
+			await ask.press('Enter');
+			await expect(current.locator('.rv-replies')).toContainText('And not her title?');
+			await expect.poll(() => asked.length).toBe(2);
+
+			settled.add('reply-1');
+			await expect(
+				page.locator('.activity-card').filter({ hasText: 'Answered in the review of' })
+			).toHaveCount(1);
+			// The second answer is still on its way.
+			await expect(current.getByText('is replying...')).toBeVisible();
+			settled.add('reply-2');
+			await expect(current.getByText('is replying...')).toHaveCount(0);
+		} finally {
+			await done();
+		}
+	});
 });

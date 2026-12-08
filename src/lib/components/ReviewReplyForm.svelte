@@ -42,11 +42,16 @@
 	} = $props();
 
 	let replyText = $state('');
-	let assistantBusy = $state(false);
+	// Requests for an answer still in flight: from the post until the job they
+	// queued settles. Every question is sent, also one asked while an answer
+	// is on its way (the server folds it into a reply not yet started), so
+	// several can be in flight at once.
+	let asking = $state(0);
 	// Under one edit of a pattern note, an answer about that edit; on a card
-	// for the whole thread, any answer in it.
+	// for the whole thread, any answer in it. The tracked jobs also cover an
+	// answer asked for before the page was loaded.
 	const answering = $derived(
-		assistantBusy ||
+		asking > 0 ||
 			(threadId !== null &&
 				trackedJobs.list.some(
 					(job) =>
@@ -57,12 +62,12 @@
 	);
 
 	async function triggerAssistant(threadId: string) {
-		if (!onAssistantReply || assistantBusy) return;
-		assistantBusy = true;
+		if (!onAssistantReply) return;
+		asking += 1;
 		try {
 			await onAssistantReply(threadId, aboutEdit ?? undefined);
 		} finally {
-			assistantBusy = false;
+			asking -= 1;
 		}
 	}
 </script>
