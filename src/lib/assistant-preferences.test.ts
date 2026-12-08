@@ -79,7 +79,10 @@ describe('assistant preferences', () => {
 			serialComma: null,
 			thoughts: null,
 			tense: 'present',
-			narration: null
+			narration: null,
+			numbers: null,
+			dashes: null,
+			ellipses: null
 		});
 		// The story checks filter verbs again; epithets stay left alone.
 		expect(setting.leaveAlone).toEqual(['epithets']);
@@ -158,6 +161,14 @@ describe('preference lines', () => {
 		const lines = preferenceLines(stored);
 		expect(lines).toEqual(['quoteMarks: single', 'narration: third-limited', 'filterVerbs: leave']);
 		expect(preferencesFromLines(lines)).toEqual({ preferences: stored, unread: 0 });
+	});
+
+	it('round-trips the numbers, dashes and ellipses choices', () => {
+		const stored = { numbers: 'dialogue', dashes: 'en-spaced', ellipses: 'spaced-dots' };
+		const lines = preferenceLines(stored);
+		expect(lines).toEqual(['numbers: dialogue', 'dashes: en-spaced', 'ellipses: spaced-dots']);
+		expect(preferencesFromLines(lines)).toEqual({ preferences: stored, unread: 0 });
+		expect(normalisePreferences({ dashes: 'em', ellipses: 'four' })).toEqual({});
 	});
 
 	it('writes nothing for no preferences and counts lines it cannot use', () => {

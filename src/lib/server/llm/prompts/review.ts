@@ -116,7 +116,9 @@ const categoryLines = (
 		checks(preferences, 'dialoguePunctuation')
 			? '- Dialogue punctuation: a period where a comma should lead into a tag, a capital after a tag, an action beat punctuated as a tag.'
 			: '',
-		'- Consistency: hyphenation, capitalization, and numbers (words or numerals) styled one way throughout.',
+		preferences.houseStyle.numbers
+			? '- Consistency: hyphenation and capitalization styled one way throughout, and numbers styled as the house style sets them.'
+			: '- Consistency: hyphenation, capitalization, and numbers (words or numerals) styled one way throughout.',
 		spellingCheckLine(language)
 	],
 	prose: [

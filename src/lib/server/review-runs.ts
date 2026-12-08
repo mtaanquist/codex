@@ -47,6 +47,17 @@ export function reviewScopeKey(input: ScopeInput): string {
 	return input.patterns ? `${base}:patterns-${input.patterns}` : base;
 }
 
+// The house-style keys every key has listed, set or not. A key added since
+// (#2273) is listed only when set, so a run made before it existed keeps its
+// key.
+const FIRST_HOUSE_STYLE_KEYS: readonly string[] = [
+	'quoteMarks',
+	'serialComma',
+	'thoughts',
+	'tense',
+	'narration'
+];
+
 // A short hash of the settings a review's prompts read: the story language,
 // the Assistant preferences (the style sheet among them) each pass states (see storyReviewSettingsKey for
 // which), the story's style notes for a pass that reads the wording (null
@@ -73,7 +84,9 @@ export function reviewSettingsKey(
 		language: language.language,
 		native: readsNative ? hintedNative(language) : null,
 		preferences: preferences && {
-			houseStyle: Object.entries(preferences.houseStyle).sort(([a], [b]) => a.localeCompare(b)),
+			houseStyle: Object.entries(preferences.houseStyle)
+				.filter(([key, value]) => value !== null || FIRST_HOUSE_STYLE_KEYS.includes(key))
+				.sort(([a], [b]) => a.localeCompare(b)),
 			leaveAlone: [...preferences.leaveAlone].sort(),
 			notes: preferences.notes,
 			// Only when set, so a run made before the style sheet was keyed keeps

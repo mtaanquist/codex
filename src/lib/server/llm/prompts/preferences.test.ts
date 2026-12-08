@@ -39,7 +39,10 @@ const STYLE = prefs({
 		serialComma: 'no',
 		thoughts: 'italics',
 		tense: 'present',
-		narration: 'third-limited'
+		narration: 'third-limited',
+		numbers: null,
+		dashes: null,
+		ellipses: null
 	}
 });
 
@@ -110,7 +113,15 @@ describe('preference prompt lines', () => {
 			[{ tense: 'past' }, 'past tense'],
 			[{ narration: 'first' }, 'first-person narration'],
 			[{ narration: 'third-omniscient' }, 'third-person omniscient narration'],
-			[{ narration: 'other' }, 'narration other than first or third person']
+			[{ narration: 'other' }, 'narration other than first or third person'],
+			[{ numbers: 'to-hundred' }, 'numbers up to one hundred and round numbers spelled out'],
+			[{ numbers: 'dialogue' }, 'numbers spelled out in dialogue, numerals for counts'],
+			[{ numbers: 'numerals' }, 'not "one" as a pronoun, in set phrases, or opening a sentence'],
+			[{ dashes: 'em-closed' }, 'an em dash with no spaces'],
+			[{ dashes: 'en-spaced' }, 'no space before a closing quote mark'],
+			[{ ellipses: 'dots' }, 'ellipses as three periods (...)'],
+			[{ ellipses: 'spaced-dots' }, 'ellipses as three spaced periods (. . .)'],
+			[{ ellipses: 'character' }, 'the single ellipsis character']
 		];
 		for (const [houseStyle, phrase] of each) {
 			const line = houseStyleLine(prefs({ houseStyle: houseStyle as never }), 'write');

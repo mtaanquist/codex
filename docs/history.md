@@ -10,6 +10,22 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+House style: numbers, dashes and ellipses (2026-12-08,
+`feat/house-style-marks`, #2273). Three more `HOUSE_STYLE` choices, stored as
+new keys in the existing jsonb object (no migration): numbers (spell out up to
+one hundred, spell out in dialogue only, numerals), the dash for breaks and
+interrupted speech (closed em dash, spaced en dash) and ellipses (three dots,
+three spaced dots, one ellipsis character). Unset still means infer from the
+prose. `houseStyleLine` states them like the others, so every prompt that
+already carried the house style (review, copyedit, drafts, `/write`, pattern
+fixes, review-thread replies, the chat frame, the MCP prompts and
+`list_stories`) picks them up; the pattern survey looks for habits, not house
+style, and still does not carry it. The option labels describe the marks in
+words, since the source stays ASCII. With a number style set, the
+copyedit's in-scene consistency line (#2272) defers to it. A free-text
+"another mark" for interrupted speech, mentioned in the issue, was left out:
+unset already means follow the prose.
+
 Style sheet (#2271, 2026-12-08, `feat/style-sheet` into
 `staging/assistant-copyedit`, migration 0142). A writer-authored list of word
 decisions (spellings of names and coined terms, hyphenation and compounds,
