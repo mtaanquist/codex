@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { strToU8, zipSync, type Zippable } from 'fflate';
-import { odtToHtml, parseXml, XmlError, XmlTooDeep } from './import-odt';
-import { parseDocument } from './import-document';
+import { odtToHtml as convert, parseXml, XmlError, XmlTooDeep } from './import-odt';
+import { parseDocument, parseDocumentInWorker } from './import-document';
+
+const odtToHtml = (...args: Parameters<typeof convert>) => convert(...args).html;
 
 const PNG = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
@@ -78,7 +80,9 @@ describe('parseXml', () => {
 	});
 
 	it('leaves unknown entities as written and expands nothing', () => {
-		expect(parseXml('<a>&nbsp;&bomb;</a>').children).toEqual(['&nbsp;&bomb;']);
+		expect(parseXml('<a>&nbsp;&bomb;&constructor;&toString;</a>').children).toEqual([
+			'&nbsp;&bomb;&constructor;&toString;'
+		]);
 	});
 
 	it('refuses a document type declaration, so no entity can be defined', () => {
@@ -147,7 +151,7 @@ describe('odtToHtml', () => {
 			</office:styles></office:document-styles>`,
 			none
 		);
-		expect(html).toBe('<p><em>Quoted </em><strong><em>emphasis</em></strong></p>');
+		expect(html).toBe('<p><em>Quoted <strong>emphasis</strong></em></p>');
 	});
 
 	it('survives a loop of parent styles', () => {
@@ -243,6 +247,133 @@ describe('odtToHtml', () => {
 		expect(html).toBe('<p><img src="assets/Pictures/a.png" alt="A &quot;map&quot;"></p>');
 	});
 
+	it('takes headings numbered through a list out of the list', () => {
+		// As LibreOffice saves a Word document whose headings are numbered.
+		const html = odtToHtml(
+			content(
+				`<text:list text:style-name="WWNum5"><text:list-item><text:h text:outline-level="1"><text:number>1.</text:number>The Storm</text:h></text:list-item></text:list>` +
+					p('Rain.') +
+					`<text:list text:style-name="WWNum5"><text:list-item><text:list><text:list-item><text:h text:outline-level="2">A Part</text:h></text:list-item></text:list></text:list-item><text:list-item>${p('After')}</text:list-item></text:list>`,
+				`<text:list-style style:name="WWNum5"><text:list-level-style-number text:level="1"/></text:list-style>`
+			),
+			null,
+			none
+		);
+		expect(html).toBe(
+			'<h1>The Storm</h1><p>Rain.</p><h2>A Part</h2><ol><li><p>After</p></li></ol>'
+		);
+	});
+
+	it('nests a list given an item of its own under the item before it', () => {
+		const html = odtToHtml(
+			content(
+				`<text:list><text:list-item>${p('One')}</text:list-item><text:list-item><text:list><text:list-item>${p('Inner')}</text:list-item></text:list></text:list-item><text:list-item>${p('Two')}</text:list-item></text:list>` +
+					`<text:list><text:list-item><text:list><text:list-item>${p('Continued')}</text:list-item></text:list></text:list-item></text:list>`
+			),
+			null,
+			none
+		);
+		expect(html).toBe(
+			'<ul><li><p>One</p><ul><li><p>Inner</p></li></ul></li><li><p>Two</p></li></ul>' +
+				'<ul><li><p>Continued</p></li></ul>'
+		);
+	});
+
+	it('numbers a nested list by its own style when that style defines only the first level', () => {
+		const html = odtToHtml(
+			content(
+				`<text:list text:style-name="L1"><text:list-item>${p('One')}<text:list text:style-name="L2"><text:list-item>${p('Inner')}</text:list-item></text:list></text:list-item></text:list>`,
+				`<text:list-style style:name="L1"><text:list-level-style-bullet text:level="1"/></text:list-style>
+				<text:list-style style:name="L2"><text:list-level-style-number text:level="1"/></text:list-style>`
+			),
+			null,
+			none
+		);
+		expect(html).toBe('<ul><li><p>One</p><ol><li><p>Inner</p></li></ol></li></ul>');
+	});
+
+	it('nests bold inside italic instead of closing and reopening the italic', () => {
+		const html = odtToHtml(
+			content(
+				p(
+					'<text:span text:style-name="I">She <text:span text:style-name="B">never</text:span>.</text:span> <text:span text:style-name="B">Bold <text:span text:style-name="I">both</text:span></text:span>'
+				),
+				`<style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>
+				<style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>`
+			),
+			null,
+			none
+		);
+		expect(html).toBe(
+			'<p><em>She <strong>never</strong>. </em><strong>Bold <em>both</em></strong></p>'
+		);
+	});
+
+	it('keeps a heading on one line and its italics', () => {
+		const html = odtToHtml(
+			content(
+				'<text:h text:outline-level="1">Chapter One<text:line-break/>Reading <text:span text:style-name="I">Ulysses</text:span></text:h>',
+				`<style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>`
+			),
+			null,
+			none
+		);
+		expect(html).toBe('<h1>Chapter One Reading <em>Ulysses</em></h1>');
+	});
+
+	it('leaves out hidden text and keeps a reading aid beside its base text', () => {
+		const html = odtToHtml(
+			content(
+				p(
+					'Seen<text:span text:style-name="H"> SECRET</text:span>. <text:ruby><text:ruby-base>漢字</text:ruby-base><text:ruby-text>かんじ</text:ruby-text></text:ruby>'
+				),
+				`<style:style style:name="H" style:family="text"><style:text-properties text:display="none"/></style:style>`
+			),
+			null,
+			none
+		);
+		expect(html).toBe('<p>Seen. 漢字 (かんじ)</p>');
+	});
+
+	it('counts embedded objects and pictures it cannot bring in', () => {
+		const seen: string[] = [];
+		const result = convert(
+			content(
+				p(
+					'<draw:frame><draw:object xlink:href="./Object 1"/><draw:image xlink:href="./ObjectReplacements/Object 1"/></draw:frame>'
+				) + p('<draw:frame><draw:image xlink:href="Pictures/x.svm"/></draw:frame>')
+			),
+			null,
+			(href) => {
+				seen.push(href);
+				return null;
+			}
+		);
+		expect(seen).toEqual(['Pictures/x.svm']);
+		expect(result).toEqual({ html: '<p></p><p></p>', missedPictures: 2 });
+	});
+
+	it('reads a long chain of styles used many times in linear time', () => {
+		const n = 20_000;
+		let styles = '';
+		for (let k = 0; k < n; k++) {
+			styles += `<style:style style:name="S${k}" style:family="text"${k > 0 ? ` style:parent-style-name="S${k - 1}"` : ''}/>`;
+		}
+		const spans = `<text:span text:style-name="S${n - 1}">x</text:span>`.repeat(n);
+		const started = Date.now();
+		odtToHtml(content(p(spans), styles), null, none);
+		expect(Date.now() - started).toBeLessThan(3000);
+	});
+
+	it('refuses more namespace declarations than any office file uses', () => {
+		const children = Array.from({ length: 2001 }, (_, k) => `<x xmlns:n${k}="urn:x${k}"/>`).join(
+			''
+		);
+		expect(() => parseXml(`<a>${children}</a>`)).toThrow(XmlError);
+		const fewer = Array.from({ length: 1000 }, (_, k) => `<x xmlns:n${k}="urn:x${k}"/>`).join('');
+		expect(() => parseXml(`<a>${fewer}</a>`)).not.toThrow();
+	});
+
 	it('refuses XML that is not an OpenDocument text', () => {
 		expect(() => odtToHtml('<a/>', null, none)).toThrow(XmlError);
 	});
@@ -315,6 +446,65 @@ describe('parseDocument (odt)', () => {
 			'book.odt'
 		);
 		expect(plan.assets).toEqual([]);
+		expect(bodyOf(plan)).toBe('Prose.');
+	});
+
+	it('reads numbered headings as chapters', async () => {
+		const numbered = (title: string) =>
+			`<text:list text:style-name="WWNum5"><text:list-item><text:h text:outline-level="1"><text:number>1.</text:number>${title}</text:h></text:list-item></text:list>`;
+		const plan = await parseDocument(
+			buildOdt(numbered('The Storm') + p('Rain.') + numbered('The Calm') + p('Sun.')),
+			'book.odt'
+		);
+		expect(plan.chapters.map((c) => c.title)).toEqual(['The Storm', 'The Calm']);
+		expect(bodyOf(plan)).toBe('Rain.\n\nSun.');
+	});
+
+	it('leaves out a picture in a format Codex cannot show and says so', async () => {
+		const plan = await parseDocument(
+			buildOdt(
+				p('Prose.') +
+					p(
+						'<draw:frame><draw:object xlink:href="./Object 1"/><draw:image xlink:href="./ObjectReplacements/Object 1"/></draw:frame>'
+					) +
+					p('<draw:frame><draw:image xlink:href="Pictures/a"/></draw:frame>'),
+				{
+					extra: {
+						'ObjectReplacements/Object 1': strToU8('VCLMTF metafile'),
+						'Pictures/a': strToU8('not a picture')
+					}
+				}
+			),
+			'book.odt'
+		);
+		expect(plan.assets).toEqual([]);
+		expect(bodyOf(plan)).toBe('Prose.');
+		expect(plan.problems).toContain(
+			'2 pictures or embedded objects (such as formulas or charts) are in a format Codex cannot show and were left out.'
+		);
+	});
+
+	it('names a picture by what its bytes are', async () => {
+		const plan = await parseDocument(
+			buildOdt(p('<draw:frame><draw:image xlink:href="Pictures/noext"/></draw:frame>'), {
+				extra: { 'Pictures/noext': new Uint8Array(PNG) }
+			}),
+			'book.odt'
+		);
+		expect(plan.assets.map((a) => a.path)).toEqual([`${plan.assets[0].id}.png`]);
+	});
+
+	it('explains that a spreadsheet saved as .odt is not a text document', async () => {
+		const ods = zipSync({
+			'content.xml': strToU8(
+				`<office:document-content ${NS}><office:body><office:spreadsheet/></office:body></office:document-content>`
+			)
+		});
+		await expect(parseDocument(ods, 'sheet.odt')).rejects.toThrow(/not a text document/);
+	});
+
+	it('imports in a worker thread', async () => {
+		const plan = await parseDocumentInWorker(buildOdt(h('The Arrival') + p('Prose.')), 'a.odt');
 		expect(bodyOf(plan)).toBe('Prose.');
 	});
 

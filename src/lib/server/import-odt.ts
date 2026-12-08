@@ -6,6 +6,8 @@
 
 export class XmlError extends Error {}
 export class XmlTooDeep extends Error {}
+// An OpenDocument file that holds a spreadsheet, presentation or drawing.
+export class OdtNotText extends Error {}
 
 export type XmlElement = { name: string; attrs: Record<string, string>; children: XmlNode[] };
 export type XmlNode = XmlElement | string;
@@ -13,6 +15,10 @@ export type XmlNode = XmlElement | string;
 // Far deeper than any document an office suite writes; past this, the
 // converter's own recursion would be at risk.
 const MAX_XML_DEPTH = 256;
+// Each element that declares a namespace copies the ones in scope, so the
+// number of declarations is capped to keep that copying small. An office file
+// declares a few dozen, on its root element.
+const MAX_NAMESPACE_DECLARATIONS = 2000;
 
 // Names are rewritten to these prefixes by namespace, so a file that binds
 // other prefixes reads the same.
@@ -43,7 +49,7 @@ const XML_ENTITIES: Record<string, string> = {
 function decodeXml(text: string): string {
 	if (!text.includes('&')) return text;
 	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, ref: string) => {
-		if (ref[0] !== '#') return XML_ENTITIES[ref] ?? whole;
+		if (ref[0] !== '#') return Object.hasOwn(XML_ENTITIES, ref) ? XML_ENTITIES[ref] : whole;
 		const code =
 			ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
 		return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
@@ -65,6 +71,7 @@ export function parseXml(xml: string): XmlElement {
 	let i = 0;
 	if (xml.charCodeAt(0) === 0xfeff) i = 1;
 	const n = xml.length;
+	let declarations = 0;
 
 	const until = (marker: string, from: number) => {
 		const at = xml.indexOf(marker, from);
@@ -150,6 +157,9 @@ export function parseXml(xml: string): XmlElement {
 		let ns = parent ? parent.ns : rootNs;
 		for (const [name, value] of rawAttrs) {
 			if (name === 'xmlns' || name.startsWith('xmlns:')) {
+				if (++declarations > MAX_NAMESPACE_DECLARATIONS) {
+					throw new XmlError('Too many namespace declarations');
+				}
 				if (ns === (parent ? parent.ns : rootNs)) ns = new Map(ns);
 				ns.set(name === 'xmlns' ? '' : name.slice(6), value);
 			}
@@ -183,15 +193,18 @@ function qualify(name: string, ns: Map<string, string>, isElement: boolean): str
 	const local = name.slice(colon + 1);
 	const uri = ns.get(prefix);
 	if (uri === undefined) return colon === -1 ? local : `?${prefix}:${local}`;
-	const known = NAMESPACES[uri];
-	return known ? `${known}:${local}` : `{${uri}}${local}`;
+	return Object.hasOwn(NAMESPACES, uri) ? `${NAMESPACES[uri]}:${local}` : `{${uri}}${local}`;
 }
 
 // --- conversion ---
 
 type Format = { bold: boolean; italic: boolean };
-type StyleDef = { parent: string | null; bold?: boolean; italic?: boolean };
+type StyleProps = { bold?: boolean; italic?: boolean; hidden?: boolean };
+type StyleDef = StyleProps & { parent: string | null };
+// A style with what it inherits filled in.
+type Resolved = StyleProps & { divider: boolean };
 type ListKind = 'ul' | 'ol';
+type ListContext = { listStyle: string | undefined; listLevel: number };
 
 // Elements whose content is not the writer's prose: comments, text deleted
 // under tracked changes, generated indexes and contents pages, and the label
@@ -221,6 +234,13 @@ const SKIP = new Set([
 	'draw:object',
 	'draw:object-ole'
 ]);
+
+// The name LibreOffice gives its "Horizontal Line" paragraph style.
+const DIVIDER_STYLE = 'Horizontal_20_Line';
+
+// The pictures LibreOffice keeps for an embedded formula, chart or other
+// object are in a format browsers cannot show.
+const OBJECT_REPLACEMENT = /(^|\/)ObjectReplacements\//i;
 
 function escapeHtml(text: string): string {
 	return text
@@ -252,6 +272,7 @@ function fontStyleItalic(value: string | undefined): boolean | undefined {
 
 class Styles {
 	private styles = new Map<string, StyleDef>();
+	private resolved = new Map<string, Resolved>();
 	private lists = new Map<string, Map<number, ListKind>>();
 
 	// Later containers win over earlier ones, as content.xml's automatic
@@ -264,10 +285,12 @@ class Styles {
 				const name = el.attrs['style:name'];
 				if (!family || !name) continue;
 				const props = child(el, 'style:text-properties');
+				const display = props?.attrs['text:display'];
 				this.styles.set(`${family}|${name}`, {
 					parent: el.attrs['style:parent-style-name'] ?? null,
 					bold: fontWeightBold(props?.attrs['fo:font-weight']),
-					italic: fontStyleItalic(props?.attrs['fo:font-style'])
+					italic: fontStyleItalic(props?.attrs['fo:font-style']),
+					hidden: display === undefined ? undefined : display === 'none'
 				});
 			} else if (el.name === 'text:list-style') {
 				const name = el.attrs['style:name'];
@@ -284,36 +307,63 @@ class Styles {
 		}
 	}
 
+	// Resolves each style once, walking up only to the nearest style already
+	// resolved, so a long chain of styles costs its length once rather than
+	// once per use. A loop of parent styles ends where it repeats.
+	resolve(family: string, name: string | undefined): Resolved {
+		let above: Resolved = { divider: false };
+		if (!name) return above;
+		const chain: string[] = [];
+		const inChain = new Set<string>();
+		let current: string | null = name;
+		while (current !== null) {
+			const key = `${family}|${current}`;
+			const known = this.resolved.get(key);
+			if (known) {
+				above = known;
+				break;
+			}
+			const def = this.styles.get(key);
+			if (!def) {
+				// A style used but never defined can still be the divider by name.
+				above = { divider: current === DIVIDER_STYLE };
+				break;
+			}
+			if (inChain.has(current)) break;
+			inChain.add(current);
+			chain.push(current);
+			current = def.parent;
+		}
+		for (let k = chain.length - 1; k >= 0; k--) {
+			const def = this.styles.get(`${family}|${chain[k]}`)!;
+			above = {
+				bold: def.bold ?? above.bold,
+				italic: def.italic ?? above.italic,
+				hidden: def.hidden ?? above.hidden,
+				divider: chain[k] === DIVIDER_STYLE || above.divider
+			};
+			this.resolved.set(`${family}|${chain[k]}`, above);
+		}
+		return above;
+	}
+
 	format(family: string, name: string | undefined, base: Format): Format {
-		let bold: boolean | undefined;
-		let italic: boolean | undefined;
-		const seen = new Set<string>();
-		let current = name;
-		while (current && !seen.has(current) && (bold === undefined || italic === undefined)) {
-			seen.add(current);
-			const def = this.styles.get(`${family}|${current}`);
-			if (!def) break;
-			bold ??= def.bold;
-			italic ??= def.italic;
-			current = def.parent ?? undefined;
-		}
-		return { bold: bold ?? base.bold, italic: italic ?? base.italic };
+		const style = this.resolve(family, name);
+		return { bold: style.bold ?? base.bold, italic: style.italic ?? base.italic };
 	}
 
-	// Whether the style or one it builds on has this name.
-	inherits(family: string, name: string | undefined, ancestor: string): boolean {
-		const seen = new Set<string>();
-		let current = name;
-		while (current && !seen.has(current)) {
-			if (current === ancestor) return true;
-			seen.add(current);
-			current = this.styles.get(`${family}|${current}`)?.parent ?? undefined;
-		}
-		return false;
-	}
-
+	// A list's own style may define fewer levels than the list is nested
+	// (pandoc gives each nested list a style of its own), so the nearest level
+	// it does define applies.
 	listKind(name: string | undefined, level: number): ListKind {
-		return (name && this.lists.get(name)?.get(level)) || 'ul';
+		const levels = name ? this.lists.get(name) : undefined;
+		if (levels) {
+			for (let at = level; at >= 1; at--) {
+				const kind = levels.get(at);
+				if (kind) return kind;
+			}
+		}
+		return 'ul';
 	}
 }
 
@@ -323,8 +373,36 @@ type Run =
 
 type ImageResolver = (path: string) => string | null;
 
+// What one list has open while its items are written.
+type ListState = { open: ListKind | null; itemOpen: boolean };
+
+// Whether a list item holds a heading, directly or in a list inside it. Word
+// documents number their headings through a list, which LibreOffice keeps.
+function holdsHeading(item: XmlElement): boolean {
+	return elementChildren(item).some(
+		(c) =>
+			c.name === 'text:h' ||
+			(c.name === 'text:list' &&
+				elementChildren(c).some(
+					(i) => (i.name === 'text:list-item' || i.name === 'text:list-header') && holdsHeading(i)
+				))
+	);
+}
+
+// Whether a list item holds nothing but a list nested in it.
+function onlyNestedList(item: XmlElement): boolean {
+	const kids = elementChildren(item).filter((c) => !SKIP.has(c.name));
+	return (
+		kids.length > 0 &&
+		kids.every((c) => c.name === 'text:list') &&
+		item.children.every((c) => typeof c !== 'string' || c.trim() === '')
+	);
+}
+
 class Converter {
 	private notes: string[] = [];
+	// Pictures and embedded objects that could not be brought in.
+	missedPictures = 0;
 	// Plain fields, not parameter properties: the import worker runs this file
 	// through Node's type stripping, which does not support them.
 	private styles: Styles;
@@ -344,11 +422,7 @@ class Converter {
 		return out.join('');
 	}
 
-	private blocks(
-		element: XmlElement,
-		out: string[],
-		list: { listStyle: string | undefined; listLevel: number }
-	) {
+	private blocks(element: XmlElement, out: string[], list: ListContext) {
 		for (const node of element.children) {
 			if (typeof node === 'string') {
 				if (node.trim() !== '') out.push(`<p>${escapeHtml(node)}</p>`);
@@ -358,48 +432,34 @@ class Converter {
 		}
 	}
 
-	private block(
-		el: XmlElement,
-		out: string[],
-		list: { listStyle: string | undefined; listLevel: number }
-	) {
+	private block(el: XmlElement, out: string[], list: ListContext) {
 		if (SKIP.has(el.name)) return;
 		switch (el.name) {
 			case 'text:h': {
 				const level = Math.min(6, Math.max(1, Number(el.attrs['text:outline-level']) || 1));
 				const after: string[] = [];
-				// Formatting is left off headings, so their text reads as a title.
 				const html = this.inline(el, null, after);
 				out.push(`<h${level}>${html}</h${level}>`, ...after);
 				return;
 			}
 			case 'text:p': {
+				const style = this.styles.resolve('paragraph', el.attrs['text:style-name']);
+				if (style.hidden) return;
 				const after: string[] = [];
-				const base = this.styles.format('paragraph', el.attrs['text:style-name'], {
-					bold: false,
-					italic: false
-				});
-				const html = this.inline(el, base, after);
+				const html = this.inline(
+					el,
+					{ bold: style.bold ?? false, italic: style.italic ?? false },
+					after
+				);
 				// An empty paragraph in the "Horizontal Line" style is a drawn
 				// divider, which manuscripts use as a scene break.
-				const divider =
-					html === '' &&
-					this.styles.inherits('paragraph', el.attrs['text:style-name'], 'Horizontal_20_Line');
-				out.push(divider ? '<hr>' : `<p>${html}</p>`, ...after);
+				out.push(style.divider && html === '' ? '<hr>' : `<p>${html}</p>`, ...after);
 				return;
 			}
 			case 'text:list': {
-				const listStyle = el.attrs['text:style-name'] ?? list.listStyle;
-				const level = list.listLevel + 1;
-				const tag = this.styles.listKind(listStyle, level);
-				out.push(`<${tag}>`);
-				for (const item of elementChildren(el)) {
-					if (item.name !== 'text:list-item' && item.name !== 'text:list-header') continue;
-					out.push('<li>');
-					this.blocks(item, out, { listStyle, listLevel: level });
-					out.push('</li>');
-				}
-				out.push(`</${tag}>`);
+				const state: ListState = { open: null, itemOpen: false };
+				this.listItems(el, out, this.nested(el, list), state);
+				this.closeList(out, state);
 				return;
 			}
 			case 'table:table': {
@@ -422,6 +482,51 @@ class Converter {
 		}
 	}
 
+	private nested(list: XmlElement, outer: ListContext): ListContext {
+		return {
+			listStyle: list.attrs['text:style-name'] ?? outer.listStyle,
+			listLevel: outer.listLevel + 1
+		};
+	}
+
+	private closeList(out: string[], state: ListState) {
+		if (state.itemOpen) out.push('</li>');
+		if (state.open) out.push(`</${state.open}>`);
+		state.itemOpen = false;
+		state.open = null;
+	}
+
+	// Writes a list's items into the list `state` has open. A numbered
+	// heading comes out of the list, so it still reads as a heading. An item
+	// holding only a nested list continues the item before it, as it shows on
+	// the page; with no item before it, its items join this list.
+	private listItems(el: XmlElement, out: string[], list: ListContext, state: ListState) {
+		for (const item of elementChildren(el)) {
+			if (item.name !== 'text:list-item' && item.name !== 'text:list-header') continue;
+			if (holdsHeading(item)) {
+				this.closeList(out, state);
+				this.blocks(item, out, list);
+				continue;
+			}
+			if (onlyNestedList(item)) {
+				for (const inner of elementChildren(item)) {
+					if (inner.name !== 'text:list') continue;
+					if (state.itemOpen) this.block(inner, out, list);
+					else this.listItems(inner, out, this.nested(inner, list), state);
+				}
+				continue;
+			}
+			if (!state.open) {
+				state.open = this.styles.listKind(list.listStyle, list.listLevel);
+				out.push(`<${state.open}>`);
+			}
+			if (state.itemOpen) out.push('</li>');
+			out.push('<li>');
+			state.itemOpen = true;
+			this.blocks(item, out, list);
+		}
+	}
+
 	private tableRows(el: XmlElement, out: string[]) {
 		for (const node of elementChildren(el)) {
 			if (SKIP.has(node.name)) continue;
@@ -441,25 +546,28 @@ class Converter {
 		}
 	}
 
-	// A paragraph's content as HTML. Runs that share formatting are joined
-	// before wrapping, since office suites split text into many spans that
-	// look the same, and "*a**b*" would not read back as one emphasis. Blocks
-	// found inside (a text box) go to `after`, to follow the paragraph.
-	// A null base leaves bold and italic off.
+	// A paragraph's content as HTML. Blocks found inside (a text box) go to
+	// `after`, to follow the paragraph. A null base marks a heading: it starts
+	// plain, and a line break in it becomes a space, so it stays one line.
 	private inline(el: XmlElement, base: Format | null, after: string[]): string {
 		const runs: Run[] = [];
-		const plain = base === null;
+		const heading = base === null;
+		const text = (value: string, format: Format, href: string | null) =>
+			runs.push({ kind: 'text', text: value, ...format, href });
 		const walk = (node: XmlNode, format: Format, href: string | null) => {
 			if (typeof node === 'string') {
-				runs.push({ kind: 'text', text: node, ...format, href });
+				text(node, format, href);
 				return;
 			}
 			if (SKIP.has(node.name)) return;
 			switch (node.name) {
 				case 'text:span': {
-					const next = plain
-						? format
-						: this.styles.format('text', node.attrs['text:style-name'], format);
+					const style = this.styles.resolve('text', node.attrs['text:style-name']);
+					if (style.hidden) return;
+					const next = {
+						bold: style.bold ?? format.bold,
+						italic: style.italic ?? format.italic
+					};
 					for (const c of node.children) walk(c, next, href);
 					return;
 				}
@@ -471,10 +579,17 @@ class Converter {
 				}
 				case 'text:s':
 				case 'text:tab':
-					runs.push({ kind: 'text', text: ' ', ...format, href });
+					text(' ', format, href);
 					return;
 				case 'text:line-break':
-					runs.push({ kind: 'html', html: '<br>' });
+					if (heading) text(' ', format, href);
+					else runs.push({ kind: 'html', html: '<br>' });
+					return;
+				case 'text:ruby-text':
+					// The reading aid printed above the base text, kept beside it.
+					text(' (', format, href);
+					for (const c of node.children) walk(c, format, href);
+					text(')', format, href);
 					return;
 				case 'text:note': {
 					const body = child(node, 'text:note-body');
@@ -504,17 +619,23 @@ class Converter {
 	}
 
 	private image(frame: XmlElement): string | null {
+		const kids = elementChildren(frame);
 		const alt = textContent(child(frame, 'svg:title')) || textContent(child(frame, 'svg:desc'));
-		// A frame can hold the same picture in several formats; the first
-		// bitmap is preferred over a vector copy.
-		const candidates = elementChildren(frame)
+		// A frame can hold the same picture in several formats; a bitmap is
+		// preferred over a vector copy.
+		const candidates = kids
 			.filter((c) => c.name === 'draw:image' && c.attrs['xlink:href'])
 			.map((c) => c.attrs['xlink:href'])
+			.filter((href) => !OBJECT_REPLACEMENT.test(href))
 			.sort((a, b) => Number(/\.svgz?$/i.test(a)) - Number(/\.svgz?$/i.test(b)));
 		for (const href of candidates) {
 			const src = this.resolveImage(href);
 			if (src) return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`;
 		}
+		const hasPicture = kids.some(
+			(c) => c.name === 'draw:image' || c.name === 'draw:object' || c.name === 'draw:object-ole'
+		);
+		if (hasPicture) this.missedPictures++;
 		return null;
 	}
 }
@@ -531,53 +652,60 @@ function textContent(el: XmlElement | undefined): string {
 	return text.replace(/\s+/g, ' ').trim();
 }
 
+type Tag = 'a' | 'em' | 'strong';
+const TAG_ORDER: Tag[] = ['a', 'em', 'strong'];
+
+// Joins runs into HTML. Office suites split text into many spans that look
+// the same, so the formatting is followed as a set of open tags rather than
+// wrapped run by run: a tag stays open while the text keeps it, and bold
+// inside italic nests inside the italic. "*a**b*" or "*She* ***never****.*"
+// would not read back as the writer's emphasis.
 function joinRuns(runs: Run[]): string {
 	let html = '';
-	let k = 0;
-	while (k < runs.length) {
-		const run = runs[k];
+	const open: { tag: Tag; href: string | null }[] = [];
+	const close = (depth: number) => {
+		while (open.length > depth) html += `</${open.pop()!.tag}>`;
+	};
+	for (const run of runs) {
 		if (run.kind === 'html') {
 			html += run.html;
-			k++;
 			continue;
 		}
-		let text = run.text;
-		k++;
-		for (;;) {
-			const next = runs[k];
-			if (
-				next?.kind !== 'text' ||
-				next.bold !== run.bold ||
-				next.italic !== run.italic ||
-				next.href !== run.href
-			)
-				break;
-			text += next.text;
-			k++;
+		// Text that is only spaces changes no formatting.
+		if (run.text.trim() !== '') {
+			const wanted = (tag: Tag, href: string | null) =>
+				tag === 'a'
+					? run.href !== null && run.href === href
+					: run[tag === 'em' ? 'italic' : 'bold'];
+			const keep = open.findIndex((o) => !wanted(o.tag, o.href));
+			if (keep !== -1) close(keep);
+			for (const tag of TAG_ORDER) {
+				if (open.some((o) => o.tag === tag) || !wanted(tag, run.href)) continue;
+				html += tag === 'a' ? `<a href="${escapeHtml(run.href!)}">` : `<${tag}>`;
+				open.push({ tag, href: tag === 'a' ? run.href : null });
+			}
 		}
-		let piece = escapeHtml(text);
-		if (text.trim() !== '') {
-			if (run.italic) piece = `<em>${piece}</em>`;
-			if (run.bold) piece = `<strong>${piece}</strong>`;
-			if (run.href) piece = `<a href="${escapeHtml(run.href)}">${piece}</a>`;
-		}
-		html += piece;
+		html += escapeHtml(run.text);
 	}
+	close(0);
 	return html;
 }
 
-// The body of an OpenDocument text file as HTML. styles.xml, when present,
-// holds the named styles that automatic styles in content.xml build on.
+// The body of an OpenDocument text file as HTML, with the number of pictures
+// and embedded objects it could not bring in. styles.xml, when present, holds
+// the named styles that automatic styles in content.xml build on.
 export function odtToHtml(
 	contentXml: string,
 	stylesXml: string | null,
 	resolveImage: ImageResolver
-): string {
+): { html: string; missedPictures: number } {
 	const content = parseXml(contentXml);
-	const text = child(child(content, 'office:body'), 'office:text');
-	if (content.name !== 'office:document-content' || !text) {
-		throw new XmlError('Not an OpenDocument text');
+	const body = child(content, 'office:body');
+	if (content.name !== 'office:document-content' || !body) {
+		throw new XmlError('Not an OpenDocument file');
 	}
+	const text = child(body, 'office:text');
+	if (!text) throw new OdtNotText();
 	const styles = new Styles();
 	if (stylesXml !== null) {
 		const named = parseXml(stylesXml);
@@ -585,7 +713,9 @@ export function odtToHtml(
 		styles.add(child(named, 'office:automatic-styles'));
 	}
 	styles.add(child(content, 'office:automatic-styles'));
-	return new Converter(styles, resolveImage).document(text);
+	const converter = new Converter(styles, resolveImage);
+	const html = converter.document(text);
+	return { html, missedPictures: converter.missedPictures };
 }
 
 // Title and author from meta.xml.

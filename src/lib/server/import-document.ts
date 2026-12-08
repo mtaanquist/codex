@@ -13,9 +13,9 @@ import {
 	type DocBlock
 } from '../import-document-structure';
 import type { ImportedAsset, ImportedFreeformNote, ImportPlan } from '../import-markdown';
-import { extensionFor } from './media-types';
+import { extensionFor, sniffImageType } from './media-types';
 import { decodeCharRefs, parseAo3Bodies, type Ao3Work } from './import-ao3';
-import { odtMetadata, odtToHtml, XmlError, XmlTooDeep } from './import-odt';
+import { odtMetadata, odtToHtml, OdtNotText, XmlError, XmlTooDeep } from './import-odt';
 
 // Builds an ImportPlan from a Word (.docx), OpenDocument (.odt) or EPUB (.epub) manuscript: convert
 // the document to markdown blocks, let detectStructure guess chapters and
@@ -453,13 +453,17 @@ async function parseOdt(bytes: Uint8Array, filename: string): Promise<ImportPlan
 
 	const assets: ImportedAsset[] = [];
 	const assetPaths = new Map<string, string>();
+	// Only pictures in a format Codex stores are taken, named by what their
+	// bytes are; the metafile formats office suites also use are left out.
 	const resolveImage = (href: string) => {
 		const resolved = posixResolve('', decodePath(href));
 		const data = entries[resolved];
 		if (!data) return null;
 		let path = assetPaths.get(resolved);
 		if (!path) {
-			const ext = resolved.slice(resolved.lastIndexOf('.') + 1).toLowerCase() || 'bin';
+			const type = sniffImageType(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+			if (!type) return null;
+			const ext = extensionFor(type);
 			const id = randomUUID();
 			path = `${id}.${ext}`;
 			assets.push({ id, path, bytes: data });
@@ -468,16 +472,29 @@ async function parseOdt(bytes: Uint8Array, filename: string): Promise<ImportPlan
 		return `assets/${path}`;
 	};
 
-	let html: string;
+	let converted: ReturnType<typeof odtToHtml>;
 	try {
-		html = odtToHtml(strFromU8(content), styles ? strFromU8(styles) : null, resolveImage);
+		converted = odtToHtml(strFromU8(content), styles ? strFromU8(styles) : null, resolveImage);
 	} catch (err) {
 		if (err instanceof XmlTooDeep) throw new DocumentImportError(NESTED_TOO_DEEPLY);
+		if (err instanceof OdtNotText) {
+			throw new DocumentImportError(
+				'This OpenDocument file is not a text document. Only text documents can be imported.'
+			);
+		}
 		if (err instanceof XmlError) throw new DocumentImportError(ODT_UNREADABLE);
 		throw err;
 	}
 
-	const { chapters, problems } = detectStructure(htmlToBlocks(html, newBudget()));
+	const { chapters, problems } = detectStructure(htmlToBlocks(converted.html, newBudget()));
+	if (converted.missedPictures > 0) {
+		const n = converted.missedPictures;
+		problems.push(
+			n === 1
+				? 'One picture or embedded object (such as a formula or chart) is in a format Codex cannot show and was left out.'
+				: `${n} pictures or embedded objects (such as formulas or charts) are in a format Codex cannot show and were left out.`
+		);
+	}
 	const core = meta ? readOdtMetadata(meta) : { title: null, author: null };
 	return buildPlan(core.title ?? fileStem(filename), core.author, chapters, assets, problems);
 }
