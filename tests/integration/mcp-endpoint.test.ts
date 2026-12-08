@@ -686,7 +686,10 @@ describe('the protocol', () => {
 		};
 		await db
 			.update(universes)
-			.set({ assistantPreferences: { quoteMarks: 'single', filterVerbs: 'leave' } })
+			.set({
+				assistantPreferences: { quoteMarks: 'single', filterVerbs: 'leave' },
+				styleSheet: 'grey, not gray'
+			})
 			.where(eq(universes.id, alice.universeId));
 		await db
 			.update(stories)
@@ -706,7 +709,10 @@ describe('the protocol', () => {
 		expect(own).toContain('present tense');
 		expect(own).toContain('Leave them alone');
 		expect(own).toContain('I overuse "just".');
-		expect(own).toContain("--- the writer's style sheet ---\nfirebolt, one word");
+		const universeSheet = own.indexOf("--- the universe's style sheet ---\ngrey, not gray\n");
+		const storySheet = own.indexOf("--- this story's style sheet ---\nfirebolt, one word\n");
+		expect(universeSheet).toBeGreaterThan(-1);
+		expect(storySheet).toBeGreaterThan(universeSheet);
 		expect(
 			await get({ universeId: alice.universeId, sceneId: alice.sceneId, brief: 'b' }, 'draft')
 		).toContain('present tense. Keep to it.');

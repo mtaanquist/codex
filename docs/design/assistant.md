@@ -1330,8 +1330,9 @@ These cut across the surfaces and the architecture.
   the same way as the notes (`styleSheetLine`). With a sheet set, the pattern
   survey's "not spelling" rule excepts words written against it. Each sheet
   joins the review run's settings key (`reviewSettingsKey`) only when set, so
-  a changed sheet starts a capped run over, like any preference. Drafts and `/write` do not carry
-  it. It is edited in its own settings section ("Style sheet") beside the
+  a changed sheet starts a capped run over, like any preference. Drafts, `/write` and the
+  continuity (cross-scene) review do not carry it; the pattern survey covers
+  terms written against it across scenes. It is edited in its own settings section ("Style sheet") beside the
   Assistant preferences, shown under the same condition
   (`assistantPreferencesShown`). Exports write `style-sheet` in story.md and
   universe.md as one JSON-quoted line; the story import reads it back. Not

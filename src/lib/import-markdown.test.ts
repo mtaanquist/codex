@@ -7,6 +7,7 @@ import {
 	StoryZipError
 } from './import-markdown';
 import { overlappingStoredZip } from '../../tests/zip-fixtures';
+import { MAX_STYLE_SHEET } from './assistant-preferences';
 
 const ASSET_ID = '0b154c2d-13ef-4f3c-9a85-2f1c0a9d8e11';
 
@@ -120,7 +121,7 @@ describe('parseStoryZip', () => {
 					'assistant-preferences:',
 					'  - "tense: future"',
 					`assistant-notes: "${'x'.repeat(1001)}"`,
-					`style-sheet: "${'x'.repeat(4001)}"`,
+					`style-sheet: "${'x'.repeat(MAX_STYLE_SHEET + 1)}"`,
 					'---',
 					''
 				].join('\n')
