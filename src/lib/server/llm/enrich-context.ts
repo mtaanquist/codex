@@ -478,13 +478,14 @@ export async function relatedPassages(
 		);
 		return pickRelated(chunks, opts.exclude, opts.budgetTokens, opts.passageTokens);
 	} catch (err) {
-		// A stopped run is not a failure worth a warning; running out of time is.
+		// A stopped run is not a failure worth a warning; running out of time is,
+		// and so is an abort from anywhere else (a dropped socket, say), so the
+		// caller stops asking a server that is not answering.
 		const expected =
 			err instanceof EmbeddingsDisabledError ||
 			err instanceof SpendCapError ||
 			err instanceof ModelChangedError ||
-			opts.signal?.aborted === true ||
-			(timeout?.aborted !== true && err instanceof Error && err.name === 'AbortError');
+			opts.signal?.aborted === true;
 		if (!expected) {
 			logEvent('warn', `assistant.${opts.feature ?? 'enrich'}_related_failed`, {
 				userId: opts.userId,

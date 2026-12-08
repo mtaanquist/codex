@@ -473,11 +473,29 @@ export const REVIEW_RELATED_HEADING =
 export const REVIEW_RELATED_END =
 	'That is the end of the passages. Your task is unchanged: review the text under review as asked above, and leave notes only on it.';
 
-// One passage between its markers, as the block sends it.
+// A line of passage text that could pass for one of the markers around it.
+const MARKER_LINE = /^\s*(\[\s*(passage from|end of passage)\b|that is the end of the passages\b)/i;
+
+// A title as it goes inside the quotes of the opening marker: one line, with
+// no double quote to close them early.
+function markerTitle(text: string): string {
+	return text.replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+}
+
+// One passage between its markers, as the block sends it (and as its cost is
+// counted). A marker-shaped line in the body goes in parentheses, so the
+// passage cannot close its own wrapper.
 export function relatedPassageText(p: RelatedPassage): string {
-	const title = (p.title ?? '').trim() || 'Untitled scene';
-	const story = p.storyTitle.trim() || 'Untitled story';
-	return `[Passage from "${story}", scene "${title}"]\n${p.bodyMd.trim()}\n[End of passage]`;
+	const title = markerTitle(p.title ?? '') || 'Untitled scene';
+	const story = markerTitle(p.storyTitle) || 'Untitled story';
+	const body = p.bodyMd
+		.trim()
+		.split('\n')
+		.map((line) =>
+			MARKER_LINE.test(line) ? `(${line.trim().replace(/^\[/, '').replace(/\]$/, '')})` : line
+		)
+		.join('\n');
+	return `[Passage from "${story}", scene "${title}"]\n${body}\n[End of passage]`;
 }
 
 export function relatedPassagesBlock(passages: RelatedPassage[]): string {
