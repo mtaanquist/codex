@@ -10,6 +10,22 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Copy editing prompt fixes from staging review round 2 (2026-12-08,
+`fix/copyedit-round2-prompts` into `staging/assistant-copyedit`, #2328 to
+#2333). The style sheet no longer turns every dash lookalike into a hyphen:
+a lone dash or a pair keeps what was typed, so an entry about en dashes
+reaches the model with its en dash, and only a run of three or more (counting
+invisible characters between them) is spaced out as hyphens, which keeps a
+sheet from forging its fence. The habit notes keep the stricter rule (every
+lookalike becomes a hyphen), since nothing in them needs the exact dash. A
+queries-only first look is told to leave no notes when there is nothing to
+query, in place of the invitation to praise a strong scene. A General notes
+review no longer counts as overlapping a Fact queries review, which it does
+not cover. A queries-only run leaves the reasons setting out of its settings
+key, as its prompt states no reasons. The review window names fact queries
+in its full copyedit summary when they are ticked, and the help says a
+Fact-queries-only review skips the house style, habits and style sheet too.
+
 Reopen and undo, staging review round 1 (2026-12-08,
 `fix/copyedit-round1-reopen` into `staging/assistant-copyedit`, #2309, #2311).
 Placing accepted edits from their landings cost one full comparison per

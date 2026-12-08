@@ -198,9 +198,24 @@ export function hasStyleSheet(setting: PreferenceSetting): boolean {
 	return Boolean(setting.styleSheet || setting.universeStyleSheet);
 }
 
+// The sheet is fenced the same way, except that a lone dash or a pair keeps
+// what was typed: an entry such as "1990-1995, with an en dash" must
+// reach the model as written. Only a run of three or more dash lookalikes
+// (with any invisible characters between them) is spaced out as hyphens.
+const DASH_RUN = new RegExp(
+	`${DASH_LOOKALIKES.source}(?:[\\p{Cf}\\p{Mn}\\p{Me}]*${DASH_LOOKALIKES.source}){2,}`,
+	'gu'
+);
+
+function fencedSheetText(sheet: string): string {
+	return sheet.replace(DASH_RUN, (run) =>
+		Array.from(run.matchAll(DASH_LOOKALIKES), () => '-').join(' ')
+	);
+}
+
 const fencedSheet = (name: string, sheet: string) => [
 	`--- ${name} ---`,
-	fencedNotes(sheet),
+	fencedSheetText(sheet),
 	`--- end of ${name} ---`
 ];
 

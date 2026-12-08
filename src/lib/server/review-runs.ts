@@ -6,7 +6,7 @@ import { parseCategories, type PatternScope, type ReviewCategory } from '../revi
 import type { PreferenceSetting } from '../assistant-preferences.ts';
 import type { LanguageSetting } from '../writing-languages.ts';
 import { hintedNative } from './llm/prompts/language.ts';
-import { readsNative, readsWording } from './llm/prompts/review.ts';
+import { queriesOnly, readsNative, readsWording } from './llm/prompts/review.ts';
 
 // Progress storage for the background review job. The job writes its state as
 // it advances (one row per pg-boss job id), so the status endpoint can report
@@ -130,8 +130,15 @@ export function storyReviewSettingsKey(
 		reads ? settings.preferences : null,
 		readsNative(parsed, patterns),
 		reads ? settings.styleNotes : null,
-		// Only the sparing pass (no categories) states how much feedback.
-		parsed.length ? { ...settings.preferences, feedback: null } : settings.preferences,
+		// Only the sparing pass (no categories) states how much feedback, and a
+		// queries-only pass, which suggests no edits, states no reasons.
+		parsed.length
+			? {
+					...settings.preferences,
+					feedback: null,
+					...(queriesOnly(parsed) ? { editReasons: null } : {})
+				}
+			: settings.preferences,
 		parsed.includes('queries') ? (settings.established ?? false) : null
 	);
 }

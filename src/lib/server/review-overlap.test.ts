@@ -48,6 +48,10 @@ describe('overlappingReviews', () => {
 		expect(overlaps({ categories: [] }, { categories: ['mechanics'] })).toHaveLength(1);
 		expect(overlaps({ categories: ['mechanics'] }, { categories: [] })).toHaveLength(1);
 		expect(overlaps({ categories: ['queries'] }, { categories: ['lore'] })).toEqual([]);
+		// The general pass does not raise fact queries (#2332).
+		expect(overlaps({ categories: [] }, { categories: ['queries'] })).toEqual([]);
+		expect(overlaps({ categories: ['queries'] }, { categories: [] })).toEqual([]);
+		expect(overlaps({ categories: [] }, { categories: ['queries', 'prose'] })).toHaveLength(1);
 	});
 
 	it('counts a continuity check against lore only', () => {
