@@ -462,15 +462,20 @@ a story into it, and otherwise within about five minutes of its first scene
 text, or of you setting up embeddings for universes you already have. It does
 this once per universe, and it shows in "Background jobs" with Stop like any
 other indexing. It skips stories you turned the Assistant off for and anything
-in the trash. A universe large enough that indexing would send more than about
-50,000 tokens is not started on its own: it reads "Nothing indexed yet", and
-selecting Continue shows the estimate before anything is sent. If you stop an
-automatic index, or change your embeddings settings while it runs, the universe
-reads "Not finished" and waits for you to select Continue. If you delete a
-universe's index, it reads "Index deleted" and Codex does not index it again on
-its own; select Index when you want it back. If you had indexed any universe
-yourself before Codex started indexing on its own, the universes you had not
-indexed by then read "Index deleted". Select Index next to each one you want.
+in the trash.
+
+Codex does not start indexing on its own when the universes still waiting for
+their first index would together send more than about 50,000 tokens. They read
+"Not indexed": select Index next to each one you want, and for a large one you
+first see the estimate. Once what is left is under that amount, Codex indexes
+the rest on its own.
+
+If you stop an automatic index, or change your embeddings settings while it
+runs, the universe reads "Not finished", or "Nothing indexed yet" when it
+stopped before indexing any scene. Select Continue to carry on. A universe that
+reads "It will not be indexed on its own" is not indexed until you select
+Index. If you delete a universe's index, it reads that way too.
+
 To index a universe yourself, or to carry on one that stopped:
 
 1. Select Index next to a universe. For a large one you first see how many

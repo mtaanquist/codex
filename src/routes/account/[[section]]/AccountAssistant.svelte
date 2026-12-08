@@ -1240,7 +1240,9 @@
 		const of = `${formatNumber(index.indexed)} of ${formatNumber(index.scenes)} scene${pluralSuffix(index.scenes)} indexed`;
 		if (indexing(index.universeId)) return `Indexing: ${of}.`;
 		if (index.state === 'off') return 'Not indexed.';
-		if (index.state === 'deleted') return 'Index deleted. Select Index to build it again.';
+		if (index.state === 'deleted') {
+			return 'Not indexed. It will not be indexed on its own. Select Index to build it.';
+		}
 		// The buttons named below show only while embeddings are ready.
 		const ready = data.embeddings.ready;
 		if (index.state === 'model-changed') {

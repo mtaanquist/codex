@@ -278,20 +278,25 @@ up and ready (#2185): there is no setting of its own, it follows readiness.
 `reconcile-embeddings` every five minutes, for each universe
 `universesToAutoIndex` finds (a ready writer's live universe with scene text in
 a live, unmuted story of theirs, no `embedding_indexes` row, and not on the
-writer's deleted list), which covers a first scene and embeddings set up for
+writer's deleted list, and only while that writer's candidates together come
+to at most `EMBED_CONFIRM_TOKENS`, counted as the estimate counts them; over
+that none start and each reads "Not indexed" until the writer indexes enough
+of them by hand, a rule kept in `autoIndexWithinTotal`), which covers a first
+scene and embeddings set up for
 universes written before; and `runImport` (`queueAutoIndex` in `jobs.ts`), so
 an imported book starts at once. The sweep alone would be enough; the import
 call only saves the wait. `startAutoIndex` adds the index row
-under the users row held `FOR SHARE`, after checking the settings still match
+under the users row held `FOR SHARE` (giving up after two seconds, for the next
+sweep), after checking the settings still match
 the estimate's and the universe is not on the deleted list, then queues the
 universe job with the estimate's settings as `expect` and `auto: true`. A
 universe with nothing left to read (a story moved in from an indexed universe
 keeps its passages) is claimed and queued all the same, and its job only
 records the index as finished, so the sweep does not meet it again. A first
-index above `EMBED_CONFIRM_TOKENS` gets the row but no job, so it reads as
-`partial` with Continue, which shows the estimate first (with nothing indexed
-yet: "Nothing indexed yet. Select Continue to start."),
-the same hand-back upkeep uses. The worker checks an `auto` job's size again before it runs (after the
+index that grew above `EMBED_CONFIRM_TOKENS` between the candidate query and
+the claim gets the row but no job, so it reads as `partial` with Continue,
+which shows the estimate first (with nothing indexed yet: "Nothing indexed
+yet. Select Continue to start."), the same hand-back upkeep uses. The worker checks an `auto` job's size again before it runs (after the
 `expect` check, so a model change is reported as one) and hands it back the
 same way if a long story landed meanwhile, settling that job as failed with a
 reason that points at the estimate under Search index. The row is what makes each universe start on its own at most once:
@@ -303,16 +308,19 @@ Delete index records the universe in `users.llm_config.embeddingIndexDeleted`
 (a jsonb array of ids, pruned of universes that no longer exist; written before
 the rows go, so a start holding the users row either lands first and is deleted
 or sees the mark); the route cancels the universe's jobs again after the rows
-go, for one an automatic start queued in between. The list shows as state `deleted` ("Index deleted") on the
-account page, and Index takes the universe off it again. Writers who used Delete
+go, for one an automatic start queued in between. The list shows as state `deleted` on the account page, worded
+neutrally ("Not indexed. It will not be indexed on its own. Select Index to
+build it.") since settling below also puts never-indexed universes there, and
+Index takes the universe off it again. Writers who used Delete
 index before this shipped had nothing recorded, so the first time a ready
 writer without `users.llm_config.embeddingAutoIndexSince` is met
 (`settleAutoIndexStart` in `auto-index-start.ts`), a writer with any index row
 has every universe of theirs without one added to the deleted list, and the
 marker is set (the time, as text); a writer with no rows only gets the marker.
-They are met by their Index on the account page (inside its transaction,
-before the row goes in, so a new writer's own first Index does not put their
-other universes on the list) or by `universesToAutoIndex`, which the sweep and
+They are met by their Index or Delete index on the account page (inside its
+transaction, before any row goes in or out, so a new writer's own first Index
+does not put their other universes on the list, and a writer from before who
+deletes every index first is still settled as having indexed by hand) or by `universesToAutoIndex`, which the sweep and
 the import both call before any automatic row can go in. In the sweep a settle
 waits at most two seconds for the users row (`lock_timeout`), and one that
 fails leaves that writer for the next sweep without stopping the others. A model or server change
