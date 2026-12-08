@@ -51,7 +51,17 @@ unrelated one-off stories; spelling-only and prose-only passes send no passages
 on every tool round); the scene pass budget is a quarter of the context budget
 and the confirm round's is what the scene bodies leave; each passage sits
 between markers with a closing line restating the task; a stopped run no longer
-logs a warning from the passage search.
+logs a warning from the passage search. Review round 2 (`fix/round2-related`):
+the embed had only the run's signal, so a stalled embeddings server could hold
+each scene for the egress idle timeout; it now has `PASSAGE_EMBED_TIMEOUT_MS`,
+and the first failure or timeout turns the lookups off for the rest of the run
+(`RelatedRun.off`). `nearestChunks` dropped the excluded scenes only after its
+limit of 40, so a long scene could fill every slot; the exclusion moved into
+SQL, and a review takes one passage per scene and only current chunks. A stop
+during the lookup was swallowed and the request still sent, so the pass now
+checks the signal after it. The confirm round's leftover budget subtracts the
+block framing and skips the embed when not even one passage fits, and the
+estimate counts the passages.
 
 Review note count at the spend cap (2026-12-07, `fix/review-spend-cap-count`,
 #2190). A pass that the spend cap stopped part-way had its staged notes left

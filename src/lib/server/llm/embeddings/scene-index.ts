@@ -959,8 +959,14 @@ export async function nearestChunks(
 	scope: IndexScope,
 	query: { model: string; server: string; vector: number[] },
 	limit = 10,
-	// Only each scene's nearest passage, so one long scene cannot fill the list.
-	opts: { onePerScene?: boolean } = {}
+	opts: {
+		// Only each scene's nearest passage, so one long scene cannot fill the list.
+		onePerScene?: boolean;
+		// Scenes left out before the limit, so their passages do not take its slots.
+		excludeScenes?: readonly string[];
+		// Only passages embedded from the scene as it is now, not before an edit.
+		currentOnly?: boolean;
+	} = {}
 ): Promise<NearestChunk[]> {
 	if (query.vector.length === 0) return [];
 	const take = Math.max(1, Math.min(100, Math.floor(limit)));
@@ -969,6 +975,10 @@ export async function nearestChunks(
 	const order = opts.onePerScene
 		? sql`c.scene_id, distance, c.chunk_index`
 		: sql`distance, c.scene_id, c.chunk_index`;
+	const excluded = opts.excludeScenes?.length
+		? sql`and c.scene_id <> all(string_to_array(${opts.excludeScenes.join(',')}, ',')::uuid[])`
+		: sql``;
+	const current = opts.currentOnly ? sql`and c.scene_updated_at = s.updated_at` : sql``;
 	const { rows } = await db.execute<{
 		scene_id: string;
 		story_id: string;
@@ -990,6 +1000,8 @@ export async function nearestChunks(
 				and s.deleted_at is null
 				and c.model = ${query.model} and c.server = ${query.server}
 				and c.dimensions = ${query.vector.length}
+				${excluded}
+				${current}
 			order by ${order}
 		) nearest
 		order by distance, scene_id, chunk_index

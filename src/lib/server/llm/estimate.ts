@@ -49,6 +49,7 @@ import {
 	chapterPatternUnits,
 	readReviewSettings,
 	reviewTiers,
+	sceneRelatedTokens,
 	surveyBudgetTokens
 } from './scene-review.ts';
 import { storyIsLive } from '../universe-scope.ts';
@@ -274,6 +275,18 @@ export async function estimateStoryReview(
 
 	const tools = reviewerToolSpecs(resolved.config);
 	const toolTokens = tools ? estimateTokens(JSON.stringify(tools)) : 0;
+	// Passages found by meaning, on a pass that asks for them once the
+	// universe has a finished index, counted at the most they may take. The
+	// embeddings request for each scene is small and not counted.
+	const relatedTokens =
+		targets.length > 0
+			? await sceneRelatedTokens(db, {
+					userId: opts.userId,
+					storyId: opts.storyId,
+					categories,
+					contextWindow: modelContextWindow(resolved.config, 'reviewer')
+				})
+			: 0;
 	let sceneTokens = 0;
 	// The largest scene request as the spend cap counts it, for the over-cap
 	// warning. The task message's instructions are the same allowance as above.
@@ -294,12 +307,14 @@ export async function estimateStoryReview(
 			toolTokens +
 			TASK_MESSAGE_TOKENS +
 			preferenceTokens +
+			relatedTokens +
 			estimateTokens(delta?.text ?? '');
 		sceneTokens += tokens;
 		largestSceneCeiling = Math.max(
 			largestSceneCeiling,
 			capPromptTokens(persona, sceneSystem, (delta?.text ?? '') + preferenceText, tools) +
-				TASK_MESSAGE_TOKENS
+				TASK_MESSAGE_TOKENS +
+				relatedTokens
 		);
 	}
 

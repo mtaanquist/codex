@@ -950,6 +950,32 @@ describe('nearestChunks', () => {
 		expect(await nearestChunks(db, userId, { universeId }, query)).toEqual([]);
 		expect(await allChunks()).toEqual([]);
 	});
+
+	it('leaves excluded scenes out before the limit, and edited scenes when asked', async () => {
+		const own = await makeScene(storyId, 'Sea sea sea sea.');
+		const other = await makeScene(storyId, 'Sea and fire.', 1);
+		await enableEmbeddingIndex(db, userId, universeId);
+		await run();
+		const query = {
+			model: 'fake-embed',
+			server: 'custom http://embeddings.test',
+			vector: vectorOf('sea')
+		};
+		const ids = (rows: { sceneId: string }[]) => rows.map((r) => r.sceneId);
+		expect(ids(await nearestChunks(db, userId, { universeId }, query, 1))).toEqual([own]);
+		expect(
+			ids(await nearestChunks(db, userId, { universeId }, query, 1, { excludeScenes: [own] }))
+		).toEqual([other]);
+
+		await db
+			.update(scenes)
+			.set({ bodyMd: 'Fire.', updatedAt: new Date(Date.now() + 1000) })
+			.where(eq(scenes.id, own));
+		expect(ids(await nearestChunks(db, userId, { universeId }, query, 1))).toEqual([own]);
+		expect(
+			ids(await nearestChunks(db, userId, { universeId }, query, 1, { currentOnly: true }))
+		).toEqual([other]);
+	});
 });
 
 describe('keeping the index current', () => {
