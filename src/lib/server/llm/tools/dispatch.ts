@@ -55,6 +55,7 @@ import {
 	searchPassages
 } from './passages.ts';
 import { findTool } from './registry.ts';
+import { storyReadingOrder } from '../../series.ts';
 
 // Executes one tool call within an owner-scoped universe context. Read tools
 // query and return data across every story in the universe; write tools stage a
@@ -576,7 +577,7 @@ async function listStories(ctx: ToolContext): Promise<string> {
 				storyAssistantOn()
 			)
 		)
-		.orderBy(asc(stories.positionInSeries), asc(stories.createdAt));
+		.orderBy(storyReadingOrder());
 	const counts = rows.length
 		? await ctx.db
 				.select({ storyId: scenes.storyId, n: count() })

@@ -995,6 +995,13 @@
 			"when": 1796719233295,
 			"tag": "0141_last-scene",
 			"breakpoints": true
+		},
+		{
+			"idx": 142,
+			"version": "7",
+			"when": 1796748183885,
+			"tag": "0142_book-series",
+			"breakpoints": true
 		}
 	]
 }

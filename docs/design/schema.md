@@ -227,6 +227,18 @@ universes (
   updated_at      timestamptz not null
 )
 
+-- A named, ordered group of stories in one universe. Deleting one leaves its
+-- stories in the universe, outside any series.
+series (
+  id              uuid primary key,
+  universe_id     uuid references universes(id) on delete cascade not null,
+  owner_id        uuid references users(id) not null,
+  title           text not null,
+  description_md  text,
+  created_at      timestamptz not null,
+  updated_at      timestamptz not null
+)
+
 stories (
   id                  uuid primary key,
   universe_id         uuid references universes(id) not null,
@@ -235,7 +247,8 @@ stories (
   author              text,
   brief               text,
   description_md      text,
-  position_in_series  int,              -- null if standalone or unordered
+  series_id           uuid references series(id) on delete set null,  -- always a series of the story's own universe
+  position_in_series  int,              -- sort key within the series (gaps allowed); null when in no series
   visibility          text not null default 'private',  -- 'private' | 'unlisted' | 'public'
   is_adult            boolean not null default false,   -- author-flagged adult content; readers avoid it by default
   listed_in_browse    boolean not null default false,   -- the author's choice to show it on Browse; cleared when it leaves public
