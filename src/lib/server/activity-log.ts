@@ -111,6 +111,7 @@ export async function accountActivity(
 	// window (the count its first day is compared with), once per item that
 	// has a save in the window, then the last revision of each day in the
 	// window (its end-of-day count). Bodies are read only for the picked rows.
+	// Materialized so the planner cannot fold the baseline into the day rows.
 	const dayRows = await db.execute(sql`
 		with items as (${ownedItems(userId)}),
 		touched as materialized (
