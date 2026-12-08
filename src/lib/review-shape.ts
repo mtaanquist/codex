@@ -9,10 +9,14 @@
 export type ReviewLevel = 'scene' | 'chapter' | 'story';
 
 // The exhaustive review categories. An empty set is the sparing "general notes"
-// pass (a few high-value observations); all three together is the full copyedit,
-// which also runs the cross-scene consistency pass at story or multi-scene scope.
-export const REVIEW_CATEGORIES = ['mechanics', 'prose', 'lore'] as const;
+// pass (a few high-value observations); the three copyedit categories together
+// are the full copyedit, which also runs the cross-scene consistency pass at
+// story or multi-scene scope. Queries (real-world facts, anachronisms, quoted
+// material, and canon in an established setting) are opt-in on top: never part
+// of the full copyedit unless picked.
+export const REVIEW_CATEGORIES = ['mechanics', 'prose', 'lore', 'queries'] as const;
 export type ReviewCategory = (typeof REVIEW_CATEGORIES)[number];
+export const COPYEDIT_CATEGORIES: readonly ReviewCategory[] = ['mechanics', 'prose', 'lore'];
 
 // Narrows an unknown payload field to a clean, de-duplicated category list, in
 // canonical order, so an endpoint can trust whatever a client sends.
@@ -21,9 +25,9 @@ export function parseCategories(value: unknown): ReviewCategory[] {
 	return REVIEW_CATEGORIES.filter((category) => value.includes(category));
 }
 
-// All three categories selected: the full copyedit pass.
+// All three copyedit categories selected: the full copyedit pass.
 export function isFullReview(categories: ReviewCategory[]): boolean {
-	return REVIEW_CATEGORIES.every((category) => categories.includes(category));
+	return COPYEDIT_CATEGORIES.every((category) => categories.includes(category));
 }
 
 // The pattern pass a chapter or story review can add: look for habits that
@@ -55,5 +59,28 @@ export function runPatternScope(
 export const CATEGORY_LABELS: Record<ReviewCategory, string> = {
 	mechanics: 'spelling and grammar',
 	prose: 'prose and style',
-	lore: 'entities, continuity, and lore'
+	lore: 'entities, continuity, and lore',
+	queries: 'fact queries'
 };
+
+// Where a query comes from, so the writer can tell it apart from a
+// contradiction with their own lore. A query is a comment whose body opens
+// "Query (real world):" or "Query (canon):"; the label lives in the body, so it
+// round-trips through export and reads the same over MCP.
+export type QuerySource = 'real-world' | 'canon';
+
+export const QUERY_LABELS: Record<QuerySource, string> = {
+	'real-world': 'Real-world query',
+	canon: 'Canon query'
+};
+
+const QUERY_OPENING = /^\s*query\s*\(\s*(real[\s-]*world|canon)\s*\)\s*:?\s*/i;
+
+// The source of a query note and its text after the opening label; null
+// source for any other comment, whose body comes back untouched.
+export function splitQuery(body: string): { source: QuerySource | null; text: string } {
+	const match = QUERY_OPENING.exec(body);
+	if (!match) return { source: null, text: body };
+	const source: QuerySource = match[1].toLowerCase() === 'canon' ? 'canon' : 'real-world';
+	return { source, text: body.slice(match[0].length) };
+}

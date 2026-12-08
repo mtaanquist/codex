@@ -8,6 +8,7 @@ import {
 	entityCategories,
 	loreEntries,
 	notes,
+	reviewComments,
 	scenes,
 	stories,
 	universes,
@@ -15,6 +16,7 @@ import {
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { splitQuery } from '../../src/lib/review-shape';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-focus-test-secret';
 
@@ -374,5 +376,96 @@ describe('reviewStoryScenes categories', () => {
 			{ provider }
 		);
 		expect(seen).toHaveLength(1);
+	});
+});
+
+// #2274: queries are their own category, opt-in on top of the copyedit.
+describe('reviewStoryScenes queries', () => {
+	it('asks for real-world queries with the world kept, and no canon outside an established setting', async () => {
+		const storyId = await seedStory(1);
+		const { provider, seen } = recordingProvider();
+		await reviewStoryScenes(db, { userId, storyId, categories: ['queries'] }, { provider });
+		const user = userText(seen[0]);
+		expect(user).toContain('This is a fact queries pass.');
+		expect(user).toContain('Anachronisms');
+		expect(user).toContain('"Query (real world):"');
+		expect(user).not.toContain('"Query (canon):"');
+		// The world rides along, so a clash with the writer's own lore is not
+		// raised as a query.
+		expect(systemText(seen[0])).toContain('The bell tolls a betrayal.');
+	});
+
+	it('adds canon queries in an established setting', async () => {
+		await db
+			.update(universes)
+			.set({ establishedSetting: true })
+			.where(eq(universes.id, universeId));
+		const storyId = await seedStory(1);
+		const { provider, seen } = recordingProvider();
+		await reviewStoryScenes(db, { userId, storyId, categories: ['queries'] }, { provider });
+		const user = userText(seen[0]);
+		expect(user).toContain('"Query (canon):"');
+		expect(user).toContain('depart from canon on purpose');
+	});
+
+	it('keeps the cross-scene pass for a full copyedit with queries', async () => {
+		const storyId = await seedStory(2);
+		// An empty JSON array ends the survey after its single request.
+		const seen: ChatMessage[][] = [];
+		const provider: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				seen.push(req.messages);
+				return { content: '[]', toolCalls: [] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose', 'lore', 'queries'] },
+			{ provider }
+		);
+		expect(seen).toHaveLength(3);
+		expect(userText(seen[0])).toContain('full copyedit pass with fact queries');
+		expect(userText(seen[2])).toContain('survey stage of the cross-scene continuity pass');
+	});
+
+	it('stores a query as a comment whose label reads back', async () => {
+		const storyId = await seedStory(1);
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		const provider = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					{
+						id: 'q1',
+						name: 'leave_comment',
+						arguments: JSON.stringify({
+							sceneId: scene.id,
+							comment: 'Query (canon): In the source, the bell was cast after the flood.'
+						})
+					}
+				]
+			},
+			{ content: 'One query left.' }
+		]);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['queries'] },
+			{ provider }
+		);
+		expect(result.notes).toBe(1);
+		const [row] = await db
+			.select({ body: reviewComments.bodyMd, assistant: reviewComments.assistant })
+			.from(reviewComments);
+		expect(row.assistant).toBe(true);
+		expect(splitQuery(row.body)).toEqual({
+			source: 'canon',
+			text: 'In the source, the bell was cast after the flood.'
+		});
 	});
 });

@@ -369,6 +369,61 @@ describe('review categories', () => {
 		expect(message).toContain('filter verbs');
 		expect(message).toContain('Lore: contradictions');
 		expect(message).not.toContain('specific and sparing');
+		expect(message).not.toContain('Query (');
+	});
+
+	// #2274: queries are comments with a source label, and canon only where
+	// the universe is an established setting.
+	it('a queries pass asks for labelled comments, never edits', () => {
+		const queries = buildReviewMessage(scene, [], ['queries']);
+		expect(queries).toContain('This is a fact queries pass.');
+		expect(queries).toContain('- Real-world facts:');
+		expect(queries).toContain('- Anachronisms:');
+		expect(queries).toContain('- Quoted material that may need permission:');
+		expect(queries).toContain('leave_comment, never suggest_edit, opening "Query (real world):"');
+		expect(queries).toContain("A clash with the writer's own world is lore, not a query.");
+		expect(queries).not.toContain('- Canon:');
+		expect(queries).not.toContain('Query (canon)');
+		expect(queries).not.toContain('Lore: contradictions');
+	});
+
+	it('adds canon queries in an established setting, worded for a fan work', () => {
+		const canon = buildReviewMessage(
+			scene,
+			[],
+			['queries'],
+			false,
+			false,
+			IN_CONTEXT,
+			NO_LANGUAGE,
+			NO_PREFERENCES,
+			{},
+			true
+		);
+		expect(canon).toContain('- Canon:');
+		expect(canon).toContain('"Query (canon):"');
+		expect(canon).toContain('a fan work may depart from canon on purpose');
+		// The established flag changes nothing outside a queries pass.
+		const lore = (established: boolean) =>
+			buildReviewMessage(
+				scene,
+				[],
+				['lore'],
+				false,
+				false,
+				IN_CONTEXT,
+				NO_LANGUAGE,
+				NO_PREFERENCES,
+				{},
+				established
+			);
+		expect(lore(true)).toBe(lore(false));
+	});
+
+	it('names queries on top of a full copyedit', () => {
+		const message = buildReviewMessage(scene, [], ['mechanics', 'prose', 'lore', 'queries']);
+		expect(message).toContain('This is a full copyedit pass with fact queries.');
+		expect(message).toContain('- Anachronisms:');
 	});
 });
 

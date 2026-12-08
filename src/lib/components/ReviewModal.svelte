@@ -21,6 +21,7 @@
 	} from '#lib/assistant-actions';
 	import {
 		coversProse,
+		isFullReview,
 		REVIEW_CATEGORIES,
 		type PatternScope,
 		type ReviewCategory,
@@ -224,7 +225,8 @@
 	let picked = $state<Record<ReviewCategory, boolean>>({
 		mechanics: false,
 		prose: false,
-		lore: false
+		lore: false,
+		queries: false
 	});
 	// The pattern pass: one note per habit that repeats across a chapter, with
 	// the edits that fix it linked to the note.
@@ -270,7 +272,7 @@
 			const available = levels.map((l) => l.id);
 			level = requested && available.includes(requested) ? requested : (available[0] ?? 'story');
 			general = true;
-			picked = { mechanics: false, prose: false, lore: false };
+			picked = { mechanics: false, prose: false, lore: false, queries: false };
 			findPatterns = false;
 			patternReach = 'chapter';
 			wholeBook = 'unavailable';
@@ -295,10 +297,15 @@
 			: undefined
 	);
 
-	const CATEGORY_OPTIONS: { id: ReviewCategory; label: string }[] = [
+	const CATEGORY_OPTIONS: { id: ReviewCategory; label: string; hint?: string }[] = [
 		{ id: 'mechanics', label: 'Spelling and grammar' },
 		{ id: 'prose', label: 'Prose and style' },
-		{ id: 'lore', label: 'Entities and lore' }
+		{ id: 'lore', label: 'Entities and lore' },
+		{
+			id: 'queries',
+			label: 'Fact queries',
+			hint: 'real-world facts, period details, quoted lyrics or poems, and canon in an established setting'
+		}
 	];
 
 	// Asks what the run would send before queueing it. An estimate that fails
@@ -633,14 +640,17 @@
 						{#each CATEGORY_OPTIONS as option (option.id)}
 							<label class="choice">
 								<input type="checkbox" bind:checked={picked[option.id]} />
-								<span>{option.label}</span>
+								<span>
+									{option.label}
+									{#if option.hint}<span class="choice-hint">{option.hint}</span>{/if}
+								</span>
 							</label>
 						{/each}
 						<p class="rm-note">
 							{#if categories.length === 0}
 								The Assistant leaves a few high-value notes.
-							{:else if categories.length === REVIEW_CATEGORIES.length}
-								A full copyedit: every category, plus a cross-scene consistency pass.
+							{:else if isFullReview(categories)}
+								A full copyedit of spelling, prose and lore, plus a cross-scene consistency pass.
 							{:else}
 								An exhaustive pass over the categories you picked.
 							{/if}

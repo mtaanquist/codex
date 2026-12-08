@@ -5,6 +5,7 @@ import type { BearerIdentity } from './oauth.ts';
 import { buildMcpPrompt, mcpPrompts, type McpPrompt } from './prompts.ts';
 import { workLanguage } from '../language.ts';
 import { workPreferences } from '../assistant-preferences.ts';
+import { workEstablished } from '../llm/context/sources.ts';
 import { callMcpTool, mcpTools } from './tools.ts';
 import { passageSearchReady } from '../llm/tools/passages.ts';
 import { PASS_CARD_HTML, PASS_CARD_MIME, PASS_CARD_URI } from './pass-card.ts';
@@ -118,7 +119,8 @@ function buildServer(connection: ServedConnection): McpServer {
 				const text = buildMcpPrompt(prompt.name, args, {
 					permissions: identity.permissions,
 					language: await workLanguage(connection.db, identity.userId, args),
-					preferences: await workPreferences(connection.db, identity.userId, args)
+					preferences: await workPreferences(connection.db, identity.userId, args),
+					established: await workEstablished(connection.db, identity.userId, args)
 				});
 				return { messages: [{ role: 'user', content: { type: 'text', text } }] };
 			}

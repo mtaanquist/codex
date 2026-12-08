@@ -33,6 +33,10 @@ Write your own version as the lore entry. If your campaign burned down a canon i
 
 This is why the two parts work together. The switch tells the Assistant the world has a canon it may know; the lore tells it what is true in yours.
 
+## Asking for canon queries
+
+To have a review check your story against the published canon as well as your lore, tick **Fact queries** in the review window (see [Reviewing](/docs/reviewing)). In an established setting, the Assistant then leaves a comment labelled **Canon query** wherever your story seems to differ from the canon it knows: a character, a place, the timeline, or how the setting's magic or technology works. These are questions, not corrections. If you changed the canon on purpose, resolve the comment, and write your version into your lore so the Assistant knows it is yours.
+
 ## Letting Claude look things up
 
 On the Claude provider there is one more option, off unless you turn it on: "Let the assistant search the web", on your account's Assistant page. With it on, Claude may search when it reviews your work or answers you in the side panel, in a universe you have marked as an established setting, so it can check a detail rather than rely on what it happens to remember. It never searches while writing inline suggestions or drafting a passage, where waiting on a search would be worse than the answer is worth, nor for summaries and other upkeep done by the Background work role. A chapter or whole-story review can search, even though it runs in the background.

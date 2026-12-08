@@ -105,10 +105,13 @@ export function newestNotesWithin(notes: PriorNote[], budgetTokens: number): Pri
 // told to be sparing still finds the small mechanical errors and then declines
 // to report them.
 // A habit the writer left alone drops out of its line.
+// Queries are comments, never edits, each opening with its source label (see
+// splitQuery in review-shape); canon only in an established setting.
 const categoryLines = (
 	source: WorldSource,
 	language: LanguageSetting,
-	preferences: PreferenceSetting
+	preferences: PreferenceSetting,
+	established: boolean
 ): Record<ReviewCategory, string[]> => ({
 	mechanics: [
 		'- Spelling and typos, including doubled or missing words.',
@@ -150,13 +153,26 @@ const categoryLines = (
 		`- Characterisation: behaviour or voice that contradicts what ${source.establishes} about a character.`,
 		`- Lore: contradictions with the established world, places, and history ${source.where}.`,
 		'- Physical continuity within the scene: who is present, who sits or stands, what is in whose hand, the time of day and the light.'
+	],
+	queries: [
+		'- Real-world facts: dates, places, distances, and how real things work, in a story set in our world.',
+		'- Anachronisms: a word, object, or idiom that does not fit the period.',
+		'- Quoted material that may need permission: song lyrics, poems, epigraphs.',
+		established
+			? '- Canon: characters, places, timeline, and how magic or technology works in the published setting the story is set in.'
+			: '',
+		`- Raise each query with leave_comment, never suggest_edit, opening "Query (real world):"${established ? ' or, for canon, "Query (canon):" and asking rather than correcting, since a fan work may depart from canon on purpose' : ''}. If you can search the web, check a query before raising it. A clash with the writer's own world is lore, not a query.`
 	]
 });
 
 // The intro sentence for an exhaustive pass: a fixed line for the full copyedit,
 // otherwise the selected category labels joined into one phrase.
 function passIntro(categories: ReviewCategory[]): string {
-	if (isFullReview(categories)) return 'This is a full copyedit pass.';
+	if (isFullReview(categories)) {
+		return categories.includes('queries')
+			? `This is a full copyedit pass with ${CATEGORY_LABELS.queries}.`
+			: 'This is a full copyedit pass.';
+	}
 	const labels = REVIEW_CATEGORIES.filter((c) => categories.includes(c)).map(
 		(c) => CATEGORY_LABELS[c]
 	);
@@ -171,9 +187,10 @@ function focusInstruction(
 	categories: ReviewCategory[],
 	source: WorldSource,
 	language: LanguageSetting,
-	preferences: PreferenceSetting
+	preferences: PreferenceSetting,
+	established: boolean
 ): string {
-	const all = categoryLines(source, language, preferences);
+	const all = categoryLines(source, language, preferences, established);
 	const lines = REVIEW_CATEGORIES.filter((c) => categories.includes(c)).flatMap((c) => all[c]);
 	// Slips from the writer's native language are a matter of wording, so the
 	// passes that read the wording look for them.
@@ -285,7 +302,10 @@ export function buildReviewMessage(
 	// the stopped passes is still open, so this pass carries on from it.
 	// stopped: the last pass stopped, whether or not one is. turnedDown: notes
 	// from the stopped passes the writer has rejected or resolved.
-	followUp: { carryOn?: boolean; stopped?: boolean; turnedDown?: PriorNote[] } = {}
+	followUp: { carryOn?: boolean; stopped?: boolean; turnedDown?: PriorNote[] } = {},
+	// The universe is an established published setting: a queries pass also
+	// checks the source canon.
+	established = false
 ): string {
 	const { carryOn = false, turnedDown = [] } = followUp;
 	const title = (scene.title ?? '').trim();
@@ -310,7 +330,7 @@ export function buildReviewMessage(
 			: patternWithoutTool(preferences),
 		sparing
 			? feedbackLine(preferences, source.where)
-			: focusInstruction(categories, source, language, preferences),
+			: focusInstruction(categories, source, language, preferences, established),
 		contentLimitsLine(preferences, 'check'),
 		wording ? leaveAloneLine(preferences, 'check') : '',
 		wording ? habitNotesLine(preferences, 'review') : '',

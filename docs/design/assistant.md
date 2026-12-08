@@ -1177,6 +1177,26 @@ These cut across the surfaces and the architecture.
   narration in the house style, but dropped when the house style sets third
   person omniscient); lore adds physical continuity within the scene. The
   pattern survey's kinds are unchanged: these are one-off slips, not habits.
+  A fourth category, `queries` (#2274), asks what the writer's own lore
+  cannot settle: real-world facts, anachronisms, and quoted material that may
+  need permission, plus source canon when the universe is an established
+  setting. It is opt-in on top of the copyedit (`COPYEDIT_CATEGORIES` in
+  `review-shape.ts` is the other three; `isFullReview` and `/copyedit`, the
+  whole-story button and the MCP `copyedit` prompt use them, never queries).
+  A query is a comment, never an edit, whose body opens "Query (real world):"
+  or "Query (canon):"; the label lives in the body (no column), so it
+  round-trips through export and reads the same to an MCP client, and
+  `splitQuery` turns it into a pill on the review card. The canon line and
+  label appear only for an established universe (the scene pass reads the
+  flag off its assembled context; the MCP prompt looks it up with
+  `workEstablished`, scoped to the writer). The model's knowledge is the
+  baseline; where the account opted into web search the existing gate
+  (`webSearchAllowed`: reviewer role, established universe) already attaches
+  it, and the line says to check a query there when it can. A queries pass
+  keeps the world tiers, so it can tell a query from a clash with the
+  writer's lore, but sends no related passages (`sendsRelated`). The MCP
+  `review` prompt takes `queries` in `focus`, so an agent asks for and reads
+  the same category and label.
   Items 4 to 8 (#1778 to #1782) add keys to the same object, so no migration:
   `feedback` (sparing, normal, thorough) swaps the default review's "specific
   and sparing" line (the exhaustive passes ignore it); `editReasons` (always,

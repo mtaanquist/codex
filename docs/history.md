@@ -10,6 +10,24 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Fact queries in the review (2026-12-08, `feat/review-queries`, #2274). A copy
+editor queries what the book's own lore cannot settle, so `queries` became a
+fourth review category rather than more lines on lore: lore stays "does this
+contradict your world", queries are "does this match the real world or the
+published canon". It is opt-in and not part of the full copyedit
+(`COPYEDIT_CATEGORIES`), so `/copyedit`, the whole-story button and the MCP
+`copyedit` prompt send no extra lines to a slow local model. The source label
+is a body prefix ("Query (real world):", "Query (canon):"), following the
+"Pattern note (...):" precedent, rather than a column: it needs no migration,
+survives export as plain text and reads the same over MCP; the review card
+turns it into a pill. The canon line only appears in an established universe.
+Web search was not given a new path: the existing gate (account opt-in,
+Claude provider, reviewer role, established universe) already attaches it to
+a review, so a real-world query in an invented world runs on the model's
+knowledge alone. Widening that gate to queries in any universe was left for a
+decision. A queries pass keeps the world tiers but skips related passages,
+which only serve continuity.
+
 House style: numbers, dashes and ellipses (2026-12-08,
 `feat/house-style-marks`, #2273). Three more `HOUSE_STYLE` choices, stored as
 new keys in the existing jsonb object (no migration): numbers (spell out up to

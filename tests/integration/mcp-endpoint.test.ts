@@ -722,6 +722,31 @@ describe('the protocol', () => {
 		expect(others).not.toContain('Bob notes.');
 	});
 
+	// #2274: an agent gets canon queries only for the writer's own established
+	// setting, as the Assistant does.
+	it("adds canon queries for the writer's own established setting only", async () => {
+		const get = async (universeId: string, sceneId: string) => {
+			const answered = await rpc(alice.token, 'prompts/get', {
+				name: 'review',
+				arguments: { universeId, sceneId, focus: 'queries' }
+			});
+			return (answered.result!.messages as { content: { text: string } }[])[0].content.text;
+		};
+		const plain = await get(alice.universeId, alice.sceneId);
+		expect(plain).toContain('"Query (real world):"');
+		expect(plain).not.toContain('"Query (canon):"');
+		await db
+			.update(universes)
+			.set({ establishedSetting: true })
+			.where(eq(universes.id, alice.universeId));
+		expect(await get(alice.universeId, alice.sceneId)).toContain('"Query (canon):"');
+		await db
+			.update(universes)
+			.set({ establishedSetting: true })
+			.where(eq(universes.id, bob.universeId));
+		expect(await get(bob.universeId, bob.sceneId)).not.toContain('"Query (canon):"');
+	});
+
 	it('refuses a tool it does not offer, and stages nothing', async () => {
 		const readOnly = await connect(alice.userId, 'Reader', ['read']);
 		const attempts: [string, string][] = [
