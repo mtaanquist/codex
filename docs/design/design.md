@@ -64,7 +64,7 @@ universe
 
 A few decisions this shape encodes:
 
-**Universe, not "book" or "series.**" The container holds shared worldbuilding, and books or series are subsets of that. A single novel has a universe of its own, implicitly. A series is a named, ordered group of stories inside one universe; a universe can hold several (a trilogy and a spin-off), and stories outside any series sit beside them. A TTRPG setting is a universe with no stories at all, or with an ongoing "campaign" story that accumulates session notes.
+**Universe, not "book" or "series.**" The container holds shared worldbuilding, and books or series are subsets of that. A single novel has a universe of its own, implicitly. A series is a named, ordered group of stories inside one universe; a universe can hold several (a trilogy and a spin-off), and stories outside any series sit beside them. Series are made, described and put in reading order in the Series section of universe settings, a story's Details picks its series and shows "Book N of <Series>", and the library groups each universe's stories by series in reading order, then the rest. A TTRPG setting is a universe with no stories at all, or with an ongoing "campaign" story that accumulates session notes.
 
 **Story, not "novel.**" Form-agnostic. Novels, novellas, serials, short stories, and campaigns all fit.
 

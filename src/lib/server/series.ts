@@ -228,28 +228,34 @@ export async function deleteSeries(
  * Puts a story into a series at the end, or takes it out with seriesId null.
  * The series must be in the story's own universe. Choosing the series the
  * story is already in leaves its place alone. Trashed stories can move too.
- * Null when the story or its universe is gone.
+ * Null when the story or its universe is gone. With from, the move only
+ * happens while the story is still in that series (null: in none); otherwise
+ * it is refused as moved, so a page showing an old list cannot move it.
  */
 export async function setStorySeries(
 	db: Database,
 	ownerId: string,
 	storyId: string,
-	seriesId: string | null
+	seriesId: string | null,
+	options: { from?: string | null } = {}
 ): Promise<Result | null> {
 	// A move that lands between the first read and the locks only means the
 	// read was stale; nothing is written yet, so read again.
 	for (let attempt = 0; attempt < 3; attempt++) {
-		const result = await trySetStorySeries(db, ownerId, storyId, seriesId);
+		const result = await trySetStorySeries(db, ownerId, storyId, seriesId, options.from);
 		if (result !== 'stale') return result;
 	}
 	return { ok: false, reason: 'The story changed meanwhile. Try again.' };
 }
 
+export const STORY_MOVED = 'The story was moved meanwhile. Try again.';
+
 async function trySetStorySeries(
 	db: Database,
 	ownerId: string,
 	storyId: string,
-	seriesId: string | null
+	seriesId: string | null,
+	from: string | null | undefined
 ): Promise<Result | null | 'stale'> {
 	return db.transaction(async (tx) => {
 		const [seen] = await tx
@@ -273,6 +279,9 @@ async function trySetStorySeries(
 		// Moved by another write between the first read and the locks: its
 		// series is not locked here, so start over rather than race it.
 		if (story.seriesId !== seen.seriesId) return 'stale' as const;
+		if (from !== undefined && story.seriesId !== from) {
+			return { ok: false, reason: STORY_MOVED } as const;
+		}
 		if (story.seriesId === seriesId) return { ok: true } as const;
 		if (seriesId === null) {
 			await tx
@@ -319,7 +328,7 @@ export async function reorderSeries(
 		) {
 			return {
 				ok: false,
-				reason: 'The series changed while you were ordering it. Reload and try again.'
+				reason: 'The series changed while you were ordering it. Try again.'
 			} as const;
 		}
 		const order = [...storyIds, ...members.filter((m) => m.deletedAt).map((m) => m.id)];

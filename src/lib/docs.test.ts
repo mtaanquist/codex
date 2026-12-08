@@ -9,6 +9,7 @@ describe('docTopics', () => {
 			'editor',
 			'drafts',
 			'planning',
+			'series',
 			'established-settings',
 			'publishing',
 			'reviewing',

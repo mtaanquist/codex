@@ -11,6 +11,7 @@ import {
 	listSeries,
 	reorderSeries,
 	setStorySeries,
+	STORY_MOVED,
 	storyReadingOrder,
 	updateSeries
 } from '../../src/lib/server/series';
@@ -139,6 +140,21 @@ describe('series', () => {
 		expect(row.seriesId).toBeNull();
 		expect(row.positionInSeries).toBeNull();
 		expect(await titles(id)).toEqual(['Two', 'Three']);
+	});
+
+	it('moves a story only while it is still in the series given as from', async () => {
+		const first = await newSeries('First');
+		const second = await newSeries('Second');
+		await setStorySeries(db, ownerId, bookIds[0], second);
+		expect(await setStorySeries(db, ownerId, bookIds[0], null, { from: first })).toEqual({
+			ok: false,
+			reason: STORY_MOVED
+		});
+		expect(await titles(second)).toEqual(['One']);
+		expect(await setStorySeries(db, ownerId, bookIds[0], null, { from: second })).toEqual({
+			ok: true
+		});
+		expect(await titles(second)).toEqual([]);
 	});
 
 	it('reorders, and refuses a list that does not match the live stories', async () => {

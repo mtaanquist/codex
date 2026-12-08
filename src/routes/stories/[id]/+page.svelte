@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { bookLabel } from '#lib/series';
 	import { chapterLabels } from '#lib/chapter-role';
 	import PaneResizer from '#lib/components/PaneResizer.svelte';
 	import type { ResolvedPathname } from '$app/types';
@@ -1013,6 +1014,9 @@
 				<StoryOutline
 					story={{ id: data.story.id, title: data.story.title }}
 					universeName={data.universe.name}
+					bookOf={data.seriesPlace
+						? bookLabel(data.seriesPlace.number, data.seriesPlace.title)
+						: null}
 					storySiblings={data.storySiblings}
 					chapters={data.chapters}
 					scenes={data.scenes}

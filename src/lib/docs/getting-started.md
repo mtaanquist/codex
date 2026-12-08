@@ -3,7 +3,7 @@
 Codex organises your writing into three layers.
 
 - A **universe** holds everything a set of stories shares: the characters, places, and lore. Start here.
-- A **story** lives inside a universe. A universe can hold one story or a whole series.
+- A **story** lives inside a universe. A universe can hold one story or many, and you can group stories into a [series](/docs/series) to give them a reading order.
 - A **scene** is where you write. Scenes group into chapters, and chapters make up a story.
 
 ## Your first story
