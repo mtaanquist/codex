@@ -58,6 +58,7 @@ import {
 	SURVEY_RETRY_MESSAGE,
 	type ContinuityCandidate,
 	relatedPassagesBlock,
+	relatedPassageText,
 	REVIEW_RELATED_END,
 	REVIEW_RELATED_HEADING,
 	type PriorNote,
@@ -266,6 +267,8 @@ async function reviewRelated(
 			embedTimeoutMs: deps.embedTimeoutMs ?? PASSAGE_EMBED_TIMEOUT_MS,
 			onePerScene: true,
 			currentOnly: true,
+			// Each passage with its markers and the blank line before it.
+			passageTokens: (passage) => estimateTokens(relatedPassageText(passage)) + 1,
 			onFailure: () => {
 				opts.run.off = true;
 			}
@@ -672,6 +675,9 @@ async function runConsistencyPass(
 		// The Assistant preferences as read when the run opened; read now when
 		// unset (the story's, or the universe's for a universe pass).
 		preferences?: PreferenceSetting;
+		// The run's lookups by meaning, so a failure earlier in a story run
+		// keeps the confirm rounds from asking again; a fresh one when unset.
+		related?: RelatedRun;
 		meter?: SpendMeter;
 		signal?: AbortSignal;
 	},
@@ -749,7 +755,7 @@ async function runConsistencyPass(
 	const byId = new Map(opts.scenes.map((scene) => [scene.id, scene]));
 	const bodyChars = confirmBodyChars(budgetTokens);
 	const where = await relatedWhere(db, opts.scope);
-	const relatedRun = newRelatedRun();
+	const relatedRun = opts.related ?? newRelatedRun();
 	let notes = 0;
 	let stopped: ConsistencyPassResult['stopped'];
 	for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
@@ -893,6 +899,7 @@ export async function reviewStoryConsistency(
 		storyId: string;
 		styleNotes?: string | null;
 		preferences?: PreferenceSetting;
+		related?: RelatedRun;
 		meter?: SpendMeter;
 		signal?: AbortSignal;
 	},
@@ -908,6 +915,7 @@ export async function reviewStoryConsistency(
 			scenes: surveyScenes,
 			styleNotes: opts.styleNotes,
 			preferences: opts.preferences,
+			related: opts.related,
 			meter: opts.meter,
 			signal: opts.signal
 		},
@@ -1522,7 +1530,8 @@ export async function reviewStoryScenes(
 	}
 
 	// The passages each scene was sent, so a second pass after a budget stop
-	// does not embed the scene again.
+	// does not embed the scene again, and whether the lookups are off for the
+	// rest of the run, the cross-scene pass included.
 	const relatedRun = newRelatedRun();
 	sceneLoop: for (const scene of targets) {
 		if (aborted) break;
@@ -1652,6 +1661,7 @@ export async function reviewStoryScenes(
 					storyId: opts.storyId,
 					styleNotes: settings.styleNotes,
 					preferences: settings.preferences,
+					related: relatedRun,
 					meter,
 					signal: opts.signal
 				},

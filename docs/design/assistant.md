@@ -494,8 +494,10 @@ finished on the writer's current model and server (the same check as
   a stopped run is not. The embeddings request has its own timeout
   (`PASSAGE_EMBED_TIMEOUT_MS`, 30 seconds), logged as a failure with
   `timedOut`. After a failure or timeout the rest of the run (a story run's scene
-  passes, or one consistency pass's confirm rounds) asks for no more passages,
-  so a stalled embeddings server costs one wait, not one per scene.
+  passes and its cross-scene pass, or one continuity check's confirm rounds)
+  asks for no more passages, so a stalled embeddings server costs one wait, not
+  one per scene. Each passage is charged with its markers and titles as sent
+  (`passageTokens`, from `relatedPassageText`).
 - The pre-run estimate (`estimateStoryReview`) counts each scene pass that would
   ask for passages at their full budget and framing (`sceneRelatedTokens`) when
   the index is ready. The embeddings requests themselves are not counted.

@@ -465,17 +465,18 @@ export const REVIEW_RELATED_HEADING =
 export const REVIEW_RELATED_END =
 	'That is the end of the passages. Your task is unchanged: review the text under review as asked above, and leave notes only on it.';
 
+// One passage between its markers, as the block sends it.
+export function relatedPassageText(p: RelatedPassage): string {
+	const title = (p.title ?? '').trim() || 'Untitled scene';
+	const story = p.storyTitle.trim() || 'Untitled story';
+	return `[Passage from "${story}", scene "${title}"]\n${p.bodyMd.trim()}\n[End of passage]`;
+}
+
 export function relatedPassagesBlock(passages: RelatedPassage[]): string {
 	if (passages.length === 0) return '';
-	return [
-		REVIEW_RELATED_HEADING,
-		...passages.map((p) => {
-			const title = (p.title ?? '').trim() || 'Untitled scene';
-			const story = p.storyTitle.trim() || 'Untitled story';
-			return `[Passage from "${story}", scene "${title}"]\n${p.bodyMd.trim()}\n[End of passage]`;
-		}),
-		REVIEW_RELATED_END
-	].join('\n\n');
+	return [REVIEW_RELATED_HEADING, ...passages.map(relatedPassageText), REVIEW_RELATED_END].join(
+		'\n\n'
+	);
 }
 
 // Stage B: one candidate contradiction and the full text of the scenes it

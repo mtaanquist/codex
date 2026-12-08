@@ -380,23 +380,27 @@ describe('a scene pass', () => {
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		embedStalls = true;
 		const controller = new AbortController();
+		let stopped: unknown;
 		const originalEmbed = embeddingsProvider.embed;
 		embeddingsProvider.embed = async (...args) => {
 			controller.abort();
 			return originalEmbed(...args);
 		};
 		try {
-			await expect(
-				reviewOneScene(
-					db,
-					{ userId, storyId, scene: { id: sceneId, title: 'The quay' }, signal: controller.signal },
-					{ ...deps, embedTimeoutMs: 5_000 }
-				)
-			).rejects.toThrow();
+			stopped = await reviewOneScene(
+				db,
+				{ userId, storyId, scene: { id: sceneId, title: 'The quay' }, signal: controller.signal },
+				{ ...deps, embedTimeoutMs: 5_000 }
+			).catch((err: unknown) => err);
 		} finally {
 			embeddingsProvider.embed = originalEmbed;
 		}
+		// The run's own stop, not a timeout or a failure of its own.
+		expect(stopped).toBe(controller.signal.reason);
+		expect(stopped).toMatchObject({ name: 'AbortError' });
 		expect(logged(log, 'assistant.review_related_failed')).toEqual([]);
+		// The stub provider records a request whatever its signal, so a pass
+		// that went on after the stop would show here.
 		expect(seen).toEqual([]);
 	});
 
@@ -456,6 +460,28 @@ describe('a whole-story review run', () => {
 		expect(result.reviewed).toBe(2);
 		expect(embedCalls).toBe(1);
 		expect(logged(log, 'assistant.review_related_failed')).toHaveLength(1);
+	});
+
+	it('keeps the cross-scene pass from asking again after a failure in the scene passes', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		embedFails = new Error('Endpoint returned 400: bad model');
+		// Every reply names one candidate: the scene passes ignore it, and the
+		// survey of the cross-scene pass turns it into a confirm round.
+		replies = [
+			JSON.stringify([
+				{ sceneIds: [sceneId, otherSceneId], claim: 'Her eyes are blue here but grey elsewhere.' }
+			])
+		];
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose', 'lore'] },
+			deps
+		);
+		const confirms = seen.filter((messages) =>
+			userText(messages).includes('Her eyes are blue here but grey elsewhere.')
+		);
+		expect(confirms.length).toBeGreaterThan(0);
+		expect(embedCalls).toBe(1);
 	});
 
 	it('counts the passages in the estimate only when the index is ready', async () => {
@@ -549,6 +575,7 @@ describe('a continuity confirm round', () => {
 		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		embedStalls = true;
 		const controller = new AbortController();
+		let stopped: unknown;
 		replies = oneCandidate();
 		const originalEmbed = embeddingsProvider.embed;
 		embeddingsProvider.embed = async (...args) => {
@@ -556,17 +583,20 @@ describe('a continuity confirm round', () => {
 			return originalEmbed(...args);
 		};
 		try {
-			await expect(
-				reviewStoryContinuity(
-					db,
-					{ userId, storyId, signal: controller.signal },
-					{ ...deps, embedTimeoutMs: 5_000 }
-				)
-			).rejects.toThrow();
+			stopped = await reviewStoryContinuity(
+				db,
+				{ userId, storyId, signal: controller.signal },
+				{ ...deps, embedTimeoutMs: 5_000 }
+			).catch((err: unknown) => err);
 		} finally {
 			embeddingsProvider.embed = originalEmbed;
 		}
+		// The run's own stop, not a timeout or a failure of its own.
+		expect(stopped).toBe(controller.signal.reason);
+		expect(stopped).toMatchObject({ name: 'AbortError' });
 		expect(logged(log, 'assistant.review_related_failed')).toEqual([]);
+		// The survey only: the stub provider records a request whatever its
+		// signal, so a confirm round sent after the stop would show here.
 		expect(seen).toHaveLength(1);
 	});
 

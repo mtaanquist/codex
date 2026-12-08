@@ -381,7 +381,11 @@ export function pickRelated(
 		storyTitle: string;
 	}[],
 	exclude: ReadonlySet<string>,
-	budgetTokens: number
+	budgetTokens: number,
+	// What one passage costs as the caller sends it; the Suggest details
+	// heading by default.
+	passageTokens: (passage: ExcerptScene) => number = (passage) =>
+		estimateTokens(sceneBlock(passage)) + HEADING_TOKENS
 ): ExcerptScene[] {
 	const picked: ExcerptScene[] = [];
 	let used = 0;
@@ -397,7 +401,7 @@ export function pickRelated(
 			bodyMd: chunk.content,
 			related: true
 		};
-		const tokens = estimateTokens(sceneBlock(passage)) + HEADING_TOKENS;
+		const tokens = passageTokens(passage);
 		if (used + tokens > budgetTokens) break;
 		picked.push(passage);
 		used += tokens;
@@ -439,6 +443,8 @@ export async function relatedPassages(
 		// One nearest passage per scene, and only passages of the scene as it is now.
 		onePerScene?: boolean;
 		currentOnly?: boolean;
+		// What one passage costs as the caller sends it (see pickRelated).
+		passageTokens?: (passage: ExcerptScene) => number;
 		// Called when the passages were left out on a failure or a timeout (not
 		// on a stop, the cap, or embeddings being off).
 		onFailure?: () => void;
@@ -470,7 +476,7 @@ export async function relatedPassages(
 				currentOnly: opts.currentOnly
 			}
 		);
-		return pickRelated(chunks, opts.exclude, opts.budgetTokens);
+		return pickRelated(chunks, opts.exclude, opts.budgetTokens, opts.passageTokens);
 	} catch (err) {
 		// A stopped run is not a failure worth a warning; running out of time is.
 		const expected =
