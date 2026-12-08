@@ -142,9 +142,16 @@ contacts a model on its own.
   lookup per scene, so raise it if replies say they ran out of lookups. Lower
   it if your endpoint charges per request. It also applies to reviews, except
   that a review checking Spelling and grammar, Prose and style, or Entities
-  and lore gets more room of its own: 64 lookups for each thing it checks, or
-  this number if it is higher. With Fewer tools picked, the Assistant gets half
-  this number, and half that room.
+  and lore uses Lookups per review area instead when that gives it more. With
+  Fewer tools picked, the Assistant gets half this number.
+- **Lookups per review area**: how many lookups a review gets for each thing
+  you tick to check (Spelling and grammar, Prose and style, Entities and
+  lore). The default is 64, and you can pick from 16 to 100. A review that
+  checks all three gets three times this number, up to 200. If a scene has more
+  to note than that, the Assistant goes over it again with this number once
+  per extra pass. A review uses Lookups per reply instead if that is higher.
+  Raise it if reviews list scenes as stopped early; lower it if your endpoint
+  charges per request. With Fewer tools picked, a review gets half.
 - **Spend cap per background run**: the most one background review, summary
   update, pass suggesting details for the entries, or character arc may spend. Before
   each request to the model it works out what that request could cost with its

@@ -1601,6 +1601,26 @@
 							</p>
 						</div>
 						<div class="field">
+							<label for="review_area_limit">Lookups per review area</label>
+							<input
+								id="review_area_limit"
+								name="reviewAreaLimit"
+								type="number"
+								class="input"
+								min={data.reviewAreaLimitMin}
+								max={data.reviewAreaLimitMax}
+								step="1"
+								value={data.assistant.reviewAreaBudget}
+							/>
+							<p class="field-hint">
+								How many lookups a review gets for each thing you tick to check (Spelling and
+								grammar, Prose and style, Entities and lore), from {data.reviewAreaLimitMin} to {data.reviewAreaLimitMax}.
+								The default is {data.reviewAreaLimitDefault}. Raise it if reviews list scenes as
+								stopped early; lower it if your endpoint charges per request. A review uses Lookups
+								per reply instead if that is higher. With Fewer tools, a review gets half.
+							</p>
+						</div>
+						<div class="field">
 							<label for="spend_cap">Spend cap per background run (USD)</label>
 							<input
 								id="spend_cap"
