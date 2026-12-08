@@ -449,7 +449,8 @@ stories are searched, as `nearestChunks` guarantees.
 toolbox: it embeds the query with `embed` (no `storyId`) and returns
 `nearestChunks` for the call's universe, or the focus story under
 `toolScope.storyOnly`. `seriesId` narrows it to one series and `beforeStoryId`
-to the books of that story's series before it (see Book series). Its registry entry carries `needsIndex`, so it is offered
+to the books of that story's series before it; with neither, an in-app
+session on a book leaves out the later books of its series (see Book series). Its registry entry carries `needsIndex`, so it is offered
 only where `passageSearchReady` holds: embeddings ready and a completed index on
 the current model and server in that universe (the gateway asks for the turn's
 universe; the MCP endpoint asks once per request for any of the writer's
@@ -1059,8 +1060,12 @@ the series, and other series, keep the universe-wide treatment. Per place:
   `find_appearances`) still reach every story, so the writer can ask about a
   later book on purpose; the frame and the tool descriptions carry the rule.
   `search_passages` takes `seriesId` and `beforeStoryId` (the earlier books
-  only); both are checked against the call's universe, and each passage
-  carries its story's series place. The search index stays per scene and per
+  only); both are checked against the call's universe (a trashed story is
+  refused as `beforeStoryId`), and each passage carries its story's series
+  place, as each `find_appearances` result does. Without either, an in-app
+  session on a book searches the universe without the later books of its
+  series (`{ universeId, canonFor }`, as `get_entity` treats arcs); over MCP,
+  where there is no focus book, it searches the whole universe. The search index stays per scene and per
   universe, so joining, leaving or reordering a series re-embeds nothing.
 - `list_scenes` and the backbone keep their 25-story cap, taken in reading
   order, so in a universe of more than 25 stories the stories in no series
@@ -1080,7 +1085,10 @@ the series, and other series, keep the universe-wide treatment. Per place:
 Known limit: entity summaries and details the enrich pass writes are read
 from the entity's appearances across the whole universe, so an accepted
 suggestion can carry a later book's facts into book N's context. The
-writer accepts each one, and they are not filtered per book.
+writer accepts each one, and they are not filtered per book. The same holds
+for a universe-scope "Find more" (`enrich.ts`): it can suggest details drawn
+from later books, which the writer reviews before keeping, and once kept they
+are the writer's own canon.
 
 Staleness (#1197): series order reaches a fingerprinted request only through
 the order of what it reads, which is in the hashed messages. A reorder puts

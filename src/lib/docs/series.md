@@ -10,12 +10,11 @@ To rename a series or give it a description, select "Edit" beside it, make your 
 
 ## Adding stories
 
-There are two ways to put a story in a series:
+On the universe's settings page, pick a story under the series and select "Add to series". The list offers the stories in this universe that are not in a series yet.
 
-- On the universe's settings page, pick a story under the series and select "Add to series". The list offers the stories in this universe that are not in a series yet.
-- In the story's own settings, on the Details page, pick the series in the "Series" field.
+A story you add goes to the end of the series. To take a story out, select "Remove" beside it in the series. The story itself is not changed.
 
-A story you add goes to the end of the series. To take a story out, select "Remove" beside it in the series, or set the story's Series field back to "Not in a series". The story itself is not changed.
+Standalone stories cannot be put in a series. To group stories into a series, create them in a universe.
 
 ## Reading order
 
@@ -25,7 +24,7 @@ Stories in your deleted list do not count towards the numbers. If you restore on
 
 ## Where series show
 
-In your library, the stories of each universe are grouped by series, in reading order, with the stories outside any series after them. Each card in a series shows its book number, and the table view has a Book column. In the editor, the top of the left sidebar shows "Book 2 of ..." under the story's title, and the story's settings show the same under the Series field.
+In your library, the stories of each universe are grouped by series, in reading order, with the stories outside any series after them. Each card in a series shows its book number, and the table view has a Book column. In the editor, the top of the left sidebar shows "Book 2 of ..." under the story's title, and the Details page of the story's settings shows the same, with a link to the Series section of the universe's settings.
 
 ## Deleting a series
 

@@ -10,6 +10,65 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Book series, review round 2 fixes (2026-12-08, `fix/series-review-2`). The
+story Details Series picker is gone: Details now shows the story's place read
+only ("Book N of <series>", nothing when in no series) with a link to the
+universe's Series section, where adding, removing and ordering happen. Three
+review rounds running found a medium in the picker: first it saved on every
+change (a closed select fires a change per arrow key, so A, B, A put the
+story at the end of A), then it had no guard against a stale page, then the
+fix (a Save series button posting the series it showed, 409 on a stale save)
+let an unsaved pick snap back whenever another Details field autosaved and
+reloaded the page data. One place to change series, with the guarded forms
+the universe page already has, is simpler than keeping a second picker
+correct beside an autosaving form.
+`tests/integration/lock-order.test.ts` now seeds two series (the story and a
+second story in one) and checks the series writes against every other
+operation, with the move and the reorder among the racers and a check that
+no two books share a place. In an in-app session on a book, `search_passages` with no series
+arguments leaves out the later books (`canonFor`), as `get_entity` does; MCP
+still searches the whole universe. `find_appearances` results carry the
+series place. The standalone-stories universe holds no series: its Series
+section and the Details field are hidden and the series module refuses it.
+
+Book series, review round 1 fixes (2026-12-08, #2314). Adding a story to a
+series is guarded against a stale list, the database enforces that a story's
+series is in its own universe (one composite key; a second key made a series
+delete depend on trigger order) and that a story in a series has a position,
+`search_passages` results carry their series place, and the universe and
+account purges lock before listing so a row written alongside them is purged
+too.
+
+Book series, export (2026-12-08, `feat/series-export-import`, #2285, #2290). Export
+only: a universe export writes one markdown file per series (title and
+description) under `series/`, and each story.md names its series, its reading
+number and `series-file`, the series file's path relative to the universe
+folder (a single-story export has no series file, so it leaves that out).
+Story import ignores the series front matter by Mads's decision: a story
+comes in outside any series, even when the universe has a series of that
+name, and the writer adds it on the universe page.
+
+Book series, writer UI (2026-12-08, `feat/series-writer-ui`, #2282, #2292).
+The universe page's Series section creates, renames, describes and deletes
+series and orders their stories with Move up and Move down buttons rather
+than drag and drop, which keeps it keyboard and screen reader friendly with
+no new dependency. Adding and removing a story post the series the page
+showed, so a story moved in another tab is refused rather than moved twice.
+The story Details page has a Series field, and the library groups a
+universe's stories by series.
+
+Book series, data model (2026-12-08, `feat/series-data-model`, #2281, #2288).
+A `series` table inside one universe, with no slug (public URLs use the id)
+and no trash (deleting a series leaves its stories in the universe). A
+story's series is enforced by a composite key (series_id, universe_id), so a
+story can only be in a series of its own universe. `position_in_series` is a
+sort key with gaps allowed; the reading number is a story's rank among the
+series' live stories, so trashing or restoring a story renumbers nothing.
+Every series write takes its locks in one order, matching restoreStory and
+the purges: the account row, the universe row (both shared), the series rows
+in id order, then the story rows, so a move and a reorder take turns instead
+of deadlocking.
+
 Book series, per-book character arcs (2026-12-08, `feat/series-book-arcs`,
 #2300). Mads chose per-book summaries for #2300; the Assistant-written text
 that spans the universe is the character arc (the one-line entity summary is

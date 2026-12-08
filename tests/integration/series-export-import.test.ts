@@ -153,21 +153,28 @@ describe('story export', () => {
 
 describe('story import', () => {
 	it('ignores the series front matter: the story comes in outside any series', async () => {
+		// A story.md naming a series this universe has, as a universe export
+		// writes it: the story still comes in outside any series.
 		const saga = await newSeries('Saga');
-		const one = await story('One');
-		await setStorySeries(db, ownerId, one.id, saga);
-		const built = await buildStoryZip(one, await gatherStory(db, one), noAssets);
-		const plan = parseStoryZip(await zipBytes(built.entries));
+		const member = await story('One');
+		await setStorySeries(db, ownerId, member.id, saga);
+		const plan = parseStoryZip(
+			zipSync({
+				'two/story.md': new TextEncoder().encode(
+					'---\ntitle: "Two"\nseries: "Saga"\nseries-position: "2"\nseries-file: "series/saga.md"\n---\n'
+				)
+			})
+		);
 		expect(plan.problems).toEqual([]);
-
 		const imported = await runImport(db, { id: universe.id, ownerId }, plan);
 		expect(imported.problems).toEqual([]);
 		const [row] = await db.select().from(stories).where(eq(stories.id, imported.storyId));
+		expect(row.title).toBe('Two');
 		expect(row.seriesId).toBeNull();
 		expect(row.positionInSeries).toBeNull();
-		expect(await db.select().from(series)).toHaveLength(1);
+		expect((await db.select().from(series)).map((s) => s.title)).toEqual(['Saga']);
 
-		// A hand-written story.md naming a series this universe lacks makes none.
+		// One naming a series this universe lacks makes none.
 		const named = parseStoryZip(
 			zipSync({
 				'x/story.md': new TextEncoder().encode(

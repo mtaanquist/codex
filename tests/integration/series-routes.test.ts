@@ -7,7 +7,7 @@ import { series, stories, universes, users } from '../../src/lib/server/db/schem
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 
-// The series forms on the universe settings page, the Series field in a
+// The series forms on the universe settings page, the read-only series line in a
 // story's Details, and the library's series data.
 
 vi.mock('#lib/server/db', async () => {
@@ -262,24 +262,42 @@ describe('the universe page series forms', () => {
 	});
 });
 
-describe('the story Details Series field', () => {
-	const setSeries = (storyId: string, seriesId: string, user = owner) =>
-		storySettings.actions.setSeries(post(user, { seriesId }, { id: storyId })) as Promise<unknown>;
+describe('the story Details page', () => {
+	const seriesPlace = async (slug: string) =>
+		(
+			(await storySettings.load({
+				params: { id: slug },
+				locals: { user: owner, session: null }
+			} as never)) as { seriesPlace: unknown }
+		).seriesPlace;
 
-	it('puts the story in a series of its universe and takes it out', async () => {
+	it('shows the story place in its series read only, and nothing when in none', async () => {
 		const id = await makeSeries();
-		expect(await setSeries(bookIds[1], id)).toMatchObject({ saved: true });
-		expect(await order(id)).toEqual(['Two']);
-		await setSeries(bookIds[1], '');
-		expect(await order(id)).toEqual([]);
+		await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[2] });
+		await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] });
+		expect(await seriesPlace('one')).toEqual({ seriesId: id, title: 'Saga', number: 2 });
+		expect(await seriesPlace('two')).toBeNull();
+		// It has no action to move the story.
+		expect('setSeries' in storySettings.actions).toBe(false);
 	});
+});
 
-	it('refuses a series from another universe, a bad id, and another user', async () => {
-		const foreign = await makeSeries('Far Saga', otherUniverseId);
-		expect(await status(setSeries(bookIds[0], foreign))).toBe(400);
-		expect(await status(setSeries(bookIds[0], 'nope'))).toBe(400);
+describe('the standalone-stories universe', () => {
+	it('holds no series: making one or adding a story to one is refused', async () => {
+		await db.update(universes).set({ standalone: true }).where(eq(universes.id, universeId));
+		expect(
+			await status(
+				onUniverse(universePage.actions.createSeries, { title: 'Saga', description: '' })
+			)
+		).toBe(400);
+		expect(await db.select().from(series)).toHaveLength(0);
+		// A series made before the universe was marked standalone.
 		const id = await makeSeries();
-		expect(await status(setSeries(bookIds[0], id, stranger))).toBe(404);
+		expect(
+			await status(
+				onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] })
+			)
+		).toBe(400);
 		expect(await order(id)).toEqual([]);
 	});
 });

@@ -781,10 +781,12 @@ async function findAppearances(ctx: ToolContext, entityId: string): Promise<stri
 		{ universeId: ctx.universeId },
 		{ assistant: true }
 	);
+	const places = await seriesPlaces(ctx.db, ctx.universeId);
 	return JSON.stringify(
 		appearances.slice(0, MAX_APPEARANCES).map((a) => ({
 			storyId: a.storyId,
 			storyTitle: a.storyTitle,
+			series: seriesField(places.get(a.storyId)),
 			sceneId: a.sceneId,
 			sceneTitle: a.sceneTitle,
 			position: a.position,
@@ -813,7 +815,8 @@ async function passageScope(
 						and(
 							eq(stories.id, args.beforeStoryId),
 							eq(stories.universeId, ctx.universeId),
-							eq(stories.ownerId, ctx.userId)
+							eq(stories.ownerId, ctx.userId),
+							isNull(stories.deletedAt)
 						)
 					)
 			: [];
@@ -862,12 +865,16 @@ async function passageSearch(
 		}, false);
 	// A refusal or a full read line ends the call as the search's own reads do
 	// (toolFailure); nothing has been paid for yet.
+	// With no series arguments, a session on a book leaves out the later books
+	// of its series, as get_entity does; MCP has no book and searches it all.
 	const scope: IndexScope | string =
 		ctx.scope?.storyOnly && ctx.storyId
 			? { storyId: ctx.storyId }
 			: where.seriesId || where.beforeStoryId
 				? await lookup()
-				: { universeId: ctx.universeId };
+				: ctx.storyId
+					? { universeId: ctx.universeId, canonFor: ctx.storyId }
+					: { universeId: ctx.universeId };
 	if (typeof scope === 'string') return scope;
 	return await searchPassages(
 		{

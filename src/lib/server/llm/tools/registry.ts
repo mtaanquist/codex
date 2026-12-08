@@ -85,7 +85,7 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'find_appearances',
 		description:
-			'List where an entity is mentioned across the stories in this universe, with a text snippet, the owning story, and the character offset of each mention, for grounding and citation.',
+			"List where an entity is mentioned across the stories in this universe, with a text snippet, the owning story, the story's series (its id and title and the story's book number in it; null when in no series), and the character offset of each mention, for grounding and citation.",
 		parameters: obj({ entityId: str('The entity id.') }, ['entityId'])
 	},
 	{
@@ -100,11 +100,11 @@ export const TOOLS: ToolDef[] = [
 		needsIndex: true,
 		name: 'search_passages',
 		description:
-			'Find the passages in this universe\'s stories closest in meaning to what you describe, such as "someone lies to protect a friend" or "the first time they see the sea", even where the words differ. Returns the passages nearest first, each with its scene, its story, the story\'s series (its id and title and the story\'s book number in it; null when in no series) and a similarity from 0 to 1. Without seriesId or beforeStoryId it searches every story, later books of a series included. A passage is the text as it was last indexed: read the scene with get_scene before you quote it or suggest an edit. Use search_text for exact words or names. To check a book of a series against what has already happened, pass beforeStoryId to search only the books before it.',
+			'Find the passages in this universe\'s stories closest in meaning to what you describe, such as "someone lies to protect a friend" or "the first time they see the sea", even where the words differ. Returns the passages nearest first, each with its scene, its story, the story\'s series (its id and title and the story\'s book number in it; null when in no series) and a similarity from 0 to 1. Without seriesId or beforeStoryId it searches every story of the universe, except that while you are working on a book of a series, the later books of that series are left out. Passing seriesId searches every book of that series, later ones included. A passage is the text as it was last indexed: read the scene with get_scene before you quote it or suggest an edit. Use search_text for exact words or names. To check a book of a series against what has already happened, pass beforeStoryId to search only the books before it.',
 		parameters: obj(
 			{
 				query: str('What to look for, in a few words or a sentence.'),
-				seriesId: str('Optional: search only the stories of this series.'),
+				seriesId: str('Optional: search every book of this series, later ones included.'),
 				beforeStoryId: str(
 					"Optional: search only the books of this story's series that come before it."
 				),

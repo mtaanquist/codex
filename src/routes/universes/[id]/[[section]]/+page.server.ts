@@ -179,9 +179,14 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		trashDays: UNIVERSE_TRASH_DAYS,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
 		searchIndex: searchIndexShown,
-		// Details lists the series and the stories outside them.
-		series: params.section === undefined ? await listSeries(db, universe.id) : [],
-		looseStories: params.section === undefined ? await storiesOutsideSeries(universe.id) : [],
+		// Details lists the series and the stories outside them; the
+		// standalone-stories universe has no Series block.
+		...(params.section === undefined && !universe.standalone
+			? {
+					series: await listSeries(db, universe.id),
+					looseStories: await storiesOutsideSeries(universe.id)
+				}
+			: { series: [], looseStories: [] }),
 		exports: await listUserExports(db, locals.user!.id, {
 			scope: 'universe',
 			targetId: universe.id

@@ -17,6 +17,7 @@ import {
 	revisions,
 	scenes,
 	stories,
+	series,
 	universes,
 	users
 } from '../../src/lib/server/db/schema';
@@ -38,6 +39,13 @@ import { rebuildSceneMentions, universeMentionContext } from '../../src/lib/serv
 import { saveStoryDetails } from '../../src/lib/server/story-details';
 import { restoreStory, STORY_TRASH_DAYS, trashStory } from '../../src/lib/server/story-lifecycle';
 import { saveUniverseDetails } from '../../src/lib/server/universe-details';
+import {
+	createSeries,
+	deleteSeries,
+	reorderSeries,
+	setStorySeries,
+	updateSeries
+} from '../../src/lib/server/series';
 import { purgeStory } from '../../src/lib/server/story-delete';
 import { sweepUnusedAssets } from '../../src/lib/server/unused-assets';
 import { publishStory } from '../../src/lib/server/publish';
@@ -145,6 +153,8 @@ const KEYS = {
 	user: 1,
 	universe: 2,
 	story: 3,
+	book2: 5,
+	spinoff: 4,
 	ch1: 12,
 	ch2: 11,
 	A: 23,
@@ -156,7 +166,9 @@ const KEYS = {
 	quay: 32,
 	toll: 33,
 	category: 34,
-	image: 41
+	image: 41,
+	saga: 52,
+	sequel: 51
 };
 type Key = keyof typeof KEYS;
 const S = {} as Record<Key, string>;
@@ -166,6 +178,8 @@ const NAMES: Record<Key, string> = {
 	user: 'user',
 	universe: 'universe',
 	story: 'story',
+	book2: 'story Book Two',
+	spinoff: 'story Spinoff',
 	ch1: 'chapter 1',
 	ch2: 'chapter 2',
 	A: 'scene A',
@@ -177,7 +191,9 @@ const NAMES: Record<Key, string> = {
 	quay: 'place Quay',
 	toll: 'lore entry Toll',
 	category: 'lore category',
-	image: 'image'
+	image: 'image',
+	saga: 'series Saga',
+	sequel: 'series Sequel'
 };
 
 // What a holder takes: a row, or an advisory lock by the text its key hashes.
@@ -188,6 +204,8 @@ const ROWS: { table: string; key: Key }[] = [
 	{ table: 'users', key: 'user' },
 	{ table: 'universes', key: 'universe' },
 	{ table: 'stories', key: 'story' },
+	{ table: 'stories', key: 'book2' },
+	{ table: 'stories', key: 'spinoff' },
 	{ table: 'chapters', key: 'ch1' },
 	{ table: 'chapters', key: 'ch2' },
 	{ table: 'scenes', key: 'A' },
@@ -198,7 +216,9 @@ const ROWS: { table: string; key: Key }[] = [
 	{ table: 'characters', key: 'aldric' },
 	{ table: 'places', key: 'quay' },
 	{ table: 'lore_entries', key: 'toll' },
-	{ table: 'assets', key: 'image' }
+	{ table: 'assets', key: 'image' },
+	{ table: 'series', key: 'saga' },
+	{ table: 'series', key: 'sequel' }
 ];
 
 // The advisory locks the write paths take (row-locks.ts, revisions.ts,
@@ -276,9 +296,28 @@ async function seed() {
 		publicArchiveEnabled: true
 	});
 	await db.insert(universes).values({ id: S.universe, ownerId: S.user, name: 'Lockland' });
+	// The story is book 1 of Saga, before Book Two; Sequel holds Spinoff, so a
+	// move of the story there lands after a real member and a reorder of Saga
+	// orders two books: a shared place in either would show.
+	await db.insert(series).values([
+		{ id: S.saga, universeId: S.universe, ownerId: S.user, title: 'Saga' },
+		{ id: S.sequel, universeId: S.universe, ownerId: S.user, title: 'Sequel' }
+	]);
+	const book = (key: Key, seriesId: string, positionInSeries: number) => ({
+		id: S[key],
+		universeId: S.universe,
+		ownerId: S.user,
+		title: NAMES[key],
+		seriesId,
+		positionInSeries
+	});
 	await db
 		.insert(stories)
-		.values({ id: S.story, universeId: S.universe, ownerId: S.user, title: 'Turns' });
+		.values([
+			{ ...book('story', S.saga, 1), title: 'Turns' },
+			book('book2', S.saga, 2),
+			book('spinoff', S.sequel, 1)
+		]);
 	await db.insert(chapters).values([
 		{ id: S.ch1, storyId: S.story, position: 1, title: 'One' },
 		{ id: S.ch2, storyId: S.story, position: 2, title: 'Two' }
@@ -531,6 +570,29 @@ const OPS: Op[] = [
 				{ id: S.universe },
 				{ name: 'Other Lockland', descriptionMd: null, establishedSetting: false }
 			)
+	},
+	{
+		name: 'create series',
+		run: async (db) =>
+			ok(await createSeries(db, S.user, S.universe, { title: 'More', descriptionMd: null }))
+	},
+	{
+		name: 'rename series',
+		run: async (db) =>
+			ok(await updateSeries(db, S.user, S.saga, { title: 'Saga II', descriptionMd: null }))
+	},
+	{ name: 'delete series', run: async (db) => ok(await deleteSeries(db, S.user, S.saga)) },
+	{
+		name: 'move story to another series',
+		run: async (db) => ok(await setStorySeries(db, S.user, S.story, S.sequel, { from: S.saga }))
+	},
+	{
+		name: 'take story out of its series',
+		run: async (db) => ok(await setStorySeries(db, S.user, S.story, null))
+	},
+	{
+		name: 'reorder series',
+		run: async (db) => ok(await reorderSeries(db, S.user, S.saga, [S.book2, S.story]))
 	},
 	{ name: 'trash story', run: async (db) => ok(await trashStory(db, S.user, S.story)) },
 	{
@@ -1052,7 +1114,7 @@ function databaseError(error: unknown): string | null {
 	return code ? `${code} ${(error as { cause?: Error }).cause?.message ?? error}` : null;
 }
 
-// Positions that two live scenes, or two chapters, share.
+// Positions that two live scenes, two chapters, or two stories of a series share.
 async function sharedPositions(): Promise<string[]> {
 	const { rows } = await pool.query(
 		`select 'scene' as kind, global_position::text as at from scenes
@@ -1063,8 +1125,12 @@ async function sharedPositions(): Promise<string[]> {
 		 group by chapter_id, position_in_chapter having count(*) > 1
 		 union all
 		 select 'chapter', position::text from chapters
-		 where story_id = $1 group by position having count(*) > 1`,
-		[S.story]
+		 where story_id = $1 group by position having count(*) > 1
+		 union all
+		 select 'story in series', series_id || ' ' || position_in_series from stories
+		 where universe_id = $2 and series_id is not null
+		 group by series_id, position_in_series having count(*) > 1`,
+		[S.story, S.universe]
 	);
 	return rows.map((row) => `${row.kind} position ${row.at}`);
 }
@@ -1117,8 +1183,8 @@ async function allStops(): Promise<{ stops: Stop[]; failures: string[] }> {
 	return { stops, failures };
 }
 
-// The operations that add, move or remove scenes and chapters, raced against
-// every stop of every operation.
+// The operations that add, move or remove scenes, chapters and series
+// members, raced against every stop of every operation.
 const RACERS = [
 	'restore scene',
 	'trash scene',
@@ -1129,7 +1195,9 @@ const RACERS = [
 	'create scene in chapter 2',
 	'create chapter',
 	'move chapter',
-	'delete chapter'
+	'delete chapter',
+	'move story to another series',
+	'reorder series'
 ];
 
 describe('lock order', () => {

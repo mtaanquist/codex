@@ -126,15 +126,24 @@ export async function storySeriesPlace(
 // account first, so a series write either finishes before it or waits at the
 // start; and every series write locks a series before its stories, so a move
 // and a reorder take turns instead of deadlocking.
-async function lockOwnerAndUniverse(tx: Tx, ownerId: string, universeId: string): Promise<boolean> {
+// Null when the universe is gone; else whether it is the standalone-stories
+// universe, which holds no series.
+async function lockOwnerAndUniverse(
+	tx: Tx,
+	ownerId: string,
+	universeId: string
+): Promise<{ standalone: boolean } | null> {
 	await tx.execute(sql`select id from users where id = ${ownerId} for share`);
 	const result = await tx.execute(sql`
-		select id from universes
+		select standalone from universes
 		where id = ${universeId} and owner_id = ${ownerId} and deleted_at is null
 		for share
 	`);
-	return result.rows.length > 0;
+	const row = result.rows[0] as { standalone: boolean } | undefined;
+	return row ? { standalone: row.standalone } : null;
 }
+
+export const STANDALONE_NO_SERIES = 'Standalone stories cannot be put in a series.';
 
 // The series rows the owner has in the universe, locked for update in id order.
 async function lockSeries(
@@ -182,7 +191,9 @@ export async function createSeries(
 	const clean = cleanSeriesInput(input);
 	if (!clean.ok) return clean;
 	return db.transaction(async (tx) => {
-		if (!(await lockOwnerAndUniverse(tx, ownerId, universeId))) return null;
+		const universe = await lockOwnerAndUniverse(tx, ownerId, universeId);
+		if (!universe) return null;
+		if (universe.standalone) return { ok: false, reason: STANDALONE_NO_SERIES } as const;
 		const [row] = await tx
 			.insert(series)
 			.values({ universeId, ownerId, ...clean.value })
@@ -262,7 +273,11 @@ async function trySetStorySeries(
 			.select({ universeId: stories.universeId, seriesId: stories.seriesId })
 			.from(stories)
 			.where(and(eq(stories.id, storyId), eq(stories.ownerId, ownerId)));
-		if (!seen || !(await lockOwnerAndUniverse(tx, ownerId, seen.universeId))) return null;
+		const universe = seen && (await lockOwnerAndUniverse(tx, ownerId, seen.universeId));
+		if (!universe) return null;
+		if (seriesId !== null && universe.standalone) {
+			return { ok: false, reason: STANDALONE_NO_SERIES } as const;
+		}
 		// The story's current series as well as the target, so a reorder of
 		// either waits for this move (or this waits for it).
 		const wanted = [seriesId, seen.seriesId].filter((id): id is string => id !== null);

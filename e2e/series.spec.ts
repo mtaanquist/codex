@@ -61,6 +61,16 @@ test('series: create, add two stories, reorder, and keep the order', async ({ pa
 	await order.getByRole('link', { name: 'First Light' }).click();
 	await expect(page.locator('.outline-head')).toContainText('Book 2 of The Long Road');
 
+	// Its Details page shows the same place, read only, linking to the universe.
+	await gotoReady(page, `${new URL(page.url()).pathname}/settings`);
+	const place = page.locator('[data-series-place]');
+	await expect(place).toContainText('Book 2 of The Long Road');
+	await expect(place.getByRole('combobox')).toHaveCount(0);
+	await expect(place.getByRole('link', { name: "universe's settings" })).toHaveAttribute(
+		'href',
+		`/universes/serial-${stamp}#series`
+	);
+
 	// The library groups the two under the series, in reading order.
 	await gotoReady(page, '/');
 	const section = page.locator('.universe-section', { hasText: universe });
