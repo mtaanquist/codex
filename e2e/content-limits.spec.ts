@@ -35,12 +35,12 @@ test('a content limit is kept when another preference saves', async ({ page }) =
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 		// The first save's "Saved." is still on show, so wait for this save itself.
 		const tenseSaved = page.waitForResponse(/\?\/saveAssistantPreferences$/);
-		await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 		await tenseSaved;
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('avoid');
-		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
 
 		// Clearing it again is saved too.
 		await page.getByRole('combobox', { name }).selectOption('');
@@ -84,16 +84,16 @@ test('a limit not stored because the list changed shows what is stored', async (
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 
 		// Another save says Saved and still shows the stored limit.
-		await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		await page.getByRole('combobox', { name: 'Tense' }).selectOption('past');
+		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('past');
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('past');
+		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('past');
 	} finally {
 		await query(`delete from tags where slug = any($1) and kind = 'warning'`, [[slug, added]]);
 	}
@@ -158,16 +158,16 @@ test('a limit not stored with a change queued behind it still says why', async (
 			}
 		);
 		await page.getByRole('combobox', { name }).selectOption('avoid');
-		await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 		await expect(
 			page.getByRole('status').filter({ hasText: 'your content limits were not changed' })
 		).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
 		await page.unrouteAll({ behavior: 'wait' });
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
 	} finally {
 		await query(`delete from tags where slug = any($1) and kind = 'warning'`, [[slug, added]]);
 	}
@@ -243,7 +243,7 @@ test('a refused pick is not put back by a slower refresh', async ({ page }) => {
 			}
 		);
 		const refresh = page.waitForRequest((request) => request.url().includes('__data.json'));
-		await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 		await refresh;
 		await page.getByRole('combobox', { name }).selectOption('avoid');
 		await expect(
@@ -352,11 +352,11 @@ test('a limit whose save fails while the list changes is not sent again', async 
 			page.getByRole('status').filter({ hasText: 'the content limits you changed were not saved' })
 		).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 		await expect(page.getByRole('status').filter({ hasText: 'Saved.' }).first()).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
 	} finally {
 		await query(`delete from tags where slug = any($1) and kind = 'warning'`, [[slug, added]]);
 	}
@@ -407,7 +407,7 @@ test('a limit left alone while the list changed is not sent again by a queued sa
 				request.url().includes('saveAssistantPreferences') &&
 				(request.postData() ?? '').includes('present')
 		);
-		await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 		release();
 		const sent = await queued;
 		expect(sent.postData() ?? '').not.toContain('changedLimits');
@@ -415,13 +415,13 @@ test('a limit left alone while the list changed is not sent again by a queued sa
 			page.getByRole('status').filter({ hasText: 'the content limits you changed were not saved' })
 		).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
 		// A reload while the queued save is on its way would cut it off.
 		const answer = await sent.response();
 		expect((await answer!.json()).type).toBe('success');
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
 	} finally {
 		await query(`delete from tags where slug = any($1) and kind = 'warning'`, [[slug, added]]);
 	}
@@ -461,7 +461,7 @@ for (const failFirst of [false, true]) {
 					await route.continue();
 				}
 			);
-			await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+			await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 			await refreshHolding;
 			await query(`insert into tags (kind, name, slug) values ('warning', $1, $2)`, [
 				`E2E midrefresh added ${stamp}`,
@@ -509,14 +509,14 @@ for (const failFirst of [false, true]) {
 					request.url().includes('saveAssistantPreferences') &&
 					(request.postData() ?? '').includes('past')
 			);
-			await page.getByRole('combobox', { name: 'Tense' }).selectOption('past');
+			await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('past');
 			const sent = await next;
 			expect(sent.postData() ?? '').not.toContain('changedLimits');
 			await expect(page.getByRole('status').filter({ hasText: 'Saved.' }).first()).toBeVisible();
 			await page.unrouteAll({ behavior: 'wait' });
 			await page.reload();
 			await expect(page.getByRole('combobox', { name })).toHaveValue('');
-			await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('past');
+			await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('past');
 		} finally {
 			await query(`delete from tags where slug = any($1) and kind = 'warning'`, [[slug, added]]);
 		}
