@@ -267,9 +267,15 @@
 	// was. Not on Back or Forward, where the history snapshot does it, and not
 	// on a data refresh (afterNavigate does not run for those).
 	afterNavigate(({ type }) => {
+		const scene = data.selectedScene;
+		if (!scene || page.url.searchParams.has('scene') || page.url.searchParams.has('view')) return;
 		const resume = data.resumeAt;
-		if (type === 'popstate' || !resume || resume.sceneId !== data.selectedScene?.id) return;
-		sceneEditor?.resumeAt(resume.offset);
+		if (type !== 'popstate' && resume?.sceneId === scene.id) sceneEditor?.resumeAt(resume.offset);
+		// Name the scene in this history entry, so Back from another scene
+		// returns to it rather than to whichever scene was opened last. A real
+		// navigation, not a shallow one: a data refresh reloads the entry's URL,
+		// and a bare one could resolve to a scene another tab opened since.
+		void ownGoto(withQuery(storyPath, { scene: scene.id }), { replace: true });
 	});
 
 	type ScenePosition = { sceneId: string; anchor: number; scroll: number };

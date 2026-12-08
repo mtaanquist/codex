@@ -121,7 +121,11 @@ test('reopening a story from the library returns to the scene and spot it left',
 	await recorded;
 
 	await gotoReady(page, '/');
-	await page.locator('a.story-card', { hasText: `Return ${stamp}` }).click();
+	// With more than three stories, the Recent row shows the card a second time.
+	await page
+		.locator('a.story-card', { hasText: `Return ${stamp}` })
+		.first()
+		.click();
 	// The early scene, scrolled to the caret at its end (the editor only
 	// draws the lines in view, so the first ones are gone).
 	await expect(page.locator('.cm-content')).toContainText('Line 120 of the early scene.');
@@ -129,4 +133,12 @@ test('reopening a story from the library returns to the scene and spot it left',
 		.poll(() => page.locator('.editor-scroll').evaluate((pane) => pane.scrollTop))
 		.toBeGreaterThan(400);
 	await expect(page.locator('.cm-content')).not.toContainText('The end of the book.');
+	// The history entry names the scene, so Back from another scene returns
+	// to this one rather than to the scene opened last.
+	await expect(page).toHaveURL(new RegExp(`scene=${earlyId}`));
+	await page.locator('.scene-row', { hasText: 'Late' }).click();
+	await expect(page.locator('.cm-content')).toContainText('The end of the book.');
+	await page.goBack();
+	await expect(page).toHaveURL(new RegExp(`scene=${earlyId}`));
+	await expect(page.locator('.cm-content')).toContainText('of the early scene.');
 });

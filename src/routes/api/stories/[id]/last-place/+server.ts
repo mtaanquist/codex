@@ -5,13 +5,16 @@ import { ownedStory } from '#lib/server/story-access';
 import { rememberPlace } from '#lib/server/last-place';
 import { isUuid } from '#lib/slug';
 import { readJson } from '#lib/server/validation';
+import { placeLimit } from '#lib/server/rate-limit';
 
 const MAX_OFFSET = 2_147_483_647;
 
 // Where the writer is in the story: the open scene and the caret offset, so
-// the story reopens there. Not on the write rate limit: these come in the
-// background while the writer types, and must not use up the budget saves need.
+// the story reopens there. On a limit of its own, not the write limit: these
+// come in the background while the writer types, and must not use up the
+// budget saves need.
 export const PUT: RequestHandler = async ({ params, request, locals }) => {
+	if (!placeLimit(locals.user!.id).allowed) error(429, 'Too many updates in a short time.');
 	const { story } = await ownedStory(params.id, locals.user!.id);
 	const payload = await readJson<{ sceneId?: unknown; offset?: unknown }>(request);
 	const { sceneId, offset } = payload;
