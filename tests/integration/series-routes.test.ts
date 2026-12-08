@@ -224,6 +224,21 @@ describe('the universe page series forms', () => {
 		expect(result.data.seriesId).toBe(id);
 	});
 
+	it('refuses a remove shown for a series the story has since left', async () => {
+		const first = await makeSeries();
+		const second = await makeSeries();
+		await onUniverse(universePage.actions.setStorySeries, {
+			seriesId: second,
+			storyId: bookIds[0]
+		});
+		const stale = { seriesId: '', fromSeriesId: first, storyId: bookIds[0] };
+		expect(await status(onUniverse(universePage.actions.setStorySeries, stale))).toBe(409);
+		expect(await order(second)).toEqual(['One']);
+		await onUniverse(universePage.actions.deleteSeries, { seriesId: first });
+		expect(await status(onUniverse(universePage.actions.setStorySeries, stale))).toBe(409);
+		expect(await order(second)).toEqual(['One']);
+	});
+
 	it('deletes a series and leaves its stories in the universe', async () => {
 		const id = await makeSeries();
 		await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] });

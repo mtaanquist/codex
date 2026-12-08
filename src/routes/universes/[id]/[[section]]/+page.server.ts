@@ -37,6 +37,7 @@ import {
 	listSeries,
 	reorderSeries,
 	setStorySeries,
+	STORY_MOVED,
 	updateSeries
 } from '#lib/server/series';
 import { series, stories } from '#lib/server/db/schema';
@@ -231,10 +232,23 @@ export const actions: Actions = {
 		if (!leaving && !seriesId) {
 			return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
 		}
-		// Removing posts the series it came from, so a refusal shows in its card.
+		// Removing posts the series it came from, so a refusal shows in its card,
+		// and the story only leaves if it is still in that series.
 		const shownFor = leaving ? await seriesHere(data, universe.id, 'fromSeriesId') : seriesId;
+		const guarded = leaving && formText(data, 'fromSeriesId') !== '';
+		if (guarded && !shownFor) {
+			return fail(409, { action: 'series', seriesId: null, message: STORY_MOVED });
+		}
 		const storyId = await storyHere(data, universe.id);
-		const result = storyId ? await setStorySeries(db, locals.user!.id, storyId, seriesId) : null;
+		const result = storyId
+			? await setStorySeries(
+					db,
+					locals.user!.id,
+					storyId,
+					seriesId,
+					guarded ? { from: shownFor } : {}
+				)
+			: null;
 		if (!result) {
 			return fail(404, {
 				action: 'series',
@@ -243,7 +257,9 @@ export const actions: Actions = {
 			});
 		}
 		if (!result.ok) {
-			return fail(400, { action: 'series', seriesId: shownFor, message: result.reason });
+			// A story moved in another tab gets 409, so the page reloads its list.
+			const status = result.reason === STORY_MOVED ? 409 : 400;
+			return fail(status, { action: 'series', seriesId: shownFor, message: result.reason });
 		}
 		return { action: 'series', seriesId, saved: true };
 	},
