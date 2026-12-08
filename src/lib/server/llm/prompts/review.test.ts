@@ -229,7 +229,7 @@ describe('buildReviewMessage', () => {
 			false,
 			turnedDown
 		);
-		expect(message).toContain('The writer turned down these notes');
+		expect(message).toContain('The writer rejected or resolved these notes');
 		expect(message).toContain('- [comment] The gate is open here.');
 		expect(message).toContain('- [suggested edit] replace "sighed" with "paused"');
 		expect(buildReviewMessage({ id: 's1', title: null })).not.toContain('turned down');

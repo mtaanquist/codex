@@ -774,8 +774,12 @@ async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise
 const stagedBeforeError = new WeakMap<object, number>();
 
 // How many review notes the agent loop had staged before it threw this error.
+// Read once: the entry goes, so the same error cannot be counted twice.
 export function notesStagedBefore(err: unknown): number {
-	return typeof err === 'object' && err !== null ? (stagedBeforeError.get(err) ?? 0) : 0;
+	if (typeof err !== 'object' || err === null) return 0;
+	const notes = stagedBeforeError.get(err) ?? 0;
+	stagedBeforeError.delete(err);
+	return notes;
 }
 
 async function agentLoop(

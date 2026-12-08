@@ -14,15 +14,19 @@ Review and index staging, review round 2 (2026-12-08, `fix/round2-review`).
 A pass after a budget stop was cut to one area's budget and told to carry on
 even when the writer had rejected or resolved every note the stopped pass
 left (deciding a note does not touch `updated_at`), so it could re-suggest
-what had just been turned down. It now carries on only when notes are still
-open, and is shown the stopped passes' rejected suggestions and resolved
-comments as turned down (`turnedDownAssistantNotes`, staged since the first
-pass of the sequence). That first pass's reviewed-at stamp is now kept for the
-whole sequence, so an edit made while a later pass ran still starts the count
-over. Notes staged before any error the agent loop throws now count, not only
-before the spend cap: `runAgent` keeps the running count against the error in
-a WeakMap (`notesStagedBefore`), replacing the `notes` field on
-`SpendCapError`.
+what had just been turned down. The carry-on wording now needs an open note
+staged since the first pass of the sequence (older open notes do not count),
+while the budget stays cut whenever the scene has a stopped pass, so the bound
+holds. The pass is also shown the notes those passes staged that the writer
+rejected or resolved (`turnedDownAssistantNotes`: rejected suggestions, and
+resolved threads the Assistant opened, by their first comment). That first
+pass's reviewed-at stamp is now kept for the whole sequence, so an edit made
+while a later pass ran still starts the count over. Notes a scene pass staged
+before any error the agent loop throws now count, not only before the spend
+cap: `runAgent` keeps the running count against the error in a WeakMap
+(`notesStagedBefore`, read once), replacing the `notes` field on
+`SpendCapError`. The confirm and pattern fix rounds still count them only at
+the cap, since any other error there fails the whole pass.
 
 Review and index staging, review round 1 (2026-12-07, `fix/round1-review`).
 The resumed passes from #2187 asked for the full scaled budget each time, so

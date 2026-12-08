@@ -234,7 +234,7 @@ export function buildReviewMessage(
 	// Set when the last pass over this scene ran out of tool calls before it
 	// finished, so this pass carries on from the notes it left.
 	resumed = false,
-	// Notes from the stopped passes the writer has rejected or resolved since.
+	// Notes from the stopped passes the writer has rejected or resolved.
 	turnedDown: PriorNote[] = []
 ): string {
 	const title = (scene.title ?? '').trim();
@@ -283,7 +283,7 @@ export function buildReviewMessage(
 	}
 	if (turnedDown.length > 0) {
 		lines.push(
-			'The writer turned down these notes from your earlier pass on this scene. Do not raise them again, in these or other words:',
+			'The writer rejected or resolved these notes from your earlier pass on this scene. Do not raise them again, in these or other words:',
 			...turnedDown.map(priorLine)
 		);
 	}

@@ -1825,11 +1825,11 @@ A scene pass that stops on the tool-call limit with notes staged is not done
 all (`MAX_BUDGET_PASSES`). The count is kept in the state (`budgetStops`) and
 the scene stays out of the completed list until it finishes, so a retry or a
 continuation that picks the run up part-way carries on with it under the same
-bound. A later pass is shown the notes still open on the scene and told the
-last pass ran out of lookups, to carry on with what it had not covered; it is
-also shown the notes from the stopped passes the writer has since rejected or
-resolved, as turned down. If the writer has decided every open note by then,
-the pass is a fresh one with the full budget and prompt. The reviewed-at stamp
+bound. A later pass is shown the notes still open on the scene and, while one
+from the stopped passes is still open, told the last pass ran out of lookups
+and to carry on with what it had not covered; if the writer has decided all of
+those, it gets the usual wording. It is also shown the notes the stopped passes
+staged that the writer has since rejected or resolved. The reviewed-at stamp
 is the first pass's for the whole sequence, and a retry or a continuation drops
 the count of a scene edited since then, so the bound is per edit: accepting one
 of the scene's suggestions and continuing starts the count over. A pass that
@@ -1838,9 +1838,10 @@ as stopped early. A focused or full pass asks for 64 tool calls per area it
 checks (192 for a full review, under the gateway's 200); a later pass asks for
 one area's 64. The gateway takes the larger of that and the account limit L,
 so a full-review scene's worst case is max(192, L) + 2 x max(64, L) calls,
-halved under the minimal tool profile. Notes a pass staged before it threw (the
-spend cap, a cancel, a refusal, a provider failure) stay on the scene and count
-toward the run's total (`notesStagedBefore`).
+halved under the minimal tool profile. Notes a scene pass staged before it
+threw (the spend cap, a cancel, a refusal, a provider failure) stay on the
+scene and count toward the run's total (`notesStagedBefore`); the consistency
+confirm rounds and the pattern fix rounds count them only at the spend cap.
 
 A copyedit capped
 under the key from before v3.21.3 (no categories in it) is not continued; it
