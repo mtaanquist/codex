@@ -8,7 +8,7 @@ import { listCategories, saveCategories, universeContents } from '#lib/server/ca
 import { trashUniverse, UNIVERSE_TRASH_DAYS } from '#lib/server/universe-lifecycle';
 import { parseStoryZip, StoryZipError, type ImportPlan } from '#lib/import-markdown';
 import { parseDocumentInWorker, DocumentImportError } from '#lib/server/import-document';
-import { ImportRefusedError, previewImport, runImport } from '#lib/server/import-story';
+import { previewImport, runImport } from '#lib/server/import-story';
 import { quotaFailure } from '#lib/server/quotas';
 import { effectiveAssetConfig } from '#lib/server/assets';
 import { listUserExports, markExportFailed, requestExport } from '#lib/server/user-exports';
@@ -335,9 +335,6 @@ export const actions: Actions = {
 				imported: await runImport(db, universe, upload.plan as ImportPlan)
 			};
 		} catch (err) {
-			if (err instanceof ImportRefusedError) {
-				return fail(409, { action: 'import' as const, message: err.message });
-			}
 			const message = quotaFailure(err);
 			if (message === undefined) throw err;
 			return fail(403, { action: 'import' as const, message });

@@ -22,8 +22,3 @@ export function isForeignKeyViolation(err: unknown): boolean {
 export function isLockTimeout(err: unknown): boolean {
 	return (err as { cause?: { code?: string } })?.cause?.code === '55P03';
 }
-
-/** Whether a thrown database error is a deadlock Postgres broke by failing this side. */
-export function isDeadlock(err: unknown): boolean {
-	return (err as { cause?: { code?: string } })?.cause?.code === '40P01';
-}

@@ -23,7 +23,6 @@
 		notes: ImportNote[];
 		freeformNoteCount: number;
 		waitingDraftCount: number;
-		series: { title: string; number: number | null; isNew: boolean } | null;
 		problems: string[];
 	};
 	type ImportResult = {
@@ -252,15 +251,6 @@
 							<p class="import-flag">
 								A story named "{preview.storyTitle}" already exists here; this import creates a
 								second one.
-							</p>
-						{/if}
-						{#if preview.series}
-							<p>
-								{preview.series.isNew
-									? `Starts a new series, "${preview.series.title}"`
-									: `Joins the series "${preview.series.title}"`}{preview.series.number
-									? `, ordered as part ${preview.series.number}`
-									: ''}.
 							</p>
 						{/if}
 						{#if preview.assetCount > 0 && !preview.assetsConfigured}

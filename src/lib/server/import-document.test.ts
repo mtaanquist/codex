@@ -927,11 +927,6 @@ describe('parseDocument (AO3 epub)', () => {
 		expect(plan.problems).toEqual([]);
 	});
 
-	it('puts the work into the series its "Part N of" line names', async () => {
-		const plan = await parseDocument(fullWork(), 'w.epub');
-		expect(plan.story.series).toEqual({ title: 'The Series', number: 1 });
-	});
-
 	it('flags Mature works adult and leaves other ratings alone', async () => {
 		expect((await parseDocument(fullWork('Mature'), 'w.epub')).story.isAdult).toBe(true);
 		expect((await parseDocument(fullWork('Teen And Up Audiences'), 'w.epub')).story.isAdult).toBe(
