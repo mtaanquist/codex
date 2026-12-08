@@ -20,8 +20,9 @@ import { ASSISTANT_QUEUE_OPTIONS, EMBEDDINGS_INDEX_QUEUE } from '../../src/lib/s
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 // A universe's first search index starting on its own once the writer has
-// embeddings ready: from the worker's sweep, and from an import, which queues
-// on a real pg-boss on the test database (its maintenance timers off).
+// embeddings ready and Index universes automatically on: from the worker's
+// sweep, and from an import, which queues on a real pg-boss on the test
+// database (its maintenance timers off).
 
 const bosses: PgBoss[] = [];
 vi.mock('pg-boss', async (importOriginal) => {
@@ -53,7 +54,8 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { saveAccountLlmConfig, saveStoryLlmOverride } =
 	await import('../../src/lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
+const { embeddingsView, saveEmbeddingsConfig } =
+	await import('../../src/lib/server/llm/embeddings/config');
 const {
 	indexScenes,
 	enableEmbeddingIndex,
@@ -66,6 +68,7 @@ const {
 	EMBED_CONFIRM_TOKENS
 } = await import('../../src/lib/server/llm/embeddings/scene-index');
 const { runImport } = await import('../../src/lib/server/import-story');
+const { queueEmbeddingsIndex } = await import('../../src/lib/server/jobs');
 const { createHandlers } = await import('../../src/worker/handlers');
 type WorkerDeps = import('../../src/worker/handlers').WorkerDeps;
 type EmbeddingsIndexData = import('../../src/worker/handlers').EmbeddingsIndexData;
@@ -205,10 +208,34 @@ const indexRow = async () =>
 
 async function llmConfigOf(id: string) {
 	const [row] = await db.select({ llmConfig: users.llmConfig }).from(users).where(eq(users.id, id));
-	return row.llmConfig as { embeddingIndexDeleted?: string[]; embeddingAutoIndexSince?: string };
+	return row.llmConfig as {
+		embeddingIndexDeleted?: string[];
+		embeddingAutoIndexHeld?: string;
+		embeddings?: { autoIndex?: boolean };
+	};
 }
 const deletedList = async () => (await llmConfigOf(userId)).embeddingIndexDeleted ?? [];
-const startedSince = async (id: string) => (await llmConfigOf(id)).embeddingAutoIndexSince;
+
+// As embeddings set up before the setting existed were stored: no autoIndex.
+async function setUpBeforeTheSetting(id: string) {
+	await pool.query(
+		`update users set llm_config = llm_config #- '{embeddings,autoIndex}' where id = $1`,
+		[id]
+	);
+}
+
+async function universeWithText(owner: string, name: string, bodyMd = `The ${name}.`) {
+	const [u] = await db
+		.insert(universes)
+		.values({ ownerId: owner, name })
+		.returning({ id: universes.id });
+	const [st] = await db
+		.insert(stories)
+		.values({ universeId: u.id, ownerId: owner, title: name })
+		.returning({ id: stories.id });
+	await makeScene(st.id, bodyMd);
+	return u.id;
+}
 
 // Until this many queries of this database wait on a row lock.
 async function waitForLockWait(count = 1) {
@@ -234,7 +261,7 @@ describe('the sweep', () => {
 					userId,
 					universeId,
 					expect: { model: 'fake-embed', server: 'custom http://embeddings.test', price: 0.000001 },
-					auto: true
+					autoClaimedAt: expect.any(String)
 				},
 				options: expect.objectContaining({ singletonKey: `universe:${userId}:${universeId}` })
 			}
@@ -420,169 +447,6 @@ describe('the sweep', () => {
 		expect(await deletedList()).toEqual([universeId]);
 	});
 
-	it('treats a writer who indexed by hand before as having chosen the rest', async () => {
-		// As left by an earlier version: one universe indexed, another whose
-		// index was deleted then, with nothing recorded, and no start marker.
-		await makeScene(storyId, 'The sea.');
-		const [kept] = await db
-			.insert(universes)
-			.values({ ownerId: userId, name: 'Kept' })
-			.returning({ id: universes.id });
-		const [keptStory] = await db
-			.insert(stories)
-			.values({ universeId: kept.id, ownerId: userId, title: 'Kept' })
-			.returning({ id: stories.id });
-		await makeScene(keptStory.id, 'The fire.');
-		await db.insert(embeddingIndexes).values({ userId, universeId: kept.id });
-		await pool.query(
-			`update users set llm_config = llm_config - 'embeddingAutoIndexSince' - 'embeddingIndexDeleted' where id = $1`,
-			[userId]
-		);
-
-		const { handlers, sent } = harness();
-		await handlers.reconcileEmbeddings();
-		expect(firstIndexes(sent)).toEqual([]);
-		expect(await deletedList()).toEqual([universeId]);
-		expect(await startedSince(userId)).toBeTruthy();
-
-		// Universes made after that index on their own.
-		const [later] = await db
-			.insert(universes)
-			.values({ ownerId: userId, name: 'Later' })
-			.returning({ id: universes.id });
-		const [laterStory] = await db
-			.insert(stories)
-			.values({ universeId: later.id, ownerId: userId, title: 'Later' })
-			.returning({ id: stories.id });
-		await makeScene(laterStory.id, 'The love.');
-		await handlers.reconcileEmbeddings();
-		expect(firstIndexes(sent).map((s) => s.data.universeId)).toEqual([later.id]);
-	});
-
-	it('starts a writer with no index rows with nothing on the deleted list', async () => {
-		await makeScene(storyId, 'The sea.');
-		await pool.query(
-			`update users set llm_config = llm_config - 'embeddingAutoIndexSince' where id = $1`,
-			[userId]
-		);
-		const { handlers, sent } = harness();
-		await handlers.reconcileEmbeddings();
-		expect(firstIndexes(sent)).toHaveLength(1);
-		expect(await deletedList()).toEqual([]);
-		expect(await startedSince(userId)).toBeTruthy();
-	});
-
-	it('settles a new writer before their first Index, so the rest still index on their own', async () => {
-		// Ready, but met by no sweep yet.
-		await makeScene(storyId, 'The sea.');
-		await pool.query(
-			`update users set llm_config = llm_config - 'embeddingAutoIndexSince' where id = $1`,
-			[userId]
-		);
-		const [other] = await db
-			.insert(universes)
-			.values({ ownerId: userId, name: 'Other' })
-			.returning({ id: universes.id });
-		const [otherStory] = await db
-			.insert(stories)
-			.values({ universeId: other.id, ownerId: userId, title: 'Other' })
-			.returning({ id: stories.id });
-		await makeScene(otherStory.id, 'The fire.');
-
-		await enableEmbeddingIndex(db, userId, universeId);
-		expect(await startedSince(userId)).toBeTruthy();
-		const { handlers, sent } = harness();
-		await handlers.reconcileEmbeddings();
-		expect(firstIndexes(sent).map((s) => s.data.universeId)).toEqual([other.id]);
-		expect(await deletedList()).toEqual([]);
-		expect((await embeddingIndexStatus(db, userId)).map((s) => s.state)).not.toContain('deleted');
-	});
-
-	it('settles a writer with index rows from before at their first Index, keeping that one', async () => {
-		await makeScene(storyId, 'The sea.');
-		const [kept] = await db
-			.insert(universes)
-			.values({ ownerId: userId, name: 'Kept' })
-			.returning({ id: universes.id });
-		const [chosen] = await db
-			.insert(universes)
-			.values({ ownerId: userId, name: 'Chosen' })
-			.returning({ id: universes.id });
-		const [chosenStory] = await db
-			.insert(stories)
-			.values({ universeId: chosen.id, ownerId: userId, title: 'Chosen' })
-			.returning({ id: stories.id });
-		await makeScene(chosenStory.id, 'The fire.');
-		await db.insert(embeddingIndexes).values({ userId, universeId: kept.id });
-		await pool.query(
-			`update users set llm_config = llm_config - 'embeddingAutoIndexSince' - 'embeddingIndexDeleted' where id = $1`,
-			[userId]
-		);
-
-		// Index on Chosen before any sweep.
-		await enableEmbeddingIndex(db, userId, chosen.id);
-		expect(await startedSince(userId)).toBeTruthy();
-		expect(await deletedList()).toEqual([universeId]);
-		const states = new Map(
-			(await embeddingIndexStatus(db, userId)).map((s) => [s.universeId, s.state])
-		);
-		expect(states.get(universeId)).toBe('deleted');
-		expect(states.get(chosen.id)).toBe('partial');
-		const { handlers, sent } = harness();
-		await handlers.reconcileEmbeddings();
-		expect(firstIndexes(sent)).toEqual([]);
-	});
-
-	it('carries on with other writers when settling one fails', async () => {
-		await makeScene(storyId, 'The sea.');
-		const [other] = await db
-			.insert(users)
-			.values({
-				email: `o-${randomUUID()}@example.com`,
-				displayName: 'O',
-				passwordHash: 'x',
-				role: 'user'
-			})
-			.returning({ id: users.id });
-		await setUpEmbeddings(other.id);
-		const [otherUniverse] = await db
-			.insert(universes)
-			.values({ ownerId: other.id, name: 'Other' })
-			.returning({ id: universes.id });
-		const [otherStory] = await db
-			.insert(stories)
-			.values({ universeId: otherUniverse.id, ownerId: other.id, title: 'Other' })
-			.returning({ id: stories.id });
-		await makeScene(otherStory.id, 'The fire.');
-		// This writer is not settled yet, and settling waits on a held row.
-		await pool.query(
-			`update users set llm_config = llm_config - 'embeddingAutoIndexSince' where id = $1`,
-			[userId]
-		);
-		const failing = new pg.Pool({
-			connectionString: TEST_DATABASE_URL,
-			max: 2,
-			options: '-c lock_timeout=300'
-		});
-		const holder = await pool.connect();
-		try {
-			await holder.query('begin');
-			await holder.query('select 1 from users where id = $1 for update', [userId]);
-			const { handlers, sent } = harness(drizzle(failing, { schema }));
-			await handlers.reconcileEmbeddings();
-			expect(firstIndexes(sent).map((s) => s.data.userId)).toEqual([other.id]);
-		} finally {
-			await holder.query('rollback');
-			holder.release();
-			await failing.end();
-		}
-		expect(await startedSince(userId)).toBeFalsy();
-		// The next sweep settles it and starts its universe.
-		const { handlers, sent } = harness();
-		await handlers.reconcileEmbeddings();
-		expect(firstIndexes(sent).map((s) => s.data.userId)).toEqual([userId]);
-	});
-
 	it('claims a universe with nothing left to read once, and finishes it', async () => {
 		// A story moved in from an indexed universe keeps its passages.
 		await makeScene(storyId, 'The sea.');
@@ -607,37 +471,6 @@ describe('the sweep', () => {
 		await handlers.reconcileEmbeddings();
 		expect(firstIndexes(sent).filter((s) => s.data.universeId === moved.id)).toHaveLength(1);
 		expect(await universesToAutoIndex(db)).toEqual([]);
-	});
-
-	it('settles a writer from before who deletes every index before being met', async () => {
-		// Rows for A and B from before; Saltmarsh never indexed (or deleted then).
-		await makeScene(storyId, 'The sea.');
-		const made: string[] = [];
-		for (const name of ['A', 'B']) {
-			const [u] = await db
-				.insert(universes)
-				.values({ ownerId: userId, name })
-				.returning({ id: universes.id });
-			const [st] = await db
-				.insert(stories)
-				.values({ universeId: u.id, ownerId: userId, title: name })
-				.returning({ id: stories.id });
-			await makeScene(st.id, `The ${name}.`);
-			await db.insert(embeddingIndexes).values({ userId, universeId: u.id });
-			made.push(u.id);
-		}
-		await pool.query(
-			`update users set llm_config = llm_config - 'embeddingAutoIndexSince' - 'embeddingIndexDeleted' where id = $1`,
-			[userId]
-		);
-		await saveEmbeddingsConfig(db, userId, { enabled: false });
-		for (const id of made) await removeEmbeddingIndex(db, userId, id);
-		await saveEmbeddingsConfig(db, userId, { enabled: true });
-
-		const { handlers, sent } = harness();
-		await handlers.reconcileEmbeddings();
-		expect(firstIndexes(sent)).toEqual([]);
-		expect([...(await deletedList())].sort()).toEqual([universeId, ...made].sort());
 	});
 
 	it('keeps one row when the writer selects Index while an automatic start claims', async () => {
@@ -697,18 +530,6 @@ describe('the sweep', () => {
 			})
 			.returning({ id: users.id });
 		await setUpEmbeddings(other.id);
-		async function universeWithText(owner: string, name: string) {
-			const [u] = await db
-				.insert(universes)
-				.values({ ownerId: owner, name })
-				.returning({ id: universes.id });
-			const [st] = await db
-				.insert(stories)
-				.values({ universeId: u.id, ownerId: owner, title: name })
-				.returning({ id: stories.id });
-			await makeScene(st.id, `The ${name}.`);
-			return u.id;
-		}
 		await makeScene(storyId, 'The sea.');
 		const mine = [
 			universeId,
@@ -761,7 +582,6 @@ describe('the sweep', () => {
 		expect(firstIndexes(sent).map((s) => [s.data.userId, s.data.universeId])).toEqual([
 			[userId, universeId]
 		]);
-		expect(await startedSince(other.id)).toBeFalsy();
 		await handlers.embeddingsIndex([job(firstIndexes(sent)[0].data)]);
 		// Only this writer's own story was read.
 		expect(inputs).toEqual([['The sea.']]);
@@ -880,11 +700,6 @@ describe('the sweep', () => {
 			.values({ universeId: otherUniverse.id, ownerId: other.id, title: 'Other' })
 			.returning({ id: stories.id });
 		await makeScene(otherStory.id, 'The fire.');
-		// Both writers already past their first sweep.
-		await pool.query(
-			`update users set llm_config = llm_config || '{"embeddingAutoIndexSince": "x"}'::jsonb`
-		);
-
 		// The first writer's claim times out on a held users row.
 		const failing = new pg.Pool({
 			connectionString: TEST_DATABASE_URL,
@@ -958,6 +773,129 @@ describe('the sweep', () => {
 	});
 });
 
+describe('the Index universes automatically setting', () => {
+	it('is on for a writer who sets up embeddings now', async () => {
+		expect((await llmConfigOf(userId)).embeddings?.autoIndex).toBe(true);
+		expect((await embeddingsView(db, userId)).autoIndex).toBe(true);
+		// Before the first save the page shows it on, as the save will store it.
+		const [fresh] = await db
+			.insert(users)
+			.values({
+				email: `f-${randomUUID()}@example.com`,
+				displayName: 'F',
+				passwordHash: 'x',
+				role: 'user'
+			})
+			.returning({ id: users.id });
+		expect((await embeddingsView(db, fresh.id)).autoIndex).toBe(true);
+		// Unless the writer turns it off in that first save.
+		await saveEmbeddingsConfig(db, fresh.id, { enabled: true, autoIndex: false });
+		expect((await embeddingsView(db, fresh.id)).autoIndex).toBe(false);
+	});
+
+	it('is off for embeddings set up before it, until the writer turns it on', async () => {
+		await makeScene(storyId, 'The sea.');
+		await setUpBeforeTheSetting(userId);
+		expect((await embeddingsView(db, userId)).autoIndex).toBe(false);
+		const { handlers, sent } = harness();
+		await handlers.reconcileEmbeddings();
+		expect(firstIndexes(sent)).toEqual([]);
+		expect(await indexRow()).toBeNull();
+		expect(await startAutoIndex(db, userId, universeId, async () => 'job')).toBe('skipped');
+
+		// Another save of the settings keeps it off.
+		await saveEmbeddingsConfig(db, userId, { model: 'fake-embed' });
+		expect((await llmConfigOf(userId)).embeddings?.autoIndex).toBe(false);
+		await handlers.reconcileEmbeddings();
+		expect(firstIndexes(sent)).toEqual([]);
+
+		await saveEmbeddingsConfig(db, userId, { autoIndex: true });
+		await handlers.reconcileEmbeddings();
+		expect(firstIndexes(sent).map((s) => s.data.universeId)).toEqual([universeId]);
+	});
+
+	it('stops a queued first index the writer turned the setting off for', async () => {
+		await makeScene(storyId, 'The sea.');
+		const { handlers, sent, completed } = harness();
+		await handlers.reconcileEmbeddings();
+		await saveEmbeddingsConfig(db, userId, { autoIndex: false });
+		const run = job(firstIndexes(sent)[0].data);
+		await handlers.embeddingsIndex([run]);
+		expect(inputs).toEqual([]);
+		expect(completed).toEqual([
+			{ id: run.id, data: { failed: true, reason: expect.stringMatching(/turned off/) } }
+		]);
+		expect((await embeddingIndexStatus(db, userId))[0]).toMatchObject({
+			state: 'partial',
+			indexed: 0
+		});
+	});
+});
+
+describe('the writer selecting Index while a first index is queued', () => {
+	it('runs the queued job as theirs, without the size check', async () => {
+		const id = await makeScene(storyId, 'The sea.');
+		const { handlers, sent, completed } = harness();
+		await handlers.reconcileEmbeddings();
+		const [queued] = firstIndexes(sent);
+		// The universe grows past what a first index may send without asking,
+		// then the writer sees the estimate and selects Index. The route turns
+		// the index on again, and its job joins the queued one (same singleton
+		// key), so only the queued job runs.
+		await db.update(scenes).set({ bodyMd: LONG }).where(eq(scenes.id, id));
+		await enableEmbeddingIndex(db, userId, universeId);
+		await handlers.embeddingsIndex([job(queued.data)]);
+		expect(completed).toEqual([]);
+		expect(inputs.flat().length).toBeGreaterThan(0);
+		expect((await indexRow())?.completedAt).not.toBeNull();
+	});
+});
+
+describe('universes held back by the total', () => {
+	// Each under what a first index may send without asking, two together over.
+	const half = 'The sea. '.repeat(Math.ceil((EMBED_CONFIRM_TOKENS * 4 * 0.6) / 9));
+
+	it('are not counted again until the set of universes waiting changes', async () => {
+		const first = await makeScene(storyId, half);
+		const second = await universeWithText(userId, 'Second', half);
+		const { handlers, sent } = harness();
+		await handlers.reconcileEmbeddings();
+		expect(firstIndexes(sent)).toEqual([]);
+		expect((await llmConfigOf(userId)).embeddingAutoIndexHeld).toBeTruthy();
+
+		// Shorter text alone does not change the set, so it is not counted and
+		// nothing starts.
+		await db.update(scenes).set({ bodyMd: 'The sea.' }).where(eq(scenes.id, first));
+		const counts: string[] = [];
+		const counting = new Proxy(db, {
+			get(target, key, receiver) {
+				if (key !== 'execute') return Reflect.get(target, key, receiver);
+				return (query: Parameters<Database['execute']>[0]) => {
+					const text = JSON.stringify(query);
+					if (text.includes('sum(length(s.body_md))')) counts.push(text);
+					return target.execute(query);
+				};
+			}
+		});
+		expect(await universesToAutoIndex(counting)).toEqual([]);
+		expect(counts).toEqual([]);
+		await handlers.reconcileEmbeddings();
+		expect(firstIndexes(sent)).toEqual([]);
+
+		// A universe that gets its first text changes the set: all are counted,
+		// and now fit together.
+		const third = await universeWithText(userId, 'Third');
+		await handlers.reconcileEmbeddings();
+		expect(
+			firstIndexes(sent)
+				.map((s) => s.data.universeId)
+				.sort()
+		).toEqual([universeId, second, third].sort());
+		// Nothing is held back now, so the old set is forgotten.
+		expect((await llmConfigOf(userId)).embeddingAutoIndexHeld).toBeUndefined();
+	});
+});
+
 describe('an import', () => {
 	function plan(bodyMd: string): ImportPlan {
 		return {
@@ -985,7 +923,7 @@ describe('an import', () => {
 			.returning({ id: universes.id });
 		await runImport(db, { id: fresh.id, ownerId: userId }, plan('The gate opened.'));
 		expect(await queuedFor(userId)).toEqual([
-			expect.objectContaining({ userId, universeId: fresh.id, auto: true })
+			expect.objectContaining({ userId, universeId: fresh.id, autoClaimedAt: expect.any(String) })
 		]);
 		const [row] = await db
 			.select()
@@ -1005,11 +943,7 @@ describe('an import', () => {
 		expect(status?.state).toBe('partial');
 	});
 
-	it('starts nothing when settling the writer times out, and the sweep picks it up later', async () => {
-		await pool.query(
-			`update users set llm_config = llm_config - 'embeddingAutoIndexSince' where id = $1`,
-			[userId]
-		);
+	it('starts nothing when its claim times out, and the sweep picks it up later', async () => {
 		const [fresh] = await db
 			.insert(universes)
 			.values({ ownerId: userId, name: 'Busy' })
@@ -1025,12 +959,41 @@ describe('an import', () => {
 			holder.release();
 		}
 		expect(await queuedFor(userId)).toEqual([]);
-		expect(await startedSince(userId)).toBeFalsy();
 		expect(
 			await db.select().from(embeddingIndexes).where(eq(embeddingIndexes.universeId, fresh.id))
 		).toEqual([]);
 
 		expect(await universesToAutoIndex(db, { userId })).toEqual([{ userId, universeId: fresh.id }]);
+	});
+
+	it("cancels a waiting automatic job when the writer's own index is queued", async () => {
+		const old = { model: 'fake-embed', server: 'custom http://embeddings.test', price: 0.000001 };
+		const auto = await queueEmbeddingsIndex({
+			userId,
+			universeId,
+			expect: old,
+			autoClaimedAt: new Date().toISOString()
+		});
+		expect(auto).toEqual(expect.any(String));
+		// After a price change the writer's job carries the new price, and runs
+		// in place of the automatic one instead of joining it.
+		const own = await queueEmbeddingsIndex({
+			userId,
+			universeId,
+			expect: { ...old, price: 0.000002 }
+		});
+		expect(own).toEqual(expect.any(String));
+		expect(own).not.toBe('coalesced');
+		const { rows } = await pool.query<{ id: string; state: string }>(
+			`select id, state from pgboss.job where name = $1 and id = any($2::uuid[])`,
+			[EMBEDDINGS_INDEX_QUEUE, [auto, own]]
+		);
+		expect(new Map(rows.map((row) => [row.id, row.state]))).toEqual(
+			new Map([
+				[auto, 'cancelled'],
+				[own, 'created']
+			])
+		);
 	});
 
 	it('starts nothing when embeddings are not set up', async () => {
