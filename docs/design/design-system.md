@@ -568,7 +568,7 @@ primitive's own class too, but do not copy the pattern.
   changes) builds the form again, after reloading the page data when the last
   save had no answer. Leaving the page or the section with unsaved changes
   asks first (`holdsLeaving`, called before the page's autosave flush); a
-  link that changes only the query (the usage list's pages) does not. A save
+  link that stays on the same path does not. A save
   carrying a key posts the connection shown when the key box was first typed
   into (`keyBox`), so a key is only stored for the connection it was typed
   under. Tune's Done hands the fields edited in the window to the Models form

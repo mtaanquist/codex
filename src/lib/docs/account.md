@@ -3,9 +3,9 @@
 Open your account page from the avatar menu at the top right of any page. Under
 You are Profile, Security, Connected apps, and Notifications, plus Invites once
 an admin has given you invites. Under Workspace are Assistant, Appearance (with
-its two pages, Display and Editor), Page setup, and Activity. Connected apps is
-missing when the person who runs your Codex has turned it off. If you run the
-site, an Administration group links to Site admin.
+its two pages, Display and Editor), Page setup, Activity, and Usage. Connected
+apps is missing when the person who runs your Codex has turned it off. If you
+run the site, an Administration group links to Site admin.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
 text field saves when you leave it. A "Saved." note confirms each save. If a
@@ -169,7 +169,7 @@ contacts a model on its own.
   This needs a price for the model, either one your endpoint publishes or one
   you typed in (see Prices, below); without a price the
   run says the cap could not be applied rather than stopping or ignoring it.
-  See Usage and cost, below, for how requests are counted.
+  See Usage and cost, under Usage below, for how requests are counted.
 - **Warn above**: before a chapter or whole-story review starts, the review window
   shows what it will send and, where a price is known, what that costs. Above this
   figure it asks you to confirm again. Leave the box empty for the default of
@@ -291,64 +291,10 @@ contacts a model on its own.
   accepts every level ("xhigh" needs a recent Opus model, and small models may
   reject effort entirely); if a request starts failing after a change here, clear
   the effort for that role.
-- **Usage**: every request the Assistant sends to your endpoint is listed here
-  with the token counts the endpoint reported, plus a 30-day total. When prices
-  are known (see Prices, above), an estimated cost shows too. The list shows 50 requests at a time;
-  use Older and Newer to page through the rest. Only counts are kept; the text
-  itself is never stored in this log. See Usage and cost, below.
+- **Usage**: the requests the Assistant sends, and what they cost, are on the
+  Usage page of your account. See Usage, below.
 
 Your words are sent only to the endpoint you set here.
-
-### Usage and cost
-
-- **Estimated rows**: with the Claude provider, when a request fails, or you
-  stop it, before the endpoint reports its token counts, Codex estimates them
-  from what had arrived. The same happens when a web search's results are not
-  included in the counts the endpoint reports. Those rows say "estimated", and
-  the 30-day total says how many it includes. A request you stopped can cost more than its estimate.
-  With other providers, a stopped or failed chat reply shows "token counts
-  not reported", and a failed background request is not listed.
-- **Spend cap**: a request that fails partway is counted from what had
-  arrived, or at its reply limit if its thinking was not shown, and the run's
-  notice marks the amount as estimated. If the endpoint leaves out the
-  token counts for any request, that request cannot be priced, and the run says
-  the cap could not be fully applied.
-- **Cached context**: most providers cache repeated context (your world
-  details, earlier turns) and bill it far cheaper on reuse. With the Claude
-  provider, text sent for the first time is billed a little higher so it can
-  be reused. The cost in the list and the spend cap count reused text at the
-  rate the provider publishes: a tenth of the price on Claude, about a quarter on
-  Gemini and DeepSeek, and half on ChatGPT. Some models charge less than that, so
-  the cost shown can run a little above what you were charged. With OpenRouter,
-  reused text is counted at the price OpenRouter lists for the model, when
-  you use the prices it reports. With a custom endpoint, or a price you typed
-  yourself on OpenRouter, reused text is counted at the full price, so the
-  cost shown can run well above what you were charged, and a spend cap can
-  stop well before the figure you set. First-time text is counted at Claude's
-  higher rate. Requests made before
-  Codex kept those counts are priced with every token sent at the plain price.
-  Reused text in each request is counted at the rate of the provider it was
-  sent to (requests made before Codex kept the provider use your current
-  provider's rate). Each request keeps the price its model had when it was
-  sent, so a later price change or provider switch does not change its cost.
-  Requests made before Codex kept the price, or sent while their model had
-  no price, use your current price list, so after you switch provider they
-  may show no cost or a different one.
-  The estimate shown before a review counts each scene's first read, and the
-  passes over the whole story, at the higher first-time rate.
-- **Web searches**: with the Claude provider, the list shows how many web
-  searches a request ran. The search results count as tokens like the rest of
-  the request, and the spend cap allows for the most a request's searches could
-  add before it sends one. That allowance is several times the size of the
-  request itself, so with a low cap a review can stop before it reads its
-  first scene; raise the cap or turn web search off if that happens. The
-  estimate shown before a review leaves searches out, and says so when web
-  search is on. Claude also charges a fee for each search on top of tokens
-  (10 dollars per 1,000 searches). The cost shown includes it, and the spend
-  cap sets aside the fee for the most searches a request can make. Part of
-  the room it keeps is a set amount for each search's results, and a search
-  can bring back more than that, so a run that searches can end over the
-  cap.
 
 ### Which model to pick for each role
 
@@ -451,9 +397,9 @@ Models that work well, as a place to start:
   shows for it.
 
 Providers rename and replace their models, so check their own lists for a newer
-one of the same kind. Each request shows in the Usage list below with the role
-"embeddings". A saved key is only ever sent to the provider or server you saved
-it for. If you change the provider, or move a custom endpoint to another
+one of the same kind. Each request shows under Embeddings on the Usage page
+(see Usage, below). A saved key is only ever sent to the provider or server you
+saved it for. If you change the provider, or move a custom endpoint to another
 address, the key is not used there: enter that server's key if it needs one. Go
 back and the saved key works again, unless you entered a new one meanwhile. The
 same server under another address, such as `127.0.0.1` in place of `localhost`,
@@ -576,7 +522,7 @@ passages by what they are about, not only by the words in them. Ask it, for
 example, "find the scenes where someone lies to protect a friend". Apps you
 connected can do the same (see [Connecting an app](/docs/connecting-apps)). Each
 search sends your question, not your writing, to your embeddings model, and
-shows in the Usage list with the role "embeddings". The Assistant only offers
+shows under Embeddings on the Usage page. The Assistant only offers
 this in a universe that reads "Up to date".
 
 ## Display
@@ -754,6 +700,75 @@ trash are left out. Days follow your device's time zone. Saves a minute or two
 apart are kept as one version, so a save just before midnight can count toward
 the next day. Splitting a scene shows as words removed from it and a first save
 of the new scene, and merging shows as words added to the scene you keep.
+
+## Usage
+
+Usage lists every request Codex sends to your models, with the token counts
+the endpoint reported. Only counts are kept; the text itself is never stored.
+The page has one list for each kind of request:
+
+- **Assistant**: every request the Assistant sends to your endpoint, with what
+  it was for (chat, a review, a summary, and so on), the model, and the tokens
+  sent and received.
+- **Embeddings**: every request sent to your embeddings model, to build or keep
+  up a search index or to search by meaning. These show "Embeddings" and the
+  tokens sent.
+
+Each list starts with a total for the last 30 days. When a model has a price
+(see Prices and Embeddings, under Assistant above), the total and each request
+show an estimated cost too. A list shows 50 requests at a time; use Older and
+Newer to page through the rest.
+
+### Usage and cost
+
+- **Estimated rows**: with the Claude provider, when a request fails, or you
+  stop it, before the endpoint reports its token counts, Codex estimates them
+  from what had arrived. The same happens when a web search's results are not
+  included in the counts the endpoint reports. Those rows say "estimated", and
+  the 30-day total says how many it includes. A request you stopped can cost more than its estimate.
+  With other providers, a stopped or failed chat reply shows "token counts
+  not reported", and a failed background request is not listed.
+- **Spend cap**: a request that fails partway is counted from what had
+  arrived, or at its reply limit if its thinking was not shown, and the run's
+  notice marks the amount as estimated. If the endpoint leaves out the
+  token counts for any request, that request cannot be priced, and the run says
+  the cap could not be fully applied.
+- **Cached context**: most providers cache repeated context (your world
+  details, earlier turns) and bill it far cheaper on reuse. With the Claude
+  provider, text sent for the first time is billed a little higher so it can
+  be reused. The cost in the list and the spend cap count reused text at the
+  rate the provider publishes: a tenth of the price on Claude, about a quarter on
+  Gemini and DeepSeek, and half on ChatGPT. Some models charge less than that, so
+  the cost shown can run a little above what you were charged. With OpenRouter,
+  reused text is counted at the price OpenRouter lists for the model, when
+  you use the prices it reports. With a custom endpoint, or a price you typed
+  yourself on OpenRouter, reused text is counted at the full price, so the
+  cost shown can run well above what you were charged, and a spend cap can
+  stop well before the figure you set. First-time text is counted at Claude's
+  higher rate. Requests made before
+  Codex kept those counts are priced with every token sent at the plain price.
+  Reused text in each request is counted at the rate of the provider it was
+  sent to (requests made before Codex kept the provider use your current
+  provider's rate). Each request keeps the price its model had when it was
+  sent, so a later price change or provider switch does not change its cost.
+  Requests made before Codex kept the price, or sent while their model had
+  no price, use your current price list, so after you switch provider they
+  may show no cost or a different one.
+  The estimate shown before a review counts each scene's first read, and the
+  passes over the whole story, at the higher first-time rate.
+- **Web searches**: with the Claude provider, the list shows how many web
+  searches a request ran. The search results count as tokens like the rest of
+  the request, and the spend cap allows for the most a request's searches could
+  add before it sends one. That allowance is several times the size of the
+  request itself, so with a low cap a review can stop before it reads its
+  first scene; raise the cap or turn web search off if that happens. The
+  estimate shown before a review leaves searches out, and says so when web
+  search is on. Claude also charges a fee for each search on top of tokens
+  (10 dollars per 1,000 searches). The cost shown includes it, and the spend
+  cap sets aside the fee for the most searches a request can make. Part of
+  the room it keeps is a set amount for each search's results, and a search
+  can bring back more than that, so a run that searches can end over the
+  cap.
 
 ## Limits on your account
 
