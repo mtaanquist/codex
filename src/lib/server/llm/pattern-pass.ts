@@ -7,7 +7,9 @@ import type { Database } from '../auth.ts';
 import {
 	chapters,
 	reviewComments,
+	reviewSuggestions,
 	reviewThreads,
+	revisions,
 	scenes,
 	type PatternUnitState,
 	type ReviewFailure
@@ -27,10 +29,11 @@ import {
 	splitPatternChunks,
 	type FoundPattern,
 	type KnownPattern,
+	type PatternEditsSoFar,
 	type PatternScene,
 	type PriorNote
 } from './prompts/review.ts';
-import { completeDetailed, type GatewayDeps } from './gateway.ts';
+import { completeDetailed, notesStagedBefore, type GatewayDeps } from './gateway.ts';
 import { BOOK_PATTERN_CAP, CHAPTER_PATTERN_CAP } from './prompts/review.ts';
 import { logEvent } from '../log.ts';
 import { chapterLabels } from '../../chapter-role.ts';
@@ -747,7 +750,14 @@ export async function runPatternPass(
 				const scene = { ...byId.get(sceneId)!, ...current };
 				const task: ChatMessage = {
 					role: 'user',
-					content: buildPatternApplyMessage(pattern, scene, bodyChars, language, preferences)
+					content: buildPatternApplyMessage(
+						pattern,
+						scene,
+						bodyChars,
+						language,
+						preferences,
+						await earlierPatternEdits(db, pattern.threadId, sceneId)
+					)
 				};
 				try {
 					const result = await completeDetailed(
@@ -779,7 +789,13 @@ export async function runPatternPass(
 						});
 					}
 				} catch (err) {
-					if (opts.signal?.aborted) throw err;
+					// What the round staged before it stopped stays on the scene.
+					notes += notesStagedBefore(err);
+					if (opts.signal?.aborted) {
+						// So the run's count, taken from the last save, has them.
+						await save();
+						throw err;
+					}
 					// Left unmarked, so a continued run asks about this scene again.
 					if (err instanceof SpendCapError) {
 						capped = true;
@@ -811,4 +827,43 @@ export async function runPatternPass(
 		}
 	}
 	return { notes, failures, capped, prior };
+}
+
+// The edits for this pattern a scene already has: those still pending and
+// those the writer rejected. Normally none: a scene is asked about once. A
+// round the spend cap stopped part-way leaves the scene unmarked with some
+// edits staged (and the writer may reject some before the run goes on), and
+// the continuation that asks again is shown them so it neither stages one
+// twice nor suggests a turned-down edit again.
+async function earlierPatternEdits(
+	db: Database,
+	patternThreadId: string,
+	sceneId: string
+): Promise<PatternEditsSoFar> {
+	const rows = await db
+		.select({
+			rangeStart: reviewSuggestions.rangeStart,
+			rangeEnd: reviewSuggestions.rangeEnd,
+			replacement: reviewSuggestions.replacement,
+			status: reviewSuggestions.status,
+			baseBody: revisions.bodyMd
+		})
+		.from(reviewSuggestions)
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewSuggestions.patternThreadId, patternThreadId),
+				eq(reviewSuggestions.sceneId, sceneId),
+				inArray(reviewSuggestions.status, ['pending', 'rejected'])
+			)
+		)
+		.orderBy(asc(reviewSuggestions.rangeStart));
+	const edit = (row: (typeof rows)[number]) => ({
+		quote: row.baseBody.slice(row.rangeStart, row.rangeEnd),
+		replacement: row.replacement
+	});
+	return {
+		staged: rows.filter((row) => row.status === 'pending').map(edit),
+		rejected: rows.filter((row) => row.status === 'rejected').map(edit)
+	};
 }

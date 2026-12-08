@@ -577,6 +577,61 @@ describe('saveAssistantEndpoint lookups per reply', () => {
 	});
 });
 
+describe('saveAssistantEndpoint lookups per review area', () => {
+	async function storedAreaLimit() {
+		const [row] = await db
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId));
+		return (row.llmConfig as Record<string, unknown>).reviewAreaBudget;
+	}
+
+	it('does not pin the default when an unrelated field is saved', async () => {
+		await saveEndpoint({ spendCapUsd: '5' });
+		expect(await storedAreaLimit()).toBeUndefined();
+		expect((await stored()).reviewAreaBudget).toBe(64);
+	});
+
+	it('does not pin the default when the whole form is posted as shown', async () => {
+		await saveEndpoint({
+			toolProfile: 'full',
+			toolCallLimit: '20',
+			reviewAreaLimit: '64',
+			spendCapUsd: '5',
+			spendWarnUsd: '',
+			cacheTtl: '5m',
+			extraParams: ''
+		});
+		expect(await storedAreaLimit()).toBeUndefined();
+		expect((await stored()).reviewAreaBudget).toBe(64);
+	});
+
+	it('stores the default once the writer has chosen another figure', async () => {
+		await storeConfig({ reviewAreaBudget: 80 });
+		await saveEndpoint({ reviewAreaLimit: '64' });
+		expect(await storedAreaLimit()).toBe(64);
+	});
+
+	it('stores a figure the writer changed, at either end of the range', async () => {
+		await saveEndpoint({ reviewAreaLimit: '90' });
+		expect(await storedAreaLimit()).toBe(90);
+		expect((await stored()).reviewAreaBudget).toBe(90);
+		await saveEndpoint({ reviewAreaLimit: '16' });
+		expect((await stored()).reviewAreaBudget).toBe(16);
+		await saveEndpoint({ reviewAreaLimit: '100' });
+		expect((await stored()).reviewAreaBudget).toBe(100);
+	});
+
+	it('refuses a figure outside 16 to 100, or not a whole number', async () => {
+		await storeConfig({ reviewAreaBudget: 40 });
+		for (const value of ['15', '101', '0', '32.5', 'abc']) {
+			const result = (await saveEndpoint({ reviewAreaLimit: value })) as { status?: number };
+			expect(result.status).toBe(400);
+		}
+		expect((await stored()).reviewAreaBudget).toBe(40);
+	});
+});
+
 describe('switchAssistantConnection', () => {
 	it('switches the provider and clears what belonged to the old one', async () => {
 		await storeConfig({

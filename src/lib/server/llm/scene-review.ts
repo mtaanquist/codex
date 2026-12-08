@@ -2,7 +2,7 @@ import { storyLanguage } from '../language.ts';
 import { storyAssistantPreferences, universePreferences } from '../assistant-preferences.ts';
 import type { PreferenceSetting } from '../../assistant-preferences.ts';
 import { IN_CONTEXT } from './prompts/format.ts';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { dbNowText } from '../db-clock.ts';
 import {
@@ -12,11 +12,14 @@ import {
 	revisions,
 	scenes,
 	stories,
+	universes,
 	type ReviewFailure,
 	type ReviewRunState
 } from '../db/schema.ts';
 import {
 	adoptCappedRun,
+	currentBudgetStops,
+	dropCappedRuns,
 	emptyReviewRun,
 	loadReviewRun,
 	ReviewRunLoadError,
@@ -37,9 +40,16 @@ import {
 	assembleSceneDelta,
 	assembleStoryFrame,
 	buildSystemMessage,
+	estimateTokens,
 	type AssembledContext
 } from './context/assemble.ts';
-import { DEFAULT_BUDGET_TOKENS, windowBudget } from './context/budgets.ts';
+import {
+	contextBudgetTokens,
+	DEFAULT_BUDGET_TOKENS,
+	tokensForChars,
+	windowBudget
+} from './context/budgets.ts';
+import { MAX_CHUNK_CHARS } from './embeddings/chunks.ts';
 import {
 	buildConfirmMessage,
 	buildReviewMessage,
@@ -48,9 +58,22 @@ import {
 	splitSurveyChunks,
 	SURVEY_RETRY_MESSAGE,
 	type ContinuityCandidate,
+	newestNotesWithin,
+	relatedPassagesBlock,
+	relatedPassageText,
+	REVIEW_RELATED_END,
+	REVIEW_RELATED_HEADING,
 	type PriorNote,
+	type RelatedPassage,
 	type SurveyScene
 } from './prompts/review.ts';
+import {
+	relatedBudgetTokens,
+	relatedIndexReady,
+	relatedPassages,
+	sceneRelatedQuery
+} from './enrich-context.ts';
+import { PASSAGE_EMBED_TIMEOUT_MS } from '../mcp/constants.ts';
 import {
 	runPatternScope,
 	isFullReview,
@@ -62,8 +85,19 @@ import {
 	summaryIsCurrent,
 	type SceneSummarySource
 } from '../summary-currency.ts';
-import { completeDetailed, type GatewayDeps } from './gateway.ts';
-import { modelContextWindow, resolveLlmConfig, type ResolvedConfig } from './config.ts';
+import {
+	completeDetailed,
+	keepNotesStagedBefore,
+	notesStagedBefore,
+	REQUEST_TOOL_BUDGET_CEILING,
+	type GatewayDeps
+} from './gateway.ts';
+import {
+	DEFAULT_REVIEW_AREA_BUDGET,
+	modelContextWindow,
+	resolveLlmConfig,
+	type ResolvedConfig
+} from './config.ts';
 import { CAP_NOT_APPLIED_MESSAGE, SpendCapError, spentFields, type SpendMeter } from './spend.ts';
 import { jobSpendMeter } from './job-spend.ts';
 import { errorFields, logEvent } from '../log.ts';
@@ -75,7 +109,38 @@ import { storyAssistantOn, storyIsLive } from '../universe-scope.ts';
 // default would cut it off mid-review; the consistency pass must read every
 // scene before it can compare anything. The gateway clamps both to its own
 // ceiling.
-const FOCUSED_PASS_BUDGET = 64;
+//
+// A focused pass gets the account's lookups per review area (A, 16 to 100,
+// default 64; see config.ts) for each area it checks, since each area stages
+// its own notes: a full review (all three) asks for 3 x A, which the gateway
+// caps at 200. The minimal tool profile halves whatever is asked for (see
+// gateway.ts).
+//
+// The tool budget a pass over these areas asks for; none for the sparing pass,
+// which runs on the account's own limit. A later pass on a scene whose last
+// pass stopped on the budget (resumed) only finishes what is left, so it gets
+// one area's worth. With L the account limit (the gateway takes the larger),
+// a full-review scene costs at most min(max(3 x A, L), 200) + 2 x max(A, L)
+// calls (max(192, L) + 2 x max(64, L) at the default), and a general review (no
+// areas, every pass on L) at most 3 x L, all halved under the minimal profile.
+// The bound is per edit: a scene edited since its
+// stopped pass (accepting a suggestion counts) starts its count over. A pass the
+// spend cap stops, or one that fails, is not counted, but the scene is not tried
+// again until the writer runs the review again.
+export function focusedPassBudget(
+	categories: ReviewCategory[],
+	perArea: number,
+	resumed = false
+): number | undefined {
+	if (categories.length === 0) return undefined;
+	return perArea * (resumed ? 1 : categories.length);
+}
+
+// How many passes a scene gets in one run when each stops on the tool budget
+// with notes staged: the first and two more that carry on from its staged
+// notes. A pass that stopped without staging anything is not repeated, since
+// another would likely do the same.
+export const MAX_BUDGET_PASSES = 3;
 
 // The world tiers (entities, lore, notes, the universe backbone) only matter to
 // the lore category. A pass that checks spelling or prose alone is judged on the
@@ -142,6 +207,225 @@ function confirmBodyChars(budgetTokens: number): number {
 	return Math.floor((budgetTokens * 4) / CONFIRM_SCENE_SHARE);
 }
 
+// Where a pass looks for related passages: the whole universe, or only the
+// story when it sits in the owner's standalone universe, which holds one-off
+// stories that have nothing to do with each other. Null when there is nowhere
+// to look (a story that is gone, or a universe pass over a standalone one).
+type RelatedWhere = { universeId: string; scope: { universeId: string } | { storyId: string } };
+
+async function relatedWhere(
+	db: Database,
+	scope: { storyId: string } | { universeId: string }
+): Promise<RelatedWhere | null> {
+	const [row] = await db
+		.select({ universeId: universes.id, standalone: universes.standalone })
+		.from(universes)
+		.where(
+			'storyId' in scope
+				? eq(
+						universes.id,
+						sql`(select ${stories.universeId} from ${stories} where ${stories.id} = ${scope.storyId})`
+					)
+				: eq(universes.id, scope.universeId)
+		);
+	if (!row) return null;
+	if (!row.standalone) return { universeId: row.universeId, scope: { universeId: row.universeId } };
+	return 'storyId' in scope ? { universeId: row.universeId, scope } : null;
+}
+
+// The heading and closing line of the passages block, which a confirm round's
+// leftover budget pays for on top of the passages.
+const RELATED_FRAME_TOKENS = estimateTokens(`${REVIEW_RELATED_HEADING}\n\n${REVIEW_RELATED_END}`);
+// Below this (one whole passage and its markers) a pass does not ask for
+// passages, since none would fit.
+const MIN_RELATED_TOKENS = tokensForChars(MAX_CHUNK_CHARS) + 32;
+
+// A passage as a lookup returns it: with the id of the scene it is from.
+type FoundPassage = RelatedPassage & { id: string };
+
+// What a run has looked up by meaning: the passages each scene was sent, with
+// the database time just before the lookup, and whether the lookups are off
+// for the rest of the run because one failed or timed out, so a stalled
+// embeddings server holds up one request, not each.
+export type RelatedRun = {
+	byScene: Map<string, { passages: FoundPassage[]; at: string }>;
+	off: boolean;
+};
+
+export function newRelatedRun(): RelatedRun {
+	return { byScene: new Map(), off: false };
+}
+
+// relatedWhere for a lookup: a database error leaves the passages out, as a
+// failed lookup does, and turns the run's lookups off, rather than failing the
+// pass.
+async function lookupWhere(
+	db: Database,
+	scope: { storyId: string } | { universeId: string },
+	run: RelatedRun,
+	userId: string
+): Promise<RelatedWhere | null> {
+	if (run.off) return null;
+	try {
+		return await relatedWhere(db, scope);
+	} catch (err) {
+		logEvent('warn', 'assistant.review_related_failed', { userId, ...errorFields(err) });
+		run.off = true;
+		return null;
+	}
+}
+
+// Whether any of these scenes was edited or deleted since at, so passages
+// taken from them may no longer read as they did. Known gap: a save stamps
+// updated_at with its transaction's start, so one that started before at and
+// committed after the lookup read the old text is not seen here. The window is
+// one save's length, and the next run looks the passages up afresh.
+async function scenesChangedSince(db: Database, ids: string[], at: string): Promise<boolean> {
+	if (ids.length === 0) return false;
+	const unique = [...new Set(ids)];
+	const [row] = await db
+		.select({ n: sql<number>`count(*)::int` })
+		.from(scenes)
+		.where(
+			and(
+				inArray(scenes.id, unique),
+				isNull(scenes.deletedAt),
+				sql`${scenes.updatedAt} <= ${at}::timestamptz`
+			)
+		);
+	return (row?.n ?? 0) < unique.length;
+}
+
+// Passages closest in meaning to query, from scenes not in the request, when
+// the universe has a finished index on the writer's current embeddings model
+// and server; none otherwise. One embeddings request, on the pass's meter. A
+// failure leaves them out rather than failing the pass (see relatedPassages).
+// The index covers only the writer's own live, unmuted stories, and only
+// passages of a scene as it is now are used, so a contradiction since fixed is
+// not shown as evidence. One per scene, so a long scene cannot fill them.
+async function reviewRelated(
+	db: Database,
+	opts: {
+		userId: string;
+		where: RelatedWhere | null;
+		query: string;
+		exclude: string[];
+		budgetTokens: number;
+		run: RelatedRun;
+		meter?: SpendMeter;
+		signal?: AbortSignal;
+	},
+	deps: GatewayDeps
+): Promise<FoundPassage[]> {
+	if (!opts.where || opts.run.off) return [];
+	return await relatedPassages(
+		db,
+		{
+			userId: opts.userId,
+			scope: opts.where.scope,
+			universeId: opts.where.universeId,
+			query: opts.query,
+			exclude: new Set(opts.exclude),
+			budgetTokens: opts.budgetTokens,
+			meter: opts.meter,
+			signal: opts.signal,
+			feature: 'review',
+			embedTimeoutMs: deps.embedTimeoutMs ?? PASSAGE_EMBED_TIMEOUT_MS,
+			onePerScene: true,
+			currentOnly: true,
+			// Each passage with its markers and the blank line before it.
+			passageTokens: (passage) => estimateTokens(relatedPassageText(passage)) + 1,
+			onFailure: () => {
+				opts.run.off = true;
+			}
+		},
+		deps.embeddings
+	);
+}
+
+// What a scene pass may spend on passages: a quarter of the context budget, or
+// 0 when that cannot fit even one passage (a small context window).
+function sceneRelatedBudget(contextWindow: number | undefined): number {
+	const budget = relatedBudgetTokens(contextBudgetTokens(contextWindow));
+	return budget < MIN_RELATED_TOKENS ? 0 : budget;
+}
+
+// The most a scene pass of these categories may spend on passages found by
+// meaning, for the estimate: their budget and framing when the pass asks for
+// them, one fits, and the story's universe has a finished index, otherwise 0.
+export async function sceneRelatedTokens(
+	db: Database,
+	opts: {
+		userId: string;
+		storyId: string;
+		categories: ReviewCategory[];
+		contextWindow: number | undefined;
+	}
+): Promise<number> {
+	if (reviewTiers(opts.categories) !== undefined) return 0;
+	const budget = sceneRelatedBudget(opts.contextWindow);
+	if (budget === 0) return 0;
+	const where = await relatedWhere(db, { storyId: opts.storyId });
+	if (!where || !(await relatedIndexReady(db, opts.userId, where.universeId))) return 0;
+	return budget + RELATED_FRAME_TOKENS;
+}
+
+// The passages a scene pass sends: the closest to the scene itself, within a
+// quarter of the context budget. A run passes related, so a scene reviewed
+// again after a budget stop in the same run reuses what its first pass found
+// instead of asking the embeddings model again, unless a scene those passages
+// came from has been edited since.
+async function sceneRelated(
+	db: Database,
+	opts: {
+		userId: string;
+		storyId: string;
+		sceneId: string;
+		contextWindow: number | undefined;
+		run: RelatedRun;
+		meter?: SpendMeter;
+		signal?: AbortSignal;
+	},
+	deps: GatewayDeps
+): Promise<RelatedPassage[]> {
+	const budgetTokens = sceneRelatedBudget(opts.contextWindow);
+	if (budgetTokens === 0) return [];
+	const known = opts.run.byScene.get(opts.sceneId);
+	if (
+		known &&
+		!(await scenesChangedSince(
+			db,
+			known.passages.map((p) => p.id),
+			known.at
+		))
+	) {
+		return known.passages;
+	}
+	const at = await dbNowText(db);
+	const [row] = await db
+		.select({ title: scenes.title, summaryMd: scenes.summaryMd, bodyMd: scenes.bodyMd })
+		.from(scenes)
+		.where(eq(scenes.id, opts.sceneId));
+	const found = row
+		? await reviewRelated(
+				db,
+				{
+					userId: opts.userId,
+					where: await lookupWhere(db, { storyId: opts.storyId }, opts.run, opts.userId),
+					query: sceneRelatedQuery(row),
+					exclude: [opts.sceneId],
+					budgetTokens,
+					run: opts.run,
+					meter: opts.meter,
+					signal: opts.signal
+				},
+				deps
+			)
+		: [];
+	opts.run.byScene.set(opts.sceneId, { passages: found, at });
+	return found;
+}
+
 // The Assistant-as-reviewer run, shared by the inline single-scene endpoint and
 // the whole-story / chapter background job. It assembles the scene's context,
 // asks the reviewer to leave its notes through the staging tools, and runs the
@@ -168,11 +452,85 @@ export async function countAssistantNotes(db: Database, sceneId: string): Promis
 	return (suggestions?.n ?? 0) + (comments?.n ?? 0);
 }
 
+// The Assistant's notes on a scene, staged since a time, that the writer has
+// rejected or resolved: its rejected suggestions, and its standalone threads
+// (opened by it, judged by their first comment) that are now resolved. Shown to
+// a pass after a stopped one, so it does not raise again what the writer has
+// just dismissed. At most TURNED_DOWN_CAP of each kind, the newest, so a scene
+// with many dismissed notes cannot crowd the scene out of the request.
+export const TURNED_DOWN_CAP = 40;
+
+async function turnedDownAssistantNotes(
+	db: Database,
+	sceneId: string,
+	since: string
+): Promise<PriorNote[]> {
+	const first = db
+		.selectDistinctOn([reviewComments.threadId], {
+			body: reviewComments.bodyMd,
+			assistant: reviewComments.assistant,
+			openedAt: reviewThreads.createdAt
+		})
+		.from(reviewComments)
+		.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
+		.where(
+			and(
+				eq(reviewThreads.sceneId, sceneId),
+				isNull(reviewThreads.suggestionId),
+				isNotNull(reviewThreads.resolvedAt),
+				sql`${reviewThreads.createdAt} >= ${since}::timestamptz`
+			)
+		)
+		.orderBy(reviewComments.threadId, asc(reviewComments.createdAt))
+		.as('first');
+	const firsts = await db
+		.select({ body: first.body })
+		.from(first)
+		.where(eq(first.assistant, true))
+		.orderBy(desc(first.openedAt))
+		.limit(TURNED_DOWN_CAP);
+	const suggestions = await db
+		.select({
+			rangeStart: reviewSuggestions.rangeStart,
+			rangeEnd: reviewSuggestions.rangeEnd,
+			replacement: reviewSuggestions.replacement,
+			baseBody: revisions.bodyMd
+		})
+		.from(reviewSuggestions)
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewSuggestions.sceneId, sceneId),
+				eq(reviewSuggestions.assistant, true),
+				eq(reviewSuggestions.status, 'rejected'),
+				sql`${reviewSuggestions.createdAt} >= ${since}::timestamptz`
+			)
+		)
+		.orderBy(desc(reviewSuggestions.createdAt))
+		.limit(TURNED_DOWN_CAP);
+	return [
+		...firsts.map((c) => ({ kind: 'comment' as const, body: c.body })),
+		...suggestions.map((s) => ({
+			kind: 'suggestion' as const,
+			quote: s.baseBody.slice(s.rangeStart, s.rangeEnd),
+			body: s.replacement
+		}))
+	];
+}
+
 // The Assistant's still-open notes on a scene, carried into the next review
 // run so it does not stage the same observations twice: its comments on
 // unresolved standalone threads, and its pending suggestions with the passage
-// each was anchored to.
-export async function openAssistantNotes(db: Database, sceneId: string): Promise<PriorNote[]> {
+// each was anchored to. With since, only those staged at or after it. Oldest
+// first across both kinds, so a pass can keep the newest that fit (see
+// newestNotesWithin).
+export async function openAssistantNotes(
+	db: Database,
+	sceneId: string,
+	since?: string
+): Promise<PriorNote[]> {
+	const after = (column: typeof reviewComments.createdAt | typeof reviewSuggestions.createdAt) =>
+		since === undefined ? undefined : sql`${column} >= ${since}::timestamptz`;
 	const comments = await db
 		.select({ body: reviewComments.bodyMd, createdAt: reviewComments.createdAt })
 		.from(reviewComments)
@@ -182,7 +540,8 @@ export async function openAssistantNotes(db: Database, sceneId: string): Promise
 				eq(reviewThreads.sceneId, sceneId),
 				isNull(reviewThreads.resolvedAt),
 				isNull(reviewThreads.suggestionId),
-				eq(reviewComments.assistant, true)
+				eq(reviewComments.assistant, true),
+				after(reviewComments.createdAt)
 			)
 		)
 		.orderBy(asc(reviewComments.createdAt));
@@ -200,18 +559,45 @@ export async function openAssistantNotes(db: Database, sceneId: string): Promise
 			and(
 				eq(reviewSuggestions.sceneId, sceneId),
 				eq(reviewSuggestions.assistant, true),
-				eq(reviewSuggestions.status, 'pending')
+				eq(reviewSuggestions.status, 'pending'),
+				after(reviewSuggestions.createdAt)
 			)
 		)
 		.orderBy(asc(reviewSuggestions.createdAt));
-	return [
-		...comments.map((c) => ({ kind: 'comment' as const, body: c.body })),
+	const notes: { note: PriorNote; at: number }[] = [
+		...comments.map((c) => ({
+			note: { kind: 'comment' as const, body: c.body },
+			at: c.createdAt.getTime()
+		})),
 		...suggestions.map((s) => ({
-			kind: 'suggestion' as const,
-			quote: s.baseBody.slice(s.rangeStart, s.rangeEnd),
-			body: s.replacement
+			note: {
+				kind: 'suggestion' as const,
+				quote: s.baseBody.slice(s.rangeStart, s.rangeEnd),
+				body: s.replacement
+			},
+			at: s.createdAt.getTime()
 		}))
 	];
+	return notes.sort((a, b) => a.at - b.at).map((n) => n.note);
+}
+
+// The most a pass may spend listing its carried notes: a share of the model's
+// whole window, so they are trimmed only where they would crowd it. An unknown
+// window has no context guard, so it gets a fixed budget, sized so a full
+// review's first two passes (min(3 x A, 200) + A notes, with A the lookups per
+// review area) still fit in the compact line: 12,000 tokens for the 256 notes
+// at the default 64.
+const PRIOR_NOTES_WINDOW_SHARE = 0.15;
+export const UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS = 12_000;
+const UNKNOWN_WINDOW_NOTES_AT_DEFAULT = 3 * DEFAULT_REVIEW_AREA_BUDGET + DEFAULT_REVIEW_AREA_BUDGET;
+
+export function priorNotesBudget(
+	contextWindow: number | undefined,
+	perArea = DEFAULT_REVIEW_AREA_BUDGET
+): number {
+	if (contextWindow) return Math.floor(contextWindow * PRIOR_NOTES_WINDOW_SHARE);
+	const notes = Math.min(3 * perArea, REQUEST_TOOL_BUDGET_CEILING) + perArea;
+	return Math.ceil((UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS / UNKNOWN_WINDOW_NOTES_AT_DEFAULT) * notes);
 }
 
 // What one pass produced: the notes it staged, and why it had to stop calling
@@ -270,13 +656,25 @@ export async function reviewOneScene(
 		// The run's language and preferences, read once when it opened; read
 		// here when unset (a single inline review).
 		settings?: ReviewSettings;
+		// Set when the last pass over this scene stopped on the tool budget: when
+		// the first pass of that sequence read the scene. This pass gets one
+		// area's budget, carries on from the notes still open, and is shown the
+		// ones the writer rejected or resolved since then.
+		stoppedSince?: string;
+		// Where the notes the writer turned down are listed from, when that is
+		// not stoppedSince: the start of a run of stopped passes the writer has
+		// since edited the scene in. The pass keeps its full budget.
+		turnedDownSince?: string;
+		// The run's resolved config; resolved here when unset.
+		config?: ResolvedConfig;
+		// The run's lookups by meaning (see RelatedRun); a fresh one when unset.
+		related?: RelatedRun;
 	},
 	deps: GatewayDeps = {}
 ): Promise<ScenePassResult> {
 	const categories = opts.categories ?? [];
-	const patternTool =
-		opts.patternTool ??
-		offersPatternTool((await resolveLlmConfig(db, opts.userId, opts.storyId)).config);
+	const config = opts.config ?? (await resolveLlmConfig(db, opts.userId, opts.storyId)).config;
+	const patternTool = opts.patternTool ?? offersPatternTool(config);
 	const includeTiers = reviewTiers(categories);
 	let system: ChatMessage | null = null;
 	let scenePrefix = '';
@@ -305,12 +703,29 @@ export async function reviewOneScene(
 		}
 	}
 	const own = await openAssistantNotes(db, opts.scene.id);
-	const prior = [
-		...own,
-		...(opts.extraPrior ?? []).filter(
-			(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
-		)
-	];
+	// Within their own share of the model's window (see priorNotesBudget), so a
+	// long run of stopped passes cannot crowd the scene out of the request. The
+	// chapter pattern notes go last, as the newest.
+	const prior = newestNotesWithin(
+		[
+			...own,
+			...(opts.extraPrior ?? []).filter(
+				(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
+			)
+		],
+		priorNotesBudget(modelContextWindow(config, 'reviewer'), config.reviewAreaBudget)
+	);
+	// The carry-on wording only while a note from the stopped passes is still
+	// open; the writer may have decided all of them. The budget stays cut either
+	// way, which keeps the bound on a scene's calls.
+	const stopped = opts.stoppedSince !== undefined;
+	const carryOn =
+		stopped && (await openAssistantNotes(db, opts.scene.id, opts.stoppedSince)).length > 0;
+	const turnedDownSince = opts.turnedDownSince ?? opts.stoppedSince;
+	const turnedDown =
+		turnedDownSince === undefined
+			? []
+			: await turnedDownAssistantNotes(db, opts.scene.id, turnedDownSince);
 	const task: ChatMessage = {
 		role: 'user',
 		content:
@@ -324,9 +739,33 @@ export async function reviewOneScene(
 				IN_CONTEXT,
 				opts.settings?.language ?? (await storyLanguage(db, opts.storyId, opts.userId)),
 				opts.settings?.preferences ??
-					(await storyAssistantPreferences(db, opts.storyId, opts.userId))
+					(await storyAssistantPreferences(db, opts.storyId, opts.userId)),
+				{ carryOn, stopped, turnedDown }
 			)
 	};
+	// Only for a pass that can raise continuity: the general pass, or one that
+	// checks entities and lore. A spelling or prose pass is told to stay inside
+	// its categories, and would only pay for passages it must not use.
+	const related =
+		includeTiers !== undefined
+			? []
+			: await sceneRelated(
+					db,
+					{
+						userId: opts.userId,
+						storyId: opts.storyId,
+						sceneId: opts.scene.id,
+						contextWindow: modelContextWindow(config, 'reviewer'),
+						run: opts.related ?? newRelatedRun(),
+						meter: opts.meter,
+						signal: opts.signal
+					},
+					deps
+				);
+	// The lookup leaves the passages out quietly on a stop, so the stop is
+	// raised here rather than sending the request anyway.
+	opts.signal?.throwIfAborted();
+	if (related.length > 0) task.content += `\n\n${relatedPassagesBlock(related)}`;
 	const messages: ChatMessage[] = system ? [system, task] : [task];
 	const result = await completeDetailed(
 		db,
@@ -336,7 +775,9 @@ export async function reviewOneScene(
 			role: 'reviewer',
 			enableTools: true,
 			messages,
-			...(categories.length === 0 ? {} : { toolBudget: FOCUSED_PASS_BUDGET }),
+			...(categories.length === 0
+				? {}
+				: { toolBudget: focusedPassBudget(categories, config.reviewAreaBudget, stopped) }),
 			meter: opts.meter,
 			signal: opts.signal
 		},
@@ -443,6 +884,9 @@ async function runConsistencyPass(
 		// The Assistant preferences as read when the run opened; read now when
 		// unset (the story's, or the universe's for a universe pass).
 		preferences?: PreferenceSetting;
+		// The run's lookups by meaning, so a failure earlier in a story run
+		// keeps the confirm rounds from asking again; a fresh one when unset.
+		related?: RelatedRun;
 		meter?: SpendMeter;
 		signal?: AbortSignal;
 	},
@@ -519,57 +963,95 @@ async function runConsistencyPass(
 
 	const byId = new Map(opts.scenes.map((scene) => [scene.id, scene]));
 	const bodyChars = confirmBodyChars(budgetTokens);
+	const relatedRun = opts.related ?? newRelatedRun();
+	const where = await lookupWhere(db, opts.scope, relatedRun, opts.userId);
 	let notes = 0;
 	let stopped: ConsistencyPassResult['stopped'];
-	for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
-		opts.signal?.throwIfAborted();
-		// Between candidates is the boundary where stopping stages nothing partial.
-		if (opts.meter?.capReached) {
-			spendCapped = true;
-			break;
-		}
-		// A scene id the survey invented is dropped; a candidate that names none
-		// we know is skipped entirely.
-		const involved = [...new Set(candidate.sceneIds)]
-			.map((id) => byId.get(id))
-			.filter((scene): scene is SurveyScene => Boolean(scene));
-		if (involved.length < candidate.sceneIds.length) {
-			logEvent('info', 'assistant.continuity.unknown-scene', {
-				userId: opts.userId,
-				...scopeIds(opts.scope),
-				named: candidate.sceneIds.length,
-				known: involved.length
-			});
-		}
-		if (!involved.length) continue;
-		const task: ChatMessage = {
-			role: 'user',
-			content: buildConfirmMessage(candidate.claim, involved, bodyChars, preferences)
-		};
-		let result: Awaited<ReturnType<typeof completeDetailed>>;
-		try {
-			result = await completeDetailed(
-				db,
-				{
+	// Whatever stops the pass part-way (a cancel, a failed request or lookup),
+	// the notes earlier rounds staged stay on their scenes; they go out with the
+	// error for the run to count.
+	try {
+		for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
+			opts.signal?.throwIfAborted();
+			// Between candidates is the boundary where stopping stages nothing partial.
+			if (opts.meter?.capReached) {
+				spendCapped = true;
+				break;
+			}
+			// A scene id the survey invented is dropped; a candidate that names none
+			// we know is skipped entirely.
+			const involved = [...new Set(candidate.sceneIds)]
+				.map((id) => byId.get(id))
+				.filter((scene): scene is SurveyScene => Boolean(scene));
+			if (involved.length < candidate.sceneIds.length) {
+				logEvent('info', 'assistant.continuity.unknown-scene', {
 					userId: opts.userId,
 					...scopeIds(opts.scope),
-					role: 'reviewer',
-					enableTools: true,
-					toolNames: CONFIRM_TOOL_NAMES,
-					toolBudget: CONFIRM_TOOL_BUDGET,
-					messages: system ? [system, task] : [task],
-					meter: opts.meter,
-					signal: opts.signal
-				},
-				deps
-			);
-		} catch (err) {
-			if (!(err instanceof SpendCapError)) throw err;
-			spendCapped = true;
-			break;
+					named: candidate.sceneIds.length,
+					known: involved.length
+				});
+			}
+			if (!involved.length) continue;
+			// One embeddings request per candidate, at most MAX_CANDIDATES a pass.
+			// The scene bodies are cut to the survey budget, so the passages get what
+			// is left of it after the block's framing, at most their usual share, and
+			// none are asked for when not even one would fit.
+			const left =
+				budgetTokens -
+				estimateTokens(buildConfirmMessage(candidate.claim, involved, bodyChars, preferences)) -
+				RELATED_FRAME_TOKENS;
+			const relatedBudget = Math.min(relatedBudgetTokens(budgetTokens), left);
+			const related =
+				relatedBudget < MIN_RELATED_TOKENS
+					? []
+					: await reviewRelated(
+							db,
+							{
+								userId: opts.userId,
+								where,
+								query: candidate.claim,
+								exclude: involved.map((scene) => scene.id),
+								budgetTokens: relatedBudget,
+								run: relatedRun,
+								meter: opts.meter,
+								signal: opts.signal
+							},
+							deps
+						);
+			opts.signal?.throwIfAborted();
+			const task: ChatMessage = {
+				role: 'user',
+				content: buildConfirmMessage(candidate.claim, involved, bodyChars, preferences, related)
+			};
+			let result: Awaited<ReturnType<typeof completeDetailed>>;
+			try {
+				result = await completeDetailed(
+					db,
+					{
+						userId: opts.userId,
+						...scopeIds(opts.scope),
+						role: 'reviewer',
+						enableTools: true,
+						toolNames: CONFIRM_TOOL_NAMES,
+						toolBudget: CONFIRM_TOOL_BUDGET,
+						messages: system ? [system, task] : [task],
+						meter: opts.meter,
+						signal: opts.signal
+					},
+					deps
+				);
+			} catch (err) {
+				notes += notesStagedBefore(err);
+				if (!(err instanceof SpendCapError)) throw err;
+				spendCapped = true;
+				break;
+			}
+			notes += result.notes;
+			stopped ??= result.stopped;
 		}
-		notes += result.notes;
-		stopped ??= result.stopped;
+	} catch (err) {
+		keepNotesStagedBefore(err, notes);
+		throw err;
 	}
 	return {
 		notes,
@@ -634,6 +1116,7 @@ export async function reviewStoryConsistency(
 		storyId: string;
 		styleNotes?: string | null;
 		preferences?: PreferenceSetting;
+		related?: RelatedRun;
 		meter?: SpendMeter;
 		signal?: AbortSignal;
 	},
@@ -649,6 +1132,7 @@ export async function reviewStoryConsistency(
 			scenes: surveyScenes,
 			styleNotes: opts.styleNotes,
 			preferences: opts.preferences,
+			related: opts.related,
 			meter: opts.meter,
 			signal: opts.signal
 		},
@@ -798,6 +1282,10 @@ async function openRun(
 		// The run's settings key (see reviewSettingsKey); left out where the run
 		// carries nothing forward that the settings shape.
 		settings?: string;
+		// False when the writer chose to start over: a stopped run over the scope
+		// is dropped rather than adopted (see dropCappedRuns). A retry of this
+		// same job still picks up its own progress.
+		carryOn?: boolean;
 	}
 ): Promise<RunWriter> {
 	let state: ReviewRunState | null = null;
@@ -808,15 +1296,26 @@ async function openRun(
 			// scenes it already did followed the old settings, and keeping them
 			// under either key would let a continuation carry them forward wrongly.
 			if (state?.settings && opts.settings && state.settings !== opts.settings) state = null;
+			// A retry of the same job: a scene the writer edited since its stopped
+			// pass starts its count over (a continuation does this in carryForward).
+			if (state?.budgetStops) state.budgetStops = await currentBudgetStops(db, state);
 			// A capped run completes its job, so the writer's "run the review again
 			// to continue" arrives as a new job with no row of its own. The capped
 			// run over the same scope is adopted under the new id, so the scenes it
 			// already reviewed are not reviewed (and billed) a second time.
-			state ??= await adoptCappedRun(db, {
-				userId: opts.userId,
-				scope: opts.scope,
-				settings: opts.settings
-			});
+			if (!state && opts.carryOn === false) {
+				await dropCappedRuns(db, {
+					userId: opts.userId,
+					scope: opts.scope,
+					keepJobId: opts.jobId
+				});
+			} else {
+				state ??= await adoptCappedRun(db, {
+					userId: opts.userId,
+					scope: opts.scope,
+					settings: opts.settings
+				});
+			}
 		} catch (err) {
 			logEvent('error', 'review_run.load_failed', { jobId: opts.jobId, ...errorFields(err) });
 			throw new ReviewRunLoadError(err);
@@ -926,6 +1425,8 @@ export async function reviewStoryContinuity(
 			deps
 		);
 	} catch (err) {
+		// The confirm rounds' notes before the stop stay on their scenes.
+		run.state.notes = notesStagedBefore(err);
 		run.state.failed += 1;
 		run.state.failures = [...failures, { message: failureMessage(err) }];
 		run.state.phase = 'done';
@@ -1022,6 +1523,7 @@ export async function reviewUniverseContinuity(
 			deps
 		);
 	} catch (err) {
+		run.state.notes = notesStagedBefore(err);
 		run.state.failed += 1;
 		run.state.failures = [{ message: failureMessage(err) }];
 		run.state.phase = 'done';
@@ -1095,6 +1597,9 @@ export async function reviewStoryScenes(
 		categories?: ReviewCategory[];
 		// The pattern pass to run before the scene reviews; none when unset.
 		patterns?: PatternScope;
+		// Read every scene, rather than carry on from a run over the same scope
+		// that stopped at the spend cap (see openRun).
+		startOver?: boolean;
 		jobId?: string;
 		signal?: AbortSignal;
 	},
@@ -1112,7 +1617,8 @@ export async function reviewStoryScenes(
 		userId: opts.userId,
 		jobId: opts.jobId,
 		scope: reviewScopeKey(scope),
-		settings: storyReviewSettingsKey(settings, opts.categories, patterns)
+		settings: storyReviewSettingsKey(settings, opts.categories, patterns),
+		carryOn: !opts.startOver
 	});
 	const done = new Set(run.state.completed);
 	// Only the scene failures carry over from an earlier attempt, alongside the
@@ -1259,7 +1765,11 @@ export async function reviewStoryScenes(
 		}
 	}
 
-	for (const scene of targets) {
+	// The passages each scene was sent, so a second pass after a budget stop
+	// does not embed the scene again, and whether the lookups are off for the
+	// rest of the run, the cross-scene pass included.
+	const relatedRun = newRelatedRun();
+	sceneLoop: for (const scene of targets) {
 		if (aborted) break;
 		if (opts.signal?.aborted) {
 			aborted = true;
@@ -1272,52 +1782,123 @@ export async function reviewStoryScenes(
 		}
 		if (done.has(scene.id)) continue;
 		run.state.currentSceneTitle = scene.title;
-		// When the pass read the scene, so a continuation can tell an edit made
-		// since then and review the scene again (see adoptCappedRun). The
-		// database clock, the one updated_at is stamped with.
-		run.state.reviewedAt = { ...run.state.reviewedAt, [scene.id]: await dbNowText(db) };
-		await run.save();
-		try {
-			const pass = await reviewOneScene(
-				db,
-				{
-					userId: opts.userId,
-					storyId: opts.storyId,
-					scene,
-					categories: opts.categories,
-					storyFrame,
-					meter,
-					signal: opts.signal,
-					patternTool: offersPatternTool(resolved.config),
-					extraPrior: scenePrior.get(scene.id),
-					settings
-				},
-				deps
-			);
-			notes += pass.notes;
-			reviewed += 1;
-			if (pass.stopped) {
+		// A scene whose pass stopped on the tool budget is reviewed again, from
+		// its staged notes (they reach the next pass as prior notes), until it
+		// finishes or has had MAX_BUDGET_PASSES. Until then it stays out of done,
+		// so a retry or a continuation of this run carries on with it too.
+		// How the scene's last pass ended, for what it keeps once it is done.
+		let ended: 'clean' | 'stopped' | 'failed' = 'clean';
+		for (;;) {
+			const stops = run.state.budgetStops?.[scene.id] ?? 0;
+			// When the pass read the scene, so a continuation can tell an edit made
+			// since then and review the scene again (see adoptCappedRun). The
+			// database clock, the one updated_at is stamped with. A pass that carries
+			// on after a stopped one keeps the first pass's stamp, so an edit made
+			// while any pass of the sequence ran still starts the count over.
+			if (stops === 0) {
+				run.state.reviewedAt = { ...run.state.reviewedAt, [scene.id]: await dbNowText(db) };
+				await run.save();
+			}
+			const sequenceStart = run.state.stopSequenceStart?.[scene.id];
+			// Read before the pass, so nothing between counting its notes and saving
+			// them can fail. A row saved without the stamp has no start to the
+			// sequence, so nothing counts as turned down since it.
+			const passStart = run.state.reviewedAt?.[scene.id] ?? (await dbNowText(db));
+			try {
+				const pass = await reviewOneScene(
+					db,
+					{
+						userId: opts.userId,
+						storyId: opts.storyId,
+						scene,
+						categories: opts.categories,
+						storyFrame,
+						meter,
+						signal: opts.signal,
+						patternTool: offersPatternTool(resolved.config),
+						config: resolved.config,
+						related: relatedRun,
+						extraPrior: scenePrior.get(scene.id),
+						settings,
+						...(stops > 0 ? { stoppedSince: passStart } : {}),
+						// Set after a stop, also when an edit has since started the count
+						// over: that fresh pass keeps its full budget but is still shown
+						// what the writer turned down from the stopped passes. A row saved
+						// without it falls back to stoppedSince.
+						...(sequenceStart ? { turnedDownSince: sequenceStart } : {})
+					},
+					deps
+				);
+				notes += pass.notes;
+				const passes = stops + 1;
+				if (pass.stopped === 'budget' && pass.notes > 0 && passes < MAX_BUDGET_PASSES) {
+					run.state.budgetStops = { ...run.state.budgetStops, [scene.id]: passes };
+					run.state.stopSequenceStart = {
+						...run.state.stopSequenceStart,
+						[scene.id]: sequenceStart ?? passStart
+					};
+					run.state.notes = notes;
+					await run.save();
+					// The same stops as between scenes; the scene stays unfinished.
+					if (opts.signal?.aborted) {
+						aborted = true;
+						break sceneLoop;
+					}
+					if (meter.capReached) {
+						capped = true;
+						break sceneLoop;
+					}
+					continue;
+				}
+				reviewed += 1;
+				if (pass.stopped) {
+					ended = 'stopped';
+					failures.push({
+						sceneId: scene.id,
+						sceneTitle: scene.title,
+						message: stoppedMessage(pass.stopped)
+					});
+				}
+			} catch (err) {
+				// What the pass staged before it stopped stays on the scene, so it
+				// counts however the pass ended.
+				notes += notesStagedBefore(err);
+				// A cancelled run is not a failed scene: stop where it was told to.
+				if (opts.signal?.aborted) {
+					aborted = true;
+					break sceneLoop;
+				}
+				// Left out of done, so a continuation reviews it (see adoptCappedRun).
+				if (err instanceof SpendCapError) {
+					capped = true;
+					break sceneLoop;
+				}
+				failed += 1;
+				ended = 'failed';
 				failures.push({
 					sceneId: scene.id,
 					sceneTitle: scene.title,
-					message: stoppedMessage(pass.stopped)
+					message: failureMessage(err)
 				});
+				// A continuation tries it again (see adoptCappedRun).
+				run.state.failedScenes = [...(run.state.failedScenes ?? []), scene.id];
 			}
-		} catch (err) {
-			// A cancelled run is not a failed scene: stop where it was told to.
-			if (opts.signal?.aborted) {
-				aborted = true;
-				break;
-			}
-			// Left out of done, so a continuation reviews it (see adoptCappedRun).
-			if (err instanceof SpendCapError) {
-				capped = true;
-				break;
-			}
-			failed += 1;
-			failures.push({ sceneId: scene.id, sceneTitle: scene.title, message: failureMessage(err) });
-			// A continuation tries it again (see adoptCappedRun).
-			run.state.failedScenes = [...(run.state.failedScenes ?? []), scene.id];
+			break;
+		}
+		// Only unfinished scenes keep a count, so an edit that has a done scene
+		// reviewed again starts it from nothing. A failed scene keeps its count,
+		// since the continuation that tries it again has had no edit to start it
+		// over (see carryForward), and its sequence stamp with it. A scene whose
+		// last pass finished without a stop has no turned-down notes left to show.
+		if (ended !== 'failed' && run.state.budgetStops?.[scene.id] !== undefined) {
+			const budgetStops = { ...run.state.budgetStops };
+			delete budgetStops[scene.id];
+			run.state.budgetStops = budgetStops;
+		}
+		if (ended === 'clean' && run.state.stopSequenceStart?.[scene.id] !== undefined) {
+			const stopSequenceStart = { ...run.state.stopSequenceStart };
+			delete stopSequenceStart[scene.id];
+			run.state.stopSequenceStart = stopSequenceStart;
 		}
 		done.add(scene.id);
 		run.state.completed = [...done];
@@ -1348,6 +1929,7 @@ export async function reviewStoryScenes(
 					storyId: opts.storyId,
 					styleNotes: settings.styleNotes,
 					preferences: settings.preferences,
+					related: relatedRun,
 					meter,
 					signal: opts.signal
 				},
@@ -1357,6 +1939,7 @@ export async function reviewStoryScenes(
 			if (pass.spendCapped) capped = true;
 			if (pass.stopped) failures.push({ message: stoppedMessage(pass.stopped) });
 		} catch (err) {
+			notes += notesStagedBefore(err);
 			if (opts.signal?.aborted) aborted = true;
 			else {
 				failed += 1;

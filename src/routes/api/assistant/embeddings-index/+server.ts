@@ -81,5 +81,9 @@ export const DELETE: RequestHandler = async ({ request, locals }) => {
 	const universeId = indexed ? raw : await universeOf(userId, payload.universeId);
 	await cancelEmbeddingsJobs(userId, universeId);
 	await removeEmbeddingIndex(db, userId, universeId);
+	// Again, for a job an automatic start queued in between: the row it claimed
+	// is gone now and the mark keeps another from being claimed, but a job that
+	// started meanwhile would send a batch before it noticed.
+	await cancelEmbeddingsJobs(userId, universeId);
 	return Response.json({ ok: true });
 };
