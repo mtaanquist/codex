@@ -10,6 +10,36 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Book series, per-book character arcs (2026-12-08, `feat/series-book-arcs`,
+#2300). Mads chose per-book summaries for #2300; the Assistant-written text
+that spans the universe is the character arc (the one-line entity summary is
+the writer's own field), so the per-book text is an arc:
+`character_book_arcs`, one row per character and book. The request is the
+universe arc's with `canonFor` (everything but the later books of the book's
+series, matching `universeSkeleton` and `IndexScope`). The arc job writes a
+per-book arc for every live, read book that comes before the character's last
+appearance in its series (`booksBeforeLastAppearance` over every story they
+appear in, not only the sampled scenes, so sampling never skips a book, and a
+book between two appearances counts; a request already answered in the run is
+reused), per-book arcs before the universe arc so a retry skips
+the current ones by hash, and deletes rows that no longer apply. The arc
+choice moved from `buildScopeEntities` to `arcsInScope` so `get_entity`
+(which now returns the arc, with an optional `storyId`) gives the same arc as
+context; in an in-app story session the focus story decides. A declined,
+cut-off or empty per-book reply skips that book (reported as `skippedBooks`)
+rather than failing the job before the universe arc. A per-book arc
+is used only where the universe arc is not given, so a row left over after a
+series change never replaces an arc that is fine for the book. Every book's
+request is built in memory from one read of the character's scenes
+(`bookArcRequests`, `canonForBook`), so the Plan page does not scan once per
+book. The Plan page's out-of-date mark also covers a missing, out-of-date or
+left-over per-book arc, so a series change that leaves the universe arc current still asks for a
+refresh. An out-of-date per-book arc is sent labelled, like the universe arc,
+unless a story it read is muted or gone or is now a later book than the focus
+(a reorder); then the book has no arc until a refresh. A story-scoped enrich
+was checked and reads only the focus story, so it needed no change. No new UI:
+the Plan page still shows the universe arc only.
+
 Book series, Assistant lane (2026-12-08, `feat/series-assistant`, #2283).
 One reading order (`storyReadingOrder`) for every universe-wide Assistant
 read; with no series it is the old creation order, so no stored fingerprint
@@ -19,7 +49,7 @@ backbone and drops an arc that read one; review related passages search with
 them on purpose); the frame and tool texts carry the rule, and
 `search_passages` gained `seriesId` and `beforeStoryId`. `positionInSeries`
 left `list_stories` for `series.number` (it was a raw sort key nothing set).
-Deferred: a series context chip (#1172) and per-book arcs.
+Deferred: a series context chip (#1172) and per-book arcs (since built, #2300).
 
 Book series on public pages and Browse (2026-12-08, `feat/series-public`,
 #2284). The series page (`/@handle/series/<id>`, no slug) is `publicShelf`

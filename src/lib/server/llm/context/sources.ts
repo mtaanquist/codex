@@ -17,7 +17,7 @@ import { storyEntityLists, type MemberKind } from '../../membership.ts';
 import { listEntityRelationships } from '../../relationships.ts';
 import type { EntityDetail } from '#lib/entity-snapshot';
 import { storyAssistantOn } from '../../universe-scope.ts';
-import { arcIsCurrent, arcRequests } from '../arc-request.ts';
+import { arcsInScope } from '../arc-scope.ts';
 import { chapterSummaryToSend } from '../chapter-summary-request.ts';
 import { sceneSummaryToSend } from '../../summary-currency.ts';
 import { laterBookThan, seriesPlaces, storyReadingOrder, type SeriesPlace } from '../../series.ts';
@@ -429,6 +429,9 @@ export type ScopeEntity = {
 	arcSummaryMd?: string | null;
 	// The arc was written from scenes that have changed since.
 	arcOutOfDate?: boolean;
+	// The arc is the focus story's per-book arc: written only from the stories
+	// that are canon for it.
+	arcUpToBook?: boolean;
 };
 
 // Characters and places that are declared members of, or mentioned in, this
@@ -501,68 +504,12 @@ async function buildScopeEntities(
 	const characterRows = await detailRows('character', characterIds);
 	const placeRows = await detailRows('place', placeIds);
 	// Only the characters that make the cap below have their arc checked.
-	const shown = characterRows.slice(0, MAX_SCOPE_ENTITIES).filter((c) => c.arcSummaryMd);
-	const arcs = await arcRequests(db, universeId, shown);
-	const outOfDate = new Set(
-		shown.filter((c) => !arcIsCurrent(c, arcs.get(c.id) ?? null)).map((c) => c.id)
+	const arcs = await arcsInScope(
+		db,
+		universeId,
+		characterRows.slice(0, MAX_SCOPE_ENTITIES),
+		storyId
 	);
-	// An out-of-date arc may retell a story the Assistant has since been turned
-	// off for, and that story's text must not be sent. So it is left out unless
-	// every story it was written from is still there, out of the trash, and
-	// still read. The list
-	// is stored with the arc, so this holds after the scenes that mentioned the
-	// character are gone. (A current arc was built from stories read now.) An
-	// empty list (the 0093 backfill, with no story left) cannot be checked.
-	const stale = shown.filter((c) => outOfDate.has(c.id));
-	const readStoryIds = [...new Set(stale.flatMap((c) => c.arcSummaryStories ?? []))];
-	const stillRead = new Set(
-		readStoryIds.length
-			? (
-					await db
-						.select({ id: stories.id })
-						.from(stories)
-						.where(
-							and(inArray(stories.id, readStoryIds), isNull(stories.deletedAt), storyAssistantOn())
-						)
-				).map((row) => row.id)
-			: []
-	);
-	for (const row of stale) {
-		const read = row.arcSummaryStories ?? [];
-		if (read.length > 0 && read.every((id) => stillRead.has(id))) continue;
-		outOfDate.delete(row.id);
-		row.arcSummaryMd = null;
-	}
-	// An arc spans the universe's stories, so for a book of a series it may
-	// tell what happens in the later books, which have not happened yet for
-	// it. Such an arc is left out of a story's context rather than sent as
-	// canon. Checked against the stories the arc was written from and the ones
-	// a refresh would read now (a current arc's lists are the same).
-	if (storyId) {
-		const withArc = shown.filter((c) => c.arcSummaryMd);
-		const readBy = new Map(
-			withArc.map((c) => [
-				c.id,
-				new Set([...(c.arcSummaryStories ?? []), ...(arcs.get(c.id)?.storyIds ?? [])])
-			])
-		);
-		const readIds = [...new Set([...readBy.values()].flatMap((ids) => [...ids]))];
-		const later = new Set(
-			readIds.length
-				? (
-						await db
-							.select({ id: stories.id })
-							.from(stories)
-							.where(and(inArray(stories.id, readIds), laterBookThan(storyId)))
-					).map((row) => row.id)
-				: []
-		);
-		for (const row of withArc) {
-			if (![...(readBy.get(row.id) ?? [])].some((id) => later.has(id))) continue;
-			outOfDate.delete(row.id);
-			row.arcSummaryMd = null;
-		}
-	}
 
 	// The per-story overlay note only exists with a story in focus; the
 	// universe surface has no such overlay, so it skips these queries.
@@ -596,10 +543,14 @@ async function buildScopeEntities(
 	]);
 
 	const entities: ScopeEntity[] = [
-		...characterRows.map((c) => ({
-			...buildEntity('character', c, noteFor),
-			arcOutOfDate: outOfDate.has(c.id)
-		})),
+		...characterRows.map((c) => {
+			const arc = arcs.get(c.id);
+			return {
+				...buildEntity('character', { ...c, arcSummaryMd: arc?.summaryMd ?? null }, noteFor),
+				arcOutOfDate: arc?.outOfDate ?? false,
+				arcUpToBook: arc?.upToBook ?? false
+			};
+		}),
 		...placeRows.map((p) => buildEntity('place', p, noteFor))
 	].slice(0, MAX_SCOPE_ENTITIES);
 

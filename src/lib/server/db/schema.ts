@@ -694,6 +694,35 @@ export const characterStoryNotes = pgTable(
 	(table) => [unique('character_story_notes_unique').on(table.characterId, table.storyId)]
 );
 
+// A character's arc as it stands at one book of a series: written, like
+// characters.arc_summary_md, by the Assistant from the scenes the character
+// appears in, but only from what is canon for that book (every story but the
+// later books of its series). Kept only for a book whose universe arc reads a
+// later book; in that book's context it stands in for the universe arc.
+export const characterBookArcs = pgTable(
+	'character_book_arcs',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		characterId: uuid('character_id')
+			.references(() => characters.id, { onDelete: 'cascade' })
+			.notNull(),
+		storyId: uuid('story_id')
+			.references(() => stories.id, { onDelete: 'cascade' })
+			.notNull(),
+		arcMd: text('arc_md').notNull(),
+		writtenAt: timestamp('written_at', { withTimezone: true }).notNull().defaultNow(),
+		// The fingerprint of the request it was written from, as for
+		// characters.arc_summary_input.
+		input: text('input').notNull(),
+		// The stories it read, plain ids, as for characters.arc_summary_stories.
+		storyIds: uuid('story_ids').array().notNull()
+	},
+	(table) => [
+		unique('character_book_arcs_unique').on(table.characterId, table.storyId),
+		index('character_book_arcs_story_idx').on(table.storyId)
+	]
+);
+
 // User-defined groupings. Every lore entry belongs to one; characters and
 // places may join one, which then drives their badge colour.
 export const entityCategories = pgTable('entity_categories', {

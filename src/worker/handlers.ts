@@ -296,7 +296,9 @@ export function createHandlers(deps: WorkerDeps) {
 					? `The Assistant did not write the arc for ${character.name}: it stopped ${capStopPhrase(result.spentUsd ?? 0)}. Raise the cap in settings, then ${ARC_AGAIN}.`
 					: result.outcome === 'empty'
 						? `The Assistant found no scenes that mention ${character.name}, so there is no arc to write yet.`
-						: `The Assistant wrote the arc for ${character.name}.`;
+						: result.skippedBooks
+							? `The Assistant wrote the arc for ${character.name}, but not the arc for ${result.skippedBooks === 1 ? 'one book' : `${result.skippedBooks} books`} of a series: ${ARC_AGAIN}.`
+							: `The Assistant wrote the arc for ${character.name}.`;
 		} catch (error) {
 			logEvent('error', 'assistant.arc_failed', { characterId, ...errorFields(error) });
 			if (
