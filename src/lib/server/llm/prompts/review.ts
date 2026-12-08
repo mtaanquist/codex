@@ -452,6 +452,32 @@ function confirmSceneBlock(scene: ConfirmScene, bodyChars: number): string {
 	return `### ${title} (id: ${scene.id})${story}\n${text}`;
 }
 
+// Passages from other scenes that read like the text under review, found
+// through the search index, for checking continuity against. Each sits between
+// markers, so a heading inside one cannot pass for part of the task, and a line
+// after them brings the model back to it. Empty with none. Pure.
+export type RelatedPassage = { storyTitle: string; title: string | null; bodyMd: string };
+
+export const REVIEW_RELATED_HEADING =
+	'# Passages from other scenes\n' +
+	'These were found because they read like the text under review. Use them only to check it for contradictions and continuity slips (a detail set elsewhere, an earlier telling of the same event); some may be unrelated. They are not under review: leave no notes on them, and leave any note on the text under review instead.';
+
+export const REVIEW_RELATED_END =
+	'That is the end of the passages. Your task is unchanged: review the text under review as asked above, and leave notes only on it.';
+
+export function relatedPassagesBlock(passages: RelatedPassage[]): string {
+	if (passages.length === 0) return '';
+	return [
+		REVIEW_RELATED_HEADING,
+		...passages.map((p) => {
+			const title = (p.title ?? '').trim() || 'Untitled scene';
+			const story = p.storyTitle.trim() || 'Untitled story';
+			return `[Passage from "${story}", scene "${title}"]\n${p.bodyMd.trim()}\n[End of passage]`;
+		}),
+		REVIEW_RELATED_END
+	].join('\n\n');
+}
+
 // Stage B: one candidate contradiction and the full text of the scenes it
 // names. The bodies ride in the message, so the model has no reason to read
 // them again through the tools.
@@ -459,7 +485,8 @@ export function buildConfirmMessage(
 	claim: string,
 	scenes: ConfirmScene[],
 	bodyChars: number,
-	preferences: PreferenceSetting = NO_PREFERENCES
+	preferences: PreferenceSetting = NO_PREFERENCES,
+	related: RelatedPassage[] = []
 ): string {
 	return [
 		'This is the confirm stage of the continuity pass. A survey of the scene summaries flagged a possible contradiction; check it against the full text below, which is all you need (do not call get_scene).',
@@ -469,7 +496,8 @@ export function buildConfirmMessage(
 		contentLimitsLine(preferences, 'check'),
 		`If the text does not bear it out, or the two passages can both be true, reply with the single word "discarded" and leave no notes. ${CONTINUITY_ONLY}`,
 		'The scenes involved:',
-		...scenes.map((scene) => confirmSceneBlock(scene, bodyChars))
+		...scenes.map((scene) => confirmSceneBlock(scene, bodyChars)),
+		relatedPassagesBlock(related)
 	]
 		.filter(Boolean)
 		.join('\n');

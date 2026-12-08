@@ -448,6 +448,50 @@ gate), and once the query is paid for, a full reading line answers "Too many
 calls at once" without giving back the call's budget, so paid requests never
 exceed `PASSAGE_CALLS_PER_MINUTE`.
 
+### Related passages in review passes (#2186)
+
+Review passes send passages from other scenes when the universe's index is
+finished on the writer's current model and server (the same check as
+`relatedPassages` in `enrich-context.ts`, which the review reuses through
+`reviewRelated` in `scene-review.ts`).
+
+- A scene pass (`reviewOneScene`, inline or in a story run) sends them only when
+  it can raise continuity: the general pass, or any pass with the lore category
+  (`reviewTiers(categories)` is undefined). A spelling or prose pass is told to
+  stay inside its categories, so it sends none and embeds nothing. It embeds the
+  scene (`sceneRelatedQuery`: title, summary, then the opening of the body, at
+  most 2,000 characters) and adds the closest passages from other scenes after
+  the review instruction, within a quarter of the context budget
+  (`relatedBudgetTokens(contextBudgetTokens(window))`).
+- A continuity confirm round (story, universe, and the cross-scene pass of a full
+  review) embeds the suspected contradiction and adds passages from scenes other
+  than the ones involved, within what the scene bodies leave of the survey
+  budget, at most a quarter of it. At most one request per candidate
+  (`MAX_CANDIDATES`, 24); the survey sends none.
+- Where: the whole universe, except for a story in the owner's standalone
+  universe (`universes.standalone`), which holds unrelated one-off stories: there
+  the search keeps to the story (`relatedWhere`), and a universe pass over the
+  standalone universe sends none. Only the writer's own live, unmuted stories are
+  indexed and searched (`nearestChunks`).
+- The block (`relatedPassagesBlock` in `prompts/review.ts`) opens with
+  `REVIEW_RELATED_HEADING`, which says to check the text against the passages and
+  leave no notes on them, wraps each passage in `[Passage from ...]` and
+  `[End of passage]` markers so a heading inside one cannot read as part of the
+  task, and closes with `REVIEW_RELATED_END`, which restates the task.
+- A story run keeps what each scene was sent in memory (`relatedByScene`), so a
+  second or third pass after a budget stop in the same worker run does not embed
+  it again. A retry of the job or a continuation of the run starts with an empty
+  cache and embeds each scene it reviews once more.
+- The request is recorded on the pass's meter and logged as embeddings usage. A
+  failure, or the cap holding it back, leaves the passages out and the pass goes
+  on (a held request leaves the meter at its cap, so the pass then stops as
+  capped). An unexpected failure is logged as `assistant.review_related_failed`;
+  a stopped run is not.
+
+Over `search_passages` as a tool for the review rounds, this costs one request
+per pass whatever the model does, and works with endpoints that cannot call
+tools. The toolbox and MCP are unchanged.
+
 ### Unnamed passages in Suggest details (#1786)
 
 When the entity's universe has a finished index on the writer's current
