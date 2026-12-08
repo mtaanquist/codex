@@ -180,6 +180,7 @@
 				action="?/reply"
 				fieldName="threadId"
 				fieldValue={thread.id}
+				threadId={thread.id}
 				{assistant}
 				{assistantAnswers}
 				threadIdFromResult={(result) => (result.type === 'success' ? thread.id : null)}

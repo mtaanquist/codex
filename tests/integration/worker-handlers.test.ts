@@ -862,6 +862,98 @@ describe('a details read for one entry', () => {
 	});
 });
 
+describe('a reply in a review thread', () => {
+	async function seedReply() {
+		const { owner, story } = await seedStory();
+		const data = {
+			userId: owner.id,
+			storyId: story.id,
+			threadId: randomUUID(),
+			suggestionId: randomUUID()
+		};
+		return { owner, data };
+	}
+
+	it('answers with what the job names and leaves no notice', async () => {
+		const { owner, data } = await seedReply();
+		const asked: { jobId?: string }[] = [];
+		const { handlers, completed } = harness({
+			answerReviewThread: async (_db, input) => {
+				asked.push(input);
+				return { outcome: 'replied' };
+			}
+		});
+		const first = job(data);
+		await handlers.assistantReply([first]);
+		expect(asked).toMatchObject([{ ...data, jobId: first.id }]);
+		expect(completed).toEqual([]);
+		expect(await titles(owner.id)).toEqual([]);
+	});
+
+	it('says the edit changed when the cap stopped it after a revision', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers } = harness({
+			answerReviewThread: async () => ({ outcome: 'capped', spentUsd: 1.25, revised: true })
+		});
+		await handlers.assistantReply([job(data)]);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant did not answer your comment in the review of "Halden": it stopped before the next request could take it past your spend cap, having spent about $1.25. It had already changed the wording of the edit, so read it again before you decide. Raise the cap in settings, then write in the thread again.'
+		]);
+	});
+
+	it('stops at the spend cap, settled as failed with the reason, and says so', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers, completed } = harness({
+			answerReviewThread: async () => ({ outcome: 'capped', spentUsd: 1.25 })
+		});
+		await handlers.assistantReply([job(data)]);
+		const title =
+			'The Assistant did not answer your comment in the review of "Halden": it stopped before the next request could take it past your spend cap, having spent about $1.25. Raise the cap in settings, then write in the thread again.';
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true, reason: title }]);
+		expect(await titles(owner.id)).toEqual([title]);
+		const [notice] = await db
+			.select()
+			.from(notifications)
+			.where(eq(notifications.userId, owner.id));
+		expect(notice.kind).toBe('assistant_reply');
+	});
+
+	it('retries a failed answer quietly, and reports on the last attempt', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers } = harness(
+			{
+				answerReviewThread: async () => {
+					throw new Error('endpoint down');
+				}
+			},
+			{ state: 'active', startedOn: STARTED }
+		);
+		await expect(handlers.assistantReply([job(data)])).rejects.toThrow('endpoint down');
+		expect(await titles(owner.id)).toEqual([]);
+
+		await expect(handlers.assistantReply([{ ...job(data), retryCount: 2 }])).rejects.toThrow(
+			'endpoint down'
+		);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant could not answer your comment in the review of "Halden". Check the endpoint in your settings.'
+		]);
+	});
+
+	it('ends without retrying when the Assistant is off, settled as failed', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers, completed } = harness({
+			answerReviewThread: async () => {
+				throw new AssistantDisabledError();
+			}
+		});
+		await handlers.assistantReply([job(data)]);
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true }]);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant is off for this story, so it did not answer your comment in the review of "Halden".'
+		]);
+	});
+});
+
 describe('a scene draft', () => {
 	async function seedDraft() {
 		const { owner, story } = await seedStory();

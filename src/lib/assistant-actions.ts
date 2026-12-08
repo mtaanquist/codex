@@ -11,6 +11,7 @@ import {
 	resolveActivity,
 	startActivity,
 	trackJob,
+	type AssistantJobKind,
 	type JobScope,
 	labelJob
 } from '#lib/activity.svelte';
@@ -262,6 +263,31 @@ export async function startDetailsJob(opts: {
 	});
 }
 
+// Asks the Assistant to answer in a review thread it opened, after the writer
+// wrote there, and waits for the answer, tracked in the activity center.
+// suggestionId names the edit of a pattern note the writer asked about.
+// Resolves when the job settles, so the caller can show the answer.
+export async function startReviewReply(opts: {
+	storyId: string;
+	threadId: string;
+	suggestionId?: string;
+	label: string;
+}): Promise<void> {
+	const { storyId, threadId, suggestionId } = opts;
+	await launchJob({
+		url: '/api/assistant/review-reply',
+		payload: { threadId, ...(suggestionId ? { suggestionId } : {}) },
+		kind: 'reply',
+		failLabel: `Could not ask the Assistant in the review of ${opts.label}`,
+		startFallback: 'Could not ask the Assistant.',
+		track: {
+			...jobLabels('reply', 'full', opts.label),
+			scope: { storyId, threadId, ...(suggestionId ? { suggestionId } : {}) },
+			href: resolve('/stories/[id]/review', { id: storyId })
+		}
+	});
+}
+
 // Where a search index's progress shows: the Embeddings part of the account
 // page.
 export const EMBEDDINGS_INDEX_PATH = `${resolve('/account/[[section]]', { section: 'assistant' })}#assistant-embeddings-index`;
@@ -416,7 +442,7 @@ export function followChapterDraft(opts: {
 // ("your story", or a quoted title for a job picked up after a reload); a
 // summary pass started from the panel needs none.
 function jobLabels(
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings',
+	kind: AssistantJobKind,
 	mode: 'full' | 'continuity',
 	label?: string
 ): { runningLabel: string; doneLabel: string; failedLabel: string } {
@@ -425,6 +451,13 @@ function jobLabels(
 			runningLabel: `Drafting ${label}...`,
 			doneLabel: `Draft of ${label} ready`,
 			failedLabel: `Could not draft ${label}`
+		};
+	}
+	if (kind === 'reply') {
+		return {
+			runningLabel: `Answering in the review of ${label}...`,
+			doneLabel: `Answered in the review of ${label}`,
+			failedLabel: `Could not answer in the review of ${label}`
 		};
 	}
 	if (kind === 'embeddings') {
@@ -484,7 +517,7 @@ function jobLabels(
 // A job the server still has queued or running (GET /api/assistant/jobs).
 export type RunningJob = JobScope & {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind: AssistantJobKind;
 	mode: 'full' | 'continuity';
 	title: string;
 	startedAt?: string;
@@ -503,17 +536,24 @@ export async function resumeRunningJobs(): Promise<void> {
 		return;
 	}
 	for (const job of jobs) {
-		const { id, kind, mode, title, storyId, chapterId, sceneId, universeId } = job;
+		const { id, kind, mode, title, storyId, chapterId, sceneId, universeId, threadId } = job;
 		const queued = job.startedAt ? Date.parse(job.startedAt) : NaN;
 		const labels = jobLabels(kind, mode, `"${title}"`);
 		void trackJob({
 			jobId: id,
 			kind,
 			startedAt: Number.isFinite(queued) ? queued : undefined,
-			scope: { storyId, chapterId, sceneId, universeId, mode },
+			scope: {
+				storyId,
+				chapterId,
+				sceneId,
+				universeId,
+				mode,
+				...(threadId ? { threadId, suggestionId: job.suggestionId } : {})
+			},
 			...labels,
 			href:
-				kind === 'review' && storyId
+				(kind === 'review' || kind === 'reply') && storyId
 					? resolve('/stories/[id]/review', { id: storyId })
 					: kind === 'draft' && storyId && sceneId
 						? sceneDraftPath(storyId, sceneId)

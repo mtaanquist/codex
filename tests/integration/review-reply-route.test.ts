@@ -1,0 +1,168 @@
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import type pg from 'pg';
+import { scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import type { Database } from '../../src/lib/server/auth';
+import { ensureTestDatabase } from './test-db';
+
+// The route that asks the Assistant to answer in a review thread, against the
+// test database with the queue stubbed.
+
+vi.mock('#lib/server/db', async () => {
+	const { default: pgModule } = await import('pg');
+	const { drizzle } = await import('drizzle-orm/node-postgres');
+	const schemaModule = await import('../../src/lib/server/db/schema');
+	const { TEST_DATABASE_URL } = await import('./test-db');
+	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
+	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
+});
+
+process.env.APP_SECRET = process.env.APP_SECRET || 'review-reply-route-secret';
+
+type Queued = { userId: string; storyId: string; threadId: string; suggestionId?: string };
+const queued: Queued[] = [];
+let queueReply: string | 'coalesced' | null = 'job-1';
+vi.mock('#lib/server/jobs', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/server/jobs')>()),
+	queueAssistantReply: vi.fn(async (input: Queued) => {
+		queued.push(input);
+		return queueReply;
+	})
+}));
+
+const { db, pool } = (await import('#lib/server/db')) as unknown as {
+	db: Database;
+	pool: pg.Pool;
+};
+const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
+const { resetRateLimits } = await import('#lib/server/rate-limit');
+const { addComment, createSuggestion, createThread } = await import('#lib/server/review');
+const route = await import('../../src/routes/api/assistant/review-reply/+server');
+
+const BODY = 'The quick brown fox jumps over the lazy dog.';
+let ownerId: string;
+let strangerId: string;
+let storyId: string;
+let noteId: string;
+let editId: string;
+
+async function call(asUser: string, body: unknown): Promise<{ status: number; json?: unknown }> {
+	try {
+		const response = await route.POST({
+			request: new Request('http://localhost/api/assistant/review-reply', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(body)
+			}),
+			locals: { user: { id: asUser }, session: null }
+		} as never);
+		return { status: response.status, json: await response.json() };
+	} catch (thrown) {
+		const status = (thrown as { status?: number }).status;
+		if (typeof status !== 'number') throw thrown;
+		return { status };
+	}
+}
+
+async function user(email: string): Promise<string> {
+	const [row] = await db
+		.insert(users)
+		.values({ email, displayName: email, passwordHash: 'x', role: 'user' })
+		.returning({ id: users.id });
+	await saveAccountLlmConfig(db, row.id, {
+		enabled: true,
+		assistantName: 'Muse',
+		persona: 'balanced',
+		endpoint: 'https://api.example.com/v1',
+		apiKey: 'sk',
+		models: { chat: 'chat-model' }
+	});
+	return row.id;
+}
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	await migrate(db, { migrationsFolder: 'drizzle' });
+});
+
+beforeEach(async () => {
+	await pool.query(
+		'truncate table review_suggestions, review_comments, review_threads, revisions, scenes, stories, universes, users cascade'
+	);
+	resetRateLimits();
+	queued.length = 0;
+	queueReply = 'job-1';
+	ownerId = await user('owner@example.com');
+	strangerId = await user('stranger@example.com');
+	const [universe] = await db
+		.insert(universes)
+		.values({ ownerId, name: 'U' })
+		.returning({ id: universes.id });
+	const [story] = await db
+		.insert(stories)
+		.values({ universeId: universe.id, ownerId, title: 'S' })
+		.returning({ id: stories.id });
+	storyId = story.id;
+	const [scene] = await db
+		.insert(scenes)
+		.values({ storyId, globalPosition: 1, bodyMd: BODY })
+		.returning({ id: scenes.id });
+	const note = await createThread(db, {
+		storyId,
+		sceneId: scene.id,
+		anchor: null,
+		author: { assistant: true },
+		body: 'Pattern note: plain adjectives.'
+	});
+	if (!note.ok) throw new Error(note.reason);
+	noteId = note.threadId;
+	const edit = await createSuggestion(db, {
+		storyId,
+		sceneId: scene.id,
+		author: { assistant: true },
+		range: { start: 4, end: 9 },
+		replacement: 'swift',
+		patternThreadId: noteId
+	});
+	if (!edit.ok) throw new Error(edit.reason);
+	editId = edit.suggestionId;
+	await addComment(db, {
+		storyId,
+		threadId: noteId,
+		author: { userId: ownerId },
+		body: 'Why swift?',
+		suggestionId: editId
+	});
+});
+
+describe('POST /api/assistant/review-reply', () => {
+	it('queues the answer about the named edit and returns the job', async () => {
+		expect(await call(ownerId, { threadId: noteId, suggestionId: editId })).toEqual({
+			status: 200,
+			json: { jobId: 'job-1' }
+		});
+		expect(queued).toEqual([{ userId: ownerId, storyId, threadId: noteId, suggestionId: editId }]);
+	});
+
+	it('refuses a malformed thread or edit id', async () => {
+		expect((await call(ownerId, { threadId: 'nope' })).status).toBe(400);
+		expect((await call(ownerId, { threadId: noteId, suggestionId: 'nope' })).status).toBe(400);
+		expect((await call(ownerId, { threadId: noteId, suggestionId: 7 })).status).toBe(400);
+		expect(queued).toEqual([]);
+	});
+
+	it('answers 404 to anyone but the owner, and for an edit not in the note', async () => {
+		expect((await call(strangerId, { threadId: noteId, suggestionId: editId })).status).toBe(404);
+		expect(
+			(await call(ownerId, { threadId: noteId, suggestionId: crypto.randomUUID() })).status
+		).toBe(404);
+		expect(queued).toEqual([]);
+	});
+
+	it('says a question joins the answer already waiting, and when nothing could be queued', async () => {
+		queueReply = 'coalesced';
+		expect((await call(ownerId, { threadId: noteId, suggestionId: editId })).status).toBe(409);
+		queueReply = null;
+		expect((await call(ownerId, { threadId: noteId, suggestionId: editId })).status).toBe(503);
+	});
+});

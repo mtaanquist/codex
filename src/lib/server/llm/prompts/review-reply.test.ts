@@ -138,3 +138,42 @@ describe('buildReviewReplyMessage', () => {
 		expect(buildReviewReplyMessage({ ...base, suggestion: null })).not.toContain('Gore');
 	});
 });
+
+describe('buildReviewReplyMessage for an edit of a pattern note', () => {
+	const base = {
+		sceneTitle: 'The Gate',
+		excerpt: 'the passage',
+		transcript: [{ author: 'Author', body: 'Why this one?' }]
+	};
+
+	it('names the edit, its reason, and offers the revision while it is pending', () => {
+		const message = buildReviewReplyMessage({
+			...base,
+			suggestion: {
+				original: 'very quickly',
+				replacement: 'swiftly',
+				ofNote: true,
+				reason: 'Cuts the adverb pile-up.',
+				status: 'pending'
+			}
+		});
+		expect(message).toContain('one edit of your pattern note');
+		expect(message).toContain('- It replaces: very quickly');
+		expect(message).toContain('- With: swiftly');
+		expect(message).toContain('- Your reason: Cuts the adverb pile-up.');
+		expect(message).toContain('update_suggestion');
+	});
+
+	it('says a decided edit cannot be revised and does not offer the revision', () => {
+		for (const status of ['accepted', 'rejected'] as const) {
+			const message = buildReviewReplyMessage({
+				...base,
+				suggestion: { original: 'a', replacement: 'b', ofNote: true, reason: null, status }
+			});
+			expect(message).toContain(status === 'accepted' ? 'already accepted' : 'has rejected');
+			expect(message).toContain('cannot revise it');
+			expect(message).not.toContain('update_suggestion');
+			expect(message).not.toContain('Your reason');
+		}
+	});
+});

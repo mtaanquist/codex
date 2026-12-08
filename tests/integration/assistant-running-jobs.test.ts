@@ -21,9 +21,12 @@ import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_QUEUE_OPTIONS,
+	ASSISTANT_REPLY_QUEUE,
+	ASSISTANT_REPLY_QUEUE_OPTIONS,
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
-	EMBEDDINGS_INDEX_QUEUE
+	EMBEDDINGS_INDEX_QUEUE,
+	replyKey
 } from '../../src/lib/server/queues';
 
 // Against a real pg-boss, because the list reads its job table directly: this
@@ -33,6 +36,7 @@ const ASSISTANT_QUEUES = [
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_DRAFT_QUEUE,
+	ASSISTANT_REPLY_QUEUE,
 	EMBEDDINGS_INDEX_QUEUE
 ];
 let pool: pg.Pool;
@@ -66,7 +70,10 @@ beforeAll(async () => {
 	await boss.start();
 	for (const queue of ASSISTANT_QUEUES) {
 		await boss.deleteQueue(queue);
-		await boss.createQueue(queue, ASSISTANT_QUEUE_OPTIONS);
+		await boss.createQueue(
+			queue,
+			queue === ASSISTANT_REPLY_QUEUE ? ASSISTANT_REPLY_QUEUE_OPTIONS : ASSISTANT_QUEUE_OPTIONS
+		);
 	}
 });
 
@@ -108,6 +115,54 @@ describe('findRunningAssistantJobs', () => {
 		// When it was queued, for the list of background work.
 		const queued = Date.parse(jobs[0].startedAt);
 		expect(Math.abs(Date.now() - queued)).toBeLessThan(60_000);
+	});
+
+	it('lists a reply in a review thread with its thread and edit, and can stop it', async () => {
+		const threadId = randomUUID();
+		const suggestionId = randomUUID();
+		const id = await boss.send(
+			ASSISTANT_REPLY_QUEUE,
+			{ userId, storyId, threadId, suggestionId },
+			{ singletonKey: replyKey(threadId, suggestionId) }
+		);
+		expect(await findRunningAssistantJobs(db, userId)).toMatchObject([
+			{ id, kind: 'reply', storyId, threadId, suggestionId, title: 'Saltglass' }
+		]);
+		expect(await stopAssistantJob(db, boss, userId, id!)).toBe(true);
+		expect((await boss.getJobById(ASSISTANT_REPLY_QUEUE, id!))?.state).toBe('cancelled');
+	});
+
+	it('queues one reply per conversation, and one more behind a running one', async () => {
+		const threadId = randomUUID();
+		const edit = randomUUID();
+		const ask = (suggestionId?: string) =>
+			boss.send(
+				ASSISTANT_REPLY_QUEUE,
+				{ userId, storyId, threadId, ...(suggestionId ? { suggestionId } : {}) },
+				{ singletonKey: replyKey(threadId, suggestionId) }
+			);
+		const first = await ask(edit);
+		expect(first).toBeTruthy();
+		// A second question before the answer starts joins the waiting job.
+		expect(await ask(edit)).toBeNull();
+		// Another edit of the same note, or the note itself, is its own
+		// conversation.
+		expect(await ask(randomUUID())).toBeTruthy();
+		expect(await ask()).toBeTruthy();
+
+		// Once the answer is being written, one question more queues a follow-up,
+		// and a third joins that.
+		const [running] = await boss.fetch(ASSISTANT_REPLY_QUEUE, { batchSize: 1 });
+		expect(running.id).toBe(first);
+		const followUp = await ask(edit);
+		expect(followUp).toBeTruthy();
+		expect(await ask(edit)).toBeNull();
+		// The follow-up does not start while the answer before it is running.
+		const fetched = await boss.fetch(ASSISTANT_REPLY_QUEUE, { batchSize: 10 });
+		expect(fetched.map((j) => j.id)).not.toContain(followUp);
+		await boss.complete(ASSISTANT_REPLY_QUEUE, first!);
+		const next = await boss.fetch(ASSISTANT_REPLY_QUEUE, { batchSize: 10 });
+		expect(next.map((j) => j.id)).toContain(followUp);
 	});
 
 	it('lists a universe index as the embeddings kind, and leaves a story upkeep out', async () => {

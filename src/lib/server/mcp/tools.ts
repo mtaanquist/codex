@@ -76,13 +76,19 @@ const EXTRA_ARGUMENTS: Record<string, ExtraArgument[]> = {
 			description:
 				'The id of the review thread to reply in: a note of yours, or the threadId of one of your edits from get_review_note. You can reply once the writer has written there, and then wait for them again.',
 			required: true
+		},
+		{
+			name: 'suggestionId',
+			description:
+				"Optional, in a pattern note: the id of the note's edit your reply is about, so it shows under that edit. In get_review_note, the writer's comments about one edit carry its id as aboutEditId.",
+			required: false
 		}
 	],
 	update_suggestion: [
 		{
 			name: 'suggestionId',
 			description:
-				'The id of your own pending suggestion to revise. Revise only after the writer has answered in its discussion (see get_review_note).',
+				"The id of your own pending suggestion to revise. Revise only after the writer has answered in its discussion, or, for an edit of a pattern note, in the note's comments about it (see get_review_note).",
 			required: true
 		}
 	],
