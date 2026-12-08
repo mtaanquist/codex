@@ -71,6 +71,31 @@ export const EMBED_BATCH_SIZE = 64;
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+// A wait between retries that ends early, with the signal's reason, when the
+// signal aborts, so a caller's timeout also covers the wait.
+function abortableSleep(
+	sleep: (ms: number) => Promise<void>,
+	ms: number,
+	signal: AbortSignal | undefined
+): Promise<void> {
+	if (!signal) return sleep(ms);
+	signal.throwIfAborted();
+	return new Promise<void>((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		signal.addEventListener('abort', onAbort, { once: true });
+		sleep(ms).then(
+			() => {
+				signal.removeEventListener('abort', onAbort);
+				resolve();
+			},
+			(err) => {
+				signal.removeEventListener('abort', onAbort);
+				reject(err);
+			}
+		);
+	});
+}
+
 export type EmbedOptions = {
 	// A background run's spend meter (see jobSpendMeter). Each request is
 	// recorded on it, and one that could pass the cap is not sent.
@@ -163,7 +188,7 @@ async function embedBatch(
 				attempt: attempt + 1,
 				error: err instanceof Error ? err.message : 'request failed'
 			});
-			await sleep(RETRY_DELAYS_MS[attempt]);
+			await abortableSleep(sleep, RETRY_DELAYS_MS[attempt], opts.signal);
 			// The kill switch, a mute or new settings during the wait stop the
 			// resend too.
 			await recheck();

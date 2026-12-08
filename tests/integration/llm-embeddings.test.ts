@@ -504,6 +504,21 @@ describe('embed', () => {
 		expect(requests).toHaveLength(2);
 	});
 
+	it('stops waiting to retry when the signal aborts', async () => {
+		await assistantOn();
+		await setUp();
+		failNext = 1;
+		const controller = new AbortController();
+		const stalled = () => {
+			controller.abort(new Error('timed out'));
+			return new Promise<void>(() => {});
+		};
+		await expect(
+			embed(db, userId, ['a'], { signal: controller.signal }, { http, sleep: stalled })
+		).rejects.toThrow('timed out');
+		expect(requests).toHaveLength(1);
+	});
+
 	it('does not resend once the kill switch is engaged during a failed request (#1976)', async () => {
 		await assistantOn();
 		await setUp();

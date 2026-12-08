@@ -16,6 +16,10 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 // universe closest in meaning to the scene or the suspected contradiction.
 // Against the test database, a stub chat provider, and a fake embeddings
 // provider whose vectors count a few words.
+//
+// That the scenes in the request are left out in SQL before the candidate limit
+// (excludeScenes), so they cannot take its slots, is covered for the shared
+// nearestChunks query in entity-enrich-related.test.ts, not repeated here.
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-related-passages-secret';
 
@@ -32,6 +36,7 @@ const {
 	reviewUniverseContinuity
 } = await import('../../src/lib/server/llm/scene-review');
 const { estimateStoryReview } = await import('../../src/lib/server/llm/estimate');
+const { relatedPassages } = await import('../../src/lib/server/llm/enrich-context');
 const { REVIEW_RELATED_HEADING } = await import('../../src/lib/server/llm/prompts/review');
 const { SpendMeter, SpendCapError } = await import('../../src/lib/server/llm/spend');
 
@@ -244,6 +249,92 @@ describe('a scene pass', () => {
 		expect(embedded).toHaveLength(1);
 		expect(seen).toHaveLength(2);
 		expect(userText(seen[1])).toContain('ELSEWHERE');
+	});
+
+	it('looks again on a later pass when a scene its passages came from was edited', async () => {
+		const related = newRelatedRun();
+		await reviewScene({ related });
+		expect(userText(seen[0])).toContain('grey as the sea');
+		await db
+			.update(scenes)
+			.set({ bodyMd: 'ELSEWHERE Her eyes were blue after all.', updatedAt: new Date() })
+			.where(eq(scenes.title, 'The boat'));
+		await reviewScene({ related, stoppedSince: new Date().toISOString() });
+		expect(embedded).toHaveLength(2);
+		// The edited scene is not indexed again yet, so its old passage is left out.
+		expect(userText(seen[1])).not.toContain('grey as the sea');
+		expect(userText(seen[1])).toContain('NEARBY');
+	});
+
+	it('asks for no passages when the context window cannot fit one', async () => {
+		await pool.query(
+			`update users set llm_config = llm_config || '{"modelContextManual":{"review-model":8000}}'::jsonb where id = $1`,
+			[userId]
+		);
+		await reviewScene();
+		expect(embedCalls).toBe(0);
+		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
+		const tokens = async () =>
+			(await estimateStoryReview(db, { userId, storyId })).lines[0].tokens ?? 0;
+		const withIndex = await tokens();
+		await db
+			.update(schema.embeddingIndexes)
+			.set({ completedAt: null })
+			.where(eq(schema.embeddingIndexes.userId, userId));
+		expect(await tokens()).toBe(withIndex);
+	});
+
+	it('leaves the passages out when the index check fails', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		// A database whose reads fail, for the lookup alone: the pass itself reads
+		// the same table for the passage tool, so a broken table would fail it.
+		const broken = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop === 'select') {
+					return () => {
+						throw new Error('connection lost');
+					};
+				}
+				return Reflect.get(target, prop, receiver);
+			}
+		});
+		let failed = false;
+		const found = await relatedPassages(
+			broken,
+			{
+				userId,
+				scope: { universeId },
+				universeId,
+				query: 'grey eyes',
+				exclude: new Set(),
+				budgetTokens: 10_000,
+				feature: 'review',
+				onFailure: () => {
+					failed = true;
+				}
+			},
+			embedDeps
+		);
+		expect(found).toEqual([]);
+		expect(failed).toBe(true);
+		expect(embedCalls).toBe(0);
+		expect(logged(log, 'assistant.review_related_failed')).toHaveLength(1);
+	});
+
+	it('leaves the passages out when finding where to search fails, and still reviews', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const related = newRelatedRun();
+		await pool.query('alter table universes rename column standalone to standalone_off');
+		try {
+			await reviewScene({ related });
+		} finally {
+			await pool.query('alter table universes rename column standalone_off to standalone');
+		}
+		expect(seen).toHaveLength(1);
+		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
+		expect(embedCalls).toBe(0);
+		expect(logged(log, 'assistant.review_related_failed')).toHaveLength(1);
+		expect(related.off).toBe(true);
 	});
 
 	it('sends no passages when the index is not finished on the current model', async () => {

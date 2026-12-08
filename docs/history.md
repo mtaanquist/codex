@@ -10,6 +10,32 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review and index staging, review round 4 lows for the review passes and
+related passages (2026-12-08, `fix/round4-review-lows`, #2205 #2206 #2207
+#2208 #2209 #2210 #2214). The multi-pass resume stays as the owner chose. The
+carried open notes (#2208) were first capped at a fixed 30 of each kind, but
+that broke the resume: a full review that stopped after 192 notes showed the
+next pass only 30 of them, so it staged the rest again. The cap is now by
+size instead: every pass keeps the newest notes that fit in the world context
+budget (`newestNotesWithin`), which still carries all of a 192-note pass on a
+default or large window and only trims on a small one. `openAssistantNotes`
+now returns both kinds oldest first so "newest" means the same across them.
+The scene-pass passage cache (#2207) keeps the database time just before each
+lookup and looks again when a scene its passages came from was edited or
+deleted since, rather than caching the query vector, which would have needed
+a seam in `relatedPassages`. Scene passes and the estimate skip the lookup
+when a quarter of the context budget cannot fit one passage (#2206). Titles
+go through the same marker filter as passage text, and zero-width characters
+are dropped before matching (#2205). The index check and `relatedWhere` now
+fail soft like the embeddings request (#2214); the retry wait in `embed()`
+ends when the signal aborts, so the passage timeout covers it. The stamp a
+budget stop saves is now read before the pass, so no await sits between
+counting a pass's notes and saving them (#2210). The general
+review's 3 x L bound, the full-scan cost of `DISTINCT ON (scene_id)`, and the
+help text on when an edit resets a scene's passes are documented. The review
+tests note that the SQL exclusion before the candidate limit is covered in
+`entity-enrich-related.test.ts`.
+
 Review and index staging, review round 3 (2026-12-08, `fix/round3-review`,
 part of #2187). The owner kept the multi-pass resume and had it patched; a
 single-pass redesign (closed PR #2203) was turned down, and only its smaller

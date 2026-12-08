@@ -64,6 +64,20 @@ function priorLine(note: PriorNote): string {
 	return `- [comment] ${clamp(note.body)}`;
 }
 
+// The newest notes (the end of the list) whose lines fit in budgetTokens, in
+// their original order. Pure.
+export function newestNotesWithin(notes: PriorNote[], budgetTokens: number): PriorNote[] {
+	let used = 0;
+	let start = notes.length;
+	while (start > 0) {
+		const tokens = estimateTokens(priorLine(notes[start - 1])) + 1;
+		if (used + tokens > budgetTokens) break;
+		used += tokens;
+		start -= 1;
+	}
+	return notes.slice(start);
+}
+
 // What a review run looks for. An empty category set is the default: a few
 // high-value observations, right for a draft in motion. A non-empty set is an
 // exhaustive pass over exactly those categories, and all three together is the
@@ -267,7 +281,7 @@ export function buildReviewMessage(
 	].filter(Boolean);
 	if (carryOn && prior.length > 0) {
 		lines.push(
-			'An earlier pass over this scene ran out of tool calls before it finished. These notes are still open on this scene, including the ones that pass left:',
+			'An earlier pass over this scene ran out of tool calls before it finished. These notes are still open on or covering this scene, including the ones that pass left:',
 			...prior.map(priorLine),
 			'Carry on with the parts of the scene and the checks you had not covered yet. Do not repeat or rephrase these notes, and do not leave a new note on a passage one of them already covers. If you have nothing new to add, leave no notes.'
 		);
@@ -482,24 +496,27 @@ export const REVIEW_RELATED_END =
 
 // Text in a passage that could pass for one of the markers around it: either
 // bracketed marker anywhere in a line, however spaced, and the block's end line
-// after any run of quote, emphasis, heading, space or zero-width characters.
+// after any run of quote, emphasis, heading or space characters. Zero-width
+// characters go first: \s does not match them, so one inside a marker would hide
+// it from these patterns but not from the model.
+const ZERO_WIDTH = /[\u200b-\u200d\u2060\ufeff]/g;
 const OPENING_MARKER = /\[(\s*passage\s+from\b[^\]\n]*)(\]?)/gi;
 const CLOSING_MARKER = /\[(\s*end\s+of\s+passage\s*)\]/gi;
-const END_LINE =
-	/^([>*_#\s\u200b-\u200d\u2060\ufeff]*)(that\s+is\s+the\s+end\s+of\s+the\s+passages\b.*)$/i;
+const END_LINE = /^([>*_#\s]*)(that\s+is\s+the\s+end\s+of\s+the\s+passages\b.*)$/i;
 
 // One line of passage text with any marker in it turned to parentheses.
 function neutralMarkers(line: string): string {
 	return line
+		.replace(ZERO_WIDTH, '')
 		.replace(OPENING_MARKER, (_, inner: string, close: string) => `(${inner}${close ? ')' : ''}`)
 		.replace(CLOSING_MARKER, (_, inner: string) => `(${inner})`)
 		.replace(END_LINE, (_, lead: string, rest: string) => `${lead}(${rest})`);
 }
 
 // A title as it goes inside the quotes of the opening marker: one line, with
-// no double quote to close them early.
+// no double quote to close them early and no marker of its own.
 function markerTitle(text: string): string {
-	return text.replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+	return neutralMarkers(text.replace(/\s+/g, ' ').replace(/"/g, "'").trim());
 }
 
 // One passage between its markers, as the block sends it (and as its cost is

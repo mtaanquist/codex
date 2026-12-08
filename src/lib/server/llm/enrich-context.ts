@@ -452,11 +452,12 @@ export async function relatedPassages(
 	deps: EmbedDeps = {}
 ): Promise<ExcerptScene[]> {
 	if (!opts.query.trim() || opts.budgetTokens <= 0) return [];
-	if (!(await relatedIndexReady(db, opts.userId, opts.universeId))) return [];
-	const timeout = opts.embedTimeoutMs ? AbortSignal.timeout(opts.embedTimeoutMs) : undefined;
-	const signal =
-		opts.signal && timeout ? AbortSignal.any([opts.signal, timeout]) : (timeout ?? opts.signal);
+	let timeout: AbortSignal | undefined;
 	try {
+		if (!(await relatedIndexReady(db, opts.userId, opts.universeId))) return [];
+		timeout = opts.embedTimeoutMs ? AbortSignal.timeout(opts.embedTimeoutMs) : undefined;
+		const signal =
+			opts.signal && timeout ? AbortSignal.any([opts.signal, timeout]) : (timeout ?? opts.signal);
 		const embedded = await embed(
 			db,
 			opts.userId,
