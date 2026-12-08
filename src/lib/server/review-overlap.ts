@@ -31,7 +31,8 @@ type Area = 'general' | 'continuity' | ReviewCategory;
 
 // The general pass can comment on anything a copyedit checks, so it overlaps
 // every copyedit; it is not counted against a continuity check, which only
-// compares the scenes. Entities and lore covers continuity inside each scene.
+// compares the scenes, or against fact queries, which it does not raise.
+// Entities and lore covers continuity inside each scene.
 function areas(mode: 'full' | 'continuity', categories: ReviewCategory[]): Set<Area> {
 	if (mode === 'continuity') return new Set(['continuity']);
 	if (categories.length === 0) return new Set(['general']);
@@ -41,8 +42,9 @@ function areas(mode: 'full' | 'continuity', categories: ReviewCategory[]): Set<A
 }
 
 function areasOverlap(a: Set<Area>, b: Set<Area>): boolean {
-	const continuityOnly = (x: Set<Area>) => x.size === 1 && x.has('continuity');
-	const general = (x: Set<Area>, y: Set<Area>) => x.has('general') && !continuityOnly(y);
+	const outsideGeneral = (x: Set<Area>) =>
+		[...x].every((a) => a === 'continuity' || a === 'queries');
+	const general = (x: Set<Area>, y: Set<Area>) => x.has('general') && !outsideGeneral(y);
 	if (general(a, b) || general(b, a)) return true;
 	for (const area of a) if (b.has(area)) return true;
 	return false;

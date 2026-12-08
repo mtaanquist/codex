@@ -262,6 +262,21 @@ describe('reviewSettingsKey', () => {
 		);
 	});
 
+	// #2333: a queries-only pass suggests no edits, so states no reasons.
+	it('leaves the reasons setting out of a queries-only run', () => {
+		const settings = { language: NO_LANGUAGE, preferences: NO_PREFERENCES, styleNotes: null };
+		const never = {
+			...settings,
+			preferences: { ...NO_PREFERENCES, editReasons: 'never' as const }
+		};
+		expect(storyReviewSettingsKey(never, ['queries'], undefined)).toBe(
+			storyReviewSettingsKey(settings, ['queries'], undefined)
+		);
+		expect(storyReviewSettingsKey(never, ['lore', 'queries'], undefined)).not.toBe(
+			storyReviewSettingsKey(settings, ['lore', 'queries'], undefined)
+		);
+	});
+
 	// #2274: the canon line of a queries pass depends on the flag.
 	it('keys the established setting only for a run with queries', () => {
 		const settings = { language: NO_LANGUAGE, preferences: NO_PREFERENCES, styleNotes: null };

@@ -365,9 +365,13 @@ export function buildReviewMessage(
 	} else if (prior.length === 0) {
 		// Only for a first look: after a stop, or with notes the writer turned
 		// down, "say so" would invite praise in place of the notes still due.
+		// A queries-only pass leaves questions, not verdicts, so it gets no
+		// invitation to praise either.
 		if (!followUp.stopped && turnedDown.length === 0) {
 			lines.push(
-				'If it is already strong, say so in one brief comment rather than inventing problems.'
+				commentsOnly
+					? 'If there is nothing to query, leave no notes.'
+					: 'If it is already strong, say so in one brief comment rather than inventing problems.'
 			);
 		} else {
 			lines.push('If you have nothing new to add, leave no notes.');
