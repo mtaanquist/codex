@@ -9,6 +9,7 @@
 	import AppBar from '#lib/components/AppBar.svelte';
 	import { libraryCrumb, pageCrumb } from '#lib/chrome';
 	import SettingsShell from '#lib/components/SettingsShell.svelte';
+	import SettingsNavItem from '#lib/components/SettingsNavItem.svelte';
 	import AccountProfile from './AccountProfile.svelte';
 	import AccountSecurity from './AccountSecurity.svelte';
 	import AccountInvites from './AccountInvites.svelte';
@@ -54,8 +55,9 @@
 	// on, so an action result lands where it belongs without any bookkeeping.
 	let active: Section = $derived((page.params.section as Section) ?? 'profile');
 
-	// "On this page" links for the two sections too long for one screen; the
-	// ids sit on each group's block in AccountSecurity and AccountAssistant.
+	// "On this page" links for the sections too long for one screen, nested
+	// under the active sidebar item; the ids sit on each group's block in
+	// AccountSecurity and AccountAssistant.
 	const CONTENTS: Partial<Record<Section, { id: string; label: string }[]>> = {
 		security: [
 			{ id: 'security-email', label: 'Email' },
@@ -134,36 +136,16 @@
 			</div>
 		</div>
 
-		<nav class="admin-nav" class:fit={contents}>
+		<nav class="admin-nav" aria-label="Account settings">
 			<div class="admin-nav-label">You</div>
-			<a class="nav-item" class:active={active === 'profile'} href={sectionHref('profile')}>
-				<svg
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.7"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<path d="M20 21a8 8 0 0 0-16 0" /><circle cx="12" cy="7" r="4" />
-				</svg>
-				<span class="lbl">Profile</span>
-			</a>
-			<a class="nav-item" class:active={active === 'security'} href={sectionHref('security')}>
-				<svg
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.7"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
-				</svg>
-				<span class="lbl">Security</span>
-			</a>
-			{#if hasInvites}
-				<a class="nav-item" class:active={active === 'invites'} href={sectionHref('invites')}>
+			<SettingsNavItem
+				href={sectionHref('profile')}
+				label="Profile"
+				active={active === 'profile'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
 					<svg
 						viewBox="0 0 24 24"
 						fill="none"
@@ -172,18 +154,90 @@
 						stroke-linecap="round"
 						stroke-linejoin="round"
 					>
-						<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle
-							cx="9"
-							cy="7"
-							r="4"
-						/><line x1="19" y1="8" x2="19" y2="14" /><line x1="22" y1="11" x2="16" y2="11" />
+						<path d="M20 21a8 8 0 0 0-16 0" /><circle cx="12" cy="7" r="4" />
 					</svg>
-					<span class="lbl">Invites</span>
-				</a>
+				{/snippet}
+			</SettingsNavItem>
+			<SettingsNavItem
+				href={sectionHref('security')}
+				label="Security"
+				active={active === 'security'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
+			{#if hasInvites}
+				<SettingsNavItem
+					href={sectionHref('invites')}
+					label="Invites"
+					active={active === 'invites'}
+					{contents}
+					inView={inView.id}
+				>
+					{#snippet icon()}
+						<svg
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.7"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						>
+							<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle
+								cx="9"
+								cy="7"
+								r="4"
+							/><line x1="19" y1="8" x2="19" y2="14" /><line x1="22" y1="11" x2="16" y2="11" />
+						</svg>
+					{/snippet}
+				</SettingsNavItem>
 			{/if}
 
 			{#if data.externalAccess.shown}
-				<a class="nav-item" class:active={active === 'apps'} href={sectionHref('apps')}>
+				<SettingsNavItem
+					href={sectionHref('apps')}
+					label="Connected apps"
+					active={active === 'apps'}
+					{contents}
+					inView={inView.id}
+				>
+					{#snippet icon()}
+						<svg
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.7"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						>
+							<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path
+								d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"
+							/>
+						</svg>
+					{/snippet}
+				</SettingsNavItem>
+			{/if}
+			<div class="admin-nav-label">Workspace</div>
+			<SettingsNavItem
+				href={sectionHref('assistant')}
+				label="Assistant"
+				active={active === 'assistant'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
 					<svg
 						viewBox="0 0 24 24"
 						fill="none"
@@ -192,94 +246,101 @@
 						stroke-linecap="round"
 						stroke-linejoin="round"
 					>
-						<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path
-							d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"
+						<path
+							d="M12 3v2M12 19v2M5 12H3M21 12h-2M6.3 6.3 4.9 4.9M19.1 19.1l-1.4-1.4M17.7 6.3l1.4-1.4M4.9 19.1l1.4-1.4"
+						/><circle cx="12" cy="12" r="4" />
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
+			<SettingsNavItem
+				href={sectionHref('display')}
+				label="Display"
+				active={active === 'display'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<rect x="2" y="3" width="20" height="14" rx="2" /><line
+							x1="8"
+							y1="21"
+							x2="16"
+							y2="21"
+						/><line x1="12" y1="17" x2="12" y2="21" />
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
+			<SettingsNavItem
+				href={sectionHref('editor')}
+				label="Editor"
+				active={active === 'editor'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
+			<SettingsNavItem
+				href={sectionHref('notifications')}
+				label="Notifications"
+				active={active === 'notifications'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path
+							d="M13.7 21a2 2 0 0 1-3.4 0"
 						/>
 					</svg>
-					<span class="lbl">Connected apps</span>
-				</a>
-			{/if}
-			<div class="admin-nav-label">Workspace</div>
-			<a class="nav-item" class:active={active === 'assistant'} href={sectionHref('assistant')}>
-				<svg
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.7"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<path
-						d="M12 3v2M12 19v2M5 12H3M21 12h-2M6.3 6.3 4.9 4.9M19.1 19.1l-1.4-1.4M17.7 6.3l1.4-1.4M4.9 19.1l1.4-1.4"
-					/><circle cx="12" cy="12" r="4" />
-				</svg>
-				<span class="lbl">Assistant</span>
-			</a>
-			<a class="nav-item" class:active={active === 'display'} href={sectionHref('display')}>
-				<svg
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.7"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<rect x="2" y="3" width="20" height="14" rx="2" /><line
-						x1="8"
-						y1="21"
-						x2="16"
-						y2="21"
-					/><line x1="12" y1="17" x2="12" y2="21" />
-				</svg>
-				<span class="lbl">Display</span>
-			</a>
-			<a class="nav-item" class:active={active === 'editor'} href={sectionHref('editor')}>
-				<svg
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.7"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-				</svg>
-				<span class="lbl">Editor</span>
-			</a>
-			<a
-				class="nav-item"
-				class:active={active === 'notifications'}
-				href={sectionHref('notifications')}
+				{/snippet}
+			</SettingsNavItem>
+			<SettingsNavItem
+				href={sectionHref('pagesetup')}
+				label="Page setup"
+				active={active === 'pagesetup'}
+				{contents}
+				inView={inView.id}
 			>
-				<svg
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.7"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path
-						d="M13.7 21a2 2 0 0 1-3.4 0"
-					/>
-				</svg>
-				<span class="lbl">Notifications</span>
-			</a>
-			<a class="nav-item" class:active={active === 'pagesetup'} href={sectionHref('pagesetup')}>
-				<svg
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="1.7"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path
-						d="M14 2v6h6"
-					/><line x1="8" y1="13" x2="16" y2="13" /><line x1="8" y1="17" x2="16" y2="17" />
-				</svg>
-				<span class="lbl">Page setup</span>
-			</a>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path
+							d="M14 2v6h6"
+						/><line x1="8" y1="13" x2="16" y2="13" /><line x1="8" y1="17" x2="16" y2="17" />
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
 
 			{#if data.isAdmin}
 				<div class="admin-nav-label">Instance</div>
@@ -311,17 +372,6 @@
 				</a>
 			{/if}
 		</nav>
-
-		{#if contents}
-			<div class="admin-nav-label" id="account-contents-label">On this page</div>
-			<nav class="contents-nav" aria-labelledby="account-contents-label">
-				{#each contents as item (item.id)}
-					<a href="#{item.id}" aria-current={inView.id === item.id ? 'true' : undefined}>
-						{item.label}
-					</a>
-				{/each}
-			</nav>
-		{/if}
 
 		<div
 			class="admin-health"
