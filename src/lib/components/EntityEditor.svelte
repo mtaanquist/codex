@@ -452,6 +452,8 @@
 		}
 		return payload;
 	}
+	// The fields as stored, before hydration binds anything typed early.
+	const storedPayload = JSON.stringify(savePayload(''));
 
 	onMount(() => {
 		view = new EditorView({
@@ -468,6 +470,11 @@
 				})
 			})
 		});
+		// A field typed into before hydration reaches its state through
+		// bind:value, but its input event fired before the handler was attached,
+		// so nothing scheduled a save for it. The fields have autocomplete off, so
+		// browser form restoration cannot put stale text there to be saved.
+		if (JSON.stringify(savePayload('')) !== storedPayload) scheduleSave();
 		return () => {
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
@@ -494,6 +501,7 @@
 			class="detail-title-input"
 			type="text"
 			placeholder="Name"
+			autocomplete="off"
 			bind:value={name}
 			oninput={scheduleSave}
 		/>
@@ -631,6 +639,7 @@
 		<select
 			class="line-input"
 			bind:value={categoryValue}
+			autocomplete="off"
 			onchange={scheduleSave}
 			aria-label={label}
 		>
@@ -649,6 +658,7 @@
 		rows="2"
 		placeholder="One or two lines. Shown when a mention is hovered."
 		bind:value={summary}
+		autocomplete="off"
 		oninput={scheduleSave}></textarea>
 
 	<div class="section-label">Description</div>
@@ -782,6 +792,7 @@
 			rows="3"
 			placeholder="Notes that apply only to this story."
 			bind:value={notes}
+			autocomplete="off"
 			oninput={scheduleSave}></textarea>
 	{/if}
 </div>
