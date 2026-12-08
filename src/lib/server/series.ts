@@ -99,7 +99,7 @@ export async function listSeries(db: Database, universeId: string): Promise<Seri
 /**
  * A story's place in its series: the series title and the story's reading
  * number (its rank among the series' live stories, as listSeries counts it).
- * Null when the story is in no series, or it or its universe is trashed.
+ * Null when the story is in no series, or it or its universe is in the trash.
  */
 export async function storySeriesPlace(
 	db: Database,
@@ -112,8 +112,7 @@ export async function storySeriesPlace(
 				and (o.position_in_series, o.created_at, o.id)
 					<= (s.position_in_series, s.created_at, s.id)
 		)::int as number
-		from stories s
-		join series se on se.id = s.series_id and se.universe_id = s.universe_id
+		from stories s join series se on se.id = s.series_id and se.universe_id = s.universe_id
 		join universes u on u.id = s.universe_id and u.deleted_at is null
 		where s.id = ${storyId} and s.deleted_at is null
 	`);
