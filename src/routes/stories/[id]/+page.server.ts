@@ -39,28 +39,28 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	const wholeStory = view === 'story' || view === 'preview';
 	const selectedId = view === 'scene' ? url.searchParams.get('scene') : null;
 
-	// The caret offset to put back when the story opens bare on the scene the
-	// writer last had open.
-	let resumeAt = null as { sceneId: string; offset: number } | null;
-
-	// The open scene: the named one, or - opening the story bare - the one
-	// the writer last had open, else the one edited last.
-	const selectScene = async () => {
-		if (view !== 'scene') return null;
-		// A non-uuid ?scene= would throw on the uuid cast; open as if bare
-		// instead of 500ing.
-		if (selectedId && isUuid(selectedId)) {
-			const [row] = await db
-				.select()
-				.from(scenes)
-				.where(
-					and(eq(scenes.id, selectedId), eq(scenes.storyId, story.id), isNull(scenes.deletedAt))
-				);
-			return row ?? null;
+	// Opening the story without naming a scene (or with a broken ?scene=):
+	// go to the scene the writer last had open, else the one edited last, by
+	// a redirect, so the history entry names the scene and Back from another
+	// scene returns to it. Other parameters ride along.
+	if (view === 'scene' && !(selectedId && isUuid(selectedId))) {
+		const scene = await resumeScene(db, story);
+		if (scene) {
+			const to = new URL(url);
+			to.searchParams.set('scene', scene.id);
+			redirect(307, to.pathname + to.search + to.hash);
 		}
-		const { scene, offset } = await resumeScene(db, story);
-		if (scene && offset !== null) resumeAt = { sceneId: scene.id, offset };
-		return scene;
+	}
+
+	const selectScene = async () => {
+		if (!selectedId || !isUuid(selectedId)) return null;
+		const [row] = await db
+			.select()
+			.from(scenes)
+			.where(
+				and(eq(scenes.id, selectedId), eq(scenes.storyId, story.id), isNull(scenes.deletedAt))
+			);
+		return row ?? null;
 	};
 
 	// Everything below needs only the story and universe ids, so it runs as
@@ -210,7 +210,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		chapters: chapterList,
 		scenes: sceneList,
 		selectedScene,
-		resumeAt,
+		// Where the caret was when the writer last left this scene, if it is
+		// the scene they last had open; the page puts it back on a fresh open.
+		resumeAt:
+			selectedScene && selectedScene.id === story.lastSceneId && story.lastSceneOffset !== null
+				? { sceneId: selectedScene.id, offset: story.lastSceneOffset }
+				: null,
 		sceneNotes,
 		storyNotes,
 		drafts: drafts.map((draft) => ({ id: draft.id, label: draft.label })),

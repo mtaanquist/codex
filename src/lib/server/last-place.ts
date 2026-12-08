@@ -35,15 +35,12 @@ export async function rememberPlace(
 }
 
 // The scene a story opens on when none is named: the one the writer last had
-// open, with the caret offset to put back, or the scene edited last when that
-// one is gone (trashed, deleted, or never recorded).
-export async function resumeScene(
-	db: Database,
-	story: { id: string; lastSceneId: string | null; lastSceneOffset: number | null }
-) {
+// open, or the scene edited last when that one is gone (trashed, deleted, or
+// never recorded).
+export async function resumeScene(db: Database, story: { id: string; lastSceneId: string | null }) {
 	if (story.lastSceneId) {
 		const [row] = await db
-			.select()
+			.select({ id: scenes.id })
 			.from(scenes)
 			.where(
 				and(
@@ -52,7 +49,8 @@ export async function resumeScene(
 					isNull(scenes.deletedAt)
 				)
 			);
-		if (row) return { scene: row, offset: story.lastSceneOffset };
+		if (row) return row;
 	}
-	return { scene: await lastTouchedScene(db, story.id), offset: null };
+	const scene = await lastTouchedScene(db, story.id);
+	return scene ? { id: scene.id } : null;
 }

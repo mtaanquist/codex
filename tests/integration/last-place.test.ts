@@ -26,6 +26,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const writePage = await import('../../src/routes/stories/[id]/+page.server');
 const placeRoute = await import('../../src/routes/api/stories/[id]/last-place/+server');
 const { trashScene } = await import('../../src/lib/server/scene-lifecycle');
+const { resetRateLimits } = await import('#lib/server/rate-limit');
 
 const LONG_AGO = new Date('2026-01-01T00:00:00Z');
 
@@ -57,16 +58,33 @@ async function status(response: Response | Promise<Response>): Promise<number> {
 	}
 }
 
-async function openBare(search = '') {
-	return (await writePage.load({
+type PageData = {
+	selectedScene: { id: string } | null;
+	resumeAt: { sceneId: string; offset: number } | null;
+};
+
+function loadPage(search = '') {
+	return writePage.load({
 		params: { id: storyId },
 		url: new URL(`http://localhost/stories/${storyId}${search}`),
 		locals: { user: { id: ownerId, displayName: 'O' }, session: null },
 		cookies: { get: vi.fn(), set: vi.fn(), delete: vi.fn(), getAll: vi.fn(() => []) }
-	} as never)) as {
-		selectedScene: { id: string } | null;
-		resumeAt: { sceneId: string; offset: number } | null;
-	};
+	} as never) as Promise<PageData>;
+}
+
+// Opening the story without a scene redirects to the scene it resumes on;
+// follow the redirect the way the browser would.
+async function openBare(search = ''): Promise<PageData & { redirectedTo: string }> {
+	let location: string;
+	try {
+		await loadPage(search);
+		throw new Error('expected a redirect');
+	} catch (err) {
+		expect((err as { status: number }).status).toBe(307);
+		location = (err as { location: string }).location;
+	}
+	const to = new URL(location, 'http://localhost');
+	return { ...(await loadPage(to.search)), redirectedTo: to.search };
 }
 
 async function storyRow() {
@@ -80,6 +98,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+	resetRateLimits();
 	await pool.query('truncate table users cascade');
 	const [owner, stranger] = await db
 		.insert(users)
@@ -149,11 +168,28 @@ describe('reopening a story where the writer left off', () => {
 		expect(data.resumeAt).toEqual({ sceneId: firstId, offset: 4 });
 	});
 
-	it('gives no caret to put back when a scene is named', async () => {
+	it('gives the caret back only on the scene last open', async () => {
 		await put({ sceneId: firstId, offset: 4 });
-		const data = await openBare(`?scene=${firstId}`);
-		expect(data.selectedScene?.id).toBe(firstId);
-		expect(data.resumeAt).toBeNull();
+		expect((await loadPage(`?scene=${firstId}`)).resumeAt).toEqual({
+			sceneId: firstId,
+			offset: 4
+		});
+		expect((await loadPage(`?scene=${lastId}`)).resumeAt).toBeNull();
+	});
+
+	it('names the scene in the URL and keeps the other parameters', async () => {
+		await put({ sceneId: firstId, offset: 4 });
+		const data = await openBare('?draftChapter=abc');
+		const params = new URLSearchParams(data.redirectedTo);
+		expect(params.get('scene')).toBe(firstId);
+		expect(params.get('draftChapter')).toBe('abc');
+		// A broken scene id is treated as none.
+		expect((await openBare('?scene=nope')).selectedScene?.id).toBe(firstId);
+	});
+
+	it('does not redirect the whole-story view', async () => {
+		const data = await loadPage('?view=story');
+		expect(data.selectedScene).toBeNull();
 	});
 
 	it('keeps the caret when the same scene is opened again, and clears it for another', async () => {
@@ -193,6 +229,14 @@ describe('reopening a story where the writer left off', () => {
 		expect(await status(put({ sceneId: lastId, offset: 1.5 }))).toBe(400);
 		expect(await status(put({ sceneId: lastId }))).toBe(400);
 		expect((await storyRow()).lastSceneId).toBeNull();
+	});
+
+	it('stops a flood of updates without touching the save budget', async () => {
+		const { writeLimit } = await import('#lib/server/rate-limit');
+		for (let i = 0; i < 120; i++)
+			expect(await status(put({ sceneId: firstId, offset: i }))).toBe(204);
+		expect(await status(put({ sceneId: firstId, offset: 0 }))).toBe(429);
+		expect(writeLimit(ownerId).allowed).toBe(true);
 	});
 
 	it("refuses another writer's story", async () => {
