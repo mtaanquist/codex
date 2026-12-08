@@ -213,6 +213,17 @@ describe('the universe page series forms', () => {
 		expect(await order(id)).toEqual(['One', 'Two']);
 	});
 
+	it('shows a refused remove by the series it came from', async () => {
+		const id = await makeSeries();
+		const result = (await onUniverse(universePage.actions.setStorySeries, {
+			seriesId: '',
+			fromSeriesId: id,
+			storyId: elsewhereStoryId
+		})) as unknown as { status: number; data: { seriesId: string | null } };
+		expect(result.status).toBe(404);
+		expect(result.data.seriesId).toBe(id);
+	});
+
 	it('deletes a series and leaves its stories in the universe', async () => {
 		const id = await makeSeries();
 		await onUniverse(universePage.actions.setStorySeries, { seriesId: id, storyId: bookIds[0] });
@@ -282,5 +293,12 @@ describe('storySeriesPlace', () => {
 			expect((await storySeriesPlace(db, member.id))?.number).toBe(member.number);
 		}
 		expect(await storySeriesPlace(db, elsewhereStoryId)).toBeNull();
+		// A series_id that points into another universe is not a place.
+		const foreign = await makeSeries('Far Saga', otherUniverseId);
+		await db
+			.update(stories)
+			.set({ seriesId: foreign, positionInSeries: 1 })
+			.where(eq(stories.id, bookIds[1]));
+		expect(await storySeriesPlace(db, bookIds[1])).toBeNull();
 	});
 });

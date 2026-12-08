@@ -56,8 +56,12 @@ async function storiesOutsideSeries(universeId: string) {
 
 // A form's series id when it names one of this universe's series, else null.
 // The series module checks the owner; this keeps each page to its own universe.
-async function seriesHere(data: FormData, universeId: string): Promise<string | null> {
-	const id = formText(data, 'seriesId');
+async function seriesHere(
+	data: FormData,
+	universeId: string,
+	field = 'seriesId'
+): Promise<string | null> {
+	const id = formText(data, field);
 	if (!isUuid(id)) return null;
 	const [row] = await db
 		.select({ id: series.id })
@@ -77,7 +81,7 @@ async function storyHere(data: FormData, universeId: string): Promise<string | n
 	return row?.id ?? null;
 }
 
-const SERIES_GONE = 'That series is no longer there. Reload the page.';
+const SERIES_GONE = 'That series is no longer there.';
 
 // The universe's search index, while embeddings are ready (which needs the
 // Assistant on). Null when they are not, or when the writer has no story with
@@ -227,12 +231,20 @@ export const actions: Actions = {
 		if (!leaving && !seriesId) {
 			return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
 		}
+		// Removing posts the series it came from, so a refusal shows in its card.
+		const shownFor = leaving ? await seriesHere(data, universe.id, 'fromSeriesId') : seriesId;
 		const storyId = await storyHere(data, universe.id);
 		const result = storyId ? await setStorySeries(db, locals.user!.id, storyId, seriesId) : null;
 		if (!result) {
-			return fail(404, { action: 'series', seriesId, message: 'That story is no longer there.' });
+			return fail(404, {
+				action: 'series',
+				seriesId: shownFor,
+				message: 'That story is no longer there.'
+			});
 		}
-		if (!result.ok) return fail(400, { action: 'series', seriesId, message: result.reason });
+		if (!result.ok) {
+			return fail(400, { action: 'series', seriesId: shownFor, message: result.reason });
+		}
 		return { action: 'series', seriesId, saved: true };
 	},
 	// The series' stories in their new reading order, one storyId field each.

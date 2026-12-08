@@ -152,18 +152,6 @@
 			: null
 	);
 
-	// The element a series action hands focus to once the list has reloaded:
-	// the first of the selectors that is on the page and enabled.
-	async function focusFirst(...selectors: string[]) {
-		await tick();
-		for (const selector of selectors) {
-			const el = document.querySelector<HTMLElement>(selector);
-			if (el && !(el as HTMLButtonElement).disabled) {
-				el.focus();
-				return;
-			}
-		}
-	}
 	const SERIES_SECTION = '#series-heading';
 	const seriesHeading = (id: string) => `#series-${id}`;
 	const editButton = (id: string) => `[data-series-edit="${id}"]`;
@@ -171,12 +159,26 @@
 	const NEW_SERIES = '[data-series-new] button';
 	const NEW_SERIES_NOTE = 'A series holds stories from this universe in reading order.';
 
+	// Hands focus on once the list has re-rendered: to the first candidate on
+	// the page and enabled, else the section heading, which is always there,
+	// so focus never falls to the page body (a series may have gone meanwhile).
+	async function focusAfterReload(...candidates: string[]) {
+		await tick();
+		for (const selector of [...candidates, SERIES_SECTION]) {
+			const el = document.querySelector<HTMLElement>(selector);
+			if (el && !(el as HTMLButtonElement).disabled) {
+				el.focus();
+				return;
+			}
+		}
+	}
+
 	// Every series form is enhanced. Its reload goes through reloadKeepingTyped
 	// so typing in the autosaving Details form survives it; a refusal because
-	// the series changed or went away reloads the list too. `after` runs once
-	// the reload is in, told whether the save landed and what it returned.
+	// the series changed or went away reloads the list too. Then `after` closes
+	// what the action finished and names where focus goes, in order of choice.
 	function seriesSubmit(
-		after?: (ok: boolean, data: Record<string, unknown> | undefined) => void | Promise<void>
+		after: (ok: boolean, data: Record<string, unknown> | undefined) => string[]
 	): SubmitFunction {
 		return ({ formElement }) =>
 			async ({ result, update }) => {
@@ -185,39 +187,53 @@
 				if (result.type === 'failure' && (result.status === 404 || result.status === 409)) {
 					await reloadKeepingTyped(invalidateAll);
 				}
-				await after?.(ok, 'data' in result ? result.data : undefined);
+				// A series deleted elsewhere takes its open edit form with it.
+				if (editingSeries && !data.series.some((item) => item.id === editingSeries)) {
+					editingSeries = null;
+				}
+				await focusAfterReload(...after(ok, 'data' in result ? result.data : undefined));
 			};
 	}
 
 	function closeCreate() {
 		creatingSeries = false;
-		focusFirst(NEW_SERIES);
+		focusAfterReload(NEW_SERIES);
 	}
 
 	function closeEdit(id: string) {
 		editingSeries = null;
-		focusFirst(editButton(id), seriesHeading(id));
+		focusAfterReload(editButton(id), seriesHeading(id));
 	}
 
-	// A move reloads the list, and the reload drops focus; put it back on the
-	// moved story's button, or its other one when that end is reached.
-	function keepMoveFocus(seriesId: string, storyId: string, direction: 'up' | 'down') {
+	const createSubmit = seriesSubmit((ok, result) => {
+		if (!ok) return ['#series-new-title'];
+		creatingSeries = false;
+		return typeof result?.created === 'string' ? [seriesHeading(result.created)] : [];
+	});
+
+	const editSubmit = (id: string) =>
+		seriesSubmit((ok) => {
+			if (ok) editingSeries = null;
+			return [`#series-title-${id}`, editButton(id), seriesHeading(id)];
+		});
+
+	// A move puts focus back on the moved story's button, or its other one
+	// when that end is reached.
+	function moveSubmit(seriesId: string, storyId: string, direction: 'up' | 'down') {
 		const other = direction === 'up' ? 'down' : 'up';
-		return seriesSubmit(() =>
-			focusFirst(
-				`[data-move="${storyId}:${direction}"]`,
-				`[data-move="${storyId}:${other}"]`,
-				seriesHeading(seriesId)
-			)
-		);
+		return seriesSubmit(() => [
+			`[data-move="${storyId}:${direction}"]`,
+			`[data-move="${storyId}:${other}"]`,
+			seriesHeading(seriesId)
+		]);
 	}
 
 	// Adding or removing a story: back to the series' Add picker, or its
 	// heading once there is nothing left to add.
-	const backToAdd = (id: string) =>
-		seriesSubmit(() => focusFirst(addPicker(id), seriesHeading(id)));
+	const addOrRemoveSubmit = (id: string) => seriesSubmit(() => [addPicker(id), seriesHeading(id)]);
 
-	function confirmDeleteSeries(id: string, title: string): SubmitFunction {
+	function deleteSubmit(id: string, title: string): SubmitFunction {
+		const submit = seriesSubmit(() => [editButton(id)]);
 		return async (input) => {
 			const ok = await askConfirm({
 				title: `Delete the series "${title}"?`,
@@ -229,7 +245,7 @@
 				input.cancel();
 				return;
 			}
-			return seriesSubmit(() => focusFirst(editButton(id), SERIES_SECTION))(input);
+			return submit(input);
 		};
 	}
 
@@ -527,12 +543,7 @@
 					class="admin-card series-card"
 					method="POST"
 					action="?/createSeries"
-					use:enhance={seriesSubmit((ok, result) => {
-						if (!ok) return;
-						creatingSeries = false;
-						const id = typeof result?.created === 'string' ? result.created : null;
-						if (id) focusFirst(seriesHeading(id));
-					})}
+					use:enhance={createSubmit}
 				>
 					<div class="field">
 						<label for="series-new-title">Series title</label>
@@ -580,13 +591,7 @@
 				{@const ids = item.stories.map((story) => story.id)}
 				<div class="admin-card series-card">
 					{#if editingSeries === item.id}
-						<form
-							method="POST"
-							action="?/updateSeries"
-							use:enhance={seriesSubmit((ok) => {
-								if (ok) closeEdit(item.id);
-							})}
-						>
+						<form method="POST" action="?/updateSeries" use:enhance={editSubmit(item.id)}>
 							<input type="hidden" name="seriesId" value={item.id} />
 							<div class="field">
 								<label for="series-title-{item.id}">Title</label>
@@ -649,7 +654,7 @@
 								<form
 									method="POST"
 									action="?/deleteSeries"
-									use:enhance={confirmDeleteSeries(item.id, item.title)}
+									use:enhance={deleteSubmit(item.id, item.title)}
 								>
 									<input type="hidden" name="seriesId" value={item.id} />
 									<button
@@ -673,7 +678,7 @@
 										<form
 											method="POST"
 											action="?/reorderSeries"
-											use:enhance={keepMoveFocus(item.id, story.id, 'up')}
+											use:enhance={moveSubmit(item.id, story.id, 'up')}
 										>
 											<input type="hidden" name="seriesId" value={item.id} />
 											{#each movedOrder(ids, index, -1) as id (id)}
@@ -693,7 +698,7 @@
 										<form
 											method="POST"
 											action="?/reorderSeries"
-											use:enhance={keepMoveFocus(item.id, story.id, 'down')}
+											use:enhance={moveSubmit(item.id, story.id, 'down')}
 										>
 											<input type="hidden" name="seriesId" value={item.id} />
 											{#each movedOrder(ids, index, 1) as id (id)}
@@ -717,9 +722,15 @@
 										</div>
 										<div class="list-sub">{bookLabel(story.number, item.title)}</div>
 									</div>
-									<form method="POST" action="?/setStorySeries" use:enhance={backToAdd(item.id)}>
+									<form
+										method="POST"
+										action="?/setStorySeries"
+										use:enhance={addOrRemoveSubmit(item.id)}
+									>
 										<input type="hidden" name="storyId" value={story.id} />
 										<input type="hidden" name="seriesId" value="" />
+										<!-- Which card shows a refusal. -->
+										<input type="hidden" name="fromSeriesId" value={item.id} />
 										<button
 											class="btn btn-ghost btn-sm"
 											type="submit"
@@ -737,7 +748,7 @@
 							class="series-add"
 							method="POST"
 							action="?/setStorySeries"
-							use:enhance={backToAdd(item.id)}
+							use:enhance={addOrRemoveSubmit(item.id)}
 						>
 							<input type="hidden" name="seriesId" value={item.id} />
 							<select
