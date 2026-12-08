@@ -112,7 +112,7 @@ describe('story export', () => {
 	});
 
 	it('writes a title with quotes, colons and other characters so it reads back', async () => {
-		const title = 'Book "One": the #1 saga - \\ / {x} éè ☃';
+		const title = 'Book "One": the #1 saga - \\ / {x} \u00e9\u00e8 \u2603';
 		const saga = await newSeries(title);
 		const one = await story('One');
 		await setStorySeries(db, ownerId, one.id, saga);
