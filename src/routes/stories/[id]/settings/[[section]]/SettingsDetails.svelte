@@ -12,6 +12,7 @@
 	} from '#lib/writing-languages';
 	import type { ActionData, PageData } from './$types';
 	import { untrack } from 'svelte';
+	import { bookLabel } from '#lib/series';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -25,6 +26,9 @@
 	// component by story). A value renders on the server, where defaultValue
 	// leaves a text box empty and a save before the page loads would post it
 	// empty; reading it once keeps a refresh from writing over newer typing.
+	// The series the story is in, and its reading number there.
+	const inSeries = $derived(data.series.find((s) => s.storyIds.includes(data.story.id)) ?? null);
+	const bookNumber = $derived(inSeries ? inSeries.storyIds.indexOf(data.story.id) + 1 : 0);
 	const initial = untrack(() => ({
 		description: data.story.descriptionMd ?? '',
 		styleNotes: data.story.styleNotes ?? ''
@@ -148,6 +152,41 @@
 			<FormStatus
 				error={form?.action === 'update' && form.message ? form.message : null}
 				success={form?.action === 'update' && form.saved ? 'Saved.' : null}
+			/>
+		</div>
+	</form>
+	<form
+		method="POST"
+		action="{resolve('/stories/[id]/settings/[[section]]', { id: data.story.id })}?/setSeries"
+		use:enhance={autosaveSubmit}
+		onchange={autosubmitForm}
+	>
+		<div class="field">
+			<label for="st-series">Series</label>
+			<select id="st-series" class="select" name="seriesId" value={inSeries?.id ?? ''}>
+				<option value="">Not in a series</option>
+				{#each data.series as choice (choice.id)}
+					<option value={choice.id}>{choice.title}</option>
+				{/each}
+			</select>
+			<p class="field-hint">
+				{#if inSeries}
+					{bookLabel(bookNumber, inSeries.title)}. Change the reading order on the
+					<a href={resolve('/universes/[id]/[[section]]', { id: data.universe.slug })}>
+						universe's settings page
+					</a>.
+				{:else if data.series.length === 0}
+					This universe has no series yet. Create one on the
+					<a href={resolve('/universes/[id]/[[section]]', { id: data.universe.slug })}>
+						universe's settings page
+					</a>.
+				{:else}
+					Pick a series to add this story to the end of it.
+				{/if}
+			</p>
+			<FormStatus
+				error={form?.action === 'series' && form.message ? form.message : null}
+				success={form?.action === 'series' && form.saved ? 'Saved.' : null}
 			/>
 		</div>
 	</form>

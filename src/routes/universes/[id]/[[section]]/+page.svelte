@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { withQuery } from '#lib/href';
 	import type { ResolvedPathname } from '$app/types';
-	import { confirmSubmit } from '#lib/confirm.svelte';
+	import { confirmEnhance, confirmSubmit } from '#lib/confirm.svelte';
+	import { bookLabel, movedOrder } from '#lib/series';
 	import { beforeNavigate, invalidateAll, refreshAll } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
@@ -129,6 +130,42 @@
 		const to = index + direction;
 		if (to < 0 || to >= drafts.length) return;
 		[drafts[index], drafts[to]] = [drafts[to], drafts[index]];
+	}
+
+	// The Series block: which series has its edit form open, and the new one.
+	let editingSeries = $state<string | null>(null);
+	let creatingSeries = $state(false);
+	const seriesMessage = $derived(
+		form?.action === 'series' && 'message' in form ? (form.message ?? null) : null
+	);
+
+	// Closes the form it came from once the save lands.
+	function closeOnSuccess(close: () => void) {
+		return () =>
+			async ({ result, update }: { result: { type: string }; update: () => Promise<void> }) => {
+				await update();
+				if (result.type === 'success') close();
+			};
+	}
+
+	// A move reloads the list, and the reload drops focus; put it back on the
+	// moved story's button, or its other one when that end is reached.
+	function keepMoveFocus(storyId: string, direction: 'up' | 'down') {
+		return () =>
+			async ({ update }: { update: () => Promise<void> }) => {
+				await update();
+				await tick();
+				const other = direction === 'up' ? 'down' : 'up';
+				for (const which of [direction, other]) {
+					const button = document.querySelector<HTMLButtonElement>(
+						`[data-move="${storyId}:${which}"]`
+					);
+					if (button && !button.disabled) {
+						button.focus();
+						return;
+					}
+				}
+			};
 	}
 
 	// The history filters work over the loaded rows.
@@ -398,6 +435,230 @@
 					/>
 				</div>
 			</form>
+		</div>
+
+		<div class="admin-block" id="series">
+			<div class="admin-block-head">
+				<h2 class="admin-block-title">Series <HelpLink topic="series" label="series" /></h2>
+				<p class="admin-block-sub">
+					Group stories into a series to give them a reading order, such as the books of a trilogy.
+					A story can be in one series at a time.
+				</p>
+			</div>
+			{#if seriesMessage}
+				<p class="form-error" role="alert">{seriesMessage}</p>
+			{/if}
+			{#each data.series as item (item.id)}
+				{@const ids = item.stories.map((story) => story.id)}
+				<div class="admin-card series-card">
+					{#if editingSeries === item.id}
+						<form
+							method="POST"
+							action="?/updateSeries"
+							use:enhance={closeOnSuccess(() => (editingSeries = null))}
+						>
+							<input type="hidden" name="seriesId" value={item.id} />
+							<div class="field">
+								<label for="series-title-{item.id}">Title</label>
+								<input
+									id="series-title-{item.id}"
+									class="input"
+									type="text"
+									name="title"
+									value={item.title}
+									required
+								/>
+							</div>
+							<div class="field">
+								<label for="series-description-{item.id}">Description</label>
+								<textarea
+									id="series-description-{item.id}"
+									class="input"
+									name="description"
+									rows="3"
+									value={item.descriptionMd ?? ''}></textarea>
+								<span class="field-hint">Markdown is fine.</span>
+							</div>
+							<div class="row-actions">
+								<button class="btn btn-primary btn-sm" type="submit">Save series</button>
+								<button
+									class="btn btn-ghost btn-sm"
+									type="button"
+									onclick={() => (editingSeries = null)}
+								>
+									Cancel
+								</button>
+							</div>
+						</form>
+					{:else}
+						<div class="series-head">
+							<div class="list-main">
+								<h3 class="series-title">{item.title}</h3>
+								{#if item.descriptionMd}
+									<p class="list-sub">{item.descriptionMd}</p>
+								{/if}
+							</div>
+							<div class="list-actions">
+								<button
+									class="btn btn-ghost btn-sm"
+									type="button"
+									aria-label="Edit {item.title}"
+									onclick={() => (editingSeries = item.id)}
+								>
+									Edit
+								</button>
+								<form
+									method="POST"
+									action="?/deleteSeries"
+									use:enhance={confirmEnhance({
+										title: `Delete the series "${item.title}"?`,
+										body: 'Its stories stay in this universe, outside any series.',
+										confirmLabel: 'Delete series',
+										danger: true
+									})}
+								>
+									<input type="hidden" name="seriesId" value={item.id} />
+									<button
+										class="btn btn-ghost btn-sm"
+										type="submit"
+										aria-label="Delete {item.title}"
+									>
+										Delete
+									</button>
+								</form>
+							</div>
+						</div>
+					{/if}
+					{#if item.stories.length === 0}
+						<p class="field-hint">No stories in this series yet. Add one below.</p>
+					{:else}
+						<ol class="series-stories" aria-label="Reading order of {item.title}">
+							{#each item.stories as story, index (story.id)}
+								<li class="list-row">
+									<span class="series-move">
+										<form
+											method="POST"
+											action="?/reorderSeries"
+											use:enhance={keepMoveFocus(story.id, 'up')}
+										>
+											<input type="hidden" name="seriesId" value={item.id} />
+											{#each movedOrder(ids, index, -1) as id (id)}
+												<input type="hidden" name="storyId" value={id} />
+											{/each}
+											<button
+												class="icon-btn sm turn-up"
+												type="submit"
+												title="Move up"
+												aria-label="Move {story.title} up"
+												data-move="{story.id}:up"
+												disabled={index === 0}
+											>
+												<Icon name="chevron" size={12} />
+											</button>
+										</form>
+										<form
+											method="POST"
+											action="?/reorderSeries"
+											use:enhance={keepMoveFocus(story.id, 'down')}
+										>
+											<input type="hidden" name="seriesId" value={item.id} />
+											{#each movedOrder(ids, index, 1) as id (id)}
+												<input type="hidden" name="storyId" value={id} />
+											{/each}
+											<button
+												class="icon-btn sm turn-down"
+												type="submit"
+												title="Move down"
+												aria-label="Move {story.title} down"
+												data-move="{story.id}:down"
+												disabled={index === item.stories.length - 1}
+											>
+												<Icon name="chevron" size={12} />
+											</button>
+										</form>
+									</span>
+									<div class="list-main">
+										<div class="list-title">
+											<a href={resolve('/stories/[id]', { id: story.slug })}>{story.title}</a>
+										</div>
+										<div class="list-sub">{bookLabel(story.number, item.title)}</div>
+									</div>
+									<form method="POST" action="?/setStorySeries" use:enhance>
+										<input type="hidden" name="storyId" value={story.id} />
+										<input type="hidden" name="seriesId" value="" />
+										<button
+											class="btn btn-ghost btn-sm"
+											type="submit"
+											aria-label="Remove {story.title} from {item.title}"
+										>
+											Remove
+										</button>
+									</form>
+								</li>
+							{/each}
+						</ol>
+					{/if}
+					{#if data.looseStories.length > 0}
+						<form class="series-add" method="POST" action="?/setStorySeries" use:enhance>
+							<input type="hidden" name="seriesId" value={item.id} />
+							<select class="select" name="storyId" aria-label="Story to add to {item.title}">
+								{#each data.looseStories as story (story.id)}
+									<option value={story.id}>{story.title}</option>
+								{/each}
+							</select>
+							<button class="btn btn-secondary btn-sm" type="submit">Add to series</button>
+						</form>
+					{/if}
+				</div>
+			{/each}
+			{#if creatingSeries}
+				<form
+					class="admin-card series-card"
+					method="POST"
+					action="?/createSeries"
+					use:enhance={closeOnSuccess(() => (creatingSeries = false))}
+				>
+					<div class="field">
+						<label for="series-new-title">Series title</label>
+						<!-- svelte-ignore a11y_autofocus (the field only appears on the button click) -->
+						<input
+							id="series-new-title"
+							class="input"
+							type="text"
+							name="title"
+							required
+							autofocus
+							onkeydown={(e) => {
+								if (e.key === 'Escape') creatingSeries = false;
+							}}
+						/>
+					</div>
+					<div class="row-actions">
+						<button class="btn btn-primary btn-sm" type="submit">Create series</button>
+						<button
+							class="btn btn-ghost btn-sm"
+							type="button"
+							onclick={() => (creatingSeries = false)}
+						>
+							Cancel
+						</button>
+					</div>
+				</form>
+			{:else}
+				<button class="card-add series-new" type="button" onclick={() => (creatingSeries = true)}>
+					<span class="plus">+</span><span>New series</span>
+				</button>
+			{/if}
+			{#if data.series.length > 0 && data.looseStories.length > 0}
+				<h3 class="series-loose-title">Not in a series</h3>
+				<ul class="series-loose">
+					{#each data.looseStories as story (story.id)}
+						<li>
+							<a href={resolve('/stories/[id]', { id: story.slug })}>{story.title}</a>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		</div>
 
 		<div class="admin-block">
@@ -802,16 +1063,66 @@
 <ImportStoryModal universe={importFor} onClose={() => (importFor = null)} />
 
 <style>
-	.category-tools {
+	.category-tools,
+	.series-move {
 		display: inline-flex;
 		gap: 1px;
 		flex: none;
 	}
-	.category-tools .icon-btn.turn-up :global(svg) {
+	.category-tools .icon-btn.turn-up :global(svg),
+	.series-move .icon-btn.turn-up :global(svg) {
 		transform: rotate(-90deg);
 	}
-	.category-tools .icon-btn.turn-down :global(svg) {
+	.category-tools .icon-btn.turn-down :global(svg),
+	.series-move .icon-btn.turn-down :global(svg) {
 		transform: rotate(90deg);
+	}
+	.series-card {
+		margin-bottom: var(--space-3);
+	}
+	.series-head {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+	}
+	.series-title {
+		font-family: var(--font-serif);
+		font-size: var(--text-lg);
+		font-weight: 600;
+		margin: 0;
+	}
+	.series-stories {
+		list-style: none;
+		margin: var(--space-2) 0 0;
+		padding: 0;
+	}
+	.series-add {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
+		margin-top: var(--space-3);
+	}
+	.series-add .select {
+		width: auto;
+		min-width: 0;
+		flex: 1;
+	}
+	.series-new {
+		min-height: 42px;
+		width: 100%;
+		cursor: pointer;
+		font-family: inherit;
+	}
+	.series-loose-title {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--text-muted);
+		margin: var(--space-5) 0 var(--space-2);
+	}
+	.series-loose {
+		margin: 0;
+		padding-left: var(--space-5);
+		font-size: var(--text-base);
 	}
 	.category-color-dot {
 		width: 16px;
