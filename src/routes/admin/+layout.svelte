@@ -51,7 +51,7 @@
 				</svg>
 			</span>
 			<div>
-				<div class="tt">Administration</div>
+				<div class="tt">{data.health ? 'Site admin' : 'Moderation'}</div>
 				<div class="st">Codex site</div>
 			</div>
 		</div>

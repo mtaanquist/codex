@@ -102,6 +102,28 @@ test('account settings: rename and see the current session', async ({ page }) =>
 	await page.reload();
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
 
+	// The reader bar keeps a theme picker of its own; signed in, its choice
+	// saves to the account and survives a reload (regression: it used to
+	// write only localStorage, so the next server render reverted it).
+	await gotoReady(page, '/@e2e-tester');
+	const themeButton = page.getByRole('button', { name: /^Theme/ });
+	await themeButton.click();
+	const dark = page.getByRole('menuitemradio', { name: 'Dark' });
+	const themeSave = page.waitForResponse((r) => r.url().includes('/api/appearance') && r.ok());
+	await dark.click();
+	await themeSave;
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await page.reload();
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await themeButton.click();
+	await expect(page.getByRole('menuitemradio', { name: 'Dark' })).toHaveAttribute(
+		'aria-checked',
+		'true'
+	);
+	await page.keyboard.press('Escape');
+	await gotoReady(page, '/account/display');
+	await expect(page.getByLabel('Theme', { exact: true })).toHaveValue('dark');
+
 	// System follows the device, and keeps following it while the page is open.
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await page.getByLabel('Theme', { exact: true }).selectOption('system');

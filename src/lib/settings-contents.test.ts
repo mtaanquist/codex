@@ -45,6 +45,17 @@ describe('settings contents choice', () => {
 		expect(dataset.settingsContents).toBeUndefined();
 	});
 
+	it('keeps the pre-paint attribute in step with storage on sync', () => {
+		dataset.settingsContents = 'closed';
+		syncSettingsContents();
+		expect(settingsContents.open).toBe(true);
+		expect(dataset.settingsContents).toBeUndefined();
+		stored.set(SETTINGS_CONTENTS_KEY, 'closed');
+		syncSettingsContents();
+		expect(settingsContents.open).toBe(false);
+		expect(dataset.settingsContents).toBe('closed');
+	});
+
 	it('is applied before first paint from the same storage key', () => {
 		const html = readFileSync('src/app.html', 'utf8');
 		expect(html).toContain(`localStorage.getItem('${SETTINGS_CONTENTS_KEY}') === 'closed'`);

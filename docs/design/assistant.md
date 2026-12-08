@@ -601,7 +601,7 @@ So: an admin setting (`app_settings`) for the egress policy, one of
   (the middle ground for a hosted operator who wants to permit a known set),
 - `open` - no restriction (the self-host flip).
 
-The whitelist is managed in the admin panel alongside the policy select.
+The whitelist is managed in Site admin alongside the policy select.
 Enforcement happens in the gateway on every outbound call, after DNS
 resolution, with protection against rebinding (resolve, validate, then
 connect to the validated address). This is specced from day one rather than
@@ -2212,8 +2212,8 @@ calls the gateway, which proxies through the egress guard.
 
 - [built] `egressPolicy(db)` / `saveEgressPolicy(db, { policy, allowlist })`
   (`llm/egress.ts`); policy is `block-private | allowlist | open`.
-- [built] An admin panel section (policy select + host allowlist). No help
-  article needed (admin panel).
+- [built] A Site admin section (policy select + host allowlist). No help
+  article needed (Site admin).
 
 ### Per-story override (the Assistant tab's mute)
 

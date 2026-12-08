@@ -29,6 +29,8 @@ test.describe('signed in with a role', () => {
 		const nav = page.locator('.admin-nav');
 		await expect(nav.getByRole('link', { name: /Users/ })).toBeVisible();
 		await expect(nav.getByRole('link', { name: 'Site settings' })).toBeVisible();
+		await expect(page).toHaveTitle('Site admin - Codex');
+		await expect(page.locator('.admin-sidebar-title .tt')).toHaveText('Site admin');
 		await nav.getByRole('link', { name: 'Published' }).click();
 		await expect(page).toHaveURL('/admin/published');
 		await expect(page.getByRole('heading', { name: 'Published editions' })).toBeVisible();

@@ -4,7 +4,8 @@ Open your account page from the avatar menu at the top right of any page. Under
 You are Profile, Security, Connected apps, and Notifications, plus Invites once
 an admin has given you invites. Under Workspace are Assistant, Appearance (with
 its two pages, Display and Editor), Page setup, and Activity. Connected apps is
-missing when the person who runs your Codex has turned it off.
+missing when the person who runs your Codex has turned it off. If you run the
+site, an Administration group links to Site admin.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
 text field saves when you leave it. A "Saved." note confirms each save. If a
