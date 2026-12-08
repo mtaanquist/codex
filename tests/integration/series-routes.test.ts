@@ -300,5 +300,9 @@ describe('storySeriesPlace', () => {
 			.set({ seriesId: foreign, positionInSeries: 1 })
 			.where(eq(stories.id, bookIds[1]));
 		expect(await storySeriesPlace(db, bookIds[1])).toBeNull();
+		// A trashed story, or a story in a trashed universe, has no place.
+		expect(await storySeriesPlace(db, bookIds[2])).toBeNull();
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universeId));
+		expect(await storySeriesPlace(db, bookIds[0])).toBeNull();
 	});
 });
