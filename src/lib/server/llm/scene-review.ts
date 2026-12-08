@@ -2,9 +2,10 @@ import { storyLanguage } from '../language.ts';
 import { storyAssistantPreferences, universePreferences } from '../assistant-preferences.ts';
 import type { PreferenceSetting } from '../../assistant-preferences.ts';
 import { IN_CONTEXT } from './prompts/format.ts';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, not, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { dbNowText } from '../db-clock.ts';
+import { proposal, withdrawnFollowUp } from '../review.ts';
 import {
 	reviewComments,
 	reviewSuggestions,
@@ -465,7 +466,8 @@ export async function countAssistantNotes(db: Database, sceneId: string): Promis
 }
 
 // The Assistant's notes on a scene, staged since a time, that the writer has
-// rejected or resolved: its rejected suggestions, and its standalone threads
+// rejected or resolved: its rejected suggestions (as proposed, not in any
+// wording of the writer's, and not follow-ups an undo withdrew), and its standalone threads
 // (opened by it, judged by their first comment) that are now resolved. Shown to
 // a pass after a stopped one, so it does not raise again what the writer has
 // just dismissed. At most TURNED_DOWN_CAP of each kind, the newest, so a scene
@@ -505,7 +507,7 @@ async function turnedDownAssistantNotes(
 		.select({
 			rangeStart: reviewSuggestions.rangeStart,
 			rangeEnd: reviewSuggestions.rangeEnd,
-			replacement: reviewSuggestions.replacement,
+			replacement: proposal(),
 			baseBody: revisions.bodyMd
 		})
 		.from(reviewSuggestions)
@@ -515,6 +517,7 @@ async function turnedDownAssistantNotes(
 				eq(reviewSuggestions.sceneId, sceneId),
 				eq(reviewSuggestions.assistant, true),
 				eq(reviewSuggestions.status, 'rejected'),
+				not(withdrawnFollowUp()),
 				sql`${reviewSuggestions.createdAt} >= ${since}::timestamptz`
 			)
 		)

@@ -1713,7 +1713,9 @@ sides: the Assistant gets its own notes, an app gets its own. A note is a
 thread the caller opened; the result carries the replies between the caller
 and the writer in order (on the note and under each edit), and for each edit
 its status, the original, the text as applied (the writer's wording when they
-changed it on accept) and the paragraph as the scene has it now. A guest
+changed it on accept; for a rejected edit, what was proposed, also when it was
+put back while the writer's wording was in the text) and the paragraph as the
+scene has it now. A guest
 reviewer's comments and another program's replies are left out.
 `writerRepliedLast` in the listing marks a note the writer wrote last on. With
 `reply_in_thread` and `update_suggestion` this is how an app talks an edit
@@ -1728,7 +1730,8 @@ Assistant's, linked to the app's note. The app can follow up as well:
 `suggest_edit` over MCP takes an optional `patternNoteId` (add the edit to a
 pattern note the app opened) and `followsSuggestionId` (an accepted edit in
 such a note). A follow-up is held to the changed paragraph and one either
-side, in the same scene, one per accepted edit and app.
+side, in the same scene, one per accepted edit and app (one that putting back
+the edit withdrew does not count, see the guided pass below).
 
 Proposals that are not notes on a scene (`src/lib/server/proposals.ts`). Two
 kinds wait in the universe's settings under Suggestions
@@ -2462,6 +2465,37 @@ calls the gateway, which proxies through the egress guard.
   a trashed scene would decide an edit the writer cannot see in context.
   Line breaks in wording from the review page's forms are stored as \n, as
   the editor has them.
+  Round 2 fixes (#2317 to #2327). One rule for follow-ups of an edit that
+  was put back: the undo withdraws its pending follow-ups, which leaves them
+  rejected and stamps `review_suggestions.withdrawn_at` (migration 0146;
+  any later decision clears it; `withdrawnFollowUp` in `review.ts`). A
+  withdrawn follow-up does not count as the edit's one follow-up
+  (`followUpExists`, the check under the scene lock in `createSuggestion`,
+  and the app's partial unique index, also 0146), so an edit reopened and accepted again is re-read again (the
+  re-read's in-process memory is keyed by the accept's landing revision
+  too). It is never reopened, and is left out of the turned-down notes a
+  later pass is shown. A follow-up the writer turned down still counts, and
+  can be reopened only while the edit it follows is accepted (the reopen
+  holds that edit's row, so an undo either lands first or withdraws the
+  reopened follow-up after); the card offers no Reopen otherwise. A rejected
+  edit is shown, to the writer and to `get_review_note` and the later
+  passes, with what was proposed (`coalesce(proposed_replacement,
+  replacement)`), never the writer's own wording. An accepted edit whose
+  words the writer has since changed keeps its place in the scene's order
+  (mapped from its landing's start). An undo locks the edit and the
+  follow-ups it withdraws in one statement in id order, and Clear review
+  notes locks suggestions and threads in id order, so the two cannot
+  deadlock (covered in `lock-order.test.ts`). The comments about a pass edit
+  live in its pattern note: Clear review notes keeps a decided edit
+  discussed since the page loaded, and takes the comments of one it clears
+  with it, as does deleting a scene for good (a pattern note may sit on
+  another scene); the trash keeps them, so a restore brings them back as
+  they were. An edit whose note sits on a scene in the deleted list is not
+  cleared, as its comments stay with that note. A comment on a pass edit
+  locks the edit before the note thread (#2342), and deleting a scene for
+  good locks its suggestions before anything else (#2343), the order Clear
+  review notes takes them in. Accept and Undo on a review page card say so on the card when
+  the open editor could not be saved first.
 - [built] Reasons on suggested edits (#1304): `suggest_edit` and each
   `leave_pattern_note` edit take an optional one-sentence `reason`, stored on
   `review_suggestions.reason` (nullable, whitespace collapsed, cut at 300

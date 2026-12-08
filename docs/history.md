@@ -10,6 +10,37 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Reopen and undo, staging review round 2 (2026-12-08,
+`fix/copyedit-round2-reopen` into `staging/assistant-copyedit`, #2317 to
+#2320, #2324, #2326, #2327). The follow-ups an undo rejected blocked a later
+re-read and could be reopened on their own. Telling them apart needed a
+marker. A first version read a null `decided_by_user_id` on a rejected
+follow-up as withdrawn, avoiding a migration, but an implicit marker like
+that misreads rows from other paths, older rows and future code that
+rejects without a user, so migration 0146 adds an explicit
+`review_suggestions.withdrawn_at`, stamped by the undo and cleared by any
+later decision, and `withdrawnFollowUp` names the rule in one place. The
+app's unique follow-up index learned the same rule in that migration. The
+re-read's in-process memory was keyed by edit and wording, so an accept
+after an undo and a reopen hit it; it now includes the landing revision.
+Reopening the follow-ups with their edit was considered and dropped: they
+build on wording that a reopened edit does not have until it is accepted
+again. For the edit discussions lost on Clear review notes, deleting the
+comments outright would have dropped words posted after the page loaded, so
+an edit with such a comment stays, and only the comments of an edit that
+goes are deleted with it; deleting a scene for good does the same, and the
+trash needed nothing. The lock-order harness gained suggestion rows (made
+only by the two operations' prepare steps, under fixed ids) and found the
+undo and clear pair before the fix. Not done: a review page card for a
+follow-up that can no longer be reopened says nothing about why; it simply
+has no Reopen button. Review of the PR found three more (#2341 to #2343):
+Clear review notes deleted the comments of an edit whose note sat on a
+trashed scene, so it now keeps such an edit; and a comment on a pass edit
+locked the note thread before its foreign key locked the edit, the reverse
+of Clear review notes (a deadlock the harness reproduced once it had that
+step), so the comment now locks the edit first, as deleting a scene for
+good now locks its suggestions first.
+
 Review replies, staging review round 2 (2026-12-08,
 `fix/copyedit-round2-replies` into `staging/assistant-copyedit`, #2321,
 #2322, #2323, #2325, #2337, #2338). The reply form skipped the request for a second

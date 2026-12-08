@@ -28,11 +28,12 @@ import type { ChatMessage } from './providers/types';
 // scope is what holds the re-read to one follow-up.
 const REREAD_TOOL_BUDGET = 3;
 
-// Accepted edits already re-read by this process, with the wording read. The
-// client asks once per accept (and once per new wording, when the writer
-// rewords an accepted edit); this stops a repeat (a double fire, a retry) from
-// paying for the same re-read again and stacking follow-ups. Bounded, oldest
-// first out.
+// Accepted edits already re-read by this process, with the accept and the
+// wording read. The client asks once per accept (and once per new wording,
+// when the writer rewords an accepted edit); this stops a repeat (a double
+// fire, a retry) from paying for the same re-read again and stacking
+// follow-ups. An accept after an undo and a reopen records a new revision, so
+// it is re-read afresh. Bounded, oldest first out.
 const reread = new Set<string>();
 const REREAD_MEMORY = 5000;
 
@@ -52,11 +53,12 @@ export async function rereadPatternEdit(
 	const { config } = await resolveLlmConfig(db, input.userId, edit.storyId);
 	if (config.supportsTools === false) return { skipped: 'done' };
 	// One follow-up per accepted edit: after a reword, a re-read is only worth
-	// asking for when the first one staged none.
+	// asking for when the first one staged none. One an undo withdrew does not
+	// count (see withdrawnFollowUp).
 	if (await followUpExists(db, input.suggestionId, { assistant: true })) {
 		return { skipped: 'done' };
 	}
-	const key = `${input.suggestionId}:${suggestionStamp(edit.replacement)}`;
+	const key = `${input.suggestionId}:${edit.appliedRevisionId}:${suggestionStamp(edit.replacement)}`;
 	if (reread.has(key)) return { skipped: 'done' };
 	reread.add(key);
 	if (reread.size > REREAD_MEMORY) reread.delete(reread.values().next().value!);

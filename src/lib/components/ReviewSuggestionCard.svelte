@@ -65,6 +65,8 @@
 	// which can stall), so repeated clicks do not queue more. The buttons are
 	// marked aria-disabled rather than disabled so they keep focus.
 	let deciding = $state(false);
+	// Why the last accept or undo stopped before it reached the server.
+	let failure = $state<string | null>(null);
 
 	const confirmRetract = confirmEnhance({
 		title: 'Delete your suggested edit?',
@@ -122,8 +124,10 @@
 						use:enhance={async ({ cancel }) => {
 							if (deciding) return cancel();
 							deciding = true;
+							failure = null;
 							if (beforeAccept && !(await beforeAccept())) {
 								deciding = false;
+								failure = 'Your latest typing could not be saved, so nothing was accepted.';
 								cancel();
 								return;
 							}
@@ -209,6 +213,7 @@
 				: 'The text changed since; this can only be rejected.'}
 		</div>
 	{/if}
+	{#if failure}<p class="pp-failure" role="alert">{failure}</p>{/if}
 
 	{#if replies.length > 0}
 		<div class="rv-replies">
@@ -264,8 +269,10 @@
 							use:enhance={async ({ cancel }) => {
 								if (deciding) return cancel();
 								deciding = true;
+								failure = null;
 								if (beforeAccept && !(await beforeAccept())) {
 									deciding = false;
+									failure = 'Your latest typing could not be saved, so nothing was changed.';
 									cancel();
 									return;
 								}

@@ -1586,8 +1586,9 @@ export const reviewComments = pgTable(
 		clientHost: text('client_host'),
 		// In a pattern note, the one edit of the note this comment is about, so
 		// each edit's discussion shows on its own card in the guided pass. Null
-		// for a comment on the note as a whole. Deleting the edit keeps the
-		// comment, about the note again.
+		// for a comment on the note as a whole. Clearing review notes and
+		// deleting a scene for good take an edit's comments with the edit; any
+		// other delete of the edit keeps the comment, about the note again.
 		suggestionId: uuid('suggestion_id').references((): AnyPgColumn => reviewSuggestions.id, {
 			onDelete: 'set null'
 		}),
@@ -1673,6 +1674,10 @@ export const reviewSuggestions = pgTable(
 			.default('pending'),
 		decidedByUserId: uuid('decided_by_user_id').references(() => users.id),
 		decidedAt: timestamp('decided_at', { withTimezone: true }),
+		// When putting back the edit this one follows withdrew it, while it was
+		// still waiting for the writer (see withdrawnFollowUp in review.ts).
+		// Null for every other edit, and cleared by any later decision.
+		withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
 		// When its author last revised the replacement. An app gets one revision
 		// for each thing the writer says in the edit's discussion.
 		revisedAt: timestamp('revised_at', { withTimezone: true }),
@@ -1708,12 +1713,17 @@ export const reviewSuggestions = pgTable(
 		// Every client delete checks this foreign key, and the ceiling on an
 		// app's waiting notes counts by it.
 		index('review_suggestions_client_idx').on(table.clientId),
-		// An app stages one follow-up to an accepted edit, whatever becomes of
-		// it. The check before the insert cannot hold that for two calls sent
-		// together; this does.
+		// An app stages one follow-up to an accepted edit, whatever the writer
+		// makes of it. One that putting back the edit withdrew (withdrawn_at)
+		// does not count,
+		// so the edit reopened and accepted again can be followed up again. The
+		// check before the insert cannot hold that for two calls sent together;
+		// this does.
 		uniqueIndex('review_suggestions_client_follow_up_idx')
 			.on(table.followsSuggestionId, table.clientId)
-			.where(sql`${table.followsSuggestionId} is not null and ${table.clientId} is not null`)
+			.where(
+				sql`${table.followsSuggestionId} is not null and ${table.clientId} is not null and ${table.withdrawnAt} is null`
+			)
 	]
 );
 

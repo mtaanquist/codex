@@ -2,7 +2,7 @@ import { storyLanguage } from '../language.ts';
 import { storyAssistantPreferences } from '../assistant-preferences.ts';
 import { NO_LANGUAGE, type LanguageSetting } from '../../writing-languages.ts';
 import { NO_PREFERENCES, type PreferenceSetting } from '../../assistant-preferences.ts';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, not, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import {
 	chapters,
@@ -14,7 +14,7 @@ import {
 	type PatternUnitState,
 	type ReviewFailure
 } from '../db/schema.ts';
-import { createThread, openAssistantNote } from '../review.ts';
+import { createThread, openAssistantNote, proposal, withdrawnFollowUp } from '../review.ts';
 import { assembleStoryFrame, buildSystemMessage } from './context/assemble.ts';
 import { estimateTokens, PERSONA_TOKENS, tokensForChars } from './context/budgets.ts';
 import { roleMaxTokens, type ResolvedConfig } from './config.ts';
@@ -830,11 +830,13 @@ export async function runPatternPass(
 }
 
 // The edits for this pattern a scene already has: those still pending and
-// those the writer rejected. Normally none: a scene is asked about once. A
-// round the spend cap stopped part-way leaves the scene unmarked with some
-// edits staged (and the writer may reject some before the run goes on), and
-// the continuation that asks again is shown them so it neither stages one
-// twice nor suggests a turned-down edit again.
+// those the writer rejected, each as proposed (one put back while it held the
+// writer's own wording shows the proposal; a follow-up an undo withdrew is
+// left out). Normally none: a scene is asked about once. A round the spend
+// cap stopped part-way leaves the scene unmarked with some edits staged (and
+// the writer may reject some before the run goes on), and the continuation
+// that asks again is shown them so it neither stages one twice nor suggests a
+// turned-down edit again.
 async function earlierPatternEdits(
 	db: Database,
 	patternThreadId: string,
@@ -844,7 +846,7 @@ async function earlierPatternEdits(
 		.select({
 			rangeStart: reviewSuggestions.rangeStart,
 			rangeEnd: reviewSuggestions.rangeEnd,
-			replacement: reviewSuggestions.replacement,
+			replacement: proposal(),
 			status: reviewSuggestions.status,
 			baseBody: revisions.bodyMd
 		})
@@ -854,7 +856,8 @@ async function earlierPatternEdits(
 			and(
 				eq(reviewSuggestions.patternThreadId, patternThreadId),
 				eq(reviewSuggestions.sceneId, sceneId),
-				inArray(reviewSuggestions.status, ['pending', 'rejected'])
+				inArray(reviewSuggestions.status, ['pending', 'rejected']),
+				not(withdrawnFollowUp())
 			)
 		)
 		.orderBy(asc(reviewSuggestions.rangeStart));

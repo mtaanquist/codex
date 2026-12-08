@@ -440,10 +440,11 @@ describe('the chapter pattern pass', () => {
 			{ userId, storyId, patterns: 'chapter', jobId: 'rej-1' },
 			{ provider: first.provider }
 		);
-		// The writer rejects the edit staged before the hold.
+		// The writer puts back the edit staged before the hold, after accepting
+		// it in their own wording: the proposal is what was turned down.
 		await db
 			.update(reviewSuggestions)
-			.set({ status: 'rejected' })
+			.set({ status: 'rejected', replacement: 'halted', proposedReplacement: 'paused' })
 			.where(eq(reviewSuggestions.sceneId, sceneIds[0]));
 
 		await capTo(100);
@@ -459,6 +460,7 @@ describe('the chapter pattern pass', () => {
 		expect(again && asked(again)).toContain('The writer turned down these edits in this scene');
 		expect(again && asked(again)).toContain('- replace "sighed" with "paused"');
 		expect(again && asked(again)).not.toContain('already staged');
+		expect(again && asked(again)).not.toContain('halted');
 	});
 
 	it('continues a capped run under a new job without surveying again', async () => {

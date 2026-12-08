@@ -1,0 +1,3 @@
+DROP INDEX "review_suggestions_client_follow_up_idx";--> statement-breakpoint
+ALTER TABLE "review_suggestions" ADD COLUMN "withdrawn_at" timestamp with time zone;--> statement-breakpoint
+CREATE UNIQUE INDEX "review_suggestions_client_follow_up_idx" ON "review_suggestions" USING btree ("follows_suggestion_id","client_id") WHERE "review_suggestions"."follows_suggestion_id" is not null and "review_suggestions"."client_id" is not null and "review_suggestions"."withdrawn_at" is null;

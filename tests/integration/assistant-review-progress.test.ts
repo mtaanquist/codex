@@ -912,6 +912,13 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		await note(storyId, sceneId, 'The gate is open here.');
 		await resolveNote('The gate is open here.');
 		await rejectedEdit(storyId, sceneId);
+		// Put back while it held the writer's own wording: the proposal is what
+		// was turned down.
+		await pool.query(
+			`update review_suggestions set replacement = 'Wording', proposed_replacement = 'Text'
+			 where scene_id = $1`,
+			[sceneId]
+		);
 		// The writer edits the scene after the stopped passes.
 		await pool.query(
 			`update scenes set updated_at = $1::timestamptz + interval '1 second' where id = $2`,
@@ -948,6 +955,7 @@ describe('the tool budget of a scene pass (#2187)', () => {
 		expect(first).toContain('The writer rejected or resolved these notes');
 		expect(first).toContain('- [comment] The gate is open here.');
 		expect(first).toContain('- [suggested edit] replace "Body" with "Text"');
+		expect(first).not.toContain('Wording');
 		expect(first).not.toContain('already strong');
 		const run = await loadReviewRun(db, 'edited-next');
 		expect(run?.budgetStops ?? {}).toEqual({});
