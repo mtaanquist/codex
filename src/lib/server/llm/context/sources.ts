@@ -20,7 +20,7 @@ import { storyAssistantOn } from '../../universe-scope.ts';
 import { arcIsCurrent, arcRequests } from '../arc-request.ts';
 import { chapterSummaryToSend } from '../chapter-summary-request.ts';
 import { sceneSummaryToSend } from '../../summary-currency.ts';
-import { storyReadingOrder } from '../../series.ts';
+import { laterBookThan, seriesPlaces, storyReadingOrder, type SeriesPlace } from '../../series.ts';
 
 // The deterministic "what is in scope" queries that feed context assembly. Each
 // returns plain typed data; the rendering and budgeting live in assemble.ts.
@@ -44,6 +44,9 @@ export type StoryScope = {
 	// True for an established published setting; the Assistant may then draw
 	// on its own canon knowledge, with the author's material taking precedence.
 	universeEstablished: boolean;
+	// The story's place in its series, when it is in one. Left out (as in a
+	// test's scope) reads as in none.
+	series?: SeriesPlace | null;
 };
 
 export type UniverseScope = {
@@ -103,7 +106,9 @@ export async function loadStoryScope(
 				isNull(universes.deletedAt)
 			)
 		);
-	return row ?? null;
+	if (!row) return null;
+	const series = (await seriesPlaces(db, row.universeId)).get(row.storyId) ?? null;
+	return { ...row, series };
 }
 
 export type CurrentScene = {
@@ -309,15 +314,17 @@ export type StorySkeleton = {
 	storyId: string;
 	storyTitle: string;
 	storyBrief: string | null;
+	// The story's place in its series, null when it is in none.
+	series: SeriesPlace | null;
 	chapters: ChapterSkeleton[];
 	orphans: SceneSummary[];
 	sceneCount: number;
 };
 
 // Caps the universe backbone/outline so a sprawling series cannot fan out into
-// an unbounded skeleton; ordered by series position so the cut keeps the
-// earliest books (the most likely continuity references). Provisional, like the
-// other context caps.
+// an unbounded skeleton; in reading order so the cut keeps the earliest books
+// (the most likely continuity references). Provisional, like the other
+// context caps.
 const MAX_UNIVERSE_STORIES = 25;
 
 // Every owned story in the universe as a chapter/scene skeleton, for the
@@ -327,7 +334,11 @@ export async function universeSkeleton(
 	db: Database,
 	universeId: string,
 	// Narrows the skeleton to this one story; null matches no story at all.
-	onlyStoryId?: string | null
+	onlyStoryId?: string | null,
+	// Leaves out the later books of this story's series, for context that is
+	// taken as canon for it (see laterBookThan). Applied before the cap, so a
+	// long series does not spend the cap on books that are then dropped.
+	canonFor?: string
 ): Promise<StorySkeleton[]> {
 	if (onlyStoryId === null) return [];
 	const storyRows = await db
@@ -338,10 +349,12 @@ export async function universeSkeleton(
 				eq(stories.universeId, universeId),
 				isNull(stories.deletedAt),
 				storyAssistantOn(),
-				onlyStoryId ? eq(stories.id, onlyStoryId) : undefined
+				onlyStoryId ? eq(stories.id, onlyStoryId) : undefined,
+				canonFor ? sql`not ${laterBookThan(canonFor)}` : undefined
 			)
 		)
 		.orderBy(storyReadingOrder());
+	const places = await seriesPlaces(db, universeId);
 	const out: StorySkeleton[] = [];
 	for (const story of storyRows.slice(0, MAX_UNIVERSE_STORIES)) {
 		const skeleton = await storySkeleton(db, story.id);
@@ -351,6 +364,7 @@ export async function universeSkeleton(
 			storyId: story.id,
 			storyTitle: story.title,
 			storyBrief: story.brief,
+			series: places.get(story.id) ?? null,
 			chapters: skeleton.chapters,
 			orphans: skeleton.orphans,
 			sceneCount
@@ -518,6 +532,36 @@ async function buildScopeEntities(
 		if (read.length > 0 && read.every((id) => stillRead.has(id))) continue;
 		outOfDate.delete(row.id);
 		row.arcSummaryMd = null;
+	}
+	// An arc spans the universe's stories, so for a book of a series it may
+	// tell what happens in the later books, which have not happened yet for
+	// it. Such an arc is left out of a story's context rather than sent as
+	// canon. Checked against the stories the arc was written from and the ones
+	// a refresh would read now (a current arc's lists are the same).
+	if (storyId) {
+		const withArc = shown.filter((c) => c.arcSummaryMd);
+		const readBy = new Map(
+			withArc.map((c) => [
+				c.id,
+				new Set([...(c.arcSummaryStories ?? []), ...(arcs.get(c.id)?.storyIds ?? [])])
+			])
+		);
+		const readIds = [...new Set([...readBy.values()].flatMap((ids) => [...ids]))];
+		const later = new Set(
+			readIds.length
+				? (
+						await db
+							.select({ id: stories.id })
+							.from(stories)
+							.where(and(inArray(stories.id, readIds), laterBookThan(storyId)))
+					).map((row) => row.id)
+				: []
+		);
+		for (const row of withArc) {
+			if (![...(readBy.get(row.id) ?? [])].some((id) => later.has(id))) continue;
+			outOfDate.delete(row.id);
+			row.arcSummaryMd = null;
+		}
 	}
 
 	// The per-story overlay note only exists with a story in focus; the

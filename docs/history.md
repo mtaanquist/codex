@@ -10,6 +10,17 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Book series, Assistant lane (2026-12-08, `feat/series-assistant`, #2283).
+One reading order (`storyReadingOrder`) for every universe-wide Assistant
+read; with no series it is the old creation order, so no stored fingerprint
+changed. Book N's context drops the later books of its series from the
+backbone and drops an arc that read one; review related passages search with
+`canonFor`. The read tools still reach later books (the writer may ask about
+them on purpose); the frame and tool texts carry the rule, and
+`search_passages` gained `seriesId` and `beforeStoryId`. `positionInSeries`
+left `list_stories` for `series.number` (it was a raw sort key nothing set).
+Deferred: a series context chip (#1172) and per-book arcs.
+
 Book series on public pages and Browse (2026-12-08, `feat/series-public`,
 #2284). The series page (`/@handle/series/<id>`, no slug) is `publicShelf`
 scoped to the series and ordered by `position_in_series`, so it shows exactly

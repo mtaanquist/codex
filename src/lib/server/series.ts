@@ -336,3 +336,63 @@ export async function reorderSeries(
 		return { ok: true } as const;
 	});
 }
+
+// Compares a story (the row alias given, `stories` by default) with the focus
+// story in the focus story's series, in the reading order listSeries uses.
+// False for a story in another series or in none.
+function placeAgainst(focusStoryId: string, alias: string, op: '<' | '>'): SQL {
+	const t = sql.raw(alias);
+	return sql`exists (
+		select 1 from stories focus
+		where focus.id = ${focusStoryId}
+			and focus.series_id = ${t}.series_id
+			and (${t}.position_in_series, ${t}.created_at, ${t}.id)
+				${sql.raw(op)} (focus.position_in_series, focus.created_at, focus.id)
+	)`;
+}
+
+/** Whether a story is an earlier book than the focus story in the focus story's series. */
+export function earlierBookThan(focusStoryId: string, alias = 'stories'): SQL {
+	return placeAgainst(focusStoryId, alias, '<');
+}
+
+/**
+ * Whether a story is a later book than the focus story in the focus story's
+ * series. The Assistant leaves these out of what it treats as canon for the
+ * focus story: they have not happened yet for it.
+ */
+export function laterBookThan(focusStoryId: string, alias = 'stories'): SQL {
+	return placeAgainst(focusStoryId, alias, '>');
+}
+
+export type SeriesPlace = {
+	seriesId: string;
+	seriesTitle: string;
+	// The reading number, and how many live books the series has.
+	number: number;
+	of: number;
+};
+
+/** Each live story in a series of the universe, by story id, with its place there. */
+export async function seriesPlaces(
+	db: Database,
+	universeId: string
+): Promise<Map<string, SeriesPlace>> {
+	const places = new Map<string, SeriesPlace>();
+	for (const row of await listSeries(db, universeId)) {
+		for (const story of row.stories) {
+			places.set(story.id, {
+				seriesId: row.id,
+				seriesTitle: row.title,
+				number: story.number,
+				of: row.stories.length
+			});
+		}
+	}
+	return places;
+}
+
+/** "Book 2 of 3 in the series "Title"", for a line the Assistant reads. */
+export function seriesPlaceLine(place: SeriesPlace): string {
+	return `Book ${place.number} of ${place.of} in the series "${place.seriesTitle}"`;
+}

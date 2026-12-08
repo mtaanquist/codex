@@ -13,6 +13,7 @@ import {
 import type { EntityKind } from '#lib/components/EntityEditor.svelte';
 import { listEntityRelationships } from './relationships.ts';
 import { storyAssistantOn } from './universe-scope.ts';
+import { storyReadingOrder } from './series.ts';
 import {
 	entityAliasColumn,
 	entityNameColumn,
@@ -20,7 +21,6 @@ import {
 	resolveOwnedEntity,
 	type EntityTable
 } from './entity-lookups.ts';
-import { storyReadingOrder } from './series.ts';
 
 // Sidebar lists for a Plan view. Both scopes list the whole universe: the
 // story Plan does too until declared membership (step 20) narrows it.

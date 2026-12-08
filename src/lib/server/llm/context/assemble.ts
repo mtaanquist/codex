@@ -33,6 +33,7 @@ import {
 	type UniverseScope
 } from './sources.ts';
 import { reviewMentionData } from '../../mention-entities.ts';
+import { seriesPlaceLine } from '../../series.ts';
 import { OUT_OF_DATE_SCENE_SUMMARY_NOTE } from '../../summary-currency.ts';
 import type { MentionEntity } from '#lib/editor-mentions';
 import type { LanguageSetting } from '../../../writing-languages.ts';
@@ -193,8 +194,12 @@ async function gatherStableTiers(
 	const notes = tierWanted(includeTiers, 'notes')
 		? await scopeNotes(db, userId, scope.universeId, scope.storyId)
 		: [];
+	// The later books of the story's series are left out: the backbone is
+	// taken as what the story stands on, and they have not happened yet for it.
 	const backbone = tierWanted(includeTiers, 'universe-backbone')
-		? (await universeSkeleton(db, scope.universeId)).filter((s) => s.storyId !== scope.storyId)
+		? (await universeSkeleton(db, scope.universeId, undefined, scope.storyId)).filter(
+				(s) => s.storyId !== scope.storyId
+			)
 		: [];
 	return {
 		entities,
@@ -647,6 +652,8 @@ export function renderFrame(
 			`Genre and style the author is aiming for (judge the prose against this, not against general taste): ${scope.storyStyleNotes}`
 		);
 	}
+	// Left out of the guest-facing reply frame with the rest of the world.
+	if (scope.series && options?.world !== false) lines.push(seriesFrameLine(scope));
 	if (options?.writingRules) {
 		const { language, preferences } = options.writingRules;
 		const rule = chatLanguageRule(language);
@@ -666,6 +673,24 @@ export function renderFrame(
 	lines.push('', `## World: ${scope.universeName}`);
 	if (scope.universeDescription) lines.push(scope.universeDescription);
 	return lines.join('\n');
+}
+
+// Where the story sits in its series, and what that makes canon for it. The
+// ids are there for search_passages, which can search the earlier books only.
+function seriesFrameLine(scope: StoryScope): string {
+	const place = scope.series!;
+	const lines = [
+		`This story is book ${place.number} of ${place.of} in the series "${place.seriesTitle}" (story id: ${scope.storyId}, series id: ${place.seriesId}).`
+	];
+	if (place.number > 1) {
+		lines.push('The earlier books of the series are established canon for it.');
+	}
+	if (place.number < place.of) {
+		lines.push(
+			'The later books of the series have not happened yet for it: they are not part of this context, so do not treat them as canon or flag a difference from them.'
+		);
+	}
+	return lines.join(' ');
 }
 
 function renderUniverseFrame(scope: UniverseScope): string {
@@ -692,6 +717,7 @@ function renderUniverseBackbone(stories: StorySkeleton[]): string {
 	const lines = ['## Other stories in this universe'];
 	for (const story of stories) {
 		const parts = [`### ${story.storyTitle}`];
+		if (story.series) parts.push(`${seriesPlaceLine(story.series)}.`);
 		if (story.storyBrief) parts.push(story.storyBrief);
 		parts.push(`${story.sceneCount} scene${story.sceneCount === 1 ? '' : 's'}.`);
 		lines.push(parts.join('\n'));
@@ -701,6 +727,7 @@ function renderUniverseBackbone(stories: StorySkeleton[]): string {
 
 function renderStoryOutlineBlock(story: StorySkeleton): string {
 	const lines = [`### Story: ${story.storyTitle}`];
+	if (story.series) lines.push(`${seriesPlaceLine(story.series)}.`);
 	if (story.storyBrief) lines.push(story.storyBrief);
 	const headings = chapterHeadings(story.chapters);
 	for (const [index, chapter] of story.chapters.entries()) {
