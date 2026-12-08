@@ -16,6 +16,7 @@ export function createPlaceTracker(
 	// One request at a time, in order: a scene switch must not land before the
 	// last caret position of the scene it left.
 	let chain: Promise<unknown> = Promise.resolve();
+	let inFlight = 0;
 
 	const request = (place: Place) =>
 		send(url, {
@@ -27,7 +28,11 @@ export function createPlaceTracker(
 		});
 
 	function post(place: Place) {
-		chain = chain.then(() => request(place)).catch(() => {});
+		inFlight++;
+		chain = chain
+			.then(() => request(place))
+			.catch(() => {})
+			.finally(() => inFlight--);
 	}
 
 	function flush() {
@@ -53,9 +58,12 @@ export function createPlaceTracker(
 		},
 		// Leaving the scene: send what is waiting at once.
 		flush,
-		// The page is closing: send what is waiting now, not behind a request
-		// still in flight, which would leave it queued in a page that is gone.
+		// The page is closing: with nothing in flight, send what is waiting at
+		// once, since a queued request may never start in a page that is gone.
+		// Behind a request still in flight it stays queued: sent out of order
+		// it could land first and be overwritten by the older place.
 		leave() {
+			if (inFlight > 0) return flush();
 			if (timer) clearTimeout(timer);
 			timer = null;
 			if (pending) request(pending).catch(() => {});

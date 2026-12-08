@@ -62,19 +62,31 @@ describe('createPlaceTracker', () => {
 		expect(bodies(send)).toEqual([{ sceneId: 'a', offset: 3 }]);
 	});
 
-	it('leave sends at once even while a request is in flight', async () => {
+	it('leave sends at once when nothing is in flight', async () => {
+		const send = vi.fn(async () => undefined);
+		const tracker = createPlaceTracker('s', send);
+		tracker.moved('a', 9);
+		tracker.leave();
+		expect(bodies(send)).toEqual([{ sceneId: 'a', offset: 9 }]);
+	});
+
+	it('leave keeps the order behind a request in flight', async () => {
+		let release!: () => void;
 		const send = vi
 			.fn()
-			.mockImplementationOnce(() => new Promise(() => {}))
+			.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
 			.mockImplementation(async () => undefined);
 		const tracker = createPlaceTracker('s', send);
 		tracker.opened('a');
 		await Promise.resolve();
-		tracker.moved('a', 9);
+		tracker.moved('b', 9);
 		tracker.leave();
+		expect(send).toHaveBeenCalledTimes(1);
+		release();
+		await tracker.settled();
 		expect(bodies(send)).toEqual([
 			{ sceneId: 'a', offset: null },
-			{ sceneId: 'a', offset: 9 }
+			{ sceneId: 'b', offset: 9 }
 		]);
 	});
 
