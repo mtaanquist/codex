@@ -572,12 +572,12 @@ test('account activity: lists recent edits by day', async ({ page }) => {
 			[`Activity ${stamp}`, `activity-${stamp}`, name]
 		);
 		universeId = rows[0].universe;
-		// A save from before the window and one on a day no other spec writes to,
-		// so the row is on the first page: it shows the change.
+		// A save from before the window and a larger change today than any other
+		// spec makes, so the row leads the first page.
 		await pool.query(
 			`insert into revisions (entity_type, entity_id, body_md, word_count, created_at)
 			 values ('character', $1, '', 40, now() - interval '40 days'),
-			        ('character', $1, '', 52, now() - interval '20 days')`,
+			        ('character', $1, '', 100040, now())`,
 			[rows[0].character]
 		);
 
@@ -591,7 +591,7 @@ test('account activity: lists recent edits by day', async ({ page }) => {
 			'page'
 		);
 		const row = page.locator('.list-row', { hasText: name });
-		await expect(row).toContainText('+12 words');
+		await expect(row).toContainText('+100,000 words');
 		await expect(row).toContainText(`Activity ${stamp}`);
 		await row.getByRole('link', { name }).click();
 		await expect(page).toHaveURL(new RegExp(`/universes/activity-${stamp}/plan\\?entity=`));
