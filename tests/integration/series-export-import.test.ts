@@ -13,7 +13,9 @@ import {
 	type AssetLoader
 } from '../../src/lib/server/export';
 import { parseStoryZip, type ImportPlan } from '../../src/lib/import-markdown';
-import { previewImport, runImport } from '../../src/lib/server/import-story';
+import { ImportRefusedError, previewImport, runImport } from '../../src/lib/server/import-story';
+import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
+import { purgeAccount } from '../../src/lib/server/account-deletion';
 import { createSeries, listSeries, setStorySeries } from '../../src/lib/server/series';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -265,5 +267,147 @@ describe('AO3 series line', () => {
 			['Part One', 1],
 			['Part Three', 3]
 		]);
+	});
+});
+
+describe('import locks', () => {
+	const plan = (title: string, seriesTitle = 'Saga'): ImportPlan => ({
+		story: {
+			title,
+			author: null,
+			brief: null,
+			descriptionMd: '',
+			series: { title: seriesTitle, number: null }
+		},
+		chapters: [{ title: null, scenes: [{ title: null, status: null, bodyMd: 'Prose.' }] }],
+		unfiled: [],
+		notes: [],
+		assets: [],
+		problems: []
+	});
+
+	// Until a query from another connection waits on a lock.
+	async function untilWaiting() {
+		for (let i = 0; i < 200; i++) {
+			const { rows } = await pool.query(
+				`select 1 from pg_stat_activity where datname = current_database()
+				 and wait_event_type = 'Lock' and pid <> pg_backend_pid()`
+			);
+			if (rows.length > 0) return;
+			await new Promise((done) => setTimeout(done, 10));
+		}
+		throw new Error('nothing waited');
+	}
+
+	it('imports outside any series when the universe went to the trash', async () => {
+		await db.update(universes).set({ deletedAt: new Date() }).where(eq(universes.id, universe.id));
+		const imported = await runImport(db, { id: universe.id, ownerId }, plan('One'));
+		expect(imported.problems).toEqual([
+			'The universe was moved to the trash during the import. The story is in it, in no series.'
+		]);
+		expect(await db.select().from(series)).toHaveLength(0);
+	});
+
+	it('looks again when the series it found is renamed before it is locked', async () => {
+		const saga = await newSeries('Saga');
+		const other = await pool.connect();
+		try {
+			await other.query('begin');
+			await other.query('select id from series where id = $1 for update', [saga]);
+			const importing = runImport(db, { id: universe.id, ownerId }, plan('One'));
+			await untilWaiting();
+			await other.query(`update series set title = 'Renamed' where id = $1`, [saga]);
+			await other.query('commit');
+			const imported = await importing;
+			expect(imported.problems).toEqual([]);
+		} finally {
+			other.release();
+		}
+		expect(await seriesOf(universe.id)).toEqual([
+			{ title: 'Renamed', descriptionMd: null, stories: [] },
+			{ title: 'Saga', descriptionMd: null, stories: ['One'] }
+		]);
+	});
+
+	it('looks again when the series it found is deleted before it is locked', async () => {
+		const saga = await newSeries('Saga');
+		const other = await pool.connect();
+		try {
+			await other.query('begin');
+			await other.query('select id from series where id = $1 for update', [saga]);
+			const importing = runImport(db, { id: universe.id, ownerId }, plan('One'));
+			await untilWaiting();
+			await other.query('delete from series where id = $1', [saga]);
+			await other.query('commit');
+			expect((await importing).problems).toEqual([]);
+		} finally {
+			other.release();
+		}
+		const rows = await db.select().from(series);
+		expect(rows.map((row) => row.id)).not.toContain(saga);
+		expect(await seriesOf(universe.id)).toEqual([
+			{ title: 'Saga', descriptionMd: null, stories: ['One'] }
+		]);
+	});
+
+	it('starts over when the account row is taken, and imports once it is free', async () => {
+		const other = await pool.connect();
+		try {
+			await other.query('begin');
+			await other.query('select id from users where id = $1 for no key update', [ownerId]);
+			const importing = runImport(db, { id: universe.id, ownerId }, plan('One'));
+			await new Promise((done) => setTimeout(done, 120));
+			await other.query('commit');
+			expect((await importing).problems).toEqual([]);
+		} finally {
+			other.release();
+		}
+		expect(await seriesOf(universe.id)).toEqual([
+			{ title: 'Saga', descriptionMd: null, stories: ['One'] }
+		]);
+		expect(await db.select().from(stories)).toHaveLength(1);
+	});
+
+	it('ends cleanly beside a purge of the universe or the account', async () => {
+		for (let round = 0; round < 6; round++) {
+			const [doomed] = await db
+				.insert(universes)
+				.values({ ownerId, name: `Doomed ${round}`, deletedAt: new Date(0) })
+				.returning();
+			const [importing, purging] = await Promise.allSettled([
+				runImport(db, { id: doomed.id, ownerId }, plan(`Story ${round}`)),
+				purgeUniverse(db, doomed.id)
+			]);
+			expect(purging).toEqual({ status: 'fulfilled', value: true });
+			if (importing.status === 'rejected') {
+				expect(importing.reason).toBeInstanceOf(ImportRefusedError);
+			}
+			const left = await db.select().from(universes).where(eq(universes.id, doomed.id));
+			expect(left).toHaveLength(0);
+		}
+		for (let round = 0; round < 3; round++) {
+			const [user] = await db
+				.insert(users)
+				.values({
+					email: `gone${round}@example.com`,
+					displayName: 'G',
+					passwordHash: 'x',
+					role: 'user'
+				})
+				.returning();
+			const [own] = await db
+				.insert(universes)
+				.values({ ownerId: user.id, name: 'Theirs' })
+				.returning();
+			const [importing, purging] = await Promise.allSettled([
+				runImport(db, { id: own.id, ownerId: user.id }, plan('Theirs')),
+				purgeAccount(db, user.id, null)
+			]);
+			expect(purging.status).toBe('fulfilled');
+			if (importing.status === 'rejected') {
+				expect(importing.reason).toBeInstanceOf(ImportRefusedError);
+			}
+			expect(await db.select().from(users).where(eq(users.id, user.id))).toHaveLength(0);
+		}
 	});
 });

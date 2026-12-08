@@ -377,9 +377,12 @@ export async function importSeriesOutcome(
 /**
  * Inside an import's transaction: the universe's one series with this
  * title, locked, or a new one when there is none. When several share the
- * title, the title is not usable, or the universe is gone, the outcome says
- * so instead. Follows the lock order above; the caller takes the quota lock
- * only after this.
+ * title, the title is not usable, or the universe is in the trash, the
+ * outcome says so instead. Follows the lock order above, except that the
+ * account row is not waited for: the import's earlier inserts already hold
+ * it and the universe row in key share mode, so waiting could deadlock with
+ * a purge that holds the account and waits to delete the universe. The lock
+ * fails at once instead (SQLSTATE 55P03) and runImport starts over.
  */
 export async function seriesForImport(
 	tx: Tx,
@@ -389,12 +392,17 @@ export async function seriesForImport(
 	const clean = cleanSeriesInput({ title, descriptionMd: null });
 	if (!clean.ok) return { id: null, outcome: 'invalid' };
 	const name = clean.value.title;
-	if (!(await lockOwnerAndUniverse(tx, universe.ownerId, universe.id))) {
-		return { id: null, outcome: 'gone' };
-	}
+	await tx.execute(sql`select id from users where id = ${universe.ownerId} for share nowait`);
+	const live = await tx.execute(sql`
+		select id from universes
+		where id = ${universe.id} and owner_id = ${universe.ownerId} and deleted_at is null
+		for share
+	`);
+	if (live.rows.length === 0) return { id: null, outcome: 'gone' };
 	await lockSeriesTitle(tx, universe.id, name);
 	// A rename does not hold the old title's lock, so a series found here can
-	// lose the title before its row is locked; look again then.
+	// lose the title before its row is locked; look again then. A series that
+	// keeps slipping away is not guessed at.
 	for (let attempt = 0; attempt < 3; attempt++) {
 		const ids = await seriesIdsByTitle(tx, universe.id, name);
 		if (ids.length > 1) return { id: null, outcome: 'ambiguous' };
@@ -405,6 +413,7 @@ export async function seriesForImport(
 			.from(series)
 			.where(eq(series.id, ids[0]));
 		if (locked.has(ids[0]) && row?.title === name) return { id: ids[0] };
+		if (attempt === 2) return { id: null, outcome: 'ambiguous' };
 	}
 	const [row] = await tx
 		.insert(series)

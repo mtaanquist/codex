@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import {
 	assistantDrafts,
@@ -12,11 +12,12 @@ import {
 	placeStoryNotes,
 	scenes,
 	stories,
+	universes,
 	users
 } from './db/schema';
 import { entityNameColumn, entityTable, type EntityType } from './entity-lookups';
 import { uniqueSlug } from './slugs';
-import { isUniqueViolation } from './db-errors';
+import { isDeadlock, isForeignKeyViolation, isLockTimeout, isUniqueViolation } from './db-errors';
 import { wordCount } from '../word-count';
 import { chapterNumbers } from '../chapter-role';
 import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
@@ -230,11 +231,24 @@ function seriesProblem(
 	tense: 'will be' | 'was'
 ): string {
 	const not = tense === 'was' ? 'was not' : 'will not be';
-	if (outcome === 'gone')
-		return `The universe was moved to the trash, so the story ${not} put in a series.`;
+	if (outcome === 'gone') {
+		return 'The universe was moved to the trash during the import. The story is in it, in no series.';
+	}
 	return outcome === 'ambiguous'
 		? `More than one series here is named "${title.trim()}", so the story ${not} put in one.`
 		: `The series name "${title.trim()}" cannot be used (a series name can be at most ${SERIES_TITLE_MAX} characters), so the story ${not} put in a series.`;
+}
+
+/** The import could not finish, for a reason the writer can be told. */
+export class ImportRefusedError extends Error {}
+
+// Whether the universe is still there, in the trash or not.
+async function universeExists(db: Database, universe: Universe): Promise<boolean> {
+	const [row] = await db
+		.select({ id: universes.id })
+		.from(universes)
+		.where(and(eq(universes.id, universe.id), eq(universes.ownerId, universe.ownerId)));
+	return !!row;
 }
 
 export type ImportResult = {
@@ -553,8 +567,10 @@ export async function runImport(
 					});
 					waitingDraftsCreated += 1;
 				}
-				// Last before the quota lock: the series locks hold the account row
-				// shared, so they are taken late and in the order series writes use.
+				// Last before the quota lock, so the account row is held shared for
+				// as short a time as possible (uploads wait on it). It is not waited
+				// for (see seriesForImport): when it is taken, the whole write
+				// starts over below.
 				if (plan.story.series) {
 					const target = await seriesForImport(tx, universe, plan.story.series.title);
 					if (target.id === null) {
@@ -577,12 +593,24 @@ export async function runImport(
 				return { id: story.id, slug };
 			});
 		const pick = () => uniqueSlug(db, 'stories', universe.ownerId, plan.story.title, 'story');
-		try {
-			story = await write(await pick());
-		} catch (err) {
-			// Only the slug is worth a second try; any other clash would recur.
-			if (!isUniqueViolation(err, 'stories_owner_slug_idx')) throw err;
-			story = await write(await pick());
+		// Worth another try: a slug clash, and the account row taken by a purge
+		// or an upload (or a deadlock with one). Any other error would recur.
+		// A purge that won leaves no universe or account to import into.
+		for (let attempt = 1; ; attempt++) {
+			try {
+				story = await write(await pick());
+				break;
+			} catch (err) {
+				const busy = isLockTimeout(err) || isDeadlock(err);
+				const retry = busy || isUniqueViolation(err, 'stories_owner_slug_idx');
+				if ((retry || isForeignKeyViolation(err)) && !(await universeExists(db, universe))) {
+					throw new ImportRefusedError(
+						'The universe was deleted while the story was being imported, so nothing was imported.'
+					);
+				}
+				if (!retry || attempt >= 3) throw err;
+				if (busy) await new Promise((done) => setTimeout(done, 100 + Math.random() * 200));
+			}
 		}
 	} catch (err) {
 		// A commit can land with its reply lost (the connection dropped), so the
