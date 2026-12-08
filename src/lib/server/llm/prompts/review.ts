@@ -231,12 +231,13 @@ export function buildReviewMessage(
 	source: WorldSource = IN_CONTEXT,
 	language: LanguageSetting = NO_LANGUAGE,
 	preferences: PreferenceSetting = NO_PREFERENCES,
-	// Set when the last pass over this scene ran out of tool calls before it
-	// finished, so this pass carries on from the notes it left.
-	resumed = false,
-	// Notes from the stopped passes the writer has rejected or resolved.
-	turnedDown: PriorNote[] = []
+	// For a pass after one that stopped on the tool budget. carryOn: a note from
+	// the stopped passes is still open, so this pass carries on from it.
+	// stopped: the last pass stopped, whether or not one is. turnedDown: notes
+	// from the stopped passes the writer has rejected or resolved.
+	followUp: { carryOn?: boolean; stopped?: boolean; turnedDown?: PriorNote[] } = {}
 ): string {
+	const { carryOn = false, turnedDown = [] } = followUp;
 	const title = (scene.title ?? '').trim();
 	const sparing = categories.length === 0;
 	const wording = readsWording(categories);
@@ -264,16 +265,22 @@ export function buildReviewMessage(
 		wording ? leaveAloneLine(preferences, 'check') : '',
 		wording ? habitNotesLine(preferences, 'review') : ''
 	].filter(Boolean);
-	if (resumed && prior.length > 0) {
+	if (carryOn && prior.length > 0) {
 		lines.push(
-			'Your last pass over this scene ran out of lookups before it finished. These notes are still open on this scene, including the ones that pass left:',
+			'An earlier pass over this scene ran out of tool calls before it finished. These notes are still open on this scene, including the ones that pass left:',
 			...prior.map(priorLine),
 			'Carry on with the parts of the scene and the checks you had not covered yet. Do not repeat or rephrase these notes, and do not leave a new note on a passage one of them already covers. If you have nothing new to add, leave no notes.'
 		);
 	} else if (prior.length === 0) {
-		lines.push(
-			'If it is already strong, say so in one brief comment rather than inventing problems.'
-		);
+		// Only for a first look: after a stop, or with notes the writer turned
+		// down, "say so" would invite praise in place of the notes still due.
+		if (!followUp.stopped && turnedDown.length === 0) {
+			lines.push(
+				'If it is already strong, say so in one brief comment rather than inventing problems.'
+			);
+		} else {
+			lines.push('If you have nothing new to add, leave no notes.');
+		}
 	} else {
 		lines.push(
 			'You have reviewed this scene before and these notes of yours are still open:',
@@ -283,7 +290,7 @@ export function buildReviewMessage(
 	}
 	if (turnedDown.length > 0) {
 		lines.push(
-			'The writer rejected or resolved these notes from your earlier pass on this scene. Do not raise them again, in these or other words:',
+			'The writer rejected or resolved these notes from your earlier passes on this scene. Do not raise them again, in these or other words:',
 			...turnedDown.map(priorLine)
 		);
 	}

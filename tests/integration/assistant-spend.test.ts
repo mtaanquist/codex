@@ -714,7 +714,7 @@ describe('per-run spend cap (#549)', () => {
 						)
 					);
 					const { stage, tokens } = plan({
-						resumed: prompt.includes('ran out of lookups'),
+						resumed: prompt.includes('ran out of tool calls'),
 						concluding: req.toolChoice === 'none'
 					});
 					const next = wanted

@@ -258,7 +258,9 @@ function resumable(state: ReviewRunState): boolean {
 // A failed scene, and one the writer edited since its pass, leave the completed
 // list so the continuation reviews them again; their counts and messages go
 // with them. Notes the earlier pass left stay on the scene, and the next pass
-// is shown them so it does not repeat them.
+// is shown them so it does not repeat them. A failed scene that had stopped on
+// the tool budget keeps its stopped-pass count and the stamp it is judged by,
+// so the failure does not hand it a fresh set of passes.
 async function carryForward(
 	db: Database,
 	state: ReviewRunState,
@@ -270,12 +272,21 @@ async function carryForward(
 	const redo = new Set([...failedScenes, ...edited]);
 	const budgetStops = await currentBudgetStops(db, state);
 	const reviewedAt = Object.fromEntries(
-		Object.entries(state.reviewedAt ?? {}).filter(([id]) => !redo.has(id))
+		Object.entries(state.reviewedAt ?? {}).filter(
+			([id]) => !redo.has(id) || budgetStops[id] !== undefined
+		)
+	);
+	// A scene that stays done is not reviewed again, so its stamp has nothing
+	// left to do; an unfinished, failed or edited scene keeps its own.
+	const completed = kept.filter((id) => !edited.has(id));
+	const finished = new Set(completed);
+	const stopSequenceStart = Object.fromEntries(
+		Object.entries(state.stopSequenceStart ?? {}).filter(([id]) => !finished.has(id))
 	);
 	return {
 		...emptyReviewRun(),
 		scope,
-		completed: kept.filter((id) => !edited.has(id)),
+		completed,
 		reviewed: Math.max(0, state.reviewed - edited.size),
 		failed: Math.max(0, state.failed - failedScenes.size),
 		notes: state.notes,
@@ -287,6 +298,9 @@ async function carryForward(
 		// The passes a scene that stopped on the tool budget has had, so its
 		// bound holds across the continuation.
 		...(Object.keys(budgetStops).length ? { budgetStops } : {}),
+		// Kept for an edited scene too, whose count starts over: its fresh pass
+		// is still shown the notes the stopped passes left that were turned down.
+		...(Object.keys(stopSequenceStart).length ? { stopSequenceStart } : {}),
 		...(state.summariesRefreshed ? { summariesRefreshed: true } : {}),
 		// The pattern pass's surveys, notes, and fixed scenes, so a continued run
 		// neither pays for them again nor raises the same habits twice.
