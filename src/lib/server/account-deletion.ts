@@ -117,14 +117,15 @@ export async function purgeAccount(
 		// is immediate and not scheduled, so it skips this check.
 		// The lock comes first either way: every storage path locks the account
 		// row before asset rows (see lockStorageOwners), and the purge deletes
-		// both. No key update, like those paths: it still turns a cancellation
-		// or an upload away, but lets a foreign-key check on the account through
-		// until the row itself is deleted at the end.
+		// both. For update, which the delete at the end needs anyway: a row
+		// that refers to the account (a new universe, a session) and is added
+		// meanwhile waits for the purge and then finds the account gone, rather
+		// than committing first and failing that delete.
 		const [account] = await tx
 			.select({ scheduledAt: users.deletionScheduledAt })
 			.from(users)
 			.where(eq(users.id, userId))
-			.for('no key update');
+			.for('update');
 		if (!account) return null;
 		if (options.requireSchedule && !account.scheduledAt) return null;
 
