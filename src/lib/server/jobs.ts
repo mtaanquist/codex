@@ -488,8 +488,8 @@ export async function queueEmbeddingsIndex(input: {
 	userId: string;
 	universeId: string;
 	expect: { model: string; server: string; price: number | null };
-	// Started on its own (see startAutoIndex), not by the writer.
-	auto?: true;
+	// Started on its own (see AutoIndexJob in scene-index.ts).
+	autoClaimedAt?: string;
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();

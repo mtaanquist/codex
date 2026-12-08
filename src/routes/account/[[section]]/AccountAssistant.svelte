@@ -1239,7 +1239,10 @@
 	function indexStatusText(index: IndexStatus): string {
 		const of = `${formatNumber(index.indexed)} of ${formatNumber(index.scenes)} scene${pluralSuffix(index.scenes)} indexed`;
 		if (indexing(index.universeId)) return `Indexing: ${of}.`;
-		if (index.state === 'off') return 'Not indexed.';
+		// A deleted index is worth saying only while others index on their own.
+		if (index.state === 'off' || (index.state === 'deleted' && !data.embeddings.autoIndex)) {
+			return 'Not indexed.';
+		}
 		// The buttons named below show only while embeddings are ready.
 		const ready = data.embeddings.ready;
 		if (index.state === 'deleted') {
@@ -2081,6 +2084,21 @@
 								<p class="field-hint">{embeddingsWaiting}</p>
 							{/if}
 						</div>
+						<div class="field">
+							<label class="check-row">
+								<input
+									type="checkbox"
+									name="embeddingsAutoIndex"
+									checked={data.embeddings.autoIndex}
+								/>
+								Index universes automatically
+							</label>
+							<p class="field-hint">
+								Codex indexes each universe on its own once it has scene text, so you can search it
+								by meaning. When this is off, select Index under Search index for each universe you
+								want.
+							</p>
+						</div>
 					{/key}
 				</div>
 				<div class="field">
@@ -2259,10 +2277,13 @@
 						Search index <HelpLink topic="account" label="the search index" />
 					</h2>
 					<p class="settings-group-subtitle">
-						Codex indexes each universe so it can find passages in your stories there by what they
-						mean. A universe is indexed on its own once it has scene text, unless indexing it would
-						send a lot, or you deleted its index. Each scene is sent to your embeddings model once,
-						and again when you change it.
+						Index a universe so Codex can find passages in your stories there by what they mean.
+						Each scene is sent to your embeddings model once, and again when you change it.
+						{#if data.embeddings.autoIndex}
+							With Index universes automatically on, a universe is indexed on its own once it has
+							scene text, unless you deleted its index, it would send more than about 50,000 tokens,
+							or the universes waiting to be indexed would together send more than that.
+						{/if}
 					</p>
 					{#if !data.embeddings.ready}
 						<p class="field-hint">

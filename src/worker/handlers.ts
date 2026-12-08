@@ -85,14 +85,13 @@ import {
 	indexStopReason,
 	MODEL_CHANGED_MESSAGE,
 	reopenEmbeddingIndex,
+	autoIndexHeldBack,
 	startAutoIndex,
 	storiesBehindIndex,
 	storyIndexStamp,
 	universesToAutoIndex,
 	type IndexResult
 } from '../lib/server/llm/embeddings/scene-index.ts';
-import { embeddingsSettings } from '../lib/server/llm/embeddings/config.ts';
-import { expectChanged } from '../lib/server/llm/embeddings/embed.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
 import { purgeSessions } from '../lib/server/auth.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
@@ -165,8 +164,8 @@ export type EmbeddingsIndexData = {
 	storyId?: string;
 	// Absent price: a job queued before the price was recorded.
 	expect?: { model: string; server: string; price?: number | null };
-	// A first index started on its own (see startAutoIndex), not by the writer.
-	auto?: true;
+	// A first index started on its own (see AutoIndexJob in scene-index.ts).
+	autoClaimedAt?: string;
 };
 
 // One scene draft: the staged row (assistant_drafts) the job writes.
@@ -723,15 +722,6 @@ export function createHandlers(deps: WorkerDeps) {
 		// would repeat (a refused key, a rejected request) hands the universe
 		// back to the writer too; one a busy server failed waits for the sweep.
 		async embeddingsIndex(jobs: JobWithMetadata<EmbeddingsIndexData>[]) {
-			const autoIndexGrew = async (
-				userId: string,
-				universeId: string,
-				expect: EmbeddingsIndexData['expect']
-			) => {
-				const now = await embeddingsSettings(db, userId);
-				if (!now.ready || (expect && expectChanged(expect, now))) return false;
-				return (await estimateEmbeddingIndex(db, userId, { universeId })).confirm;
-			};
 			for (const job of jobs) {
 				const { userId, universeId, storyId, expect } = job.data;
 				let result: IndexResult;
@@ -762,18 +752,13 @@ export function createHandlers(deps: WorkerDeps) {
 						logEvent('info', 'embeddings.upkeep_handed_back', { userId, storyId });
 					}
 				} else if (universeId && (await embeddingIndexFor(db, userId, universeId))) {
-					// A first index started on its own that grew past what one may
-					// send without asking (a long story added since it was queued)
-					// waits for the writer instead, with its index left unfinished.
-					// Settings that moved or are no longer ready are told first, by
-					// the run below: under them every scene counts as one to read.
-					if (job.data.auto && (await autoIndexGrew(userId, universeId, expect))) {
+					const { autoClaimedAt } = job.data;
+					const heldBack = autoClaimedAt
+						? await autoIndexHeldBack(db, { userId, universeId, autoClaimedAt, expect })
+						: null;
+					if (heldBack) {
 						logEvent('info', 'embeddings.auto_index_waiting', { userId, universeId });
-						await boss.complete(job.name, job.id, {
-							failed: true,
-							reason:
-								'This universe grew too large to index without asking first. See the estimate under Search index on the Assistant page.'
-						});
+						await boss.complete(job.name, job.id, { failed: true, reason: heldBack });
 						continue;
 					}
 					result = await withJobRunSignal(boss, job, (signal) =>

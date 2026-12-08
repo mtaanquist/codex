@@ -10,6 +10,35 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Automatic indexing gets its own setting (2026-12-08, `feat/auto-index-setting`,
+part of #2185, the recommended redesign, awaiting the owner's answer). Three
+review rounds kept finding medium defects in the upgrade handling, nearly all
+from guessing what writers who set up embeddings before automatic indexing
+wanted: the `embeddingAutoIndexSince` marker and the settle step
+(`settleAutoIndexStart`, `auto-index-start.ts`) that put every unindexed
+universe of a writer with index rows on the deleted list. Both are gone. In
+their place is an explicit "Index universes automatically" check box on the
+Embeddings form (`embeddings.autoIndex` in `users.llm_config`, no migration):
+stored as on at the first save of embeddings settings, absent and so off for
+settings saved before, and turning it on is the consent. Delete index still
+records an opt-out per universe (`embeddingIndexDeleted`), since that is an
+explicit choice; only the parts that existed for settling went. Two round 3
+mediums are fixed under the new design. The writer's Index or Continue could
+join a queued automatic job (same singleton key) that then failed as "grew too
+large": the job now carries the `created_at` its claim wrote
+(`autoClaimedAt`), Index moves `created_at`, and the worker
+(`autoIndexHeldBack`) skips its checks once the row has moved. Cancelling the
+queued job before queueing was the other option; it needs a query of
+`pgboss.job` and still races a job that has just gone active. The sweep also
+re-counted every scene body each five minutes for a writer whose small
+universes together stayed over the total and who never acted; it now records a
+fingerprint of the held set (`embeddingAutoIndexHeld`, written with `skip
+locked`) and skips the count while the candidates are that set. The cost is
+that text shrinking inside the set does not start anything until the set
+changes. The worker also hands back a queued automatic job when the writer
+turned the setting off before it ran. The account page subtitle and help now
+state the total rule as applying to what is waiting at one time.
+
 Review and index staging, review round 2 (2026-12-08, `fix/round2-review`).
 A pass after a budget stop was cut to one area's budget and told to carry on
 even when the writer had rejected or resolved every note the stopped pass

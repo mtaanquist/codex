@@ -424,6 +424,12 @@ the Assistant off for is never sent.
    and tells you how many numbers each passage becomes.
 5. Turn on "Use embeddings" and press Save.
 
+"Index universes automatically", under "Use embeddings", lets Codex index your
+universes without you selecting Index for each one (see Search index below).
+It is on when you set up embeddings for the first time. If you set them up
+before this setting was added, it starts off: turn it on and press Save to
+use it.
+
 Models that work well, as a place to start:
 
 - **OpenAI**: `text-embedding-3-small`, cheap and good enough for most books.
@@ -456,27 +462,30 @@ kept. OpenAI and Voyage AI need a saved key before embeddings run.
 Once embeddings are on, the Search index list under Embeddings shows each
 universe you have stories in.
 
-Codex indexes a universe on its own once embeddings are on and fully set up,
-and the universe has scene text: right after you import
-a story into it, and otherwise within about five minutes of its first scene
-text, or of you setting up embeddings for universes you already have. It does
-this once per universe, and it shows in "Background jobs" with Stop like any
-other indexing. It skips stories you turned the Assistant off for and anything
-in the trash.
+With "Index universes automatically" on, Codex indexes a universe on its own
+once embeddings are on and fully set up, and the universe has scene text: right
+after you import a story into it, and otherwise within about five minutes of
+its first scene text, or of you turning the setting on for universes you
+already have. It does this once per universe, and it shows in "Background
+jobs" with Stop like any other indexing. It skips stories you turned the
+Assistant off for and anything in the trash. With the setting off, nothing is
+indexed until you select Index.
 
 A universe large enough that indexing it would send more than about 50,000
 tokens is not started on its own: it reads "Nothing indexed yet", and selecting
-Continue shows the estimate before anything is sent. The smaller universes
-still waiting for their first index are not started on their own either when
-together they would send more than about 50,000 tokens. They read "Not
-indexed": select Index next to each one you want. Once what is left is under
-that amount, Codex indexes the rest on its own.
+Continue shows the estimate before anything is sent. The limit also applies to
+the smaller universes waiting for their first index at one time: when together
+they would send more than about 50,000 tokens, none of them starts on its own.
+They read "Not indexed": select Index next to each one you want. Codex looks at
+them again once a universe joins or leaves that group, for example when another
+universe gets its first scene text or you index one of them, and indexes the
+rest on its own if they are then under that amount.
 
-If you stop an automatic index, or change your embeddings settings while it
-runs, the universe reads "Not finished", or "Nothing indexed yet" when it
-stopped before indexing any scene. Select Continue to carry on. A universe that
-reads "It will not be indexed on its own" is not indexed until you select
-Index. If you delete a universe's index, it reads that way too.
+If you stop an automatic index, change your embeddings settings while it runs,
+or turn the setting off before it starts, the universe reads "Not finished", or
+"Nothing indexed yet" when it stopped before indexing any scene. Select Continue
+to carry on. If you delete a universe's index, it reads "It will not be indexed
+on its own": it is not indexed again until you select Index.
 
 To index a universe yourself, or to carry on one that stopped:
 

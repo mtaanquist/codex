@@ -568,6 +568,7 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 	}
 	const result = await saveEmbeddingsConfig(db, userId, {
 		enabled: checkboxField(data, 'embeddingsEnabled'),
+		autoIndex: checkboxField(data, 'embeddingsAutoIndex'),
 		apiKey: formText(data, 'embeddingsApiKey'),
 		model: data.has('embeddingsModel') ? formText(data, 'embeddingsModel') : undefined,
 		pricePerToken:
