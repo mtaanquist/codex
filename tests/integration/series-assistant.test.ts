@@ -48,7 +48,9 @@ const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oau
 const { callMcpTool } = await import('#lib/server/mcp/tools');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { createSeries, reorderSeries, setStorySeries } = await import('#lib/server/series');
-const { assembleContext, assembleStoryFrame } = await import('#lib/server/llm/context/assemble');
+const { assembleContext, assembleReviewReplyContext, assembleStoryFrame } =
+	await import('#lib/server/llm/context/assemble');
+const { relatedWhere } = await import('#lib/server/llm/scene-review');
 const { universeSkeleton } = await import('#lib/server/llm/context/sources');
 const { arcRequest } = await import('#lib/server/llm/arc-request');
 
@@ -254,7 +256,9 @@ describe('reading order and series on the tools', () => {
 	});
 });
 
-type Passages = { passages: { storyId: string }[] };
+type Passages = {
+	passages: { storyId: string; series: { id: string; number: number } | null }[];
+};
 
 describe('search_passages with a series scope', () => {
 	beforeEach(async () => {
@@ -273,7 +277,8 @@ describe('search_passages with a series scope', () => {
 			[{ seriesId: sagaId }, [book.one, book.two, book.three]],
 			[{ beforeStoryId: book.three }, [book.one, book.two]],
 			[{ beforeStoryId: book.one }, []],
-			[{ seriesId: sagaId, beforeStoryId: book.two }, [book.one]]
+			[{ seriesId: sagaId, beforeStoryId: book.two }, [book.one]],
+			[{ seriesId: sagaId.toUpperCase(), beforeStoryId: book.two }, [book.one]]
 		];
 		for (const [args, expected] of cases) {
 			const app = await inApp('search_passages', { query: 'sea', limit: 20, ...args });
@@ -288,6 +293,15 @@ describe('search_passages with a series scope', () => {
 			);
 			expect(mcp.text).toBe(app.result);
 		}
+	});
+
+	it('says which book each passage is from', async () => {
+		const app = await inApp('search_passages', { query: 'sea', limit: 20 });
+		const places = new Map(
+			(JSON.parse(app.result) as Passages).passages.map((p) => [p.storyId, p.series])
+		);
+		expect(places.get(book.three)).toMatchObject({ id: sagaId, number: 3 });
+		expect(places.get(book.lone)).toBeNull();
 	});
 
 	it('follows a reorder without indexing again', async () => {
@@ -465,6 +479,20 @@ describe('context for a book of a series', () => {
 		expect(text).toContain('### Lone Tale');
 		expect(text.indexOf('### Book One')).toBeLessThan(text.indexOf('### Spin'));
 		expect(text.indexOf('### Spin')).toBeLessThan(text.indexOf('### Lone Tale'));
+	});
+
+	it('keeps the series place out of the guest-visible reply context', async () => {
+		const reply = await assembleReviewReplyContext(db, { userId, storyId: book.two });
+		expect(reply!.text).not.toContain('in the series');
+		expect(reply!.text).not.toContain('Book One');
+	});
+
+	it('looks for related review passages in the earlier books only', async () => {
+		expect(await relatedWhere(db, { storyId: book.two })).toEqual({
+			universeId,
+			scope: { universeId, canonFor: book.two }
+		});
+		expect(await relatedWhere(db, { universeId })).toEqual({ universeId, scope: { universeId } });
 	});
 
 	it('leaves a muted earlier book out of the backbone, and keeps its number', async () => {

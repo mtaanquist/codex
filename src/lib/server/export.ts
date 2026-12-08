@@ -248,9 +248,9 @@ export type StoryContent = {
 	series?: StorySeries | null;
 };
 
-// A story's series in story.md: the title an import matches on, the reading
-// number, and in a universe archive the series file, which tells apart two
-// series with the same title.
+// A story's series in story.md, for people reading the archive: the title,
+// the reading number, and in a universe archive the series file, which tells
+// apart two series with the same title.
 type StorySeries = { title: string; number: number; file?: string };
 
 // The story.md front matter: what the story is, and how it is labelled for

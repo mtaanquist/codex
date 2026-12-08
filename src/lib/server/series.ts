@@ -401,6 +401,11 @@ export async function seriesPlaces(
 	return places;
 }
 
+/** The series a story is in, as the Assistant's tools give it: null when in none. */
+export function seriesField(place: SeriesPlace | undefined | null) {
+	return place ? { id: place.seriesId, title: place.seriesTitle, number: place.number } : null;
+}
+
 /** "Book 2 of 3 in the series "Title"", for a line the Assistant reads. */
 export function seriesPlaceLine(place: SeriesPlace): string {
 	return `Book ${place.number} of ${place.of} in the series "${place.seriesTitle}"`;

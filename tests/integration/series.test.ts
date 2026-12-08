@@ -157,6 +157,23 @@ describe('series', () => {
 		expect(await titles(second)).toEqual([]);
 	});
 
+	it("the database keeps a story out of another universe's series", async () => {
+		const [elsewhere] = await db
+			.insert(stories)
+			.values({ universeId: otherUniverseId, ownerId, title: 'Far', slug: 'far' })
+			.returning();
+		const id = await newSeries();
+		await expect(
+			db
+				.update(stories)
+				.set({ seriesId: id, positionInSeries: 1 })
+				.where(eq(stories.id, elsewhere.id))
+		).rejects.toThrow();
+		await expect(
+			db.update(stories).set({ seriesId: id }).where(eq(stories.id, bookIds[0]))
+		).rejects.toThrow();
+	});
+
 	it('reorders, and refuses a list that does not match the live stories', async () => {
 		const id = await newSeries();
 		for (const book of bookIds) await setStorySeries(db, ownerId, book, id);

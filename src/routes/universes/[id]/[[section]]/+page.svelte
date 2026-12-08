@@ -638,7 +638,7 @@
 							<div class="list-main">
 								<h3 class="series-title" id="series-{item.id}" tabindex="-1">{item.title}</h3>
 								{#if item.descriptionMd}
-									<p class="list-sub">{item.descriptionMd}</p>
+									<p class="list-sub series-description">{item.descriptionMd}</p>
 								{/if}
 							</div>
 							<div class="list-actions">
@@ -1202,6 +1202,14 @@
 		display: flex;
 		align-items: flex-start;
 		gap: var(--space-3);
+	}
+	.series-description {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		white-space: pre-line;
 	}
 	.series-title {
 		font-family: var(--font-serif);

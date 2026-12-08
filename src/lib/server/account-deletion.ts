@@ -22,6 +22,7 @@ import {
 	webauthnCredentials
 } from './db/schema.ts';
 import { purgeUniverseWithin } from './universe-lifecycle.ts';
+import { isForeignKeyViolation } from './db-errors.ts';
 import { consumeToken, reserveToken, revokeTokens } from './tokens.ts';
 import { revokeAllGrants } from './mcp/oauth.ts';
 
@@ -108,93 +109,107 @@ export async function purgeAccount(
 	store: AssetObjectStore | null,
 	options: { requireSchedule?: boolean } = {}
 ): Promise<void> {
-	const purged = await db.transaction(async (tx) => {
-		// Re-assert the schedule under a row lock: a cancellation that landed
-		// after listAccountsDueForPurge read the due list must abort the purge.
-		// cancelAccountDeletion either ran before this (no row here, skip) or
-		// blocks on the lock until the purge commits (by then the account is
-		// already gone, and its clearing update matches nothing). Admin deletion
-		// is immediate and not scheduled, so it skips this check.
-		// The lock comes first either way: every storage path locks the account
-		// row before asset rows (see lockStorageOwners), and the purge deletes
-		// both. No key update, like those paths: it still turns a cancellation
-		// or an upload away, but lets a foreign-key check on the account through
-		// until the row itself is deleted at the end.
-		const [account] = await tx
-			.select({ scheduledAt: users.deletionScheduledAt })
-			.from(users)
-			.where(eq(users.id, userId))
-			.for('no key update');
-		if (!account) return null;
-		if (options.requireSchedule && !account.scheduledAt) return null;
+	const purgeOnce = () =>
+		db.transaction(async (tx) => {
+			// Re-assert the schedule under a row lock: a cancellation that landed
+			// after listAccountsDueForPurge read the due list must abort the purge.
+			// cancelAccountDeletion either ran before this (no row here, skip) or
+			// blocks on the lock until the purge commits (by then the account is
+			// already gone, and its clearing update matches nothing). Admin deletion
+			// is immediate and not scheduled, so it skips this check.
+			// The lock comes first either way: every storage path locks the account
+			// row before asset rows (see lockStorageOwners), and the purge deletes
+			// both. No key update, like those paths: it still turns a cancellation
+			// or an upload away, but lets a foreign-key check on the account through
+			// until the row itself is deleted at the end.
+			const [account] = await tx
+				.select({ scheduledAt: users.deletionScheduledAt })
+				.from(users)
+				.where(eq(users.id, userId))
+				.for('no key update');
+			if (!account) return null;
+			if (options.requireSchedule && !account.scheduledAt) return null;
 
-		// The bucket keys, read under the lock so an image uploaded while the
-		// purge waited is in them, including the stored export files of the
-		// account's editions (their rows cascade with publications) and its
-		// export archives (their rows cascade with the user).
-		const assetRows = await tx
-			.select({ storageKey: assets.storageKey })
-			.from(assets)
-			.where(eq(assets.ownerId, userId));
-		const artifactRows = await tx
-			.select({ storageKey: exportArtifacts.storageKey })
-			.from(exportArtifacts)
-			.innerJoin(publications, eq(exportArtifacts.publicationId, publications.id))
-			.where(eq(publications.ownerId, userId));
-		const userExportRows = await tx
-			.select({ storageKey: userExports.storageKey })
-			.from(userExports)
-			.where(and(eq(userExports.ownerId, userId), isNotNull(userExports.storageKey)));
-		// Files of the account's already deleted images and editions, still
-		// waiting out their delay in the queue: they go now too. Left queued
-		// when there is no store to remove them from.
-		const queuedRows = store
-			? await tx
-					.delete(pendingObjectDeletions)
-					.where(eq(pendingObjectDeletions.ownerId, userId))
-					.returning({ storageKey: pendingObjectDeletions.storageKey })
-			: [];
-		const keys = [
-			...assetRows.map((row) => row.storageKey),
-			...artifactRows.map((row) => row.storageKey),
-			...userExportRows.flatMap((row) => (row.storageKey ? [row.storageKey] : [])),
-			...queuedRows.map((row) => row.storageKey)
-		];
+			// The bucket keys, read under the lock so an image uploaded while the
+			// purge waited is in them, including the stored export files of the
+			// account's editions (their rows cascade with publications) and its
+			// export archives (their rows cascade with the user).
+			const assetRows = await tx
+				.select({ storageKey: assets.storageKey })
+				.from(assets)
+				.where(eq(assets.ownerId, userId));
+			const artifactRows = await tx
+				.select({ storageKey: exportArtifacts.storageKey })
+				.from(exportArtifacts)
+				.innerJoin(publications, eq(exportArtifacts.publicationId, publications.id))
+				.where(eq(publications.ownerId, userId));
+			const userExportRows = await tx
+				.select({ storageKey: userExports.storageKey })
+				.from(userExports)
+				.where(and(eq(userExports.ownerId, userId), isNotNull(userExports.storageKey)));
+			// Files of the account's already deleted images and editions, still
+			// waiting out their delay in the queue: they go now too. Left queued
+			// when there is no store to remove them from.
+			const queuedRows = store
+				? await tx
+						.delete(pendingObjectDeletions)
+						.where(eq(pendingObjectDeletions.ownerId, userId))
+						.returning({ storageKey: pendingObjectDeletions.storageKey })
+				: [];
+			const keys = [
+				...assetRows.map((row) => row.storageKey),
+				...artifactRows.map((row) => row.storageKey),
+				...userExportRows.flatMap((row) => (row.storageKey ? [row.storageKey] : [])),
+				...queuedRows.map((row) => row.storageKey)
+			];
 
-		// Each universe purges through the shared cascade (stories first, then
-		// entities, history, categories, relation types, and assets).
-		const universeRows = await tx
-			.select({ id: universes.id })
-			.from(universes)
-			.where(eq(universes.ownerId, userId));
-		for (const universe of universeRows) await purgeUniverseWithin(tx, universe.id);
+			// Each universe purges through the shared cascade (stories first, then
+			// entities, history, categories, relation types, and assets).
+			const universeRows = await tx
+				.select({ id: universes.id })
+				.from(universes)
+				.where(eq(universes.ownerId, userId));
+			for (const universe of universeRows) await purgeUniverseWithin(tx, universe.id);
 
-		// Account-level assets (avatars) sit outside any universe.
-		await tx.delete(assets).where(eq(assets.ownerId, userId));
+			// Account-level assets (avatars) sit outside any universe.
+			await tx.delete(assets).where(eq(assets.ownerId, userId));
 
-		// Reviews this account left on other people's stories: the author keeps
-		// the thread, but the identity is erased.
-		await tx
-			.update(reviewers)
-			.set({ userId: null, displayName: 'Deleted account', email: null })
-			.where(eq(reviewers.userId, userId));
+			// Reviews this account left on other people's stories: the author keeps
+			// the thread, but the identity is erased.
+			await tx
+				.update(reviewers)
+				.set({ userId: null, displayName: 'Deleted account', email: null })
+				.where(eq(reviewers.userId, userId));
 
-		// Assistant chat transcripts the user holds anywhere (their own stories'
-		// transcripts already went with the universes above; this is the
-		// belt-and-braces sweep by user).
-		await tx.delete(assistantChatMessages).where(eq(assistantChatMessages.userId, userId));
-		await tx.delete(assistantChatSummaries).where(eq(assistantChatSummaries.userId, userId));
-		await tx.delete(assistantChats).where(eq(assistantChats.userId, userId));
+			// Assistant chat transcripts the user holds anywhere (their own stories'
+			// transcripts already went with the universes above; this is the
+			// belt-and-braces sweep by user).
+			await tx.delete(assistantChatMessages).where(eq(assistantChatMessages.userId, userId));
+			await tx.delete(assistantChatSummaries).where(eq(assistantChatSummaries.userId, userId));
+			await tx.delete(assistantChats).where(eq(assistantChats.userId, userId));
 
-		await tx.delete(authTokens).where(eq(authTokens.userId, userId));
-		await tx.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));
-		await tx.delete(userTotp).where(eq(userTotp.userId, userId));
-		await tx.delete(webauthnCredentials).where(eq(webauthnCredentials.userId, userId));
-		await tx.delete(notifications).where(eq(notifications.userId, userId));
-		await tx.delete(sessions).where(eq(sessions.userId, userId));
-		await tx.delete(users).where(eq(users.id, userId));
-		return keys;
-	});
+			await tx.delete(authTokens).where(eq(authTokens.userId, userId));
+			await tx.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));
+			await tx.delete(userTotp).where(eq(userTotp.userId, userId));
+			await tx.delete(webauthnCredentials).where(eq(webauthnCredentials.userId, userId));
+			await tx.delete(notifications).where(eq(notifications.userId, userId));
+			await tx.delete(sessions).where(eq(sessions.userId, userId));
+			await tx.delete(users).where(eq(users.id, userId));
+			return keys;
+		});
+	// A row that refers to the account and was added while the purge ran (a
+	// new universe, say) makes the final delete fail; the next attempt lists
+	// it too. The account row is not locked against such inserts, since they
+	// take it after rows the purge locks later (see lock-order.test.ts).
+	let purged: Awaited<ReturnType<typeof purgeOnce>>;
+	for (let attempt = 1; ; attempt++) {
+		try {
+			purged = await purgeOnce();
+			break;
+		} catch (err) {
+			if (attempt >= 3 || !isForeignKeyViolation(err)) throw err;
+		}
+	}
 
 	// Only sweep the bucket if the account was actually purged (not cancelled
 	// by the locked re-check). Removed at once rather than deferred: this is

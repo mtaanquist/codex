@@ -21,7 +21,7 @@ A story you add goes to the end of the series. To take a story out, select "Remo
 
 Each story in a series has a number, shown as "Book 1 of ...", "Book 2 of ...", and so on. To change the order, use the up and down arrows beside a story on the universe's settings page. The arrows work with the keyboard too: press Tab to reach one and Enter to move the story.
 
-Stories in your deleted list do not count towards the numbers. If you restore one, it goes back to the end of its series.
+Stories in your deleted list do not count towards the numbers. If you restore one, it goes back to its old place in the series, or to the end if you changed the order while it was deleted.
 
 ## Where series show
 

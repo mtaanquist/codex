@@ -233,9 +233,10 @@ export const actions: Actions = {
 			return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
 		}
 		// Removing posts the series it came from, so a refusal shows in its card,
-		// and the story only leaves if it is still in that series.
+		// and the story only leaves if it is still in that series. Adding only
+		// offers stories in no series, so it only adds one that still is in none.
 		const shownFor = leaving ? await seriesHere(data, universe.id, 'fromSeriesId') : seriesId;
-		const guarded = leaving && formText(data, 'fromSeriesId') !== '';
+		const guarded = !leaving || formText(data, 'fromSeriesId') !== '';
 		if (guarded && !shownFor) {
 			return fail(409, { action: 'series', seriesId: null, message: STORY_MOVED });
 		}
@@ -246,7 +247,7 @@ export const actions: Actions = {
 					locals.user!.id,
 					storyId,
 					seriesId,
-					guarded ? { from: shownFor } : {}
+					guarded ? { from: leaving ? shownFor : null } : {}
 				)
 			: null;
 		if (!result) {
