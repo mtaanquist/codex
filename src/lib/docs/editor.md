@@ -48,7 +48,7 @@ Paragraphs without a marker use the default text alignment from your page setup 
 
 The two indent buttons beside them step the selected paragraphs in from the left and back out again (Ctrl+] and Ctrl+[). Like alignment, the indent is written as a marker (\indent) that rides with the text and shows everywhere, including exports.
 
-There are two ways to see your prose while you write, chosen under Editor behaviour on your account page (Appearance > Editor) (and per story in its settings):
+There are two ways to see your prose while you write, chosen under Editor behaviour on your account page, under Appearance > Editor (and per story in its settings):
 
 - **Rich text**, the default, hides the marks except on the line you are editing, so the page reads like formatted text.
 - **Markdown** keeps the formatting marks visible as you type.
