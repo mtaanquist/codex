@@ -205,6 +205,9 @@ describe('buildReviewMessage', () => {
 		expect(message).toContain('- [comment] The flashback timing is unclear.');
 		expect(message).toContain('Carry on with the parts of the scene');
 		expect(message).toContain('Do not repeat or rephrase these notes');
+		// The open notes may come from earlier runs too, not only that pass.
+		expect(message).toContain('still open on this scene, including the ones that pass left');
+		expect(message).toContain('If you have nothing new to add, leave no notes.');
 		expect(message).not.toContain('reviewed this scene before');
 		// With no notes left open there is nothing to carry on from.
 		const empty = buildReviewMessage({ id: 's1', title: null }, [], [], ...args, true);
@@ -642,6 +645,38 @@ describe('pattern pass prompts', () => {
 		expect(message).toContain('(id: s1)');
 		expect(message).toContain('the rest of this scene is cut to fit');
 		expect(message).not.toContain('again');
+		expect(message).not.toContain('already staged');
+	});
+
+	it('shows the apply stage the edits it already staged in the scene', () => {
+		const message = buildPatternApplyMessage(
+			pattern,
+			scenes[0],
+			1000,
+			NO_LANGUAGE,
+			NO_PREFERENCES,
+			{ staged: [{ quote: 'Mara sighed.', replacement: 'Mara paused.' }], rejected: [] }
+		);
+		expect(message).toContain('You already staged these edits in this scene');
+		expect(message).toContain('- replace "Mara sighed." with "Mara paused."');
+		expect(message).not.toContain('turned down');
+		// Listed before the scene text, which stays last.
+		expect(message.indexOf('already staged')).toBeLessThan(message.indexOf('(id: s1)'));
+	});
+
+	it('shows the apply stage the edits the writer turned down in the scene', () => {
+		const message = buildPatternApplyMessage(
+			pattern,
+			scenes[0],
+			1000,
+			NO_LANGUAGE,
+			NO_PREFERENCES,
+			{ staged: [], rejected: [{ quote: 'Mara sighed.', replacement: 'Mara exhaled.' }] }
+		);
+		expect(message).toContain('The writer turned down these edits in this scene');
+		expect(message).toContain('- replace "Mara sighed." with "Mara exhaled."');
+		expect(message).not.toContain('already staged');
+		expect(message.indexOf('turned down')).toBeLessThan(message.indexOf('(id: s1)'));
 	});
 });
 

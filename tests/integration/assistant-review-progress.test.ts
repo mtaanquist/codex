@@ -746,4 +746,58 @@ describe('the tool budget of a scene pass (#2187)', () => {
 
 		expect(adopted?.budgetStops).toEqual({ [untouched]: 1 });
 	});
+
+	it("gives a later pass of a full review one area's budget", async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const wanted = notesList(300);
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 10);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, categories: ['mechanics', 'prose', 'lore'] },
+			{ provider: p }
+		);
+
+		// 192 notes, then 64, then the last 44.
+		expect(passes).toHaveLength(3);
+		expect(result.notes).toBe(300);
+		expect(result.failures).toEqual([]);
+	});
+
+	it('a retry of the same job starts the count over for a scene edited since', async () => {
+		const storyId = await seedStory(1);
+		const [sceneId] = await sceneIds(storyId);
+		const { rows } = await pool.query<{ at: string }>(`select clock_timestamp()::text as at`);
+		const stamp = rows[0].at;
+		await pool.query(
+			`update scenes set updated_at = $1::timestamptz + interval '1 second' where id = $2`,
+			[stamp, sceneId]
+		);
+		await saveReviewRun(db, {
+			jobId: 'budget-retry-edited',
+			userId,
+			state: {
+				...emptyReviewRun(),
+				scope: reviewScopeKey({ storyId }),
+				phase: 'scenes',
+				total: 1,
+				reviewedAt: { [sceneId]: stamp },
+				budgetStops: { [sceneId]: 2 }
+			}
+		});
+		const wanted = notesList(12);
+		const { provider: p, passes } = noteReviewer(sceneId, wanted, 4);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'budget-retry-edited' },
+			{ provider: p }
+		);
+
+		// A fresh first pass, then one that carries on, as for a new scene.
+		expect(passes).toHaveLength(2);
+		expect(asked(passes[0])).not.toContain('ran out of lookups');
+		expect(asked(passes[1])).toContain('ran out of lookups');
+		expect(result.failures).toEqual([]);
+		expect(await stagedComments()).toEqual(wanted);
+	});
 });

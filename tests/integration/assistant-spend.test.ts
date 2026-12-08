@@ -685,6 +685,124 @@ describe('per-run spend cap (#549)', () => {
 		expect(run?.completed ?? []).toHaveLength(0);
 	});
 
+	// A reviewer with Note 01 to Note 12 to leave on one scene. plan says, for
+	// each request, how many of the notes not yet open or called for to stage
+	// and how many prompt tokens to report ($0.00001 each).
+	function stagingReviewer(
+		sceneId: string,
+		plan: (req: { resumed: boolean; concluding: boolean }) => { stage: number; tokens: number }
+	): { provider: Provider; passes: ChatMessage[][]; wanted: string[] } {
+		const wanted = Array.from({ length: 12 }, (_, i) => `Note ${String(i + 1).padStart(2, '0')}.`);
+		const passes: ChatMessage[][] = [];
+		let call = 0;
+		return {
+			wanted,
+			passes,
+			provider: {
+				async *chatStream() {
+					yield { type: 'done' };
+				},
+				async respond(req) {
+					if (!req.messages.some((m) => m.role === 'assistant')) passes.push(req.messages);
+					const prompt = req.messages
+						.filter((m) => m.role === 'user')
+						.map((m) => m.content)
+						.join('\n');
+					const called = new Set(
+						req.messages.flatMap((m) =>
+							(m.toolCalls ?? []).map((c) => JSON.parse(c.arguments).comment as string)
+						)
+					);
+					const { stage, tokens } = plan({
+						resumed: prompt.includes('ran out of lookups'),
+						concluding: req.toolChoice === 'none'
+					});
+					const next = wanted
+						.filter((note) => !prompt.includes(`[comment] ${note}`) && !called.has(note))
+						.slice(0, stage);
+					return {
+						content: next.length ? '' : 'Done.',
+						toolCalls: next.map((comment) => ({
+							id: `c${++call}`,
+							name: 'leave_comment',
+							arguments: JSON.stringify({ sceneId, comment })
+						})),
+						usage: { promptTokens: tokens, completionTokens: 0 }
+					};
+				},
+				async listModels() {
+					return [];
+				}
+			}
+		};
+	}
+
+	it('leaves a scene unfinished when the cap is reached between its passes', async () => {
+		const storyId = await seedStory(1);
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		await priceModel();
+		await configure({ spendCapUsd: 1.5 });
+		// The sparing pass has the account's 8 calls: it stages 8 notes, stops on
+		// the budget, and its closing answer spends $1.60.
+		const { provider: p, passes } = stagingReviewer(scene.id, ({ concluding }) =>
+			concluding ? { stage: 0, tokens: 160_000 } : { stage: 4, tokens: 0 }
+		);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'cap-between' },
+			{ provider: p }
+		);
+
+		expect(passes).toHaveLength(1);
+		expect(result.capped).toBe(true);
+		expect(result.notes).toBe(8);
+		const run = await loadReviewRun(db, 'cap-between');
+		expect(run?.capped).toBe(true);
+		expect(run?.completed).toEqual([]);
+		expect(run?.budgetStops).toEqual({ [scene.id]: 1 });
+	});
+
+	it('counts both passes when the cap stops a resumed pass, and a continuation finishes', async () => {
+		const storyId = await seedStory(1);
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		await priceModel();
+		await configure({ spendCapUsd: 1.5 });
+		// First pass: 8 notes, stopped on the budget. Resumed pass: 2 notes in a
+		// round that reports $1.49, so its next round is held.
+		const first = stagingReviewer(scene.id, ({ resumed }) =>
+			resumed ? { stage: 2, tokens: 149_000 } : { stage: 4, tokens: 0 }
+		);
+		const capped = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'cap-resumed' },
+			{ provider: first.provider }
+		);
+
+		expect(first.passes).toHaveLength(2);
+		expect(capped.capped).toBe(true);
+		expect(capped.notes).toBe(10);
+		const run = await loadReviewRun(db, 'cap-resumed');
+		expect(run?.completed).toEqual([]);
+		expect(run?.budgetStops).toEqual({ [scene.id]: 1 });
+
+		await configure({ spendCapUsd: 10 });
+		const next = stagingReviewer(scene.id, () => ({ stage: 4, tokens: 0 }));
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'cap-resumed-2' },
+			{ provider: next.provider }
+		);
+
+		// One more pass, told to carry on, stages the last two.
+		expect(next.passes).toHaveLength(1);
+		expect(result.notes).toBe(12);
+		expect(result.failures).toEqual([]);
+		expect(await countAssistantNotes(db, scene.id)).toBe(12);
+		const done = await loadReviewRun(db, 'cap-resumed-2');
+		expect(done?.completed).toEqual([scene.id]);
+		expect(done?.budgetStops).toEqual({});
+	});
+
 	it('counts the note a confirm round staged before the cap stopped it (#2190)', async () => {
 		const storyId = await seedStory(2);
 		const [one, two] = await db

@@ -184,6 +184,21 @@ export async function adoptCappedRun(
 	return carryForward(db, row.state, opts.scope);
 }
 
+// The stopped-pass counts (see ReviewRunState.budgetStops) that still apply:
+// a scene rewritten since its stopped pass starts its count over, so its next
+// pass is a fresh one. Used when a run is picked up again, by a retry of the
+// same job or by a continuation.
+export async function currentBudgetStops(
+	db: Database,
+	state: ReviewRunState
+): Promise<Record<string, number>> {
+	const stopped = Object.keys(state.budgetStops ?? {});
+	const rewritten = stopped.length ? await editedSince(db, state, stopped) : new Set<string>();
+	return Object.fromEntries(
+		Object.entries(state.budgetStops ?? {}).filter(([id]) => !rewritten.has(id))
+	);
+}
+
 // The scenes among ids edited since their last pass read them. A scene with no
 // recorded time (a row saved before they were kept) is taken as unedited.
 async function editedSince(
@@ -253,12 +268,7 @@ async function carryForward(
 	const kept = state.completed.filter((id) => !failedScenes.has(id));
 	const edited = await editedSince(db, state, kept);
 	const redo = new Set([...failedScenes, ...edited]);
-	// A scene rewritten since its stopped pass starts its count over.
-	const stopped = Object.keys(state.budgetStops ?? {});
-	const rewritten = stopped.length ? await editedSince(db, state, stopped) : new Set<string>();
-	const budgetStops = Object.fromEntries(
-		Object.entries(state.budgetStops ?? {}).filter(([id]) => !rewritten.has(id))
-	);
+	const budgetStops = await currentBudgetStops(db, state);
 	const reviewedAt = Object.fromEntries(
 		Object.entries(state.reviewedAt ?? {}).filter(([id]) => !redo.has(id))
 	);

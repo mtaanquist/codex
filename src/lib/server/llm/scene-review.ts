@@ -18,6 +18,7 @@ import {
 } from '../db/schema.ts';
 import {
 	adoptCappedRun,
+	currentBudgetStops,
 	emptyReviewRun,
 	loadReviewRun,
 	ReviewRunLoadError,
@@ -87,9 +88,18 @@ import { storyAssistantOn, storyIsLive } from '../universe-scope.ts';
 const FOCUSED_PASS_BUDGET_PER_AREA = 64;
 
 // The tool budget a pass over these areas asks for; none for the sparing pass,
-// which runs on the account's own limit.
-export function focusedPassBudget(categories: ReviewCategory[]): number | undefined {
-	return categories.length === 0 ? undefined : FOCUSED_PASS_BUDGET_PER_AREA * categories.length;
+// which runs on the account's own limit. A later pass on a scene whose last
+// pass stopped on the budget (resumed) only finishes what is left, so it gets
+// one area's worth. With L the account limit (the gateway takes the larger),
+// a full-review scene costs at most max(192, L) + 2 x max(64, L) calls, halved
+// under the minimal profile. The bound is per edit: a scene edited since its
+// stopped pass (accepting a suggestion counts) starts its count over.
+export function focusedPassBudget(
+	categories: ReviewCategory[],
+	resumed = false
+): number | undefined {
+	if (categories.length === 0) return undefined;
+	return FOCUSED_PASS_BUDGET_PER_AREA * (resumed ? 1 : categories.length);
 }
 
 // How many passes a scene gets in one run when each stops on the tool budget
@@ -488,7 +498,9 @@ export async function reviewOneScene(
 			role: 'reviewer',
 			enableTools: true,
 			messages,
-			...(categories.length === 0 ? {} : { toolBudget: focusedPassBudget(categories) }),
+			...(categories.length === 0
+				? {}
+				: { toolBudget: focusedPassBudget(categories, opts.resumed) }),
 			meter: opts.meter,
 			signal: opts.signal
 		},
@@ -981,6 +993,9 @@ async function openRun(
 			// scenes it already did followed the old settings, and keeping them
 			// under either key would let a continuation carry them forward wrongly.
 			if (state?.settings && opts.settings && state.settings !== opts.settings) state = null;
+			// A retry of the same job: a scene the writer edited since its stopped
+			// pass starts its count over (a continuation does this in carryForward).
+			if (state?.budgetStops) state.budgetStops = await currentBudgetStops(db, state);
 			// A capped run completes its job, so the writer's "run the review again
 			// to continue" arrives as a new job with no row of its own. The capped
 			// run over the same scope is adopted under the new id, so the scenes it

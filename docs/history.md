@@ -10,6 +10,24 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review and index staging, review round 1 (2026-12-07, `fix/round1-review`).
+The resumed passes from #2187 asked for the full scaled budget each time, so
+a full-review scene could take 3 x 192 = 576 tool calls. A later pass on a
+budget-stopped scene now asks for one area's 64 (`focusedPassBudget(...,
+resumed)`). The gateway takes the larger of what a pass asks for and the
+account limit L, so the worst case is max(192, L) + 2 x max(64, L), halved
+under the minimal profile. The bound is per edit: a scene edited since its
+stopped pass, including by accepting one of its suggestions, starts over. The
+resumed prompt no longer says every open note came from the stopped pass
+(earlier runs and the pattern pass add to it) and keeps the "leave no notes"
+line. A retry of the same job now drops the count of a scene edited since
+its stopped pass, as a continuation already did (`currentBudgetStops`). A
+pattern fix round the cap stopped part-way leaves its scene unmarked, and the
+continuation that asks again is now shown the edits already staged for that
+pattern in that scene, and the ones the writer rejected
+(`earlierPatternEdits`), so it neither stages them twice nor suggests a
+turned-down edit again. The account help says focused reviews get room of their own.
+
 Related passages in review passes (2026-12-07, `feat/review-related-passages`,
 #2186). Of the issue's two options, the request-building one was taken: embed a
 query and add the closest passages to the request. Offering `search_passages`

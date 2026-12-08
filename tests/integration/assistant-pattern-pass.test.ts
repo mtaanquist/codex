@@ -357,6 +357,87 @@ describe('the chapter pattern pass', () => {
 		expect(result.notes).toBe(2);
 	});
 
+	it('shows a continued fix round the edits the stopped one staged', async () => {
+		const capTo = async (spendCapUsd: number) => {
+			await saveAccountLlmConfig(db, userId, {
+				enabled: true,
+				assistantName: '',
+				persona: 'balanced',
+				endpoint: 'https://api.example.com/v1',
+				apiKey: 'sk',
+				models: { reviewer: MODEL },
+				toolCallBudget: 8,
+				spendCapUsd
+			});
+			await saveModelPricing(db, userId, { [MODEL]: { prompt: 0.00001, completion: 0 } });
+		};
+		// Held after the first fix round staged its edit in scene 1.
+		await capTo(2.001);
+		const first = patternProvider();
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter', jobId: 'dup-1' },
+			{ provider: first.provider }
+		);
+
+		await capTo(100);
+		const second = patternProvider();
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter', jobId: 'dup-2' },
+			{ provider: second.provider }
+		);
+		// The recorded messages grow as a turn goes on; asked reads the user turn.
+		const applies = second.seen.filter(isApply);
+		const again = applies.find((m) => asked(m).includes(`(id: ${sceneIds[0]})`));
+		expect(again && asked(again)).toContain('You already staged these edits in this scene');
+		expect(again && asked(again)).toContain('- replace "sighed" with "paused"');
+		const other = applies.find((m) => asked(m).includes(`(id: ${sceneIds[1]})`));
+		expect(other && asked(other)).not.toContain('already staged');
+	});
+
+	it('shows a continued fix round the edits the writer turned down', async () => {
+		const capTo = async (spendCapUsd: number) => {
+			await saveAccountLlmConfig(db, userId, {
+				enabled: true,
+				assistantName: '',
+				persona: 'balanced',
+				endpoint: 'https://api.example.com/v1',
+				apiKey: 'sk',
+				models: { reviewer: MODEL },
+				toolCallBudget: 8,
+				spendCapUsd
+			});
+			await saveModelPricing(db, userId, { [MODEL]: { prompt: 0.00001, completion: 0 } });
+		};
+		await capTo(2.001);
+		const first = patternProvider();
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter', jobId: 'rej-1' },
+			{ provider: first.provider }
+		);
+		// The writer rejects the edit staged before the hold.
+		await db
+			.update(reviewSuggestions)
+			.set({ status: 'rejected' })
+			.where(eq(reviewSuggestions.sceneId, sceneIds[0]));
+
+		await capTo(100);
+		const second = patternProvider();
+		await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter', jobId: 'rej-2' },
+			{ provider: second.provider }
+		);
+		const again = second.seen
+			.filter(isApply)
+			.find((m) => asked(m).includes(`(id: ${sceneIds[0]})`));
+		expect(again && asked(again)).toContain('The writer turned down these edits in this scene');
+		expect(again && asked(again)).toContain('- replace "sighed" with "paused"');
+		expect(again && asked(again)).not.toContain('already staged');
+	});
+
 	it('continues a capped run under a new job without surveying again', async () => {
 		const capTo = async (spendCapUsd: number) => {
 			await saveAccountLlmConfig(db, userId, {
