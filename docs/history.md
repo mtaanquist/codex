@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review limit, single pass (2026-12-08, `fix/review-limit-single-pass`, part
+of #2187). The resume half of #2187 (up to three passes per scene in one run,
+a per-scene count in the run state, a cut budget and carry-on wording for later
+passes, the first pass's stamp kept across them) drew medium defects in three
+review rounds in a row; round 3 found that rejected notes stopped being shown
+once an edit reset the count, and that a failed pass cleared the count without
+an edit. It was replaced, as the recommended redesign while the owner decides,
+with one pass per scene per run at the scaled limit. A stopped scene is
+recorded in `stoppedScenes`, reported as stopped early, and reviewed again by
+a continuation (as a failed scene is) or by the next run. Removed:
+`MAX_BUDGET_PASSES`, `budgetStops`, `currentBudgetStops`, the `resumed`
+budget and prompt, `stoppedSince`, and the per-run passage cache that only
+saved re-embedding on a second pass. Every pass now lists the Assistant's
+rejected or resolved notes beside its open ones. Of the bounds considered
+(since the last completed review, since the last edit, within the run's
+continuation chain), age was the simplest that holds: notes staged within
+`REVIEW_RUN_RETENTION_DAYS`, the time a stopped run can still be continued.
+The edit bound would repeat the round 3 defect, and the other two need state
+kept per scene across runs. The "already strong" line is left out whenever
+any earlier note is listed. #2190's count now also covers notes a pattern fix
+round staged before any error, and the cross-scene confirm rounds' notes when
+one fails (`keepNotesStagedBefore`).
+
 Review and index staging, review round 2 (2026-12-08, `fix/round2-review`).
 A pass after a budget stop was cut to one area's budget and told to carry on
 even when the writer had rejected or resolved every note the stopped pass

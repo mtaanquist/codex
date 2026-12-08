@@ -492,6 +492,29 @@ describe('the chapter pattern pass', () => {
 		for (const messages of reviews) expect(asked(messages)).toContain('Pattern note (Sighing)');
 	});
 
+	it('counts the edit a fix round staged before it failed', async () => {
+		// Scene 1's round stages its edit, then the request after it fails.
+		const { provider } = patternProvider((messages) => {
+			if (
+				isApply(messages) &&
+				messages.some((m) => m.role === 'tool') &&
+				asked(messages).includes(`(id: ${sceneIds[0]})`)
+			) {
+				throw new Error('Endpoint fell over.');
+			}
+		});
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter' },
+			{ provider }
+		);
+		expect(result.failures.some((f) => f.sceneId === sceneIds[0])).toBe(true);
+		const edits = await db.select({ id: reviewSuggestions.id }).from(reviewSuggestions);
+		expect(edits).toHaveLength(2);
+		// The pattern note and both edits, the failed round's included.
+		expect(result.notes).toBe(3);
+	});
+
 	it('asks for fixes against the scene as it reads now, and skips one deleted since', async () => {
 		// The writer edits one scene and deletes another while the survey runs.
 		const { provider, seen } = patternProvider(async (messages) => {
@@ -720,7 +743,13 @@ describe('the chapter pattern pass', () => {
 		expect(second.seen.some(isApply)).toBe(false);
 		expect(await db.select().from(reviewSuggestions)).toHaveLength(0);
 		const reviews = second.seen.filter((m) => !isSurvey(m) && !isApply(m));
-		for (const messages of reviews) expect(asked(messages)).not.toContain('Pattern note (Sighing)');
+		// Not carried as an open note; the scene it sits on lists it as resolved,
+		// so it is not raised again.
+		for (const messages of reviews) expect(asked(messages)).not.toContain('still open');
+		const onNoteScene = reviews.find((m) => asked(m).includes(`(id: ${sceneIds[0]})`));
+		expect(onNoteScene && asked(onNoteScene)).toContain(
+			'The writer rejected or resolved these earlier notes'
+		);
 	});
 });
 

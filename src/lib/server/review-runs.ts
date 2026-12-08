@@ -184,22 +184,7 @@ export async function adoptCappedRun(
 	return carryForward(db, row.state, opts.scope);
 }
 
-// The stopped-pass counts (see ReviewRunState.budgetStops) that still apply:
-// a scene rewritten since its stopped pass starts its count over, so its next
-// pass is a fresh one. Used when a run is picked up again, by a retry of the
-// same job or by a continuation.
-export async function currentBudgetStops(
-	db: Database,
-	state: ReviewRunState
-): Promise<Record<string, number>> {
-	const stopped = Object.keys(state.budgetStops ?? {});
-	const rewritten = stopped.length ? await editedSince(db, state, stopped) : new Set<string>();
-	return Object.fromEntries(
-		Object.entries(state.budgetStops ?? {}).filter(([id]) => !rewritten.has(id))
-	);
-}
-
-// The scenes among ids edited since their last pass read them. A scene with no
+// The completed scenes edited since their pass read them. A scene with no
 // recorded time (a row saved before they were kept) is taken as unedited.
 async function editedSince(
 	db: Database,
@@ -255,20 +240,21 @@ function resumable(state: ReviewRunState): boolean {
 	return !!state.carriedForward && (state.phase !== 'done' || !!state.aborted);
 }
 
-// A failed scene, and one the writer edited since its pass, leave the completed
-// list so the continuation reviews them again; their counts and messages go
-// with them. Notes the earlier pass left stay on the scene, and the next pass
-// is shown them so it does not repeat them.
+// A failed scene, one whose pass stopped at the tool-call limit, and one the
+// writer edited since its pass, leave the completed list so the continuation
+// reviews them again; their counts and messages go with them. Notes the earlier
+// pass left stay on the scene, and the next pass is shown them so it does not
+// repeat them. Keys an older row may carry (budgetStops) are dropped.
 async function carryForward(
 	db: Database,
 	state: ReviewRunState,
 	scope: string
 ): Promise<ReviewRunState> {
 	const failedScenes = new Set(state.failedScenes ?? []);
-	const kept = state.completed.filter((id) => !failedScenes.has(id));
+	const stoppedScenes = new Set(state.stoppedScenes ?? []);
+	const kept = state.completed.filter((id) => !failedScenes.has(id) && !stoppedScenes.has(id));
 	const edited = await editedSince(db, state, kept);
-	const redo = new Set([...failedScenes, ...edited]);
-	const budgetStops = await currentBudgetStops(db, state);
+	const redo = new Set([...failedScenes, ...stoppedScenes, ...edited]);
 	const reviewedAt = Object.fromEntries(
 		Object.entries(state.reviewedAt ?? {}).filter(([id]) => !redo.has(id))
 	);
@@ -276,7 +262,8 @@ async function carryForward(
 		...emptyReviewRun(),
 		scope,
 		completed: kept.filter((id) => !edited.has(id)),
-		reviewed: Math.max(0, state.reviewed - edited.size),
+		// A stopped scene counted as reviewed; a failed one did not.
+		reviewed: Math.max(0, state.reviewed - edited.size - stoppedScenes.size),
 		failed: Math.max(0, state.failed - failedScenes.size),
 		notes: state.notes,
 		// Scene failures only, for the scenes that stay done: the earlier run's
@@ -284,9 +271,6 @@ async function carryForward(
 		// one.
 		failures: state.failures.filter((failure) => failure.sceneId && !redo.has(failure.sceneId)),
 		...(Object.keys(reviewedAt).length ? { reviewedAt } : {}),
-		// The passes a scene that stopped on the tool budget has had, so its
-		// bound holds across the continuation.
-		...(Object.keys(budgetStops).length ? { budgetStops } : {}),
 		...(state.summariesRefreshed ? { summariesRefreshed: true } : {}),
 		// The pattern pass's surveys, notes, and fixed scenes, so a continued run
 		// neither pays for them again nor raises the same habits twice.

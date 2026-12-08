@@ -496,10 +496,8 @@ finished on the writer's current model and server (the same check as
   leave no notes on them, wraps each passage in `[Passage from ...]` and
   `[End of passage]` markers so a heading inside one cannot read as part of the
   task, and closes with `REVIEW_RELATED_END`, which restates the task.
-- A story run keeps what each scene was sent in memory (`RelatedRun`), so a
-  second or third pass after a budget stop in the same worker run does not embed
-  it again. A retry of the job or a continuation of the run starts with an empty
-  cache and embeds each scene it reviews once more.
+- Each scene pass embeds its scene once; a scene reviewed again by a retry or a
+  continuation is embedded again.
 - The request is recorded on the pass's meter and logged as embeddings usage. A
   failure, or the cap holding it back, leaves the passages out and the pass goes
   on (a held request leaves the meter at its cap, so the pass then stops as
@@ -1843,32 +1841,38 @@ next run over that scope even though it arrives with a new job id; only the
 newest run over the scope is looked at, it is adopted only if it was capped
 (or was itself a continuation of a capped run that threw or was cancelled
 before it finished), and it starts again with the whole ceiling, minus the
-scenes whose pass failed and those edited since their pass read them, which
-are reviewed again. A failure to read or adopt the earlier run fails the
+scenes whose pass failed or stopped at the tool-call limit and those edited
+since their pass read them, which are reviewed again. A failure to read or adopt the earlier run fails the
 attempt for pg-boss to retry rather than starting over.
 
-A scene pass that stops on the tool-call limit with notes staged is not done
-(#2187): the run reviews the scene again straight away, up to three passes in
-all (`MAX_BUDGET_PASSES`). The count is kept in the state (`budgetStops`) and
-the scene stays out of the completed list until it finishes, so a retry or a
-continuation that picks the run up part-way carries on with it under the same
-bound. A later pass is shown the notes still open on the scene and, while one
-from the stopped passes is still open, told the last pass ran out of lookups
-and to carry on with what it had not covered; if the writer has decided all of
-those, it gets the usual wording. It is also shown the notes the stopped passes
-staged that the writer has since rejected or resolved. The reviewed-at stamp
-is the first pass's for the whole sequence, and a retry or a continuation drops
-the count of a scene edited since then, so the bound is per edit: accepting one
-of the scene's suggestions and continuing starts the count over. A pass that
-stopped without staging anything, or a scene's third stopped pass, is reported
-as stopped early. A focused or full pass asks for 64 tool calls per area it
-checks (192 for a full review, under the gateway's 200); a later pass asks for
-one area's 64. The gateway takes the larger of that and the account limit L,
-so a full-review scene's worst case is max(192, L) + 2 x max(64, L) calls,
-halved under the minimal tool profile. Notes a scene pass staged before it
-threw (the spend cap, a cancel, a refusal, a provider failure) stay on the
-scene and count toward the run's total (`notesStagedBefore`); the consistency
-confirm rounds and the pattern fix rounds count them only at the spend cap.
+A scene gets one pass per run (#2187). A focused or full pass asks for 64 tool
+calls per area it checks (192 for a full review, under the gateway's 200); the
+gateway takes the larger of that and the account limit, halved under the
+minimal tool profile. A pass that stops on the tool-call limit is reported as
+stopped early, and the scene is recorded in the state (`stoppedScenes`); it
+stays in the completed list, like a failed scene, so a retry of the same job
+skips it, and a continuation takes it out and reviews it again in one fresh
+pass with the full limit. A run that finished without being capped is not
+continued, so its stopped scenes are reviewed by the next run, which reviews
+every scene. Earlier builds of the staging branch gave a stopped scene up to
+three passes in one run and kept a count in the state (`budgetStops`); a row
+that still carries it loads, and the key is ignored (its scenes were left out
+of the completed list, so a continuation reviews them).
+
+Every scene pass, inline or in a run, is shown the Assistant's notes on the
+scene so it does not repeat them: those still open (`openAssistantNotes`), and
+those the writer rejected or resolved (`turnedDownAssistantNotes`: rejected
+suggestions, and resolved threads the Assistant opened, by their first
+comment) staged within the last `REVIEW_RUN_RETENTION_DAYS` (30), the time a
+stopped run's progress is kept for a continuation. The bound is by age alone,
+so an edit to the scene, a failed pass, or a new run does not hide them; notes
+removed with "Clear review notes" are gone. With neither kind, the pass is told
+to say so in one comment if the scene is already strong. Notes a scene pass
+staged before it threw (the spend cap, a cancel, a refusal, a provider
+failure) stay on the scene and count toward the run's total
+(`notesStagedBefore`); so do those a pattern fix round staged before any
+error, and those the cross-scene confirm rounds staged before one failed
+(`keepNotesStagedBefore` carries the earlier rounds' count on the error).
 
 A copyedit capped
 under the key from before v3.21.3 (no categories in it) is not continued; it

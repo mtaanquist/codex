@@ -236,15 +236,6 @@ describe('a scene pass', () => {
 		expect(meter.spentUsd).toBeCloseTo(0.00001, 10);
 	});
 
-	it('asks the embeddings model once per scene in a run, however many passes', async () => {
-		const related = newRelatedRun();
-		await reviewScene({ related });
-		await reviewScene({ related, resumed: true });
-		expect(embedded).toHaveLength(1);
-		expect(seen).toHaveLength(2);
-		expect(userText(seen[1])).toContain('ELSEWHERE');
-	});
-
 	it('sends no passages when the index is not finished on the current model', async () => {
 		await saveEmbeddingsConfig(db, userId, { model: 'other-embed', mayClear: ['price'] });
 		await reviewScene();
