@@ -26,8 +26,9 @@ export type ScopeArc = {
 };
 
 // The arc to give for each character that has one the Assistant may read.
-// With a focus story in a series, a per-book arc for it wins (see bookArcs);
-// with none, a universe arc that reads a later book of its series is left out.
+// With a focus story in a series, a universe arc that reads a later book of
+// its series is left out, and the story's per-book arc (see bookArcs), if
+// any, is given in its place.
 export async function arcsInScope(
 	db: Database,
 	universeId: string,
@@ -104,7 +105,11 @@ export async function arcsInScope(
 		});
 	}
 	if (storyId) {
-		for (const [id, arc] of await bookArcs(db, universeId, characters, storyId)) {
+		// Only in place of a universe arc that is not given (one that reads a
+		// later book, say): a row left over for a book that no longer needs one
+		// never replaces an arc that is fine for it.
+		const without = characters.filter((c) => !out.has(c.id));
+		for (const [id, arc] of await bookArcs(db, universeId, without, storyId)) {
 			out.set(id, { ...arc, upToBook: true });
 		}
 	}

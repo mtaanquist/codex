@@ -88,6 +88,7 @@ const deps: GatewayDeps = { provider: stubProvider, http: noHttp };
 let userId: string;
 let universeId: string;
 let sagaId: string;
+let sideId: string;
 // Saga: one, two, three in reading order. Side: spin. Lone: in no series.
 let book: Record<'one' | 'two' | 'three' | 'spin' | 'lone', string>;
 let sceneOf: Record<string, string>;
@@ -159,6 +160,7 @@ beforeEach(async () => {
 	const side = await createSeries(db, userId, universeId, { title: 'Side', descriptionMd: null });
 	if (!saga?.ok || !side?.ok) throw new Error('series not made');
 	sagaId = saga.id;
+	sideId = side.id;
 	for (const id of [one, two, three]) await setStorySeries(db, userId, id, sagaId);
 	await setStorySeries(db, userId, spin, side.id);
 
@@ -354,6 +356,64 @@ describe('the Plan page', () => {
 		expect(await stale()).toBe(false);
 		await db.delete(characterBookArcs).where(eq(characterBookArcs.storyId, book.two));
 		expect(await stale()).toBe(true);
+	});
+});
+
+describe('series changes', () => {
+	async function stale() {
+		const [entity] = await db.select().from(characters).where(eq(characters.id, characterId));
+		return (await planArc(db, { kind: 'character', entity }))!.stale;
+	}
+
+	it('follows a story leaving a series', async () => {
+		await writeArcs();
+		await setStorySeries(db, userId, book.two, null);
+		expect(await stale()).toBe(true);
+		// Book two is in no series now, so the universe arc is right for it.
+		const two = await contextFor(book.two);
+		expect(two).toContain(UNIVERSE_ARC);
+		expect(two).not.toContain('up to this book');
+		await writeArcs();
+		expect(Object.keys(await bookArcs())).toEqual([book.one]);
+		expect(await stale()).toBe(false);
+	});
+
+	it('follows a story moving to another series', async () => {
+		await writeArcs();
+		await setStorySeries(db, userId, book.three, sideId);
+		expect(await stale()).toBe(true);
+		await writeArcs();
+		// Saga: one, two. Side: spin, three.
+		expect(Object.keys(await bookArcs()).sort()).toEqual([book.one, book.spin].sort());
+		expect(await stale()).toBe(false);
+		expect(await contextFor(book.spin)).toContain('Across the stories up to this book');
+		expect(await contextFor(book.two)).toContain(`Across the stories: ${UNIVERSE_ARC}`);
+	});
+
+	it('follows an earlier book going to the trash', async () => {
+		await writeArcs();
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, book.one));
+		expect(await stale()).toBe(true);
+		await writeArcs();
+		expect(Object.keys(await bookArcs())).toEqual([book.two]);
+		expect(await stale()).toBe(false);
+	});
+
+	it('never lets a left-over book arc replace a universe arc that is fine for the book', async () => {
+		// Mira is in books one and three; book two gets the arc of book one.
+		await db.delete(entityMentions).where(eq(entityMentions.sourceId, sceneOf[book.two]));
+		await writeArcs();
+		expect(Object.keys(await bookArcs()).sort()).toEqual([book.one, book.two].sort());
+		// Book two leaves the saga: the universe arc does not change, and is
+		// right for it now.
+		await setStorySeries(db, userId, book.two, null);
+		const two = await contextFor(book.two);
+		expect(two).toContain(`Across the stories: ${UNIVERSE_ARC}`);
+		expect(two).not.toContain('up to this book');
+		expect(await stale()).toBe(true);
+		await writeArcs();
+		expect(Object.keys(await bookArcs())).toEqual([book.one]);
+		expect(await stale()).toBe(false);
 	});
 });
 

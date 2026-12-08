@@ -1,6 +1,6 @@
 {
-	"id": "651167fa-0e39-4cb5-ae58-50c97b847006",
-	"prevId": "a18cf6b8-2c36-4fc7-b1fd-345577fd6bf5",
+	"id": "eb858233-572b-452c-a57e-64e2a52b8641",
+	"prevId": "eb6eacb1-bc4e-41e5-99da-5def5bee77e1",
 	"version": "7",
 	"dialect": "postgresql",
 	"tables": {
@@ -6887,7 +6887,13 @@
 				}
 			},
 			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
+			"uniqueConstraints": {
+				"series_id_universe_key": {
+					"name": "series_id_universe_key",
+					"nullsNotDistinct": false,
+					"columns": ["id", "universe_id"]
+				}
+			},
 			"policies": {},
 			"checkConstraints": {},
 			"isRLSEnabled": false
@@ -7435,15 +7441,6 @@
 					"onDelete": "no action",
 					"onUpdate": "no action"
 				},
-				"stories_series_id_series_id_fk": {
-					"name": "stories_series_id_series_id_fk",
-					"tableFrom": "stories",
-					"tableTo": "series",
-					"columnsFrom": ["series_id"],
-					"columnsTo": ["id"],
-					"onDelete": "set null",
-					"onUpdate": "no action"
-				},
 				"stories_browse_blocked_by_users_id_fk": {
 					"name": "stories_browse_blocked_by_users_id_fk",
 					"tableFrom": "stories",
@@ -7461,12 +7458,26 @@
 					"columnsTo": ["id"],
 					"onDelete": "set null",
 					"onUpdate": "no action"
+				},
+				"stories_series_universe_fk": {
+					"name": "stories_series_universe_fk",
+					"tableFrom": "stories",
+					"tableTo": "series",
+					"columnsFrom": ["series_id", "universe_id"],
+					"columnsTo": ["id", "universe_id"],
+					"onDelete": "no action",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {},
 			"uniqueConstraints": {},
 			"policies": {},
-			"checkConstraints": {},
+			"checkConstraints": {
+				"stories_series_position_check": {
+					"name": "stories_series_position_check",
+					"value": "\"stories\".\"series_id\" is null or \"stories\".\"position_in_series\" is not null"
+				}
+			},
 			"isRLSEnabled": false
 		},
 		"public.story_drafts": {

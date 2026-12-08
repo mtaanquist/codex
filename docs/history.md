@@ -25,9 +25,13 @@ reused), per-book arcs before the universe arc so a retry skips
 the current ones by hash, and deletes rows that no longer apply. The arc
 choice moved from `buildScopeEntities` to `arcsInScope` so `get_entity`
 (which now returns the arc, with an optional `storyId`) gives the same arc as
-context; in an in-app story session it falls back to the focus story. The
-Plan page's out-of-date mark also covers a missing or out-of-date per-book
-arc, so a series change that leaves the universe arc current still asks for a
+context; in an in-app story session it falls back to the focus story. A per-book arc
+is used only where the universe arc is not given, so a row left over after a
+series change never replaces an arc that is fine for the book. Every book's
+request is built in memory from one read of the character's scenes
+(`bookArcRequests`, `canonForBook`), so the Plan page does not scan once per
+book. The Plan page's out-of-date mark also covers a missing, out-of-date or
+left-over per-book arc, so a series change that leaves the universe arc current still asks for a
 refresh. An out-of-date per-book arc is sent labelled, like the universe arc,
 unless a story it read is muted or gone or is now a later book than the focus
 (a reorder); then the book has no arc until a refresh. A story-scoped enrich

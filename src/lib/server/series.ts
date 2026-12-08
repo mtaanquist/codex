@@ -411,32 +411,65 @@ export function seriesPlaceLine(place: SeriesPlace): string {
 	return `Book ${place.number} of ${place.of} in the series "${place.seriesTitle}"`;
 }
 
-/**
- * The live books, read by the Assistant, that come before a later book of
- * their series among these stories (the ones a character appears in, say),
- * in reading order. A book need not be among the stories itself: a book
- * between two the character appears in counts too.
- */
-export async function booksBeforeLastAppearance(
+export type OrderedStory = {
+	id: string;
+	seriesId: string | null;
+	// Out of the trash and read by the Assistant.
+	readable: boolean;
+};
+
+/** Every story of the universe, trashed ones too, in reading order. */
+export async function universeStoryOrder(
 	db: Database,
-	storyIds: string[]
-): Promise<string[]> {
-	if (storyIds.length === 0) return [];
-	const ids = sql`array[${sql.join(
-		storyIds.map((id) => sql`${id}`),
-		sql`, `
-	)}]::uuid[]`;
-	const result = await db.execute(sql`
-		select stories.id from stories
-		where stories.series_id is not null and stories.deleted_at is null
-			and not (stories.llm_config @> '{"enabled": false}'::jsonb)
-			and exists (
-				select 1 from stories later
-				where later.id = any(${ids}) and later.series_id = stories.series_id
-					and (later.position_in_series, later.created_at, later.id)
-						> (stories.position_in_series, stories.created_at, stories.id)
-			)
-		order by ${storyReadingOrder()}
-	`);
-	return result.rows.map((row) => (row as { id: string }).id);
+	universeId: string
+): Promise<OrderedStory[]> {
+	const rows = await db
+		.select({
+			id: stories.id,
+			seriesId: stories.seriesId,
+			readable: sql<boolean>`(${stories.deletedAt} is null and not (${stories.llmConfig} @> '{"enabled": false}'::jsonb))`
+		})
+		.from(stories)
+		.where(eq(stories.universeId, universeId))
+		.orderBy(storyReadingOrder());
+	return rows;
+}
+
+/**
+ * Whether a story is canon for the focus story: anything but a later book of
+ * its series. In memory, from universeStoryOrder: within a series the reading
+ * order is the order laterBookThan compares in.
+ */
+export function canonForBook(
+	order: OrderedStory[],
+	focusStoryId: string
+): (storyId: string) => boolean {
+	const rank = new Map(order.map((story, i) => [story.id, i]));
+	const focus = order.find((story) => story.id === focusStoryId);
+	const focusRank = rank.get(focusStoryId) ?? -1;
+	const seriesOf = new Map(order.map((story) => [story.id, story.seriesId]));
+	return (storyId) =>
+		!focus?.seriesId ||
+		seriesOf.get(storyId) !== focus.seriesId ||
+		(rank.get(storyId) ?? -1) <= focusRank;
+}
+
+/**
+ * The readable books that come before a later book of their series among
+ * these stories (the ones a character appears in, say), in reading order. A
+ * book need not be among the stories itself: a book between two the
+ * character appears in counts too.
+ */
+export function booksBeforeLastAppearance(order: OrderedStory[], storyIds: string[]): string[] {
+	const given = new Set(storyIds);
+	const lastIn = new Map<string, number>();
+	order.forEach((story, i) => {
+		if (story.seriesId && given.has(story.id)) lastIn.set(story.seriesId, i);
+	});
+	return order
+		.filter(
+			(story, i) =>
+				story.readable && story.seriesId !== null && i < (lastIn.get(story.seriesId) ?? -1)
+		)
+		.map((story) => story.id);
 }

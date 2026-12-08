@@ -1020,7 +1020,9 @@ the series, and other series, keep the universe-wide treatment. Per place:
 - A character arc spans the universe, so in a story's context an arc written
   from, or that would now read, a later book of the focus story's series is
   left out (`arcsInScope`, used by `buildScopeEntities`), like an out-of-date
-  arc that read a muted story. In its place goes the book's per-book arc
+  arc that read a muted story. In its place (and only when the universe arc
+  is not given, so a left-over row never replaces an arc that is fine for the
+  book) goes the book's per-book arc
   (`character_book_arcs`, #2300), written only from what is canon for the
   book (`arcRequests` with `canonFor`: every story but the later books of its
   series) and labelled "Across the stories up to this book". The arc job
@@ -1040,7 +1042,10 @@ the series, and other series, keep the universe-wide treatment. Per place:
   is used when no `storyId` is given) with `outOfDate` and `upToBook`; none
   where scene reads are confined to the focus story. The Plan page marks the
   arc out of date when a qualifying book's per-book arc is missing or out of
-  date, as well as when the universe arc is.
+  date, or a row is left over for a book that no longer qualifies, as well as
+  when the universe arc is. The job and the Plan page build every book's
+  request from one read of the character's scenes (`bookArcRequests`,
+  filtering with `canonForBook` over `universeStoryOrder` in memory).
 - A story-scoped entity enrich already reads only the focus story (its
   appearances, excerpts and related passages are all scoped to the story),
   so it cannot carry a later book into a book's suggested summary.
