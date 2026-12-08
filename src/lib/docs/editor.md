@@ -44,11 +44,11 @@ Write markdown and it styles in place: **bold** shows bold, # headings show larg
 
 The four alignment buttons set how the paragraphs under the selection sit on the page: left, centered, right, or justified. Alignment is written into the text as a small marker at the paragraph's start, like \center, so it travels with exports and shows correctly on reading pages, in EPUB, and in PDF. The marker dims in the editor; the left button removes it, so the paragraph follows the default alignment.
 
-Paragraphs without a marker use the default text alignment from your page setup (left unless you change it), set under Page setup on your account page or per story in its settings. The writing area's own font and line spacing are separate: set those under Editor on your account page, so you can write in one font on screen and export in another. The review screen's editor uses the same writing appearance.
+Paragraphs without a marker use the default text alignment from your page setup (left unless you change it), set under Page setup on your account page or per story in its settings. The writing area's own font and line spacing are separate: set those under Appearance > Editor on your account page, so you can write in one font on screen and export in another. The review screen's editor uses the same writing appearance.
 
 The two indent buttons beside them step the selected paragraphs in from the left and back out again (Ctrl+] and Ctrl+[). Like alignment, the indent is written as a marker (\indent) that rides with the text and shows everywhere, including exports.
 
-There are two ways to see your prose while you write, chosen under Editor behaviour on your account page (and per story in its settings):
+There are two ways to see your prose while you write, chosen under Editor behaviour on your account page (Appearance > Editor) (and per story in its settings):
 
 - **Rich text**, the default, hides the marks except on the line you are editing, so the page reads like formatted text.
 - **Markdown** keeps the formatting marks visible as you type.
@@ -68,7 +68,7 @@ The "..." (View options) button on the formatting bar opens two toggles that cha
 - **Show non-printing characters** shows spaces as a faint dot, paragraph breaks as a pilcrow, and soft line breaks as a return arrow. It is the quickest way to tell a real paragraph break from a soft line break.
 - **Show command markers** reveals the markers that ride in the prose, like \center and \indent. They are tucked away by default, so the page reads as the finished formatting; turn this on to see and edit them. (A marker also reappears on its own on the line you are editing.)
 
-Both toggles remember their setting, and you can also set them under Editor behaviour on your account page.
+Both toggles remember their setting, and you can also set them under Editor behaviour on your account page (Appearance > Editor).
 
 ## Reading and previewing the whole story
 

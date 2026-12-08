@@ -1,6 +1,6 @@
 # Self-hosting Codex
 
-This guide is for operators running their own Codex instance. The README has
+This guide is for operators running their own Codex site. The README has
 the quickstart; this goes deeper on configuration, the reverse proxy, email,
 storage, backups and restore, monitoring, and updates.
 
@@ -290,12 +290,12 @@ after which these routes answer 404.
 
 What a deployment needs for it to work:
 
-- **claude.ai and Claude Desktop need the instance reachable over public
+- **claude.ai and Claude Desktop need the site reachable over public
   HTTPS.** Both connect to a custom connector from Anthropic's servers, not
-  from the user's machine, so an instance on `localhost`, on a private
+  from the user's machine, so a site on `localhost`, on a private
   network, or behind a VPN cannot be reached by them. The same holds for any
   other app that connects from its vendor's servers. A tool that runs on the
-  same machine or network as Codex can connect to a private instance.
+  same machine or network as Codex can connect to a private site.
 - `ORIGIN` must be the public URL. The discovery documents, the consent page
   and the address shown to the user are all built from it.
 - The proxy must pass these paths through to the app unchanged, with the
@@ -1060,7 +1060,7 @@ in place yet.
   `127.0.0.1` only. Point a proxy on the same host at it, or see
   `APP_BIND` under Reverse proxy and TLS.
 - **An AI app cannot connect, or says the server cannot be reached.** The app
-  connects from its vendor's servers, so the instance must answer on a public
+  connects from its vendor's servers, so the site must answer on a public
   HTTPS address and `ORIGIN` must be that address. Open
   `<ORIGIN>/.well-known/oauth-protected-resource/api/mcp` from outside your
   network; it should return a small JSON document. A 404 there means connected

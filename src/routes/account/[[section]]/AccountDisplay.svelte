@@ -50,7 +50,7 @@
 
 <div class="admin-block">
 	<div class="admin-block-head">
-		<h2 class="admin-block-title">Appearance</h2>
+		<h2 class="admin-block-title">Theme and accent</h2>
 	</div>
 	<div class="settings-group">
 		<form

@@ -56,7 +56,7 @@
 			</div>
 		</div>
 
-		<nav class="admin-nav">
+		<nav class="admin-nav" aria-label="Site admin">
 			{#if data.health}
 				<div class="admin-nav-label">Site</div>
 				<a class="nav-item" class:active={active === 'overview'} href={sectionHref('overview')}>

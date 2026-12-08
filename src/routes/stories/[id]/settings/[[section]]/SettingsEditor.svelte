@@ -7,7 +7,7 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	// Mirrors the option labels on the account page's Editor behavior cards.
+	// Mirrors the option labels on the account page's Editor behaviour cards.
 	const AUTOCOMPLETE_LABELS: Record<string, string> = {
 		off: 'Off',
 		ghost: 'Inline ghost-text',
