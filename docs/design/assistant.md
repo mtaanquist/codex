@@ -278,12 +278,18 @@ up and ready (#2185): there is no setting of its own, it follows readiness.
 `reconcile-embeddings` every five minutes, for each universe
 `universesToAutoIndex` finds (a ready writer's live universe with scene text in
 a live, unmuted story of theirs, no `embedding_indexes` row, and not on the
-writer's deleted list, and only while that writer's candidates together come
-to at most `EMBED_CONFIRM_TOKENS`, counted as the estimate counts them; over
-that none start and each reads "Not indexed" until the writer indexes enough
-of them by hand, a rule kept in `autoIndexWithinTotal`), which covers a first
-scene and embeddings set up for
-universes written before; and `runImport` (`queueAutoIndex` in `jobs.ts`), so
+writer's deleted list; a rule kept in `autoIndexWithinTotal` then passes each
+candidate that alone is over `EMBED_CONFIRM_TOKENS`, which is claimed to wait
+for the writer as below and is left out of the total, and passes the others
+only while together they come to at most that, counted as the estimate counts
+them; over it none of those start and each reads "Not indexed" until the writer
+indexes enough of them by hand), which covers a first scene and embeddings set
+up for
+universes written before. Its cost each sweep: one query finds the candidates
+(stopping at each story's first scene with text), and only if there are any a
+second one reads every scene body of each candidate universe (length, the
+text check and the passage lookup), so a writer's universes are scanned in
+full only while some still wait for their first index; and `runImport` (`queueAutoIndex` in `jobs.ts`), so
 an imported book starts at once. The sweep alone would be enough; the import
 call only saves the wait. `startAutoIndex` adds the index row
 under the users row held `FOR SHARE` (giving up after two seconds, for the next
@@ -293,8 +299,7 @@ universe job with the estimate's settings as `expect` and `auto: true`. A
 universe with nothing left to read (a story moved in from an indexed universe
 keeps its passages) is claimed and queued all the same, and its job only
 records the index as finished, so the sweep does not meet it again. A first
-index that grew above `EMBED_CONFIRM_TOKENS` between the candidate query and
-the claim gets the row but no job, so it reads as `partial` with Continue,
+index above `EMBED_CONFIRM_TOKENS` gets the row but no job, so it reads as `partial` with Continue,
 which shows the estimate first (with nothing indexed yet: "Nothing indexed
 yet. Select Continue to start."), the same hand-back upkeep uses. The worker checks an `auto` job's size again before it runs (after the
 `expect` check, so a model change is reported as one) and hands it back the

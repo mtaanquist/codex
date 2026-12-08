@@ -464,11 +464,13 @@ this once per universe, and it shows in "Background jobs" with Stop like any
 other indexing. It skips stories you turned the Assistant off for and anything
 in the trash.
 
-Codex does not start indexing on its own when the universes still waiting for
-their first index would together send more than about 50,000 tokens. They read
-"Not indexed": select Index next to each one you want, and for a large one you
-first see the estimate. Once what is left is under that amount, Codex indexes
-the rest on its own.
+A universe large enough that indexing it would send more than about 50,000
+tokens is not started on its own: it reads "Nothing indexed yet", and selecting
+Continue shows the estimate before anything is sent. The smaller universes
+still waiting for their first index are not started on their own either when
+together they would send more than about 50,000 tokens. They read "Not
+indexed": select Index next to each one you want. Once what is left is under
+that amount, Codex indexes the rest on its own.
 
 If you stop an automatic index, or change your embeddings settings while it
 runs, the universe reads "Not finished", or "Nothing indexed yet" when it

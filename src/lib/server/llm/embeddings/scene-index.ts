@@ -74,13 +74,16 @@ function sceneStale(model: SQL, server: SQL): SQL {
 }
 
 // The writer's own live, unmuted stories, as `st`, in the scope.
+// A story, as `st`, the index may read: not in the trash, in a universe not in
+// the trash, and not muted for the Assistant.
+const READABLE_STORY = sql.raw(`st.deleted_at is null
+		and exists (select 1 from universes u where u.id = st.universe_id and u.deleted_at is null)
+		and coalesce(st.llm_config ->> 'enabled', '') <> 'false'`);
+
 function ownStories(userId: string, scope: IndexScope): SQL {
 	const where =
 		'storyId' in scope ? sql`st.id = ${scope.storyId}` : sql`st.universe_id = ${scope.universeId}`;
-	return sql`st.owner_id = ${userId} and ${where}
-		and st.deleted_at is null
-		and exists (select 1 from universes u where u.id = st.universe_id and u.deleted_at is null)
-		and coalesce(st.llm_config ->> 'enabled', '') <> 'false'`;
+	return sql`st.owner_id = ${userId} and ${where} and ${READABLE_STORY}`;
 }
 
 // The same, only where the writer has turned the index on.
@@ -722,21 +725,26 @@ export async function estimateEmbeddingIndex(
 // worker's sweep looks every few minutes, and an import asks at once. A
 // universe that has an index row (on, waiting for the writer, or stopped) or
 // whose index the writer deleted is left alone, so each universe starts on its
-// own at most once. Nothing starts on its own for a writer whose candidates
-// together would send more than a first index may without asking (see
+// own at most once. A universe that alone would send more than a first index
+// may without asking is claimed to wait for the writer (see startAutoIndex);
+// the rest start only while together they stay within that (see
 // autoIndexWithinTotal).
 
 // How long an automatic start waits on a writer's held users row, to settle
 // them or to claim a universe.
 const AUTO_LOCK_TIMEOUT_MS = 2_000;
 
-// The total rule, in one place: a writer's universes start on their own only
-// while what all of them would send together stays within what one first
-// index may send without asking. Over it, each waits for the writer's Index,
-// which shows the estimate when it is large; once what is left falls within
-// it (the writer indexed some), the rest start as usual.
-function autoIndexWithinTotal(estTokens: number): boolean {
-	return estTokens <= EMBED_CONFIRM_TOKENS;
+// The total rule, in one place. tokens are what each of a writer's candidate
+// universes would send. One that alone is over what a first index may send
+// without asking always passes: startAutoIndex claims it to wait for the
+// writer, so it leaves the candidates and does not count. The others pass only
+// while together they stay within that; over it, none start and each waits
+// for the writer's Index, and once what is left falls within it (the writer
+// indexed some), the rest start as usual.
+function autoIndexWithinTotal(tokens: number[]): boolean[] {
+	const small = (t: number) => t <= EMBED_CONFIRM_TOKENS;
+	const total = tokens.filter(small).reduce((sum, t) => sum + t, 0);
+	return tokens.map((t) => !small(t) || total <= EMBED_CONFIRM_TOKENS);
 }
 
 // Universes to index on their own now, each writer's in turn, at most limit:
@@ -778,35 +786,54 @@ export async function universesToAutoIndex(
 		ready.push({ user_id: row.id, ...stamp });
 	}
 	if (ready.length === 0) return [];
-	// Each candidate with the characters it would send, counted as
-	// estimateEmbeddingIndex counts them, on the writer's own model and server.
-	const { rows } = await db.execute<{ owner_id: string; universe_id: string; chars: string }>(sql`
-		select st.owner_id, st.universe_id,
-			coalesce(sum(length(s.body_md)) filter (
-				where ${sceneStale(sql.raw('cur.model'), sql.raw('cur.server'))}
-			), 0)::bigint as chars
-		from stories st
-		join jsonb_to_recordset(${JSON.stringify(ready)}::jsonb)
-			as cur(user_id uuid, model text, server text) on cur.user_id = st.owner_id
+	// The candidates first, which stops at each story's first scene with text;
+	// only theirs are then counted. Nothing is counted for a writer with none.
+	const { rows: todo } = await db.execute<{ owner_id: string; universe_id: string }>(sql`
+		select distinct st.owner_id, st.universe_id from stories st
 		join users usr on usr.id = st.owner_id
-		join scenes s on s.story_id = st.id and s.deleted_at is null and ${HAS_TEXT}
-		where st.deleted_at is null
-			and coalesce(st.llm_config ->> 'enabled', '') <> 'false'
-			and exists (select 1 from universes u where u.id = st.universe_id and u.deleted_at is null)
+		where st.owner_id = any(${`{${ready.map((w) => w.user_id).join(',')}}`}::uuid[])
+			and ${READABLE_STORY}
+			and exists (
+				select 1 from scenes s where s.story_id = st.id and s.deleted_at is null and ${HAS_TEXT}
+			)
 			and not exists (
 				select 1 from embedding_indexes ei
 				where ei.user_id = st.owner_id and ei.universe_id = st.universe_id
 			)
 			and not (${indexDeleted('usr.llm_config')} ? st.universe_id::text)
-		group by st.owner_id, st.universe_id
 	`);
-	const totals = new Map<string, number>();
-	for (const row of rows) {
-		totals.set(row.owner_id, (totals.get(row.owner_id) ?? 0) + Number(row.chars));
+	if (todo.length === 0) return [];
+	// What each would send, counted as estimateEmbeddingIndex counts it, on the
+	// writer's own model and server.
+	const stamps = new Map(ready.map((w) => [w.user_id, w]));
+	const pairs = todo.map((row) => ({ ...stamps.get(row.owner_id)!, universe_id: row.universe_id }));
+	const { rows: counted } = await db.execute<{
+		owner_id: string;
+		universe_id: string;
+		chars: string;
+	}>(sql`
+		select cur.user_id as owner_id, cur.universe_id, coalesce((
+			select sum(length(s.body_md)) from stories st
+			join scenes s on s.story_id = st.id and s.deleted_at is null and ${HAS_TEXT}
+			where st.owner_id = cur.user_id and st.universe_id = cur.universe_id
+				and ${READABLE_STORY}
+				and ${sceneStale(sql.raw('cur.model'), sql.raw('cur.server'))}
+		), 0)::bigint as chars
+		from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb)
+			as cur(user_id uuid, universe_id uuid, model text, server text)
+	`);
+	const byWriter = new Map<string, { owner_id: string; universe_id: string; tokens: number }[]>();
+	for (const row of counted) {
+		const list = byWriter.get(row.owner_id) ?? [];
+		list.push({ ...row, tokens: tokensForChars(Number(row.chars)) });
+		byWriter.set(row.owner_id, list);
 	}
 	const turn = new Map<string, number>();
-	return rows
-		.filter((row) => autoIndexWithinTotal(tokensForChars(totals.get(row.owner_id) ?? 0)))
+	return [...byWriter.values()]
+		.flatMap((list) => {
+			const pass = autoIndexWithinTotal(list.map((row) => row.tokens));
+			return list.filter((_, k) => pass[k]);
+		})
 		.filter((row) => !opts.universeId || row.universe_id === opts.universeId)
 		.sort((a, b) =>
 			a.owner_id === b.owner_id

@@ -275,20 +275,41 @@ describe('the sweep', () => {
 		expect(firstIndexes(sent)).toHaveLength(1);
 	});
 
-	it('does not start a large first index on its own', async () => {
+	it('leaves a large first index waiting for the writer, with its estimate', async () => {
 		await makeScene(storyId, LONG);
 		const { handlers, sent } = harness();
 		await handlers.reconcileEmbeddings();
 		expect(firstIndexes(sent)).toEqual([]);
 		expect(inputs).toEqual([]);
-		expect(await indexRow()).toBeNull();
+		expect((await indexRow())?.completedAt).toBeNull();
 		const [status] = await embeddingIndexStatus(db, userId);
-		expect(status).toMatchObject({ universeId, state: 'off', indexed: 0, scenes: 1 });
+		expect(status).toMatchObject({ universeId, state: 'partial', indexed: 0, scenes: 1 });
 		expect((await estimateEmbeddingIndex(db, userId, { universeId })).confirm).toBe(true);
 
-		// Later sweeps do not start it either.
+		// It stays waiting: later sweeps do not start it.
 		await handlers.reconcileEmbeddings();
 		expect(firstIndexes(sent)).toEqual([]);
+		expect(await universesToAutoIndex(db)).toEqual([]);
+	});
+
+	it('does not let a large universe hold up the small ones', async () => {
+		await makeScene(storyId, LONG);
+		const [small] = await db
+			.insert(universes)
+			.values({ ownerId: userId, name: 'Small' })
+			.returning({ id: universes.id });
+		const [smallStory] = await db
+			.insert(stories)
+			.values({ universeId: small.id, ownerId: userId, title: 'Small' })
+			.returning({ id: stories.id });
+		await makeScene(smallStory.id, 'The fire.');
+		const { handlers, sent } = harness();
+		await handlers.reconcileEmbeddings();
+		expect(firstIndexes(sent).map((s) => s.data.universeId)).toEqual([small.id]);
+		const states = new Map(
+			(await embeddingIndexStatus(db, userId)).map((s) => [s.universeId, s.state])
+		);
+		expect(states.get(universeId)).toBe('partial');
 	});
 
 	it('starts nothing when universes together are too large, until what is left fits', async () => {
@@ -645,6 +666,69 @@ describe('the sweep', () => {
 		expect(await deletedList()).toEqual([]);
 	});
 
+	it('gives up a claim on a users row held too long, adding no row', async () => {
+		await makeScene(storyId, 'The sea.');
+		const logs: string[] = [];
+		const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+			logs.push(String(line));
+		});
+		const holder = await pool.connect();
+		try {
+			await holder.query('begin');
+			await holder.query('select 1 from users where id = $1 for update', [userId]);
+			expect(await startAutoIndex(db, userId, universeId, async () => 'job')).toBe('skipped');
+		} finally {
+			await holder.query('rollback');
+			holder.release();
+			spy.mockRestore();
+		}
+		expect(await indexRow()).toBeNull();
+		expect(logs.some((line) => JSON.parse(line).event === 'embeddings.auto_index_busy')).toBe(true);
+	});
+
+	it("takes each writer's universes in turn, up to the limit", async () => {
+		const [other] = await db
+			.insert(users)
+			.values({
+				email: `o-${randomUUID()}@example.com`,
+				displayName: 'O',
+				passwordHash: 'x',
+				role: 'user'
+			})
+			.returning({ id: users.id });
+		await setUpEmbeddings(other.id);
+		async function universeWithText(owner: string, name: string) {
+			const [u] = await db
+				.insert(universes)
+				.values({ ownerId: owner, name })
+				.returning({ id: universes.id });
+			const [st] = await db
+				.insert(stories)
+				.values({ universeId: u.id, ownerId: owner, title: name })
+				.returning({ id: stories.id });
+			await makeScene(st.id, `The ${name}.`);
+			return u.id;
+		}
+		await makeScene(storyId, 'The sea.');
+		const mine = [
+			universeId,
+			await universeWithText(userId, 'Two'),
+			await universeWithText(userId, 'Three')
+		].sort();
+		const theirs = await universeWithText(other.id, 'Theirs');
+
+		const firsts = [
+			{ userId, universeId: mine[0] },
+			{ userId: other.id, universeId: theirs }
+		].sort((a, b) => a.userId.localeCompare(b.userId));
+		expect(await universesToAutoIndex(db, { limit: 2 })).toEqual(firsts);
+		expect(await universesToAutoIndex(db)).toEqual([
+			...firsts,
+			{ userId, universeId: mine[1] },
+			{ userId, universeId: mine[2] }
+		]);
+	});
+
 	it('keeps two writers apart', async () => {
 		await makeScene(storyId, 'The sea.');
 		const [other] = await db
@@ -910,7 +994,7 @@ describe('an import', () => {
 		expect(row.completedAt).toBeNull();
 	});
 
-	it('does not start a long book on its own', async () => {
+	it('leaves a long book waiting for the writer', async () => {
 		const [fresh] = await db
 			.insert(universes)
 			.values({ ownerId: userId, name: 'Long' })
@@ -918,7 +1002,7 @@ describe('an import', () => {
 		await runImport(db, { id: fresh.id, ownerId: userId }, plan(LONG));
 		expect(await queuedFor(userId)).toEqual([]);
 		const status = (await embeddingIndexStatus(db, userId)).find((s) => s.universeId === fresh.id);
-		expect(status?.state).toBe('off');
+		expect(status?.state).toBe('partial');
 	});
 
 	it('starts nothing when settling the writer times out, and the sweep picks it up later', async () => {
