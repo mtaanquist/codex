@@ -648,6 +648,33 @@ describe('the sweep', () => {
 		expect(await indexRow()).toBeNull();
 	});
 
+	it("runs as the writer's when they select Index right after the worker found no row", async () => {
+		await makeScene(storyId, 'The sea.');
+		const sweep = harness();
+		await sweep.handlers.reconcileEmbeddings();
+		// Delete index lands before the claim is read, and the writer's Index
+		// right after, joining the job that is already active.
+		const racing = new Proxy(db, {
+			get(target, key, receiver) {
+				if (key !== 'execute') return Reflect.get(target, key, receiver);
+				return async (query: Parameters<Database['execute']>[0]) => {
+					if (!JSON.stringify(query).includes('as unchanged from embedding_indexes')) {
+						return target.execute(query);
+					}
+					await removeEmbeddingIndex(db, userId, universeId);
+					const result = await target.execute(query);
+					await enableEmbeddingIndex(db, userId, universeId);
+					return result;
+				};
+			}
+		});
+		const { handlers, completed } = harness(racing);
+		await handlers.embeddingsIndex([job(firstIndexes(sweep.sent)[0].data)]);
+		expect(completed).toEqual([]);
+		expect(inputs.flat().length).toBeGreaterThan(0);
+		expect((await indexRow())?.completedAt).not.toBeNull();
+	});
+
 	it('keeps a universe deleted when Delete index lands between its claim and its queue', async () => {
 		await makeScene(storyId, 'The sea.');
 		let queuedJob: AutoIndexJob | null = null;
@@ -936,6 +963,43 @@ describe('universes held back by the total', () => {
 			state: 'off',
 			held: false
 		});
+	});
+
+	it('are forgotten once the writer has no candidates left', async () => {
+		await makeScene(storyId, half);
+		await universeWithText(userId, 'Second', half);
+		const { handlers, sent } = harness();
+		await handlers.reconcileEmbeddings();
+		expect((await llmConfigOf(userId)).embeddingAutoIndexHeld).toHaveLength(2);
+		// Both universes emptied: they stay listed, but nothing waits now.
+		await db.update(scenes).set({ deletedAt: new Date() });
+		await handlers.reconcileEmbeddings();
+		expect(firstIndexes(sent)).toEqual([]);
+		expect((await llmConfigOf(userId)).embeddingAutoIndexHeld).toBeUndefined();
+		const status = await embeddingIndexStatus(db, userId);
+		expect(status.map((s) => [s.state, s.held])).toEqual([
+			['off', false],
+			['off', false]
+		]);
+	});
+
+	it('drop a value stored before the ids were kept', async () => {
+		const stored = async () =>
+			pool.query(
+				`update users set llm_config = llm_config || '{"embeddingAutoIndexHeld": "0f3a"}' where id = $1`,
+				[userId]
+			);
+		const { handlers, sent } = harness();
+		// With no candidates.
+		await stored();
+		await handlers.reconcileEmbeddings();
+		expect((await llmConfigOf(userId)).embeddingAutoIndexHeld).toBeUndefined();
+		// With candidates that all start.
+		await stored();
+		await makeScene(storyId, 'The sea.');
+		await handlers.reconcileEmbeddings();
+		expect(firstIndexes(sent)).toHaveLength(1);
+		expect((await llmConfigOf(userId)).embeddingAutoIndexHeld).toBeUndefined();
 	});
 });
 

@@ -324,7 +324,12 @@ the account page moves `created_at` (`enableEmbeddingIndex`), and the writer's
 job cancels an automatic one still waiting (`queueEmbeddingsIndex`); one that
 already started, or slipped past the cancel, sees the moved row and runs as the
 writer's, with no further check. A row that is gone (Delete index since the
-worker looked) stops the job with a reason, so it sends nothing. Otherwise,
+worker looked) stops the job with a reason, so it sends nothing; the worker
+reads the row once more just before stopping, and runs the job as the writer's
+if Index put it back meanwhile (their job joins the active one and they are
+told it carries on). A known limit: an Index that lands between that last read
+and the stop still sees "carries on" while the job stops, and the universe then
+reads `partial` with Continue. Otherwise,
 after the `expect` check (so a model change is reported as one), it hands the
 universe back as `partial` when the writer turned the setting off since, or a
 long story landed and it is now above `EMBED_CONFIRM_TOKENS`, settling the job

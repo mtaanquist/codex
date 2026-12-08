@@ -788,17 +788,21 @@ export async function universesToAutoIndex(
 		id: string;
 		llm_config: unknown;
 		held: string[] | null;
+		has_held: boolean;
 	}>(sql`
-		select usr.id, ${STAMP_CONFIG} as llm_config, ${heldJson('usr.llm_config')} as held
+		select usr.id, ${STAMP_CONFIG} as llm_config, ${heldJson('usr.llm_config')} as held,
+			usr.llm_config ? ${AUTO_INDEX_HELD_KEY}::text as has_held
 		from users usr
 		where usr.llm_config -> 'embeddings' ->> 'enabled' = 'true'
 			and usr.llm_config -> 'embeddings' ->> 'autoIndex' = 'true'
 			${opts.userId ? sql`and usr.id = ${opts.userId}` : sql``}
 	`);
-	const ready = new Map<string, Stamp & { held: string[] | null }>();
+	// hasHeld: the key is there at all, so an old value that is not a list of
+	// ids (a hash, before the ids were kept) is cleared too.
+	const ready = new Map<string, Stamp & { held: string[] | null; hasHeld: boolean }>();
 	for (const row of writers) {
 		const stamp = currentStamp(row.llm_config);
-		if (stamp) ready.set(row.id, { ...stamp, held: row.held });
+		if (stamp) ready.set(row.id, { ...stamp, held: row.held, hasHeld: row.has_held });
 	}
 	if (ready.size === 0) return [];
 	// The candidates first, which stops at each story's first scene with text;
@@ -820,6 +824,11 @@ export async function universesToAutoIndex(
 	const candidates = new Map<string, string[]>();
 	for (const row of todo) {
 		candidates.set(row.owner_id, [...(candidates.get(row.owner_id) ?? []), row.universe_id]);
+	}
+	// A writer with no candidates left holds nothing back, so their last held
+	// set (universes since emptied, trashed or muted) is forgotten.
+	for (const [owner, { hasHeld }] of ready) {
+		if (hasHeld && !candidates.has(owner)) await recordHeld(db, owner, null);
 	}
 	for (const [owner, ids] of candidates) {
 		if (sameSet(ids, ready.get(owner)!.held)) candidates.delete(owner);
@@ -857,8 +866,8 @@ export async function universesToAutoIndex(
 		const pass = autoIndexWithinTotal(list.map((row) => row.tokens));
 		passed.push(...list.filter((_, k) => pass[k]));
 		const held = list.filter((_, k) => !pass[k]).map((row) => row.universe_id);
-		const was = ready.get(owner)!.held;
-		if (held.length > 0 ? !sameSet(held, was) : was !== null) {
+		const was = ready.get(owner)!;
+		if (held.length > 0 ? !sameSet(held, was.held) : was.hasHeld) {
 			await recordHeld(db, owner, held.length > 0 ? held : null);
 		}
 	}
@@ -1007,6 +1016,9 @@ export async function startAutoIndex(
 	return 'queued';
 }
 
+// What autoIndexHeldBack gives when the index row is gone.
+export const AUTO_INDEX_GONE = 'The index was deleted before this started.';
+
 // Why a queued automatic first index should not run after all, or null to run
 // it. An index row that is gone (Delete index since the worker looked) stops
 // it. Once the writer has selected Index or Continue on the universe since it
@@ -1025,7 +1037,7 @@ export async function autoIndexHeldBack(
 		select created_at = ${job.autoClaimedAt}::timestamptz as unchanged from embedding_indexes
 		where user_id = ${userId} and universe_id = ${universeId}
 	`);
-	if (claim.length === 0) return 'The index was deleted before this started.';
+	if (claim.length === 0) return AUTO_INDEX_GONE;
 	if (!claim[0].unchanged) return null;
 	const now = await embeddingsSettings(db, userId);
 	if (!now.ready || (job.expect && expectChanged(job.expect, now))) return null;
