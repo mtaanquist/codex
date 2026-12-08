@@ -323,8 +323,10 @@ describe('review categories', () => {
 			NO_LANGUAGE,
 			numerals
 		);
-		expect(message).toContain('and numbers (as the house style sets them) styled one way');
-		expect(message).toContain('numbers as numerals');
+		expect(message).toContain(
+			'- Consistency: hyphenation and capitalization styled one way throughout, and numbers styled as the house style sets them.'
+		);
+		expect(message).toContain('numerals for counts, ages and measures');
 	});
 
 	it('a subset names every chosen category and only those', () => {

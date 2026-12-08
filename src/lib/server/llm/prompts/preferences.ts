@@ -16,6 +16,10 @@ export function checks(setting: PreferenceSetting, habit: HabitCheck): boolean {
 	return !setting.leaveAlone.includes(habit);
 }
 
+// Where a numerals style still spells a number out, so a check does not flag
+// "the one who left" or "a thousand times".
+const NUMERAL_LIMITS = '(not "one" as a pronoun, in set phrases, or opening a sentence)';
+
 const HOUSE_STYLE_PHRASES: { [K in HouseStyleKey]: Record<string, string> } = {
 	quoteMarks: {
 		double: 'double quotation marks for dialogue ("Like this.")',
@@ -37,13 +41,15 @@ const HOUSE_STYLE_PHRASES: { [K in HouseStyleKey]: Record<string, string> } = {
 		other: 'narration other than first or third person, as the text sets it'
 	},
 	numbers: {
-		'to-hundred': 'numbers up to one hundred spelled out, numerals above',
-		dialogue: 'numbers spelled out in dialogue, numerals in the narration',
-		numerals: 'numbers as numerals'
+		'to-hundred':
+			'numbers up to one hundred and round numbers spelled out, other numbers and years as numerals',
+		dialogue: `numbers spelled out in dialogue, numerals for counts, ages and measures in the narration ${NUMERAL_LIMITS}`,
+		numerals: `numerals for counts, ages and measures ${NUMERAL_LIMITS}`
 	},
 	dashes: {
 		'em-closed': 'an em dash with no spaces for breaks and interrupted speech',
-		'en-spaced': 'an en dash with a space either side for breaks and interrupted speech'
+		'en-spaced':
+			'an en dash with a space either side for breaks and interrupted speech (no space before a closing quote mark)'
 	},
 	ellipses: {
 		dots: 'ellipses as three periods (...)',

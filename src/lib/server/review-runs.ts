@@ -47,14 +47,6 @@ export function reviewScopeKey(input: ScopeInput): string {
 	return input.patterns ? `${base}:patterns-${input.patterns}` : base;
 }
 
-// A short hash of the settings a review's prompts read: the story language,
-// the Assistant preferences (the style sheet among them) each pass states (see storyReviewSettingsKey for
-// which), the story's style notes for a pass that reads the wording (null
-// otherwise, so changing them does not restart a lore-only review), and the
-// native language only where the prompts hint at it (see readsNative). Kept
-// on the run state rather than in the scope key, so the queue still holds one
-// job per scope, and compared when a capped run is adopted: a changed setting
-// starts a fresh run instead of carrying the old notes forward as done.
 // The house-style keys every key has listed, set or not. A key added since
 // (#2273) is listed only when set, so a run made before it existed keeps its
 // key.
@@ -66,6 +58,14 @@ const FIRST_HOUSE_STYLE_KEYS: readonly string[] = [
 	'narration'
 ];
 
+// A short hash of the settings a review's prompts read: the story language,
+// the Assistant preferences (the style sheet among them) each pass states (see storyReviewSettingsKey for
+// which), the story's style notes for a pass that reads the wording (null
+// otherwise, so changing them does not restart a lore-only review), and the
+// native language only where the prompts hint at it (see readsNative). Kept
+// on the run state rather than in the scope key, so the queue still holds one
+// job per scope, and compared when a capped run is adopted: a changed setting
+// starts a fresh run instead of carrying the old notes forward as done.
 export function reviewSettingsKey(
 	language: LanguageSetting,
 	preferences: PreferenceSetting | null,
