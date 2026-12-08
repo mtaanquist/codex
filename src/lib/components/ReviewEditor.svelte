@@ -214,6 +214,9 @@
 	// the new text; otherwise the save check reports the difference.
 	// replacements carries the author's own wording for an edit accepted with
 	// changes (the guided pass's Edit), keyed by suggestion id.
+	// An edit already decided (one put back or reworded after its accept) has
+	// no mark to apply at, so only the server's text is taken, and only when
+	// nothing typed here is waiting; otherwise the save check reports it.
 	export function applyAccepted(
 		ids: string[],
 		accepted: { bodyMd: string; baseHash: string } | null = null,

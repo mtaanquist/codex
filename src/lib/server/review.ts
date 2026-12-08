@@ -18,6 +18,7 @@ import {
 	type AnyColumn,
 	type SQL
 } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { clientDisplayName } from '../mcp-access.ts';
 import type { Database } from './auth.ts';
 import {
@@ -1049,6 +1050,10 @@ export type SuggestionView = {
 	followsId: string | null;
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
+	// The writer can change their mind: an accepted edit whose landing was
+	// recorded (see reviseAcceptedSuggestion), or a rejected pattern-note edit
+	// (see reopenRejectedSuggestion).
+	reopenable: boolean;
 	createdAt: Date;
 	decidedAt: Date | null;
 };
@@ -1078,6 +1083,25 @@ function decidedAnchor(
 	return at.end <= currentText.length ? at : null;
 }
 
+// Where an accepted edit's replacement now sits, found from the revision its
+// accept recorded and the offset it landed at: exactly, unlike decidedAnchor.
+// A removal leaves nothing to mark.
+function landedAnchor(
+	mapper: AnchorMapper,
+	landed: { body: string; start: number },
+	currentText: string,
+	replacement: string
+): { start: number; end: number } | null {
+	if (replacement === '') return null;
+	return placeSuggestion(
+		mapper,
+		landed.body,
+		currentText,
+		landed.start,
+		landed.start + replacement.length
+	);
+}
+
 // The mapper is shared with listThreads when both run for the same story, so
 // each scene revision is diffed once for the whole page rather than once per
 // thread and once per suggestion.
@@ -1091,10 +1115,12 @@ export async function listSuggestions(
 	// that wants a few should not pay for the whole story's.
 	only?: { id: string } | { patternThreadId: string }
 ): Promise<SuggestionView[]> {
+	const applied = alias(revisions, 'applied_revision');
 	const rows = await db
 		.select({
 			suggestion: reviewSuggestions,
 			baseBody: revisions.bodyMd,
+			appliedBody: applied.bodyMd,
 			currentBody: scenes.bodyMd,
 			reviewerName: reviewers.displayName,
 			ownerName: users.displayName
@@ -1102,6 +1128,13 @@ export async function listSuggestions(
 		.from(reviewSuggestions)
 		.innerJoin(scenes, eq(reviewSuggestions.sceneId, scenes.id))
 		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.leftJoin(
+			applied,
+			and(
+				eq(reviewSuggestions.appliedRevisionId, applied.id),
+				eq(reviewSuggestions.status, 'accepted')
+			)
+		)
 		.leftJoin(reviewers, eq(reviewSuggestions.reviewerId, reviewers.id))
 		.leftJoin(users, eq(reviewSuggestions.authorUserId, users.id))
 		.where(
@@ -1118,23 +1151,32 @@ export async function listSuggestions(
 		? await assistantDisplayName(db, storyId)
 		: 'Assistant';
 	// Compared up front, letting the server answer others between pairs.
-	await mapper.prepare(rows.map((row) => [row.baseBody, row.currentBody] as [string, string]));
+	await mapper.prepare(
+		rows.map((row) => [row.appliedBody ?? row.baseBody, row.currentBody] as [string, string])
+	);
 	return rows.map((row) => {
-		const { rangeStart, rangeEnd } = row.suggestion;
+		const { rangeStart, rangeEnd, appliedStart } = row.suggestion;
+		// Where an accept that recorded its landing put the replacement.
+		const landed =
+			row.appliedBody !== null && appliedStart !== null
+				? { body: row.appliedBody, start: appliedStart }
+				: null;
 		// A pending suggestion anchors to where it would apply; a decided one
 		// anchors to where it now sits, so the Done view can point at it.
 		const anchor =
 			row.suggestion.status === 'pending'
 				? placeSuggestion(mapper, row.baseBody, row.currentBody, rangeStart, rangeEnd)
-				: decidedAnchor(
-						mapper,
-						row.suggestion.status,
-						row.baseBody,
-						row.currentBody,
-						rangeStart,
-						rangeEnd,
-						row.suggestion.replacement
-					);
+				: landed
+					? landedAnchor(mapper, landed, row.currentBody, row.suggestion.replacement)
+					: decidedAnchor(
+							mapper,
+							row.suggestion.status,
+							row.baseBody,
+							row.currentBody,
+							rangeStart,
+							rangeEnd,
+							row.suggestion.replacement
+						);
 		const isOwner = row.suggestion.authorUserId !== null;
 		const isAssistant = row.suggestion.assistant;
 		const mine = viewer
@@ -1164,7 +1206,9 @@ export async function listSuggestions(
 				anchor?.start ??
 				(row.suggestion.status === 'pending'
 					? null
-					: mapper.point(row.baseBody, row.currentBody, rangeStart)),
+					: landed
+						? mapper.point(landed.body, row.currentBody, landed.start)
+						: mapper.point(row.baseBody, row.currentBody, rangeStart)),
 			...(row.suggestion.status === 'pending' &&
 			anchor === null &&
 			mapper.unchecked(row.baseBody, row.currentBody, rangeStart, rangeEnd)
@@ -1173,6 +1217,10 @@ export async function listSuggestions(
 			patternThreadId: row.suggestion.patternThreadId,
 			followsId: row.suggestion.followsSuggestionId,
 			reason: row.suggestion.reason,
+			reopenable:
+				row.suggestion.status === 'accepted'
+					? row.suggestion.appliedRevisionId !== null
+					: row.suggestion.status === 'rejected' && row.suggestion.patternThreadId !== null,
 			createdAt: row.suggestion.createdAt,
 			decidedAt: row.suggestion.decidedAt
 		};
@@ -1932,9 +1980,14 @@ export async function decideSuggestion(
 			// Record the revision in the same transaction so the body change and
 			// its snapshot commit together; a failure here rolls the accept back
 			// rather than leaving an unsnapshotted edit.
-			await recordRevision(tx, 'scene', row.scene.id, newBody, 'suggestion', {
+			const revision = await recordRevision(tx, 'scene', row.scene.id, newBody, 'suggestion', {
 				label: revisionLabel
 			});
+			// Where the replacement landed, so the accept can be reopened.
+			await tx
+				.update(reviewSuggestions)
+				.set({ appliedRevisionId: revision.id ?? null, appliedStart: anchor.start })
+				.where(eq(reviewSuggestions.id, suggestionId));
 			return { ok: true, newBody, baseHash: textHash(scene.bodyMd) };
 		}
 	);
@@ -1945,6 +1998,194 @@ export async function decideSuggestion(
 		bodyMd: applied.newBody,
 		baseHash: applied.baseHash
 	};
+}
+
+export const PASSAGE_CHANGED_SINCE_ACCEPT =
+	'This passage has changed since you accepted it. Edit it in the manuscript instead.';
+export const ACCEPTED_BEFORE_REOPEN =
+	'This change was accepted before changes could be reopened. Edit it in the manuscript instead.';
+
+// The author changing their mind about an accepted edit: putting back the
+// original (undo), or using other wording. The accepted text is found again
+// from where the accept left it (applied_revision_id and applied_start),
+// mapped onto the scene as it now reads, and must still read exactly as
+// accepted: anything the writer typed into it since is never overwritten,
+// and the change is refused instead. Undo leaves the edit rejected, as that
+// is now the writer's answer; new wording keeps it accepted with the wording
+// that is in the text. Rewording is held to a pattern note's edits, as in
+// decideSuggestion. Locks as an accept does: the scene, then the edit.
+//
+// seen is the stamp of the replacement the writer was shown, so a second
+// change sent from a stale page is refused rather than applied on top of the
+// first.
+export async function reviseAcceptedSuggestion(
+	db: Database,
+	userId: string,
+	storyId: string,
+	suggestionId: string,
+	change: { undo: true } | { wording: string },
+	seen?: string,
+	mapper: AnchorMapper = createAnchorMapper(WRITER_DIFF_BUDGET)
+): Promise<
+	{ ok: true; sceneId: string; bodyMd: string; baseHash: string } | { ok: false; reason: string }
+> {
+	const [row] = await db
+		.select({
+			suggestion: reviewSuggestions,
+			baseBody: revisions.bodyMd,
+			ownerId: stories.ownerId
+		})
+		.from(reviewSuggestions)
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.innerJoin(stories, eq(reviewSuggestions.storyId, stories.id))
+		.where(
+			and(
+				eq(reviewSuggestions.id, suggestionId),
+				eq(reviewSuggestions.storyId, storyId),
+				storyIsLive()
+			)
+		);
+	if (!row || row.ownerId !== userId) {
+		return { ok: false, reason: 'That suggestion does not exist.' };
+	}
+	if ('wording' in change) {
+		if (!row.suggestion.patternThreadId) {
+			return { ok: false, reason: 'Only the edits of a pattern note can be reworded here.' };
+		}
+		if (change.wording.length > MAX_REPLACEMENT_LENGTH) {
+			return { ok: false, reason: 'That suggestion is too long.' };
+		}
+		if (!change.wording.trim()) {
+			return { ok: false, reason: 'Write the wording to use, or put back the original.' };
+		}
+	}
+	const sceneId = row.suggestion.sceneId;
+	const original = row.baseBody.slice(row.suggestion.rangeStart, row.suggestion.rangeEnd);
+
+	return await db.transaction(async (tx) => {
+		const [scene] = await tx
+			.select({ bodyMd: scenes.bodyMd })
+			.from(scenes)
+			.where(eq(scenes.id, sceneId))
+			.for('update');
+		if (!scene) return { ok: false, reason: 'That scene does not exist.' };
+		const [current] = await tx
+			.select({
+				status: reviewSuggestions.status,
+				replacement: reviewSuggestions.replacement,
+				appliedRevisionId: reviewSuggestions.appliedRevisionId,
+				appliedStart: reviewSuggestions.appliedStart
+			})
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.id, suggestionId))
+			.for('update');
+		if (!current || current.status !== 'accepted') {
+			return { ok: false, reason: 'Only an accepted change can be put back or reworded.' };
+		}
+		if (seen !== undefined && suggestionStamp(current.replacement) !== seen) {
+			return { ok: false, reason: SUGGESTION_CHANGED };
+		}
+		if (current.appliedRevisionId === null || current.appliedStart === null) {
+			return { ok: false, reason: ACCEPTED_BEFORE_REOPEN };
+		}
+		if ('wording' in change && change.wording === current.replacement) {
+			return { ok: false, reason: 'That is already the wording in the text.' };
+		}
+		const [applied] = await tx
+			.select({ bodyMd: revisions.bodyMd })
+			.from(revisions)
+			.where(eq(revisions.id, current.appliedRevisionId));
+		const start = current.appliedStart;
+		const end = start + current.replacement.length;
+		if (!applied || applied.bodyMd.slice(start, end) !== current.replacement) {
+			return { ok: false, reason: PASSAGE_CHANGED_SINCE_ACCEPT };
+		}
+		// placeSuggestion holds the span to exactly the accepted text, so typing
+		// inside it refuses the change. Typing glued to either edge ("swift" made
+		// "swiftest") is an edit of the same words, so the characters either side
+		// must still be the ones the accept left there.
+		const anchor = placeSuggestion(mapper, applied.bodyMd, scene.bodyMd, start, end);
+		const edgesKept =
+			anchor !== null &&
+			scene.bodyMd.charAt(anchor.start - 1) === applied.bodyMd.charAt(start - 1) &&
+			scene.bodyMd.charAt(anchor.end) === applied.bodyMd.charAt(end);
+		if (!anchor || !edgesKept) {
+			return {
+				ok: false,
+				reason:
+					!anchor && mapper.unchecked(applied.bodyMd, scene.bodyMd, start, end)
+						? NOT_CHECKED
+						: PASSAGE_CHANGED_SINCE_ACCEPT
+			};
+		}
+		// The original as the scene now counts line breaks.
+		const insert =
+			'undo' in change ? (scene.bodyMd.includes('\r') ? original : toLf(original)) : change.wording;
+		const newBody = scene.bodyMd.slice(0, anchor.start) + insert + scene.bodyMd.slice(anchor.end);
+		await tx
+			.update(scenes)
+			.set({ bodyMd: newBody, wordCount: wordCount(newBody) })
+			.where(eq(scenes.id, sceneId));
+		await remapMarkerAnchors(tx, sceneId, scene.bodyMd, newBody);
+		const revision = await recordRevision(tx, 'scene', sceneId, newBody, 'suggestion');
+		await tx
+			.update(reviewSuggestions)
+			.set(
+				'undo' in change
+					? {
+							status: 'rejected',
+							decidedByUserId: userId,
+							decidedAt: sql`now()`,
+							appliedRevisionId: null,
+							appliedStart: null
+						}
+					: {
+							replacement: change.wording,
+							decidedByUserId: userId,
+							decidedAt: sql`now()`,
+							appliedRevisionId: revision.id ?? null,
+							appliedStart: anchor.start
+						}
+			)
+			.where(eq(reviewSuggestions.id, suggestionId));
+		return { ok: true, sceneId, bodyMd: newBody, baseHash: textHash(scene.bodyMd) };
+	});
+}
+
+// A rejected edit of a pattern note back to pending, so the guided pass offers
+// it again. Nothing in the text changes: a rejection left it alone.
+export async function reopenRejectedSuggestion(
+	db: Database,
+	userId: string,
+	storyId: string,
+	suggestionId: string
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+	const [row] = await db
+		.select({ suggestion: reviewSuggestions, ownerId: stories.ownerId })
+		.from(reviewSuggestions)
+		.innerJoin(stories, eq(reviewSuggestions.storyId, stories.id))
+		.where(
+			and(
+				eq(reviewSuggestions.id, suggestionId),
+				eq(reviewSuggestions.storyId, storyId),
+				storyIsLive()
+			)
+		);
+	if (!row || row.ownerId !== userId) {
+		return { ok: false, reason: 'That suggestion does not exist.' };
+	}
+	if (!row.suggestion.patternThreadId) {
+		return { ok: false, reason: 'Only the edits of a pattern note can be reopened here.' };
+	}
+	const reopened = await db
+		.update(reviewSuggestions)
+		.set({ status: 'pending', decidedByUserId: null, decidedAt: null })
+		.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.status, 'rejected')))
+		.returning({ id: reviewSuggestions.id });
+	if (reopened.length === 0) {
+		return { ok: false, reason: 'Only a rejected change can be reopened.' };
+	}
+	return { ok: true };
 }
 
 // The most suggestions one bulk decision takes. A scene rarely holds more

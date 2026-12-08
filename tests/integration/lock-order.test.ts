@@ -70,7 +70,11 @@ import {
 	type SceneReplacement
 } from '../../src/lib/server/story-replace';
 import { recordRevision, restoreRevision } from '../../src/lib/server/revisions';
-import { createSuggestion, decideSuggestion } from '../../src/lib/server/review';
+import {
+	createSuggestion,
+	decideSuggestion,
+	reviseAcceptedSuggestion
+} from '../../src/lib/server/review';
 import {
 	newStoryFromDraft,
 	replaceCover,
@@ -376,6 +380,7 @@ const made = {
 	sceneDraftId: '',
 	draftId: '',
 	suggestionId: '',
+	acceptedId: '',
 	revisionId: '',
 	replacements: [] as SceneReplacement[]
 };
@@ -697,6 +702,29 @@ const OPS: Op[] = [
 			made.suggestionId = created.suggestionId;
 		},
 		run: async (db) => ok(await decideSuggestion(db, S.user, S.story, made.suggestionId, true))
+	},
+	{
+		name: 'put back an accepted suggestion',
+		prepare: async () => {
+			const start = 'Aldric '.length;
+			const created = ok(
+				await createSuggestion(db, {
+					storyId: S.story,
+					sceneId: S.C,
+					author: { userId: S.user },
+					range: { start, end: start + 'walks'.length },
+					replacement: 'strides'
+				})
+			) as { suggestionId: string };
+			ok(await decideSuggestion(db, S.user, S.story, created.suggestionId, true));
+			made.acceptedId = created.suggestionId;
+		},
+		run: async (db) =>
+			ok(
+				await reviseAcceptedSuggestion(db, S.user, S.story, made.acceptedId, {
+					undo: true
+				})
+			)
 	},
 	{
 		name: 'restore scene from draft',

@@ -173,6 +173,9 @@ export type ReviewSuggestion = {
 	status: 'pending' | 'accepted' | 'rejected';
 	anchor: { start: number; end: number } | null;
 	anchorLost: boolean;
+	// Where it sits in the current text, also for a decided edit that left
+	// nothing to mark (an accepted removal).
+	position?: number | null;
 	// Lost only because that part of the scene could not be compared with
 	// the version it was made on.
 	anchorNotSought?: boolean;
@@ -182,6 +185,9 @@ export type ReviewSuggestion = {
 	followsId: string | null;
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
+	// The writer can change their mind about it: an accepted edit can be put
+	// back or reworded, a rejected pattern-note edit reopened.
+	reopenable?: boolean;
 	createdAt: Date | string;
 };
 

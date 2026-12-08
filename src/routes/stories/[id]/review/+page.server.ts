@@ -18,6 +18,8 @@ import {
 	ensureSuggestionThread,
 	listSuggestions,
 	listThreads,
+	reopenRejectedSuggestion,
+	reviseAcceptedSuggestion,
 	setThreadResolved,
 	SUGGESTION_CHANGED
 } from '#lib/server/review';
@@ -270,6 +272,44 @@ export const actions: Actions = {
 		const suggestionId = formText(data, 'suggestionId');
 		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
 		const result = await decideSuggestion(db, locals.user!.id, story.id, suggestionId, false);
+		if (!result.ok) return fail(400, { message: result.reason });
+		return { done: true };
+	},
+	// The author changing their mind about an accepted edit: undo=1 puts back
+	// the original, replacement sends new wording (pattern-note edits only).
+	reviseSuggestion: async ({ params, request, locals }) => {
+		const { story } = await ownedStory(params.id, locals.user!.id);
+		const data = await request.formData();
+		const suggestionId = formText(data, 'suggestionId');
+		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
+		const seen = formText(data, 'seen');
+		if (!seen) return fail(400, { message: SUGGESTION_CHANGED });
+		const change =
+			formText(data, 'undo') === '1'
+				? ({ undo: true } as const)
+				: data.has('replacement')
+					? { wording: formText(data, 'replacement') }
+					: null;
+		if (!change) return fail(400, { message: 'Choose to put back the original or reword.' });
+		const result = await reviseAcceptedSuggestion(
+			db,
+			locals.user!.id,
+			story.id,
+			suggestionId,
+			change,
+			seen
+		);
+		if (!result.ok) return fail(400, { message: result.reason });
+		await queueSceneMentions(result.sceneId);
+		return { done: true, bodyMd: result.bodyMd, baseHash: result.baseHash };
+	},
+	// A rejected pattern-note edit back to pending, for the guided pass.
+	reopenSuggestion: async ({ params, request, locals }) => {
+		const { story } = await ownedStory(params.id, locals.user!.id);
+		const data = await request.formData();
+		const suggestionId = formText(data, 'suggestionId');
+		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
+		const result = await reopenRejectedSuggestion(db, locals.user!.id, story.id, suggestionId);
 		if (!result.ok) return fail(400, { message: result.reason });
 		return { done: true };
 	},

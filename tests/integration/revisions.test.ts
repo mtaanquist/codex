@@ -112,7 +112,7 @@ describe('recordRevision', () => {
 			await recordRevision(db, 'scene', sceneId, 'Second draft.', 'checkpoint', {
 				label: 'Before edits'
 			})
-		).toEqual({ recorded: true });
+		).toMatchObject({ recorded: true });
 		const rows = await listRevisions(db, 'scene', sceneId);
 		expect(rows[0]).toMatchObject({ reason: 'checkpoint', label: 'Before edits' });
 	});

@@ -391,6 +391,51 @@
 	padding: 4px 8px;
 	margin-bottom: 10px;
 }
+/* ---- the guided pass over a pattern note (PatternPass, PatternPassCard) ---- */
+/* Leaves a little of the card before in view when a step scrolls up. */
+.pp-card {
+	scroll-margin-top: 36px;
+	cursor: default;
+}
+/* The cards around the current one: faded, so the current one stands out.
+   One the writer opens is shown in full. */
+.pp-faded {
+	opacity: 0.7;
+	transition: opacity 0.2s;
+}
+.pp-faded:hover,
+.pp-faded:focus-within {
+	opacity: 0.85;
+}
+.pp-faded .rv-card-top {
+	margin-bottom: 6px;
+}
+.pp-flash {
+	opacity: 1;
+	border-color: color-mix(in oklab, var(--auth) 55%, transparent);
+	box-shadow: 0 0 0 3px color-mix(in oklab, var(--auth) 13%, transparent);
+}
+.pp-follows {
+	display: block;
+	margin-top: 8px;
+	border: 0;
+	background: none;
+	padding: 0;
+	color: var(--accent, var(--text));
+	font: inherit;
+	font-size: var(--text-meta);
+	cursor: pointer;
+}
+.pp-follows:hover {
+	text-decoration: underline;
+}
+.pp-card .pill + .pill {
+	margin-left: -4px;
+}
+/* The paragraph keeps its line breaks, like the manuscript. */
+.pp-para {
+	white-space: pre-wrap;
+}
 /* The Assistant is generating its answer to a reply in its thread. */
 .rv-assistant-wait {
 	display: inline-flex;

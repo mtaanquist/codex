@@ -37,11 +37,11 @@
 		// Clicking the card jumps to and pulses its passage in the manuscript.
 		onFocus: (id: string) => void;
 		// Called with the suggestion id the moment the server confirms an
-		// accept, before the page data reloads, so the author's live editor can
-		// apply the change at once.
+		// accept (or an undo of one), before the page data reloads, so the
+		// author's live editor can apply the change at once.
 		onAccepted?:
 			((ids: string[], accepted: { bodyMd: string; baseHash: string } | null) => void) | null;
-		// Saves the author's open editor before an accept; false stops it.
+		// Saves the author's open editor before an accept or undo; false stops it.
 		beforeAccept?: (() => Promise<boolean>) | null;
 		// Set when the Assistant answers replies on its suggestions (author
 		// page, Assistant live); carries its display name for the waiting note.
@@ -256,6 +256,51 @@
 			<div class="rv-actions">
 				{#if suggestion.status === 'accepted'}
 					<span class="rv-status accepted"><Icon name="check" size={12} /> Accepted</span>
+					{#if role === 'author' && suggestion.reopenable}
+						<form
+							method="POST"
+							action="?/reviseSuggestion"
+							use:enhance={async ({ cancel }) => {
+								if (deciding) return cancel();
+								deciding = true;
+								if (beforeAccept && !(await beforeAccept())) {
+									deciding = false;
+									cancel();
+									return;
+								}
+								return async ({ result, update }) => {
+									try {
+										if (result.type === 'success') {
+											const { bodyMd, baseHash } = result.data ?? {};
+											onAccepted?.(
+												[suggestion.id],
+												typeof bodyMd === 'string' && typeof baseHash === 'string'
+													? { bodyMd, baseHash }
+													: null
+											);
+										} else if (result.type === 'failure') {
+											await invalidateAll();
+										}
+										await update();
+									} finally {
+										deciding = false;
+									}
+								};
+							}}
+						>
+							<input type="hidden" name="suggestionId" value={suggestion.id} />
+							<input type="hidden" name="seen" value={suggestion.stamp ?? ''} />
+							<input type="hidden" name="undo" value="1" />
+							<button
+								class="btn btn-sm btn-ghost"
+								type="submit"
+								title="Put back the original"
+								aria-disabled={deciding}
+							>
+								<Icon name="restore" size={13} /> Undo
+							</button>
+						</form>
+					{/if}
 				{:else}
 					<span class="rv-status rejected"><Icon name="close" size={12} /> Rejected</span>
 				{/if}
