@@ -35,6 +35,7 @@ import {
 	habitNotesLine,
 	houseStyleLine,
 	leaveAloneLine,
+	hasStyleSheet,
 	reviewPreferenceText,
 	styleSheetLine,
 	withReason
@@ -838,8 +839,12 @@ export const PATTERN_FORMAT = [
 	'Name each scene by the exact id given below. Do not stage notes and do not call tools; a later stage goes through each scene and proposes the fixes. If you see no recurring pattern, reply with [].'
 ];
 
-const patternReportRule = (cap: number) =>
-	`Report only patterns with several instances, not one-off fixes, spelling, or grammar. Report at most ${cap}, the ones that matter most.`;
+// With a style sheet, a term written against it across scenes is a pattern
+// (styleSheetLine), so spelling is excepted for it.
+const patternReportRule = (cap: number, preferences: PreferenceSetting) =>
+	`Report only patterns with several instances, not one-off fixes, spelling, or grammar${
+		hasStyleSheet(preferences) ? ' (except words written against the style sheet)' : ''
+	}. Report at most ${cap}, the ones that matter most.`;
 
 export type KnownPattern = { name: string; description: string };
 
@@ -867,7 +872,7 @@ export function buildPatternSurveyMessage(
 			: 'This is the survey stage of a chapter pattern pass. Below is the full text of the chapter, scene by scene. Find the habits in the prose that recur across it:',
 		...patternLooksFor(preferences),
 		nativePatternLine(language),
-		patternReportRule(options.cap),
+		patternReportRule(options.cap, preferences),
 		...PATTERN_FORMAT
 	].filter(Boolean);
 	if (options.known?.length) {
@@ -921,7 +926,7 @@ export function buildPatternBrief(options: {
 		'Find the scenes with list_scenes and read each one in full with get_scene. Find the habits in the prose that recur across the chapter:',
 		...patternLooksFor(preferences),
 		nativePatternLine(language),
-		patternReportRule(options.cap),
+		patternReportRule(options.cap, preferences),
 		patternWithTool(preferences),
 		'One leave_pattern_note call carries the edits of one scene: make it on the first scene where the pattern shows. For the same pattern in another scene, stage each fix with suggest_edit and pass the id of the note as patternNoteId, so the writer goes through every fix from the one note.'
 	]

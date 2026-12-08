@@ -1,8 +1,9 @@
 <script lang="ts">
 	// The "Style sheet" section of a story's or a universe's settings: the
 	// writer's list of word decisions, which review, copyedit and the pattern
-	// pass check the text against. On a story, a blank sheet uses the
-	// universe's, shown read-only below it.
+	// pass check the text against. On a story, the universe's sheet also
+	// applies, shown read-only below it; the story's entries win where the two
+	// differ.
 	import { untrack } from 'svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { enhance } from '#lib/enhance';
@@ -39,12 +40,11 @@
 	<p class="admin-block-sub">
 		{#if level === 'universe' && standalone}
 			How words are written in your standalone stories: spellings of names and made-up words,
-			hyphens, capital letters, and which spelling to use where there is a choice. A story can have
-			its own list instead.
+			hyphens, capital letters, and which spelling to use where there is a choice. A story can add
+			its own list.
 		{:else if level === 'universe'}
 			How words are written in this universe: spellings of names and made-up words, hyphens, capital
-			letters, and which spelling to use where there is a choice. A story can have its own list
-			instead.
+			letters, and which spelling to use where there is a choice. A story can add its own list.
 		{:else}
 			How words are written in this story: spellings of names and made-up words, hyphens, capital
 			letters, and which spelling to use where there is a choice.
@@ -78,16 +78,17 @@
 				One entry per line, for example "firebolt, one word", "the Order, capital O" or "grey, not
 				gray". Reviews check your text against this list. Up to {MAX_STYLE_SHEET} characters.
 				{#if level === 'story' && fromUniverse}
-					Leave it blank to use the {standalone
-						? 'list for all your standalone stories'
-						: "universe's list"} below.
+					The {standalone ? 'list for all your standalone stories' : "universe's list"} below also applies.
+					Where the two lists differ, this story's list wins.
 				{/if}
 			</p>
 		</div>
 		{#if level === 'story' && fromUniverse}
 			<div class="field">
 				<label for={id('universe')}>
-					{standalone ? 'List for all your standalone stories' : "The universe's list"}
+					{standalone
+						? 'Also applies: the list for all your standalone stories'
+						: "Also applies: the universe's list"}
 				</label>
 				<textarea id={id('universe')} class="input" rows="6" readonly value={fromUniverse}
 				></textarea>

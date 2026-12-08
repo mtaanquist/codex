@@ -650,20 +650,28 @@ describe('the style sheet', () => {
 		return data;
 	};
 
-	it("uses the story's own sheet, else the universe's", () => {
+	it("gives a story its own sheet and, beside it, the universe's", () => {
 		const universe = { preferences: {}, notes: null, styleSheet: 'grey, not gray' };
-		expect(effectivePreferences(null, null).styleSheet).toBeNull();
-		expect(effectivePreferences({ preferences: {}, notes: null }, universe).styleSheet).toBe(
+		const sheets = (setting: { styleSheet: string | null; universeStyleSheet: string | null }) => [
+			setting.styleSheet,
+			setting.universeStyleSheet
+		];
+		expect(sheets(effectivePreferences(null, null))).toEqual([null, null]);
+		// Read for the universe itself, its sheet is its own.
+		expect(sheets(effectivePreferences(null, universe))).toEqual(['grey, not gray', null]);
+		expect(sheets(effectivePreferences({ preferences: {}, notes: null }, universe))).toEqual([
+			null,
 			'grey, not gray'
-		);
+		]);
 		expect(
-			effectivePreferences({ preferences: {}, notes: null, styleSheet: '  firebolt  ' }, universe)
-				.styleSheet
-		).toBe('firebolt');
+			sheets(
+				effectivePreferences({ preferences: {}, notes: null, styleSheet: '  firebolt  ' }, universe)
+			)
+		).toEqual(['firebolt', 'grey, not gray']);
 		// A blank sheet on the story is not set.
 		expect(
 			effectivePreferences({ preferences: {}, notes: null, styleSheet: '  ' }, universe).styleSheet
-		).toBe('grey, not gray');
+		).toBeNull();
 	});
 
 	it('reads the form: trimmed, blank clears it, and over the cap is refused', () => {

@@ -78,7 +78,10 @@ export function reviewSettingsKey(
 			notes: preferences.notes,
 			// Only when set, so a run made before the style sheet was keyed keeps
 			// its key.
-			...(preferences.styleSheet ? { styleSheet: preferences.styleSheet } : {})
+			...(preferences.styleSheet ? { styleSheet: preferences.styleSheet } : {}),
+			...(preferences.universeStyleSheet
+				? { universeStyleSheet: preferences.universeStyleSheet }
+				: {})
 		},
 		// Only when set, so a run made before style notes were keyed, on a story
 		// without them, keeps its key.

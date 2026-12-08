@@ -156,8 +156,12 @@ export type PreferenceSetting = {
 	houseStyle: { [K in HouseStyleKey]: HouseStyleValue<K> | null };
 	leaveAlone: HabitCheck[];
 	notes: string | null;
-	// The writer's style sheet (see MAX_STYLE_SHEET), null when none.
+	// The writer's style sheet (see MAX_STYLE_SHEET): the story's own (a
+	// universe's own when read for a universe), null when none. On a story,
+	// universeStyleSheet is its universe's, which applies too; where the two
+	// disagree, the story's entry wins.
 	styleSheet: string | null;
+	universeStyleSheet: string | null;
 	feedback: ChoiceValue<'feedback'> | null;
 	editReasons: ChoiceValue<'editReasons'> | null;
 	summaryLength: ChoiceValue<'summaryLength'> | null;
@@ -182,6 +186,7 @@ export const NO_PREFERENCES: PreferenceSetting = {
 	leaveAlone: [],
 	notes: null,
 	styleSheet: null,
+	universeStyleSheet: null,
 	feedback: null,
 	editReasons: null,
 	summaryLength: null,
@@ -332,8 +337,6 @@ export function preferencesFromLines(lines: string[]): {
 // The lines the prompts put around the notes.
 export const NOTES_BEGIN = "--- the writer's notes ---";
 export const NOTES_END = '--- end of the notes ---';
-export const STYLE_SHEET_BEGIN = "--- the writer's style sheet ---";
-export const STYLE_SHEET_END = '--- end of the style sheet ---';
 
 // The free text as the writer typed it, trimmed, with Windows line ends (a
 // submitted form sends CRLF) as plain newlines and null characters dropped;
@@ -348,10 +351,11 @@ export function normaliseNotes(raw: unknown): string | null {
 // The style sheet: the writer's own list of word decisions (how names and
 // coined terms are spelled, hyphenation and compounds, capitalization, words
 // with more than one accepted spelling), markdown, on a universe and a
-// story. A story's own sheet replaces its universe's. Review, copyedit and
-// the pattern pass check the text against it. Capped in characters so it
-// stays a small, fixed part of every review's context.
-export const MAX_STYLE_SHEET = 4000;
+// story. A story's sheet adds to its universe's, and its entries win where
+// the two disagree. Review, copyedit and the pattern pass check the text
+// against them. Capped in characters per sheet, so the two together stay
+// about 1,000 tokens of every review's context.
+export const MAX_STYLE_SHEET = 2000;
 
 export type StyleSheetForm =
 	{ ok: true; styleSheet: string | null } | { ok: false; reason: string };
@@ -372,7 +376,7 @@ export function readStyleSheetForm(data: FormData): StyleSheetForm {
 // The preferences a story works under: each key the story's own, else the
 // universe's, else not set; the story's notes, else the universe's unless the
 // story turned those off (only the story's own choice counts); the story's
-// style sheet, else the universe's. warnings is
+// style sheet and, beside it, the universe's. warnings is
 // the live list of content warnings; a limit on a slug not on it, or merged
 // into one on it, is left out, and with no list given there are no content
 // limits.
@@ -412,7 +416,8 @@ export function effectivePreferences(
 		notes:
 			normaliseNotes(story?.notes) ??
 			(own[USE_UNIVERSE_NOTES] === 'no' ? null : normaliseNotes(universe?.notes)),
-		styleSheet: normaliseNotes(story?.styleSheet) ?? normaliseNotes(universe?.styleSheet),
+		styleSheet: story ? normaliseNotes(story.styleSheet) : normaliseNotes(universe?.styleSheet),
+		universeStyleSheet: story ? normaliseNotes(universe?.styleSheet) : null,
 		feedback: merged.feedback ?? null,
 		editReasons: merged.editReasons ?? null,
 		summaryLength: merged.summaryLength ?? null,

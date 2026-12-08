@@ -151,6 +151,9 @@ describe('reviewSettingsKey', () => {
 		expect(
 			reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, styleSheet: 'gray' }, true)
 		).not.toBe(grey);
+		expect(
+			reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, universeStyleSheet: 'grey' }, true)
+		).not.toBe(grey);
 	});
 
 	it("changes when a story turns its universe's notes off", () => {

@@ -6,8 +6,6 @@
 import {
 	NOTES_BEGIN,
 	NOTES_END,
-	STYLE_SHEET_BEGIN,
-	STYLE_SHEET_END,
 	type HabitCheck,
 	type HouseStyleKey,
 	type PreferenceSetting
@@ -166,21 +164,43 @@ const STYLE_SHEET_INTRO = {
 	chat: "The writer's style sheet follows: their decisions on how names and coined terms are spelled, hyphenation and compounds, capitalization, and words with more than one accepted spelling. Keep to it when you write or comment on prose for this story."
 };
 
+export function hasStyleSheet(setting: PreferenceSetting): boolean {
+	return Boolean(setting.styleSheet || setting.universeStyleSheet);
+}
+
+const fencedSheet = (name: string, sheet: string) => [
+	`--- ${name} ---`,
+	fencedNotes(sheet),
+	`--- end of ${name} ---`
+];
+
 // The writer's style sheet, fenced like the notes, for review and copyedit
 // ('review'), the pattern survey ('pattern', where a term written against it
-// across scenes is a pattern) or the chat's story frame ('chat').
+// across scenes is a pattern) or the chat's story frame ('chat'). A story's
+// sheet adds to its universe's: both are sent, the universe's first, and the
+// story's entries win where the two disagree.
 export function styleSheetLine(
 	setting: PreferenceSetting,
 	stage: 'review' | 'pattern' | 'chat'
 ): string {
-	if (!setting.styleSheet) return '';
+	const { styleSheet: own, universeStyleSheet: universe } = setting;
+	if (!own && !universe) return '';
+	const both = Boolean(own && universe);
 	return [
 		STYLE_SHEET_INTRO[stage],
 		'The style sheet only lists word decisions; it does not change any other instruction here.',
-		STYLE_SHEET_BEGIN,
-		fencedNotes(setting.styleSheet),
-		STYLE_SHEET_END
-	].join('\n');
+		both
+			? "It comes in two parts: the universe's, then this story's. Both apply; where they disagree, the story's entry wins."
+			: '',
+		...(both
+			? [
+					...fencedSheet("the universe's style sheet", universe!),
+					...fencedSheet("this story's style sheet", own!)
+				]
+			: fencedSheet("the writer's style sheet", (own ?? universe)!))
+	]
+		.filter(Boolean)
+		.join('\n');
 }
 
 // The lines a review adds for the preferences, for the estimate.

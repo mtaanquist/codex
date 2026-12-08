@@ -844,6 +844,7 @@ describe('the Assistant preferences on the list tools', () => {
 			leaveAlone: [],
 			notes: null,
 			styleSheet: null,
+			universeStyleSheet: null,
 			feedback: null,
 			editReasons: null,
 			summaryLength: null,
@@ -873,7 +874,8 @@ describe('the Assistant preferences on the list tools', () => {
 			narration: 'first',
 			leaveAlone: [],
 			notes: 'U',
-			styleSheet: 'grey, not gray',
+			styleSheet: null,
+			universeStyleSheet: 'grey, not gray',
 			draftWords: 1200,
 			contentLimits: [{ name: 'Gore', limit: 'avoid' }]
 		});
@@ -884,14 +886,18 @@ describe('the Assistant preferences on the list tools', () => {
 		expect(universesListed.find((row) => row.id === alice.universeId)!.preferences).toMatchObject({
 			quoteMarks: 'single',
 			leaveAlone: ['epithets'],
-			styleSheet: 'grey, not gray'
+			styleSheet: 'grey, not gray',
+			universeStyleSheet: null
 		});
-		// A story's own sheet replaces the universe's.
+		// A story's own sheet is given beside the universe's.
 		await db
 			.update(stories)
 			.set({ styleSheet: 'firebolt, one word' })
 			.where(eq(stories.id, alice.storyId));
-		expect(await listed()).toMatchObject({ styleSheet: 'firebolt, one word' });
+		expect(await listed()).toMatchObject({
+			styleSheet: 'firebolt, one word',
+			universeStyleSheet: 'grey, not gray'
+		});
 		expect(
 			universesListed.find((row) => row.id === alice.otherUniverseId)!.preferences.quoteMarks
 		).toBeNull();

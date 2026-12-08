@@ -164,7 +164,7 @@ describe('the assistant preferences', () => {
 		expect(universe.preferences).toEqual({});
 	});
 
-	it("saves a style sheet on a universe and a story, the story's replacing the universe's", async () => {
+	it("saves a style sheet on a universe and a story, the story's adding to the universe's", async () => {
 		const saveSheet = (target: 'story' | 'universe', styleSheet: string, as = user) =>
 			target === 'story'
 				? storySettings.actions.saveStyleSheet(post({ styleSheet }, { id: storyId }, as))
@@ -173,13 +173,22 @@ describe('the assistant preferences', () => {
 			action: 'style-sheet',
 			saved: true
 		});
-		expect((await storyAssistantPreferences(db, storyId)).styleSheet).toBe('grey, not gray');
-		expect((await universePreferences(db, universeId)).styleSheet).toBe('grey, not gray');
+		expect(await storyAssistantPreferences(db, storyId)).toMatchObject({
+			styleSheet: null,
+			universeStyleSheet: 'grey, not gray'
+		});
+		expect(await universePreferences(db, universeId)).toMatchObject({
+			styleSheet: 'grey, not gray',
+			universeStyleSheet: null
+		});
 		const before = await storyAssistantPreferences(db, storyId);
 
 		await saveSheet('story', ' firebolt, one word \r\n');
 		const after = await storyAssistantPreferences(db, storyId);
-		expect(after.styleSheet).toBe('firebolt, one word');
+		expect(after).toMatchObject({
+			styleSheet: 'firebolt, one word',
+			universeStyleSheet: 'grey, not gray'
+		});
 		expect((await workPreferences(db, user.id, { storyId })).styleSheet).toBe('firebolt, one word');
 		// A changed sheet starts a capped review over, like any other preference.
 		expect(reviewSettingsKey(NO_LANGUAGE, after, true)).not.toBe(
@@ -194,9 +203,12 @@ describe('the assistant preferences', () => {
 		await expect(saveSheet('universe', 'theirs', other)).rejects.toMatchObject({ status: 404 });
 		expect((await storyAssistantPreferences(db, storyId)).styleSheet).toBe('firebolt, one word');
 
-		// Blank goes back to the universe's.
+		// Blank leaves the universe's alone.
 		await saveSheet('story', '');
-		expect((await storyAssistantPreferences(db, storyId)).styleSheet).toBe('grey, not gray');
+		expect(await storyAssistantPreferences(db, storyId)).toMatchObject({
+			styleSheet: null,
+			universeStyleSheet: 'grey, not gray'
+		});
 	});
 
 	it('starts unset, so nothing is stated', async () => {
