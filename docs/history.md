@@ -10,6 +10,23 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review replies, staging review round 2 (2026-12-08,
+`fix/copyedit-round2-replies` into `staging/assistant-copyedit`, #2321,
+#2322, #2323, #2325). The reply form skipped the request for a second
+question while the first answer was in flight, because one busy flag covered
+the whole job; it now sends every question (the server coalesces with 409)
+and counts requests in flight, so "is replying..." stays until each has
+settled, and the tracked jobs still cover answers asked for before a reload.
+An e2e spec in `pattern-pass.spec.ts` covers it with stubbed job ids. The
+question a run answers is now the owner's newest comment, not anyone's, and
+whether a run answered is judged by `answers_comment_id`, not by the
+thread-wide count of Assistant comments, which another edit's answer could
+raise. The endpoint now runs a light check (`checkReviewReplyTarget`: thread
+of this story, opened by the Assistant, edit of this note) instead of
+building the whole turn; `prepareReviewReply` runs the same check first, so
+the rules live in one place. No component test layer was added: the repo has
+none, so the client path is covered end to end.
+
 Reopen and undo, staging review round 1 (2026-12-08,
 `fix/copyedit-round1-reopen` into `staging/assistant-copyedit`, #2309, #2311).
 Placing accepted edits from their landings cost one full comparison per

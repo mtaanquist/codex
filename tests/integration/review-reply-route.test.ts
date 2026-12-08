@@ -159,6 +159,20 @@ describe('POST /api/assistant/review-reply', () => {
 		expect(queued).toEqual([]);
 	});
 
+	it('refuses a thread the Assistant did not open', async () => {
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		const mine = await createThread(db, {
+			storyId,
+			sceneId: scene.id,
+			anchor: null,
+			author: { userId: ownerId },
+			body: 'My own note.'
+		});
+		if (!mine.ok) throw new Error(mine.reason);
+		expect((await call(ownerId, { threadId: mine.threadId })).status).toBe(400);
+		expect(queued).toEqual([]);
+	});
+
 	it('says a question joins the answer already waiting, and when nothing could be queued', async () => {
 		queueReply = 'coalesced';
 		expect((await call(ownerId, { threadId: noteId, suggestionId: editId })).status).toBe(409);

@@ -34,9 +34,11 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'review-reply-test-secret';
 
 const {
 	addComment,
+	createReviewInvitation,
 	createSuggestion,
 	createThread,
 	decideSuggestion,
+	ensureReviewer,
 	ensureSuggestionThread,
 	listThreads,
 	suggestionStamp,
@@ -47,7 +49,7 @@ const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config')
 const { complete } = await import('../../src/lib/server/llm/gateway');
 const { SpendCapError } = await import('../../src/lib/server/llm/spend');
 const { reviewReplyToolNames } = await import('../../src/lib/server/llm/prompts/review-reply');
-const { answerReviewThread, prepareReviewReply } =
+const { answerReviewThread, checkReviewReplyTarget, prepareReviewReply } =
 	await import('../../src/lib/server/llm/review-reply');
 
 let pool: pg.Pool;
@@ -655,6 +657,32 @@ describe('prepareReviewReply', () => {
 		expect(reply.messages.at(-1)?.content).not.toContain('House style');
 	});
 
+	it("answers the writer's question, not a guest's comment after it", async () => {
+		const threadId = await assistantThread();
+		const [asked] = await db
+			.select({ id: reviewComments.id })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, 'Why?'));
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		const reviewer = await ensureReviewer(db, invitation.id, { displayName: 'Robin' });
+		const guest = await addComment(db, {
+			storyId,
+			threadId,
+			author: { reviewerId: reviewer!.id },
+			body: 'I liked it, though.'
+		});
+		if (!guest.ok) throw new Error(guest.reason);
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolScope?.answersCommentId).toBe(asked.id);
+		// The guest's words are still part of the transcript the model reads.
+		expect(turn.messages.at(-1)?.content).toContain('I liked it, though.');
+	});
+
 	it('refuses a thread the Assistant did not open', async () => {
 		const made = await createThread(db, {
 			storyId,
@@ -1045,6 +1073,94 @@ describe('discussing one edit of a pattern note', () => {
 				{ provider: silent, http: noHttp }
 			)
 		).toEqual({ outcome: 'answered' });
+	});
+
+	// An answer about another edit of the note that lands while this run is
+	// working (another worker process) is not this run's answer.
+	function answerElsewhere(
+		noteId: string,
+		other: string,
+		then: { content: string } | 'cap'
+	): Provider {
+		let turn = 0;
+		return {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				turn += 1;
+				if (turn === 1) {
+					await addComment(db, {
+						storyId,
+						threadId: noteId,
+						author: { assistant: true },
+						body: 'About the other edit.',
+						suggestionId: other
+					});
+				}
+				if (then === 'cap') throw new SpendCapError();
+				return { content: then.content, toolCalls: [] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
+	}
+
+	it("still answers when another edit's answer lands during the run", async () => {
+		await configure();
+		const { noteId, first, second } = await patternNote();
+		await ask(noteId, first, 'Something plainer?');
+		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
+		expect(
+			await answerReviewThread(db, input, {
+				provider: answerElsewhere(noteId, second, { content: 'Fast is plainer.' }),
+				http: noHttp
+			})
+		).toEqual({ outcome: 'replied' });
+		const [reply] = await db
+			.select({ suggestionId: reviewComments.suggestionId })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, 'Fast is plainer.'));
+		expect(reply?.suggestionId).toBe(first);
+	});
+
+	it("reports the cap when only another edit's answer landed before it", async () => {
+		await configure();
+		const { noteId, first, second } = await patternNote();
+		await ask(noteId, first, 'Something plainer?');
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId: noteId, suggestionId: first },
+				{ provider: answerElsewhere(noteId, second, 'cap'), http: noHttp }
+			)
+		).toMatchObject({ outcome: 'capped' });
+	});
+
+	it('checks a reply target without building the turn', async () => {
+		const { noteId, first } = await patternNote();
+		const other = await patternNote(' other');
+		await expect(
+			checkReviewReplyTarget(db, { storyId, threadId: noteId, suggestionId: first })
+		).resolves.toBeUndefined();
+		await expect(
+			checkReviewReplyTarget(db, { storyId, threadId: noteId, suggestionId: other.first })
+		).rejects.toMatchObject({ status: 404 });
+		await expect(
+			checkReviewReplyTarget(db, { storyId, threadId: randomUUID() })
+		).rejects.toMatchObject({ status: 404 });
+		const mine = await createThread(db, {
+			storyId,
+			sceneId,
+			anchor: null,
+			author: { userId: authorId },
+			body: 'My note.'
+		});
+		if (!mine.ok) throw new Error(mine.reason);
+		await expect(
+			checkReviewReplyTarget(db, { storyId, threadId: mine.threadId })
+		).rejects.toMatchObject({ status: 400 });
 	});
 
 	it('says the wording changed when the cap stops it after a revision', async () => {

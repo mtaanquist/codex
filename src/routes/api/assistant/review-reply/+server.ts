@@ -5,7 +5,7 @@ import { db } from '#lib/server/db';
 import { reviewThreads } from '#lib/server/db/schema';
 import { ownedStory } from '#lib/server/story-access';
 import { readAssistantPayload, requireAssistantGate } from '#lib/server/llm/assistant-route';
-import { prepareReviewReply, ReviewReplyRefused } from '#lib/server/llm/review-reply';
+import { checkReviewReplyTarget, ReviewReplyRefused } from '#lib/server/llm/review-reply';
 import { queueAssistantReply } from '#lib/server/jobs';
 import { isUuid } from '#lib/slug';
 
@@ -44,18 +44,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	// 404s unless the user owns the story the thread belongs to.
 	const { story } = await ownedStory(threadRow.storyId, userId);
 
-	const layout = await requireAssistantGate(userId, story.id);
+	await requireAssistantGate(userId, story.id);
 
 	// Checked now so a refusal reaches the page; the job checks again when it
 	// runs, against whatever the thread holds then.
 	try {
-		await prepareReviewReply(db, {
-			userId,
-			storyId: story.id,
-			threadId,
-			suggestionId,
-			assistantName: layout.name
-		});
+		await checkReviewReplyTarget(db, { storyId: story.id, threadId, suggestionId });
 	} catch (err) {
 		if (err instanceof ReviewReplyRefused) error(err.status, err.message);
 		throw err;
