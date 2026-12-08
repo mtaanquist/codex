@@ -11,9 +11,9 @@ version, date, branch or PR where it had one.
 ## Notes from the Open list
 
 Related passages, low-severity fixes (2026-12-08, `fix/related-passages-lows`,
-#2198, #2199, #2200). A passage line shaped like one of its markers (the
-opening, `[End of passage]`, or the block's end line) now goes in
-parentheses, and titles are collapsed to one line with double quotes turned
+#2198, #2199, #2200). A bracketed marker anywhere in a passage line (the
+opening or `[End of passage]`, however spaced), and the block's end line after
+any quote, emphasis or zero-width prefix, now go in parentheses, and titles are collapsed to one line with double quotes turned
 single, so a passage cannot close its own wrapper. This happens inside
 `relatedPassageText`, which is also what `pickRelated` costs each passage
 with, so the budget still matches what is sent. In `relatedPassages` only the
