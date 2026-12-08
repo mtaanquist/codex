@@ -262,6 +262,22 @@ describe('reviewSettingsKey', () => {
 		);
 	});
 
+	// #2274: the canon line of a queries pass depends on the flag.
+	it('keys the established setting only for a run with queries', () => {
+		const settings = { language: NO_LANGUAGE, preferences: NO_PREFERENCES, styleNotes: null };
+		const canon = { ...settings, established: true };
+		expect(storyReviewSettingsKey(canon, ['queries'], undefined)).not.toBe(
+			storyReviewSettingsKey(settings, ['queries'], undefined)
+		);
+		expect(storyReviewSettingsKey(canon, ['lore'], undefined)).toBe(
+			storyReviewSettingsKey(settings, ['lore'], undefined)
+		);
+		// A run without queries keys as it did before the flag was keyed.
+		expect(storyReviewSettingsKey(canon, ['lore'], undefined)).toBe(
+			reviewSettingsKey(NO_LANGUAGE, null, false, null, NO_PREFERENCES)
+		);
+	});
+
 	it('changes with the style notes, which the prose is judged against', () => {
 		const plain = reviewSettingsKey(NO_LANGUAGE, NO_PREFERENCES, true);
 		const noir = reviewSettingsKey(NO_LANGUAGE, NO_PREFERENCES, true, 'Hardboiled noir.');

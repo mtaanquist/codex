@@ -1,10 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { isFullReview, parseCategories, REVIEW_CATEGORIES } from './review-shape';
+import {
+	COPYEDIT_CATEGORIES,
+	isFullReview,
+	parseCategories,
+	REVIEW_CATEGORIES,
+	splitQuery
+} from './review-shape';
 
 describe('parseCategories', () => {
 	it('keeps known categories in canonical order and drops the rest', () => {
 		expect(parseCategories(['lore', 'mechanics'])).toEqual(['mechanics', 'lore']);
 		expect(parseCategories(['prose', 'nonsense', 'notes'])).toEqual(['prose']);
+		expect(parseCategories(['queries', 'lore'])).toEqual(['lore', 'queries']);
 	});
 
 	it('de-duplicates and tolerates non-arrays', () => {
@@ -16,9 +23,51 @@ describe('parseCategories', () => {
 });
 
 describe('isFullReview', () => {
-	it('is true only when all three categories are present', () => {
+	it('is true only when all three copyedit categories are present', () => {
+		expect(isFullReview([...COPYEDIT_CATEGORIES])).toBe(true);
 		expect(isFullReview([...REVIEW_CATEGORIES])).toBe(true);
 		expect(isFullReview(['mechanics', 'prose'])).toBe(false);
+		expect(isFullReview(['mechanics', 'prose', 'queries'])).toBe(false);
 		expect(isFullReview([])).toBe(false);
+	});
+
+	it('leaves queries out of the copyedit', () => {
+		expect(COPYEDIT_CATEGORIES).not.toContain('queries');
+	});
+});
+
+describe('splitQuery', () => {
+	it('reads the source label and strips it from the text', () => {
+		expect(splitQuery('Query (real world): Was the bridge built by 1890?')).toEqual({
+			source: 'real-world',
+			text: 'Was the bridge built by 1890?'
+		});
+		expect(splitQuery('Query (canon): The archmage is older than this.')).toEqual({
+			source: 'canon',
+			text: 'The archmage is older than this.'
+		});
+	});
+
+	it('tolerates case, a hyphen, and a missing colon', () => {
+		expect(splitQuery('  query (Real-World) Check the lyrics.').source).toBe('real-world');
+		expect(splitQuery('QUERY (CANON): x').source).toBe('canon');
+		// A dash after the label would render as a list item.
+		expect(splitQuery('Query (canon): - Is this canon?').text).toBe('Is this canon?');
+		expect(splitQuery('Query (canon): \u2014 Is this canon?').text).toBe('Is this canon?');
+		// A minus sign is part of the text.
+		expect(splitQuery('Query (real world): -40 degrees in July?').text).toBe(
+			'-40 degrees in July?'
+		);
+	});
+
+	it('leaves any other comment untouched', () => {
+		for (const body of [
+			'The pacing drags.',
+			'Pattern note (epithets): x',
+			'Query (lore): x',
+			'A query (canon): not at the start'
+		]) {
+			expect(splitQuery(body)).toEqual({ source: null, text: body });
+		}
 	});
 });

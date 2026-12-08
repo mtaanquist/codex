@@ -73,7 +73,10 @@ export function reviewSettingsKey(
 	styleNotes: string | null = null,
 	// The choices every pass states whatever it reads: how much feedback, the
 	// reasons on edits and the content limits.
-	choices: PreferenceSetting | null = null
+	choices: PreferenceSetting | null = null,
+	// Whether the universe is an established setting, for a run with the
+	// queries category (its canon line depends on it); null otherwise.
+	established: boolean | null = null
 ): string {
 	// By the warning's id, which a rename keeps (the name and slug change), so
 	// an admin renaming a warning does not restart a capped run.
@@ -105,7 +108,9 @@ export function reviewSettingsKey(
 		...(choices?.editReasons && choices.editReasons !== 'unobvious'
 			? { editReasons: choices.editReasons }
 			: {}),
-		...(limits.length ? { contentLimits: limits } : {})
+		...(limits.length ? { contentLimits: limits } : {}),
+		// Only for a queries run, so every other run keeps its key.
+		...(established === null ? {} : { established })
 	});
 	return createHash('sha256').update(input).digest('hex').slice(0, 16);
 }
@@ -126,7 +131,8 @@ export function storyReviewSettingsKey(
 		readsNative(parsed, patterns),
 		reads ? settings.styleNotes : null,
 		// Only the sparing pass (no categories) states how much feedback.
-		parsed.length ? { ...settings.preferences, feedback: null } : settings.preferences
+		parsed.length ? { ...settings.preferences, feedback: null } : settings.preferences,
+		parsed.includes('queries') ? (settings.established ?? false) : null
 	);
 }
 
@@ -137,6 +143,8 @@ export type ReviewSettings = {
 	language: LanguageSetting;
 	preferences: PreferenceSetting;
 	styleNotes: string | null;
+	// The universe is an established published setting (see storyReviewSettingsKey).
+	established?: boolean;
 };
 
 // The earlier progress of a review could not be read. The review does not

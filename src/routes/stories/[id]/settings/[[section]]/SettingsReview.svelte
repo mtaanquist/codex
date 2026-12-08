@@ -4,7 +4,7 @@
 	import { resolve } from '$app/paths';
 	import HelpLink from '#lib/components/HelpLink.svelte';
 	import { startBackgroundReview } from '#lib/assistant-actions';
-	import { REVIEW_CATEGORIES } from '#lib/review-shape';
+	import { COPYEDIT_CATEGORIES } from '#lib/review-shape';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -34,7 +34,7 @@
 		try {
 			await startBackgroundReview({
 				storyId: data.story.id,
-				categories: [...REVIEW_CATEGORIES],
+				categories: [...COPYEDIT_CATEGORIES],
 				label: 'your story',
 				reviewHref: `/stories/${data.story.slug}/review`
 			});

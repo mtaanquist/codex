@@ -1,7 +1,7 @@
 import { NO_PREFERENCES } from '../../assistant-preferences.ts';
 import { describe, expect, it } from 'vitest';
 import { findAsk, SLASH_COMMANDS, whoAsk } from '../../assistant-slash.ts';
-import { REVIEW_CATEGORIES } from '../../review-shape.ts';
+import { COPYEDIT_CATEGORIES } from '../../review-shape.ts';
 import { buildCoauthorMessage } from '../llm/prompts/coauthor.ts';
 import { READ_WITH_TOOLS } from '../llm/prompts/format.ts';
 import { buildRecapMessage } from '../llm/prompts/recap.ts';
@@ -103,7 +103,7 @@ describe('what a prompt says', () => {
 			buildReviewMessage(scene, [], ['mechanics', 'lore'], false, true, READ_WITH_TOOLS)
 		);
 		expect(build('copyedit')).toContain(
-			buildReviewMessage(scene, [], [...REVIEW_CATEGORIES], false, true, READ_WITH_TOOLS)
+			buildReviewMessage(scene, [], [...COPYEDIT_CATEGORIES], false, true, READ_WITH_TOOLS)
 		);
 		expect(build('copyedit')).toContain('This is a full copyedit pass.');
 		expect(build('review')).toContain(`Review the scene with id ${SCENE}.`);
@@ -111,6 +111,35 @@ describe('what a prompt says', () => {
 			'facts checked against the world and entity details as you read them with your tools (get_scene, get_entity, search_text, find_appearances).'
 		);
 		expect(build('review')).toContain("wait in the writer's review in Codex");
+	});
+
+	// #2274: an agent asks for queries the way the review window does, and
+	// gets canon only in an established setting.
+	it('runs a queries pass on request, never as part of the copyedit', () => {
+		const scene = { id: SCENE, title: null };
+		const queries = build('review', { focus: 'queries' });
+		expect(queries).toContain(
+			buildReviewMessage(scene, [], ['queries'], false, true, READ_WITH_TOOLS)
+		);
+		expect(queries).toContain('"Query (real world):"');
+		expect(queries).not.toContain('"Query (canon):"');
+		expect(build('copyedit')).not.toContain('Query (');
+		const canon = build('review', { focus: 'queries' }, { ...SUGGEST, established: true });
+		expect(canon).toContain(
+			buildReviewMessage(
+				scene,
+				[],
+				['queries'],
+				false,
+				true,
+				READ_WITH_TOOLS,
+				undefined,
+				undefined,
+				{},
+				true
+			)
+		);
+		expect(canon).toContain('"Query (canon):"');
 	});
 
 	it('checks one story or the whole universe for continuity', () => {
@@ -235,7 +264,7 @@ describe('arguments', () => {
 		expect(() => build('write', { brief: 'x'.repeat(4001) })).toThrow('"brief" is too long');
 		expect(() => build('who', { name: 'x'.repeat(201) })).toThrow('"name" is too long');
 		expect(() => build('review', { focus: 'vibes' })).toThrow(
-			'"focus" takes any of mechanics, prose, lore'
+			'"focus" takes any of mechanics, prose, lore, queries'
 		);
 		expect(() => build('draft', { brief: 'x', words: 'many' })).toThrow(
 			'"words" must be a whole number.'

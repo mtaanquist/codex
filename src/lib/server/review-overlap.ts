@@ -60,7 +60,8 @@ function scopesOverlap(job: RunningAssistantJob, request: ReviewRequest): boolea
 const AREA_LABELS: Record<ReviewCategory, string> = {
 	mechanics: 'spelling and grammar',
 	prose: 'prose and style',
-	lore: 'entities and lore'
+	lore: 'entities and lore',
+	queries: 'fact and canon queries'
 };
 
 export function areasLabel(job: RunningAssistantJob): string {
