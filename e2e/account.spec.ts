@@ -532,3 +532,22 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	await expect(page.locator('.modal-panel .menu-item', { hasText: 'Focus mode' })).toBeVisible();
 	await expect(page.locator('.modal-panel .menu-item', { hasText: 'Catch me up' })).toHaveCount(0);
 });
+
+test('account activity: lists recent edits by day', async ({ page }) => {
+	await gotoReady(page, '/account');
+	await page.getByRole('link', { name: 'Activity' }).click();
+	await expect(page).toHaveURL(/\/account\/activity$/);
+	await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Activity' })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
+	// Other specs write as this user, so the page holds either day groups or
+	// the empty note; a day group opens with a heading and links its items.
+	const days = page.locator('.activity-day');
+	if ((await days.count()) > 0) {
+		await expect(page.locator('.admin-section.active .list-row').first()).toBeVisible();
+	} else {
+		await expect(page.getByText('Nothing changed in the last 30 days.')).toBeVisible();
+	}
+});

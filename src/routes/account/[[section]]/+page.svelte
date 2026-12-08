@@ -19,6 +19,7 @@
 	import AccountEditor from './AccountEditor.svelte';
 	import AccountNotifications from './AccountNotifications.svelte';
 	import AccountPageSetup from './AccountPageSetup.svelte';
+	import AccountActivity from './AccountActivity.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -44,7 +45,8 @@
 		| 'display'
 		| 'editor'
 		| 'notifications'
-		| 'pagesetup';
+		| 'pagesetup'
+		| 'activity';
 
 	// The Invites section only exists once an admin has granted invites (or
 	// codes remain from an earlier grant).
@@ -324,6 +326,24 @@
 					</svg>
 				{/snippet}
 			</SettingsNavItem>
+			<SettingsNavItem
+				href={sectionHref('activity')}
+				label="Activity"
+				active={active === 'activity'}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
 
 			{#if data.isAdmin}
 				<div class="admin-nav-label">Administration</div>
@@ -415,5 +435,10 @@
 	<!-- ========== PAGE SETUP ========== -->
 	<section class="admin-section" class:active={active === 'pagesetup'}>
 		<AccountPageSetup {data} {form} />
+	</section>
+
+	<!-- ========== ACTIVITY ========== -->
+	<section class="admin-section" class:active={active === 'activity'}>
+		<AccountActivity {data} />
 	</section>
 </SettingsShell>
