@@ -566,6 +566,8 @@ test.describe('with the Assistant on', () => {
 		return {
 			pass,
 			current: pass.locator('.pp-card[aria-current="step"]'),
+			pool,
+			threadId,
 			done: async () => {
 				await page.unrouteAll({ behavior: 'wait' });
 				await pool.end();
@@ -821,6 +823,67 @@ test.describe('with the Assistant on', () => {
 			await page.keyboard.type(' Twice.');
 			await expect(editor).toContainText('Kara looked back. Twice.');
 			await expect(editor).toBeFocused();
+		} finally {
+			await done();
+		}
+	});
+
+	// The writer asks about the current change; the answer comes from a
+	// background job (answered by the test), shows under the change with the
+	// wording it revised, and the pass stays on the same step throughout.
+	test('a change can be discussed while the pass waits on the same step', async ({ page }) => {
+		const { pass, current, pool, threadId, done } = await openPass(page);
+		let release!: () => void;
+		const released = new Promise<void>((r) => (release = r));
+		const asked: { threadId: string; suggestionId?: string }[] = [];
+		try {
+			await page.route('**/api/assistant/review-reply', async (route) => {
+				asked.push(route.request().postDataJSON());
+				await route.fulfill({ json: { jobId: 'reply-1' } });
+			});
+			let answered = false;
+			await page.route('**/api/assistant/job-status*', async (route) => {
+				if (!answered) {
+					await route.fulfill({ json: { state: 'running' } });
+					return;
+				}
+				await route.fulfill({ json: { state: 'done' } });
+			});
+
+			await current.getByRole('button', { name: 'Discuss' }).click();
+			const ask = current.getByPlaceholder('Ask about this change...');
+			await expect(ask).toBeFocused();
+			await ask.fill('Why Kara here?');
+			await ask.press('Enter');
+			await expect(current.locator('.rv-replies')).toContainText('Why Kara here?');
+			await expect(current.getByText('is replying...')).toBeVisible();
+			expect(asked).toHaveLength(1);
+			expect(asked[0].threadId).toBe(threadId);
+			const editId = asked[0].suggestionId!;
+			expect(editId).toBeTruthy();
+			// The writer could still decide while the answer is on its way.
+			await expect(current.getByRole('button', { name: 'Accept', exact: true })).toBeEnabled();
+			await expect(pass.getByText('1 of 2')).toBeVisible();
+
+			void released.then(async () => {
+				await pool.query(
+					`insert into review_comments (thread_id, assistant, body_md, suggestion_id)
+					 values ($1, true, $2, $3)`,
+					[threadId, 'Kara is the name the scene uses. I made it plainer.', editId]
+				);
+				await pool.query(`update review_suggestions set replacement = $1 where id = $2`, [
+					'Kara herself',
+					editId
+				]);
+				answered = true;
+			});
+			release();
+
+			await expect(current.locator('.rv-replies')).toContainText('I made it plainer.');
+			await expect(current.locator('.pp-para')).toContainText('Kara herself');
+			await expect(current.getByText('is replying...')).toHaveCount(0);
+			await expect(pass.getByText('1 of 2')).toBeVisible();
+			await expect(pass.locator('.pp-para')).toContainText('crossed the ford.');
 		} finally {
 			await done();
 		}

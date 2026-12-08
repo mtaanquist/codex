@@ -167,11 +167,14 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const threadId = formText(data, 'threadId');
 		if (!isUuid(threadId)) return fail(400, { message: 'That thread does not exist.' });
+		// In a pattern note: the edit of the note the reply is about.
+		const editId = formText(data, 'editId');
 		const result = await addComment(db, {
 			storyId: story.id,
 			threadId,
 			author: { userId: locals.user!.id },
-			body: formText(data, 'body')
+			body: formText(data, 'body'),
+			...(editId ? { suggestionId: editId } : {})
 		});
 		if (!result.ok) return fail(400, { message: result.reason });
 		// Reviewers in the thread hear back; their review link is the way in,

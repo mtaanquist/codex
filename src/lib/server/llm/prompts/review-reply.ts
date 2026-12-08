@@ -61,8 +61,16 @@ export type ReviewReplyInput = {
 	// Oldest first, with display labels (Author, the Assistant's own name, or
 	// a reviewer's name).
 	transcript: { author: string; body: string }[];
-	// Set when the thread discusses one of the Assistant's suggestions.
-	suggestion: { original: string; replacement: string } | null;
+	// Set when the thread discusses one of the Assistant's suggestions. ofNote:
+	// the writer asked about one edit of a pattern note, which carries its
+	// reason and may already be decided.
+	suggestion: {
+		original: string;
+		replacement: string;
+		ofNote?: boolean;
+		reason?: string | null;
+		status?: 'pending' | 'accepted' | 'rejected';
+	} | null;
 	// The story's language and house style, stated only with a suggestion,
 	// since a revision through update_suggestion writes prose.
 	language?: LanguageSetting;
@@ -77,12 +85,23 @@ export function buildReviewReplyMessage(input: ReviewReplyInput): string {
 		input.excerpt,
 		''
 	];
+	const pending = input.suggestion !== null && (input.suggestion.status ?? 'pending') === 'pending';
 	if (input.suggestion) {
 		parts.push(
-			'The thread discusses your pending suggested edit:',
+			input.suggestion.ofNote
+				? 'The author is asking about one edit of your pattern note:'
+				: 'The thread discusses your pending suggested edit:',
 			`- It replaces: ${input.suggestion.original}`,
 			`- With: ${input.suggestion.replacement || '(deletes the passage)'}`
 		);
+		if (input.suggestion.reason) parts.push(`- Your reason: ${input.suggestion.reason}`);
+		if (input.suggestion.status === 'accepted') {
+			parts.push(
+				'The author has already accepted this edit, so you cannot revise it. If they want other wording, they can change it themselves.'
+			);
+		} else if (input.suggestion.status === 'rejected') {
+			parts.push('The author has rejected this edit, so you cannot revise it.');
+		}
 		const rule = languageRule(input.language ?? NO_LANGUAGE);
 		if (rule) parts.push(rule);
 		const preferences = input.preferences ?? NO_PREFERENCES;
@@ -102,7 +121,7 @@ export function buildReviewReplyMessage(input: ReviewReplyInput): string {
 	}
 	parts.push(
 		'Answer the author through reply_in_thread; keep it brief and concrete.' +
-			(input.suggestion
+			(pending
 				? ' If they ask for a change to your suggestion, revise it with update_suggestion and say in your reply what you changed.'
 				: '') +
 			' Do not leave new comments elsewhere or touch anything outside this thread.'

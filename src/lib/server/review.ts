@@ -33,6 +33,7 @@ import {
 	users
 } from './db/schema.ts';
 import { hashToken } from './tokens.ts';
+import { isUuid } from '../slug.ts';
 import { storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { recordRevision } from './revisions.ts';
@@ -554,6 +555,11 @@ export async function addComment(
 		// For a program: refuse when its own comment is the thread's latest, so
 		// it says one thing and then waits for someone else.
 		waitsItsTurn?: boolean;
+		// In a pattern note: the edit of the note the comment is about. Refused
+		// unless the edit belongs to this note.
+		suggestionId?: string;
+		// For the Assistant's background answer: the writer comment it answers.
+		answersCommentId?: string;
 	}
 ): Promise<{ ok: true; commentId: string } | { ok: false; reason: string }> {
 	const body = input.body.trim();
@@ -573,6 +579,21 @@ export async function addComment(
 			.where(and(eq(reviewThreads.id, input.threadId), eq(reviewThreads.storyId, input.storyId)))
 			.for('update');
 		if (!thread) return null;
+		if (input.suggestionId !== undefined) {
+			const [edit] = isUuid(input.suggestionId)
+				? await tx
+						.select({ id: reviewSuggestions.id })
+						.from(reviewSuggestions)
+						.where(
+							and(
+								eq(reviewSuggestions.id, input.suggestionId),
+								eq(reviewSuggestions.storyId, input.storyId),
+								eq(reviewSuggestions.patternThreadId, thread.id)
+							)
+						)
+				: [];
+			if (!edit) return 'not-in-note' as const;
+		}
 		if (input.waitsItsTurn && isMachine(author)) {
 			const [last] = await tx
 				.select({ assistant: reviewComments.assistant, clientId: reviewComments.clientId })
@@ -589,12 +610,17 @@ export async function addComment(
 			.values({
 				threadId: thread.id,
 				...commentAuthorColumns(input.author),
+				suggestionId: input.suggestionId ?? null,
+				answersCommentId: input.answersCommentId ?? null,
 				bodyMd: body
 			})
 			.returning({ id: reviewComments.id });
 		return { id: comment.id };
 	});
 	if (!inserted) return { ok: false, reason: 'That thread does not exist.' };
+	if (inserted === 'not-in-note') {
+		return { ok: false, reason: 'That edit is not part of this note.' };
+	}
 	if (inserted === 'wait') {
 		return {
 			ok: false,
@@ -668,6 +694,8 @@ export type ThreadView = {
 		isApp: boolean;
 		// The viewer passed to listThreads authored it, so they may retract it.
 		mine: boolean;
+		// In a pattern note, the edit of the note it is about.
+		suggestionId: string | null;
 		createdAt: Date;
 	}[];
 };
@@ -792,6 +820,7 @@ export async function listThreads(
 					isAssistant: commentRow.comment.assistant,
 					isApp: commentRow.comment.clientHost !== null,
 					mine: ownsComment(commentRow.comment, viewer),
+					suggestionId: commentRow.comment.suggestionId,
 					createdAt: commentRow.comment.createdAt
 				}))
 		};
@@ -1525,7 +1554,13 @@ export async function followUpExists(
 	return Boolean(row);
 }
 
-export type OwnNoteReply = { from: 'you' | 'writer'; body: string; at: Date };
+// aboutEditId: in a pattern note, the edit of the note the comment is about.
+export type OwnNoteReply = {
+	from: 'you' | 'writer';
+	body: string;
+	at: Date;
+	aboutEditId?: string;
+};
 
 // The readable replies of each thread, oldest first.
 async function repliesByThread(
@@ -1540,14 +1575,20 @@ async function repliesByThread(
 			threadId: reviewComments.threadId,
 			authorUserId: reviewComments.authorUserId,
 			body: reviewComments.bodyMd,
-			at: reviewComments.createdAt
+			at: reviewComments.createdAt,
+			suggestionId: reviewComments.suggestionId
 		})
 		.from(reviewComments)
 		.where(and(inArray(reviewComments.threadId, threadIds), readableBy(author)))
 		.orderBy(asc(reviewComments.createdAt));
 	for (const row of rows) {
 		const list = replies.get(row.threadId) ?? [];
-		list.push({ from: row.authorUserId ? 'writer' : 'you', body: row.body, at: row.at });
+		list.push({
+			from: row.authorUserId ? 'writer' : 'you',
+			body: row.body,
+			at: row.at,
+			...(row.suggestionId ? { aboutEditId: row.suggestionId } : {})
+		});
 		replies.set(row.threadId, list);
 	}
 	return replies;
@@ -1917,7 +1958,16 @@ export async function updateAssistantSuggestion(
 				})
 				.from(reviewComments)
 				.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
-				.where(eq(reviewThreads.suggestionId, own.id))
+				// Its own discussion, or the part of its pattern note about it.
+				.where(
+					or(
+						eq(reviewThreads.suggestionId, own.id),
+						and(
+							eq(reviewComments.suggestionId, own.id),
+							own.patternThreadId ? eq(reviewThreads.id, own.patternThreadId) : sql`false`
+						)
+					)
+				)
 				.orderBy(desc(reviewComments.createdAt))
 				.limit(1);
 			if (!last?.authorUserId) {

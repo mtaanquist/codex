@@ -1809,6 +1809,12 @@ Exceptions to "one toolbox for both", each with its reason:
   suggestion the open page fixes. Over MCP they take `threadId` and
   `suggestionId` as arguments, and the dispatcher checks that the target is
   in a live, unmuted story of the connected writer in the named universe.
+  `reply_in_thread` also takes an optional `suggestionId` over MCP: the edit
+  of a pattern note the reply is about, which must belong to that note (the
+  in-app run gets it from the request instead). `get_review_note` marks a
+  comment about one edit with `aboutEditId`, and the writer's comment about
+  an edit in its pattern note counts as answering in that edit's discussion
+  for `update_suggestion`.
 - `suggest_edit` takes `patternNoteId` and `followsSuggestionId` over MCP
   only. In the app the run that calls it fixes both (the pattern pass, the
   re-read), so the model is never asked for them.
@@ -2442,7 +2448,7 @@ calls the gateway, which proxies through the egress guard.
   put back, so any edit put back can be reopened (Reopen on its card), not
   only a pattern note's. While the writer's own wording is in the text (an
   accept with other wording, or new wording after it),
-  `review_suggestions.proposed_replacement` (migration 0144) keeps the
+  `review_suggestions.proposed_replacement` (migration 0145) keeps the
   author's proposal, and a reopen puts it back as the replacement, so the
   writer's words never show as the Assistant's. The history notes "Your
   wording" and "Changed wording" are labels only. Reopening is refused while
@@ -2696,6 +2702,35 @@ calls the gateway, which proxies through the egress guard.
   carries their comments, so its reads are held to the thread's own story:
   `list_scenes` and `get_scene` under `toolScope.storyOnly` (live scenes of that
   story only), and no `get_entity`, `find_appearances`, or `search_text`.
+- [built] Review-thread replies run as a background job (#2275): queue
+  `assistant-reply`, policy `stately`, `singletonKey`
+  `reply:<threadId>:<suggestionId or note>` (one conversation: the thread, or
+  one edit's part of a pattern note), grouped by writer like the other
+  Assistant queues. Per conversation one job may wait while another runs: a
+  question written while an answer is being written queues one follow-up,
+  and a question while one waits joins it (409), since the waiting job reads
+  the thread when it starts. `/api/assistant/review-reply` checks the thread
+  (and edit) up front, queues the job and returns its id; the page follows it
+  through `job-status` (kind `reply`) and Background jobs, and reads the
+  threads again when it settles, without moving the guided pass. The job
+  (`answerReviewThread`) counts towards the spend cap (`jobSpendMeter`, a
+  capped run settles failed with the reason). Each answer records the newest
+  writer comment of its conversation that the run read (`answers_comment_id`),
+  and a run (a retry, or a follow-up) whose newest writer comment is already
+  answered posts nothing. It can only post in the thread
+  and revise the edit under discussion while that edit is still pending
+  (`updateAssistantSuggestion` checks under the row lock): a decision the
+  writer made meanwhile stands. An answer that could not be written is an
+  `assistant_reply` notice, its own kind so muting reviewer replies does not
+  hide it; a finished one shows in the thread only.
+- [built] Discussing one edit of a pattern note (#2275): the request may name
+  `suggestionId`, which must be an edit of that note. The run then gets that
+  edit (original, replacement, reason, and whether it is still pending) with
+  the passage around it, the note plus only the comments about that edit, and
+  `update_suggestion` scoped to it (`toolScope.noteEditId` also tags its
+  reply). `review_comments.suggestion_id` (migration 0144, nullable) records
+  which edit a comment in a pattern note is about, so each edit's
+  conversation shows under it in the guided pass. No new tool.
 - [built] `get_scene` sizes its result against the role model's context window
   when one is known (about a quarter of it, floor 8000 characters, the 200K
   ceiling unchanged). Sizing the assembled world context against the window is

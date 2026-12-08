@@ -1584,6 +1584,18 @@ export const reviewComments = pgTable(
 		}),
 		clientName: text('client_name'),
 		clientHost: text('client_host'),
+		// In a pattern note, the one edit of the note this comment is about, so
+		// each edit's discussion shows on its own card in the guided pass. Null
+		// for a comment on the note as a whole. Deleting the edit keeps the
+		// comment, about the note again.
+		suggestionId: uuid('suggestion_id').references((): AnyPgColumn => reviewSuggestions.id, {
+			onDelete: 'set null'
+		}),
+		// On an Assistant answer posted by a background reply: the newest
+		// writer comment of the conversation that run read, so a later run
+		// (a retry or a queued follow-up) does not answer it again. No foreign
+		// key: it is only a marker, and comments go with their thread.
+		answersCommentId: uuid('answers_comment_id'),
 		bodyMd: text('body_md').notNull(),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
@@ -1596,7 +1608,9 @@ export const reviewComments = pgTable(
 	(table) => [
 		index('review_comments_thread_idx').on(table.threadId),
 		// Every client delete checks this foreign key.
-		index('review_comments_client_idx').on(table.clientId)
+		index('review_comments_client_idx').on(table.clientId),
+		// So does every suggestion delete.
+		index('review_comments_suggestion_idx').on(table.suggestionId)
 	]
 );
 

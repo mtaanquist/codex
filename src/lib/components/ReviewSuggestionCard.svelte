@@ -225,6 +225,7 @@
 				action="?/replySuggestion"
 				fieldName="suggestionId"
 				fieldValue={suggestion.id}
+				threadId={discussion?.id ?? null}
 				{assistant}
 				{assistantAnswers}
 				threadIdFromResult={(result) =>

@@ -1,29 +1,59 @@
-import { error } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
-import type { Database } from '../auth';
-import { scenes } from '../db/schema';
-import { listSuggestions, listThreads } from '../review';
-import { createAnchorMapper, WRITER_DIFF_BUDGET } from '#lib/review-anchor';
-import { assembleReviewReplyContext, buildSystemMessage } from './context/assemble';
+import { and, eq, isNull } from 'drizzle-orm';
+import type { Database } from '../auth.ts';
+import { reviewComments, reviewSuggestions, scenes, stories } from '../db/schema.ts';
+import { addComment, listSuggestions, listThreads, type ThreadView } from '../review.ts';
+import { storyIsLive } from '../universe-scope.ts';
+import { createAnchorMapper, WRITER_DIFF_BUDGET } from '../../review-anchor.ts';
+import { assembleReviewReplyContext, buildSystemMessage } from './context/assemble.ts';
 import {
 	buildReviewReplyMessage,
 	excerptAround,
 	reviewReplyToolNames
-} from './prompts/review-reply';
-import type { GatewayRequest } from './gateway';
-import { storyLanguage } from '../language';
-import { storyAssistantPreferences } from '../assistant-preferences';
-import type { ChatMessage } from './providers/types';
+} from './prompts/review-reply.ts';
+import { complete, type GatewayDeps, type GatewayRequest } from './gateway.ts';
+import { assistantLayout } from './config.ts';
+import { jobSpendMeter } from './job-spend.ts';
+import { SpendCapError } from './spend.ts';
+import { storyLanguage } from '../language.ts';
+import { storyAssistantPreferences } from '../assistant-preferences.ts';
+import type { ChatMessage } from './providers/types.ts';
+
+// A thread or edit the reply cannot be about. status is what the endpoint
+// answers with; the worker drops the job.
+export class ReviewReplyRefused extends Error {
+	readonly status: 400 | 404;
+	constructor(status: 400 | 404, message: string) {
+		super(message);
+		this.name = 'ReviewReplyRefused';
+		this.status = status;
+	}
+}
+
+// The comments of the conversation being answered: the whole thread, or,
+// for an edit of a pattern note, the note's own comments and the ones about
+// that edit.
+function conversation(thread: ThreadView, suggestionId: string | undefined) {
+	if (!suggestionId) return thread.comments;
+	return thread.comments.filter((c) => !c.suggestionId || c.suggestionId === suggestionId);
+}
 
 // The gateway request for the Assistant's answer in a review thread it opened,
-// for a story the caller has already checked the user owns. Throws a 404 or
-// 400 for a thread that is missing or not the Assistant's. Guests read the
-// reply and wrote part of the transcript, so the context and the reads stop
-// at what the guest review page shows (see assembleReviewReplyContext and
+// for a story the caller has already checked the user owns. suggestionId names
+// the edit of a pattern note the writer asked about; it must be one of this
+// note's edits. Throws ReviewReplyRefused for a thread that is missing or not
+// the Assistant's, or an edit that is not the note's. Guests read the reply
+// and wrote part of the transcript, so the context and the reads stop at what
+// the guest review page shows (see assembleReviewReplyContext and
 // reviewReplyToolNames).
 export async function prepareReviewReply(
 	db: Database,
-	input: { userId: string; storyId: string; threadId: string; assistantName: string }
+	input: {
+		userId: string;
+		storyId: string;
+		threadId: string;
+		suggestionId?: string;
+		assistantName: string;
+	}
 ): Promise<Omit<GatewayRequest, 'signal'>> {
 	const { userId, storyId, threadId } = input;
 	// The full thread view carries the re-anchored range and display names. One
@@ -32,34 +62,59 @@ export async function prepareReviewReply(
 	const anchors = createAnchorMapper(WRITER_DIFF_BUDGET);
 	const threads = await listThreads(db, storyId, anchors, { userId });
 	const thread = threads.find((t) => t.id === threadId);
-	if (!thread) error(404, 'That thread does not exist.');
+	if (!thread) throw new ReviewReplyRefused(404, 'That thread does not exist.');
 	if (!thread.comments[0]?.isAssistant) {
-		error(400, 'The Assistant only replies in threads it opened.');
+		throw new ReviewReplyRefused(400, 'The Assistant only replies in threads it opened.');
 	}
 
-	const suggestion = thread.suggestionId
-		? ((await listSuggestions(db, storyId, undefined, anchors)).find(
-				(s) => s.id === thread.suggestionId
-			) ?? null)
-		: null;
-	const pending = suggestion?.status === 'pending' ? suggestion : null;
+	// The edit under discussion: the thread's own suggestion, or the named
+	// edit of this pattern note.
+	let edit = null;
+	if (input.suggestionId) {
+		[edit] = await listSuggestions(db, storyId, undefined, anchors, { id: input.suggestionId });
+		if (!edit || edit.patternThreadId !== threadId) {
+			throw new ReviewReplyRefused(404, 'That edit is not part of this note.');
+		}
+	} else if (thread.suggestionId) {
+		[edit] = await listSuggestions(db, storyId, undefined, anchors, { id: thread.suggestionId });
+		if (edit?.status !== 'pending') edit = null;
+	}
+	const pending = edit?.status === 'pending' ? edit : null;
 
+	// The newest comment someone other than the Assistant wrote in this
+	// conversation: an edit's own comments, or the note-level ones.
+	const asked = thread.comments
+		.filter((c) => !c.isAssistant && c.suggestionId === (input.suggestionId ?? null))
+		.at(-1);
+
+	// A named edit may sit on another scene of the story than the note, so the
+	// passage shown is the edit's own.
+	const sceneId = input.suggestionId && edit ? edit.sceneId : thread.sceneId;
+	const anchor = input.suggestionId && edit ? edit.anchor : thread.anchor;
 	const [scene] = await db
 		.select({ title: scenes.title, bodyMd: scenes.bodyMd })
 		.from(scenes)
-		.where(eq(scenes.id, thread.sceneId));
-	if (!scene) error(404, 'That scene does not exist.');
+		.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)));
+	if (!scene) throw new ReviewReplyRefused(404, 'That scene does not exist.');
 
 	const task: ChatMessage = {
 		role: 'user',
 		content: buildReviewReplyMessage({
 			sceneTitle: scene.title,
-			excerpt: excerptAround(scene.bodyMd, thread.anchor),
-			transcript: thread.comments.map((comment) => ({
+			excerpt: excerptAround(scene.bodyMd, anchor),
+			transcript: conversation(thread, input.suggestionId).map((comment) => ({
 				author: comment.isAssistant ? input.assistantName : comment.authorName,
 				body: comment.body
 			})),
-			suggestion: pending ? { original: pending.original, replacement: pending.replacement } : null,
+			suggestion: edit
+				? {
+						original: edit.original,
+						replacement: edit.replacement,
+						...(input.suggestionId
+							? { ofNote: true, reason: edit.reason, status: edit.status }
+							: {})
+					}
+				: null,
 			// A revision of the pending suggestion writes prose, so it keeps to
 			// the story's language and house style.
 			...(pending
@@ -87,7 +142,131 @@ export async function prepareReviewReply(
 		role: 'reviewer',
 		enableTools: true,
 		toolNames: reviewReplyToolNames(pending !== null),
-		toolScope: { threadId, suggestionId: thread.suggestionId ?? undefined, storyOnly: true },
+		toolScope: {
+			threadId,
+			// update_suggestion reaches only the edit under discussion, offered
+			// only while it is pending, and updateAssistantSuggestion checks
+			// that again when it runs.
+			suggestionId: input.suggestionId ?? thread.suggestionId ?? undefined,
+			...(input.suggestionId ? { noteEditId: input.suggestionId } : {}),
+			...(asked ? { answersCommentId: asked.id } : {}),
+			storyOnly: true
+		},
 		messages
 	};
+}
+
+export type ReviewReplyOutcome =
+	| { outcome: 'replied' | 'answered' | 'nothing' | 'missing' }
+	| { outcome: 'capped'; spentUsd: number; spentEstimated?: boolean; revised?: boolean };
+
+// The Assistant's answer in a review thread, run by the worker after the
+// writer wrote there. It only posts in the thread and may revise the edit
+// under discussion while that edit is still pending: whatever the writer
+// decided in the meantime stands. Each answer records the newest writer
+// comment of its conversation that the run read, and a run whose newest
+// writer comment is already answered ('answered') posts nothing: a retry
+// after an attempt that answered, or a follow-up queued for a question the
+// running answer had already read. 'missing': the story, thread or edit is
+// gone, or no longer the writer's. 'capped': the spend cap held a request
+// back before anything was posted; revised says the edit's wording changed
+// first.
+export async function answerReviewThread(
+	db: Database,
+	input: {
+		userId: string;
+		storyId: string;
+		threadId: string;
+		suggestionId?: string;
+		jobId?: string;
+		signal?: AbortSignal;
+	},
+	deps: GatewayDeps = {}
+): Promise<ReviewReplyOutcome> {
+	const { userId, storyId, threadId, suggestionId } = input;
+	const [story] = await db
+		.select({ id: stories.id })
+		.from(stories)
+		.where(and(eq(stories.id, storyId), eq(stories.ownerId, userId), storyIsLive()));
+	if (!story) return { outcome: 'missing' };
+
+	const layout = await assistantLayout(db, userId, storyId);
+	let turn: Omit<GatewayRequest, 'signal'>;
+	try {
+		turn = await prepareReviewReply(db, {
+			userId,
+			storyId,
+			threadId,
+			suggestionId,
+			assistantName: layout.name
+		});
+	} catch (err) {
+		if (err instanceof ReviewReplyRefused) return { outcome: 'missing' };
+		throw err;
+	}
+	const answers = turn.toolScope?.answersCommentId;
+	if (!answers) return { outcome: 'answered' };
+	const [answered] = await db
+		.select({ id: reviewComments.id })
+		.from(reviewComments)
+		.where(and(eq(reviewComments.threadId, threadId), eq(reviewComments.answersCommentId, answers)))
+		.limit(1);
+	if (answered) return { outcome: 'answered' };
+
+	// Counted towards the spend cap like any other background run; the meter
+	// carries what earlier attempts of the job spent.
+	const meter = await jobSpendMeter(db, { userId, jobId: input.jobId });
+	const capped = (revised = false) => ({
+		outcome: 'capped' as const,
+		spentUsd: meter.spentUsd,
+		...(meter.spentEstimated ? { spentEstimated: true } : {}),
+		...(revised ? { revised: true } : {})
+	});
+	if (meter.capReached) return capped();
+	const editId = turn.toolScope?.suggestionId;
+	const wordingBefore = editId ? await editWording(db, editId) : null;
+	const before = await assistantComments(db, threadId);
+	let content: string;
+	try {
+		content = await complete(db, { ...turn, meter, signal: input.signal }, deps);
+	} catch (err) {
+		if (err instanceof SpendCapError) {
+			// An answer posted before the cap held the next request back stands.
+			if ((await assistantComments(db, threadId)) > before) return { outcome: 'replied' };
+			return capped(editId ? (await editWording(db, editId)) !== wordingBefore : false);
+		}
+		throw err;
+	} finally {
+		await meter.flush();
+	}
+	if ((await assistantComments(db, threadId)) > before) return { outcome: 'replied' };
+	// The writer asked a question and must hear back in the thread: if the turn
+	// ended in prose without a reply_in_thread call, that prose is the reply.
+	if (!content.trim()) return { outcome: 'nothing' };
+	const staged = await addComment(db, {
+		storyId,
+		threadId,
+		author: { assistant: true },
+		body: content.trim(),
+		answersCommentId: answers,
+		...(suggestionId ? { suggestionId } : {})
+	});
+	return { outcome: staged.ok ? 'replied' : 'missing' };
+}
+
+async function editWording(db: Database, id: string): Promise<string | null> {
+	const [edit] = await db
+		.select({ replacement: reviewSuggestions.replacement })
+		.from(reviewSuggestions)
+		.where(eq(reviewSuggestions.id, id));
+	return edit?.replacement ?? null;
+}
+
+async function assistantComments(db: Database, threadId: string): Promise<number> {
+	return (
+		await db
+			.select({ id: reviewComments.id })
+			.from(reviewComments)
+			.where(and(eq(reviewComments.threadId, threadId), eq(reviewComments.assistant, true)))
+	).length;
 }

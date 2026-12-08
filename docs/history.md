@@ -22,7 +22,7 @@ direct comparison is the fallback, then the base revision when the page
 compared it already. The shared mapper prepares pending edits first. Undo now
 keeps the landing, which marks an edit as put back, so any such edit can be
 reopened from its card (the alternative, a confirmation before Undo, was
-dropped as less consistent with the pass). Migration 0144 adds
+dropped as less consistent with the pass). Migration 0145 adds
 `review_suggestions.proposed_replacement`, the proposal kept while the
 writer's own wording is in the text, so a reopen offers the proposal again. A
 first version read this from the landing revision's history note instead,
@@ -36,6 +36,48 @@ unchanged. Wording from the review page's forms is turned to \n line breaks.
 The refusal of rejects on a trashed scene stays, documented in
 `assistant.md`. Deferred: pending follow-ups of an edit given new wording
 stay as they are.
+
+Discussing a pass edit with the Assistant (2026-12-08,
+`feat/discuss-pass-edit` into `staging/assistant-copyedit`, #2275). Every
+Assistant reply in a review thread now runs as a background job (decided by
+Mads on the issue), so a slow local model no longer holds a web request open:
+queue `assistant-reply`, grouped by writer, with its own per-queue
+concurrency so a reply does not wait behind the writer's running review. It
+is keyed per conversation (`reply:<threadId>:<suggestionId or note>`) under
+pg-boss's `stately` policy (one job per state per key): the first review kept
+one job per thread under `exclusive`, which turned away a question about
+another edit, or a second question while the first was being answered, and
+left it unanswered. Now a question written during an answer queues one
+follow-up, and one written while that waits joins it. The route checks the thread and
+edit first, so a refusal still reaches the page, then queues; the page
+follows the job through the activity center and `job-status`, and reads the
+threads again when a reply job of the story settles (also one resumed after a
+reload), which leaves the pass's current step where it was. The job runs
+under a job spend meter like the other Assistant jobs; a cap that stops it
+after it revised the edit says the wording changed. Each answer records the
+newest writer comment of its conversation the run read
+(`review_comments.answers_comment_id`), and a run whose newest writer comment
+is already answered posts nothing. That covers both a retry after an attempt
+that answered and a follow-up queued for a question the running answer had
+already read; the first try compared timestamps with the job's queue time,
+which could answer the same question twice. It touches nothing but the thread and the
+pending edit under discussion: `update_suggestion` already refuses a decided
+edit under the row lock, and the seen stamp refuses an accept of wording the
+writer never read. A pattern note is one thread with many edits, so
+`review_comments.suggestion_id` (migration 0144 with the marker above, both
+nullable; `on delete set null`) says which edit a comment is about; the reply request may name one
+(`suggestionId`, checked against the note), and the run then sees that edit,
+its reason and status, the note, and only the comments about it. Over MCP,
+`reply_in_thread` takes the same optional `suggestionId`, `get_review_note`
+marks such comments `aboutEditId`, and a writer's comment about an edit in
+its note counts as answering in that edit's discussion. In the pass,
+**Discuss** opens a reply box under the current change or an earlier one
+opened from the list; the conversation shows under the change, and on the
+review page the note's card shows those comments marked "About one of the
+edits". A finished reply is not a notification (it shows in the thread); one
+that could not be written (an endpoint failure, the spend cap) is an
+`assistant_reply` notice, a new kind so that muting replies from reviewers
+does not hide it (the kind is a text enum, so no migration).
 
 Copy editing fixes from staging review round 1 (2026-12-08,
 `fix/copyedit-round1-prompts` into `staging/assistant-copyedit`, #2306,
