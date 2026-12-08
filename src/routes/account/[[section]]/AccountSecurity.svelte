@@ -182,16 +182,16 @@
 	<div class="settings-group">
 		<header class="settings-group-header">
 			<h2 class="settings-group-title">Password</h2>
-			<p class="settings-group-subtitle">
-				{#if data.reauth.hasPassword}
-					Change the password you use to sign in.
-				{:else if data.reauth.provider}
-					You sign in with {data.reauth.provider} and have no password here. Set one to also sign in with
-					your email and a password.
-				{:else}
-					You have no password here.
-				{/if}
-			</p>
+			{#if !data.reauth.hasPassword}
+				<p class="settings-group-subtitle">
+					{#if data.reauth.provider}
+						You sign in with {data.reauth.provider} and have no password here. Set one to also sign in
+						with your email and a password.
+					{:else}
+						You have no password here.
+					{/if}
+				</p>
+			{/if}
 		</header>
 		<form method="POST" action="?/changePassword">
 			<ReauthField {reauth} id="current-password" name="currentPassword" label="Current password" />
@@ -708,7 +708,6 @@
 <div class="admin-block" id="security-sessions">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Sessions</h2>
-		<p class="admin-block-sub">Devices currently signed in to your account.</p>
 	</div>
 	<div class="admin-card tight">
 		<div class="attn-list">

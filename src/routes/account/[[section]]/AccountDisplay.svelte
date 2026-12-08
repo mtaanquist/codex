@@ -51,7 +51,6 @@
 <div class="admin-block">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Appearance</h2>
-		<p class="admin-block-sub">The colour theme and accent used across the app.</p>
 	</div>
 	<div class="settings-group">
 		<form
@@ -166,7 +165,6 @@
 <div class="admin-block">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Library</h2>
-		<p class="admin-block-sub">How the library page shows your stories.</p>
 	</div>
 	<div class="settings-group">
 		<form

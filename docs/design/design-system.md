@@ -964,6 +964,10 @@ From CLAUDE.md, repeated here because every screen touches it:
 - Help and instruction text tells a first-time user what to do, without
   explaining why the app is built the way it is.
 - No jargon or slang in user-facing text.
+- Section help text (`.admin-block-sub`, `.settings-group-subtitle`) sits
+  under its heading and runs the width of the column, as the page lede
+  (`.admin-lede`) does. Leave it out where the heading says it all, or where
+  it would repeat the lede.
 - User-facing functionality changes come with a check of the help articles
   in `src/lib/docs/`.
 - Dates, times and numbers go through the helpers in `#lib/format`, which
