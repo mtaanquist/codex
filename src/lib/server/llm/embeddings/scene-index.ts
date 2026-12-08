@@ -1070,8 +1070,12 @@ export type IndexStatus = {
 };
 
 // Every universe the writer has a live, unmuted story in, or an index they can
-// still delete, with how far its index is.
-export async function embeddingIndexStatus(db: Database, userId: string): Promise<IndexStatus[]> {
+// still delete, with how far its index is. universeId keeps only that one.
+export async function embeddingIndexStatus(
+	db: Database,
+	userId: string,
+	opts: { universeId?: string } = {}
+): Promise<IndexStatus[]> {
 	const config = await embeddingsSettings(db, userId);
 	const { rows } = await db.execute<{
 		universe_id: string;
@@ -1106,6 +1110,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 		left join scenes s on s.story_id = st.id and s.deleted_at is null and ${HAS_TEXT}
 		left join embedding_indexes ei on ei.user_id = ${userId} and ei.universe_id = u.id
 		where u.deleted_at is null and (st.id is not null or ei.user_id is not null)
+			${opts.universeId ? sql`and u.id = ${opts.universeId}` : sql``}
 		group by u.id, u.name, u.standalone, ei.user_id, ei.model, ei.server, ei.completed_at
 		order by u.standalone, lower(u.name)
 	`);

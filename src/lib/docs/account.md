@@ -505,6 +505,14 @@ To index a universe yourself, or to carry on one that stopped:
    change is indexed again within a few minutes, and usually only the passages
    you changed are sent.
 
+You can also index a universe from its own page. Open the universe's settings
+and find Search index under Details: a label shows whether the universe is
+Indexed, Partly indexed, Waiting for you, Not indexed, or Index deleted, with a
+line saying how many scenes are done. Select Index, or Continue when it is
+partly done, and it works the same as here: a large universe shows the estimate
+first, and indexing stops at your spend cap for background work. Search index
+shows there only while the Assistant and embeddings are on.
+
 Once a universe is up to date, you can search it by meaning: press Ctrl+K in
 that universe or one of its stories and select **Meaning** next to the search
 box. See [jumping around](/docs/getting-started#jumping-around).

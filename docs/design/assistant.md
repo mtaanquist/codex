@@ -356,6 +356,9 @@ The writer can also index a universe from the Search index list under
 Embeddings on the account page (`POST /api/assistant/embeddings-index`, which
 first answers `estimate: true` with the scenes, tokens and, given a price, the
 cost; the page asks before indexing above `EMBED_CONFIRM_TOKENS`, 50,000).
+The universe's own page (Details) offers the same Index or Continue for that
+one universe, with a status pill, to its owner while embeddings are ready
+(#2217); both pages share `SearchIndexFlow` (`#lib/search-index.svelte.ts`).
 `indexScenes` in `#lib/server/llm/embeddings/scene-index.ts` cuts each scene
 into passages of up to 1,500 characters at paragraph and then sentence
 breaks (`chunks.ts`; a passage of at least 750 characters also ends after

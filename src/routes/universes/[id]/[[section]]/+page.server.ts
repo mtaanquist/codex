@@ -29,6 +29,18 @@ import {
 	savePreferences
 } from '#lib/server/assistant-preferences';
 import { pickableFandom, setUniverseFandom, universeFandom } from '#lib/server/tags';
+import { embeddingsSettings } from '#lib/server/llm/embeddings';
+import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
+
+// The universe's search index, while embeddings are ready (which needs the
+// Assistant on). Null when they are not, or when the writer has no story with
+// scene text here and no index to show.
+async function searchIndex(userId: string, universeId: string) {
+	const settings = await embeddingsSettings(db, userId);
+	if (!settings.ready) return null;
+	const [status] = await embeddingIndexStatus(db, userId, { universeId });
+	return status ? { status, autoIndex: settings.autoIndex } : null;
+}
 
 // The uploaded file, parsed into a plan: a Codex export zip, or a Word/EPUB
 // manuscript by its extension. Returns a fail() the action passes straight back.
@@ -111,6 +123,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		revisionCount,
 		trashDays: UNIVERSE_TRASH_DAYS,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
+		searchIndex: await searchIndex(locals.user!.id, universe.id),
 		exports: await listUserExports(db, locals.user!.id, {
 			scope: 'universe',
 			targetId: universe.id
