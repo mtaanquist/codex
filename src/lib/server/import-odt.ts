@@ -626,7 +626,14 @@ class Converter {
 				}
 				case 'draw:frame': {
 					const image = this.image(node);
-					if (image) runs.push({ kind: 'html', html: image });
+					// A picture inside a link keeps the link.
+					if (image) {
+						runs.push({
+							kind: 'html',
+							html: image,
+							format: href ? { ...format, href } : undefined
+						});
+					}
 					for (const box of elementChildren(node)) {
 						if (box.name === 'draw:text-box') {
 							this.blocks(box, after, { listStyle: undefined, listLevel: 0 });

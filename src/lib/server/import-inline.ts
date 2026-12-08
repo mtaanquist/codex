@@ -119,23 +119,32 @@ function isBlockless(node: Node): boolean {
 	return true;
 }
 
-// Whether a stretch of inline nodes wraps one kind of emphasis more than
-// once, as runs wrapped one by one do. Markup that already nests is left as
-// it is.
-function needsRebuild(nodes: Node[]): boolean {
-	let italic = 0;
-	let bold = 0;
-	const count = (element: Element) => {
-		if (/^(EM|I)$/.test(element.tagName)) italic++;
-		else if (/^(STRONG|B)$/.test(element.tagName)) bold++;
+// The kinds of emphasis an element applies, itself or inside it.
+function emphasisKinds(element: Element): Set<string> {
+	const kinds = new Set<string>();
+	const add = (el: Element) => {
+		if (/^(EM|I)$/.test(el.tagName)) kinds.add('italic');
+		else if (/^(STRONG|B)$/.test(el.tagName)) kinds.add('bold');
 	};
+	add(element);
+	for (const inner of Array.from(element.querySelectorAll('em, i, strong, b'))) add(inner);
+	return kinds;
+}
+
+// Whether a stretch of inline nodes holds one kind of emphasis split across
+// neighbouring elements, as runs wrapped one by one are. Markup that already
+// nests is left as it is.
+function needsRebuild(nodes: Node[]): boolean {
+	let previous = new Set<string>();
 	for (const node of nodes) {
-		if (node.nodeType !== ELEMENT_NODE) continue;
-		count(node as Element);
-		for (const inner of Array.from((node as Element).querySelectorAll('em, i, strong, b'))) {
-			count(inner);
+		if (node.nodeType === TEXT_NODE) {
+			if ((node.nodeValue ?? '').trim() !== '') previous = new Set();
+			continue;
 		}
-		if (italic > 1 || bold > 1) return true;
+		if (node.nodeType !== ELEMENT_NODE) continue;
+		const kinds = emphasisKinds(node as Element);
+		for (const kind of kinds) if (previous.has(kind)) return true;
+		previous = kinds;
 	}
 	return false;
 }

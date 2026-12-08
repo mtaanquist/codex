@@ -60,7 +60,7 @@ describe('nestInlineFormatting around breaks and pictures', () => {
 	});
 
 	it('keeps a line break inside emphasis that carries on past it', () => {
-		expect(nest('<p><em>a</em><br><em>b</em></p>')).toBe('<p><em>a<br>b</em></p>');
+		expect(nest('<p><em>a</em><em>b</em><br><em>c</em></p>')).toBe('<p><em>ab<br>c</em></p>');
 	});
 
 	it('keeps the link around a picture', () => {
@@ -70,7 +70,8 @@ describe('nestInlineFormatting around breaks and pictures', () => {
 	});
 
 	it('leaves emphasis that already nests as it is', () => {
-		const html = '<p><strong><em>Note</em> that</strong></p><p><em><a href="h">x</a> y</em></p>';
+		const html =
+			'<p><strong><em>Note</em> that</strong> and <em>y</em></p><p><em><a href="h">x</a> y</em></p>';
 		expect(nest(html)).toBe(html);
 	});
 

@@ -247,6 +247,21 @@ describe('odtToHtml', () => {
 		expect(html).toBe('<p><img src="assets/Pictures/a.png" alt="A &quot;map&quot;"></p>');
 	});
 
+	it('keeps the link around a picture', () => {
+		const html = odtToHtml(
+			content(
+				p(
+					'<text:a xlink:href="https://example.com/"><draw:frame><draw:image xlink:href="Pictures/a.png"/></draw:frame></text:a> after'
+				)
+			),
+			null,
+			(href) => `assets/${href}`
+		);
+		expect(html).toBe(
+			'<p><a href="https://example.com/"><img src="assets/Pictures/a.png" alt=""></a> after</p>'
+		);
+	});
+
 	it('takes headings numbered through a list out of the list', () => {
 		// As LibreOffice saves a Word document whose headings are numbered.
 		const html = odtToHtml(
