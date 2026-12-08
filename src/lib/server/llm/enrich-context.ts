@@ -359,6 +359,17 @@ export function relatedQuery(fields: {
 	return lines.filter(Boolean).join('\n').slice(0, RELATED_QUERY_CHARS);
 }
 
+// A scene as the text passages are compared with: its title, its summary when
+// it has one, then the opening of its body. Pure.
+export function sceneRelatedQuery(scene: {
+	title: string | null;
+	summaryMd: string | null;
+	bodyMd: string;
+}): string {
+	const lines = [(scene.title ?? '').trim(), (scene.summaryMd ?? '').trim(), scene.bodyMd.trim()];
+	return lines.filter(Boolean).join('\n').slice(0, RELATED_QUERY_CHARS);
+}
+
 // The nearest passages, nearest first, without those from scenes already read,
 // up to RELATED_PASSAGES and the token budget. Pure.
 export function pickRelated(
@@ -370,7 +381,11 @@ export function pickRelated(
 		storyTitle: string;
 	}[],
 	exclude: ReadonlySet<string>,
-	budgetTokens: number
+	budgetTokens: number,
+	// What one passage costs as the caller sends it; the Suggest details
+	// heading by default.
+	passageTokens: (passage: ExcerptScene) => number = (passage) =>
+		estimateTokens(sceneBlock(passage)) + HEADING_TOKENS
 ): ExcerptScene[] {
 	const picked: ExcerptScene[] = [];
 	let used = 0;
@@ -386,7 +401,7 @@ export function pickRelated(
 			bodyMd: chunk.content,
 			related: true
 		};
-		const tokens = estimateTokens(sceneBlock(passage)) + HEADING_TOKENS;
+		const tokens = passageTokens(passage);
 		if (used + tokens > budgetTokens) break;
 		picked.push(passage);
 		used += tokens;
@@ -396,7 +411,7 @@ export function pickRelated(
 
 // Whether the universe has a finished index on the writer's current
 // embeddings model and server. Without one a read sends what it always has.
-async function relatedIndexReady(db: Database, userId: string, universeId: string) {
+export async function relatedIndexReady(db: Database, userId: string, universeId: string) {
 	const config = await embeddingsSettings(db, userId);
 	if (!config.ready) return false;
 	const index = await embeddingIndexFor(db, userId, universeId);
@@ -420,17 +435,34 @@ export async function relatedPassages(
 		budgetTokens: number;
 		meter?: SpendMeter;
 		signal?: AbortSignal;
+		// What asked, for the log line of a failure.
+		feature?: 'enrich' | 'review';
+		// How long the embeddings request may take before the passages are left
+		// out. Running out is logged as a failure; signal aborting is not.
+		embedTimeoutMs?: number;
+		// One nearest passage per scene, and only passages of the scene as it is now.
+		onePerScene?: boolean;
+		currentOnly?: boolean;
+		// What one passage costs as the caller sends it (see pickRelated).
+		passageTokens?: (passage: ExcerptScene) => number;
+		// Called when the passages were left out on a failure or a timeout (not
+		// on a stop, the cap, or embeddings being off).
+		onFailure?: () => void;
 	},
 	deps: EmbedDeps = {}
 ): Promise<ExcerptScene[]> {
 	if (!opts.query.trim() || opts.budgetTokens <= 0) return [];
-	if (!(await relatedIndexReady(db, opts.userId, opts.universeId))) return [];
+	let timeout: AbortSignal | undefined;
 	try {
+		if (!(await relatedIndexReady(db, opts.userId, opts.universeId))) return [];
+		timeout = opts.embedTimeoutMs ? AbortSignal.timeout(opts.embedTimeoutMs) : undefined;
+		const signal =
+			opts.signal && timeout ? AbortSignal.any([opts.signal, timeout]) : (timeout ?? opts.signal);
 		const embedded = await embed(
 			db,
 			opts.userId,
 			[opts.query],
-			{ meter: opts.meter, signal: opts.signal },
+			{ meter: opts.meter, signal },
 			deps
 		);
 		const chunks = await nearestChunks(
@@ -438,19 +470,30 @@ export async function relatedPassages(
 			opts.userId,
 			opts.scope,
 			{ model: embedded.model, server: embedded.server, vector: embedded.vectors[0] ?? [] },
-			RELATED_CANDIDATES
+			RELATED_CANDIDATES,
+			{
+				excludeScenes: [...opts.exclude],
+				onePerScene: opts.onePerScene,
+				currentOnly: opts.currentOnly
+			}
 		);
-		return pickRelated(chunks, opts.exclude, opts.budgetTokens);
+		return pickRelated(chunks, opts.exclude, opts.budgetTokens, opts.passageTokens);
 	} catch (err) {
+		// A stopped run is not a failure worth a warning; running out of time is,
+		// and so is an abort from anywhere else (a dropped socket, say), so the
+		// caller stops asking a server that is not answering.
 		const expected =
 			err instanceof EmbeddingsDisabledError ||
 			err instanceof SpendCapError ||
-			err instanceof ModelChangedError;
+			err instanceof ModelChangedError ||
+			opts.signal?.aborted === true;
 		if (!expected) {
-			logEvent('warn', 'assistant.enrich_related_failed', {
+			logEvent('warn', `assistant.${opts.feature ?? 'enrich'}_related_failed`, {
 				userId: opts.userId,
+				...(timeout?.aborted ? { timedOut: true } : {}),
 				...errorFields(err)
 			});
+			opts.onFailure?.();
 		}
 		return [];
 	}

@@ -950,6 +950,32 @@ describe('nearestChunks', () => {
 		expect(await nearestChunks(db, userId, { universeId }, query)).toEqual([]);
 		expect(await allChunks()).toEqual([]);
 	});
+
+	it('leaves excluded scenes out before the limit, and edited scenes when asked', async () => {
+		const own = await makeScene(storyId, 'Sea sea sea sea.');
+		const other = await makeScene(storyId, 'Sea and fire.', 1);
+		await enableEmbeddingIndex(db, userId, universeId);
+		await run();
+		const query = {
+			model: 'fake-embed',
+			server: 'custom http://embeddings.test',
+			vector: vectorOf('sea')
+		};
+		const ids = (rows: { sceneId: string }[]) => rows.map((r) => r.sceneId);
+		expect(ids(await nearestChunks(db, userId, { universeId }, query, 1))).toEqual([own]);
+		expect(
+			ids(await nearestChunks(db, userId, { universeId }, query, 1, { excludeScenes: [own] }))
+		).toEqual([other]);
+
+		await db
+			.update(scenes)
+			.set({ bodyMd: 'Fire.', updatedAt: new Date(Date.now() + 1000) })
+			.where(eq(scenes.id, own));
+		expect(ids(await nearestChunks(db, userId, { universeId }, query, 1))).toEqual([own]);
+		expect(
+			ids(await nearestChunks(db, userId, { universeId }, query, 1, { currentOnly: true }))
+		).toEqual([other]);
+	});
 });
 
 describe('keeping the index current', () => {
@@ -1000,7 +1026,7 @@ describe('keeping the index current', () => {
 			confirm: false
 		});
 		expect(await embeddingIndexStatus(db, userId)).toEqual([
-			{ universeId, name: 'Saltmarsh', state: 'off', scenes: 2, indexed: 0 }
+			{ universeId, name: 'Saltmarsh', state: 'off', held: false, scenes: 2, indexed: 0 }
 		]);
 
 		await enableEmbeddingIndex(db, userId, universeId);
@@ -1032,7 +1058,7 @@ describe('the index list', () => {
 		await run();
 		await saveStoryLlmOverride(db, storyId, { enabled: false });
 		expect(await embeddingIndexStatus(db, userId)).toEqual([
-			{ universeId, name: 'Saltmarsh', state: 'partial', scenes: 0, indexed: 0 }
+			{ universeId, name: 'Saltmarsh', state: 'partial', held: false, scenes: 0, indexed: 0 }
 		]);
 		await saveStoryLlmOverride(db, storyId, { enabled: null });
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
@@ -1051,7 +1077,7 @@ describe('a stored key that no longer decrypts', () => {
 		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
 		await storeUnreadableKey(userId);
 		expect(await embeddingIndexStatus(db, userId)).toEqual([
-			{ universeId, name: 'Saltmarsh', state: 'current', scenes: 1, indexed: 1 }
+			{ universeId, name: 'Saltmarsh', state: 'current', held: false, scenes: 1, indexed: 1 }
 		]);
 		expect(await estimateEmbeddingIndex(db, userId, { universeId })).toMatchObject({
 			model: 'fake-embed',
