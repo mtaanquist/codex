@@ -19,12 +19,12 @@ import { waitingDrafts } from '#lib/server/scene-drafts';
 import { assistantDraftJobState } from '#lib/server/jobs';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { listTrashedScenes } from '#lib/server/scene-lifecycle';
-import { lastTouchedScene } from '#lib/server/scene-access';
+import { resumeScene } from '#lib/server/last-place';
 import { sceneManageActions } from '#lib/server/scene-manage-actions';
 import { formText } from '#lib/server/validation';
 import { listDrafts } from '#lib/server/story-drafts';
 
-export const load: PageServerLoad = async ({ params, locals, url }) => {
+export const load: PageServerLoad = async ({ params, locals, url, request }) => {
 	const { story, universe } = await ownedStory(params.id, locals.user!.id);
 
 	// scene: edit one scene; story: the continuous editor; preview: the
@@ -39,22 +39,31 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	const wholeStory = view === 'story' || view === 'preview';
 	const selectedId = view === 'scene' ? url.searchParams.get('scene') : null;
 
-	// The open scene: the named one, or - opening the story bare - the one
-	// edited last.
-	const selectScene = async () => {
-		if (view !== 'scene') return null;
-		// A non-uuid ?scene= would throw on the uuid cast; fall back to the
-		// last-edited scene instead of 500ing.
-		if (selectedId && isUuid(selectedId)) {
-			const [row] = await db
-				.select()
-				.from(scenes)
-				.where(
-					and(eq(scenes.id, selectedId), eq(scenes.storyId, story.id), isNull(scenes.deletedAt))
-				);
-			return row ?? null;
+	// Opening the story without naming a scene (or with a broken ?scene=):
+	// go to the scene the writer last had open, else the one edited last, by
+	// a redirect, so the history entry names the scene and Back from another
+	// scene returns to it. Other parameters ride along. Only for a GET: a form
+	// posting to the bare URL renders here after its action, and a redirect
+	// would send the browser back to repeat or lose it, so that render just
+	// shows the scene.
+	let openId = selectedId && isUuid(selectedId) ? selectedId : null;
+	if (view === 'scene' && !openId) {
+		const scene = await resumeScene(db, story);
+		if (scene && request.method === 'GET') {
+			const to = new URL(url);
+			to.searchParams.set('scene', scene.id);
+			redirect(302, to.pathname + to.search + to.hash);
 		}
-		return await lastTouchedScene(db, story.id);
+		openId = scene?.id ?? null;
+	}
+
+	const selectScene = async () => {
+		if (!openId) return null;
+		const [row] = await db
+			.select()
+			.from(scenes)
+			.where(and(eq(scenes.id, openId), eq(scenes.storyId, story.id), isNull(scenes.deletedAt)));
+		return row ?? null;
 	};
 
 	// Everything below needs only the story and universe ids, so it runs as
@@ -204,6 +213,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		chapters: chapterList,
 		scenes: sceneList,
 		selectedScene,
+		// Where the caret was when the writer last left this scene, if it is
+		// the scene they last had open; the page puts it back on a fresh open.
+		resumeAt:
+			selectedScene && selectedScene.id === story.lastSceneId && story.lastSceneOffset !== null
+				? { sceneId: selectedScene.id, offset: story.lastSceneOffset }
+				: null,
 		sceneNotes,
 		storyNotes,
 		drafts: drafts.map((draft) => ({ id: draft.id, label: draft.label })),

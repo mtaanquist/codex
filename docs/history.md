@@ -10,6 +10,47 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Settings layout milestone (2026-12-08, `staging/settings-layout`, milestone 27:
+#2220, #2222-#2225, #2231, #2237 and review issues). The account sidebar's
+"On this page" links now nest under the active item (`SettingsNavItem.svelte`),
+collapsible, with the open or closed choice in localStorage and a pre-paint
+attribute set in `app.html` so a closed list does not flash open; a sync from
+storage on mount keeps the attribute and the runes state in step (a tab that
+reopened the list left it hidden in another tab otherwise). The list is a
+named group, not a second nav inside the sidebar. Sidebar groups are You,
+Workspace (Appearance holds Display and Editor as sub-pages; sub-pages carry no
+contents) and Administration with a Site admin link; the theme picker left the
+signed-in user menu and stays on guest, reader and public bars. Help text sits
+under its heading at full column width, and help for obvious controls was
+dropped (rule added to design-system.md). The admin area became "Site admin"
+with a "Site settings" section, and "instance" became "site" in user-facing
+text; the URL `/admin/instance` stays for link stability.
+
+The Activity page (#2225) is derived from the revisions table, no migration
+(Mads chose it over an event table; an event log of other people's changes is
+#2227). One row per item per local day, last revision of the day against the
+previous saved day or the last revision before the 30-day window. An item's
+first save on record shows "First saved, N words": counting from zero made a
+typo fix in an imported scene read as thousands of words written. The query
+runs per item through `revisions_timeline_idx`, with the baseline in a
+materialized CTE so it is read once per item, not once per day. A zone Node
+knows but Postgres does not falls back to UTC (error 22023 only).
+
+The Usage page (#2224) lists one source per section with its own total and
+paging. Embeddings use was already recorded (role `embeddings`, from
+`embed()`) but was mixed into the Assistant list and priced from the
+Assistant's price list; it is now apart and priced with the embeddings price.
+Sources come from a loader map with a unit each, so narration (#2248, v4.3.0,
+which waits for 4.2.2) adds a loader. Spend caps do not read the usage table.
+
+A flaky notes e2e test (#2259) was a real bug: a title typed into a
+server-rendered field before hydration updates the bound value but its input
+event fired before the save handler existed, so nothing saved it. Editors now
+schedule a save on mount when a bound field differs from what is stored
+(#2261 for scene and entity fields). The prices e2e flake (#2237) was a test
+racing the page's reload after a provider switch, which then cascaded through
+a delete-all cleanup on retry.
+
 Review and index staging, the review window's start-over choice and running
 review warning (2026-12-08, `feat/review-start-over`, #2234, #2235). Both ride
 on the estimate the window already asks for, so neither adds a request before

@@ -102,6 +102,14 @@ const ASSISTANT_PER_MINUTE = 60;
 // at worst, so they get their own bucket rather than eat the chat's.
 const LOOKUP_PER_MINUTE = 300;
 
+// Where the writer is in a story (open scene and caret), sent in the
+// background at most every few seconds per tab; a bucket of its own so it
+// never eats the autosave budget.
+const PLACE_PER_MINUTE = 120;
+export function placeLimit(userId: string, now: number = Date.now()): RateLimitResult {
+	return rateLimit(`place:${userId}`, PLACE_PER_MINUTE, 60 * 1000, now);
+}
+
 // The autosave budget: scene, entity, and note saves all draw on it per user.
 export function writeLimit(userId: string, now: number = Date.now()): RateLimitResult {
 	return rateLimit(`write:${userId}`, WRITE_PER_MINUTE, 60 * 1000, now);

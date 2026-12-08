@@ -1177,7 +1177,7 @@ These cut across the surfaces and the architecture.
   `warning:<slug>` (write, avoid) is one content limit per entry of the
   admin's content warning list (decided on #1782), named from the live list
   at read time (`liveWarnings`), so a warning removed drops out with its
-  limits (the confirmation on Admin > Content warnings says so, and that
+  limits (the confirmation on Site admin > Content warnings says so, and that
   merging it instead keeps them; one merged away and removed afterwards drops
   out of its survivor's fold too, which its confirmation also says, and an undone merge leaves it out; a removed
   warning cannot be merged until it is restored, so its limits never come
