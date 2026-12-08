@@ -83,7 +83,10 @@ describe('accountUsage', () => {
 			usage: { promptTokens: 500000, completionTokens: 0 }
 		});
 		const usage = await accountUsage(db, userId);
-		expect(usage.map((s) => s.id)).toEqual(['assistant', 'embeddings']);
+		expect(usage.map((s) => [s.id, s.unit])).toEqual([
+			['assistant', 'tokens'],
+			['embeddings', 'tokens-sent']
+		]);
 
 		const assistant = source(usage, 'assistant');
 		expect(assistant.rows.map((r) => r.role)).toEqual(['chat']);

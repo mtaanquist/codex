@@ -6,11 +6,15 @@ import { recentAssistantUsage, type UsageKind, type UsageSummary } from './llm/u
 
 // The account's Usage page: one section per metered source, each with its
 // thirty-day totals and a paged list of recent requests, priced on the server
-// so the page needs no price list. A new source (narration, say) adds an id
-// here and a loader below; the page renders whatever list it is given.
+// so the page needs no price list. A new source (narration, say) adds its id,
+// a loader in USAGE_LOADERS, and its title on the page; a source that counts
+// something other than tokens adds a unit as well.
 
-export type UsageSourceId = UsageKind;
-export const USAGE_SOURCE_IDS: readonly UsageSourceId[] = ['assistant', 'embeddings'];
+export type UsageSourceId = 'assistant' | 'embeddings';
+
+// What a source's counts measure. Chat requests count tokens sent and received,
+// embeddings only tokens sent.
+export type UsageUnit = 'tokens' | 'tokens-sent';
 
 export type UsageListRow = {
 	id: string;
@@ -28,6 +32,7 @@ export type UsageListRow = {
 
 export type UsageSource = {
 	id: UsageSourceId;
+	unit: UsageUnit;
 	page: number;
 	hasMore: boolean;
 	totals: UsageSummary['totals'];
@@ -54,9 +59,15 @@ async function embeddingsPricing(db: Database, userId: string): Promise<Pricing>
 	};
 }
 
-function priced(id: UsageSourceId, summary: UsageSummary, pricing: Pricing): UsageSource {
+function priced(
+	id: UsageSourceId,
+	unit: UsageUnit,
+	summary: UsageSummary,
+	pricing: Pricing
+): UsageSource {
 	return {
 		id,
+		unit,
 		page: summary.page,
 		hasMore: summary.hasMore,
 		totals: summary.totals,
@@ -75,20 +86,37 @@ function priced(id: UsageSourceId, summary: UsageSummary, pricing: Pricing): Usa
 	};
 }
 
+// A source from the assistant_usage log, of one kind and priced its own way.
+function logSource(
+	id: UsageSourceId,
+	kind: UsageKind,
+	unit: UsageUnit,
+	pricing: (db: Database, userId: string) => Promise<Pricing>
+) {
+	return async (db: Database, userId: string, page: number): Promise<UsageSource> => {
+		const [summary, prices] = await Promise.all([
+			recentAssistantUsage(db, userId, page, kind),
+			pricing(db, userId)
+		]);
+		return priced(id, unit, summary, prices);
+	};
+}
+
+type UsageLoader = (db: Database, userId: string, page: number) => Promise<UsageSource>;
+
+// In the order the page shows them.
+const USAGE_LOADERS: Record<UsageSourceId, UsageLoader> = {
+	assistant: logSource('assistant', 'assistant', 'tokens', assistantPricing),
+	embeddings: logSource('embeddings', 'embeddings', 'tokens-sent', embeddingsPricing)
+};
+
+export const USAGE_SOURCE_IDS = Object.keys(USAGE_LOADERS) as UsageSourceId[];
+
 // pages gives each source's zero-based page (from ?assistant=N, ?embeddings=N).
 export async function accountUsage(
 	db: Database,
 	userId: string,
 	pages: Partial<Record<UsageSourceId, number>> = {}
 ): Promise<UsageSource[]> {
-	const [assistant, embeddings] = await Promise.all([
-		assistantPricing(db, userId),
-		embeddingsPricing(db, userId)
-	]);
-	const pricing: Record<UsageSourceId, Pricing> = { assistant, embeddings };
-	return Promise.all(
-		USAGE_SOURCE_IDS.map(async (id) =>
-			priced(id, await recentAssistantUsage(db, userId, pages[id] ?? 0, id), pricing[id])
-		)
-	);
+	return Promise.all(USAGE_SOURCE_IDS.map((id) => USAGE_LOADERS[id](db, userId, pages[id] ?? 0)));
 }

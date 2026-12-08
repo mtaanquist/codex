@@ -11,22 +11,26 @@
 
 	type Source = NonNullable<PageData['usage']>[number];
 
-	const SOURCE_TEXT: Record<Source['id'], { title: string; subtitle: string }> = {
+	// rowLabel names what each request was for; without one, the Assistant
+	// role it was sent for.
+	const SOURCE_TEXT: Record<
+		Source['id'],
+		{ title: string; subtitle: string; empty: string; rowLabel?: string }
+	> = {
 		assistant: {
 			title: 'Assistant',
 			subtitle:
-				'Every request the Assistant sends to your endpoint, with the token counts it reported.'
+				'Every request the Assistant sends to your endpoint, with the token counts it reported.',
+			empty: 'Requests show here once the Assistant sends one.'
 		},
 		embeddings: {
 			title: 'Embeddings',
 			subtitle:
-				'Every request sent to your embeddings model to build a search index or to search by meaning.'
+				'Every request sent to your embeddings model to build a search index or to search by meaning.',
+			empty: 'Requests show here once a universe is indexed for search or searched by meaning.',
+			rowLabel: 'Embeddings'
 		}
 	};
-
-	function roleLabel(role: string): string {
-		return role === 'embeddings' ? 'Embeddings' : role;
-	}
 
 	function searchPhrase(count: number): string {
 		return `${count} web search${count === 1 ? '' : 'es'}`;
@@ -61,13 +65,15 @@
 				<p class="settings-group-subtitle">{SOURCE_TEXT[source.id].subtitle}</p>
 			</header>
 			{#if source.rows.length === 0 && source.page === 0}
-				<p class="field-hint">No requests yet.</p>
+				<div class="empty-state tight">
+					<p class="empty-state-text">{SOURCE_TEXT[source.id].empty}</p>
+				</div>
 			{:else}
 				{#if source.totals.requests > 0}
 					<p class="field-hint">
 						Last 30 days: {source.totals.requests} request{pluralSuffix(source.totals.requests)}, {formatNumber(
 							source.totals.promptTokens
-						)} tokens sent{#if source.id !== 'embeddings'}, {formatNumber(
+						)} tokens sent{#if source.unit === 'tokens'}, {formatNumber(
 								source.totals.completionTokens
 							)} received{/if}{#if source.totals.webSearchRequests > 0}, {searchPhrase(
 								source.totals.webSearchRequests
@@ -80,9 +86,11 @@
 					</p>
 				{/if}
 				{#if source.rows.length === 0}
-					<p class="field-hint">
-						Nothing on this page. <a href={pageHref(source.id, 0)}>Go to the first page.</a>
-					</p>
+					<div class="empty-state tight">
+						<p class="empty-state-text">
+							Nothing on this page. <a href={pageHref(source.id, 0)}>Go to the first page.</a>
+						</p>
+					</div>
 				{/if}
 				<div>
 					{#each source.rows as entry (entry.id)}
@@ -90,9 +98,10 @@
 							<div class="list-main">
 								<div class="list-title">{entry.model}</div>
 								<div class="list-sub">
-									{formatDateTime(entry.createdAt, page.data.timeZone)} - {roleLabel(entry.role)}
+									{formatDateTime(entry.createdAt, page.data.timeZone)} - {SOURCE_TEXT[source.id]
+										.rowLabel ?? entry.role}
 									{#if entry.promptTokens !== null || entry.completionTokens !== null}
-										{#if source.id === 'embeddings'}
+										{#if source.unit === 'tokens-sent'}
 											- {formatNumber(entry.promptTokens ?? 0)} tokens{#if entry.estimated},
 												estimated{/if}
 										{:else}

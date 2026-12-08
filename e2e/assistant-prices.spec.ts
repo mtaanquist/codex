@@ -1664,6 +1664,28 @@ test('the Usage page pages through older requests', async ({ page }) => {
 	await expect(usage.locator('.list-row')).toHaveCount(50);
 });
 
+// #2224: the link to Usage leaves the Assistant page, so unsaved changes ask first.
+test('the Usage link asks before leaving unsaved changes', async ({ page }) => {
+	await seed();
+	await gotoReady(page, '/account/assistant');
+	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	await name.fill('Unsaved');
+	await page
+		.locator('.admin-section.active')
+		.getByRole('link', { name: 'Usage', exact: true })
+		.click();
+	await expect(page.getByRole('alertdialog')).toContainText('Leave without saving?');
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).toHaveURL(/\/account\/assistant$/);
+	await expect(name).toHaveValue('Unsaved');
+	await page
+		.locator('.admin-section.active')
+		.getByRole('link', { name: 'Usage', exact: true })
+		.click();
+	await confirmPrompt(page, 'Leave without saving');
+	await expect(page).toHaveURL(/\/account\/usage$/);
+});
+
 // #2224: embeddings requests list on their own, priced at the stored price.
 test('the Usage page lists an embeddings request under Embeddings', async ({ page }) => {
 	await seed();
@@ -1681,7 +1703,9 @@ test('the Usage page lists an embeddings request under Embeddings', async ({ pag
 	await expect(row.locator('.list-sub')).toContainText('Embeddings - 500,000 tokens');
 	await expect(row.locator('.list-sub')).toContainText('about $0.0500');
 	await expect(embeddings.getByText(/Last 30 days: 1 request,/)).toContainText('about $0.05');
-	await expect(page.locator('#usage-assistant')).toContainText('No requests yet.');
+	await expect(page.locator('#usage-assistant')).toContainText(
+		'Requests show here once the Assistant sends one.'
+	);
 });
 
 // #2037: a save that leaves a price unfinished keeps that price unsaved.

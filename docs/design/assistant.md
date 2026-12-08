@@ -688,7 +688,9 @@ source: Assistant (every role but `embeddings`) and Embeddings (role
 parameter (`?assistant=N`, `?embeddings=N`), each row priced on the server with
 `usageRowCostUsd`. A row with no stored price falls back to the Assistant's
 price list for Assistant rows and to the embeddings price for Embeddings rows,
-never across. Narration joins as a third source in #2248. The Assistant page
+never across. Each source has its own loader (`USAGE_LOADERS`) and a `unit`
+the page reads its counts by, so narration joins as a third source in #2248
+without going through `assistant_usage`. The Assistant page
 keeps only a link to it. Spend caps are per run (`SpendMeter`) and do not read
 this table, so splitting the list changes no cap.
 
