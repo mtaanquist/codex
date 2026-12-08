@@ -126,7 +126,8 @@ const reading = (universeId: string) =>
 	[
 		`You are working in a writer's Codex through its tools. The universe id is ${universeId}; pass it as universeId on every call.`,
 		"The instructions below were written for an assistant that is handed the story as context. You have no such context: read what you need with the tools. list_stories and list_scenes give the outline with each scene's summary, get_scene gives a scene's text, and search_text, get_entity and find_appearances give the characters, places and lore.",
-		"list_stories gives each story's series and its book number there. For a book of a series, the earlier books are established canon and the later books have not happened yet: do not treat a later book as canon for it or flag a difference from one."
+		"list_stories gives each story's series and its book number there. For a book of a series, the earlier books are established canon and the later books have not happened yet: do not treat a later book as canon for it or flag a difference from one.",
+		"When you work on a book of a series, pass its id as storyId to get_entity, so a character's arc covers only the books up to it, and as beforeStoryId to search_passages, so the search keeps to the earlier books."
 	].join('\n');
 
 const STAGES_ONLY =

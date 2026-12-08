@@ -712,7 +712,8 @@ async function getScene(ctx: ToolContext, sceneId: string): Promise<string> {
 
 export const NO_STORY = 'No story with that id in this universe.';
 
-// A character comes with the arc the Assistant wrote for them: for the focus
+// A storyId the Assistant is turned off for reads as missing, like a trashed
+// one. A character comes with the arc the Assistant wrote for them: for the focus
 // story of an in-app session, or else (an outside app has none) storyId, the
 // arc as context for that story would give it (see arcsInScope), so for a
 // book of a series its per-book arc, and never one that tells a later book.
@@ -731,7 +732,8 @@ async function getEntity(ctx: ToolContext, entityId: string, storyId: string): P
 							eq(stories.id, storyId),
 							eq(stories.universeId, ctx.universeId),
 							eq(stories.ownerId, ctx.userId),
-							isNull(stories.deletedAt)
+							isNull(stories.deletedAt),
+							storyAssistantOn()
 						)
 					)
 			: [];
@@ -816,7 +818,8 @@ async function passageScope(
 							eq(stories.id, args.beforeStoryId),
 							eq(stories.universeId, ctx.universeId),
 							eq(stories.ownerId, ctx.userId),
-							isNull(stories.deletedAt)
+							isNull(stories.deletedAt),
+							storyAssistantOn()
 						)
 					)
 			: [];

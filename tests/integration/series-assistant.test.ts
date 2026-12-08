@@ -471,6 +471,12 @@ describe('search_passages with a series scope', () => {
 		expect(app.result).toBe(NO_EARLIER_BOOKS);
 	});
 
+	it('refuses a story the Assistant is turned off for as beforeStoryId', async () => {
+		await saveStoryLlmOverride(db, book.three, { enabled: false });
+		const app = await inApp('search_passages', { query: 'sea', beforeStoryId: book.three });
+		expect(app.result).toBe(NO_EARLIER_BOOKS);
+	});
+
 	it('leaves a muted earlier book out of the earlier-books search', async () => {
 		await saveStoryLlmOverride(db, book.one, { enabled: false });
 		const app = await inApp('search_passages', { query: 'sea', beforeStoryId: book.three });

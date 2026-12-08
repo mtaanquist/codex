@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { booksBeforeLastAppearance, canonForBook, type OrderedStory } from './series';
+import { booksBeforeLastRead, canonForBook, type OrderedStory } from './series';
 
 // Reading order: saga a1, a2, a3; side b1, b2; then lone.
 const order: OrderedStory[] = [
@@ -24,22 +24,18 @@ describe('canonForBook', () => {
 	});
 });
 
-describe('booksBeforeLastAppearance', () => {
-	it('gives every readable book before the last one appeared in, per series', () => {
-		expect(booksBeforeLastAppearance(order, ['a1', 'a3', 'b2', 'lone'])).toEqual([
-			'a1',
-			'a2',
-			'b1'
-		]);
+describe('booksBeforeLastRead', () => {
+	it('gives every readable book before the last one read, per series', () => {
+		expect(booksBeforeLastRead(order, ['a1', 'a3', 'b2', 'lone'])).toEqual(['a1', 'a2', 'b1']);
 	});
 
 	it('gives none for one book per series, or a story in no series', () => {
-		expect(booksBeforeLastAppearance(order, ['a1', 'b1', 'lone'])).toEqual([]);
+		expect(booksBeforeLastRead(order, ['a1', 'b1', 'lone'])).toEqual([]);
 	});
 
 	it('skips an unreadable book', () => {
 		expect(
-			booksBeforeLastAppearance(
+			booksBeforeLastRead(
 				order.map((s) => (s.id === 'a1' ? { ...s, readable: false } : s)),
 				['a1', 'a3']
 			)

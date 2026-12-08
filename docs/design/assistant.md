@@ -1028,9 +1028,11 @@ the series, and other series, keep the universe-wide treatment. Per place:
   book (`arcRequests` with `canonFor`: every story but the later books of its
   series) and labelled "Across the stories up to this book". The arc job
   writes one for every live, read book of a series that comes before the
-  character's last appearance in it (every live, read scene that mentions
-  them counts, not only the sampled ones; a book between two appearances
-  qualifies too), one request per book, reusing an arc already written for
+  last book of that series the universe arc request reads (its sampled
+  `storyIds`, `booksBeforeLastRead`; a book between two it reads qualifies
+  too), since only those books are left without the universe arc, so a
+  universe arc that reads no later book costs no per-book request; one
+  request per book, reusing an arc already written for
   the same request (a book they are not in reads what the book before it
   does), per-book arcs first so a retried job skips
   the ones already current (by input hash) before it rewrites the universe
@@ -1043,7 +1045,7 @@ the series, and other series, keep the universe-wide treatment. Per place:
   focus (after a reorder); then the book has no arc until a refresh. `get_entity` returns a character's arc
   (universe, or with `storyId` the one that story's context would get, the
   per-book arc for a series book; in an in-app story session the focus story
-  is used and `storyId` is ignored, and a trashed story is refused) with `outOfDate` and `upToBook`; none
+  is used and `storyId` is ignored, and a trashed story, or one the Assistant is off for, is refused) with `outOfDate` and `upToBook`; none
   where scene reads are confined to the focus story. The Plan page marks the
   arc out of date when a qualifying book's per-book arc is missing or out of
   date, or a row is left over for a book that no longer qualifies, as well as
@@ -1060,8 +1062,8 @@ the series, and other series, keep the universe-wide treatment. Per place:
   `find_appearances`) still reach every story, so the writer can ask about a
   later book on purpose; the frame and the tool descriptions carry the rule.
   `search_passages` takes `seriesId` and `beforeStoryId` (the earlier books
-  only); both are checked against the call's universe (a trashed story is
-  refused as `beforeStoryId`), and each passage carries its story's series
+  only); both are checked against the call's universe (a trashed story, or
+  one the Assistant is off for, is refused as `beforeStoryId`), and each passage carries its story's series
   place, as each `find_appearances` result does. Without either, an in-app
   session on a book searches the universe without the later books of its
   series (`{ universeId, canonFor }`, as `get_entity` treats arcs); over MCP,

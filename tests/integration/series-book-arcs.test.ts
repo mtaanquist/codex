@@ -293,6 +293,45 @@ describe('the arc job', () => {
 		expect(Object.keys(await bookArcs()).sort()).toEqual([book.one, book.two].sort());
 	});
 
+	it('writes no per-book arc past the last book of a series the universe arc reads', async () => {
+		// With 144 more scenes in book two, the universe arc's sample skips
+		// book three's one scene, so it reads no later book for book two.
+		const extra = await db
+			.insert(scenes)
+			.values(
+				Array.from({ length: 144 }, (_, i) => ({
+					storyId: book.two,
+					globalPosition: i + 2,
+					summaryMd: `Book Two, part ${i + 2}.`
+				}))
+			)
+			.returning({ id: scenes.id });
+		await db.insert(entityMentions).values(
+			extra.map((scene) => ({
+				sourceType: 'scene',
+				sourceId: scene.id,
+				targetType: 'character' as const,
+				targetId: characterId,
+				position: 0,
+				surroundingText: 'Mira again'
+			}))
+		);
+		const universe = await arcRequest(db, mira());
+		expect(universe!.storyIds).toContain(book.two);
+		expect(universe!.storyIds).not.toContain(book.three);
+		await writeArcs();
+		// Book one only: the universe arc as is serves book two.
+		expect(prompts).toHaveLength(2);
+		expect(Object.keys(await bookArcs())).toEqual([book.one]);
+		const [entity] = await db.select().from(characters).where(eq(characters.id, characterId));
+		expect((await planArc(db, { kind: 'character', entity }))!.stale).toBe(false);
+		expect(await contextFor(book.two)).toContain(entity.arcSummaryMd!);
+		expect(await contextFor(book.two)).not.toContain('Across the stories up to this book');
+		expect(await contextFor(book.one)).toContain(
+			`Across the stories up to this book: ${ARC_TO_ONE}`
+		);
+	});
+
 	it('gives a book the character is not in, between two they are, the arc of the books before it', async () => {
 		await db.delete(entityMentions).where(eq(entityMentions.sourceId, sceneOf[book.two]));
 		await writeArcs();
@@ -560,7 +599,7 @@ describe('get_entity', () => {
 		expect(JSON.parse(await onBoth({ entityId: place.id }))).not.toHaveProperty('arc');
 	});
 
-	it("refuses a story from another universe or another writer's", async () => {
+	it("refuses a story from another universe, another writer's, trashed or muted", async () => {
 		const [away] = await db
 			.insert(universes)
 			.values({ ownerId: userId, name: 'Elsewhere' })
@@ -573,9 +612,15 @@ describe('get_entity', () => {
 			.insert(stories)
 			.values({ universeId, ownerId: userId, title: 'Gone', deletedAt: new Date() })
 			.returning({ id: stories.id });
+		const [muted] = await db
+			.insert(stories)
+			.values({ universeId, ownerId: userId, title: 'Quiet' })
+			.returning({ id: stories.id });
+		await saveStoryLlmOverride(db, muted.id, { enabled: false });
 		for (const storyId of [
 			awayStory.id,
 			trashed.id,
+			muted.id,
 			'00000000-0000-0000-0000-000000000000',
 			'nope'
 		]) {

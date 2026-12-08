@@ -72,13 +72,25 @@ async function seriesHere(
 }
 
 // Same for a story id: one of this universe's stories.
-async function storyHere(data: FormData, universeId: string): Promise<string | null> {
+// With live, a story in the trash reads as gone: Add offers only live
+// stories, so a page that still lists one trashed since cannot add it.
+async function storyHere(
+	data: FormData,
+	universeId: string,
+	options: { live?: boolean } = {}
+): Promise<string | null> {
 	const id = formText(data, 'storyId');
 	if (!isUuid(id)) return null;
 	const [row] = await db
 		.select({ id: stories.id })
 		.from(stories)
-		.where(and(eq(stories.id, id), eq(stories.universeId, universeId)));
+		.where(
+			and(
+				eq(stories.id, id),
+				eq(stories.universeId, universeId),
+				options.live ? isNull(stories.deletedAt) : undefined
+			)
+		);
 	return row?.id ?? null;
 }
 
@@ -245,7 +257,7 @@ export const actions: Actions = {
 		if (guarded && !shownFor) {
 			return fail(409, { action: 'series', seriesId: null, message: STORY_MOVED });
 		}
-		const storyId = await storyHere(data, universe.id);
+		const storyId = await storyHere(data, universe.id, { live: !leaving });
 		const result = storyId
 			? await setStorySeries(
 					db,
