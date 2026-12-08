@@ -185,6 +185,15 @@ describe('buildReviewMessage', () => {
 		).not.toContain('already strong');
 	});
 
+	it('does not invite praise on a queries-only first look (#2329)', () => {
+		const message = buildReviewMessage({ id: 's1', title: null }, [], ['queries']);
+		expect(message).not.toContain('already strong');
+		expect(message).toContain('If there is nothing to query, leave no notes.');
+		expect(buildReviewMessage({ id: 's1', title: null }, [], ['mechanics', 'queries'])).toContain(
+			'already strong'
+		);
+	});
+
 	it('carries open notes and tells the reviewer not to repeat them', () => {
 		const message = buildReviewMessage({ id: 's1', title: null }, [
 			{ kind: 'comment', body: 'The flashback timing is unclear.' },

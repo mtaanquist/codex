@@ -661,7 +661,9 @@
 							{#if categories.length === 0}
 								The Assistant leaves a few high-value notes.
 							{:else if isFullReview(categories)}
-								A full copyedit of spelling, prose and lore, plus a cross-scene consistency pass.
+								A full copyedit of spelling, prose and lore, plus {picked.queries
+									? 'fact queries and '
+									: ''}a cross-scene consistency pass.
 							{:else}
 								An exhaustive pass over the categories you picked.
 							{/if}
