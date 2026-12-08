@@ -103,7 +103,7 @@
 
 <div class="admin-block">
 	<div class="admin-block-head">
-		<h2 class="admin-block-title">Editor behavior</h2>
+		<h2 class="admin-block-title">Editor behaviour</h2>
 	</div>
 	<div class="settings-group">
 		<form

@@ -239,7 +239,8 @@ Display and Editor) lists its pages under it as `.nav-subitem` links; the
 open page takes the active mark and `aria-current="page"`, and the parent
 gets `parent-active`. Do not combine `subroutes` with `contents` on one
 item: sub-pages do not carry contents, so a sub-page's sections are not
-listed in the sidebar. If a sub-page grows long enough to need anchors,
+listed in the sidebar. The nested list is a `role="group"` named "On this
+page", not a second `<nav>` inside the sidebar's. If a sub-page grows long enough to need anchors,
 make it its own sidebar item. Split a section
 into its own sidebar item instead when its groups are independent and it
 keeps growing, as Assistant preferences was split out of story and universe

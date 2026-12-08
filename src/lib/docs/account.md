@@ -527,7 +527,7 @@ this in a universe that reads "Up to date".
 
 ## Display
 
-Display is under Appearance in the sidebar. Choose a light, warm, or dark
+Display is under Appearance in the sidebar. Under Theme and accent, choose a light, warm, or dark
 theme, or follow your system, and pick an accent colour from the swatches or a
 custom one. The warm theme is a softer, sunlit
 version of the light one. When you follow your system, two extra choices let you
@@ -696,8 +696,10 @@ or lost over the day. The first time an item is saved, such as an imported
 scene you edit for the first time, the row shows its word count instead. Select
 a name to open it; its History tab has every saved version. Scenes you moved to
 the trash, items you deleted, and items in a story or universe you moved to the
-trash are left out. Counts come from saved versions, so a save just after
-midnight can land on the next day.
+trash are left out. Days follow your device's time zone. Saves a minute or two
+apart are kept as one version, so a save just before midnight can count toward
+the next day. Splitting a scene shows as words removed from it and a first save
+of the new scene, and merging shows as words added to the scene you keep.
 
 ## Usage
 
