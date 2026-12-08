@@ -52,6 +52,32 @@ export const HOUSE_STYLE = [
 			{ value: 'third-omniscient', label: 'Third person, omniscient' },
 			{ value: 'other', label: 'Other' }
 		]
+	},
+	{
+		key: 'numbers',
+		label: 'Numbers',
+		options: [
+			{ value: 'to-hundred', label: 'Spell out up to one hundred' },
+			{ value: 'dialogue', label: 'Spell out in dialogue, numerals elsewhere' },
+			{ value: 'numerals', label: 'Numerals' }
+		]
+	},
+	{
+		key: 'dashes',
+		label: 'Dashes for breaks and interrupted speech',
+		options: [
+			{ value: 'em-closed', label: 'Em dash, no spaces' },
+			{ value: 'en-spaced', label: 'En dash, with spaces' }
+		]
+	},
+	{
+		key: 'ellipses',
+		label: 'Ellipses',
+		options: [
+			{ value: 'dots', label: 'Three dots (...)' },
+			{ value: 'spaced-dots', label: 'Three spaced dots (. . .)' },
+			{ value: 'character', label: 'One ellipsis character' }
+		]
 	}
 ] as const;
 
@@ -182,7 +208,16 @@ export type LiveWarning = {
 };
 
 export const NO_PREFERENCES: PreferenceSetting = {
-	houseStyle: { quoteMarks: null, serialComma: null, thoughts: null, tense: null, narration: null },
+	houseStyle: {
+		quoteMarks: null,
+		serialComma: null,
+		thoughts: null,
+		tense: null,
+		narration: null,
+		numbers: null,
+		dashes: null,
+		ellipses: null
+	},
 	leaveAlone: [],
 	notes: null,
 	styleSheet: null,

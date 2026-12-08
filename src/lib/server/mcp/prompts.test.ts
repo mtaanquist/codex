@@ -275,7 +275,10 @@ describe('assistant preferences', () => {
 				serialComma: null,
 				thoughts: null,
 				tense: 'present',
-				narration: null
+				narration: null,
+				numbers: null,
+				dashes: null,
+				ellipses: null
 			},
 			leaveAlone: ['filterVerbs'],
 			notes: 'I lean on "suddenly".'

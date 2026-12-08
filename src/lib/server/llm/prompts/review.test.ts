@@ -305,6 +305,28 @@ describe('review categories', () => {
 		expect(lore).not.toContain('- Point of view:');
 	});
 
+	it('holds numbers to the house style in the consistency check when one is set', () => {
+		expect(buildReviewMessage(scene, [], ['mechanics'])).toContain(
+			'and numbers (words or numerals) styled one way'
+		);
+		const numerals = {
+			...NO_PREFERENCES,
+			houseStyle: { ...NO_PREFERENCES.houseStyle, numbers: 'numerals' as const }
+		};
+		const message = buildReviewMessage(
+			scene,
+			[],
+			['mechanics'],
+			false,
+			false,
+			IN_CONTEXT,
+			NO_LANGUAGE,
+			numerals
+		);
+		expect(message).toContain('and numbers (as the house style sets them) styled one way');
+		expect(message).toContain('numbers as numerals');
+	});
+
 	it('a subset names every chosen category and only those', () => {
 		const message = buildReviewMessage(scene, [], ['mechanics', 'prose']);
 		expect(message).toContain('spelling and grammar and prose and style pass');

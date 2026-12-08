@@ -156,6 +156,26 @@ describe('reviewSettingsKey', () => {
 		).not.toBe(grey);
 	});
 
+	it('keeps the key of a run made before numbers, dashes and ellipses existed', () => {
+		const plain = reviewSettingsKey(NO_LANGUAGE, NO_PREFERENCES, true);
+		const before = {
+			...NO_PREFERENCES,
+			houseStyle: {
+				quoteMarks: null,
+				serialComma: null,
+				thoughts: null,
+				tense: null,
+				narration: null
+			}
+		} as unknown as typeof NO_PREFERENCES;
+		expect(reviewSettingsKey(NO_LANGUAGE, before, true)).toBe(plain);
+		const numerals = {
+			...NO_PREFERENCES,
+			houseStyle: { ...NO_PREFERENCES.houseStyle, numbers: 'numerals' as const }
+		};
+		expect(reviewSettingsKey(NO_LANGUAGE, numerals, true)).not.toBe(plain);
+	});
+
 	it("changes when a story turns its universe's notes off", () => {
 		const universe = { preferences: {}, notes: 'Fragments are on purpose.' };
 		const using = effectivePreferences({ preferences: {}, notes: null }, universe);

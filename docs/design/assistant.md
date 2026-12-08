@@ -1139,8 +1139,9 @@ These cut across the surfaces and the architecture.
   carry `assistant_preferences`, a jsonb object of known keys from
   `#lib/assistant-preferences` (absent is not set), and `assistant_notes`, one
   markdown field capped at 1,000 characters (migration 0123). The keys are a
-  house style (quote marks, serial comma, thoughts, tense, narration, each a
-  fixed choice) and ten habit checks (filter verbs, point-of-view epithets,
+  house style (quote marks, serial comma, thoughts, tense, narration, and
+  numbers, dashes and ellipses added in #2273, each a fixed choice; with a
+  number style set, the copyedit's consistency line holds numbers to it) and ten habit checks (filter verbs, point-of-view epithets,
   dangling modifiers, close repetition, comma splices, pet phrases, repeated
   sentence shapes, point-of-view slips, tense slips, dialogue punctuation; the
   last three added in #2272), each "check" or "leave". A story's own key wins over the
@@ -1743,7 +1744,7 @@ nothing set. `list_universes` and `list_stories` return the setting as
 `language` (the tag) and `languageName`, null when not set; a story's is its
 effective one. The Assistant preferences are looked up the same way
 (`workPreferences`), and both list tools return them as `preferences`: the
-five house-style keys (null when not set), `leaveAlone` (the habit keys),
+eight house-style keys (null when not set), `leaveAlone` (the habit keys),
 `notes`, `styleSheet`, `universeStyleSheet`, `feedback`, `editReasons`, `summaryLength` and
 `draftWords` (each null when not set) and `contentLimits` (the warning's name and the limit); a
 story's is its effective one, a universe's is the default for its

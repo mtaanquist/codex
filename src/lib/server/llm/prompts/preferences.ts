@@ -35,6 +35,20 @@ const HOUSE_STYLE_PHRASES: { [K in HouseStyleKey]: Record<string, string> } = {
 		'third-limited': 'third-person limited narration, one viewpoint character at a time',
 		'third-omniscient': 'third-person omniscient narration',
 		other: 'narration other than first or third person, as the text sets it'
+	},
+	numbers: {
+		'to-hundred': 'numbers up to one hundred spelled out, numerals above',
+		dialogue: 'numbers spelled out in dialogue, numerals in the narration',
+		numerals: 'numbers as numerals'
+	},
+	dashes: {
+		'em-closed': 'an em dash with no spaces for breaks and interrupted speech',
+		'en-spaced': 'an en dash with a space either side for breaks and interrupted speech'
+	},
+	ellipses: {
+		dots: 'ellipses as three periods (...)',
+		'spaced-dots': 'ellipses as three spaced periods (. . .)',
+		character: 'ellipses as the single ellipsis character'
 	}
 };
 
