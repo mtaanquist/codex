@@ -55,6 +55,7 @@
 	import type { PageData } from './$types';
 	import ModeSwitcher from '#lib/components/ModeSwitcher.svelte';
 	import { apiErrorMessage } from '#lib/format';
+	import { createPlaceTracker } from '#lib/last-place';
 	import {
 		toggleCommandMarkers as toggleCommandMarkersView,
 		toggleNonPrintingMarks
@@ -180,8 +181,14 @@
 		editorNonce++;
 	}
 	let destroyed = false;
-	onDestroy(() => (destroyed = true));
+	onDestroy(() => {
+		destroyed = true;
+		placeTracker?.tracker.flush();
+	});
 	beforeNavigate((nav) => {
+		// The caret position waiting to be recorded goes now; a full unload
+		// sends it from pagehide.
+		if (!nav.willUnload) placeTracker?.tracker.flush();
 		if (nav.willUnload || !nav.to) return;
 		// The navigation this guard re-issues once the saves have landed.
 		if (nav.to.url.href === ownNavigation) {
@@ -238,6 +245,39 @@
 				ownNavigation = null;
 			} else await ownGoto(url, { refreshAll: refresh });
 		});
+	});
+
+	// Where the writer is (open scene, caret), recorded so the story reopens
+	// there. One tracker per story; this page is reused across stories.
+	let placeTracker: { storyId: string; tracker: ReturnType<typeof createPlaceTracker> } | null =
+		null;
+	function places(storyId: string) {
+		if (placeTracker?.storyId !== storyId) {
+			placeTracker?.tracker.flush();
+			placeTracker = { storyId, tracker: createPlaceTracker(storyId) };
+		}
+		return placeTracker.tracker;
+	}
+	$effect(() => {
+		const sceneId = selectedSceneId;
+		if (!sceneId) return;
+		untrack(() => places(data.story.id).opened(sceneId));
+	});
+	// Opening the scene the writer last had open (from the library, or any
+	// link) puts the caret back where it was. Not on Back or Forward, where the
+	// history snapshot does it, and not on a data refresh (afterNavigate does
+	// not run for those). The editor ignores it once the writer has touched it.
+	afterNavigate(({ type, from }) => {
+		const resume = data.resumeAt;
+		if (type === 'popstate' || !resume || resume.sceneId !== data.selectedScene?.id) return;
+		// A link to the scene already open (the breadcrumb, its own row) keeps
+		// the view the writer has.
+		if (
+			from?.url.pathname === page.url.pathname &&
+			from.url.searchParams.get('scene') === resume.sceneId
+		)
+			return;
+		sceneEditor?.resumeAt(resume.offset);
 	});
 
 	type ScenePosition = { sceneId: string; anchor: number; scroll: number };
@@ -921,6 +961,7 @@
 		// Open menus consume Escape in the dismiss action before this fires.
 		if (e.key === 'Escape') focusMode.on = false;
 	}}
+	onpagehide={() => placeTracker?.tracker.leave()}
 />
 
 <svelte:head>
@@ -1140,6 +1181,7 @@
 						body={data.selectedScene.bodyMd}
 						{findText}
 						{findAt}
+						onCaret={(sceneId, offset) => places(data.story.id).moved(sceneId, offset)}
 						entities={data.mentionEntities}
 						{mentionOptions}
 						autocompleteMode={data.preferences.entityAutocomplete}
@@ -1280,7 +1322,9 @@
 									</div>
 								{/if}
 								{#if data.selectedScene}
-									<form method="POST" action="?/newSceneNote">
+									<!-- The scene stays in the URL, so a failed post renders this scene
+										and later refreshes reload it. -->
+									<form method="POST" action={`?scene=${data.selectedScene.id}&/newSceneNote`}>
 										<input type="hidden" name="sceneId" value={data.selectedScene.id} />
 										<button class="btn btn-sm btn-secondary" type="submit">
 											New note on this scene

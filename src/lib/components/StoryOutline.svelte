@@ -470,7 +470,9 @@
 								</form>
 								<form
 									method="POST"
-									action="?/destroyScene"
+									action={selectedSceneId
+										? `?scene=${selectedSceneId}&/destroyScene`
+										: '?/destroyScene'}
 									onsubmit={confirmSubmit({
 										title: 'Delete this scene forever?',
 										body: 'It cannot be restored after this.',

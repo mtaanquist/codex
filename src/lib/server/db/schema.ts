@@ -342,6 +342,12 @@ export const stories = pgTable(
 		// null means none. Progress shows on Insights.
 		targetWords: integer('target_words'),
 		deadline: date('deadline'),
+		// Where the writer last was: the scene open in the editor and the caret
+		// offset in its text, so the story reopens there. No foreign key: a
+		// stale id (the scene trashed or deleted) is checked on read and falls
+		// back to the scene edited last. Writing these leaves updated_at alone.
+		lastSceneId: uuid('last_scene_id'),
+		lastSceneOffset: integer('last_scene_offset'),
 		// Set when the story is moved to the trash; the worker purges it once
 		// the restore window passes. A trashed story frees its slug.
 		deletedAt: timestamp('deleted_at', { withTimezone: true }),
