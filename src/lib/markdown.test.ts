@@ -5,6 +5,7 @@ import {
 	renderEpubMarkdown,
 	renderMarkdown,
 	renderPublicMarkdown,
+	renderPublicMarkdownWithoutImages,
 	renderReplyBlocks,
 	renderReplyMarkdown,
 	rewriteAssetReferences
@@ -65,6 +66,25 @@ describe('renderEpubMarkdown', () => {
 
 	it('shows only the alt text for an image whose file was not bundled', () => {
 		expect(renderEpubMarkdown('![lost]()')).toBe('<p>lost</p>\n');
+	});
+});
+
+describe('renderPublicMarkdownWithoutImages', () => {
+	const asset = '/assets/0f8fad5b-d9cb-469f-a165-70867728950e';
+
+	it('shows a Codex image as its alt text, with no image or link to it', () => {
+		const html = renderPublicMarkdownWithoutImages(`Before ![A <map>](${asset}) after`);
+		expect(html).not.toContain('<img');
+		expect(html).not.toContain('/assets/');
+		expect(html).toContain('Before A &lt;map&gt; after');
+	});
+
+	it('still turns a remote image into a link and escapes raw HTML', () => {
+		const html = renderPublicMarkdownWithoutImages(
+			'![x](https://tracker.example/p.gif) <img src="/a">'
+		);
+		expect(html).not.toContain('<img');
+		expect(html).toContain('<a href="https://tracker.example/p.gif"');
 	});
 });
 

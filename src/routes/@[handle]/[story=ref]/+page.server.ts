@@ -4,6 +4,7 @@ import type { PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import {
 	publicEdition,
+	publicSeriesPlace,
 	publicStoryRedirect,
 	publicUniverseLink,
 	type EditionContent
@@ -53,6 +54,10 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 		contentWarnings: edition.contentWarnings
 	};
 
+	// "Book N of" its series with links to the neighbouring books, counted
+	// among the books the series page shows. An unlisted story gets none.
+	const series = await publicSeriesPlace(db, handle, edition.storyId, edition.seriesId);
+
 	const confirmed = url.searchParams.get('adult') === 'ok';
 	if (edition.isAdult && !confirmed) {
 		return {
@@ -62,7 +67,8 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 			listed,
 			title: edition.title,
 			author,
-			labels
+			labels,
+			series
 		};
 	}
 	// Reader-facing downloads, only when the author switched them on. The
@@ -102,6 +108,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 		gate: false as const,
 		listed,
 		universe,
+		series,
 		title: edition.title,
 		author,
 		words,
