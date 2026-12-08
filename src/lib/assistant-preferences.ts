@@ -63,7 +63,9 @@ export const HABIT_CHECKS = [
 	{ key: 'repetition', label: 'Close repetition' },
 	{ key: 'commaSplices', label: 'Comma splices (it rained, we stayed in)' },
 	{ key: 'petPhrases', label: 'Pet words and phrases' },
-	{ key: 'sentenceShapes', label: 'Repeated sentence shapes and gestures' }
+	{ key: 'sentenceShapes', label: 'Repeated sentence shapes and gestures' },
+	{ key: 'pointOfViewSlips', label: 'Point-of-view slips and head-hopping' },
+	{ key: 'dialoguePunctuation', label: 'Dialogue punctuation ("Hi," she said.)' }
 ] as const;
 
 // How the Assistant gives feedback and how long it writes. Each blank choice

@@ -286,6 +286,25 @@ describe('review categories', () => {
 		expect(lore).not.toContain('comma splices');
 	});
 
+	it('each category names the copyedit checks that belong to it', () => {
+		const mechanics = buildReviewMessage(scene, [], ['mechanics']);
+		expect(mechanics).toContain('- Dialogue punctuation:');
+		expect(mechanics).toContain('- Consistency: hyphenation, capitalization, and numbers');
+		expect(mechanics).not.toContain('- Tense:');
+
+		const prose = buildReviewMessage(scene, [], ['prose']);
+		expect(prose).toContain('a pronoun that could mean two characters');
+		expect(prose).toContain('a run of dialogue where the speaker is unclear');
+		expect(prose).toContain('- Tense: narration that slips from the tense it has established');
+		// Looked for with no narration set in the house style.
+		expect(prose).toContain('slips from the point of view the scene has established');
+		expect(prose).not.toContain('- Dialogue punctuation:');
+
+		const lore = buildReviewMessage(scene, [], ['lore']);
+		expect(lore).toContain('- Physical continuity within the scene:');
+		expect(lore).not.toContain('- Point of view:');
+	});
+
 	it('a subset names every chosen category and only those', () => {
 		const message = buildReviewMessage(scene, [], ['mechanics', 'prose']);
 		expect(message).toContain('spelling and grammar and prose and style pass');
