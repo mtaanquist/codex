@@ -288,21 +288,26 @@ kept in `autoIndexWithinTotal` then passes each candidate that alone is over
 `EMBED_CONFIRM_TOKENS`, which is claimed to wait for the writer as below and is
 left out of the total, and passes the others only while together they come to
 at most that, counted as the estimate counts them; over it none of those start
-and each reads "Not indexed" until the writer indexes enough of them by hand),
+and each reads "Waiting for you: select Index" until the writer indexes enough
+of them by hand),
 which covers a first scene and the setting turned on for universes written
 before; and `runImport` (`queueAutoIndex` in `jobs.ts`), so an imported book
 starts at once. The sweep alone would be enough; the import call only saves the
 wait. Its cost each sweep: one query finds the candidates (stopping at each
 story's first scene with text), and only if there are any a second one reads
 every scene body of each candidate universe (length, the text check and the
-passage lookup). When the total rule holds universes back, a fingerprint of
-that set goes in `users.llm_config.embeddingAutoIndexHeld` (written with `skip
+passage lookup). When the total rule holds universes back, the sorted ids of
+that set go in `users.llm_config.embeddingAutoIndexHeld` (written with `skip
 locked`, so the sweep never waits on the row; a busy row is only counted again
 next time), and while a writer's candidates are exactly that set they are not
 counted again. So a writer who never acts costs one cheap query per sweep, and
 the count runs again only once a universe joins or leaves the set (its first
 text, or one indexed, deleted, trashed or muted); text that grows or shrinks
-inside the set does not. `startAutoIndex` adds the index row under the users
+inside the set does not, so a held universe that grows past
+`EMBED_CONFIRM_TOKENS` stays held rather than claimed to wait (both wait for
+the writer's Index, which shows the estimate). `embeddingIndexStatus` reads the
+same ids to mark those universes `held`, so the account page tells them apart
+from ones the next sweep will start. `startAutoIndex` adds the index row under the users
 row held `FOR SHARE` (giving up after two seconds, for the next sweep), after
 checking the setting is still on, the settings still match the estimate's and
 the universe is not on the deleted list, then queues the universe job with the
@@ -316,8 +321,10 @@ yet: "Nothing indexed yet. Select Continue to start."), the same hand-back
 upkeep uses. Before an automatic job runs, the worker (`autoIndexHeldBack`)
 checks whether the index row still has `autoClaimedAt`. Index or Continue on
 the account page moves `created_at` (`enableEmbeddingIndex`), and the writer's
-job joins the queued one under the same singleton key, so a moved row means
-the queued job now runs as the writer's, with no further check. Otherwise,
+job cancels an automatic one still waiting (`queueEmbeddingsIndex`); one that
+already started, or slipped past the cancel, sees the moved row and runs as the
+writer's, with no further check. A row that is gone (Delete index since the
+worker looked) stops the job with a reason, so it sends nothing. Otherwise,
 after the `expect` check (so a model change is reported as one), it hands the
 universe back as `partial` when the writer turned the setting off since, or a
 long story landed and it is now above `EMBED_CONFIRM_TOKENS`, settling the job

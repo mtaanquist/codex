@@ -476,7 +476,7 @@ tokens is not started on its own: it reads "Nothing indexed yet", and selecting
 Continue shows the estimate before anything is sent. The limit also applies to
 the smaller universes waiting for their first index at one time: when together
 they would send more than about 50,000 tokens, none of them starts on its own.
-They read "Not indexed": select Index next to each one you want. Codex looks at
+They read "Waiting for you": select Index next to each one you want. Codex looks at
 them again once a universe joins or leaves that group, for example when another
 universe gets its first scene text or you index one of them, and indexes the
 rest on its own if they are then under that amount.
@@ -485,7 +485,10 @@ If you stop an automatic index, change your embeddings settings while it runs,
 or turn the setting off before it starts, the universe reads "Not finished", or
 "Nothing indexed yet" when it stopped before indexing any scene. Select Continue
 to carry on. If you delete a universe's index, it reads "It will not be indexed
-on its own": it is not indexed again until you select Index.
+on its own": it is not indexed again until you select Index. An index you
+deleted before "Index universes automatically" was added is not remembered
+this way, so turning the setting on indexes that universe again. Delete its
+index again afterwards if you do not want it.
 
 To index a universe yourself, or to carry on one that stopped:
 

@@ -757,7 +757,11 @@ export function createHandlers(deps: WorkerDeps) {
 						? await autoIndexHeldBack(db, { userId, universeId, autoClaimedAt, expect })
 						: null;
 					if (heldBack) {
-						logEvent('info', 'embeddings.auto_index_waiting', { userId, universeId });
+						logEvent('info', 'embeddings.auto_index_held_back', {
+							userId,
+							universeId,
+							reason: heldBack
+						});
 						await boss.complete(job.name, job.id, { failed: true, reason: heldBack });
 						continue;
 					}

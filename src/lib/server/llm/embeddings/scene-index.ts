@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
 import { embeddingIndexes, sceneChunks, scenes, stories } from '../../db/schema.ts';
@@ -759,17 +758,23 @@ function autoIndexWithinTotal(tokens: number[]): boolean[] {
 	return tokens.map((t) => !small(t) || total <= EMBED_CONFIRM_TOKENS);
 }
 
-// Under this key of users.llm_config, a fingerprint of the universes the total
-// rule last held back. While a writer's candidates are exactly those, they are
-// not counted again: nothing starts until the set changes (a universe gets its
-// first text, or the writer indexes, deletes, trashes or mutes one).
+// Under this key of users.llm_config, the ids of the universes the total rule
+// last held back, as a sorted jsonb array, so the account page can show them as
+// waiting for the writer. While a writer's candidates are exactly those, they
+// are not counted again: nothing starts until the set changes (a universe gets
+// its first text, or the writer indexes, deletes, trashes or mutes one). Text
+// that grows or shrinks inside the set is not seen until then, so a held
+// universe that grows past what a first index may send without asking stays
+// held rather than claimed to wait: either way it waits for the writer's Index,
+// which shows the estimate.
 const AUTO_INDEX_HELD_KEY = 'embeddingAutoIndexHeld';
-function candidateSet(universeIds: string[]): string {
-	return createHash('sha256')
-		.update([...universeIds].sort().join(','))
-		.digest('hex')
-		.slice(0, 32);
+function heldJson(llmConfig: string): SQL {
+	return sql.raw(`case
+		when jsonb_typeof(${llmConfig} -> '${AUTO_INDEX_HELD_KEY}') = 'array'
+		then ${llmConfig} -> '${AUTO_INDEX_HELD_KEY}' end`);
 }
+const sameSet = (ids: string[], held: string[] | null) =>
+	held !== null && JSON.stringify([...ids].sort()) === JSON.stringify([...held].sort());
 
 // Universes to index on their own now, each writer's in turn, at most limit:
 // live universes with scene text in a live story the writer has not muted.
@@ -782,16 +787,15 @@ export async function universesToAutoIndex(
 	const { rows: writers } = await db.execute<{
 		id: string;
 		llm_config: unknown;
-		held: string | null;
+		held: string[] | null;
 	}>(sql`
-		select usr.id, ${STAMP_CONFIG} as llm_config,
-			usr.llm_config ->> ${AUTO_INDEX_HELD_KEY}::text as held
+		select usr.id, ${STAMP_CONFIG} as llm_config, ${heldJson('usr.llm_config')} as held
 		from users usr
 		where usr.llm_config -> 'embeddings' ->> 'enabled' = 'true'
 			and usr.llm_config -> 'embeddings' ->> 'autoIndex' = 'true'
 			${opts.userId ? sql`and usr.id = ${opts.userId}` : sql``}
 	`);
-	const ready = new Map<string, Stamp & { held: string | null }>();
+	const ready = new Map<string, Stamp & { held: string[] | null }>();
 	for (const row of writers) {
 		const stamp = currentStamp(row.llm_config);
 		if (stamp) ready.set(row.id, { ...stamp, held: row.held });
@@ -818,7 +822,7 @@ export async function universesToAutoIndex(
 		candidates.set(row.owner_id, [...(candidates.get(row.owner_id) ?? []), row.universe_id]);
 	}
 	for (const [owner, ids] of candidates) {
-		if (candidateSet(ids) === ready.get(owner)!.held) candidates.delete(owner);
+		if (sameSet(ids, ready.get(owner)!.held)) candidates.delete(owner);
 	}
 	if (candidates.size === 0) return [];
 	// What each would send, counted as estimateEmbeddingIndex counts it, on the
@@ -853,8 +857,10 @@ export async function universesToAutoIndex(
 		const pass = autoIndexWithinTotal(list.map((row) => row.tokens));
 		passed.push(...list.filter((_, k) => pass[k]));
 		const held = list.filter((_, k) => !pass[k]).map((row) => row.universe_id);
-		const fingerprint = held.length > 0 ? candidateSet(held) : null;
-		if (fingerprint !== ready.get(owner)!.held) await recordHeld(db, owner, fingerprint);
+		const was = ready.get(owner)!.held;
+		if (held.length > 0 ? !sameSet(held, was) : was !== null) {
+			await recordHeld(db, owner, held.length > 0 ? held : null);
+		}
 	}
 	const turn = new Map<string, number>();
 	return passed
@@ -878,16 +884,17 @@ export async function universesToAutoIndex(
 // with null that it holds none back now, so an old set cannot hold back a later
 // one. Never waits on a held users row: one that is busy is counted again next
 // time.
-async function recordHeld(db: Database, userId: string, held: string | null): Promise<void> {
+async function recordHeld(db: Database, userId: string, held: string[] | null): Promise<void> {
+	const json = held === null ? null : JSON.stringify([...held].sort());
 	const value =
-		held === null
+		json === null
 			? sql`llm_config - ${AUTO_INDEX_HELD_KEY}::text`
-			: sql`llm_config || jsonb_build_object(${AUTO_INDEX_HELD_KEY}::text, ${held}::text)`;
+			: sql`llm_config || jsonb_build_object(${AUTO_INDEX_HELD_KEY}::text, ${json}::jsonb)`;
 	await db.execute(sql`
 		update users set llm_config = ${value}
 		where id = (
 			select id from users where id = ${userId}
-				and llm_config ->> ${AUTO_INDEX_HELD_KEY}::text is distinct from ${held}
+				and llm_config -> ${AUTO_INDEX_HELD_KEY}::text is distinct from ${json}::jsonb
 			for no key update skip locked
 		)
 	`);
@@ -1001,6 +1008,7 @@ export async function startAutoIndex(
 }
 
 // Why a queued automatic first index should not run after all, or null to run
+// it. An index row that is gone (Delete index since the worker looked) stops
 // it. Once the writer has selected Index or Continue on the universe since it
 // was claimed (the row's created_at moved, see enableEmbeddingIndex), it runs
 // as theirs. Otherwise it waits for the writer, with its index left
@@ -1013,12 +1021,12 @@ export async function autoIndexHeldBack(
 	job: { userId: string; universeId: string; autoClaimedAt: string; expect?: RunExpect }
 ): Promise<string | null> {
 	const { userId, universeId } = job;
-	const { rows: unchanged } = await db.execute(sql`
-		select 1 from embedding_indexes
+	const { rows: claim } = await db.execute<{ unchanged: boolean }>(sql`
+		select created_at = ${job.autoClaimedAt}::timestamptz as unchanged from embedding_indexes
 		where user_id = ${userId} and universe_id = ${universeId}
-			and created_at = ${job.autoClaimedAt}::timestamptz
 	`);
-	if (unchanged.length === 0) return null;
+	if (claim.length === 0) return 'The index was deleted before this started.';
+	if (!claim[0].unchanged) return null;
 	const now = await embeddingsSettings(db, userId);
 	if (!now.ready || (job.expect && expectChanged(job.expect, now))) return null;
 	if (!now.autoIndex) {
@@ -1040,6 +1048,9 @@ export type IndexStatus = {
 	// index again. 'deleted': off because the writer deleted its index, so it
 	// is not indexed on its own.
 	state: 'off' | 'deleted' | 'partial' | 'current' | 'model-changed';
+	// Off and held back by the total rule (see AUTO_INDEX_HELD_KEY), so it
+	// waits for the writer's Index rather than for the next sweep.
+	held: boolean;
 	// Scenes with text in the writer's stories there, and how many of them are
 	// indexed as they stand now with the current model and server.
 	scenes: number;
@@ -1058,6 +1069,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 		server: string | null;
 		completed: boolean;
 		deleted: boolean;
+		held: boolean;
 		scenes: number;
 		indexed: number;
 	}>(sql`
@@ -1068,6 +1080,10 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 				select 1 from users where users.id = ${userId}
 					and ${indexDeleted('users.llm_config')} ? u.id::text
 			) as deleted,
+			exists (
+				select 1 from users where users.id = ${userId}
+					and ${heldJson('users.llm_config')} ? u.id::text
+			) as held,
 			count(s.id)::int as scenes,
 			count(s.id) filter (
 				where not ${sceneStale(sql`${config.model}`, sql`${config.indexServer}`)}
@@ -1093,6 +1109,7 @@ export async function embeddingIndexStatus(db: Database, userId: string): Promis
 				: r.model === config.model && r.server === config.indexServer
 					? 'current'
 					: 'model-changed',
+		held: !r.enabled && !r.deleted && r.held && config.ready && config.autoIndex,
 		scenes: r.scenes,
 		indexed: r.indexed
 	}));
