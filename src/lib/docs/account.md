@@ -822,8 +822,8 @@ request:
   tokens sent.
 - **Voice**: every paragraph sent to your voice service to be read aloud,
   when you listen in a service voice or narrate a chapter or story. These show
-  "Read aloud", the model and the characters sent. A row says "estimated" until
-  the service reports its own count. Saved audio you play again is not sent,
+  "Read aloud", the model and the characters sent. A row says "estimated" when
+  the service did not report its own count. Saved audio you play again is not sent,
   so it is not listed. Reading with your device's voice sends nothing and is
   not listed either.
 

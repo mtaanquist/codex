@@ -1822,3 +1822,40 @@ test('a key saved after a base URL was turned down is stored for the stored URL'
 	expect(stored.rows[0].endpoint).toBe(ENDPOINT);
 	expect(stored.rows[0].key).not.toBeNull();
 });
+
+test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(`update users set voice_config = $2 where email = $1`, [
+			EMAIL,
+			JSON.stringify({ provider: 'elevenlabs' })
+		])
+	);
+	await gotoReady(page, '/account/assistant');
+	const nav = page.locator('.admin-nav');
+	const prompt = page.getByRole('alertdialog');
+	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	await name.fill('Unsaved');
+	// Moving to another section keeps the page, and the Assistant's edits, mounted.
+	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
+	await confirmPrompt(page, 'Leave without saving');
+	await expect(page).toHaveURL(/\/account\/voice$/);
+	const price = page.locator('#voice-service').getByLabel('Price per 1,000 characters (USD)');
+	await price.fill('0.2');
+
+	// Both sections hold changes: one question, and Cancel stays with both.
+	await nav.getByRole('link', { name: 'Display', exact: true }).click();
+	await expect(prompt).toHaveCount(1);
+	await prompt.getByRole('button', { name: 'Cancel' }).click();
+	await expect(prompt).toHaveCount(0);
+	await expect(page).toHaveURL(/\/account\/voice$/);
+	await expect(price).toHaveValue('0.2');
+	await expect(name).toHaveValue('Unsaved');
+
+	// A Cancel leaves nothing confirmed: the next try asks again, once.
+	await nav.getByRole('link', { name: 'Display', exact: true }).click();
+	await expect(prompt).toHaveCount(1);
+	await confirmPrompt(page, 'Leave without saving');
+	await expect(page).toHaveURL(/\/account\/display$/);
+	await expect(prompt).toHaveCount(0);
+});

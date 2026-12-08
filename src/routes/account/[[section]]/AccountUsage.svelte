@@ -80,7 +80,9 @@
 					<p class="field-hint">
 						Last 30 days: {source.totals.requests} request{pluralSuffix(source.totals.requests)}, {#if source.unit === 'characters'}{formatNumber(
 								source.totals.characters
-							)} characters{:else}{formatNumber(source.totals.promptTokens)} tokens sent{/if}{#if source.unit === 'tokens'},
+							)} character{pluralSuffix(source.totals.characters)}{:else}{formatNumber(
+								source.totals.promptTokens
+							)} tokens sent{/if}{#if source.unit === 'tokens'},
 							{formatNumber(source.totals.completionTokens)} received{/if}{#if source.totals.webSearchRequests > 0},
 							{searchPhrase(source.totals.webSearchRequests)}{/if}{#if source.costPhrase !== null}, {source.costPhrase}{/if}.
 						{#if source.totals.estimatedRequests > 0}
