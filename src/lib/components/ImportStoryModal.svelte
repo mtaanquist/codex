@@ -82,8 +82,9 @@
 	// posts the same file to the run action.
 	function takeFile(file: File | null | undefined) {
 		if (!file || !fileInput || busy) return;
-		if (!/\.(zip|docx|epub)$/i.test(file.name)) {
-			message = 'Choose a Codex export zip, a Word document (.docx), or an EPUB (.epub).';
+		if (!/\.(zip|docx|odt|epub)$/i.test(file.name)) {
+			message =
+				'Choose a Codex export zip, a Word document (.docx), an OpenDocument file (.odt), or an EPUB (.epub).';
 			return;
 		}
 		if (fileInput.files?.[0] !== file) {
@@ -170,7 +171,7 @@
 						bind:this={fileInput}
 						type="file"
 						name="archive"
-						accept=".zip,application/zip,.docx,.epub"
+						accept=".zip,application/zip,.docx,.odt,.epub"
 						hidden
 						onchange={() => takeFile(fileInput?.files?.[0])}
 					/>
@@ -200,8 +201,9 @@
 								{fileName ? 'Choose a different file' : 'Choose a file'}
 							</button>
 							<p class="drop-hint">
-								or drop one here: a Codex export zip, a Word document (.docx), or an EPUB (.epub).
-								Chapters and scenes are read from the document's own headings and breaks.
+								or drop one here: a Codex export zip, a Word document (.docx), an OpenDocument file
+								(.odt), or an EPUB (.epub). Chapters and scenes are read from the document's own
+								headings and breaks.
 							</p>
 						</div>
 					{/if}

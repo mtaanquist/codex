@@ -10,6 +10,21 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+OpenDocument import (2026-12-08, `feat/odt-import`, #2279). `.odt` goes
+through the same document path as Word and EPUB (worker thread, zip guards, the
+10 MB XML cap, Turndown, detectStructure). No dependency was added: mammoth is
+Word-only, and the XML is read by a small reader in `import-odt.ts` that refuses
+a document type declaration, decodes only the five XML entities and character
+references, caps nesting at 256, and maps prefixes by namespace URI. Adjacent
+runs with the same bold and italic are joined before wrapping (LibreOffice
+splits text into many identical automatic styles, and `*a**b*` would not read
+back). Comments, tracked-change deletions, generated indexes and heading
+numbers are skipped; footnotes are appended as a list, as mammoth does for
+Word. An empty paragraph in the "Horizontal Line" style becomes a divider so a
+drawn scene break survives. Not handled: flat `.fodt`, `text:c` space counts
+(any run of spaces becomes one, as markdown would anyway), italic switched off
+inside an italic paragraph.
+
 Settings layout milestone (2026-12-08, `staging/settings-layout`, milestone 27:
 #2220, #2222-#2225, #2231, #2237 and review issues). The account sidebar's
 "On this page" links now nest under the active item (`SettingsNavItem.svelte`),
