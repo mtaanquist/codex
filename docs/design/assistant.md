@@ -494,7 +494,9 @@ finished on the writer's current model and server (the same check as
   scene (`sceneRelatedQuery`: title, summary, then the opening of the body, at
   most 2,000 characters) and adds the closest passages from other scenes after
   the review instruction, within a quarter of the context budget
-  (`relatedBudgetTokens(contextBudgetTokens(window))`).
+  (`relatedBudgetTokens(contextBudgetTokens(window))`). When that is less than
+  one whole passage (`MIN_RELATED_TOKENS`, a small context window), the pass
+  asks for none and embeds nothing.
 - A continuity confirm round (story, universe, and the cross-scene pass of a full
   review) embeds the suspected contradiction and adds passages from scenes other
   than the ones involved, within what the scene bodies leave of the survey
@@ -509,30 +511,42 @@ finished on the writer's current model and server (the same check as
   (`onePerScene`), leaves the scenes in the request out in SQL before the
   candidate limit (`excludeScenes`), and uses only passages embedded from a
   scene as it is now (`currentOnly`), so a contradiction fixed since the last
-  index is not shown as evidence.
+  index is not shown as evidence. Known limit: with `onePerScene` the query
+  takes the nearest chunk of each scene with `DISTINCT ON (scene_id)`, which
+  measures the distance to every chunk in scope, so no vector index is used and
+  each scene pass and confirm round scans the scope's chunks once.
 - The block (`relatedPassagesBlock` in `prompts/review.ts`) opens with
   `REVIEW_RELATED_HEADING`, which says to check the text against the passages and
   leave no notes on them, wraps each passage in `[Passage from ...]` and
   `[End of passage]` markers so a heading inside one cannot read as part of the
-  task, and closes with `REVIEW_RELATED_END`, which restates the task.
+  task, and closes with `REVIEW_RELATED_END`, which restates the task. A marker
+  in a passage's text or in a story or scene title is put in parentheses, so it
+  cannot close or open a passage. The patterns treat zero-width characters as
+  space, so one inside a marker cannot hide it; elsewhere they are kept, since
+  Persian and Indic spelling and emoji sequences need them.
 - A story run keeps what each scene was sent in memory (`RelatedRun`), so a
   second or third pass after a budget stop in the same worker run does not embed
-  it again. A retry of the job or a continuation of the run starts with an empty
+  it again, unless a scene those passages came from was edited or deleted since
+  the lookup, in which case the pass looks them up again. Known gap: a save
+  stamps `updated_at` with its transaction's start, so a save that started
+  before the lookup and committed after it is missed until the next run. A retry of the job or a continuation of the run starts with an empty
   cache and embeds each scene it reviews once more.
 - The request is recorded on the pass's meter and logged as embeddings usage. A
   failure, or the cap holding it back, leaves the passages out and the pass goes
   on (a held request leaves the meter at its cap, so the pass then stops as
-  capped). An unexpected failure is logged as `assistant.review_related_failed`;
+  capped). So does a database error while finding where to search or whether
+  the index is ready. An unexpected failure is logged as `assistant.review_related_failed`;
   a stopped run is not. The embeddings request has its own timeout
   (`PASSAGE_EMBED_TIMEOUT_MS`, 30 seconds), logged as a failure with
-  `timedOut`. After a failure or timeout the rest of the run (a story run's scene
+  `timedOut`; it also covers the wait before a retry, which ends when the
+  timeout does. After a failure or timeout the rest of the run (a story run's scene
   passes and its cross-scene pass, or one continuity check's confirm rounds)
   asks for no more passages, so a stalled embeddings server costs one wait, not
   one per scene. Each passage is charged with its markers and titles as sent
   (`passageTokens`, from `relatedPassageText`).
 - The pre-run estimate (`estimateStoryReview`) counts each scene pass that would
   ask for passages at their full budget and framing (`sceneRelatedTokens`) when
-  the index is ready. The embeddings requests themselves are not counted.
+  the index is ready and one passage fits. The embeddings requests themselves are not counted.
 
 Over `search_passages` as a tool for the review rounds, this costs one request
 per pass whatever the model does, and works with endpoints that cannot call
@@ -1871,7 +1885,19 @@ A scene pass that stops on the tool-call limit with notes staged is not done
 all (`MAX_BUDGET_PASSES`). The count is kept in the state (`budgetStops`) and
 the scene stays out of the completed list until it finishes, so a retry or a
 continuation that picks the run up part-way carries on with it under the same
-bound. A later pass is shown the notes still open on the scene and, while one
+bound. A later pass is shown the notes still open on or covering the scene
+(its own open notes and the chapter pattern notes that cover it). The list
+has its own budget, 15% of the model's whole window (`priorNotesBudget`), or
+12,000 tokens when the window is unknown (`UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS`),
+since the gateway has no context guard then. Within it every note is listed in
+full (clipped to 280 characters); when they do not all fit, each goes in a
+shorter line (a comment cut to 120 characters, a suggestion's passage to 70
+and its replacement to 60), and only when even that is too much are the oldest
+left out (`newestNotesWithin`). So a long run of stopped passes cannot crowd a
+small window, while the 256 notes of a full review's three passes are all
+listed, shorter where needed, on an unknown window or any window from about
+80k up.
+While one
 from the stopped passes is still open, told the last pass ran out of tool
 calls and to carry on with what it had not covered; if the writer has decided
 all of those, it gets the usual wording. It is also shown the notes the stopped
@@ -1894,6 +1920,9 @@ for 64 tool calls per area it checks (192 for a full review, under the
 gateway's 200); a later pass asks for one area's 64. The gateway takes the
 larger of that and the account limit L, so a full-review scene's worst case is
 max(192, L) + 2 x max(64, L) calls, halved under the minimal tool profile. A
+general review (no areas ticked) asks for no budget of its own, so every pass
+runs on L and its worst case is 3 x L calls (3 x L/2 under the minimal
+profile), where before #2187 it ran once. A
 pass the spend cap interrupts, or one that fails, is not counted toward
 `MAX_BUDGET_PASSES`; after each such stop the scene is not tried again until
 the writer runs the review again, so the calls those passes spend stay bounded

@@ -47,21 +47,53 @@ export type PriorNote = {
 	// inside the body already.
 	quote?: string;
 	body: string;
+	// Listed in a shorter line (see newestNotesWithin): each part cut shorter.
+	compact?: boolean;
 };
 
 // Keep each carried note short: the model needs enough to recognise its own
 // note, not the full text.
 const NOTE_CLAMP = 280;
-function clamp(text: string): string {
+// The shorter line: about 35 tokens for a comment, 45 for a suggestion.
+const COMPACT_COMMENT_CLAMP = 120;
+const COMPACT_QUOTE_CLAMP = 70;
+const COMPACT_REPLACEMENT_CLAMP = 60;
+function clamp(text: string, max = NOTE_CLAMP): string {
 	const trimmed = text.trim().replace(/\s+/g, ' ');
-	return trimmed.length <= NOTE_CLAMP ? trimmed : trimmed.slice(0, NOTE_CLAMP) + '...';
+	return trimmed.length <= max ? trimmed : trimmed.slice(0, max) + '...';
 }
 
 function priorLine(note: PriorNote): string {
+	if (note.compact) {
+		return note.kind === 'suggestion'
+			? `- [suggested edit] replace "${clamp(note.quote ?? '', COMPACT_QUOTE_CLAMP)}" with "${clamp(note.body, COMPACT_REPLACEMENT_CLAMP)}"`
+			: `- [comment] ${clamp(note.body, COMPACT_COMMENT_CLAMP)}`;
+	}
 	if (note.kind === 'suggestion') {
 		return `- [suggested edit] replace "${clamp(note.quote ?? '')}" with "${clamp(note.body)}"`;
 	}
 	return `- [comment] ${clamp(note.body)}`;
+}
+
+function linesTokens(notes: PriorNote[]): number {
+	return notes.reduce((sum, note) => sum + estimateTokens(priorLine(note)) + 1, 0);
+}
+
+// The notes to list within budgetTokens, oldest first: all of them in full when
+// they fit; otherwise all in the compact line, and when even that is too much,
+// the newest (the end of the list) that fit. Pure.
+export function newestNotesWithin(notes: PriorNote[], budgetTokens: number): PriorNote[] {
+	if (linesTokens(notes) <= budgetTokens) return notes;
+	const compact = notes.map((note) => ({ ...note, compact: true }));
+	let used = 0;
+	let start = compact.length;
+	while (start > 0) {
+		const tokens = linesTokens([compact[start - 1]]);
+		if (used + tokens > budgetTokens) break;
+		used += tokens;
+		start -= 1;
+	}
+	return compact.slice(start);
 }
 
 // What a review run looks for. An empty category set is the default: a few
@@ -267,7 +299,7 @@ export function buildReviewMessage(
 	].filter(Boolean);
 	if (carryOn && prior.length > 0) {
 		lines.push(
-			'An earlier pass over this scene ran out of tool calls before it finished. These notes are still open on this scene, including the ones that pass left:',
+			'An earlier pass over this scene ran out of tool calls before it finished. These notes are still open on or covering this scene, including the ones that pass left:',
 			...prior.map(priorLine),
 			'Carry on with the parts of the scene and the checks you had not covered yet. Do not repeat or rephrase these notes, and do not leave a new note on a passage one of them already covers. If you have nothing new to add, leave no notes.'
 		);
@@ -482,11 +514,17 @@ export const REVIEW_RELATED_END =
 
 // Text in a passage that could pass for one of the markers around it: either
 // bracketed marker anywhere in a line, however spaced, and the block's end line
-// after any run of quote, emphasis, heading, space or zero-width characters.
-const OPENING_MARKER = /\[(\s*passage\s+from\b[^\]\n]*)(\]?)/gi;
-const CLOSING_MARKER = /\[(\s*end\s+of\s+passage\s*)\]/gi;
-const END_LINE =
-	/^([>*_#\s\u200b-\u200d\u2060\ufeff]*)(that\s+is\s+the\s+end\s+of\s+the\s+passages\b.*)$/i;
+// after any run of quote, emphasis, heading or space characters. Zero-width
+// characters count as space here (\s does not match them), so one inside a
+// marker cannot hide it; elsewhere they are left alone, since Persian and
+// Indic spelling and emoji sequences need them.
+const GAP = '[\\s\\u200b-\\u200d\\u2060\\ufeff]';
+const OPENING_MARKER = new RegExp(`\\[(${GAP}*passage${GAP}+from\\b[^\\]\\n]*)(\\]?)`, 'gi');
+const CLOSING_MARKER = new RegExp(`\\[(${GAP}*end${GAP}+of${GAP}+passage${GAP}*)\\]`, 'gi');
+const END_LINE = new RegExp(
+	`^([>*_#\\s\\u200b-\\u200d\\u2060\\ufeff]*)(that${GAP}+is${GAP}+the${GAP}+end${GAP}+of${GAP}+the${GAP}+passages\\b.*)$`,
+	'i'
+);
 
 // One line of passage text with any marker in it turned to parentheses.
 function neutralMarkers(line: string): string {
@@ -497,9 +535,9 @@ function neutralMarkers(line: string): string {
 }
 
 // A title as it goes inside the quotes of the opening marker: one line, with
-// no double quote to close them early.
+// no double quote to close them early and no marker of its own.
 function markerTitle(text: string): string {
-	return text.replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+	return neutralMarkers(text.replace(/\s+/g, ' ').replace(/"/g, "'").trim());
 }
 
 // One passage between its markers, as the block sends it (and as its cost is

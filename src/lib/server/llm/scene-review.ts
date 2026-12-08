@@ -2,7 +2,7 @@ import { storyLanguage } from '../language.ts';
 import { storyAssistantPreferences, universePreferences } from '../assistant-preferences.ts';
 import type { PreferenceSetting } from '../../assistant-preferences.ts';
 import { IN_CONTEXT } from './prompts/format.ts';
-import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { dbNowText } from '../db-clock.ts';
 import {
@@ -57,6 +57,7 @@ import {
 	splitSurveyChunks,
 	SURVEY_RETRY_MESSAGE,
 	type ContinuityCandidate,
+	newestNotesWithin,
 	relatedPassagesBlock,
 	relatedPassageText,
 	REVIEW_RELATED_END,
@@ -111,8 +112,9 @@ const FOCUSED_PASS_BUDGET_PER_AREA = 64;
 // which runs on the account's own limit. A later pass on a scene whose last
 // pass stopped on the budget (resumed) only finishes what is left, so it gets
 // one area's worth. With L the account limit (the gateway takes the larger),
-// a full-review scene costs at most max(192, L) + 2 x max(64, L) calls, halved
-// under the minimal profile. The bound is per edit: a scene edited since its
+// a full-review scene costs at most max(192, L) + 2 x max(64, L) calls, and a
+// general review (no areas, every pass on L) at most 3 x L, all halved under the
+// minimal profile. The bound is per edit: a scene edited since its
 // stopped pass (accepting a suggestion counts) starts its count over. A pass the
 // spend cap stops, or one that fails, is not counted, but the scene is not tried
 // again until the writer runs the review again.
@@ -224,17 +226,64 @@ async function relatedWhere(
 // The heading and closing line of the passages block, which a confirm round's
 // leftover budget pays for on top of the passages.
 const RELATED_FRAME_TOKENS = estimateTokens(`${REVIEW_RELATED_HEADING}\n\n${REVIEW_RELATED_END}`);
-// Below this (one whole passage and its markers) a confirm round does not ask
-// for passages, since none would fit.
+// Below this (one whole passage and its markers) a pass does not ask for
+// passages, since none would fit.
 const MIN_RELATED_TOKENS = tokensForChars(MAX_CHUNK_CHARS) + 32;
 
-// What a run has looked up by meaning: the passages each scene was sent, and
-// whether the lookups are off for the rest of the run because one failed or
-// timed out, so a stalled embeddings server holds up one request, not each.
-export type RelatedRun = { byScene: Map<string, RelatedPassage[]>; off: boolean };
+// A passage as a lookup returns it: with the id of the scene it is from.
+type FoundPassage = RelatedPassage & { id: string };
+
+// What a run has looked up by meaning: the passages each scene was sent, with
+// the database time just before the lookup, and whether the lookups are off
+// for the rest of the run because one failed or timed out, so a stalled
+// embeddings server holds up one request, not each.
+export type RelatedRun = {
+	byScene: Map<string, { passages: FoundPassage[]; at: string }>;
+	off: boolean;
+};
 
 export function newRelatedRun(): RelatedRun {
 	return { byScene: new Map(), off: false };
+}
+
+// relatedWhere for a lookup: a database error leaves the passages out, as a
+// failed lookup does, and turns the run's lookups off, rather than failing the
+// pass.
+async function lookupWhere(
+	db: Database,
+	scope: { storyId: string } | { universeId: string },
+	run: RelatedRun,
+	userId: string
+): Promise<RelatedWhere | null> {
+	if (run.off) return null;
+	try {
+		return await relatedWhere(db, scope);
+	} catch (err) {
+		logEvent('warn', 'assistant.review_related_failed', { userId, ...errorFields(err) });
+		run.off = true;
+		return null;
+	}
+}
+
+// Whether any of these scenes was edited or deleted since at, so passages
+// taken from them may no longer read as they did. Known gap: a save stamps
+// updated_at with its transaction's start, so one that started before at and
+// committed after the lookup read the old text is not seen here. The window is
+// one save's length, and the next run looks the passages up afresh.
+async function scenesChangedSince(db: Database, ids: string[], at: string): Promise<boolean> {
+	if (ids.length === 0) return false;
+	const unique = [...new Set(ids)];
+	const [row] = await db
+		.select({ n: sql<number>`count(*)::int` })
+		.from(scenes)
+		.where(
+			and(
+				inArray(scenes.id, unique),
+				isNull(scenes.deletedAt),
+				sql`${scenes.updatedAt} <= ${at}::timestamptz`
+			)
+		);
+	return (row?.n ?? 0) < unique.length;
 }
 
 // Passages closest in meaning to query, from scenes not in the request, when
@@ -257,7 +306,7 @@ async function reviewRelated(
 		signal?: AbortSignal;
 	},
 	deps: GatewayDeps
-): Promise<RelatedPassage[]> {
+): Promise<FoundPassage[]> {
 	if (!opts.where || opts.run.off) return [];
 	return await relatedPassages(
 		db,
@@ -284,13 +333,16 @@ async function reviewRelated(
 	);
 }
 
+// What a scene pass may spend on passages: a quarter of the context budget, or
+// 0 when that cannot fit even one passage (a small context window).
 function sceneRelatedBudget(contextWindow: number | undefined): number {
-	return relatedBudgetTokens(contextBudgetTokens(contextWindow));
+	const budget = relatedBudgetTokens(contextBudgetTokens(contextWindow));
+	return budget < MIN_RELATED_TOKENS ? 0 : budget;
 }
 
 // The most a scene pass of these categories may spend on passages found by
 // meaning, for the estimate: their budget and framing when the pass asks for
-// them and the story's universe has a finished index, otherwise 0.
+// them, one fits, and the story's universe has a finished index, otherwise 0.
 export async function sceneRelatedTokens(
 	db: Database,
 	opts: {
@@ -301,15 +353,18 @@ export async function sceneRelatedTokens(
 	}
 ): Promise<number> {
 	if (reviewTiers(opts.categories) !== undefined) return 0;
+	const budget = sceneRelatedBudget(opts.contextWindow);
+	if (budget === 0) return 0;
 	const where = await relatedWhere(db, { storyId: opts.storyId });
 	if (!where || !(await relatedIndexReady(db, opts.userId, where.universeId))) return 0;
-	return sceneRelatedBudget(opts.contextWindow) + RELATED_FRAME_TOKENS;
+	return budget + RELATED_FRAME_TOKENS;
 }
 
 // The passages a scene pass sends: the closest to the scene itself, within a
 // quarter of the context budget. A run passes related, so a scene reviewed
 // again after a budget stop in the same run reuses what its first pass found
-// instead of asking the embeddings model again.
+// instead of asking the embeddings model again, unless a scene those passages
+// came from has been edited since.
 async function sceneRelated(
 	db: Database,
 	opts: {
@@ -323,8 +378,20 @@ async function sceneRelated(
 	},
 	deps: GatewayDeps
 ): Promise<RelatedPassage[]> {
+	const budgetTokens = sceneRelatedBudget(opts.contextWindow);
+	if (budgetTokens === 0) return [];
 	const known = opts.run.byScene.get(opts.sceneId);
-	if (known) return known;
+	if (
+		known &&
+		!(await scenesChangedSince(
+			db,
+			known.passages.map((p) => p.id),
+			known.at
+		))
+	) {
+		return known.passages;
+	}
+	const at = await dbNowText(db);
 	const [row] = await db
 		.select({ title: scenes.title, summaryMd: scenes.summaryMd, bodyMd: scenes.bodyMd })
 		.from(scenes)
@@ -334,10 +401,10 @@ async function sceneRelated(
 				db,
 				{
 					userId: opts.userId,
-					where: await relatedWhere(db, { storyId: opts.storyId }),
+					where: await lookupWhere(db, { storyId: opts.storyId }, opts.run, opts.userId),
 					query: sceneRelatedQuery(row),
 					exclude: [opts.sceneId],
-					budgetTokens: sceneRelatedBudget(opts.contextWindow),
+					budgetTokens,
 					run: opts.run,
 					meter: opts.meter,
 					signal: opts.signal
@@ -345,7 +412,7 @@ async function sceneRelated(
 				deps
 			)
 		: [];
-	opts.run.byScene.set(opts.sceneId, found);
+	opts.run.byScene.set(opts.sceneId, { passages: found, at });
 	return found;
 }
 
@@ -444,7 +511,9 @@ async function turnedDownAssistantNotes(
 // The Assistant's still-open notes on a scene, carried into the next review
 // run so it does not stage the same observations twice: its comments on
 // unresolved standalone threads, and its pending suggestions with the passage
-// each was anchored to. With since, only those staged at or after it.
+// each was anchored to. With since, only those staged at or after it. Oldest
+// first across both kinds, so a pass can keep the newest that fit (see
+// newestNotesWithin).
 export async function openAssistantNotes(
 	db: Database,
 	sceneId: string,
@@ -485,14 +554,34 @@ export async function openAssistantNotes(
 			)
 		)
 		.orderBy(asc(reviewSuggestions.createdAt));
-	return [
-		...comments.map((c) => ({ kind: 'comment' as const, body: c.body })),
+	const notes: { note: PriorNote; at: number }[] = [
+		...comments.map((c) => ({
+			note: { kind: 'comment' as const, body: c.body },
+			at: c.createdAt.getTime()
+		})),
 		...suggestions.map((s) => ({
-			kind: 'suggestion' as const,
-			quote: s.baseBody.slice(s.rangeStart, s.rangeEnd),
-			body: s.replacement
+			note: {
+				kind: 'suggestion' as const,
+				quote: s.baseBody.slice(s.rangeStart, s.rangeEnd),
+				body: s.replacement
+			},
+			at: s.createdAt.getTime()
 		}))
 	];
+	return notes.sort((a, b) => a.at - b.at).map((n) => n.note);
+}
+
+// The most a pass may spend listing its carried notes: a share of the model's
+// whole window, so they are trimmed only where they would crowd it. An unknown
+// window has no context guard, so it gets a fixed budget, sized so a full
+// review's three passes (192 + 64 notes) still fit in the compact line.
+const PRIOR_NOTES_WINDOW_SHARE = 0.15;
+export const UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS = 12_000;
+
+export function priorNotesBudget(contextWindow: number | undefined): number {
+	return contextWindow
+		? Math.floor(contextWindow * PRIOR_NOTES_WINDOW_SHARE)
+		: UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS;
 }
 
 // What one pass produced: the notes it staged, and why it had to stop calling
@@ -598,12 +687,18 @@ export async function reviewOneScene(
 		}
 	}
 	const own = await openAssistantNotes(db, opts.scene.id);
-	const prior = [
-		...own,
-		...(opts.extraPrior ?? []).filter(
-			(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
-		)
-	];
+	// Within their own share of the model's window (see priorNotesBudget), so a
+	// long run of stopped passes cannot crowd the scene out of the request. The
+	// chapter pattern notes go last, as the newest.
+	const prior = newestNotesWithin(
+		[
+			...own,
+			...(opts.extraPrior ?? []).filter(
+				(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
+			)
+		],
+		priorNotesBudget(modelContextWindow(config, 'reviewer'))
+	);
 	// The carry-on wording only while a note from the stopped passes is still
 	// open; the writer may have decided all of them. The budget stays cut either
 	// way, which keeps the bound on a scene's calls.
@@ -850,8 +945,8 @@ async function runConsistencyPass(
 
 	const byId = new Map(opts.scenes.map((scene) => [scene.id, scene]));
 	const bodyChars = confirmBodyChars(budgetTokens);
-	const where = await relatedWhere(db, opts.scope);
 	const relatedRun = opts.related ?? newRelatedRun();
+	const where = await lookupWhere(db, opts.scope, relatedRun, opts.userId);
 	let notes = 0;
 	let stopped: ConsistencyPassResult['stopped'];
 	// Whatever stops the pass part-way (a cancel, a failed request or lookup),
@@ -1671,6 +1766,10 @@ export async function reviewStoryScenes(
 				await run.save();
 			}
 			const sequenceStart = run.state.stopSequenceStart?.[scene.id];
+			// Read before the pass, so nothing between counting its notes and saving
+			// them can fail. A row saved without the stamp has no start to the
+			// sequence, so nothing counts as turned down since it.
+			const passStart = run.state.reviewedAt?.[scene.id] ?? (await dbNowText(db));
 			try {
 				const pass = await reviewOneScene(
 					db,
@@ -1687,11 +1786,7 @@ export async function reviewStoryScenes(
 						related: relatedRun,
 						extraPrior: scenePrior.get(scene.id),
 						settings,
-						// A row saved without the stamp has no start to the sequence, so
-						// nothing counts as turned down since it.
-						...(stops > 0
-							? { stoppedSince: run.state.reviewedAt?.[scene.id] ?? (await dbNowText(db)) }
-							: {}),
+						...(stops > 0 ? { stoppedSince: passStart } : {}),
 						// Set after a stop, also when an edit has since started the count
 						// over: that fresh pass keeps its full budget but is still shown
 						// what the writer turned down from the stopped passes. A row saved
@@ -1706,7 +1801,7 @@ export async function reviewStoryScenes(
 					run.state.budgetStops = { ...run.state.budgetStops, [scene.id]: passes };
 					run.state.stopSequenceStart = {
 						...run.state.stopSequenceStart,
-						[scene.id]: sequenceStart ?? run.state.reviewedAt?.[scene.id] ?? (await dbNowText(db))
+						[scene.id]: sequenceStart ?? passStart
 					};
 					run.state.notes = notes;
 					await run.save();

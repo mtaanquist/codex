@@ -10,6 +10,47 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review and index staging, review round 4 lows for the review passes and
+related passages (2026-12-08, `fix/round4-review-lows`, #2205 #2206 #2207
+#2208 #2209 #2210 #2214). The multi-pass resume stays as the owner chose. The
+carried open notes (#2208) were first capped at a fixed 30 of each kind, but
+that broke the resume: a full review that stopped after 192 notes showed the
+next pass only 30 of them, so it staged the rest again. The cap is now by
+size, and a review of the PR moved it off the world context budget, which is
+6000 tokens on an unknown window and capped at 16000 on a large one, so it
+still trimmed a 192-note pass there. The carried notes now have their own
+budget, 15% of the model's whole window (`priorNotesBudget`). "No limit when
+the window is unknown" was tried next and dropped, since the gateway has no
+context guard without a window, so a third pass could send about 38k tokens of
+notes to a small self-hosted model; an unknown window gets 12,000 tokens
+instead. Past the budget every note goes in a shorter line first (each part
+clipped shorter, the replacement kept so an insertion still reads), and only
+then are the oldest dropped (`newestNotesWithin`). The 256 notes of a full
+review's three passes are all listed, compact where needed, on an unknown
+window or a large one; only small known windows drop notes. `openAssistantNotes`
+now returns both kinds oldest first so "newest" means the same across them.
+The scene-pass passage cache (#2207) keeps the database time just before each
+lookup and looks again when a scene its passages came from was edited or
+deleted since, rather than caching the query vector, which would have needed
+a seam in `relatedPassages`. Scene passes and the estimate skip the lookup
+when a quarter of the context budget cannot fit one passage (#2206). Titles
+go through the same marker filter as passage text, and the patterns treat
+zero-width characters as space (#2205). Dropping them from every line was
+tried first and undone, since it changed Persian and Indic spelling and emoji
+sequences. The index check and `relatedWhere` now
+fail soft like the embeddings request (#2214); the retry wait in `embed()`
+ends when the signal aborts and clears its timer, so the passage timeout
+covers it. The cache check has a known narrow gap (a save that started before
+the lookup and committed after it), noted rather than fixed: taking the stamp
+from `now()` would not close it, and closing it would mean carrying each
+chunk's `updated_at` through `pickRelated`. The stamp a
+budget stop saves is now read before the pass, so no await sits between
+counting a pass's notes and saving them (#2210). The general
+review's 3 x L bound, the full-scan cost of `DISTINCT ON (scene_id)`, and the
+help text on when an edit resets a scene's passes are documented. The review
+tests note that the SQL exclusion before the candidate limit is covered in
+`entity-enrich-related.test.ts`.
+
 Automatic indexing, review round 4 lows (2026-12-08, `fix/round4-index-lows`,
 #2211, #2212, #2213). Universes the total rule held back read "Not indexed",
 the same as one the next sweep would start. `embeddingAutoIndexHeld` now holds
