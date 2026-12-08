@@ -27,11 +27,14 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'review-reopen-test-secret';
 const {
 	ACCEPTED_BEFORE_REOPEN,
 	PASSAGE_CHANGED_SINCE_ACCEPT,
+	SCENE_IN_TRASH,
 	SUGGESTION_CHANGED,
+	acceptedPatternEdit,
 	createSuggestion,
 	createThread,
 	decideSuggestion,
 	listSuggestions,
+	placeAcceptedEdit,
 	reopenRejectedSuggestion,
 	reviseAcceptedSuggestion
 } = await import('../../src/lib/server/review');
@@ -202,7 +205,11 @@ describe('putting back the original', () => {
 			.where(eq(revisions.entityId, sceneId))
 			.orderBy(desc(revisions.createdAt))
 			.limit(1);
-		expect(latest).toMatchObject({ bodyMd: BODY, reason: 'suggestion' });
+		expect(latest).toMatchObject({
+			bodyMd: BODY,
+			reason: 'suggestion',
+			label: 'Put back the original'
+		});
 	});
 
 	it('keeps what the writer typed elsewhere since the accept', async () => {
@@ -282,6 +289,13 @@ describe('changing the wording', () => {
 		expect(await sceneBody()).toBe(`${BODY.replace('quick', 'nimble')} It barks.`);
 		const found = await row(id);
 		expect(found).toMatchObject({ status: 'accepted', replacement: 'nimble' });
+		const [labelled] = await db
+			.select()
+			.from(revisions)
+			.where(eq(revisions.entityId, sceneId))
+			.orderBy(desc(revisions.createdAt))
+			.limit(1);
+		expect(labelled.label).toBe('Changed wording');
 		const [revision] = await db
 			.select()
 			.from(revisions)
@@ -353,6 +367,47 @@ describe('refusals', () => {
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
 		expect(await undo(id, 'x')).toMatchObject({ ok: false });
 		expect(await sceneBody()).toBe(ACCEPTED);
+	});
+
+	it('refuses every decision on a scene in the trash', async () => {
+		const acceptedId = await accepted();
+		const rejectedId = await stage('lazy', 'sleepy');
+		await decideSuggestion(db, authorId, storyId, rejectedId, false);
+		const pending = await stage('brown', 'tan');
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		const trashed = { ok: false, reason: SCENE_IN_TRASH };
+		expect(await undo(acceptedId)).toEqual(trashed);
+		expect(await reword(acceptedId, 'nimble')).toEqual(trashed);
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, rejectedId)).toEqual(trashed);
+		expect(await decideSuggestion(db, authorId, storyId, pending, true)).toEqual(trashed);
+		expect(await decideSuggestion(db, authorId, storyId, pending, false)).toEqual(trashed);
+		expect(await sceneBody()).toBe(ACCEPTED);
+		expect((await row(pending)).status).toBe('pending');
+		expect((await row(rejectedId)).status).toBe('rejected');
+	});
+});
+
+describe('line breaks the save changed', () => {
+	it('puts back the original when the scene went from CRLF to LF since', async () => {
+		const crlf = 'First line.\r\nThe quick fox.\r\nLast line.';
+		await setBody(crlf);
+		const id = await accepted('quick fox.', 'swift fox.');
+		expect(await sceneBody()).toBe(crlf.replace('quick', 'swift'));
+		await setBody('First line.\nThe swift fox.\nLast line.');
+		expect(await undo(id)).toMatchObject({ ok: true });
+		expect(await sceneBody()).toBe('First line.\nThe quick fox.\nLast line.');
+	});
+});
+
+describe('the re-read finds the edit where it landed', () => {
+	it('places a reworded edit at its new wording', async () => {
+		const id = await accepted('The quick', 'A swift');
+		expect(await reword(id, 'One nimble')).toMatchObject({ ok: true });
+		await setBody(`Morning. ${await sceneBody()}`);
+		const edit = await acceptedPatternEdit(db, authorId, id);
+		const body = await sceneBody();
+		const spot = placeAcceptedEdit(edit!);
+		expect(spot && body.slice(spot.start, spot.end)).toBe('One nimble');
 	});
 });
 

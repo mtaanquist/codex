@@ -1883,14 +1883,22 @@ describe('a follow-up to an accepted edit on a large scene that was mostly rewri
 	const paragraph = 'She held the dark lantern high.';
 
 	// Leaves a pattern note on the scene, has the writer accept its one edit,
-	// and returns that edit's id.
-	async function acceptedEdit(body: string): Promise<string> {
+	// and returns that edit's id. Unless landed, the accept is one from before
+	// accepts recorded where they landed, so the edit is placed from the text it
+	// was made on: the costly comparison these tests are about.
+	async function acceptedEdit(body: string, landed = false): Promise<string> {
 		await setBody(alice, body);
 		await patternNote(alice, [{ original: 'lantern', replacement: 'lamp' }]);
 		const [first] = await listSuggestions(db, alice.storyId);
 		expect(await decideSuggestion(db, alice.userId, alice.storyId, first.id, true)).toMatchObject({
 			ok: true
 		});
+		if (!landed) {
+			await db
+				.update(reviewSuggestions)
+				.set({ appliedRevisionId: null, appliedStart: null })
+				.where(eq(reviewSuggestions.id, first.id));
+		}
 		return first.id;
 	}
 	const followUp = (followsSuggestionId: string) =>
@@ -1943,6 +1951,23 @@ describe('a follow-up to an accepted edit on a large scene that was mostly rewri
 		expect(result.text).toBe(
 			'That change can no longer be found in the scene; there is nothing to follow.'
 		);
+	});
+
+	// Where the accept landed, the paragraph left as accepted is found, however
+	// much around it was rewritten.
+	it('follows an edit placed from where its accept landed', async () => {
+		const id = await acceptedEdit(
+			`${tide}\n\n${before}\n\n${paragraph}\n\n${before}\n\n${tide}`,
+			true
+		);
+		await setBody(
+			alice,
+			`${tide}\n\n${after}\n\n${paragraph.replace('lantern', 'lamp')}\n\n${after}\n\n${tide}`
+		);
+		const { result, stall, took } = await longestStall(() => followUp(id));
+		expect(stall).toBeLessThan(STALL_MAX);
+		expect(took).toBeLessThan(400);
+		expect(result.text).toContain('Staged a suggested edit');
 	});
 
 	it('still follows an edit in the start or the end the texts share', async () => {

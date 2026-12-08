@@ -105,7 +105,7 @@ To work on a later change first, select its card in the list. It becomes the cur
 - On a rejected change, choose **Reopen this change** to put it back in the pass.
 - On a skipped change, choose **Go to this change** to make it the current step.
 
-Changes accepted before this was possible cannot be undone from the list; edit them in the manuscript.
+Some older accepted changes cannot be undone from the list; edit them in the manuscript.
 
 A connected app can leave a note like this too. Work through it the same way, or open the link the app gives you, which takes you straight to the first change. To ask the app about a change, reply on the note or on the suggestion, then ask the app to read your replies. It can answer there, change its suggestion, or suggest one more fix next to a change you accepted. An app can change a suggestion only after you have replied on it, and can reply only on its own notes and suggestions.
 

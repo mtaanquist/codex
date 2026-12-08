@@ -415,6 +415,36 @@ test('an accepted suggestion card can be undone', async ({ page }) => {
 		.toEqual(['The elf crossed the ford.', 'The elf looked back.']);
 });
 
+// Wording typed in Edit waits on its step while the writer works another
+// change, and is there when they come back to it.
+test('wording typed on a step is kept while another change is worked', async ({ page }) => {
+	const { name } = await openNote(page);
+	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	await note.getByRole('button', { name: 'Work through this (2)' }).click();
+	const pass = page.locator('.review-panel');
+	const step = pass.locator('[aria-current="step"]');
+	await expect(step).toContainText('crossed the ford.');
+	await step.getByRole('button', { name: 'Edit' }).click();
+	await step.getByLabel('Your wording').fill('Kara of the ford');
+
+	await pass
+		.locator('.pp-faded')
+		.getByRole('button', { name: /Go to this change/ })
+		.click();
+	await expect(step).toContainText('looked back.');
+	await expect(step.getByLabel('Your wording')).toHaveCount(0);
+	await pass
+		.locator('.pp-faded')
+		.getByRole('button', { name: /Go to this change/ })
+		.click();
+	await expect(step).toContainText('crossed the ford.');
+	await expect(step.getByLabel('Your wording')).toHaveValue('Kara of the ford');
+	await step.getByRole('button', { name: 'Accept my wording' }).click();
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['Kara of the ford crossed the ford.', 'The elf looked back.']);
+});
+
 // A later card can be picked to work next; the step it replaces stays pending
 // and the pass comes back to it. A rejected edit can be reopened.
 test('a later edit can be worked first, and a rejected one reopened', async ({ page }) => {

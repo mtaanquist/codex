@@ -1242,16 +1242,20 @@ export type AcceptedPatternEdit = {
 	baseBody: string;
 	rangeStart: number;
 	rangeEnd: number;
+	// Where the accept landed, when it recorded that (see decideSuggestion).
+	landed: { body: string; start: number } | null;
 };
 export async function acceptedPatternEdit(
 	db: Database,
 	userId: string,
 	suggestionId: string
 ): Promise<AcceptedPatternEdit | null> {
+	const applied = alias(revisions, 'applied_revision');
 	const [row] = await db
 		.select({
 			suggestion: reviewSuggestions,
 			baseBody: revisions.bodyMd,
+			appliedBody: applied.bodyMd,
 			bodyMd: scenes.bodyMd,
 			sceneTitle: scenes.title
 		})
@@ -1259,6 +1263,7 @@ export async function acceptedPatternEdit(
 		.innerJoin(scenes, eq(reviewSuggestions.sceneId, scenes.id))
 		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
 		.innerJoin(stories, eq(reviewSuggestions.storyId, stories.id))
+		.leftJoin(applied, eq(reviewSuggestions.appliedRevisionId, applied.id))
 		.where(and(eq(reviewSuggestions.id, suggestionId), eq(stories.ownerId, userId), storyIsLive()));
 	const suggestion = row?.suggestion;
 	if (!suggestion || suggestion.status !== 'accepted' || !suggestion.patternThreadId) return null;
@@ -1271,7 +1276,11 @@ export async function acceptedPatternEdit(
 		sceneTitle: row.sceneTitle,
 		baseBody: row.baseBody,
 		rangeStart: suggestion.rangeStart,
-		rangeEnd: suggestion.rangeEnd
+		rangeEnd: suggestion.rangeEnd,
+		landed:
+			row.appliedBody !== null && suggestion.appliedStart !== null
+				? { body: row.appliedBody, start: suggestion.appliedStart }
+				: null
 	};
 }
 
@@ -1282,10 +1291,19 @@ export function placeAcceptedEdit(
 	edit: AcceptedPatternEdit,
 	budget: DiffBudget = WRITER_DIFF_BUDGET
 ): { start: number; end: number } | null {
-	// The new text sits where the original was, so either edge of the original
-	// can place it; whichever edge still lies in unchanged text is used, and the
-	// replacement must be found right there.
 	const mapper = createAnchorMapper(budget);
+	// Found from where the accept landed, as listSuggestions and
+	// reviseAcceptedSuggestion find it.
+	if (edit.landed) {
+		if (edit.replacement !== '') {
+			return landedAnchor(mapper, edit.landed, edit.bodyMd, edit.replacement);
+		}
+		const point = mapper.point(edit.landed.body, edit.bodyMd, edit.landed.start);
+		return point === null ? null : { start: point, end: point };
+	}
+	// Otherwise the new text sits where the original was, so either edge of the
+	// original can place it; whichever edge still lies in unchanged text is
+	// used, and the replacement must be found right there.
 	const length = edit.replacement.length;
 	const holds = (start: number) =>
 		start >= 0 && edit.bodyMd.slice(start, start + length) === edit.replacement;
@@ -1867,7 +1885,7 @@ export async function decideSuggestion(
 		.select({
 			suggestion: reviewSuggestions,
 			baseBody: revisions.bodyMd,
-			scene: { id: scenes.id, bodyMd: scenes.bodyMd },
+			scene: { id: scenes.id, bodyMd: scenes.bodyMd, deletedAt: scenes.deletedAt },
 			ownerId: stories.ownerId
 		})
 		.from(reviewSuggestions)
@@ -1884,6 +1902,7 @@ export async function decideSuggestion(
 	if (!row || row.ownerId !== userId) {
 		return { ok: false, reason: 'That suggestion does not exist.' };
 	}
+	if (row.scene.deletedAt) return { ok: false, reason: SCENE_IN_TRASH };
 	if (row.suggestion.status !== 'pending') {
 		return { ok: false, reason: 'That suggestion was already decided.' };
 	}
@@ -1916,9 +1935,9 @@ export async function decideSuggestion(
 			const [scene] = await tx
 				.select({ bodyMd: scenes.bodyMd })
 				.from(scenes)
-				.where(eq(scenes.id, row.scene.id))
+				.where(and(eq(scenes.id, row.scene.id), isNull(scenes.deletedAt)))
 				.for('update');
-			if (!scene) return { ok: false, reason: 'That scene does not exist.' };
+			if (!scene) return { ok: false, reason: SCENE_IN_TRASH };
 			// The proposal is read under its own lock, after the scene's (the
 			// order a scene delete takes them in), so a revision cannot slip in
 			// between this read and the write below.
@@ -2000,10 +2019,18 @@ export async function decideSuggestion(
 	};
 }
 
+export const SCENE_IN_TRASH = 'That scene is in the trash. Restore it first.';
 export const PASSAGE_CHANGED_SINCE_ACCEPT =
 	'This passage has changed since you accepted it. Edit it in the manuscript instead.';
 export const ACCEPTED_BEFORE_REOPEN =
-	'This change was accepted before changes could be reopened. Edit it in the manuscript instead.';
+	'This change cannot be undone from here. Edit it in the manuscript instead.';
+
+// Whether a character next to the accepted words still reads as it did. A
+// line break the writer's save turned from \r\n into \n counts as the same.
+function sameEdge(now: string, then: string): boolean {
+	const lf = (c: string) => (c === '\r' ? '\n' : c);
+	return lf(now) === lf(then);
+}
 
 // The author changing their mind about an accepted edit: putting back the
 // original (undo), or using other wording. The accepted text is found again
@@ -2066,9 +2093,9 @@ export async function reviseAcceptedSuggestion(
 		const [scene] = await tx
 			.select({ bodyMd: scenes.bodyMd })
 			.from(scenes)
-			.where(eq(scenes.id, sceneId))
+			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)))
 			.for('update');
-		if (!scene) return { ok: false, reason: 'That scene does not exist.' };
+		if (!scene) return { ok: false, reason: SCENE_IN_TRASH };
 		const [current] = await tx
 			.select({
 				status: reviewSuggestions.status,
@@ -2107,8 +2134,8 @@ export async function reviseAcceptedSuggestion(
 		const anchor = placeSuggestion(mapper, applied.bodyMd, scene.bodyMd, start, end);
 		const edgesKept =
 			anchor !== null &&
-			scene.bodyMd.charAt(anchor.start - 1) === applied.bodyMd.charAt(start - 1) &&
-			scene.bodyMd.charAt(anchor.end) === applied.bodyMd.charAt(end);
+			sameEdge(scene.bodyMd.charAt(anchor.start - 1), applied.bodyMd.charAt(start - 1)) &&
+			sameEdge(scene.bodyMd.charAt(anchor.end), applied.bodyMd.charAt(end));
 		if (!anchor || !edgesKept) {
 			return {
 				ok: false,
@@ -2127,7 +2154,9 @@ export async function reviseAcceptedSuggestion(
 			.set({ bodyMd: newBody, wordCount: wordCount(newBody) })
 			.where(eq(scenes.id, sceneId));
 		await remapMarkerAnchors(tx, sceneId, scene.bodyMd, newBody);
-		const revision = await recordRevision(tx, 'scene', sceneId, newBody, 'suggestion');
+		const revision = await recordRevision(tx, 'scene', sceneId, newBody, 'suggestion', {
+			label: 'undo' in change ? 'Put back the original' : 'Changed wording'
+		});
 		await tx
 			.update(reviewSuggestions)
 			.set(
@@ -2161,8 +2190,13 @@ export async function reopenRejectedSuggestion(
 	suggestionId: string
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
 	const [row] = await db
-		.select({ suggestion: reviewSuggestions, ownerId: stories.ownerId })
+		.select({
+			suggestion: reviewSuggestions,
+			ownerId: stories.ownerId,
+			sceneDeletedAt: scenes.deletedAt
+		})
 		.from(reviewSuggestions)
+		.innerJoin(scenes, eq(reviewSuggestions.sceneId, scenes.id))
 		.innerJoin(stories, eq(reviewSuggestions.storyId, stories.id))
 		.where(
 			and(
@@ -2174,6 +2208,7 @@ export async function reopenRejectedSuggestion(
 	if (!row || row.ownerId !== userId) {
 		return { ok: false, reason: 'That suggestion does not exist.' };
 	}
+	if (row.sceneDeletedAt) return { ok: false, reason: SCENE_IN_TRASH };
 	if (!row.suggestion.patternThreadId) {
 		return { ok: false, reason: 'Only the edits of a pattern note can be reopened here.' };
 	}

@@ -37,6 +37,7 @@
 		nudgeMarkers,
 		isWholeSceneNote,
 		insertionFits,
+		changeOverTyping,
 		isServerChange,
 		authorColor,
 		suggestionAuthor,
@@ -215,8 +216,22 @@
 	// replacements carries the author's own wording for an edit accepted with
 	// changes (the guided pass's Edit), keyed by suggestion id.
 	// An edit already decided (one put back or reworded after its accept) has
-	// no mark to apply at, so only the server's text is taken, and only when
-	// nothing typed here is waiting; otherwise the save check reports it.
+	// no mark to apply at. With nothing typed here waiting, the server's text is
+	// taken; over unsaved typing, its change is made here only when the typing
+	// is apart from it (changeOverTyping), and otherwise the save check reports
+	// the difference.
+	function foldOverTyping(accepted: { bodyMd: string; baseHash: string } | null): boolean {
+		if (!view || !accepted || conflict || textHash(appliedBody) !== accepted.baseHash) return false;
+		const change = changeOverTyping(
+			toLf(appliedBody),
+			view.state.doc.toString(),
+			toLf(accepted.bodyMd)
+		);
+		if (!change) return false;
+		view.dispatch({ changes: change, annotations: landsWhilePaused.of(true) });
+		return true;
+	}
+
 	export function applyAccepted(
 		ids: string[],
 		accepted: { bodyMd: string; baseHash: string } | null = null,
@@ -232,6 +247,10 @@
 		let applied = true;
 		for (const id of ids) {
 			const suggestion = suggestions.find((s) => s.id === id);
+			if (suggestion && suggestion.status !== 'pending') {
+				applied = !wasClean && ids.length === 1 && foldOverTyping(accepted);
+				continue;
+			}
 			const mark = suggestion?.status === 'pending' ? handle.anchorOf(view, id) : null;
 			if (!suggestion || !mark) {
 				applied = false;

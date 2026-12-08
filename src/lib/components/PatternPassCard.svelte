@@ -68,11 +68,10 @@
 	let draft = $state('');
 	let busy = $state(false);
 	let failure = $state<string | null>(null);
+	// Closing the card drops a refusal, but keeps wording being typed: it is
+	// there again when the card is opened. Cancel is what discards it.
 	$effect(() => {
-		if (!expanded) {
-			rewording = false;
-			failure = null;
-		}
+		if (!expanded) failure = null;
 	});
 	function startReword() {
 		draft = edit.replacement;
@@ -252,8 +251,7 @@
 			</form>
 		{:else if closedAccept}
 			<p class="pp-note">
-				This change was accepted before changes could be reopened. To change it, edit the passage in
-				the manuscript.
+				This change cannot be undone from here. To change it, edit the passage in the manuscript.
 			</p>
 		{:else if edit.status === 'pending' && outcome === 'Skipped'}
 			<div class="rv-actions">

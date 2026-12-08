@@ -2382,7 +2382,11 @@ calls the gateway, which proxies through the egress guard.
   accepted with that wording, so `get_review_note` reports what is in the
   text), and records a revision. It is refused when the accepted words, or the
   characters touching them, changed since: nothing the writer typed is
-  overwritten. A rejected pattern-note edit can be set back to pending
+  overwritten (a line break saved from \r\n to \n still counts as the same),
+  and on a scene in the trash, as every decision now is. The revision is
+  labelled "Put back the original" or "Changed wording". The re-read and an
+  app's follow-up place the edit from its landing too (`placeAcceptedEdit`).
+  A rejected pattern-note edit can be set back to pending
   (`reopenRejectedSuggestion`). Accepts from before the columns stay closed.
   New wording is re-read like an accept, unless a follow-up to the edit
   already exists. Accepted cards on the review page offer Undo through the

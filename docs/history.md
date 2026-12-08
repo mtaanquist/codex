@@ -26,10 +26,17 @@ that only starts or ends at the mapped edge ("swift" typed on to make
 edit rejected and clears the landing; new wording keeps it accepted and moves
 the landing to the new revision, carrying the same `seen` stamp check as an
 accept so a second change from a stale page is refused. Accepts from before
-the migration stay closed (the issue's simpler option). The open editor takes
-the change through `applyAccepted`, which already takes only the server's
-text for an edit with no pending mark, and only when nothing typed is
-waiting; otherwise the save check reports it. The re-read memo is keyed by the
+the migration stay closed (the issue's simpler option). The revision is
+labelled "Put back the original" or "Changed wording" in scene history, a
+line break a save turned from \r\n into \n still counts as the same edge, and
+every decision (accept, reject, undo, reword, reopen) is refused on a scene in
+the trash. The open editor takes the change through `applyAccepted`: with
+nothing typed waiting it takes the server's text, and over unsaved typing it
+makes the server's change only when the typing is apart from it
+(`changeOverTyping`); otherwise the save check reports the difference. The
+re-read and an app's follow-up place the edit from its landing too
+(`placeAcceptedEdit`), so all three agree. Wording typed in Edit, or in Change
+wording, is kept per edit while the writer works another change. The re-read memo is keyed by the
 wording, so new wording is re-read once, and is skipped when a follow-up to
 the edit already exists (the tool would refuse a second one). Mads also asked,
 the same day, for earlier pass cards to open in place for reading without

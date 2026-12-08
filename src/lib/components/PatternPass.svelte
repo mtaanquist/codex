@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { invalidateAll } from '$app/navigation';
 	import { enhance } from '#lib/enhance';
 	import Icon from './Icon.svelte';
@@ -86,27 +86,32 @@
 	// The paragraph around the edit, split at the change so it renders inline.
 	const context = $derived(step?.anchor && scene ? passageAround(scene.bodyMd, step.anchor) : null);
 
-	let editing = $state(false);
-	let draft = $state('');
+	// The writer's own wording from Edit, by edit id, with the suggested wording
+	// it started from (so a revision that lands while they type can be shown
+	// beside it). Kept by id, so wording typed on a step the writer leaves for
+	// another change is there again when they come back to it.
+	const drafts = new SvelteMap<string, { text: string; from: string }>();
 	let busy = $state(false);
 	let failure = $state<string | null>(null);
-	// A new step starts clean. Keyed on the id, not the object: a data refresh
-	// rebuilds the step object and must not throw away wording being typed.
+	// A new step starts without the last one's refusal. Keyed on the id, not the
+	// object: a data refresh rebuilds the step object.
 	const stepId = $derived(step?.id);
 	$effect(() => {
 		void stepId;
-		editing = false;
 		failure = null;
 	});
-
-	// The suggested wording the writer's own started from, so a revision that
-	// lands while they type can be shown beside it.
-	let draftFrom = $state('');
+	const draft = $derived(stepId ? drafts.get(stepId) : undefined);
+	const editing = $derived(draft !== undefined);
 	function startEdit() {
-		draft = draftFrom = step?.replacement ?? '';
-		editing = true;
+		if (!step) return;
+		drafts.set(step.id, { text: step.replacement, from: step.replacement });
 	}
-	const revisedUnder = $derived(editing && step != null && step.replacement !== draftFrom);
+	function setDraft(text: string) {
+		if (step && draft) drafts.set(step.id, { ...draft, text });
+	}
+	const revisedUnder = $derived(
+		draft !== undefined && step != null && step.replacement !== draft.from
+	);
 
 	// Each new step scrolls its card to the top of the list, leaving a little of
 	// the card before it in view. Only a new step does, so a writer scrolling
@@ -287,7 +292,7 @@
 							busy = true;
 							failure = null;
 							// The wording as submitted, not as it reads after the save.
-							const replacement = editing ? draft : undefined;
+							const replacement = draft?.text;
 							if (!(await beforeAccept())) {
 								busy = false;
 								failure = 'Your latest typing could not be saved, so nothing was accepted.';
@@ -300,6 +305,7 @@
 								busy = false;
 								if (result.type === 'success') {
 									const { bodyMd, baseHash } = result.data ?? {};
+									drafts.delete(id);
 									onAccepted(
 										id,
 										typeof bodyMd === 'string' && typeof baseHash === 'string'
@@ -341,7 +347,7 @@
 								name="replacement"
 								class="rv-draft-input"
 								aria-label="Your wording"
-								bind:value={draft}></textarea>
+								bind:value={() => draft?.text ?? '', setDraft}></textarea>
 						{/if}
 						<!-- Once the passage is gone the notice above says so, and
 						     there is no Accept left for this line to be about. -->
@@ -351,7 +357,8 @@
 								<button
 									class="btn btn-sm btn-primary"
 									type="submit"
-									disabled={busy || (editing && !draft.trim() && step.replacement !== '')}
+									disabled={busy ||
+										(draft !== undefined && !draft.text.trim() && step.replacement !== '')}
 								>
 									<Icon name="check" size={13} />
 									{editing ? 'Accept my wording' : 'Accept'}
