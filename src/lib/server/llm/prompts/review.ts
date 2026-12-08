@@ -348,6 +348,11 @@ export type SurveyScene = {
 	summaryMd: string | null;
 	bodyMd: string;
 	storyTitle?: string;
+	// The story's place in its series ("Book 2 of 3 in the series ..."), on
+	// the universe pass, when it is in one.
+	storySeries?: string;
+	storySeriesId?: string;
+	storyId?: string;
 };
 
 // Where a scene has no summary yet (summaries are sparse until summary
@@ -402,7 +407,8 @@ export function splitSurveyChunks(scenes: SurveyScene[], budgetTokens: number): 
 function groupByStory(scenes: SurveyScene[]): { storyTitle: string; scenes: SurveyScene[] }[] {
 	const groups: { storyTitle: string; scenes: SurveyScene[] }[] = [];
 	for (const scene of scenes) {
-		const storyTitle = (scene.storyTitle ?? '').trim() || 'Untitled story';
+		const title = (scene.storyTitle ?? '').trim() || 'Untitled story';
+		const storyTitle = scene.storySeries ? `${title} (${scene.storySeries})` : title;
 		const last = groups[groups.length - 1];
 		if (last && last.storyTitle === storyTitle) last.scenes.push(scene);
 		else groups.push({ storyTitle, scenes: [scene] });
@@ -428,6 +434,17 @@ const UNIVERSE_SURVEY_LOOKS_FOR = [
 	'- Character: a trait, name, title, or history that contradicts another story.',
 	'- Place: a location detail rendered inconsistently between stories.'
 ];
+
+// For a pass that may set two books of a series against each other. The
+// in-app survey says it only when a series is listed, and the confirm stage
+// only when two of its scenes are in different books of one series, so other
+// passes read as before. The MCP universe brief cannot know, so it always
+// carries the conditional SERIES_CANON_IF (it is not fingerprinted).
+export const SERIES_CANON =
+	'Within a series the earlier books are canon: where a later book contradicts an earlier one, leave the comment or edit on the later book, not the earlier one.';
+
+export const SERIES_CANON_IF =
+	'If list_scenes shows stories in a series (each with its book number), the earlier books of that series are canon: where a later book contradicts an earlier one, leave the comment or edit on the later book, not the earlier one.';
 
 const SPANS_SCENES_ONLY =
 	'Judge only what spans scenes; spelling, grammar, and phrasing inside one scene are not this pass.';
@@ -464,6 +481,7 @@ export function buildSurveyMessage(
 			? 'This is the survey stage of a universe-wide continuity pass. Below is every scene of every story in this universe, each with its summary or the opening of its text. Name the places where the material contradicts itself across stories:'
 			: 'This is the survey stage of the cross-scene continuity pass. Below are the scenes of the story in order, each with its summary or the opening of its text. Name the places where the material contradicts itself between scenes:',
 		...(universe ? UNIVERSE_SURVEY_LOOKS_FOR : storySurveyLooksFor()),
+		...(scenes.some((scene) => scene.storySeries) ? [SERIES_CANON] : []),
 		SPANS_SCENES_ONLY,
 		...SURVEY_FORMAT
 	];
@@ -486,11 +504,27 @@ export type ConfirmScene = {
 	title: string | null;
 	bodyMd: string;
 	storyTitle?: string;
+	storySeries?: string;
+	storySeriesId?: string;
+	storyId?: string;
 };
+
+// Whether two of the scenes are in different books of one series.
+function spansSeriesBooks(scenes: ConfirmScene[]): boolean {
+	const books = new Map<string, Set<string>>();
+	for (const scene of scenes) {
+		if (!scene.storySeriesId || !scene.storyId) continue;
+		const seen = books.get(scene.storySeriesId) ?? new Set<string>();
+		seen.add(scene.storyId);
+		books.set(scene.storySeriesId, seen);
+	}
+	return [...books.values()].some((seen) => seen.size > 1);
+}
 
 function confirmSceneBlock(scene: ConfirmScene, bodyChars: number): string {
 	const title = (scene.title ?? '').trim() || 'Untitled';
-	const story = scene.storyTitle?.trim() ? ` [story: ${scene.storyTitle.trim()}]` : '';
+	const place = scene.storySeries ? `, ${scene.storySeries}` : '';
+	const story = scene.storyTitle?.trim() ? ` [story: ${scene.storyTitle.trim()}${place}]` : '';
 	const body = scene.bodyMd.trim();
 	let text: string;
 	if (!body) text = '(empty)';
@@ -571,6 +605,7 @@ export function buildConfirmMessage(
 		'This is the confirm stage of the continuity pass. A survey of the scene summaries flagged a possible contradiction; check it against the full text below, which is all you need (do not call get_scene).',
 		`Suspected contradiction: ${claim.trim()}`,
 		CONFIRMED_NOTE,
+		spansSeriesBooks(scenes) ? SERIES_CANON : '',
 		chatEditReasonLine(preferences),
 		contentLimitsLine(preferences, 'check'),
 		`If the text does not bear it out, or the two passages can both be true, reply with the single word "discarded" and leave no notes. ${CONTINUITY_ONLY}`,
@@ -600,6 +635,7 @@ export function buildContinuityBrief(options: {
 			? 'Stage 1, survey. Call list_scenes and go through every scene of every story by its summary (read a scene with get_scene where it has no summary). List for yourself the places where the material contradicts itself across stories:'
 			: 'Stage 1, survey. Call list_scenes and go through the scenes of the story in order by their summaries (read a scene with get_scene where it has no summary). List for yourself the places where the material contradicts itself between scenes:',
 		...(universe ? UNIVERSE_SURVEY_LOOKS_FOR : storySurveyLooksFor(READ_WITH_TOOLS)),
+		universe ? SERIES_CANON_IF : '',
 		SPANS_SCENES_ONLY,
 		'Stage 2, confirm. Take one suspected contradiction at a time and read the full text of the scenes involved with get_scene.',
 		CONFIRMED_NOTE,

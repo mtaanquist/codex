@@ -18,6 +18,8 @@ import {
 	relatedPassageText,
 	REVIEW_RELATED_HEADING,
 	REVIEW_RELATED_END,
+	SERIES_CANON,
+	SERIES_CANON_IF,
 	reviewSettingsText,
 	splitPatternChunks,
 	splitSurveyChunks,
@@ -892,5 +894,50 @@ describe('passages from elsewhere in the universe', () => {
 			passages
 		);
 		expect(message.indexOf('(id: s1)')).toBeLessThan(message.indexOf(REVIEW_RELATED_HEADING));
+	});
+});
+
+describe('the series rule in the continuity pass', () => {
+	const scene = (id: string, storyId: string, seriesId?: string, place?: string) => ({
+		id,
+		title: id,
+		bodyMd: `Body of ${id}.`,
+		storyTitle: storyId,
+		storyId,
+		storySeriesId: seriesId,
+		storySeries: place
+	});
+	const confirm = (scenes: ReturnType<typeof scene>[]) =>
+		buildConfirmMessage('A claim.', scenes, 1000);
+
+	it('says the rule only when the scenes are in different books of one series', () => {
+		const one = 'Book 1 of 2 in the series "Saga"';
+		const two = 'Book 2 of 2 in the series "Saga"';
+		expect(confirm([scene('a', 'b1', 'saga', one), scene('b', 'b1', 'saga', one)])).not.toContain(
+			SERIES_CANON
+		);
+		expect(confirm([scene('a', 'b1', 'saga', one), scene('b', 'lone')])).not.toContain(
+			SERIES_CANON
+		);
+		expect(
+			confirm([
+				scene('a', 'b1', 'saga', one),
+				scene('b', 'b1', 'saga', one),
+				scene('c', 'b2', 'saga', two)
+			])
+		).toContain(SERIES_CANON);
+		expect(
+			confirm([
+				scene('a', 'b1', 'saga', one),
+				scene('b', 's1', 'side', 'Book 1 of 1 in the series "Side"')
+			])
+		).not.toContain(SERIES_CANON);
+	});
+
+	it('gives the conditional rule to the universe brief only', () => {
+		expect(buildContinuityBrief({ scope: 'universe' })).toContain(SERIES_CANON_IF);
+		expect(buildContinuityBrief({ scope: 'story', storyId: 'story-1' })).not.toContain(
+			SERIES_CANON_IF
+		);
 	});
 });

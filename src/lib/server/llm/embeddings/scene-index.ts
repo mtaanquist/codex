@@ -8,6 +8,7 @@ import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
 import { chunkHash, chunkScene } from './chunks.ts';
 import { WHITE_SPACE_CLASS } from '../../white-space.ts';
+import { earlierBookThan, laterBookThan } from '../../series.ts';
 import {
 	embeddingsReady,
 	embeddingsServer,
@@ -39,7 +40,15 @@ export { MODEL_CHANGED_MESSAGE } from './embed.ts';
 // Indexing only reads scenes. Trashed scenes, and stories muted for the
 // Assistant, are left out.
 
-export type IndexScope = { storyId: string } | { universeId: string };
+// A series scope is the books of one series; with before, only the books of
+// that story's series that come before it. canonFor on a universe leaves out
+// the later books of that story's series (see laterBookThan). The index is
+// per scene, so a story moving into, out of or within a series needs nothing
+// re-embedded: these only filter which stories are read.
+export type IndexScope =
+	| { storyId: string }
+	| { universeId: string; canonFor?: string }
+	| { seriesId: string; before?: string };
 
 // A first full index above this many tokens asks the writer first.
 export const EMBED_CONFIRM_TOKENS = 50_000;
@@ -72,10 +81,20 @@ const READABLE_STORY = sql.raw(`st.deleted_at is null
 		and exists (select 1 from universes u where u.id = st.universe_id and u.deleted_at is null)
 		and coalesce(st.llm_config ->> 'enabled', '') <> 'false'`);
 
+function scopeWhere(scope: IndexScope): SQL {
+	if ('storyId' in scope) return sql`st.id = ${scope.storyId}`;
+	if ('seriesId' in scope) {
+		return scope.before
+			? sql`st.series_id = ${scope.seriesId} and ${earlierBookThan(scope.before, 'st')}`
+			: sql`st.series_id = ${scope.seriesId}`;
+	}
+	return scope.canonFor
+		? sql`st.universe_id = ${scope.universeId} and not ${laterBookThan(scope.canonFor, 'st')}`
+		: sql`st.universe_id = ${scope.universeId}`;
+}
+
 function ownStories(userId: string, scope: IndexScope): SQL {
-	const where =
-		'storyId' in scope ? sql`st.id = ${scope.storyId}` : sql`st.universe_id = ${scope.universeId}`;
-	return sql`st.owner_id = ${userId} and ${where} and ${READABLE_STORY}`;
+	return sql`st.owner_id = ${userId} and ${scopeWhere(scope)} and ${READABLE_STORY}`;
 }
 
 // The same, only where the writer has turned the index on.

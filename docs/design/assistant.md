@@ -448,7 +448,8 @@ stories are searched, as `nearestChunks` guarantees.
 `search_passages` (`llm/tools/passages.ts`) is a read tool in the shared
 toolbox: it embeds the query with `embed` (no `storyId`) and returns
 `nearestChunks` for the call's universe, or the focus story under
-`toolScope.storyOnly`. Its registry entry carries `needsIndex`, so it is offered
+`toolScope.storyOnly`. `seriesId` narrows it to one series and `beforeStoryId`
+to the books of that story's series before it (see Book series). Its registry entry carries `needsIndex`, so it is offered
 only where `passageSearchReady` holds: embeddings ready and a completed index on
 the current model and server in that universe (the gateway asks for the turn's
 universe; the MCP endpoint asks once per request for any of the writer's
@@ -992,6 +993,70 @@ anchor survives a reload. A failed refresh falls back to dropping turns and is
 retried on the next message; deleting the chat deletes its summary. One
 summarising step serves every provider rather than Claude's
 server-side compaction, so the behaviour is the same everywhere.
+
+### Book series (#2283)
+
+Every query that reads several stories of a universe for the Assistant
+orders them with `storyReadingOrder` (`#lib/server/series`): the series by
+age, each in its reading order, then the stories in no series by age. That
+covers the outline and backbone (`universeSkeleton`), enrich reads
+(`readableScenes`), the arc request (`arcRequests`), `entityAppearances`
+(and so `find_appearances`), the universe continuity survey, `list_stories`
+and `list_scenes`. With no series in a universe the order is the creation
+order used before, so no fingerprint changed on upgrade.
+
+When the focus is book N of a series (decided 2026-12-08), the earlier books
+of that series are canon for it and the later books are not. Stories outside
+the series, and other series, keep the universe-wide treatment. Per place:
+
+- The story frame says "This story is book N of M in the series ..." with the
+  story and series ids (for `search_passages`), that the earlier books are
+  canon, and that the later books have not happened yet and must not be
+  treated as canon or flagged against. Left out of the guest review-reply
+  frame with the rest of the world.
+- The universe backbone leaves out the later books (`universeSkeleton`'s
+  `canonFor`, applied before the 25-story cap) and labels each story in a
+  series with its place. The universe outline labels them too.
+- A character arc spans the universe, so in a story's context an arc written
+  from, or that would now read, a later book of the focus story's series is
+  left out (`buildScopeEntities`), like an out-of-date arc that read a muted
+  story. Per-book arcs are deferred.
+- Related passages in a review pass (`relatedWhere`) search the universe
+  without the later books (`IndexScope` `{ universeId, canonFor }`), since they
+  are shown as evidence.
+- The read tools (`list_scenes`, `get_scene`, `search_text`,
+  `find_appearances`) still reach every story, so the writer can ask about a
+  later book on purpose; the frame and the tool descriptions carry the rule.
+  `search_passages` takes `seriesId` and `beforeStoryId` (the earlier books
+  only); both are checked against the call's universe. The search index stays
+  per scene and per universe, so joining, leaving or reordering a series
+  re-embeds nothing.
+- Enrich reads have no focus story (a story-scoped read reads only that
+  story), so they only follow the order.
+
+- The universe continuity pass labels each story in a series with its place
+  (the in-app survey and confirm stages, and `list_scenes` for the MCP brief)
+  and says that the earlier books of a series are canon, so a note goes on
+  the later book: the survey only when a series is listed, the confirm stage
+  only when its scenes are in different books of one series. The MCP
+  universe brief cannot know, so it always carries the rule as a conditional
+  sentence ("If list_scenes shows stories in a series ..."); it is not
+  fingerprinted.
+
+Known limit: entity summaries and details the enrich pass writes are read
+from the entity's appearances across the whole universe, so an accepted
+suggestion can carry a later book's facts into book N's context. The
+writer accepts each one, and they are not filtered per book.
+
+Staleness (#1197): series order reaches a fingerprinted request only through
+the order of what it reads, which is in the hashed messages. A reorder puts
+out of date the arcs and universe enrich reads that read more than one book of
+that series, and nothing that reads only other series. The frame and backbone
+feed no fingerprint.
+
+Deferred: a series as a context chip (#1172). It needs a new attachment kind,
+a reader, the picker and panel icons and a size estimate across several
+books, which is more than a small change.
 
 TODO (needs a real corpus): the token budget per tier, the split between the
 stable and per-scene shares, the truncation and prioritisation strategy when a
@@ -1705,7 +1770,9 @@ five house-style keys (null when not set), `leaveAlone` (the habit keys),
 `notes`, `feedback`, `editReasons`, `summaryLength` and `draftWords` (each
 null when not set) and `contentLimits` (the warning's name and the limit); a
 story's is its effective one, a universe's is the default for its
-stories. The prompts that stage
+stories. `list_stories` also gives each story's `series` (id, title and
+reading number; null when in none), in reading order, and every prompt's
+frame states the series rule (see Book series). The prompts that stage
 notes are offered only to a connection that may suggest. `rewrite` stages its
 result as a suggested edit when the connection may suggest. `write`, `draft`
 and `draft-chapter` hand their result over with `stage_scene_draft` when the
