@@ -486,8 +486,8 @@ export type LeaveState = { unsaved: boolean; saving: boolean };
 // with Save-button forms (they all stay mounted, so more than one may hold
 // changes): one question, and one go-ahead that lets the retried navigation
 // through. The page calls it from beforeNavigate before anything else; true
-// when it holds the navigation. A link that changes only the query (the usage
-// list's pages) stays on the page and does not ask.
+// when it holds the navigation. A link that stays on the same path (only the
+// query or hash changes) keeps the edits and does not ask.
 export function leaveGuard(state: () => LeaveState) {
 	let confirmed = false;
 	return function holdsLeaving(navigation: BeforeNavigate): boolean {

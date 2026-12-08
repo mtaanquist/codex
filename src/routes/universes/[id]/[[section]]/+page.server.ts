@@ -32,6 +32,18 @@ import {
 	savePreferences
 } from '#lib/server/assistant-preferences';
 import { pickableFandom, setUniverseFandom, universeFandom } from '#lib/server/tags';
+import { embeddingsSettings } from '#lib/server/llm/embeddings';
+import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
+
+// The universe's search index, while embeddings are ready (which needs the
+// Assistant on). Null when they are not, or when the writer has no story with
+// scene text here and no index to show.
+async function searchIndex(userId: string, universeId: string) {
+	const settings = await embeddingsSettings(db, userId);
+	if (!settings.ready) return null;
+	const [status] = await embeddingIndexStatus(db, userId, { universeId, settings });
+	return status ? { status, autoIndex: settings.autoIndex } : null;
+}
 
 // The uploaded file, parsed into a plan: a Codex export zip, or a Word/EPUB
 // manuscript by its extension. Returns a fail() the action passes straight back.
@@ -83,13 +95,16 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	// A page reached by id moves to its slug address, where its links and a
 	// rename's redirect expect it to be (#1691).
 	if (params.id !== slugAddress(universe)) redirect(303, withRef(url, slugAddress(universe)));
-	const [contents, categories, timeline, revisionCount, assistant] = await Promise.all([
-		universeContents(db, universe.id),
-		listCategories(db, universe.id),
-		universeTimeline(db, universe.id, 100),
-		universeRevisionCount(db, universe.id),
-		assistantLayout(db, locals.user!.id)
-	]);
+	const [contents, categories, timeline, revisionCount, assistant, searchIndexShown] =
+		await Promise.all([
+			universeContents(db, universe.id),
+			listCategories(db, universe.id),
+			universeTimeline(db, universe.id, 100),
+			universeRevisionCount(db, universe.id),
+			assistantLayout(db, locals.user!.id),
+			// Only Details shows it.
+			params.section === undefined ? searchIndex(locals.user!.id, universe.id) : null
+		]);
 	// The section shows only with the Assistant set up, so its page does too.
 	if (params.section === 'assistant' && !assistant.tabEnabled) error(404, 'Not found');
 	// The Assistant preferences section, shown wherever the preferences apply.
@@ -125,6 +140,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		revisionCount,
 		trashDays: UNIVERSE_TRASH_DAYS,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
+		searchIndex: searchIndexShown,
 		exports: await listUserExports(db, locals.user!.id, {
 			scope: 'universe',
 			targetId: universe.id

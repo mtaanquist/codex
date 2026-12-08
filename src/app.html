@@ -60,6 +60,15 @@
 				} catch (e) {
 					/* default widths stand */
 				}
+				// Settings pages keep their nested "On this page" links hidden from
+				// the first paint when the writer closed them (see
+				// src/lib/settings-contents.svelte.ts).
+				try {
+					if (localStorage.getItem('codex-settings-contents') === 'closed')
+						document.documentElement.dataset.settingsContents = 'closed';
+				} catch (e) {
+					/* the sidebar applies it after loading */
+				}
 				// Browse includes adult work as soon as it opens when the reader
 				// chose that on this device (BROWSE_ADULT_KEY in src/lib/browse.ts).
 				// Going there before first paint keeps the list without it from

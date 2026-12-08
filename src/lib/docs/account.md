@@ -1,9 +1,11 @@
 # Your account
 
-Open your account page from the avatar menu at the top right of any page. Its
-sections are Profile, Security, Connected apps, Assistant, Voice, Display,
-Editor, Notifications, and Page setup, plus Invites once an admin has given you invites.
+Open your account page from the avatar menu at the top right of any page. Under
+You are Profile, Security, Connected apps, and Notifications, plus Invites once
+an admin has given you invites. Under Workspace are Assistant, Voice, Appearance
+(with its two pages, Display and Editor), Page setup, Activity, and Usage.
 Connected apps is missing when the person who runs your Codex has turned it off.
+If you run the site, an Administration group links to Site admin.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
 text field saves when you leave it. A "Saved." note confirms each save. If a
@@ -44,8 +46,9 @@ changes you have not saved, you are asked first.
   a model that another tab took off every role, your change to it is dropped
   and a note says so.
 
-On a large window, the sidebar lists the parts of Security and Assistant under
-"On this page". Pick one to jump to it.
+On a large window, the sidebar lists the parts of Security, Assistant and
+Usage under their menu item. Pick one to jump to it. Use the arrow next to the item
+to hide or show the list; Codex remembers your choice in this browser.
 
 ## Profile
 
@@ -66,7 +69,7 @@ show this page to visitors; leave it off to keep it hidden. Either way, "Open
 your page" next to the page address shows you the page as visitors would see
 it; while it is hidden, a note on top says only you can see it.
 
-You can upload an avatar when image storage is set up on the instance. Without
+You can upload an avatar when image storage is set up on the site. Without
 it, your initials stand in.
 
 ## Invites
@@ -140,8 +143,18 @@ contacts a model on its own.
   in your work (read a scene, check a character, run a search) before it has
   to answer. The default is 20. A question about a whole chapter needs one
   lookup per scene, so raise it if replies say they ran out of lookups. Lower
-  it if your endpoint charges per request. It also applies to reviews. With
+  it if your endpoint charges per request. It also applies to reviews, except
+  that a review checking Spelling and grammar, Prose and style, or Entities
+  and lore uses Lookups per review area instead when that gives it more. With
   Fewer tools picked, the Assistant gets half this number.
+- **Lookups per review area**: how many lookups a review gets for each thing
+  you tick to check (Spelling and grammar, Prose and style, Entities and
+  lore). The default is 64, and you can pick from 16 to 100. A review that
+  checks all three gets three times this number, up to 200. If a scene has more
+  to note than that, the Assistant goes over it again with this number once
+  per extra pass. A review uses Lookups per reply instead if that is higher.
+  Raise it if reviews list scenes as stopped early; lower it if your endpoint
+  charges per request. With Fewer tools picked, a review gets half.
 - **Spend cap per background run**: the most one background review, summary
   update, pass suggesting details for the entries, or character arc may spend. Before
   each request to the model it works out what that request could cost with its
@@ -156,7 +169,7 @@ contacts a model on its own.
   This needs a price for the model, either one your endpoint publishes or one
   you typed in (see Prices, below); without a price the
   run says the cap could not be applied rather than stopping or ignoring it.
-  See Usage and cost, below, for how requests are counted.
+  See Usage and cost, under Usage below, for how requests are counted.
 - **Warn above**: before a chapter or whole-story review starts, the review window
   shows what it will send and, where a price is known, what that costs. Above this
   figure it asks you to confirm again. Leave the box empty for the default of
@@ -278,64 +291,10 @@ contacts a model on its own.
   accepts every level ("xhigh" needs a recent Opus model, and small models may
   reject effort entirely); if a request starts failing after a change here, clear
   the effort for that role.
-- **Usage**: every request the Assistant sends to your endpoint is listed here
-  with the token counts the endpoint reported, plus a 30-day total. When prices
-  are known (see Prices, above), an estimated cost shows too. The list shows 50 requests at a time;
-  use Older and Newer to page through the rest. Only counts are kept; the text
-  itself is never stored in this log. See Usage and cost, below.
+- **Usage**: the requests the Assistant sends, and what they cost, are on the
+  Usage page of your account. See Usage, below.
 
 Your words are sent only to the endpoint you set here.
-
-### Usage and cost
-
-- **Estimated rows**: with the Claude provider, when a request fails, or you
-  stop it, before the endpoint reports its token counts, Codex estimates them
-  from what had arrived. The same happens when a web search's results are not
-  included in the counts the endpoint reports. Those rows say "estimated", and
-  the 30-day total says how many it includes. A request you stopped can cost more than its estimate.
-  With other providers, a stopped or failed chat reply shows "token counts
-  not reported", and a failed background request is not listed.
-- **Spend cap**: a request that fails partway is counted from what had
-  arrived, or at its reply limit if its thinking was not shown, and the run's
-  notice marks the amount as estimated. If the endpoint leaves out the
-  token counts for any request, that request cannot be priced, and the run says
-  the cap could not be fully applied.
-- **Cached context**: most providers cache repeated context (your world
-  details, earlier turns) and bill it far cheaper on reuse. With the Claude
-  provider, text sent for the first time is billed a little higher so it can
-  be reused. The cost in the list and the spend cap count reused text at the
-  rate the provider publishes: a tenth of the price on Claude, about a quarter on
-  Gemini and DeepSeek, and half on ChatGPT. Some models charge less than that, so
-  the cost shown can run a little above what you were charged. With OpenRouter,
-  reused text is counted at the price OpenRouter lists for the model, when
-  you use the prices it reports. With a custom endpoint, or a price you typed
-  yourself on OpenRouter, reused text is counted at the full price, so the
-  cost shown can run well above what you were charged, and a spend cap can
-  stop well before the figure you set. First-time text is counted at Claude's
-  higher rate. Requests made before
-  Codex kept those counts are priced with every token sent at the plain price.
-  Reused text in each request is counted at the rate of the provider it was
-  sent to (requests made before Codex kept the provider use your current
-  provider's rate). Each request keeps the price its model had when it was
-  sent, so a later price change or provider switch does not change its cost.
-  Requests made before Codex kept the price, or sent while their model had
-  no price, use your current price list, so after you switch provider they
-  may show no cost or a different one.
-  The estimate shown before a review counts each scene's first read, and the
-  passes over the whole story, at the higher first-time rate.
-- **Web searches**: with the Claude provider, the list shows how many web
-  searches a request ran. The search results count as tokens like the rest of
-  the request, and the spend cap allows for the most a request's searches could
-  add before it sends one. That allowance is several times the size of the
-  request itself, so with a low cap a review can stop before it reads its
-  first scene; raise the cap or turn web search off if that happens. The
-  estimate shown before a review leaves searches out, and says so when web
-  search is on. Claude also charges a fee for each search on top of tokens
-  (10 dollars per 1,000 searches). The cost shown includes it, and the spend
-  cap sets aside the fee for the most searches a request can make. Part of
-  the room it keeps is a set amount for each search's results, and a search
-  can bring back more than that, so a run that searches can end over the
-  cap.
 
 ### Which model to pick for each role
 
@@ -421,6 +380,12 @@ the Assistant off for is never sent.
    and tells you how many numbers each passage becomes.
 5. Turn on "Use embeddings" and press Save.
 
+"Index universes automatically", under "Use embeddings", lets Codex index your
+universes without you selecting Index for each one (see Search index below).
+It is on when you set up embeddings for the first time. If you set them up
+before this setting was added, it starts off: turn it on and press Save to
+use it.
+
 Models that work well, as a place to start:
 
 - **OpenAI**: `text-embedding-3-small`, cheap and good enough for most books.
@@ -432,9 +397,9 @@ Models that work well, as a place to start:
   shows for it.
 
 Providers rename and replace their models, so check their own lists for a newer
-one of the same kind. Each request shows in the Usage list below with the role
-"embeddings". A saved key is only ever sent to the provider or server you saved
-it for. If you change the provider, or move a custom endpoint to another
+one of the same kind. Each request shows under Embeddings on the Usage page
+(see Usage, below). A saved key is only ever sent to the provider or server you
+saved it for. If you change the provider, or move a custom endpoint to another
 address, the key is not used there: enter that server's key if it needs one. Go
 back and the saved key works again, unless you entered a new one meanwhile. The
 same server under another address, such as `127.0.0.1` in place of `localhost`,
@@ -451,7 +416,37 @@ kept. OpenAI and Voyage AI need a saved key before embeddings run.
 ### Search index
 
 Once embeddings are on, the Search index list under Embeddings shows each
-universe you have stories in. Nothing is sent until you index a universe.
+universe you have stories in.
+
+With "Index universes automatically" on, Codex indexes a universe on its own
+once embeddings are on and fully set up, and the universe has scene text: right
+after you import a story into it, and otherwise within about five minutes of
+its first scene text, or of you turning the setting on for universes you
+already have. It does this once per universe, and it shows in "Background
+jobs" with Stop like any other indexing. It skips stories you turned the
+Assistant off for and anything in the trash. With the setting off, nothing is
+indexed until you select Index.
+
+A universe large enough that indexing it would send more than about 50,000
+tokens is not started on its own: it reads "Nothing indexed yet", and selecting
+Index shows the estimate before anything is sent. The limit also applies to
+the smaller universes waiting for their first index at one time: when together
+they would send more than about 50,000 tokens, none of them starts on its own.
+They read "Waiting for you": select Index next to each one you want. Codex looks at
+them again once a universe joins or leaves that group, for example when another
+universe gets its first scene text or you index one of them, and indexes the
+rest on its own if they are then under that amount.
+
+If you stop an automatic index, change your embeddings settings while it runs,
+or turn the setting off before it starts, the universe reads "Not finished", or
+"Nothing indexed yet" when it stopped before indexing any scene. Select Continue
+(or Index, when nothing is indexed yet) to carry on. If you delete a universe's index, it reads "It will not be indexed
+on its own": it is not indexed again until you select Index. An index you
+deleted before "Index universes automatically" was added is not remembered
+this way, so turning the setting on indexes that universe again. Delete its
+index again afterwards if you do not want it.
+
+To index a universe yourself, or to carry on one that stopped:
 
 1. Select Index next to a universe. For a large one you first see how many
    scenes it covers, roughly how many tokens that sends, and the cost when you
@@ -465,6 +460,24 @@ universe you have stories in. Nothing is sent until you index a universe.
 3. When it finishes, the universe reads "Up to date". From then on, a scene you
    change is indexed again within a few minutes, and usually only the passages
    you changed are sent.
+
+You can also index a universe from its own page. Open the universe's settings
+and find Search index under Details. A label shows how the index stands:
+
+- **Indexed**: the universe can be searched by meaning.
+- **Indexing**: indexing is running now.
+- **Partly indexed**: indexing stopped before it finished.
+- **Out of date**: it was indexed with another embeddings model or server, so
+  it cannot be searched until you index it again.
+- **Waiting for you**: it was not indexed on its own because of its size.
+- **Not indexed** or **Index deleted**: nothing is indexed.
+
+A line under the label says how many scenes are done. Select Index, Continue
+when it is partly done, or Index again when it is out of date. It works the
+same as here: a large universe shows the estimate first, and indexing stops at
+your spend cap for background work. Search index shows there only while the
+Assistant and embeddings are on, and only when at least one of your stories in
+the universe has the Assistant on.
 
 Once a universe is up to date, you can search it by meaning: press Ctrl+K in
 that universe or one of its stories and select **Meaning** next to the search
@@ -509,7 +522,7 @@ passages by what they are about, not only by the words in them. Ask it, for
 example, "find the scenes where someone lies to protect a friend". Apps you
 connected can do the same (see [Connecting an app](/docs/connecting-apps)). Each
 search sends your question, not your writing, to your embeddings model, and
-shows in the Usage list with the role "embeddings". The Assistant only offers
+shows under Embeddings on the Usage page. The Assistant only offers
 this in a universe that reads "Up to date".
 
 ## Voice
@@ -619,8 +632,9 @@ allow. If you run Codex yourself, see [Running Codex yourself](/docs/selfhosting
 
 ## Display
 
-Choose a light, warm, or dark theme, or follow your system, and pick an accent
-colour from the swatches or a custom one. The warm theme is a softer, sunlit
+Display is under Appearance in the sidebar. Under Theme and accent, choose a light, warm, or dark
+theme, or follow your system, and pick an accent colour from the swatches or a
+custom one. The warm theme is a softer, sunlit
 version of the light one. When you follow your system, two extra choices let you
 set which theme is used while your system is light and which is used while it is
 dark. The change applies across the app right away.
@@ -628,9 +642,6 @@ dark. The change applies across the app right away.
 Buttons and links use a darker shade of your accent so they stay readable. If
 you pick a custom colour that is too light or too dark to read in some themes,
 a note under the swatches says so and suggests a darker or lighter one.
-
-To switch the theme without leaving the page you are on, open your account menu
-(your initials in the top right corner) and pick Light, Warm, Dark, or System.
 
 Under Library, choose how the library page shows your stories: Covers shows each
 story as a book cover, No covers shows the same cards without the cover, and
@@ -640,7 +651,8 @@ changes the same setting.
 
 ## Editor
 
-How the writing area works, as your personal defaults.
+Editor is under Appearance in the sidebar. It sets how the writing area works,
+as your personal defaults.
 
 - **Writing appearance**: the font and line spacing of the writing area. Choose
   Custom for the font and type the name of a font installed on your device; if it
@@ -779,6 +791,89 @@ not carry their own alignment marker, and also shows while you write.
 
 These are your defaults. Any single story can set its own and fall back to these
 with a "use my account setting" option.
+
+## Activity
+
+Activity lists what you changed in the last 30 days, newest day first. Each
+row is a scene, note, character, place, or lore entry whose word count changed
+that day, with the story or universe it belongs to and how many words it gained
+or lost over the day. The first time an item is saved, such as an imported
+scene you edit for the first time, the row shows its word count instead. Select
+a name to open it; its History tab has every saved version. Scenes you moved to
+the trash, items you deleted, and items in a story or universe you moved to the
+trash are left out. Days follow your device's time zone. Saves a minute or two
+apart are kept as one version, so a save just before midnight can count toward
+the next day. Splitting a scene shows as words removed from it and a first save
+of the new scene, and merging shows as words added to the scene you keep.
+
+## Usage
+
+Usage lists every request Codex sends to your models, with the token counts
+the endpoint reported. Only counts are kept; the text itself is never stored.
+The page has one list for each kind of request:
+
+- **Assistant**: every request the Assistant sends to your endpoint, with what
+  it was for (chat, a review, a summary, and so on), the model, and the tokens
+  sent and received.
+- **Embeddings**: every request sent to your embeddings model, to build or keep
+  up a search index or to search by meaning. These show "Embeddings" and the
+  tokens sent.
+
+Each list starts with a total for the last 30 days. When a model has a price
+(see Prices and Embeddings, under Assistant above), the total and each request
+show an estimated cost too. A list shows 50 requests at a time; use Older and
+Newer to page through the rest.
+
+### Usage and cost
+
+- **Estimated rows**: with the Claude provider, when a request fails, or you
+  stop it, before the endpoint reports its token counts, Codex estimates them
+  from what had arrived. The same happens when a web search's results are not
+  included in the counts the endpoint reports. Those rows say "estimated", and
+  the 30-day total says how many it includes. A request you stopped can cost more than its estimate.
+  With other providers, a stopped or failed chat reply shows "token counts
+  not reported", and a failed background request is not listed.
+- **Spend cap**: a request that fails partway is counted from what had
+  arrived, or at its reply limit if its thinking was not shown, and the run's
+  notice marks the amount as estimated. If the endpoint leaves out the
+  token counts for any request, that request cannot be priced, and the run says
+  the cap could not be fully applied.
+- **Cached context**: most providers cache repeated context (your world
+  details, earlier turns) and bill it far cheaper on reuse. With the Claude
+  provider, text sent for the first time is billed a little higher so it can
+  be reused. The cost in the list and the spend cap count reused text at the
+  rate the provider publishes: a tenth of the price on Claude, about a quarter on
+  Gemini and DeepSeek, and half on ChatGPT. Some models charge less than that, so
+  the cost shown can run a little above what you were charged. With OpenRouter,
+  reused text is counted at the price OpenRouter lists for the model, when
+  you use the prices it reports. With a custom endpoint, or a price you typed
+  yourself on OpenRouter, reused text is counted at the full price, so the
+  cost shown can run well above what you were charged, and a spend cap can
+  stop well before the figure you set. First-time text is counted at Claude's
+  higher rate. Requests made before
+  Codex kept those counts are priced with every token sent at the plain price.
+  Reused text in each request is counted at the rate of the provider it was
+  sent to (requests made before Codex kept the provider use your current
+  provider's rate). Each request keeps the price its model had when it was
+  sent, so a later price change or provider switch does not change its cost.
+  Requests made before Codex kept the price, or sent while their model had
+  no price, use your current price list, so after you switch provider they
+  may show no cost or a different one.
+  The estimate shown before a review counts each scene's first read, and the
+  passes over the whole story, at the higher first-time rate.
+- **Web searches**: with the Claude provider, the list shows how many web
+  searches a request ran. The search results count as tokens like the rest of
+  the request, and the spend cap allows for the most a request's searches could
+  add before it sends one. That allowance is several times the size of the
+  request itself, so with a low cap a review can stop before it reads its
+  first scene; raise the cap or turn web search off if that happens. The
+  estimate shown before a review leaves searches out, and says so when web
+  search is on. Claude also charges a fee for each search on top of tokens
+  (10 dollars per 1,000 searches). The cost shown includes it, and the spend
+  cap sets aside the fee for the most searches a request can make. Part of
+  the room it keeps is a set amount for each search's results, and a search
+  can bring back more than that, so a run that searches can end over the
+  cap.
 
 ## Limits on your account
 

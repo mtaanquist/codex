@@ -123,7 +123,7 @@ const PAUSED_MESSAGE =
 
 // The absolute ceiling on tool calls in one run, whatever the request asks
 // for; a cross-scene pass over a long story is the case that needs the room.
-const REQUEST_TOOL_BUDGET_CEILING = 200;
+export const REQUEST_TOOL_BUDGET_CEILING = 200;
 // The minimal tool profile halves the budget: a weaker model that keeps calling
 // tools is usually looping on malformed calls rather than making progress, so
 // it is pushed to answer sooner. Never below two, so it can read a scene and
@@ -281,6 +281,8 @@ export type GatewayDeps = {
 	sleep?: (ms: number) => Promise<void>;
 	// The embeddings request a tool sends (search_passages).
 	embeddings?: EmbedDeps;
+	// How long a review's related-passage embed may take; tests pass a short one.
+	embedTimeoutMs?: number;
 };
 
 // The retry rule is shared with the embeddings requests (see ./retry).
@@ -756,7 +758,44 @@ type AgentResult = {
 // answer; that bounds the loop. The same happens when the conversation nears the model's context
 // window, since every tool result appended to it brings the whole run closer to
 // overflowing.
+//
+// An error thrown part-way (a cancel, the spend cap, a refusal, a provider
+// failure) still leaves the notes staged before it on the scene; how many is
+// kept against the error (see notesStagedBefore) so a run that counts notes
+// can add them.
 async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise<AgentResult> {
+	const progress = { notes: 0 };
+	try {
+		return await agentLoop(db, p, req, progress);
+	} catch (err) {
+		keepNotesStagedBefore(err, progress.notes);
+		throw err;
+	}
+}
+
+const stagedBeforeError = new WeakMap<object, number>();
+
+// Records notes against an error on its way out, for a caller that runs several
+// agent loops and rethrows: its own count so far plus the failing loop's.
+export function keepNotesStagedBefore(err: unknown, notes: number): void {
+	if (typeof err === 'object' && err !== null) stagedBeforeError.set(err, notes);
+}
+
+// How many review notes the agent loop had staged before it threw this error.
+// Read once: the entry goes, so the same error cannot be counted twice.
+export function notesStagedBefore(err: unknown): number {
+	if (typeof err !== 'object' || err === null) return 0;
+	const notes = stagedBeforeError.get(err) ?? 0;
+	stagedBeforeError.delete(err);
+	return notes;
+}
+
+async function agentLoop(
+	db: Database,
+	p: Prepared,
+	req: GatewayRequest,
+	progress: { notes: number }
+): Promise<AgentResult> {
 	const messages = [...p.messages];
 	const surfaces: AgentResult['surfaces'] = [];
 	const roundTokens = p.maxTokens;
@@ -873,6 +912,7 @@ async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise
 					? { result: 'Tool-call budget reached; answer with what you have.', staged: false }
 					: await dispatchToolCall(p.toolContext!, call);
 			notes += outcome.noteCount ?? (outcome.note ? 1 : 0);
+			progress.notes = notes;
 			if (outcome.surface) {
 				surfaces.push({ type: 'proposal', proposal: outcome.surface.proposal });
 			}

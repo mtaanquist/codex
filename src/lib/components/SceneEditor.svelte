@@ -13,7 +13,7 @@
 	import { textHash } from '#lib/text-hash';
 	import { refreshAll } from '$app/navigation';
 	import { EditorView, keymap } from '@codemirror/view';
-	import { Compartment, EditorState, Prec } from '@codemirror/state';
+	import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 	import {
 		proseExtensions,
 		commandMarkerExtensions,
@@ -74,6 +74,7 @@
 		onAskAssistant,
 		onSplitScene,
 		onFocus,
+		onCaret,
 		storyView,
 		viewMenu,
 		nonPrintingMarks = 'hidden',
@@ -140,6 +141,9 @@
 		// the Assistant about this" hands the raw selected text over (the page
 		// puts it into the chat composer as a reference).
 		onAskAssistant?: (text: string) => void;
+		// Called with the caret offset whenever the selection or the text
+		// changes, so the page can remember where the writer is.
+		onCaret?: (sceneId: string, offset: number) => void;
 		// When set, the toolbar offers splitting the scene at the cursor.
 		onSplitScene?: () => void;
 		// The continuous view's shared toolbar acts on whichever stitched
@@ -402,7 +406,26 @@
 		return { anchor: view.state.selection.main.head, scroll: scrollEl?.scrollTop ?? 0 };
 	}
 
+	// Set once the writer does anything in this editor (types, clicks, moves
+	// the caret, focuses it), or once a place has been put back.
+	let placeSettled = false;
+
+	// Puts the caret back where the writer left the scene on an earlier visit
+	// and scrolls it into view. Only a freshly opened editor the writer has not
+	// touched yet, and only once: it never moves the caret mid-writing.
+	// Selection only, no text change, and no focus.
+	export function resumeAt(offset: number) {
+		if (!view || placeSettled) return;
+		placeSettled = true;
+		const anchor = Math.min(offset, view.state.doc.length);
+		view.dispatch({
+			selection: { anchor },
+			effects: EditorView.scrollIntoView(anchor, { y: 'center' })
+		});
+	}
+
 	export function restoreViewPosition(position: { anchor: number; scroll: number }) {
+		placeSettled = true;
 		if (!view) return;
 		// Clamped: the text may have changed under the history entry.
 		view.dispatch({ selection: { anchor: Math.min(position.anchor, view.state.doc.length) } });
@@ -663,6 +686,8 @@
 				})
 				.catch(() => {});
 		}
+		// The page keys the editor by scene, so this one stays on its scene.
+		const mountedSceneId = sceneId;
 		view = new EditorView({
 			parent: editorEl,
 			state: EditorState.create({
@@ -696,6 +721,16 @@
 					assistantContinuation && storyId ? continuationExtensions(storyId) : [],
 					boundaryKeymap(),
 					EditorView.updateListener.of((update) => {
+						if (
+							update.docChanged ||
+							(update.focusChanged && update.view.hasFocus) ||
+							update.transactions.some((tr) => tr.annotation(Transaction.userEvent))
+						) {
+							placeSettled = true;
+						}
+						if (onCaret && (update.selectionSet || update.docChanged)) {
+							onCaret(mountedSceneId, update.state.selection.main.head);
+						}
 						if (!update.docChanged) return;
 						unsaved.record(update.changes);
 						markError = null;
@@ -724,6 +759,11 @@
 		// (and bailed) before the view existed, and will not re-run on their own.
 		applyFind();
 		applyFindAt();
+		// A title typed before hydration reaches titleValue through bind:value,
+		// but its input event fired before the handler was attached. The field has
+		// autocomplete off, so form restoration cannot put stale text there.
+		if (titleValue !== (title ?? '')) scheduleSave();
+		if (findText || findAt !== null) placeSettled = true;
 		return () => {
 			// Last-chance flush so navigating away does not lose the tail edit.
 			tornDown = true;
@@ -818,6 +858,7 @@
 					class="editor-title-input"
 					type="text"
 					placeholder="Untitled scene"
+					autocomplete="off"
 					bind:value={titleValue}
 					readonly={leaving}
 					oninput={scheduleSave}

@@ -4,7 +4,7 @@ import { ceilingTokens } from '../context/budgets.ts';
 import { advisedHttpRequest, egressHttpRequest, egressPolicy } from '../egress.ts';
 import { isTransientFailure, RETRY_DELAYS_MS } from '../retry.ts';
 import { SpendCapError, type SpendMeter } from '../spend.ts';
-import { recordAssistantUsage } from '../usage.ts';
+import { EMBEDDINGS_ROLE, recordAssistantUsage } from '../usage.ts';
 import { EndpointReplyError, type HttpRequest, type TokenUsage } from '../providers/types.ts';
 import {
 	embeddingsSettings,
@@ -69,7 +69,47 @@ export function expectChanged(
 // not waste much.
 export const EMBED_BATCH_SIZE = 64;
 
-const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+// The wait before a retry. Its timer is cleared when signal aborts.
+function realSleep(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason);
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener('abort', onAbort, { once: true });
+	});
+}
+
+// A wait between retries that ends early, with the signal's reason, when the
+// signal aborts, so a caller's timeout also covers the wait. The sleep is
+// given the signal too (the real one clears its timer); one that ignores it
+// is raced against it.
+function abortableSleep(
+	sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
+	ms: number,
+	signal: AbortSignal | undefined
+): Promise<void> {
+	if (!signal) return sleep(ms);
+	signal.throwIfAborted();
+	return new Promise<void>((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		signal.addEventListener('abort', onAbort, { once: true });
+		sleep(ms, signal).then(
+			() => {
+				signal.removeEventListener('abort', onAbort);
+				resolve();
+			},
+			(err) => {
+				signal.removeEventListener('abort', onAbort);
+				reject(err);
+			}
+		);
+	});
+}
 
 export type EmbedOptions = {
 	// A background run's spend meter (see jobSpendMeter). Each request is
@@ -98,7 +138,7 @@ const noSlot = <T>(work: () => Promise<T>) => work();
 export type EmbedDeps = {
 	provider?: EmbeddingsProvider;
 	http?: HttpRequest;
-	sleep?: (ms: number) => Promise<void>;
+	sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
 
 export type EmbedResult = {
@@ -124,7 +164,7 @@ async function embedBatch(
 	opts: EmbedOptions,
 	provider: EmbeddingsProvider,
 	http: HttpRequest,
-	sleep: (ms: number) => Promise<void>,
+	sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
 	recheck: () => Promise<void>
 ): Promise<number[][]> {
 	const meter = opts.meter;
@@ -163,7 +203,7 @@ async function embedBatch(
 				attempt: attempt + 1,
 				error: err instanceof Error ? err.message : 'request failed'
 			});
-			await sleep(RETRY_DELAYS_MS[attempt]);
+			await abortableSleep(sleep, RETRY_DELAYS_MS[attempt], opts.signal);
 			// The kill switch, a mute or new settings during the wait stop the
 			// resend too.
 			await recheck();
@@ -175,7 +215,7 @@ async function embedBatch(
 			recordAssistantUsage(db, {
 				userId,
 				storyId: opts.storyId,
-				role: 'embeddings',
+				role: EMBEDDINGS_ROLE,
 				provider: config.provider,
 				model: config.model,
 				usage: reply.usage,

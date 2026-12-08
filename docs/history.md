@@ -498,6 +498,440 @@ official SDK package, but the SDK never names the success headers: the
 docs and are unverified against a live reply, as are the per-model character
 limits. Check them once a key is set up.
 
+Settings layout milestone (2026-12-08, `staging/settings-layout`, milestone 27:
+#2220, #2222-#2225, #2231, #2237 and review issues). The account sidebar's
+"On this page" links now nest under the active item (`SettingsNavItem.svelte`),
+collapsible, with the open or closed choice in localStorage and a pre-paint
+attribute set in `app.html` so a closed list does not flash open; a sync from
+storage on mount keeps the attribute and the runes state in step (a tab that
+reopened the list left it hidden in another tab otherwise). The list is a
+named group, not a second nav inside the sidebar. Sidebar groups are You,
+Workspace (Appearance holds Display and Editor as sub-pages; sub-pages carry no
+contents) and Administration with a Site admin link; the theme picker left the
+signed-in user menu and stays on guest, reader and public bars. Help text sits
+under its heading at full column width, and help for obvious controls was
+dropped (rule added to design-system.md). The admin area became "Site admin"
+with a "Site settings" section, and "instance" became "site" in user-facing
+text; the URL `/admin/instance` stays for link stability.
+
+The Activity page (#2225) is derived from the revisions table, no migration
+(Mads chose it over an event table; an event log of other people's changes is
+#2227). One row per item per local day, last revision of the day against the
+previous saved day or the last revision before the 30-day window. An item's
+first save on record shows "First saved, N words": counting from zero made a
+typo fix in an imported scene read as thousands of words written. The query
+runs per item through `revisions_timeline_idx`, with the baseline in a
+materialized CTE so it is read once per item, not once per day. A zone Node
+knows but Postgres does not falls back to UTC (error 22023 only).
+
+The Usage page (#2224) lists one source per section with its own total and
+paging. Embeddings use was already recorded (role `embeddings`, from
+`embed()`) but was mixed into the Assistant list and priced from the
+Assistant's price list; it is now apart and priced with the embeddings price.
+Sources come from a loader map with a unit each, so narration (#2248, v4.3.0,
+which waits for 4.2.2) adds a loader. Spend caps do not read the usage table.
+
+A flaky notes e2e test (#2259) was a real bug: a title typed into a
+server-rendered field before hydration updates the bound value but its input
+event fired before the save handler existed, so nothing saved it. Editors now
+schedule a save on mount when a bound field differs from what is stored
+(#2261 for scene and entity fields). The prices e2e flake (#2237) was a test
+racing the page's reload after a provider switch, which then cascaded through
+a delete-all cleanup on retry.
+
+Review and index staging, the review window's start-over choice and running
+review warning (2026-12-08, `feat/review-start-over`, #2234, #2235). Both ride
+on the estimate the window already asks for, so neither adds a request before
+the confirm step. For #2234 the estimate runs `adoptCappedRun` with the scope
+and settings keys the run would use and reports `carryOn: { read, total }`;
+carrying on prices only the unread scenes (the estimate did not account for
+them before, so its figure was high for a continuation). Toggling the box asks
+for the estimate again with `startOver`. Carrying on also leaves out the
+habit-survey units the stopped run finished; a part-way whole-book survey is
+still priced in full. The choice is offered only when carrying on keeps
+something (a scene read, or survey work), so a run capped during the
+summaries does not show "0 of N scenes read"; the refreshed summaries live on
+the scenes either way. The window drops a late estimate after Back, close or
+reopen through one shared reset token. Starting over is a payload flag
+(`startOver: true`, left out otherwise so existing callers carry on) and not
+part of the singleton key, since a start-over and a carry-on of one scope are
+the same review. Passing over the capped row was not enough on its own: a
+start-over run that fails before its first save would leave the capped row
+newest, and an older capped run sits behind an unfinished continuation, so
+`dropCappedRuns` deletes every adoptable row over the scope, keeping the job's
+own row for a retry. For #2235, pg-boss's singleton key already refused an
+identical scope with a 409 (the window showed "could not be started"); the
+warning now names it before starting and offers only Back. Overlap needs
+pg-boss job data, so `findRunningAssistantJobs` now carries a review's
+categories and pattern pass; `overlappingReviews` is pure. The general pass
+counts as overlapping any copyedit, lore as overlapping a continuity check,
+and a universe continuity check covers every story in its universe. The MCP
+endpoint cannot start background reviews, so there was nothing to keep in
+step there.
+
+Review and index staging, lookups per review area (2026-12-08,
+`feat/review-area-lookups`, #2219). The fixed `FOCUSED_PASS_BUDGET_PER_AREA`
+of 64 became a per-account setting, `reviewAreaBudget` in `users.llm_config`
+(16 to 100, default 64), normalised like the lookups per reply. It is written
+only once the writer chooses a figure: the account form posts the box as
+shown, so a save that posts the default while no figure is stored writes
+nothing, and the default can still move. `focusedPassBudget` now takes it as
+an argument from the run's resolved config. The gateway clamp is unchanged
+(the larger of the request and the account limit, capped at 200, halved under
+the minimal profile), so three areas at 100 ask for 300 and get 200. The
+review cost estimate needed no change, since it never used the per-area
+figure. The MCP endpoint runs no reviewer passes through the gateway budget,
+so it has nothing to keep in step. At 100 a full review's first two passes
+leave up to 300 notes for the third to carry (plus any older open notes), past
+the 256 the 12,000-token unknown-window budget for carried notes was sized
+for, so that budget now scales with the setting (`priorNotesBudget`): 12,000
+tokens at the default, about 14,063 at 100.
+
+Review and index staging, the Index button and status on the universe page
+(2026-12-08, `feat/universe-index-button`, #2217). The universe's Details page
+gets a Search index block for its owner while embeddings are ready (which
+already needs the Assistant on): a `.pill` with the short state (Indexed,
+Partly indexed, Out of date, Waiting for you, Not indexed, Index deleted, or
+Indexing while a run goes), the account page's status sentence, and Index, Continue or Index
+again. Nothing new on the server: the load calls `embeddingIndexStatus` with a
+new optional `universeId` filter (and the settings the load already read, so
+they are not read twice; only Details loads it), and the button goes through
+`/api/assistant/embeddings-index`, so the estimate, the 50,000-token question
+and the spend cap (enforced in the job) are the account page's. The account
+page's flow moved into `SearchIndexFlow` (`#lib/search-index.svelte.ts`), its
+status wording into `#lib/search-index.ts`, and the estimate question into
+`SearchIndexAsk.svelte`, so both pages share them. The account page keeps its
+own check that drops an estimate made under other saved settings, since only
+that page can change them in place. A model-changed index reads Out of date
+beside Index again. A started index with nothing done yet offers Index rather
+than Continue, on both pages, and its sentence says so.
+Delete index stays on the account page only. Universes have no Assistant mute
+of their own (only stories do), so there is nothing extra to check there. No
+Playwright test: none covers the universe page with embeddings set up, and
+setting them up there is not cheap.
+
+Review and index staging, review round 4 lows for the review passes and
+related passages (2026-12-08, `fix/round4-review-lows`, #2205 #2206 #2207
+#2208 #2209 #2210 #2214). The multi-pass resume stays as the owner chose. The
+carried open notes (#2208) were first capped at a fixed 30 of each kind, but
+that broke the resume: a full review that stopped after 192 notes showed the
+next pass only 30 of them, so it staged the rest again. The cap is now by
+size, and a review of the PR moved it off the world context budget, which is
+6000 tokens on an unknown window and capped at 16000 on a large one, so it
+still trimmed a 192-note pass there. The carried notes now have their own
+budget, 15% of the model's whole window (`priorNotesBudget`). "No limit when
+the window is unknown" was tried next and dropped, since the gateway has no
+context guard without a window, so a third pass could send about 38k tokens of
+notes to a small self-hosted model; an unknown window gets 12,000 tokens
+instead. Past the budget every note goes in a shorter line first (each part
+clipped shorter, the replacement kept so an insertion still reads), and only
+then are the oldest dropped (`newestNotesWithin`). The 256 notes of a full
+review's three passes are all listed, compact where needed, on an unknown
+window or a large one; only small known windows drop notes. `openAssistantNotes`
+now returns both kinds oldest first so "newest" means the same across them.
+The scene-pass passage cache (#2207) keeps the database time just before each
+lookup and looks again when a scene its passages came from was edited or
+deleted since, rather than caching the query vector, which would have needed
+a seam in `relatedPassages`. Scene passes and the estimate skip the lookup
+when a quarter of the context budget cannot fit one passage (#2206). Titles
+go through the same marker filter as passage text, and the patterns treat
+zero-width characters as space (#2205). Dropping them from every line was
+tried first and undone, since it changed Persian and Indic spelling and emoji
+sequences. The index check and `relatedWhere` now
+fail soft like the embeddings request (#2214); the retry wait in `embed()`
+ends when the signal aborts and clears its timer, so the passage timeout
+covers it. The cache check has a known narrow gap (a save that started before
+the lookup and committed after it), noted rather than fixed: taking the stamp
+from `now()` would not close it, and closing it would mean carrying each
+chunk's `updated_at` through `pickRelated`. The stamp a
+budget stop saves is now read before the pass, so no await sits between
+counting a pass's notes and saving them (#2210). The general
+review's 3 x L bound, the full-scan cost of `DISTINCT ON (scene_id)`, and the
+help text on when an edit resets a scene's passes are documented. The review
+tests note that the SQL exclusion before the candidate limit is covered in
+`entity-enrich-related.test.ts`.
+
+Automatic indexing, review round 4 lows (2026-12-08, `fix/round4-index-lows`,
+#2211, #2212, #2213). Universes the total rule held back read "Not indexed",
+the same as one the next sweep would start. `embeddingAutoIndexHeld` now holds
+the sorted held ids instead of a hash (still no migration; an old hash string
+is cleared at the next sweep), and `embeddingIndexStatus` returns `held`, so
+the page says "Waiting for you: select Index". The key is also cleared for a
+writer with no candidates left, so emptied universes stop reading as waiting.
+A held
+universe that grows past `EMBED_CONFIRM_TOKENS` still stays held until the set
+changes: telling over from under needs the count the held set exists to skip,
+and both cases wait for the writer's Index anyway, so it is documented rather
+than fixed. `autoIndexHeldBack` used to read a missing index row (Delete index
+after the worker's first check) as the writer taking over, and ran the job
+until the route's cancel caught up; no row now stops it with a reason, after
+one more read just before stopping in case the writer's Index put the row back
+and joined the active job (a narrower window remains, noted in assistant.md). The
+"With Index universes automatically on" subtitle shows only while embeddings
+are ready. The inline `queueAutoIndex` after an import (up to two seconds on a
+busy users row) is kept and noted, since the sweep is the backstop. The help
+says indexes deleted before the setting existed are not remembered. The sweep
+test for one failing universe now makes the estimate throw, which
+`startAutoIndex` does not catch, so the sweep's own catch is what is tested.
+
+Review and index staging, review round 3 (2026-12-08, `fix/round3-review`,
+part of #2187). The owner kept the multi-pass resume and had it patched; a
+single-pass redesign (closed PR #2203) was turned down, and only its smaller
+pieces were borrowed. An edit after a budget stop still starts the count over,
+but the fresh pass was no longer shown the notes the writer had rejected or
+resolved from the stopped passes, so it could raise them again. The start of
+the stop sequence is now kept on its own (`stopSequenceStart`, jsonb, no
+migration), survives the reset, and the fresh pass gets the full budget with
+the turned-down notes since that start (`turnedDownSince`); it is dropped once
+a pass finishes without a stop, and rows saved before it fall back to the
+reviewed-at stamp. A pass that failed after a stop used to clear the count, so
+the continuation that retried the failed scene got a fresh 192-call pass and
+two more; a failed scene now keeps its count and sequence start, and
+`carryForward` keeps its reviewed-at stamp so the count still resets on an
+edit. The turned-down list is capped at the newest 40 of each kind
+(`TURNED_DOWN_CAP`). The cross-scene confirm rounds now count notes staged
+before any error: the whole round loop, passage lookups included, records its
+running count against the error (`keepNotesStagedBefore`), and the pattern fix
+rounds count them on every error, saving before a cancel rethrows. The prompt
+says "tool calls" rather than "lookups", and leaves out the "already strong"
+invitation after a stop or when turned-down notes are listed. A pass the spend
+cap interrupts, or one that fails, is still not counted toward the bound; the
+design doc now says so, since each needs the writer to run the review again.
+
+Automatic indexing gets its own setting (2026-12-08, `feat/auto-index-setting`,
+part of #2185, the recommended redesign, awaiting the owner's answer). Three
+review rounds kept finding medium defects in the upgrade handling, nearly all
+from guessing what writers who set up embeddings before automatic indexing
+wanted: the `embeddingAutoIndexSince` marker and the settle step
+(`settleAutoIndexStart`, `auto-index-start.ts`) that put every unindexed
+universe of a writer with index rows on the deleted list. Both are gone. In
+their place is an explicit "Index universes automatically" check box on the
+Embeddings form (`embeddings.autoIndex` in `users.llm_config`, no migration):
+stored as on at the first save of embeddings settings, absent and so off for
+settings saved before, and turning it on is the consent. Delete index still
+records an opt-out per universe (`embeddingIndexDeleted`), since that is an
+explicit choice; only the parts that existed for settling went. Two round 3
+mediums are fixed under the new design. The writer's Index or Continue could
+join a queued automatic job (same singleton key) that then failed as "grew too
+large": the job now carries the `created_at` its claim wrote
+(`autoClaimedAt`), Index moves `created_at`, and the worker
+(`autoIndexHeldBack`) skips its checks once the row has moved. Cancelling the
+queued job before queueing was the other option; it needs a query of
+`pgboss.job` and still races a job that has just gone active. The sweep also
+re-counted every scene body each five minutes for a writer whose small
+universes together stayed over the total and who never acted; it now records a
+fingerprint of the held set (`embeddingAutoIndexHeld`, written with `skip
+locked`) and skips the count while the candidates are that set. The cost is
+that text shrinking inside the set does not start anything until the set
+changes. The worker also hands back a queued automatic job when the writer
+turned the setting off before it ran. The account page subtitle and help now
+state the total rule as applying to what is waiting at one time. After review,
+the fingerprint is dropped once nothing is held back, so an old set cannot hold
+back a later one, and queueing the writer's own index cancels a waiting
+automatic job for that universe, which could otherwise carry an older price and
+stop on it.
+
+Related passages, low-severity fixes (2026-12-08, `fix/related-passages-lows`,
+#2198, #2199, #2200). A bracketed marker anywhere in a passage line (the
+opening or `[End of passage]`, however spaced), and the block's end line after
+any quote, emphasis or zero-width prefix, now go in parentheses, and titles are collapsed to one line with double quotes turned
+single, so a passage cannot close its own wrapper. This happens inside
+`relatedPassageText`, which is also what `pickRelated` costs each passage
+with, so the budget still matches what is sent. In `relatedPassages` only the
+caller's own stop signal counts as an expected abort; an `AbortError` from
+anywhere else is logged and calls `onFailure`, so a review run stops asking a
+server that drops requests. A Suggest details test now fails if the SQL
+exclusion before the 40-candidate limit is removed (the review path takes one
+passage per scene, so it cannot show this), the resume test passes the real
+`stoppedSince` option, and the review help says the searches are not in the
+estimate.
+
+Review and index staging, review round 2 (2026-12-08, `fix/round2-review`).
+A pass after a budget stop was cut to one area's budget and told to carry on
+even when the writer had rejected or resolved every note the stopped pass
+left (deciding a note does not touch `updated_at`), so it could re-suggest
+what had just been turned down. The carry-on wording now needs an open note
+staged since the first pass of the sequence (older open notes do not count),
+while the budget stays cut whenever the scene has a stopped pass, so the bound
+holds. The pass is also shown the notes those passes staged that the writer
+rejected or resolved (`turnedDownAssistantNotes`: rejected suggestions, and
+resolved threads the Assistant opened, by their first comment). That first
+pass's reviewed-at stamp is now kept for the whole sequence, so an edit made
+while a later pass ran still starts the count over. Notes a scene pass staged
+before any error the agent loop throws now count, not only before the spend
+cap: `runAgent` keeps the running count against the error in a WeakMap
+(`notesStagedBefore`, read once), replacing the `notes` field on
+`SpendCapError`. The confirm and pattern fix rounds still count them only at
+the cap, since any other error there fails the whole pass.
+
+Review and index staging, review round 1 (2026-12-07, `fix/round1-review`).
+The resumed passes from #2187 asked for the full scaled budget each time, so
+a full-review scene could take 3 x 192 = 576 tool calls. A later pass on a
+budget-stopped scene now asks for one area's 64 (`focusedPassBudget(...,
+resumed)`). The gateway takes the larger of what a pass asks for and the
+account limit L, so the worst case is max(192, L) + 2 x max(64, L), halved
+under the minimal profile. The bound is per edit: a scene edited since its
+stopped pass, including by accepting one of its suggestions, starts over. The
+resumed prompt no longer says every open note came from the stopped pass
+(earlier runs and the pattern pass add to it) and keeps the "leave no notes"
+line. A retry of the same job now drops the count of a scene edited since
+its stopped pass, as a continuation already did (`currentBudgetStops`). A
+pattern fix round the cap stopped part-way leaves its scene unmarked, and the
+continuation that asks again is now shown the edits already staged for that
+pattern in that scene, and the ones the writer rejected
+(`earlierPatternEdits`), so it neither stages them twice nor suggests a
+turned-down edit again. The account help says focused reviews get room of their own.
+
+Related passages in review passes (2026-12-07, `feat/review-related-passages`,
+#2186). Of the issue's two options, the request-building one was taken: embed a
+query and add the closest passages to the request. Offering `search_passages`
+to the review rounds would leave it to the model whether to look, cost a round
+trip per search inside the tool budget the passes already run out of, and do
+nothing on endpoints without tools; the confirm rounds deliberately offer only
+the two note tools. The query for a scene pass is the scene itself (title,
+summary, opening), so the passages are what reads most like it elsewhere: the
+same event told earlier, the same character described before. The query for a
+confirm round is the suspected contradiction, which names exactly what to look
+for. `relatedPassages` from Suggest details is reused as it is, with a
+`feature` field only for its failure log. To keep spend bounded, a story run
+caches each scene's passages across the up-to-three budget passes, and the
+survey stage sends none. The cross-scene pass of a full review is the same
+two-stage run, so its confirm rounds get passages too. The pattern pass was
+left alone: it reads whole chapters or the whole book for habits of style, and
+passages tuned to one scene would not help it. Review round 1: a story in the
+owner's standalone universe searches only itself, since that universe gathers
+unrelated one-off stories; spelling-only and prose-only passes send no passages
+(they are told to stay inside their categories, and the block would be re-sent
+on every tool round); the scene pass budget is a quarter of the context budget
+and the confirm round's is what the scene bodies leave; each passage sits
+between markers with a closing line restating the task; a stopped run no longer
+logs a warning from the passage search. Review round 2 (`fix/round2-related`):
+the embed had only the run's signal, so a stalled embeddings server could hold
+each scene for the egress idle timeout; it now has `PASSAGE_EMBED_TIMEOUT_MS`,
+and the first failure or timeout turns the lookups off for the rest of the run
+(`RelatedRun.off`). `nearestChunks` dropped the excluded scenes only after its
+limit of 40, so a long scene could fill every slot; the exclusion moved into
+SQL, and a review takes one passage per scene and only current chunks. A stop
+during the lookup was swallowed and the request still sent, so the pass now
+checks the signal after it. The confirm round's leftover budget subtracts the
+block framing and skips the embed when not even one passage fits, and the
+estimate counts the passages.
+
+Review note count at the spend cap (2026-12-07, `fix/review-spend-cap-count`,
+#2190). A pass that the spend cap stopped part-way had its staged notes left
+on the scene but out of the run's count. `SpendCapError` now carries `notes`,
+set by the gateway's agent loop when a round is held at the cap. The scene
+loop and the consistency confirm rounds in `scene-review.ts` and the pattern
+pass's fix rounds add it to their counts.
+
+Automatic first index (2026-12-07, `feat/auto-index-universe`, #2185). A
+universe's first search index now starts on its own once the writer has
+embeddings ready; there is no setting of its own (the decision on the issue's
+open question). The decision lives in one function, `startAutoIndex`, asked by
+the five-minute `reconcile-embeddings` sweep for every candidate
+(`universesToAutoIndex`) and by `runImport` for the universe it just filled.
+The sweep alone covers every case (first scene text, embeddings set up later,
+an import); hooks in every scene write path were considered and dropped as more
+places to keep right for a few minutes saved, and the import call stays only
+because "import, then ask the Assistant" is the case the issue opened with.
+The `embedding_indexes` row is the once-only marker: the row goes in before the
+job is queued (and is taken out again if the queue refuses), so a stopped,
+capped, cancelled or too-large index stays with the writer instead of being
+started again every five minutes. Too large is the existing hand-back: a row
+with no `completed_at` and no job, read as "Not finished" with Continue, which
+asks with the estimate. The job is marked `auto` so the worker checks its size
+again before running, since the manual path's estimate is something the writer
+saw and the automatic one is not. Remembering a deleted index needed state that
+did not exist; rather than a migration (staging/v4.3.0 holds 0141 to 0145), it
+is a jsonb array of universe ids under `users.llm_config.embeddingIndexDeleted`,
+which the Assistant and embeddings saves leave alone (both merge into the
+column, and embeddings replace only their own key). Delete index writes the
+mark before dropping the row, and the automatic start holds the users row `FOR
+SHARE` while it checks the mark and adds the row, so the two cannot cross. A
+model or server change does not start anything new: those universes keep their
+"Indexed with another embeddings model or server" state and wait for the
+writer, since a full re-embed is a cost they should see first.
+Review round 1: CI ran out of Postgres connections, because `runImport` called
+the automatic start through the app's own pool (a second pool per test file
+that imports); it now passes its own connection, and the new test caps its
+pg-boss pools. Writers who used Delete index on v4.1 or v4.2 had nothing
+recorded, so their universes would have been indexed again on their own and
+charged; the first sweep that meets a ready writer without
+`embeddingAutoIndexSince` puts every universe of theirs with no index row on the
+deleted list when they have any index row (they indexed by hand, so a missing
+one may be a deletion), then sets the marker. This is one function,
+`settleAutoIndexStart`, so it is easy to change if the rule should be different.
+Also: each universe in the sweep is tried on its own; the cleanup after a
+refused queue matches the claim's `created_at`, which Index now moves, so it
+cannot take away a row the writer turned on; an `auto` job that grew too large
+settles as failed with a reason pointing at Continue; a deleted index reads
+"Index deleted" on the account page; and the deleted list drops universes that
+no longer exist.
+Review round 1 fixes (`fix/round1-index`): settling ran only from the sweep, so a new
+writer who pressed Index before the first sweep had their other universes put
+on the deleted list. `settleAutoIndexStart` moved to `auto-index-start.ts` and
+now also runs inside Index's transaction before its row goes in. Settling on
+the embeddings save that makes a writer ready was tried and dropped: Index, the
+sweep and the import already settle before any index row can appear. Listing only universes created
+before the marker was considered and dropped: settling happens once and sets
+the marker to that moment, so it would change nothing. A settle that fails in
+the sweep (it waits at most two seconds on the users row) now skips that
+writer instead of stopping the sweep for everyone, and the sweep reads only the `enabled` and `embeddings` keys of each writer's
+`llm_config`. The worker checks an `auto` job's `expect` before its size, so a
+model change is not reported as "grew too large". Delete index cancels the
+universe's jobs again after the rows go. A universe with nothing left to read
+(passages kept from a story moved in) is now claimed and queued like any
+other, rather than skipped without a row and met again every sweep. A separate
+`waiting` state for a large universe was tried and dropped: guessed from the
+numbers, it also caught stopped runs and handed-back upkeep. An unfinished
+universe with nothing indexed now reads "Nothing indexed yet. Select Continue
+to start.", and row text names no button while
+embeddings are not ready.
+Review round 2 fixes (`fix/round2-index`): Delete index now settles the writer
+first, since a writer from before who deleted every index before being met
+would otherwise settle with no rows and have every other universe indexed on
+its own. The deleted state is worded neutrally ("Not indexed. It will not be
+indexed on its own."), because settling also lists universes the writer never
+deleted. The claim gives up after two seconds on a held users row, like the
+settle. Asked of Mads: the 50,000-token question now also applies to the total.
+When a writer's smaller candidates together would send more than
+`EMBED_CONFIRM_TOKENS`, none of them start on their own (no row, no job) and each reads "Not indexed" until the
+writer indexes enough of them; the rule is one function,
+`autoIndexWithinTotal`, so it is easy to change. A single large universe
+still gets the waiting row and is left out of the total, so one large book
+the writer chose not to index cannot hold up the small ones (an earlier draft
+that counted it kept every other universe from starting). The candidates are
+found first, cheaply, and only theirs are counted, per writer model and server;
+the round-robin and limit are applied in code. The story filter the index uses
+(not trashed, universe not trashed, not muted) is one fragment,
+`READABLE_STORY`.
+
+Review tool budget (2026-12-07, `fix/review-tool-budget`, #2187). A focused
+or full scene pass now asks for 64 tool calls per area it checks
+(`focusedPassBudget`), so a full review gets 192, under the gateway's 200;
+the minimal tool profile still halves it. A pass that stops on the tool
+budget with notes staged no longer counts as done: the run reviews the scene
+again straight away, and since a pass already reads the scene's open
+Assistant notes as prior notes (`openAssistantNotes`), the staged ones are
+not repeated; the later pass is also told the last one ran out of lookups
+and to carry on with what it had not covered (`resumed` on
+`buildReviewMessage`). The count of stopped passes per unfinished scene lives
+in the run state (`budgetStops`, jsonb, no migration) and is carried forward
+by `adoptCappedRun`, so a job retry or a continuation of a capped run picks
+the scene up under the same bound; a continuation drops the count of a scene
+edited since its stopped pass. Notes staged by a later pass that then hits
+the spend cap part-way are left out of the reported count, as they already
+were for a first pass: the gateway keeps the running count inside the agent
+loop and a SpendCapError does not carry it, so fixing it would need a new
+gateway hook. The bound is three passes in all
+(`MAX_BUDGET_PASSES`); a pass that stopped without staging anything is not
+repeated, since another would likely loop the same way. Either case is then
+reported as stopped early as before. Retrying in the same run was chosen over
+leaving the scene for a later continuation alone: a run that finished
+cleanly is not resumable by design (a fresh review reviews every scene), so a
+budget-stopped scene in it would never have been picked up. A per-scene
+"carry on" for a single inline review was not built.
+
 v4.2.x staging review, round 2 (2026-12-07, `fix/v4-2-x-round2`, #2176 to
 #2179). The back-channel logout cutoff drops the 30-second tolerance round 1
 added: it now ends sessions made up to the end of the second `iat` names, so

@@ -42,6 +42,11 @@ export type StoredEmbeddingsConfig = {
 	// The price was typed while a custom base URL was empty: like the key, it
 	// is for the first base URL entered.
 	priceForNextServer?: true;
+	// Index universes automatically: a universe's first index starts on its
+	// own (see startAutoIndex in scene-index.ts). On when the writer first sets
+	// up embeddings; absent, on settings saved before this setting existed,
+	// reads as off.
+	autoIndex: boolean;
 };
 
 // Which server makes the vectors: a provider, or a custom server by its
@@ -91,7 +96,8 @@ export function normaliseEmbeddings(raw: unknown): StoredEmbeddingsConfig {
 		keyServer: typeof value.keyServer === 'string' && value.keyServer ? value.keyServer : undefined,
 		lastServer:
 			typeof value.lastServer === 'string' && value.lastServer ? value.lastServer : undefined,
-		priceForNextServer: value.priceForNextServer === true ? true : undefined
+		priceForNextServer: value.priceForNextServer === true ? true : undefined,
+		autoIndex: value.autoIndex === true
 	};
 }
 
@@ -111,16 +117,21 @@ export function embeddingsReady(
 	);
 }
 
+// firstSetup: no embeddings settings were ever saved.
 async function readRow(
 	db: Database,
 	userId: string
-): Promise<{ assistantEnabled: boolean; config: StoredEmbeddingsConfig }> {
+): Promise<{ assistantEnabled: boolean; config: StoredEmbeddingsConfig; firstSetup: boolean }> {
 	const [row] = await db
 		.select({ llmConfig: users.llmConfig })
 		.from(users)
 		.where(eq(users.id, userId));
 	const raw = (row?.llmConfig ?? {}) as { enabled?: unknown; embeddings?: unknown };
-	return { assistantEnabled: raw.enabled === true, config: normaliseEmbeddings(raw.embeddings) };
+	return {
+		assistantEnabled: raw.enabled === true,
+		config: normaliseEmbeddings(raw.embeddings),
+		firstSetup: raw.embeddings === undefined
+	};
 }
 
 // A story muted for the Assistant (stories.llm_config.enabled false) keeps
@@ -148,7 +159,7 @@ export type EmbeddingsView = Omit<
 };
 
 export async function embeddingsView(db: Database, userId: string): Promise<EmbeddingsView> {
-	const { assistantEnabled, config } = await readRow(db, userId);
+	const { assistantEnabled, config, firstSetup } = await readRow(db, userId);
 	return {
 		enabled: config.enabled,
 		provider: config.provider,
@@ -160,7 +171,9 @@ export async function embeddingsView(db: Database, userId: string): Promise<Embe
 		ready: embeddingsReady(assistantEnabled, config),
 		server: embeddingsServer(config),
 		previousServer: realServer(config),
-		priceForNextServer: config.priceForNextServer
+		priceForNextServer: config.priceForNextServer,
+		// What the first save will store (see writeEmbeddingsConfig).
+		autoIndex: firstSetup || config.autoIndex
 	};
 }
 
@@ -182,6 +195,7 @@ export type EmbeddingsSettings = {
 	// the writer has entered none.
 	price?: TokenPrice;
 	dimensions?: number;
+	autoIndex: boolean;
 };
 
 // What a request runs with. The key is plaintext here and must not leave the
@@ -212,7 +226,8 @@ function settingsOf(assistantEnabled: boolean, config: StoredEmbeddingsConfig): 
 			config.pricePerToken === undefined
 				? undefined
 				: { prompt: config.pricePerToken, completion: 0 },
-		dimensions: config.dimensions
+		dimensions: config.dimensions,
+		autoIndex: config.autoIndex
 	};
 }
 
@@ -274,6 +289,7 @@ export type SaveEmbeddingsInput = {
 	mayClear?: ('model' | 'price')[];
 	// See SaveAccountInput.signal.
 	signal?: AbortSignal;
+	autoIndex?: boolean;
 };
 
 // priceCleared says the save dropped a price the writer had typed, because the
@@ -314,7 +330,13 @@ export async function saveEmbeddingsConfig(
 			.where(eq(users.id, userId))
 			.for('no key update');
 		const raw = (row?.llmConfig ?? {}) as { embeddings?: unknown };
-		return writeEmbeddingsConfig(tx, userId, normaliseEmbeddings(raw.embeddings), input);
+		return writeEmbeddingsConfig(
+			tx,
+			userId,
+			normaliseEmbeddings(raw.embeddings),
+			raw.embeddings === undefined,
+			input
+		);
 	});
 }
 
@@ -324,6 +346,7 @@ async function writeEmbeddingsConfig(
 	tx: Tx,
 	userId: string,
 	existing: StoredEmbeddingsConfig,
+	firstSetup: boolean,
 	input: SaveEmbeddingsInput
 ): Promise<SaveEmbeddingsResult> {
 	const refusal = staleConnection(existing, input);
@@ -429,7 +452,9 @@ async function writeEmbeddingsConfig(
 		...(dimensions === undefined ? {} : { dimensions }),
 		...(keyServer === undefined ? {} : { keyServer }),
 		...(lastServer === undefined ? {} : { lastServer }),
-		...(priceForNextServer ? { priceForNextServer: true as const } : {})
+		...(priceForNextServer ? { priceForNextServer: true as const } : {}),
+		// On by default for a writer setting up embeddings for the first time.
+		autoIndex: input.autoIndex ?? (firstSetup || existing.autoIndex)
 	};
 	// The whole embeddings object is replaced; the Assistant's keys beside it
 	// are left alone by the merge.

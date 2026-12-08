@@ -52,9 +52,14 @@ import {
 	embeddingsSendOptions,
 	JOB_HEARTBEAT_SECONDS,
 	NARRATION_QUEUE,
-	narrationSendOptions
+	narrationSendOptions,
+	universeIndexSendOptions
 } from './queues.ts';
-import { storyIndexOwner } from './llm/embeddings/scene-index.ts';
+import {
+	startAutoIndex,
+	storyIndexOwner,
+	universesToAutoIndex
+} from './llm/embeddings/scene-index.ts';
 import { reviewScopeKey } from './review-runs.ts';
 import {
 	findJobTitle,
@@ -64,6 +69,7 @@ import {
 } from './running-jobs.ts';
 import { errorFields, logEvent, redactEmail } from './log.ts';
 import type { ReviewRunState } from './db/schema.ts';
+import type { Database } from './auth.ts';
 
 let starting: Promise<PgBoss> | null = null;
 
@@ -300,6 +306,10 @@ export async function queueAssistantReview(input: {
 	mode?: 'full' | 'continuity';
 	// The pattern pass to add before the scene reviews, if any.
 	patterns?: PatternScope;
+	// Read every scene instead of carrying on from a stopped run over the same
+	// scope. Not part of the singleton key: a start-over and a carry-on of the
+	// same scope are still the same review.
+	startOver?: true;
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();
@@ -487,13 +497,34 @@ export async function queueEmbeddingsIndex(input: {
 	userId: string;
 	universeId: string;
 	expect: { model: string; server: string; price: number | null };
+	// Started on its own (see AutoIndexJob in scene-index.ts).
+	autoClaimedAt?: string;
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();
-		const jobId = await boss.send(EMBEDDINGS_INDEX_QUEUE, input, {
-			singletonKey: `universe:${input.userId}:${input.universeId}`,
-			...embeddingsSendOptions(input.userId)
-		});
+		if (!input.autoClaimedAt) {
+			// The writer's own request takes the place of an automatic one still
+			// waiting, which may carry an older model, server or price and would
+			// then stop on it instead of running.
+			const { rows } = await db.execute<{ id: string }>(sql`
+				select id from pgboss.job
+				where name = ${EMBEDDINGS_INDEX_QUEUE}
+					and state in ('created', 'retry')
+					and data ? 'autoClaimedAt'
+					and data @> ${JSON.stringify({ userId: input.userId, universeId: input.universeId })}::jsonb
+			`);
+			if (rows.length > 0) {
+				await boss.cancel(
+					EMBEDDINGS_INDEX_QUEUE,
+					rows.map((row) => row.id)
+				);
+			}
+		}
+		const jobId = await boss.send(
+			EMBEDDINGS_INDEX_QUEUE,
+			input,
+			universeIndexSendOptions(input.userId, input.universeId)
+		);
 		return jobId ?? 'coalesced';
 	} catch (error) {
 		logEvent('error', 'job.queue_failed', {
@@ -530,6 +561,28 @@ export async function queueNarration(input: {
 			...errorFields(error)
 		});
 		return null;
+	}
+}
+
+// Call after something that may give a universe its first scene text, such as
+// an import. Starts the universe's first index when the writer has embeddings
+// ready (see startAutoIndex); the worker's sweep does the same for anything
+// this misses. Reads through the caller's connection (the import's), and opens
+// the queue only when there is an index to start.
+export async function queueAutoIndex(
+	conn: Database,
+	userId: string,
+	universeId: string
+): Promise<void> {
+	try {
+		const [todo] = await universesToAutoIndex(conn, { userId, universeId, limit: 1 });
+		if (todo) await startAutoIndex(conn, userId, universeId, queueEmbeddingsIndex);
+	} catch (error) {
+		logEvent('error', 'job.queue_failed', {
+			queue: EMBEDDINGS_INDEX_QUEUE,
+			universeId,
+			...errorFields(error)
+		});
 	}
 }
 

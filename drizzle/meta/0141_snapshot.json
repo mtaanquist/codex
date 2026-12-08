@@ -1,5 +1,5 @@
 {
-	"id": "0dfd5440-2d4f-4aef-88c3-f1db201a1a1b",
+	"id": "2c175f53-a52c-45a0-82e3-47c756c2dc6b",
 	"prevId": "7162a0b0-686e-42ca-a8a8-b2d22a8f9c45",
 	"version": "7",
 	"dialect": "postgresql",
@@ -7132,6 +7132,18 @@
 					"primaryKey": false,
 					"notNull": false
 				},
+				"last_scene_id": {
+					"name": "last_scene_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"last_scene_offset": {
+					"name": "last_scene_offset",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": false
+				},
 				"deleted_at": {
 					"name": "deleted_at",
 					"type": "timestamp with time zone",
@@ -7898,72 +7910,6 @@
 			"checkConstraints": {},
 			"isRLSEnabled": false
 		},
-		"public.user_totp": {
-			"name": "user_totp",
-			"schema": "",
-			"columns": {
-				"user_id": {
-					"name": "user_id",
-					"type": "uuid",
-					"primaryKey": true,
-					"notNull": true
-				},
-				"secret": {
-					"name": "secret",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"confirmed_at": {
-					"name": "confirmed_at",
-					"type": "timestamp with time zone",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"last_used_at": {
-					"name": "last_used_at",
-					"type": "timestamp with time zone",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"last_used_step": {
-					"name": "last_used_step",
-					"type": "bigint",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"challenge": {
-					"name": "challenge",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"created_at": {
-					"name": "created_at",
-					"type": "timestamp with time zone",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "now()"
-				}
-			},
-			"indexes": {},
-			"foreignKeys": {
-				"user_totp_user_id_users_id_fk": {
-					"name": "user_totp_user_id_users_id_fk",
-					"tableFrom": "user_totp",
-					"tableTo": "users",
-					"columnsFrom": ["user_id"],
-					"columnsTo": ["id"],
-					"onDelete": "no action",
-					"onUpdate": "no action"
-				}
-			},
-			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
-			"policies": {},
-			"checkConstraints": {},
-			"isRLSEnabled": false
-		},
 		"public.user_identities": {
 			"name": "user_identities",
 			"schema": "",
@@ -8065,6 +8011,72 @@
 					"columnsFrom": ["user_id"],
 					"columnsTo": ["id"],
 					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {},
+			"isRLSEnabled": false
+		},
+		"public.user_totp": {
+			"name": "user_totp",
+			"schema": "",
+			"columns": {
+				"user_id": {
+					"name": "user_id",
+					"type": "uuid",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"secret": {
+					"name": "secret",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"confirmed_at": {
+					"name": "confirmed_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"last_used_at": {
+					"name": "last_used_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"last_used_step": {
+					"name": "last_used_step",
+					"type": "bigint",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"challenge": {
+					"name": "challenge",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {
+				"user_totp_user_id_users_id_fk": {
+					"name": "user_totp_user_id_users_id_fk",
+					"tableFrom": "user_totp",
+					"tableTo": "users",
+					"columnsFrom": ["user_id"],
+					"columnsTo": ["id"],
+					"onDelete": "no action",
 					"onUpdate": "no action"
 				}
 			},
@@ -8189,13 +8201,6 @@
 				},
 				"llm_config": {
 					"name": "llm_config",
-					"type": "jsonb",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "'{}'::jsonb"
-				},
-				"voice_config": {
-					"name": "voice_config",
 					"type": "jsonb",
 					"primaryKey": false,
 					"notNull": true,

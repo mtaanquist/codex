@@ -517,7 +517,7 @@ export const actions: Actions = {
 			await sendEmail(db, {
 				to,
 				subject: 'Codex test email',
-				text: 'This is a test email from your Codex instance. Email is working.'
+				text: 'This is a test email from your Codex site. Email is working.'
 			});
 		} catch (err) {
 			const detail = err instanceof Error ? err.message : 'unknown error';

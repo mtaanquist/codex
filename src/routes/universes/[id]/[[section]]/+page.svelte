@@ -2,14 +2,15 @@
 	import { withQuery } from '#lib/href';
 	import type { ResolvedPathname } from '$app/types';
 	import { confirmSubmit } from '#lib/confirm.svelte';
-	import { beforeNavigate, refreshAll } from '$app/navigation';
+	import { beforeNavigate, invalidateAll, refreshAll } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
 	import {
 		autosaveSubmit,
 		autosubmitForm,
 		flushBeforeNavigate,
-		flushFocusedField
+		flushFocusedField,
+		reloadKeepingTyped
 	} from '#lib/autosave-form';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -17,6 +18,10 @@
 	import { WRITING_LANGUAGES } from '#lib/writing-languages';
 	import AssistantPreferences from '#lib/components/AssistantPreferences.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
+	import HelpLink from '#lib/components/HelpLink.svelte';
+	import SearchIndexAsk from '#lib/components/SearchIndexAsk.svelte';
+	import { indexActionLabel, indexStatusLabel, indexStatusText } from '#lib/search-index';
+	import { indexRunning, reloadWhenIndexingEnds, SearchIndexFlow } from '#lib/search-index.svelte';
 	import { letterFill } from '#lib/entity-badge';
 	import Icon from '#lib/components/Icon.svelte';
 	import FandomSuggest from '#lib/components/FandomSuggest.svelte';
@@ -199,6 +204,12 @@
 			revision: row.id
 		});
 	}
+
+	// The search index block on Details, shown to the owner while embeddings
+	// are ready. Indexing runs in the background; the page reloads when it ends.
+	const reloadIndex = () => reloadKeepingTyped(invalidateAll);
+	const indexFlow = new SearchIndexFlow(reloadIndex);
+	reloadWhenIndexingEnds(() => (data.searchIndex ? [data.universe.id] : []), reloadIndex);
 
 	let restoring = $state<string | null>(null);
 	async function restoreRow(row: (typeof data.timeline)[number]) {
@@ -403,7 +414,6 @@
 		<div class="admin-block">
 			<div class="admin-block-head">
 				<h2 class="admin-block-title">Contents</h2>
-				<p class="admin-block-sub">What this universe currently contains.</p>
 			</div>
 			<div class="stat-grid">
 				<div class="stat-tile">
@@ -428,6 +438,53 @@
 				</div>
 			</div>
 		</div>
+
+		{#if data.searchIndex}
+			{@const index = data.searchIndex.status}
+			{@const running = indexRunning(index.universeId)}
+			{@const action = indexActionLabel(index)}
+			<div class="admin-block" id="search-index">
+				<div class="admin-block-head">
+					<h2 class="admin-block-title">
+						Search index <HelpLink topic="account" label="the search index" />
+					</h2>
+					<p class="admin-block-sub">
+						Index this universe to search your stories here by what a scene is about, not only by
+						its words. Each scene is sent to your embeddings model once, and again when you change
+						it.
+					</p>
+				</div>
+				<div class="admin-card tight">
+					<div class="list-row">
+						<div class="list-main">
+							<div class="list-title">
+								<span class="pill" class:pill-accent={index.state === 'current' && !running}>
+									{indexStatusLabel(index, running)}
+								</span>
+							</div>
+							<div class="list-sub">
+								{indexStatusText(index, {
+									running,
+									ready: true,
+									autoIndex: data.searchIndex.autoIndex
+								})}
+							</div>
+							<SearchIndexAsk flow={indexFlow} universeId={index.universeId} />
+						</div>
+						{#if !running && action && indexFlow.ask?.index.universeId !== index.universeId}
+							<button
+								type="button"
+								class="btn btn-secondary btn-sm"
+								disabled={indexFlow.busy === index.universeId}
+								onclick={() => indexFlow.askIndex(index)}
+							>
+								{action}
+							</button>
+						{/if}
+					</div>
+				</div>
+			</div>
+		{/if}
 	</section>
 
 	{#if data.assistantPreferencesShown}

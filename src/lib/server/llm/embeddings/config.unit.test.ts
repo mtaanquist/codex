@@ -13,8 +13,15 @@ describe('normaliseEmbeddings', () => {
 			dimensions: undefined,
 			keyServer: undefined,
 			lastServer: undefined,
-			priceForNextServer: undefined
+			priceForNextServer: undefined,
+			autoIndex: false
 		});
+	});
+
+	it('reads automatic indexing as off unless it is stored as on', () => {
+		expect(normaliseEmbeddings({ enabled: true }).autoIndex).toBe(false);
+		expect(normaliseEmbeddings({ autoIndex: 'yes' }).autoIndex).toBe(false);
+		expect(normaliseEmbeddings({ autoIndex: true }).autoIndex).toBe(true);
 	});
 
 	it('keeps a free price but drops a negative one and a bad size', () => {

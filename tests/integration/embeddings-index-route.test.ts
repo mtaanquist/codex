@@ -261,7 +261,12 @@ describe('the search index route', () => {
 		await embeddingsOn(false);
 		const deleted = await call('DELETE', { universeId });
 		expect(await deleted.json()).toEqual({ ok: true });
-		expect(cancelled).toEqual([[userId, universeId]]);
+		// Before the rows go, and again after, for a job an automatic start
+		// queued in between.
+		expect(cancelled).toEqual([
+			[userId, universeId],
+			[userId, universeId]
+		]);
 		expect(await db.select().from(embeddingIndexes)).toEqual([]);
 		expect(await db.select().from(sceneChunks)).toEqual([]);
 	});

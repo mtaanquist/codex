@@ -346,7 +346,7 @@
 					run: navigate(resolve('/admin/[[section]]', { section: 'backups' }))
 				},
 				{
-					label: 'Admin: instance',
+					label: 'Admin: site settings',
 					sublabel: null,
 					kind: 'Go to',
 					run: navigate(resolve('/admin/[[section]]', { section: 'instance' }))

@@ -10,6 +10,9 @@ export function requestTimeZone(cookies: Pick<Cookies, 'get'>): string {
 
 /** True when the string names a timezone the runtime knows. */
 export function isValidTimezone(timezone: string): boolean {
+	// A zone name, not an offset: Intl takes "+05:30", but Postgres reads a bare
+	// offset with the sign flipped (POSIX), so days would land 11 hours off.
+	if (!/^[A-Za-z]/.test(timezone)) return false;
 	try {
 		// A validity probe, not display formatting.
 		// eslint-disable-next-line no-restricted-syntax

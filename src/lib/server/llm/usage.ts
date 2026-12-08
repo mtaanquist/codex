@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { WEB_SEARCH_FEE_USD, type TokenPrice } from '../../assistant-cost.ts';
 import type { Database } from '../auth.ts';
 import { assistantUsage } from '../db/schema.ts';
@@ -137,14 +137,28 @@ export type UsageSummary = {
 };
 
 export const USAGE_PAGE_SIZE = 50;
-const TOTALS_DAYS = 30;
+export const USAGE_TOTALS_DAYS = 30;
+
+// The usage log holds two kinds of request, listed apart on the Usage page:
+// the Assistant's own (every role but embeddings) and the embeddings model's
+// (indexing and search by meaning, role 'embeddings').
+export type UsageKind = 'assistant' | 'embeddings';
+export const EMBEDDINGS_ROLE = 'embeddings';
+
+function kindFilter(kind: UsageKind) {
+	return kind === 'embeddings'
+		? eq(assistantUsage.role, EMBEDDINGS_ROLE)
+		: ne(assistantUsage.role, EMBEDDINGS_ROLE);
+}
 
 export async function recentAssistantUsage(
 	db: Database,
 	userId: string,
-	page = 0
+	page = 0,
+	kind: UsageKind = 'assistant'
 ): Promise<UsageSummary> {
 	const safePage = pageIndex(page);
+	const ofKind = kindFilter(kind);
 	// Fetch one row past the page to learn whether an older page exists.
 	const rows = await db
 		.select({
@@ -163,13 +177,13 @@ export async function recentAssistantUsage(
 			createdAt: assistantUsage.createdAt
 		})
 		.from(assistantUsage)
-		.where(eq(assistantUsage.userId, userId))
-		.orderBy(desc(assistantUsage.createdAt))
+		.where(and(eq(assistantUsage.userId, userId), ofKind))
+		.orderBy(desc(assistantUsage.createdAt), desc(assistantUsage.id))
 		.limit(USAGE_PAGE_SIZE + 1)
 		.offset(safePage * USAGE_PAGE_SIZE);
 	const recent = rows.slice(0, USAGE_PAGE_SIZE);
 
-	const since = new Date(Date.now() - TOTALS_DAYS * 24 * 60 * 60 * 1000);
+	const since = new Date(Date.now() - USAGE_TOTALS_DAYS * 24 * 60 * 60 * 1000);
 	const [totals] = await db
 		.select({
 			requests: sql<number>`count(*)::int`,
@@ -179,7 +193,7 @@ export async function recentAssistantUsage(
 			webSearchRequests: sql<number>`coalesce(sum(${assistantUsage.webSearchRequests}), 0)::float8`
 		})
 		.from(assistantUsage)
-		.where(and(eq(assistantUsage.userId, userId), gte(assistantUsage.createdAt, since)));
+		.where(and(eq(assistantUsage.userId, userId), ofKind, gte(assistantUsage.createdAt, since)));
 
 	// Sums are float8, not int: thirty days of tokens can pass 2^31, and float8
 	// holds whole numbers exactly far beyond that and reaches here as a number.
@@ -200,7 +214,7 @@ export async function recentAssistantUsage(
 			unreported: sql<number>`(count(*) filter (where ${assistantUsage.promptTokens} is null and ${assistantUsage.completionTokens} is null))::int`
 		})
 		.from(assistantUsage)
-		.where(and(eq(assistantUsage.userId, userId), gte(assistantUsage.createdAt, since)))
+		.where(and(eq(assistantUsage.userId, userId), ofKind, gte(assistantUsage.createdAt, since)))
 		.groupBy(assistantUsage.model, assistantUsage.provider, assistantUsage.price);
 
 	return {

@@ -7,7 +7,8 @@ import {
 	EMBEDDINGS_INDEX_QUEUE,
 	embeddingsSendOptions,
 	NARRATION_QUEUE,
-	NOTIFICATION_DIGEST_QUEUE
+	NOTIFICATION_DIGEST_QUEUE,
+	universeIndexSendOptions
 } from '../lib/server/queues.ts';
 import * as schema from '../lib/server/db/schema.ts';
 import type { Database } from '../lib/server/auth.ts';
@@ -94,8 +95,12 @@ import {
 	indexStopReason,
 	MODEL_CHANGED_MESSAGE,
 	reopenEmbeddingIndex,
+	autoIndexHeldBack,
+	AUTO_INDEX_GONE,
+	startAutoIndex,
 	storiesBehindIndex,
 	storyIndexStamp,
+	universesToAutoIndex,
 	type IndexResult
 } from '../lib/server/llm/embeddings/scene-index.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
@@ -148,6 +153,9 @@ export type AssistantReviewData = {
 	categories?: ReviewCategory[];
 	mode?: 'full' | 'continuity';
 	patterns?: PatternScope;
+	// The writer chose to read every scene rather than carry on from a stopped
+	// run; left out (carry on) for every other caller.
+	startOver?: true;
 };
 
 export type AssistantSummariesData = { userId: string; storyId: string };
@@ -171,6 +179,8 @@ export type EmbeddingsIndexData = {
 	storyId?: string;
 	// Absent price: a job queued before the price was recorded.
 	expect?: { model: string; server: string; price?: number | null };
+	// A first index started on its own (see AutoIndexJob in scene-index.ts).
+	autoClaimedAt?: string;
 };
 
 // A chapter (chapterId) or a whole story narrated ahead of time, with the
@@ -778,6 +788,26 @@ export function createHandlers(deps: WorkerDeps) {
 						logEvent('info', 'embeddings.upkeep_handed_back', { userId, storyId });
 					}
 				} else if (universeId && (await embeddingIndexFor(db, userId, universeId))) {
+					const { autoClaimedAt } = job.data;
+					const heldBack = autoClaimedAt
+						? await autoIndexHeldBack(db, { userId, universeId, autoClaimedAt, expect })
+						: null;
+					// A row that is back means the writer selected Index just after
+					// the read, and their job joined this one: it runs as theirs.
+					// Checked again here to narrow that window; see assistant.md.
+					const stop =
+						heldBack === AUTO_INDEX_GONE
+							? !(await embeddingIndexFor(db, userId, universeId))
+							: heldBack !== null;
+					if (heldBack && stop) {
+						logEvent('info', 'embeddings.auto_index_held_back', {
+							userId,
+							universeId,
+							reason: heldBack
+						});
+						await boss.complete(job.name, job.id, { failed: true, reason: heldBack });
+						continue;
+					}
 					result = await withJobRunSignal(boss, job, (signal) =>
 						services.indexScenes(db, {
 							userId,
@@ -938,7 +968,10 @@ export function createHandlers(deps: WorkerDeps) {
 
 		// Backstop for upkeep that was dropped (a save during a run, a failed
 		// enqueue, a restored scene): queues each story whose kept-current index
-		// has fallen behind.
+		// has fallen behind. Also starts the first index of each universe that
+		// has text and no index yet, for writers with embeddings ready (see
+		// startAutoIndex): a first scene, embeddings just set up, or an import
+		// whose own start was missed.
 		async reconcileEmbeddings() {
 			const behind = await storiesBehindIndex(db);
 			for (const { userId, storyId } of behind) {
@@ -949,6 +982,25 @@ export function createHandlers(deps: WorkerDeps) {
 				);
 			}
 			if (behind.length > 0) logEvent('info', 'embeddings.reconcile', { stories: behind.length });
+			// One universe that fails does not hold up the rest.
+			for (const { userId, universeId } of await universesToAutoIndex(db)) {
+				try {
+					await startAutoIndex(db, userId, universeId, async (data) => {
+						const id = await boss.send(
+							EMBEDDINGS_INDEX_QUEUE,
+							data,
+							universeIndexSendOptions(userId, universeId)
+						);
+						return id ?? 'coalesced';
+					});
+				} catch (error) {
+					logEvent('error', 'embeddings.auto_index_failed', {
+						userId,
+						universeId,
+						...errorFields(error)
+					});
+				}
+			}
 		},
 
 		// Generates the stored export files (markdown zip, EPUB, PDF) for a freshly
@@ -1163,6 +1215,8 @@ export function createHandlers(deps: WorkerDeps) {
 							chapterId,
 							categories,
 							patterns,
+							// Only a literal true starts over; anything else carries on.
+							startOver: job.data.startOver === true,
 							jobId: job.id,
 							signal
 						})

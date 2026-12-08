@@ -22,7 +22,7 @@
 </script>
 
 <div class="admin-head">
-	<p class="admin-eyebrow">Account</p>
+	<p class="admin-eyebrow">Appearance</p>
 	<h1 class="admin-title">Editor</h1>
 	<p class="admin-lede">How the writing area looks, and how the editor helps while you type.</p>
 </div>
@@ -103,8 +103,7 @@
 
 <div class="admin-block">
 	<div class="admin-block-head">
-		<h2 class="admin-block-title">Editor behavior</h2>
-		<p class="admin-block-sub">How the editor helps while you type.</p>
+		<h2 class="admin-block-title">Editor behaviour</h2>
 	</div>
 	<div class="settings-group">
 		<form

@@ -353,6 +353,12 @@ export const stories = pgTable(
 		// null means none. Progress shows on Insights.
 		targetWords: integer('target_words'),
 		deadline: date('deadline'),
+		// Where the writer last was: the scene open in the editor and the caret
+		// offset in its text, so the story reopens there. No foreign key: a
+		// stale id (the scene trashed or deleted) is checked on read and falls
+		// back to the scene edited last. Writing these leaves updated_at alone.
+		lastSceneId: uuid('last_scene_id'),
+		lastSceneOffset: integer('last_scene_offset'),
 		// Set when the story is moved to the trash; the worker purges it once
 		// the restore window passes. A trashed story frees its slug.
 		deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -1815,7 +1821,7 @@ export const assistantChatSummaries = pgTable(
 // One row per request the gateway sent to the writer's LLM endpoint: which
 // surface asked, which provider and model answered, and the token counts the
 // endpoint reported (null when it reported none). Metadata only; the prompt text itself
-// is never stored. Feeds the usage log on the account Assistant page.
+// is never stored. Feeds the account Usage page.
 export const assistantUsage = pgTable(
 	'assistant_usage',
 	{
@@ -2007,6 +2013,18 @@ export type ReviewRunState = {
 	// were recorded.
 	reviewedAt?: Record<string, string>;
 	failedScenes?: string[];
+	// How many passes each unfinished scene has had that stopped on the tool
+	// budget. Such a scene stays out of completed and is reviewed again from its
+	// staged notes, up to a bound (see MAX_BUDGET_PASSES in scene-review.ts). A
+	// scene whose later pass failed keeps its count too, so the continuation
+	// that reviews it again stays under the bound.
+	budgetStops?: Record<string, number>;
+	// When the first pass of a scene's run of stopped passes read it (ISO
+	// time). Kept when an edit starts the count over, so the fresh pass is still
+	// shown the notes from those passes the writer turned down; dropped once a
+	// pass on the scene finishes without a stop. Absent on older rows, which
+	// fall back to reviewedAt.
+	stopSequenceStart?: Record<string, string>;
 };
 
 // The progress of one queued review, keyed by its pg-boss job id: what the

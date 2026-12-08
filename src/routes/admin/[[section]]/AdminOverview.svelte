@@ -74,11 +74,11 @@
 <div class="admin-head">
 	<div class="admin-head-top">
 		<div>
-			<p class="admin-eyebrow">Instance</p>
+			<p class="admin-eyebrow">Site</p>
 			<h1 class="admin-title">Overview</h1>
 		</div>
 	</div>
-	<p class="admin-lede">Everything on this Codex instance, at a glance.</p>
+	<p class="admin-lede">Everything on this Codex site, at a glance.</p>
 </div>
 
 <div class="admin-block">

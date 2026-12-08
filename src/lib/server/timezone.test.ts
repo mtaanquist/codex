@@ -22,5 +22,9 @@ describe('isValidTimezone', () => {
 		expect(isValidTimezone('UTC')).toBe(true);
 		expect(isValidTimezone('Not/AZone')).toBe(false);
 		expect(isValidTimezone('')).toBe(false);
+		// Offsets are refused: Postgres reads them with the sign flipped.
+		expect(isValidTimezone('+05:30')).toBe(false);
+		expect(isValidTimezone('-08:00')).toBe(false);
+		expect(isValidTimezone('Etc/GMT+5')).toBe(true);
 	});
 });

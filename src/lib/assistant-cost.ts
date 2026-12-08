@@ -1,6 +1,6 @@
 // What a request costs, from its token counts and a per-token price. The one
 // place the cache rates live: the spend meter, the review estimate, and the
-// usage list on the account page all price through here.
+// account Usage page all price through here.
 
 // cacheRead is what a token read from the prompt cache costs, where the
 // endpoint reports it per model (OpenRouter's discovery does); without it the

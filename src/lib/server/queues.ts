@@ -118,3 +118,10 @@ export function embeddingsSendOptions(userId: string) {
 		group: { id: userId }
 	};
 }
+
+// A universe's full index, the writer's or one started on its own: the
+// singleton key holds one unfinished index per universe (the queue is
+// exclusive, so the key does hold).
+export function universeIndexSendOptions(userId: string, universeId: string) {
+	return { singletonKey: `universe:${userId}:${universeId}`, ...embeddingsSendOptions(userId) };
+}

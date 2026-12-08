@@ -1,6 +1,6 @@
 {
-	"id": "178b6081-06f6-48d8-beab-6175354ce4da",
-	"prevId": "fa2d19b7-18da-491b-8790-92c64231f847",
+	"id": "fa2d19b7-18da-491b-8790-92c64231f847",
+	"prevId": "a44d714e-245c-4f7f-a65c-a569ff39ea3a",
 	"version": "7",
 	"dialect": "postgresql",
 	"tables": {
@@ -7391,13 +7391,6 @@
 					"notNull": true,
 					"default": "'{}'::jsonb"
 				},
-				"voice_config": {
-					"name": "voice_config",
-					"type": "jsonb",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "'{}'::jsonb"
-				},
 				"preferences": {
 					"name": "preferences",
 					"type": "jsonb",
@@ -7421,6 +7414,18 @@
 				"deadline": {
 					"name": "deadline",
 					"type": "date",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"last_scene_id": {
+					"name": "last_scene_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"last_scene_offset": {
+					"name": "last_scene_offset",
+					"type": "integer",
 					"primaryKey": false,
 					"notNull": false
 				},
@@ -7943,13 +7948,6 @@
 				},
 				"llm_config": {
 					"name": "llm_config",
-					"type": "jsonb",
-					"primaryKey": false,
-					"notNull": true,
-					"default": "'{}'::jsonb"
-				},
-				"voice_config": {
-					"name": "voice_config",
 					"type": "jsonb",
 					"primaryKey": false,
 					"notNull": true,

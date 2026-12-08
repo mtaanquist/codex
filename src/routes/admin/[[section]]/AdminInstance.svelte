@@ -23,14 +23,14 @@
 
 <div class="admin-head">
 	<p class="admin-eyebrow">Configuration</p>
-	<h1 class="admin-title">Instance</h1>
+	<h1 class="admin-title">Site settings</h1>
 	<p class="admin-lede">What visitors see before they sign in, and how this Codex sends email.</p>
 </div>
 
 <div class="admin-block">
 	<div class="admin-block-head">
 		<div>
-			<h2 class="admin-block-title">Type</h2>
+			<h2 class="admin-block-title">Site type</h2>
 			<p class="admin-block-sub">
 				Changes only the front page that visitors see before they sign in. Who can get an account is
 				set under Users &amp; access, in Sign-up.

@@ -4,11 +4,12 @@ import {
 	requireAssistantStory,
 	requireAssistantUniverse
 } from '#lib/server/llm/assistant-route';
-import { queueAssistantReview, runningJobTitle } from '#lib/server/jobs';
+import { listRunningAssistantJobs, queueAssistantReview, runningJobTitle } from '#lib/server/jobs';
 import { parseCategories, parsePatternScope, runPatternScope } from '#lib/review-shape';
 import { db } from '#lib/server/db';
 import { estimateStoryReview, wholeBookCheck } from '#lib/server/llm/estimate';
 import { AssistantDisabledError } from '#lib/server/llm/gateway';
+import { overlappingReviews } from '#lib/server/review-overlap';
 
 // Queues a background Assistant review (it fans over many scenes, too long for a
 // request). The owner is notified when it finishes, and the response carries the
@@ -27,6 +28,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		mode?: unknown;
 		estimate?: unknown;
 		wholeBook?: unknown;
+		startOver?: unknown;
 	}>(request, locals);
 	const mode = payload.mode === 'continuity' ? 'continuity' : 'full';
 
@@ -50,15 +52,28 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			error(400, 'An estimate is not available for this review type.');
 		}
 		const story = await requireAssistantStory(userId, payload.storyId);
+		const chapterId = typeof payload.chapterId === 'string' ? payload.chapterId : undefined;
+		const categories = parseCategories(payload.categories);
+		const patterns = parsePatternScope(payload.patterns);
 		try {
 			const estimate = await estimateStoryReview(db, {
 				userId,
 				storyId: story.id,
-				chapterId: typeof payload.chapterId === 'string' ? payload.chapterId : undefined,
-				categories: parseCategories(payload.categories),
-				patterns: parsePatternScope(payload.patterns)
+				chapterId,
+				categories,
+				patterns,
+				startOver: payload.startOver === true
 			});
-			return new Response(JSON.stringify(estimate), {
+			// The writer's reviews already queued or running over the same ground,
+			// for the window to warn about before starting another.
+			const running = overlappingReviews(await listRunningAssistantJobs(userId), {
+				storyId: story.id,
+				universeId: story.universeId,
+				chapterId,
+				categories,
+				patterns: runPatternScope(categories, patterns, chapterId)
+			});
+			return new Response(JSON.stringify({ ...estimate, ...(running.length ? { running } : {}) }), {
 				headers: { 'content-type': 'application/json' }
 			});
 		} catch (err) {
@@ -96,7 +111,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			storyId: story.id,
 			chapterId,
 			categories,
-			...(patterns ? { patterns } : {})
+			...(patterns ? { patterns } : {}),
+			// Carrying on from a stopped run is the default; only a literal true
+			// from the review window starts over.
+			...(payload.startOver === true ? { startOver: true as const } : {})
 		});
 	}
 	if (jobId === 'coalesced') {

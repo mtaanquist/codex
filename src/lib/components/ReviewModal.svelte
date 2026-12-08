@@ -125,6 +125,12 @@
 		// checked, so the run can stop sooner, which the note says.
 		overCap?: true;
 		overCapAt?: 'scene' | 'continuity' | 'habits';
+		// A review over the same scope stopped at the spend cap; read of total
+		// scenes are done, and the run carries on from it unless started over.
+		carryOn?: { read: number; total: number };
+		// The writer's reviews already queued or running over the same ground.
+		// same: exactly this review, which the queue will not start twice.
+		running?: { title: string; areas: string; same: boolean }[];
 	};
 
 	// Where a review held at the cap stops, in the names the options carry.
@@ -189,12 +195,27 @@
 	const warned = $derived(
 		estimate?.estCostUsd !== undefined && overLimit(estimate.estCostUsd, estimate.warnUsd)
 	);
+	// Carry on from a review over the same scope that stopped at the spend cap.
+	// Only offered when the estimate reports one; unticked starts over.
+	let carryOn = $state(true);
+	const running = $derived(estimate?.running ?? []);
+	const runningSame = $derived(running.find((r) => r.same) ?? null);
+	// Bumped by every reset of the confirm step, so an estimate request still in
+	// flight from before it (the first one, or a carry-on refresh) is dropped
+	// rather than landing on a later opening or scope.
+	let estimateToken = 0;
+
+	function resetEstimate() {
+		estimateToken += 1;
+		estimate = null;
+		estimating = false;
+		carryOn = true;
+	}
 
 	function close() {
 		runToken += 1;
 		progress = null;
-		estimate = null;
-		estimating = false;
+		resetEstimate();
 		closeReviewModal();
 	}
 
@@ -258,8 +279,7 @@
 			checkedFor = null;
 			runToken += 1;
 			progress = null;
-			estimate = null;
-			estimating = false;
+			resetEstimate();
 		}
 		lastOpen = reviewModal.open;
 	});
@@ -296,38 +316,61 @@
 			);
 			return;
 		}
+		resetEstimate();
+		const token = estimateToken;
 		estimating = true;
 		try {
-			const response = await fetch('/api/assistant/review-job', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({
-					storyId,
-					chapterId: level === 'chapter' ? chapterId : undefined,
-					categories,
-					patterns,
-					estimate: true
-				})
-			});
-			if (!response.ok) throw new Error(`estimate failed: ${response.status}`);
-			const body: unknown = await response.json();
-			if (isEstimate(body)) {
+			const body = await fetchEstimate(false);
+			if (token !== estimateToken) return;
+			estimating = false;
+			if (body) {
 				estimate = body;
-				estimating = false;
 				return;
 			}
-			estimating = false;
 		} catch (err) {
+			if (token !== estimateToken) return;
 			console.warn('review estimate unavailable, starting the review anyway:', err);
 			estimating = false;
 		}
 		await run();
 	}
 
+	async function fetchEstimate(startOver: boolean): Promise<Estimate | null> {
+		const response = await fetch('/api/assistant/review-job', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				storyId,
+				chapterId: level === 'chapter' ? chapterId : undefined,
+				categories,
+				patterns,
+				startOver,
+				estimate: true
+			})
+		});
+		if (!response.ok) throw new Error(`estimate failed: ${response.status}`);
+		const body: unknown = await response.json();
+		return isEstimate(body) ? body : null;
+	}
+
+	// The figures follow the carry-on choice: carrying on reads fewer scenes.
+	// A refresh that fails keeps the figures shown; the choice still applies.
+	async function setCarryOn(next: boolean) {
+		carryOn = next;
+		const token = ++estimateToken;
+		try {
+			const body = await fetchEstimate(!next);
+			if (body && token === estimateToken && estimate) estimate = body;
+		} catch (err) {
+			console.warn('review estimate refresh failed:', err);
+		}
+	}
+
 	async function run() {
 		// A chapter or story pass runs in the background: the modal turns into a
 		// progress panel over it until the writer closes it.
-		estimate = null;
+		const startOver = !!estimate?.carryOn && !carryOn;
+		resetEstimate();
 		runToken += 1;
 		const token = runToken;
 		progress = { state: 'running' };
@@ -352,6 +395,7 @@
 				chapterId,
 				categories,
 				patterns,
+				startOver,
 				label: chapterInLabel(chapter),
 				reviewHref,
 				onJobId
@@ -361,6 +405,7 @@
 				storyId,
 				categories,
 				patterns,
+				startOver,
 				label: 'your story',
 				reviewHref,
 				onJobId
@@ -469,12 +514,55 @@
 						{/if}
 					</div>
 				{:else if estimate}
+					{#if runningSame}
+						<div class="rm-running" role="status">
+							<p class="rm-phase">This review is already running or waiting to start.</p>
+							<p class="rm-note">
+								"{runningSame.title}", checking {runningSame.areas}. Starting it again adds nothing.
+								The card in the bottom corner shows how it is going.
+							</p>
+						</div>
+					{:else if running.length}
+						<div class="rm-running" role="status">
+							<p class="rm-phase">
+								{running.length === 1
+									? 'A review that covers some of the same scenes is already running or waiting to start.'
+									: 'Reviews that cover some of the same scenes are already running or waiting to start.'}
+							</p>
+							<ul class="rm-lines">
+								{#each running as other, i (i)}
+									<li>"{other.title}", checking {other.areas}</li>
+								{/each}
+							</ul>
+							<p class="rm-note">
+								Go back to change what to review, or start anyway to run both. Both may leave notes
+								on the same scenes.
+							</p>
+						</div>
+					{/if}
 					<div class="rm-confirm" class:rm-warn={warned}>
 						<p class="rm-phase">
 							{estimate.scenes} scene{estimate.scenes === 1 ? '' : 's'} to review, about {formatNumber(
 								estimate.estTokens
 							)} tokens to send.
 						</p>
+						{#if estimate.carryOn && !runningSame}
+							<label class="choice rm-carry">
+								<input
+									type="checkbox"
+									checked={carryOn}
+									onchange={(event) => setCarryOn(event.currentTarget.checked)}
+									aria-describedby="rm-carry-hint"
+								/>
+								<span>
+									Carry on from the review that stopped ({estimate.carryOn.read} of {estimate
+										.carryOn.total} scenes read)
+									<span class="choice-hint" id="rm-carry-hint">
+										Untick to start over and read every scene again.
+									</span>
+								</span>
+							</label>
+						{/if}
 						{#if estimate.wholeBook === 'chapters'}
 							<p class="rm-note">
 								The book is too long for your model to read at once, so it is read chapter by
@@ -615,12 +703,14 @@
 				{#if progress}
 					<button class="btn btn-sm btn-primary" type="button" onclick={close}>Close</button>
 				{:else if estimate}
-					<button class="btn btn-sm btn-secondary" type="button" onclick={() => (estimate = null)}>
+					<button class="btn btn-sm btn-secondary" type="button" onclick={resetEstimate}>
 						Back
 					</button>
-					<button class="btn btn-sm btn-primary" type="button" onclick={run}>
-						{warned ? 'Start anyway' : 'Start review'}
-					</button>
+					{#if !runningSame}
+						<button class="btn btn-sm btn-primary" type="button" onclick={run}>
+							{warned || running.length ? 'Start anyway' : 'Start review'}
+						</button>
+					{/if}
 				{:else}
 					<button class="btn btn-sm btn-secondary" type="button" onclick={close}>Cancel</button>
 					<button
@@ -668,6 +758,18 @@
 	}
 	.rm-confirm.rm-warn .rm-phase {
 		font-weight: 600;
+	}
+	/* A review already running over the same ground: a standing notice above
+	   the figures, in the colours of the shared warning banner. */
+	.rm-running {
+		margin-bottom: 12px;
+		padding: 12px 14px;
+		border: 1px solid color-mix(in oklab, var(--status-draft) 32%, transparent);
+		border-radius: var(--radius-sm);
+		background: color-mix(in oklab, var(--status-draft) 12%, transparent);
+	}
+	.rm-carry {
+		margin-top: 10px;
 	}
 	.rm-phase {
 		margin: 0;
