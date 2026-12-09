@@ -39,6 +39,7 @@ const {
 	decideSuggestion,
 	followUpExists,
 	getOwnNote,
+	listOwnNotes,
 	listSuggestions,
 	placeAcceptedEdit,
 	reopenRejectedSuggestion,
@@ -547,6 +548,24 @@ describe('reopening an edit that was put back', () => {
 		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
 	});
 
+	it('refuses a reopen when the scene goes to the trash while it waits', async () => {
+		const id = await stage('quick', 'swift');
+		await decideSuggestion(db, authorId, storyId, id, false);
+		const holder = await pool.connect();
+		try {
+			await holder.query('begin');
+			await holder.query('select id from scenes where id = $1 for update', [sceneId]);
+			const reopen = reopenRejectedSuggestion(db, authorId, storyId, id);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await holder.query('update scenes set deleted_at = now() where id = $1', [sceneId]);
+			await holder.query('commit');
+			expect(await reopen).toEqual({ ok: false, reason: SCENE_IN_TRASH });
+		} finally {
+			holder.release();
+		}
+		expect((await row(id)).status).toBe('rejected');
+	});
+
 	it('reopens only one of two overlapping edits reopened at once', async () => {
 		const first = await stage('quick brown', 'swift tan');
 		const second = await stage('brown', 'tan');
@@ -628,6 +647,14 @@ describe('follow-ups of an edit that was put back', () => {
 			id: turnedDown.suggestionId,
 			status: 'rejected',
 			withdrawn: undefined
+		});
+		// The listing counts the withdrawn one apart from the writer's rejections.
+		const listed = await listOwnNotes(db, storyId, { assistant: true });
+		expect(listed.notes.find((entry) => entry.id === note)?.edits).toEqual({
+			pending: 0,
+			accepted: 1,
+			rejected: 1,
+			withdrawn: 1
 		});
 	});
 

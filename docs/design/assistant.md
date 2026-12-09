@@ -1717,7 +1717,8 @@ changed it on accept; for a rejected edit, what was proposed, also when it was
 put back while the writer's wording was in the text) and the paragraph as the
 scene has it now. A rejected follow-up that an undo of the edit it follows
 withdrew carries `withdrawn: true`, so the caller does not read it as the
-writer turning it down. A guest
+writer turning it down; the listing counts such edits as `withdrawn`, apart
+from `rejected`. A guest
 reviewer's comments and another program's replies are left out.
 `writerRepliedLast` in the listing marks a note the writer wrote last on. With
 `reply_in_thread` and `update_suggestion` this is how an app talks an edit

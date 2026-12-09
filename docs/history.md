@@ -28,8 +28,10 @@ follow-up" step, which found the cycle before the fix. A reopen now checks
 for an overlapping waiting edit inside its transaction under the scene's
 revision lock (the one staging, accepting and saving take), against the
 body read under it. `get_review_note` marks a withdrawn follow-up with
-`withdrawn: true`; the Assistant's listing view carries the same optional
-flag.
+`withdrawn: true` (the flag sits on `SuggestionView`, from
+`listSuggestions`), and `list_review_notes` counts withdrawn follow-ups apart
+from rejected ones. A reopen whose scene went to the trash while it waited
+for the lock is refused.
 
 Reopen and undo, staging review round 2 (2026-12-08,
 `fix/copyedit-round2-reopen` into `staging/assistant-copyedit`, #2317 to

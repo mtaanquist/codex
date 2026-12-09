@@ -1678,8 +1678,9 @@ export type OwnNoteSummary = {
 	opening: string;
 	resolved: boolean;
 	createdAt: Date;
-	// The edits linked to the note, by what the writer has decided.
-	edits: { pending: number; accepted: number; rejected: number };
+	// The edits linked to the note, by what the writer has decided. withdrawn
+	// counts the follow-ups an undo took back, which are not in rejected.
+	edits: { pending: number; accepted: number; rejected: number; withdrawn: number };
 	// The writer wrote last, on the note or on one of its edits.
 	writerRepliedLast: boolean;
 };
@@ -1756,7 +1757,8 @@ export async function listOwnNotes(
 				.select({
 					id: reviewSuggestions.id,
 					noteId: reviewSuggestions.patternThreadId,
-					status: reviewSuggestions.status
+					status: reviewSuggestions.status,
+					withdrawn: sql<boolean>`${withdrawnFollowUp()}`
 				})
 				.from(reviewSuggestions)
 				.where(inArray(reviewSuggestions.patternThreadId, noteIds))
@@ -1782,11 +1784,11 @@ export async function listOwnNotes(
 
 	return {
 		notes: notes.map((note) => {
-			const edits = { pending: 0, accepted: 0, rejected: 0 };
+			const edits = { pending: 0, accepted: 0, rejected: 0, withdrawn: 0 };
 			let editWaiting = false;
 			for (const edit of linked) {
 				if (edit.noteId !== note.id) continue;
-				edits[edit.status] += 1;
+				edits[edit.withdrawn ? 'withdrawn' : edit.status] += 1;
 				if (waiting.has(edit.id)) editWaiting = true;
 			}
 			return {
@@ -2544,10 +2546,13 @@ export async function reopenRejectedSuggestion(
 		// accepting an edit and saving the scene also take, so two reopens from
 		// two tabs cannot both pass it.
 		await sceneRevisionLock(tx, row.suggestion.sceneId);
+		// A trash, or a delete for good, may have landed before the lock.
 		const [scene] = await tx
-			.select({ bodyMd: scenes.bodyMd })
+			.select({ bodyMd: scenes.bodyMd, deletedAt: scenes.deletedAt })
 			.from(scenes)
 			.where(eq(scenes.id, row.suggestion.sceneId));
+		if (!scene) return { ok: false, reason: 'That suggestion does not exist.' };
+		if (scene.deletedAt) return { ok: false, reason: SCENE_IN_TRASH };
 		if (await overlapsPending(tx, { ...row, currentBody: scene.bodyMd })) {
 			return { ok: false, reason: REOPEN_OVERLAPS };
 		}
