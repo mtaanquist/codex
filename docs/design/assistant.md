@@ -1728,7 +1728,10 @@ withdrew carries `withdrawn: true`, so the caller does not read it as the
 writer turning it down; the listing counts such edits as `withdrawn`, apart
 from `rejected`. A guest
 reviewer's comments and another program's replies are left out.
-`writerRepliedLast` in the listing marks a note the writer wrote last on. With
+`writerRepliedLast` in the listing marks a note the writer wrote last on, on
+the note or under one of the caller's own edits. Talk under an edit someone
+else linked to the note (the Assistant's follow-up on an app's note) is left
+out of it, and such an edit comes back with `yours: false` and no thread. With
 `reply_in_thread` and `update_suggestion` this is how an app talks an edit
 over with the writer before they decide, as an editor would.
 

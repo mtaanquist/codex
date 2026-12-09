@@ -402,6 +402,13 @@ export function buildReviewMessage(
 			'Do not repeat or rephrase them, and do not leave a new note on a passage an open note already covers. Leave only observations that are genuinely new. If a passage you flagged has since been revised and now reads well, you may say so briefly. If you have nothing new to add, leave no notes.'
 		);
 	}
+	// An open edit or observation answers a different question from a fact
+	// query, so on a mixed pass it is no reason to skip one on the same passage.
+	if (prior.length > 0 && !commentsOnly && categories.includes('queries')) {
+		lines.push(
+			'A fact query may still go on a passage another open note covers, unless an open query already asks the same thing.'
+		);
+	}
 	if (turnedDown.length > 0) {
 		lines.push(
 			'The writer rejected or resolved these notes from your earlier passes on this scene. Do not raise them again, in these or other words:',
@@ -789,6 +796,9 @@ export function buildRereadMessage(input: {
 		`You are re-reading a passage of the scene "${title}" (id: ${input.sceneId}) after a fix from one of your pattern notes was accepted.`,
 		...[
 			languageRule(input.language ?? NO_LANGUAGE),
+			// The sheet itself stays out to keep the reread small; the note names
+			// a sheet spelling when that is what it fixes.
+			styleSheetOverrideLine(input.preferences ?? NO_PREFERENCES, 'the pattern note'),
 			// The follow-up it may stage is new text, so it keeps to the house style.
 			houseStyleLine(input.preferences ?? NO_PREFERENCES, 'write'),
 			contentLimitsLine(input.preferences ?? NO_PREFERENCES, 'write')

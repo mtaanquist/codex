@@ -2751,6 +2751,32 @@ describe('list_review_notes', () => {
 		expect(await flagged()).toEqual([true, true]);
 	});
 
+	it('does not wait on the app for talk under the Assistants edit on its note (#2386)', async () => {
+		await setBody(alice, PARAGRAPHS);
+		const noteId = await patternNote(alice);
+		const start = PARAGRAPHS.indexOf('far');
+		const assistants = await createSuggestion(db, {
+			storyId: alice.storyId,
+			sceneId: alice.sceneId,
+			author: { assistant: true },
+			range: { start, end: start + 3 },
+			replacement: 'near',
+			patternThreadId: noteId
+		});
+		if (!assistants.ok) throw new Error(assistants.reason);
+		await writerSays(alice, await discussionOf(alice, assistants.suggestionId), 'Why near?');
+		expect((await listed()).notes[0]).toMatchObject({ id: noteId, writerRepliedLast: false });
+
+		const got = JSON.parse(
+			(await call(alice, 'get_review_note', { universeId: alice.universeId, noteId })).text
+		) as { edits: { id: string; yours: boolean; threadId: string | null; replies: unknown[] }[] };
+		expect(got.edits.find((edit) => edit.id === assistants.suggestionId)).toMatchObject({
+			yours: false,
+			threadId: null,
+			replies: []
+		});
+	});
+
 	it('finds no story that is another writers, muted, in the trash or missing', async () => {
 		await expectNoUniverse('list_review_notes', { storyId: alice.storyId });
 		await comment(bob);

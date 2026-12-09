@@ -4,6 +4,7 @@
 // with no I/O so it unit-tests directly. The author colours are derived, not
 // stored: owner and assistant get fixed tints, guests hash their name through
 // the same palette the plan sidebar uses.
+import type { ActionResult } from '$app/forms';
 import { entityColor } from './entity-color';
 
 export type ReviewFilter = 'all' | 'comments' | 'suggestions' | 'resolved';
@@ -626,4 +627,30 @@ export function bulkDecisionNote(
 	const reasons = [...new Set(failedReasons.filter((r) => r.trim()))];
 	const why = reasons.length > 0 ? ` ${reasons.join(' ')}` : '';
 	return `${done} ${editCount(failedReasons.length)} could not be ${verb}.${why}`;
+}
+
+// What the reply box says when a reply did not go through, or null when it
+// did. A failure keeps the typed text, so the writer can fix it and send again.
+export const REPLY_NOT_SENT =
+	'Your reply may not have been sent. Check your connection and try again.';
+export function replyFailure(result: ActionResult): string | null {
+	if (result.type === 'success' || result.type === 'redirect') return null;
+	if (result.type === 'failure' && typeof result.data?.message === 'string') {
+		return result.data.message;
+	}
+	return REPLY_NOT_SENT;
+}
+
+// Whether putting back edit id would lose wording the writer typed on a
+// follow-up still waiting on it: the undo withdraws that follow-up for good.
+export function followUpWithDraft(
+	id: string,
+	edits: readonly { id: string; followsId: string | null; status: string }[],
+	drafts: ReadonlyMap<string, { text: string; from: string }>
+): boolean {
+	return edits.some((edit) => {
+		if (edit.followsId !== id || edit.status !== 'pending') return false;
+		const draft = drafts.get(edit.id);
+		return draft !== undefined && draft.text !== draft.from;
+	});
 }

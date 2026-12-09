@@ -36,6 +36,19 @@ export function excerptAround(body: string, anchor: { start: number; end: number
 	return `${head}${body.slice(from, to)}${tail}`;
 }
 
+// The passage around an edit under discussion. A decided edit that left
+// nothing to mark (an accepted deletion, wording changed since) has no
+// anchor, so it is centred on where it was; one that cannot be placed at all
+// is said to be gone, never stood in for by the scene's opening.
+export function editExcerpt(
+	body: string,
+	edit: { anchor: { start: number; end: number } | null; position: number | null }
+): string {
+	const spot =
+		edit.anchor ?? (edit.position === null ? null : { start: edit.position, end: edit.position });
+	return spot ? excerptAround(body, spot) : '(The passage can no longer be found in the scene.)';
+}
+
 // Reviewer comments (and guest display names) are untrusted: a body or a name
 // could try to pose as transcript structure or carry injected instructions.
 // Bodies are block-quoted like foldReference does for chat references; names

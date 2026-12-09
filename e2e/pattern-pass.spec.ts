@@ -3,6 +3,7 @@ import pg from 'pg';
 import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { confirmPrompt } from './confirm';
 
 // #1132: an Assistant pattern note with edits in two scenes. The author works
 // through it from the note's card: an accept over unsaved typing in the marked
@@ -493,6 +494,96 @@ test('a later edit can be worked first, and a rejected one reopened', async ({ p
 	await expect
 		.poll(() => sceneBodies(name))
 		.toEqual(['Kara crossed the ford.', 'Kara looked back.']);
+});
+
+// #2389: putting back an edit withdraws the follow-up waiting on it for good,
+// so wording typed on that follow-up is not lost without asking.
+test('putting back an edit asks first when its follow-up has typed wording', async ({ page }) => {
+	const { name, storyPath } = await openNote(page);
+	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	await note.getByRole('button', { name: 'Work through this (2)' }).click();
+	const pass = page.locator('.review-panel');
+	await pass.getByRole('button', { name: 'Accept', exact: true }).click();
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['Kara crossed the ford.', 'The elf looked back.']);
+
+	// A follow-up to the accepted edit, as the re-read would stage it.
+	let sceneId: string;
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
+	try {
+		const {
+			rows: [scene]
+		} = await pool.query<{ id: string; story_id: string; body_md: string }>(
+			`select s.id, s.story_id, s.body_md from scenes s join stories st on st.id = s.story_id
+			 join universes u on u.id = st.universe_id where u.name = $1 order by s.global_position
+			 limit 1`,
+			[name]
+		);
+		sceneId = scene.id;
+		const {
+			rows: [accepted]
+		} = await pool.query<{ id: string; pattern_thread_id: string }>(
+			`select id, pattern_thread_id from review_suggestions where scene_id = $1`,
+			[scene.id]
+		);
+		const at = scene.body_md.indexOf('ford');
+		await seedEdit(pool, scene, accepted.pattern_thread_id, [at, at + 4], 'river', accepted.id);
+	} finally {
+		await pool.end();
+	}
+	await gotoReady(page, `${storyPath}/review?scene=${sceneId}`);
+	await note.getByRole('button', { name: /Work through this/ }).click();
+	const step = pass.locator('[aria-current="step"]');
+	const followUp = pass.locator('.pp-faded').filter({ hasText: 'Follow-up' });
+	if (await followUp.count())
+		await followUp.getByRole('button', { name: /Go to this change/ }).click();
+	await expect(step.getByText('Follow-up')).toBeVisible();
+	await step.getByRole('button', { name: 'Edit' }).click();
+	await step.getByLabel('Your wording').fill('old river');
+
+	const first = pass.locator('.pp-faded').filter({ hasText: 'Accepted' });
+	await first.getByRole('button', { expanded: false }).click();
+	await first.getByRole('button', { name: 'Put back the original' }).click();
+	const prompt = page.getByRole('alertdialog');
+	await expect(prompt).toContainText('the wording you typed for it will be lost');
+	await prompt.getByRole('button', { name: 'Cancel' }).click();
+	await expect(step.getByLabel('Your wording')).toHaveValue('old river');
+	expect(await sceneBodies(name)).toEqual(['Kara crossed the ford.', 'The elf looked back.']);
+
+	await first.getByRole('button', { name: 'Put back the original' }).click();
+	await confirmPrompt(page, 'Put back the original');
+	await expect
+		.poll(() => sceneBodies(name))
+		.toEqual(['The elf crossed the ford.', 'The elf looked back.']);
+});
+
+// #2388: a question that does not go through stays in the box, with the reason.
+test('a question that could not be sent stays in the reply box', async ({ page }) => {
+	const { name } = await openNote(page);
+	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	await note.getByRole('button', { name: 'Work through this (2)' }).click();
+	const step = page.locator('.review-panel [aria-current="step"]');
+	await step.getByRole('button', { name: 'Discuss' }).click();
+	const ask = step.getByPlaceholder('Ask about this change...');
+	await expect(ask).toHaveAttribute('maxlength', '5000');
+	// The change is gone by the time the question is sent.
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
+	try {
+		await pool.query(
+			`delete from review_suggestions where scene_id in (
+			   select s.id from scenes s join stories st on st.id = s.story_id
+			   join universes u on u.id = st.universe_id where u.name = $1)`,
+			[name]
+		);
+	} finally {
+		await pool.end();
+	}
+	await ask.fill('Why Kara here?');
+	await ask.press('Enter');
+	await expect(page.getByText('That suggestion does not exist.')).toHaveCount(1);
+	await expect(step.getByText('That suggestion does not exist.')).toBeVisible();
+	await expect(ask).toHaveValue('Why Kara here?');
 });
 
 test.describe('with the Assistant on', () => {

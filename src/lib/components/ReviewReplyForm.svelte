@@ -2,6 +2,9 @@
 	import { enhance } from '#lib/enhance';
 	import type { ActionResult } from '$app/forms';
 	import { trackedJobs } from '#lib/activity.svelte';
+	import { replyFailure } from '#lib/review-ui';
+	import { MAX_COMMENT_LENGTH } from '#lib/review-shape';
+	import FormStatus from './FormStatus.svelte';
 	import Icon from './Icon.svelte';
 
 	// The reply row shared by the comment and suggestion cards: the text field,
@@ -39,6 +42,10 @@
 	} = $props();
 
 	let replyText = $state('');
+	// While a reply is on its way the box keeps its text and the button waits,
+	// so a failed reply can be fixed and sent again.
+	let sending = $state(false);
+	let failure = $state<string | null>(null);
 	// Requests for an answer still in flight: from the post until the job they
 	// queued settles. Every question is sent, also one asked while an answer
 	// is on its way (the server folds it into a reply not yet started), so
@@ -73,17 +80,42 @@
 	method="POST"
 	{action}
 	class="rv-reply"
-	use:enhance={() =>
-		async ({ result, update }) => {
-			replyText = '';
+	use:enhance={({ formData }) => {
+		const sent = String(formData.get('body') ?? '');
+		sending = true;
+		failure = null;
+		return async ({ result, update }) => {
+			sending = false;
+			// Said under the box, so it is not handed to the page as well.
+			failure = replyFailure(result);
+			if (failure) return;
+			// Only typing added while it was sent stays.
+			replyText = replyText.startsWith(sent) ? replyText.slice(sent.length).trimStart() : replyText;
 			await update({ reset: false });
 			const threadId = threadIdFromResult(result);
 			if (assistantAnswers && threadId) void triggerAssistant(threadId);
-		}}
+		};
+	}}
 >
 	<input type="hidden" name={fieldName} value={fieldValue} />
-	<input type="text" name="body" {placeholder} aria-label="Reply" bind:value={replyText} required />
-	<button class="rv-reply-send" type="submit" disabled={!replyText.trim()} aria-label="Send reply">
+	<input
+		type="text"
+		name="body"
+		{placeholder}
+		aria-label="Reply"
+		bind:value={replyText}
+		maxlength={MAX_COMMENT_LENGTH}
+		required
+	/>
+	<button
+		class="rv-reply-send"
+		type="submit"
+		disabled={sending || !replyText.trim()}
+		aria-label="Send reply"
+	>
 		<Icon name="reply" size={15} />
 	</button>
 </form>
+<!-- Only while there is something to say: an idle reply box adds no status
+     region to the panel. The alert is read out when it appears. -->
+{#if failure}<FormStatus error={failure} block />{/if}

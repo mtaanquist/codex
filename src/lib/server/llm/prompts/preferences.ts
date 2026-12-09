@@ -260,9 +260,10 @@ export function styleSheetLine(
 // A stage that fixes one pattern or note sees the language rule but not the
 // sheet itself, so a spelling the sheet decided ("grey, not gray") would read
 // as against the regional spelling. One line keeps the sheet's word winning.
-export function styleSheetOverrideLine(setting: PreferenceSetting): string {
+// subject names what the stage fixes, for the line's opening.
+export function styleSheetOverrideLine(setting: PreferenceSetting, subject = 'this'): string {
 	return hasStyleSheet(setting)
-		? "If this is about a spelling from the writer's style sheet, use the style sheet's spelling: for the words it lists it overrides the regional spelling (such as American or British)."
+		? `If ${subject} is about a spelling from the writer's style sheet, use the style sheet's spelling: for the words it lists it overrides the regional spelling (such as American or British).`
 		: '';
 }
 

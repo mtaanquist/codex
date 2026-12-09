@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+	followUpWithDraft,
+	replyFailure,
+	REPLY_NOT_SENT,
 	bulkDecisionNote,
 	nudgeMarkers,
 	authorColor,
@@ -573,5 +576,52 @@ describe('changeOverTyping', () => {
 	it('gives up on typing at the very point the server inserted at', () => {
 		const removed = 'The fox. It ran.';
 		expect(changeOverTyping(removed, 'The big fox. It ran.', 'The swift fox. It ran.')).toBeNull();
+	});
+});
+
+describe('replyFailure (#2388)', () => {
+	const at = { location: '/stories/s/review' };
+	it('is null for a reply that was posted', () => {
+		expect(replyFailure({ ...at, type: 'success', status: 200, data: { done: true } })).toBeNull();
+		expect(replyFailure({ type: 'redirect', status: 303, location: '/' })).toBeNull();
+	});
+
+	it("shows the server's refusal", () => {
+		expect(
+			replyFailure({
+				...at,
+				type: 'failure',
+				status: 400,
+				data: { message: 'That comment is too long.' }
+			})
+		).toBe('That comment is too long.');
+		expect(replyFailure({ ...at, type: 'failure', status: 400 })).toBe(REPLY_NOT_SENT);
+	});
+
+	it('says a reply with no answer may not have been sent', () => {
+		expect(replyFailure({ type: 'error', error: { message: 'timeout', status: 500 } })).toBe(
+			REPLY_NOT_SENT
+		);
+	});
+});
+
+describe('followUpWithDraft (#2389)', () => {
+	const edits = [
+		{ id: 'a', followsId: null, status: 'accepted' as const },
+		{ id: 'b', followsId: 'a', status: 'pending' as const },
+		{ id: 'c', followsId: 'a', status: 'rejected' as const }
+	];
+
+	it('finds wording typed on a follow-up still waiting on the edit', () => {
+		const drafts = new Map([['b', { text: 'Kara herself', from: 'Kara' }]]);
+		expect(followUpWithDraft('a', edits, drafts)).toBe(true);
+	});
+
+	it('ignores a box opened but not changed, a decided follow-up, and other edits', () => {
+		expect(followUpWithDraft('a', edits, new Map([['b', { text: 'Kara', from: 'Kara' }]]))).toBe(
+			false
+		);
+		expect(followUpWithDraft('a', edits, new Map([['c', { text: 'x', from: 'y' }]]))).toBe(false);
+		expect(followUpWithDraft('b', edits, new Map([['b', { text: 'x', from: 'y' }]]))).toBe(false);
 	});
 });

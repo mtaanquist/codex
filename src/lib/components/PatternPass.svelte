@@ -8,7 +8,12 @@
 	import ReviewReplyForm from './ReviewReplyForm.svelte';
 	import ReviewReplyRow from './ReviewReplyRow.svelte';
 	import { passageAround } from '#lib/paragraphs';
-	import { patternName, type ReviewSuggestion, type ReviewThread } from '#lib/review-ui';
+	import {
+		followUpWithDraft,
+		patternName,
+		type ReviewSuggestion,
+		type ReviewThread
+	} from '#lib/review-ui';
 
 	// The guided pass over an Assistant pattern note: every edit of the note as
 	// one list of cards, worked one at a time. The current edit is shown inside
@@ -466,6 +471,7 @@
 						? backToCurrent
 						: null}
 					{beforeAccept}
+					withdrawsDraft={followUpWithDraft(edit.id, edits, drafts)}
 					{onRevised}
 					onReopened={reopened}
 					talk={editTalk}
