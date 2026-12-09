@@ -220,8 +220,10 @@
 
 	// What became of an edit; null for one the pass has not reached. A rejection
 	// is read first: an edit accepted in this pass and then put back is rejected.
-	function outcome(edit: ReviewSuggestion): 'Accepted' | 'Rejected' | 'Skipped' | null {
-		if (edit.status === 'rejected') return 'Rejected';
+	function outcome(
+		edit: ReviewSuggestion
+	): 'Accepted' | 'Rejected' | 'Withdrawn' | 'Skipped' | null {
+		if (edit.status === 'rejected') return edit.withdrawn ? 'Withdrawn' : 'Rejected';
 		if (edit.status === 'accepted' || accepted(edit.id)) return 'Accepted';
 		if (skipped(edit.id)) return 'Skipped';
 		return null;

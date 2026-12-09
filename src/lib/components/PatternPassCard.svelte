@@ -4,7 +4,7 @@
 	import { enhance } from '#lib/enhance';
 	import Icon from './Icon.svelte';
 	import { passageAround } from '#lib/paragraphs';
-	import type { ReviewSuggestion } from '#lib/review-ui';
+	import { closedFollowUpNote, type ReviewSuggestion } from '#lib/review-ui';
 
 	// One edit in the guided pass list other than the current one. An edit the
 	// pass has not reached yet is a button that makes it the current step. One
@@ -32,7 +32,7 @@
 		// The scene the edit sits in, as it now reads.
 		scene: { bodyMd: string; title: string | null; chapterTitle: string } | null;
 		// What became of it in the pass; null when the pass has not reached it.
-		outcome: 'Accepted' | 'Rejected' | 'Skipped' | null;
+		outcome: 'Accepted' | 'Rejected' | 'Withdrawn' | 'Skipped' | null;
 		expanded: boolean;
 		flash: boolean;
 		onToggle: () => void;
@@ -85,6 +85,7 @@
 	const canRevise = $derived(edit.status === 'accepted' && edit.reopenable === true);
 	const canReopen = $derived(edit.status === 'rejected' && edit.reopenable === true);
 	const closedAccept = $derived(edit.status === 'accepted' && !edit.reopenable);
+	const closedNote = $derived(closedFollowUpNote(edit));
 </script>
 
 <div
@@ -253,6 +254,8 @@
 					</button>
 				</div>
 			</form>
+		{:else if closedNote}
+			<p class="pp-note">{closedNote}</p>
 		{:else if closedAccept}
 			<p class="pp-note">
 				This change cannot be undone from here. To change it, edit the passage in the manuscript.

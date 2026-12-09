@@ -13,6 +13,8 @@ import {
 	parseCandidates,
 	parsePatterns,
 	patternNoteBody,
+	priorForPass,
+	QUERIES_ONLY_WITHOUT,
 	readsNative,
 	relatedPassagesBlock,
 	relatedPassageText,
@@ -206,6 +208,35 @@ describe('buildReviewMessage', () => {
 		);
 		expect(message).toContain('Do not repeat or rephrase them');
 		expect(message).toContain('If you have nothing new to add, leave no notes.');
+	});
+
+	it('lets open edits and comments not hold back a queries-only pass (#2372)', () => {
+		const prior = [
+			{ kind: 'suggestion' as const, quote: 'teh bridge', body: 'the bridge' },
+			{ kind: 'comment' as const, body: 'The pacing drags here.' },
+			{ kind: 'comment' as const, body: '**Query (real world):** Was the bridge built by 1890?' }
+		];
+		expect(priorForPass(['queries'], prior)).toEqual([prior[2]]);
+		expect(priorForPass(['mechanics', 'queries'], prior)).toEqual(prior);
+		const message = buildReviewMessage({ id: 's1', title: null }, prior, ['queries']);
+		expect(message).toContain('Was the bridge built by 1890?');
+		expect(message).not.toContain('teh bridge');
+		expect(message).not.toContain('pacing drags');
+		// With only edits open, it is a first look for queries.
+		expect(buildReviewMessage({ id: 's1', title: null }, prior.slice(0, 2), ['queries'])).toContain(
+			'If there is nothing to query, leave no notes.'
+		);
+	});
+
+	it('offers a queries-only pass no tools it cannot use (#2373)', () => {
+		for (const name of [
+			'suggest_edit',
+			'leave_pattern_note',
+			'propose_scene_split',
+			'suggest_entity'
+		]) {
+			expect(QUERIES_ONLY_WITHOUT).toContain(name);
+		}
 	});
 
 	it('tells a pass after one that ran out of tool calls to carry on from its notes (#2187)', () => {

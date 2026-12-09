@@ -62,6 +62,19 @@ describe('splitQuery', () => {
 		expect(splitQuery('Query (canon):\n- One\n- Two').text).toBe('\n- One\n- Two');
 	});
 
+	it('reads a label the model put in bold or italics', () => {
+		expect(splitQuery('**Query (real world):** Was the bridge built by 1890?')).toEqual({
+			source: 'real-world',
+			text: 'Was the bridge built by 1890?'
+		});
+		expect(splitQuery('*Query (canon):* Is she older?')).toEqual({
+			source: 'canon',
+			text: 'Is she older?'
+		});
+		expect(splitQuery('__Query (canon)__: Is she older?').text).toBe('Is she older?');
+		expect(splitQuery('_Query (real world)_ - Check the date.').text).toBe('Check the date.');
+	});
+
 	it('leaves any other comment untouched', () => {
 		for (const body of [
 			'The pacing drags.',
