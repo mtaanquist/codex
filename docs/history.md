@@ -10,6 +10,25 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Book series, review round 4 fixes (2026-12-09, `fix/series-review-4`).
+Taking a story out of a series and deleting a series went through a Drizzle
+`.update()`, whose `$onUpdate` bumped `stories.updated_at`, so a deleted
+series put all its books at the top of Recent; both now keep the stamp, like
+add and reorder, and a test covers all four. A book's in-app chat frame no
+longer gives the series id (passing it to `search_passages` searches the
+later books too); it tells the model to pass the story id as `beforeStoryId`.
+`seriesId` still works for MCP and for a writer who asks for the whole
+series; the MCP prompt already pointed at `beforeStoryId`. New tests:
+`get_entity` with a per-book arc left from a story's old series (given out
+of date while what it read is still canon, dropped once it read a later
+book), and the per-book arc insert in the lock-order harness and raced by
+hand against a universe and an account purge. The harness case found a real
+deadlock: the insert's foreign-key checks locked the character before the
+story, while the purges delete stories before characters (worst case an
+aborted arc job that pg-boss retried). `storeBookArc` now locks the story,
+then the character, before it inserts, and is exported for the test. The
+owner index (#2358) waits for the migration renumber.
+
 Book series, review round 3 fixes (2026-12-08, `fix/series-review-3`). The
 arc job wrote a per-book arc for every series book before the character's
 last appearance, though a book only goes without the universe arc when that

@@ -8,6 +8,7 @@ import {
 	assets,
 	assistantDrafts,
 	chapters,
+	characterBookArcs,
 	characters,
 	entitlements,
 	entityCategories,
@@ -72,6 +73,8 @@ import {
 	requestChapterDraft
 } from '../../src/lib/server/scene-drafts';
 import { replaceProse } from '../../src/lib/server/prose-replace';
+import { storeBookArc } from '../../src/lib/server/llm/arc-summary';
+import type { ArcRequest } from '../../src/lib/server/llm/arc-request';
 import {
 	findInStory,
 	replaceInStory,
@@ -455,6 +458,13 @@ async function stageSceneDraft(sceneId: string, emptyScene: boolean) {
 		.returning({ id: assistantDrafts.id });
 	return row.id;
 }
+
+const BOOK_ARC_REQUEST: ArcRequest = {
+	messages: [],
+	input: 'fingerprint',
+	storyIds: [],
+	staleSummaryStories: []
+};
 
 const OPS: Op[] = [
 	{
@@ -918,6 +928,12 @@ const OPS: Op[] = [
 					categoryId: S.category
 				})
 			)
+	},
+	{
+		// The arc job's per-book arc insert: it locks the story and the
+		// character, which a universe or account purge deletes.
+		name: 'write a per-book arc',
+		run: async (db) => await storeBookArc(db, S.aldric, S.story, 'Arc.', BOOK_ARC_REQUEST)
 	},
 	{
 		name: 'save character with a first story note',
@@ -1447,6 +1463,31 @@ describe('lock order around scenes being added', () => {
 		expect(purged).toBe(false);
 		expect(await db.select().from(stories).where(eq(stories.id, S.story))).toHaveLength(1);
 		expect(await db.select().from(assets).where(eq(assets.id, S.image))).toHaveLength(1);
+	});
+
+	// A per-book arc insert is a row no holder can lock ahead of time. One that
+	// waits on a purge stores nothing, and a purge that waits on one takes the
+	// new row with the character.
+	it('a per-book arc written while a universe or account is purged leaves no row', async () => {
+		const purges: [string, (db: Database) => Promise<unknown>][] = [
+			['purge universe', (db) => purgeUniverse(db, S.universe)],
+			['delete the account', (db) => purgeAccount(db, S.user, null)]
+		];
+		const write = (db: Database) => storeBookArc(db, S.aldric, S.story, 'Arc.', BOOK_ARC_REQUEST);
+		const arcRows = async () =>
+			db.select().from(characterBookArcs).where(eq(characterBookArcs.characterId, S.aldric));
+		for (const [name, purge] of purges) {
+			for (const writeFirst of [true, false]) {
+				await seed();
+				await trashUniverse(db, S.user, S.universe);
+				const failure = writeFirst
+					? await overlap(write, () => purge(opDb))
+					: await overlap(purge, () => write(opDb));
+				expect(failure, `${name}, write first: ${writeFirst}`).toBeNull();
+				expect(await arcRows()).toEqual([]);
+				expect(await db.select().from(characters).where(eq(characters.id, S.aldric))).toEqual([]);
+			}
+		}
 	});
 
 	// The move must read the chapter list under its lock, or it writes back a

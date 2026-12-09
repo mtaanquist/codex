@@ -226,9 +226,10 @@ export async function deleteSeries(
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
 		if (!(await lockOwnedSeries(tx, ownerId, seriesId))) return false;
+		// Series membership is not an edit: keep updated_at (its $onUpdate would bump it).
 		await tx
 			.update(stories)
-			.set({ seriesId: null, positionInSeries: null })
+			.set({ seriesId: null, positionInSeries: null, updatedAt: sql`${stories.updatedAt}` })
 			.where(eq(stories.seriesId, seriesId));
 		await tx.delete(series).where(eq(series.id, seriesId));
 		return true;
@@ -301,7 +302,7 @@ async function trySetStorySeries(
 		if (seriesId === null) {
 			await tx
 				.update(stories)
-				.set({ seriesId: null, positionInSeries: null })
+				.set({ seriesId: null, positionInSeries: null, updatedAt: sql`${stories.updatedAt}` })
 				.where(eq(stories.id, storyId));
 			return { ok: true } as const;
 		}

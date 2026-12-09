@@ -230,6 +230,25 @@ describe('series', () => {
 		expect(await listSeries(db, universeId)).toEqual([]);
 	});
 
+	it('adding, removing, reordering and deleting do not mark stories as edited', async () => {
+		const past = new Date('2020-01-01T00:00:00Z');
+		await pool.query('update stories set updated_at = $1', [past]);
+		const stamps = async () =>
+			(await db.select({ updatedAt: stories.updatedAt }).from(stories)).map((r) =>
+				r.updatedAt.toISOString()
+			);
+		const untouched = bookIds.map(() => past.toISOString());
+		const id = await newSeries();
+		for (const book of bookIds) await setStorySeries(db, ownerId, book, id);
+		expect(await stamps()).toEqual(untouched);
+		await reorderSeries(db, ownerId, id, [bookIds[2], bookIds[0], bookIds[1]]);
+		expect(await stamps()).toEqual(untouched);
+		await setStorySeries(db, ownerId, bookIds[0], null);
+		expect(await stamps()).toEqual(untouched);
+		expect(await deleteSeries(db, ownerId, id)).toBe(true);
+		expect(await stamps()).toEqual(untouched);
+	});
+
 	it('a trashed universe blocks changes, and a purge removes its series', async () => {
 		const id = await newSeries();
 		await setStorySeries(db, ownerId, bookIds[0], id);

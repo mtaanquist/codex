@@ -216,8 +216,8 @@ function isBookArcFailure(err: unknown): boolean {
 
 // Stores a per-book arc with the fingerprint of the request it was written
 // from. A character or story deleted while the model wrote leaves nothing to
-// store it on.
-async function storeBookArc(
+// store it on. Exported for the lock-order tests.
+export async function storeBookArc(
 	db: Database,
 	characterId: string,
 	storyId: string,
@@ -226,13 +226,20 @@ async function storeBookArc(
 ): Promise<void> {
 	const values = { arcMd: text, input: request.input, storyIds: request.storyIds };
 	try {
-		await db
-			.insert(characterBookArcs)
-			.values({ characterId, storyId, ...values })
-			.onConflictDoUpdate({
-				target: [characterBookArcs.characterId, characterBookArcs.storyId],
-				set: { ...values, writtenAt: sql`now()` }
-			});
+		await db.transaction(async (tx) => {
+			// The insert's foreign-key checks would lock the character before the
+			// story; a universe or account purge deletes stories before
+			// characters, so take them in the purge's order first.
+			await tx.execute(sql`select 1 from stories where id = ${storyId} for key share`);
+			await tx.execute(sql`select 1 from characters where id = ${characterId} for key share`);
+			await tx
+				.insert(characterBookArcs)
+				.values({ characterId, storyId, ...values })
+				.onConflictDoUpdate({
+					target: [characterBookArcs.characterId, characterBookArcs.storyId],
+					set: { ...values, writtenAt: sql`now()` }
+				});
+		});
 	} catch (err) {
 		if (!isForeignKeyViolation(err)) throw err;
 	}

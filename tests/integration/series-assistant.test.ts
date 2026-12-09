@@ -508,9 +508,13 @@ describe('context for a book of a series', () => {
 		const frame = await assembleStoryFrame(db, { userId, storyId: book.two });
 		const text = frame!.text;
 		expect(text).toContain(
-			`This story is book 2 of 3 in the series "Saga" (story id: ${book.two}, series id: ${sagaId}).`
+			`This story is book 2 of 3 in the series "Saga" (story id: ${book.two}).`
 		);
-		expect(text).toContain('The earlier books of the series are established canon for it.');
+		// No series id: search_passages with it would reach the later books.
+		expect(text).not.toContain(sagaId);
+		expect(text).toContain(
+			'The earlier books of the series are established canon for it. To search them with search_passages, pass this story id as beforeStoryId.'
+		);
 		expect(text).toContain('The later books of the series have not happened yet for it');
 		expect(text).toContain('### Book One\nBook 1 of 3 in the series "Saga".\nThe start.');
 		expect(text).not.toContain('### Book Three');
