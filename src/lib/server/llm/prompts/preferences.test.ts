@@ -102,7 +102,7 @@ describe('preference prompt lines', () => {
 		expect(houseStyleLine(other, 'chat')).toContain('narration other than first or third person');
 	});
 
-	it('leaves out of a check the tense or third-limited narration whose slips are left alone', () => {
+	it('leaves out of a check the tense or first or third-limited narration whose slips are left alone', () => {
 		const tense = { ...STYLE, leaveAlone: ['tenseSlips'] as HabitCheck[] };
 		const check = houseStyleLine(tense, 'check');
 		expect(check).not.toContain('present tense');
@@ -116,12 +116,17 @@ describe('preference prompt lines', () => {
 		// Writing and the chat still keep to them.
 		expect(houseStyleLine(bothLeft, 'write')).toBe(houseStyleLine(STYLE, 'write'));
 		expect(houseStyleLine(bothLeft, 'chat')).toBe(houseStyleLine(STYLE, 'chat'));
-		// First person has no head-hopping to leave alone, so it is still checked.
+		// First person too: a narrator who knows what another character thinks is
+		// a point-of-view slip, so the check must not be told to flag it.
 		const first = prefs({
 			houseStyle: { narration: 'first' } as never,
 			leaveAlone: ['pointOfViewSlips']
 		});
-		expect(houseStyleLine(first, 'check')).toContain('first-person narration');
+		expect(houseStyleLine(first, 'check')).toBe('');
+		expect(houseStyleLine(first, 'write')).toContain('first-person narration');
+		expect(
+			houseStyleLine(prefs({ houseStyle: { narration: 'first' } as never }), 'check')
+		).toContain('first-person narration');
 	});
 
 	it('states each house-style choice that is set', () => {

@@ -287,6 +287,16 @@
 	// The category set sent to the server: the exhaustive picks, or empty for the
 	// sparing general-notes pass.
 	const categories = $derived(REVIEW_CATEGORIES.filter((c) => picked[c]));
+	// The cross-scene consistency pass runs only over more than one scene.
+	const fullReviewNote = $derived.by(() => {
+		const extras = [
+			picked.queries ? 'fact queries' : null,
+			level !== 'scene' ? 'a cross-scene consistency pass' : null
+		].filter(Boolean);
+		return `A full copyedit of spelling, prose and lore${
+			extras.length ? `, plus ${extras.join(' and ')}` : ''
+		}.`;
+	});
 	const patternsOffered = $derived(level !== 'scene' && coversProse(categories));
 	const bookOffered = $derived(level === 'story' && wholeBook !== 'unavailable');
 	const patterns = $derived<PatternScope | undefined>(
@@ -661,9 +671,7 @@
 							{#if categories.length === 0}
 								The Assistant leaves a few high-value notes.
 							{:else if isFullReview(categories)}
-								A full copyedit of spelling, prose and lore, plus {picked.queries
-									? 'fact queries and '
-									: ''}a cross-scene consistency pass.
+								{fullReviewNote}
 							{:else}
 								An exhaustive pass over the categories you picked.
 							{/if}

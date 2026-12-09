@@ -1034,11 +1034,15 @@ export async function createSuggestion(
 			// also takes (it locks the scene row): a re-read that was still
 			// running when the writer put the edit back stages nothing, and two
 			// re-reads of one edit (one per wording) stage one follow-up.
+			// KEY SHARE takes the edit's foreign-key lock now, before the insert
+			// takes the pattern note's: clearing the notes locks edits before
+			// threads, and the other order deadlocks with it.
 			if (input.followsSuggestionId) {
 				const [followed] = await tx
 					.select({ status: reviewSuggestions.status, sceneId: reviewSuggestions.sceneId })
 					.from(reviewSuggestions)
-					.where(eq(reviewSuggestions.id, input.followsSuggestionId));
+					.where(eq(reviewSuggestions.id, input.followsSuggestionId))
+					.for('key share');
 				if (!followed || followed.status !== 'accepted' || followed.sceneId !== scene.id) {
 					return 'not-followed' as const;
 				}
@@ -1135,6 +1139,9 @@ export type SuggestionView = {
 	// recorded (see reviseAcceptedSuggestion), or a rejected edit that is a
 	// pattern note's or was put back (see reopenRejectedSuggestion).
 	reopenable: boolean;
+	// A rejected follow-up an undo of the edit it follows took back, rather
+	// than one the writer turned down (see withdrawnFollowUp).
+	withdrawn?: true;
 	createdAt: Date;
 	decidedAt: Date | null;
 };
@@ -1428,6 +1435,7 @@ export async function listSuggestions(
 						(row.suggestion.appliedRevisionId !== null ||
 							row.suggestion.patternThreadId !== null) &&
 						followUpReopenable(row.suggestion, row.followedStatus),
+			...(row.suggestion.withdrawnAt !== null ? { withdrawn: true as const } : {}),
 			createdAt: row.suggestion.createdAt,
 			decidedAt: row.suggestion.decidedAt
 		};
@@ -1812,6 +1820,9 @@ export type OwnEditView = {
 	// follow-up on an app's note).
 	yours: boolean;
 	status: 'pending' | 'accepted' | 'rejected';
+	// Set on a rejected follow-up that an undo of the edit it follows withdrew:
+	// the writer did not turn it down.
+	withdrawn?: true;
 	original: string;
 	// What was proposed; while accepted, the text that was applied, which is
 	// the writer's own wording when they changed it. Once rejected (also put
@@ -1948,6 +1959,7 @@ export async function getOwnNote(
 				sceneId: suggestion.sceneId,
 				yours: own.has(suggestion.id),
 				status: suggestion.status,
+				...(suggestion.withdrawn ? { withdrawn: true as const } : {}),
 				original: suggestion.original,
 				replacement: suggestion.replacement,
 				reason: suggestion.reason,
@@ -2527,8 +2539,18 @@ export async function reopenRejectedSuggestion(
 	if (row.suggestion.withdrawnAt !== null) {
 		return { ok: false, reason: FOLLOWED_EDIT_NOT_ACCEPTED };
 	}
-	if (await overlapsPending(db, row)) return { ok: false, reason: REOPEN_OVERLAPS };
 	return await db.transaction(async (tx) => {
+		// The overlap is checked under the scene's lock, which staging and
+		// accepting an edit and saving the scene also take, so two reopens from
+		// two tabs cannot both pass it.
+		await sceneRevisionLock(tx, row.suggestion.sceneId);
+		const [scene] = await tx
+			.select({ bodyMd: scenes.bodyMd })
+			.from(scenes)
+			.where(eq(scenes.id, row.suggestion.sceneId));
+		if (await overlapsPending(tx, { ...row, currentBody: scene.bodyMd })) {
+			return { ok: false, reason: REOPEN_OVERLAPS };
+		}
 		// The followed edit is held while this one reopens, so an undo of it
 		// either lands first (and this is refused) or withdraws this one after.
 		// Both rows in id order, the order clearReviews locks them in.

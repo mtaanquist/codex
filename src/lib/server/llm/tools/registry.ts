@@ -117,7 +117,7 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'get_review_note',
 		description:
-			'Read one of your own review notes: the note, the replies between you and the writer in order, and for each of its edits the status, the original text, the text as applied if the writer accepted it, and the paragraph as it now stands. Use it to see what the writer decided and to answer what they wrote.',
+			'Read one of your own review notes: the note, the replies between you and the writer in order, and for each of its edits the status, the original text, the text as applied if the writer accepted it, and the paragraph as it now stands. A rejected follow-up marked withdrawn was taken back when the writer undid the edit it follows; the writer did not turn it down. Use it to see what the writer decided and to answer what they wrote.',
 		parameters: obj(
 			{
 				noteId: str(

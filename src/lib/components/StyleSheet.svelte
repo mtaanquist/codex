@@ -31,6 +31,10 @@
 	// Read once (the page keys this component by story or universe), so a
 	// save's refresh cannot write over newer typing.
 	const initial = untrack(() => sheet ?? '');
+	// Counted as the server counts it. The field has no maxlength: a browser
+	// would cut a long paste in silence, where the server refuses it and keeps
+	// what was typed in the field.
+	let length = $state(normaliseNotes(initial)?.length ?? 0);
 	const fromUniverse = $derived(normaliseNotes(inherited));
 	const id = (key: string) => `${level}-style-sheet-${key}`;
 </script>
@@ -72,11 +76,12 @@
 				class="input"
 				name="styleSheet"
 				rows="10"
-				maxlength={MAX_STYLE_SHEET}
-				value={initial}></textarea>
+				value={initial}
+				oninput={(e) => (length = normaliseNotes(e.currentTarget.value)?.length ?? 0)}></textarea>
 			<p class="field-hint">
 				One entry per line, for example "firebolt, one word", "the Order, capital O" or "grey, not
-				gray". Reviews check your text against this list. Up to {MAX_STYLE_SHEET} characters.
+				gray". Reviews check your text against this list. Up to {MAX_STYLE_SHEET} characters ({length}
+				used).
 				{#if level === 'story' && fromUniverse}
 					The {standalone ? 'list for all your standalone stories' : "universe's list"} below also applies.
 					Where the two lists differ, this story's list wins.

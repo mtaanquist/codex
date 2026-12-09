@@ -1715,7 +1715,9 @@ and the writer in order (on the note and under each edit), and for each edit
 its status, the original, the text as applied (the writer's wording when they
 changed it on accept; for a rejected edit, what was proposed, also when it was
 put back while the writer's wording was in the text) and the paragraph as the
-scene has it now. A guest
+scene has it now. A rejected follow-up that an undo of the edit it follows
+withdrew carries `withdrawn: true`, so the caller does not read it as the
+writer turning it down. A guest
 reviewer's comments and another program's replies are left out.
 `writerRepliedLast` in the listing marks a note the writer wrote last on. With
 `reply_in_thread` and `update_suggestion` this is how an app talks an edit
