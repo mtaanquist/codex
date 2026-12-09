@@ -10,6 +10,30 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Review-thread replies, staging review round 3 (2026-12-09,
+`fix/copyedit-round3-replies` into `staging/assistant-copyedit`, #2345 to
+#2348). The Assistant never answered a reply on its own standalone edit:
+`checkReviewReplyTarget` wanted the thread's first comment to be the
+Assistant's, but an edit's thread is created empty by the card's first
+reply, so the writer's comment is first. The check now uses `isOwnThread`,
+the same test `reply_in_thread` applies, so the two can no longer disagree;
+the route test posts through the real `replySuggestion` action rather than
+seeding an Assistant comment. A run that posted nothing (no reply and no
+prose, or prose over the comment limit) completed normally and the card
+said "Answered"; `answerReviewThread` now reports `nothing` and `too_long`
+(with whether the edit's wording changed), and the worker settles those and
+`missing` as failed with a reason, with a notice except for `missing` (the
+writer removed the thread or story). Retrying too-long prose was considered
+and dropped: the retry would ask the same model the same thing. The in-app
+`update_suggestion` refuses a revision newer than the writer comment the run
+answers, so a retry after a revision and a transient error cannot reword the
+edit again; this also stops a second revision in one run, which matches the
+rule an app follows. The check lives in the dispatcher, outside the
+suggestion's row lock: the retry it guards against runs after the first
+attempt has ended. Not done: the help article's line on Assistant answers
+does not yet say a failed answer shows why on its card (left to the lane
+that owns `reviewing.md`).
+
 Reopen and undo, staging review round 2 (2026-12-08,
 `fix/copyedit-round2-reopen` into `staging/assistant-copyedit`, #2317 to
 #2320, #2324, #2326, #2327). The follow-ups an undo rejected blocked a later

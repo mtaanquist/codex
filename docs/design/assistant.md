@@ -1019,8 +1019,10 @@ Two execution modes, already separable by the existing architecture:
   co-author, single-scene review.
 - Background jobs (the pg-boss worker, as exports and backups already run):
   whole-story review, regenerating entity arc summaries across a universe,
-  refreshing scene and chapter summaries in bulk, and drafting a whole scene
-  (a long generation on a slow model, so it is a job and not a stream).
+  refreshing scene and chapter summaries in bulk, drafting a whole scene
+  (a long generation on a slow model, so it is a job and not a stream), and
+  the Assistant's answers in review threads (queue `assistant-reply`, see
+  "Review-thread replies run as a background job" below).
 
 Derived artifacts that are expensive to compute (a character's arc summary,
 "what happened to them across the stories they are in") are cached on the
@@ -2748,12 +2750,20 @@ calls the gateway, which proxies through the egress guard.
   request it made has settled (a question that joined a waiting answer shows
   no card of its own). `/api/assistant/review-reply` checks the thread (and
   edit, and that its scene is not in the trash) up front
-  (`checkReviewReplyTarget`, without building the turn),
+  (`checkReviewReplyTarget`, without building the turn). The thread must be
+  the Assistant's by the same test `reply_in_thread` applies (`isOwnThread`):
+  a note it opened, or the discussion under its own edit, whose first
+  comment is the writer's reply on the card (#2345). The endpoint
   queues the job and returns its id; the page follows it
   through `job-status` (kind `reply`) and Background jobs, and reads the
   threads again when it settles, without moving the guided pass. The job
   (`answerReviewThread`) counts towards the spend cap (`jobSpendMeter`, a
-  capped run settles failed with the reason). Each answer records the newest
+  capped run settles failed with the reason). A run that posts no answer
+  settles failed with the reason too, so the card never says "Answered" over
+  an empty thread: the turn ended with no reply and no prose, its prose was
+  longer than a comment may be (both also an `assistant_reply` notice, and
+  each says when the edit's wording had already changed), or the thread,
+  edit or story is gone (no notice) (#2346). Each answer records the newest
   writer comment of its conversation that the run read (`answers_comment_id`;
   only the owner's comments count, so a guest's comment is read but never
   answered), and a run (a retry, or a follow-up) whose newest writer comment
@@ -2762,7 +2772,12 @@ calls the gateway, which proxies through the egress guard.
   thread (another edit of the note) never stands in for it. It can only post in the thread
   and revise the edit under discussion while that edit is still pending
   (`updateAssistantSuggestion` checks under the row lock): a decision the
-  writer made meanwhile stands. An answer that could not be written is an
+  writer made meanwhile stands. It revises once per question: a revision
+  newer than the writer comment the run answers (`revised_at` against that
+  comment's time) refuses another, so a retry after a revision and a
+  transient error, or a second call in the same run, cannot reword the edit
+  again with no new word from the writer (#2347). This is the in-app form of
+  the rule an app's `update_suggestion` follows. An answer that could not be written is an
   `assistant_reply` notice, its own kind so muting reviewer replies does not
   hide it; a finished one shows in the thread only.
 - [built] Discussing one edit of a pattern note (#2275): the request may name
