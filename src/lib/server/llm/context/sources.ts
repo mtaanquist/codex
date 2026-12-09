@@ -21,6 +21,7 @@ import { arcsInScope } from '../arc-scope.ts';
 import { chapterSummaryToSend } from '../chapter-summary-request.ts';
 import { sceneSummaryToSend } from '../../summary-currency.ts';
 import { laterBookThan, seriesPlaces, storyReadingOrder, type SeriesPlace } from '../../series.ts';
+import { isUuid } from '../../../slug.ts';
 
 // The deterministic "what is in scope" queries that feed context assembly. Each
 // returns plain typed data; the rendering and budgeting live in assemble.ts.
@@ -75,6 +76,19 @@ export async function loadUniverseScope(
 			and(eq(universes.id, universeId), eq(universes.ownerId, userId), isNull(universes.deletedAt))
 		);
 	return row ?? null;
+}
+
+// Whether the universe an MCP prompt names is an established published
+// setting. The argument is unchecked text: anything that is not one of the
+// writer's universes reads as false.
+export async function workEstablished(
+	db: Database,
+	userId: string,
+	ids: { universeId?: unknown }
+): Promise<boolean> {
+	const id = typeof ids.universeId === 'string' ? ids.universeId.trim() : '';
+	if (!isUuid(id)) return false;
+	return (await loadUniverseScope(db, userId, id))?.universeEstablished === true;
 }
 
 // The story and its universe, but only if the user owns it. Null means no such

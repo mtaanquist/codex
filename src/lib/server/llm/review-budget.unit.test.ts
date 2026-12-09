@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusedPassBudget, priorNotesBudget } from './scene-review';
+import { focusedPassBudget, priorNotesBudget, reviewTiers, sendsRelated } from './scene-review';
 import { newestNotesWithin } from './prompts/review';
 
 describe('focusedPassBudget', () => {
@@ -46,5 +46,17 @@ describe('priorNotesBudget', () => {
 		const kept = newestNotesWithin(many, priorNotesBudget(undefined, 100));
 		expect(kept).toHaveLength(many.length);
 		expect(kept.every((note) => note.compact)).toBe(true);
+	});
+});
+
+// #2274: a queries pass keeps the world (a clash with the writer's own lore is
+// not a query) but sends no passages from other scenes.
+describe('what a queries pass sends', () => {
+	it('keeps the world tiers and leaves out the related passages', () => {
+		expect(reviewTiers(['queries'])).toBeUndefined();
+		expect(reviewTiers(['mechanics'])).toBeDefined();
+		expect(sendsRelated(['queries'])).toBe(false);
+		expect(sendsRelated(['queries', 'lore'])).toBe(true);
+		expect(sendsRelated([])).toBe(true);
 	});
 });

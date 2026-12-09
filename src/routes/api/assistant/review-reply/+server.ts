@@ -1,38 +1,30 @@
 import { error } from '@sveltejs/kit';
-import { and, eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { reviewComments, reviewThreads } from '#lib/server/db/schema';
+import { reviewThreads } from '#lib/server/db/schema';
 import { ownedStory } from '#lib/server/story-access';
-import {
-	readAssistantPayload,
-	requestSignal,
-	requireAssistantGate,
-	throwAssistantError
-} from '#lib/server/llm/assistant-route';
-import { complete } from '#lib/server/llm/gateway';
-import { prepareReviewReply } from '#lib/server/llm/review-reply';
-import { addComment } from '#lib/server/review';
+import { readAssistantPayload, requireAssistantGate } from '#lib/server/llm/assistant-route';
+import { checkReviewReplyTarget, ReviewReplyRefused } from '#lib/server/llm/review-reply';
+import { queueAssistantReply } from '#lib/server/jobs';
 import { isUuid } from '#lib/slug';
 
-// The Assistant answering in a review thread it opened: triggered after the
-// author replies there. It runs with two scoped tools - reply_in_thread, and
-// update_suggestion when the thread discusses one of its suggestions - whose
-// targets are fixed server-side, never taken from the model, plus scene reads
-// held to this story (guests read the reply; see prepareReviewReply). Only the
-// story owner can trigger it, and only on assistant-rooted threads, so a guest
-// reviewer can never spend the owner's endpoint.
-
-async function assistantCommentCount(threadId: string): Promise<number> {
-	const [row] = await db
-		.select({ n: sql<number>`count(*)::int` })
-		.from(reviewComments)
-		.where(and(eq(reviewComments.threadId, threadId), eq(reviewComments.assistant, true)));
-	return row?.n ?? 0;
-}
-
+// The Assistant answering in a review thread of its own (a note it opened, or
+// the discussion under its own edit): triggered after the
+// author replies there. The answer runs as a background job (see
+// answerReviewThread), since a slow model can take minutes; the page follows
+// the job and shows the reply when it lands. The run has two scoped tools,
+// reply_in_thread, and update_suggestion when the thread discusses one of its
+// suggestions, whose targets are fixed server-side, never taken from the
+// model, plus scene reads held to this story (guests read the reply; see
+// prepareReviewReply). An edit of a pattern note is discussed in a thread of
+// its own, like any suggestion. Only the story owner can trigger it, and only on
+// the Assistant's own threads, so a guest reviewer can never spend the owner's
+// endpoint.
 export const POST: RequestHandler = async ({ request, locals }) => {
-	const { userId, payload } = await readAssistantPayload<{ threadId?: unknown }>(request, locals);
+	const { userId, payload } = await readAssistantPayload<{
+		threadId?: unknown;
+	}>(request, locals);
 	const threadId = typeof payload.threadId === 'string' ? payload.threadId : '';
 	if (!isUuid(threadId)) error(400, 'threadId is required.');
 
@@ -45,36 +37,27 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	// 404s unless the user owns the story the thread belongs to.
 	const { story } = await ownedStory(threadRow.storyId, userId);
 
-	const layout = await requireAssistantGate(userId, story.id);
+	await requireAssistantGate(userId, story.id);
 
-	const turn = await prepareReviewReply(db, {
+	// Checked now so a refusal reaches the page; the job checks again when it
+	// runs, against whatever the thread holds then.
+	try {
+		await checkReviewReplyTarget(db, { storyId: story.id, threadId });
+	} catch (err) {
+		if (err instanceof ReviewReplyRefused) error(err.status, err.message);
+		throw err;
+	}
+
+	const jobId = await queueAssistantReply({
 		userId,
 		storyId: story.id,
-		threadId,
-		assistantName: layout.name
+		threadId
 	});
-
-	const repliesBefore = await assistantCommentCount(threadId);
-	let content: string;
-	try {
-		content = await complete(db, { ...turn, signal: requestSignal(request) });
-	} catch (err) {
-		throwAssistantError(err, 'The Assistant could not reply.');
+	// A reply in this thread is already waiting to start; it reads the
+	// thread when it does, so this question is answered with it.
+	if (jobId === 'coalesced') {
+		error(409, 'The Assistant will answer this together with your last question.');
 	}
-
-	// The author asked a question and must hear back in the thread: if the turn
-	// ended in prose without a reply_in_thread call, stage that prose as the
-	// reply.
-	let replied = (await assistantCommentCount(threadId)) > repliesBefore;
-	if (!replied && content.trim()) {
-		const staged = await addComment(db, {
-			storyId: story.id,
-			threadId,
-			author: { assistant: true },
-			body: content.trim()
-		});
-		replied = staged.ok;
-	}
-
-	return Response.json({ replied });
+	if (!jobId) error(503, 'Could not ask the Assistant. Try again in a moment.');
+	return Response.json({ jobId });
 };

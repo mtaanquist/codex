@@ -47,6 +47,11 @@ describe('overlappingReviews', () => {
 		// The general pass can touch anything a copyedit checks.
 		expect(overlaps({ categories: [] }, { categories: ['mechanics'] })).toHaveLength(1);
 		expect(overlaps({ categories: ['mechanics'] }, { categories: [] })).toHaveLength(1);
+		expect(overlaps({ categories: ['queries'] }, { categories: ['lore'] })).toEqual([]);
+		// The general pass does not raise fact queries (#2332).
+		expect(overlaps({ categories: [] }, { categories: ['queries'] })).toEqual([]);
+		expect(overlaps({ categories: ['queries'] }, { categories: [] })).toEqual([]);
+		expect(overlaps({ categories: [] }, { categories: ['queries', 'prose'] })).toHaveLength(1);
 	});
 
 	it('counts a continuity check against lore only', () => {
@@ -86,5 +91,6 @@ describe('areasLabel', () => {
 			'prose and style, habits that repeat in the prose'
 		);
 		expect(areasLabel(job({ mode: 'continuity' }))).toBe('continuity between the scenes');
+		expect(areasLabel(job({ categories: ['queries'] }))).toBe('fact queries');
 	});
 });

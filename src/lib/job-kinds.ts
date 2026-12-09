@@ -7,6 +7,7 @@ export const JOB_KINDS = [
 	'arc',
 	'details',
 	'draft',
+	'reply',
 	'embeddings',
 	'narration'
 ] as const;

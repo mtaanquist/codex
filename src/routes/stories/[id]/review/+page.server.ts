@@ -18,6 +18,8 @@ import {
 	ensureSuggestionThread,
 	listSuggestions,
 	listThreads,
+	reopenRejectedSuggestion,
+	reviseAcceptedSuggestion,
 	setThreadResolved,
 	SUGGESTION_CHANGED
 } from '#lib/server/review';
@@ -34,6 +36,7 @@ import { teaser } from '#lib/notifications';
 import { listTrashedScenes } from '#lib/server/scene-lifecycle';
 import { sceneManageActions } from '#lib/server/scene-manage-actions';
 import { formText } from '#lib/server/validation';
+import { toLf } from '#lib/line-endings';
 
 // The author's side of a review: every thread guests have left on the
 // story, against the current text, with reply and resolve.
@@ -181,7 +184,8 @@ export const actions: Actions = {
 		});
 		return { done: true };
 	},
-	// The author replying on a suggestion's card: its discussion thread is
+	// The author replying on a suggestion (its card, or an edit in the guided
+	// pass): its discussion thread is
 	// created on the first reply. Returns the thread id so the client can have
 	// the Assistant answer in it when the suggestion is the Assistant's.
 	replySuggestion: async ({ params, request, locals }) => {
@@ -243,7 +247,8 @@ export const actions: Actions = {
 		const suggestionId = formText(data, 'suggestionId');
 		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
 		// The guided pass's Edit sends the author's own wording to accept instead.
-		const override = data.has('replacement') ? formText(data, 'replacement') : undefined;
+		// A form sends a textarea's line breaks as \r\n; the editor has \n.
+		const override = data.has('replacement') ? toLf(formText(data, 'replacement')) : undefined;
 		// Which replacement the writer was shown. An accept without it is not
 		// taken: the text could be one they never read.
 		const seen = formText(data, 'seen');
@@ -270,6 +275,45 @@ export const actions: Actions = {
 		const suggestionId = formText(data, 'suggestionId');
 		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
 		const result = await decideSuggestion(db, locals.user!.id, story.id, suggestionId, false);
+		if (!result.ok) return fail(400, { message: result.reason });
+		return { done: true };
+	},
+	// The author changing their mind about an accepted edit: undo=1 puts back
+	// the original, replacement sends new wording (pattern-note edits only).
+	reviseSuggestion: async ({ params, request, locals }) => {
+		const { story } = await ownedStory(params.id, locals.user!.id);
+		const data = await request.formData();
+		const suggestionId = formText(data, 'suggestionId');
+		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
+		const seen = formText(data, 'seen');
+		if (!seen) return fail(400, { message: SUGGESTION_CHANGED });
+		const change =
+			formText(data, 'undo') === '1'
+				? ({ undo: true } as const)
+				: data.has('replacement')
+					? { wording: toLf(formText(data, 'replacement')) }
+					: null;
+		if (!change) return fail(400, { message: 'Choose to put back the original or reword.' });
+		const result = await reviseAcceptedSuggestion(
+			db,
+			locals.user!.id,
+			story.id,
+			suggestionId,
+			change,
+			seen
+		);
+		if (!result.ok) return fail(400, { message: result.reason });
+		await queueSceneMentions(result.sceneId);
+		return { done: true, bodyMd: result.bodyMd, baseHash: result.baseHash };
+	},
+	// A rejected edit back to pending: a pattern-note edit in the guided pass,
+	// or one put back with Undo on a suggestion card.
+	reopenSuggestion: async ({ params, request, locals }) => {
+		const { story } = await ownedStory(params.id, locals.user!.id);
+		const data = await request.formData();
+		const suggestionId = formText(data, 'suggestionId');
+		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
+		const result = await reopenRejectedSuggestion(db, locals.user!.id, story.id, suggestionId);
 		if (!result.ok) return fail(400, { message: result.reason });
 		return { done: true };
 	},

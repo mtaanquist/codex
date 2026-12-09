@@ -17,6 +17,7 @@ const {
 	startEmbeddingsIndex,
 	startNarration,
 	startSceneDraft,
+	startReviewReply,
 	resumeRunningJobs,
 	watchRunningJobs,
 	UNCONFIRMED_START_MESSAGE,
@@ -259,6 +260,29 @@ describe('a request that joined a job already running (#1046)', () => {
 		expect(vi.mocked(flashActivity).mock.calls.map(([state]) => state)).toEqual(['done']);
 		expect(vi.mocked(flashActivity).mock.calls[0][2]).toBe('Already going.');
 		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({ jobId: 'j9', kind: 'summaries' });
+	});
+
+	it('follows the waiting answer a review question joined, with no card (#2337)', async () => {
+		const waiting = {
+			id: 'r1',
+			kind: 'reply',
+			storyId: 's1',
+			threadId: 't1',
+			title: 'Saltglass'
+		};
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) =>
+				url === '/api/jobs'
+					? new Response(JSON.stringify({ jobs: [waiting] }), { status: 200 })
+					: new Response(JSON.stringify({ message: 'Joined.' }), { status: 409 })
+			)
+		);
+		await startReviewReply({ storyId: 's1', threadId: 't1', label: '"Saltglass"' });
+		await vi.waitFor(() => expect(trackJob).toHaveBeenCalled());
+
+		expect(flashActivity).not.toHaveBeenCalled();
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({ jobId: 'r1', kind: 'reply' });
 	});
 
 	it('still flashes a failure for any other refusal', async () => {

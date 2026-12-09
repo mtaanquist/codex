@@ -10,6 +10,17 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Assistant copy editing onto v4.3.0 (2026-12-09,
+`chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
+`staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,
+reopened edits, answered comments, proposed replacements, withdrawn follow-ups,
+revised-for-comment) were dropped and regenerated as one,
+`0148_assistant-copyedit`, on top of v4.3.0's 0147 snapshot; v4.3.0's own 0142
+to 0147 are unchanged. The review-reply job kind joined the shared `JOB_KINDS`
+list, so the job status and running-jobs endpoints, the activity center and the
+queue map take both `reply` and `narration`. `list_stories` gives each story's
+series and its own style sheet.
+
 Book series onto v4.3.0 (2026-12-09, `chore/book-series-into-v4.3.0`, #2358).
 `staging/book-series` merged into `staging/v4.3.0`. Its two unreleased
 migrations (book series and per-book arcs) were regenerated as one,
@@ -44,6 +55,159 @@ in id order first. New harness entries (the series deleted after a
 scan-order change, and the rename) failed before the fix: the delete in the
 "no two operations" check, the reorder in the races. The owner index (#2358) waits for the
 migration renumber.
+
+Lows from staging review round 5 (2026-12-09,
+`fix/copyedit-round5-lows` into `staging/assistant-copyedit`, #2384 to
+#2389), the last findings of the staging review loop, kept small. The
+pattern reread now sends `styleSheetOverrideLine` after the language rule,
+like the apply stage, so a follow-up keeps a sheet spelling such as "grey" in
+an en-US story. A mixed pass that includes fact queries and has open notes
+gets one line saying a query may still go on a passage another open note
+covers; listing open queries apart was the other option, but one line is
+enough and leaves the queries-only narrowing (#2372) as it is. For an app,
+`list_review_notes` and `get_review_note` count talk as waiting only under
+the app's own edits: the Assistant's follow-up on an app's note now comes
+back with `yours: false` and no thread, since the app cannot reply there. The
+reply turn for a decided edit with no anchor (an accepted deletion, wording
+rewritten since) is centred on the edit's position (`editExcerpt`); one that
+cannot be placed at all says the passage is gone instead of quoting the scene's
+opening. The reply box clears only once the reply is posted, shows the
+refusal or a no-answer note under itself through `FormStatus` (not handed to
+the page too), keeps typing added while the reply was on its way, holds the
+button while sending, and has `maxlength` from `MAX_COMMENT_LENGTH`, now in
+`review-shape.ts` so client and server share it. Putting back an accepted
+edit in the guided pass asks first, through `ConfirmDialog`, when a follow-up
+still waiting on it has wording the writer typed (`followUpWithDraft`); a
+note on the card was the alternative, but a confirmation is what the design
+system names for an irreversible step and it costs nothing when there is no
+draft. Text typed in a follow-up's reply box is not covered by the prompt.
+The PR review (#2391) had a posted reply keep only the text typed after it,
+name "the pattern note" in the reread's override line, and drop the guess at
+why a lost edit's passage is gone. CI found the reply box's live status
+region gave the side panel a second `role="status"`, so the failure line is
+now an alert that renders only when there is a failure.
+
+Each pattern-note edit gets its own discussion thread, staging review round
+4 (2026-12-09, `fix/edit-discussion-threads` into `staging/assistant-copyedit`,
+#2365 to #2369). Three review rounds in a row found bugs from one pattern-note
+thread holding several conversations (turn-taking, the "already answered"
+check, reply targeting; last #2365, where an app could answer only one
+per-edit question in its own note). Rather than scope each check to the edit,
+a question about a pass edit now goes to that edit's own
+`review_threads.suggestion_id` thread, the one a standalone suggestion already
+gets (`ensureSuggestionThread`). The guided pass posts through
+`replySuggestion` and reads that thread; the reply job reads the note's
+opening comment through the edit's `pattern_thread_id`, so the model still
+sees the note's reasoning. `review_comments.suggestion_id` and everything
+that special-cased it went: addComment's edit check, the per-edit transcript
+filter, the clear and scene-delete comment deletes, the MCP
+`reply_in_thread` `suggestionId` argument and `aboutEditId`, the
+`noteEditId` scope and the `suggestionId` on reply jobs (the job key is
+`reply:<threadId>`). Since 0144 was unreleased, 0144 to 0147 were deleted
+and regenerated in order from the schema, so the column is never created
+and 0145 to 0147 came out byte-identical (all six were later folded into 0148); the end state matches the old one
+minus the column. Clear review notes and scene delete needed no new rule: the
+edit's thread is on the edit's scene, so it goes with the edit, and a reply
+since the page loaded keeps both (#2324 in the new shape); the #2341 guard
+for a note on a trashed scene was dropped because the note no longer holds
+the edit's words. The lock-order test's new "discuss a pass edit" step found
+that a suggestion thread's insert locked the story before the scene
+(through its foreign keys), against a purge's scenes-then-story order; the
+insert now takes KEY SHARE on the scene first (this also covered standalone
+suggestions). Also: a second `reply_in_thread` in one in-app run is refused
+under the thread lock (#2368), the failure notice's "wording changed" is read
+from `revised_for_comment_id` so an earlier attempt's revision counts
+(#2369), a reply job that ends on an error a retry would repeat settles with
+its reason (#2367), the story mode strip says the Assistant is answering
+in the review, linked there (#2366), and a reply that may revise a pending
+edit gets the story's style sheet itself (`styleSheetLine`, chat wording),
+closing the gap #2370 left for this lane. The PR review (#2382, #2383) also
+had the guided pass hide Retract on an edit's opening question once someone
+else has written there (deleteComment refuses it), cut the note's opening
+comment in the reply turn at 1000 characters, and fixed the lock-order and
+clearing paragraph of the design doc, which still described the old shape.
+
+Lows from staging review round 4 (2026-12-09,
+`fix/copyedit-round4-lows` into `staging/assistant-copyedit`, #2370 to
+#2377). The pattern pass's apply stage sends the language rule but not the
+style sheet, so one line (`styleSheetOverrideLine`) now says a style-sheet
+spelling the pattern names beats the regional spelling; the same gap in the
+review-reply turn is left to the lane reworking replies. A fact query label
+the model put in bold or italics is read (`QUERY_OPENING` takes the markers
+on both sides, paired or not, but a closing one only straight after the
+label, so emphasis opening the text stays). A queries-only pass is
+shown only the open queries as its earlier notes (any comment opening with
+"Query", wider than the labels, so a loosely labelled one still counts;
+`priorForPass`, applied
+before the notes budget and again in the builder), so a pending typo edit no
+longer keeps a query off that sentence; it is also no longer offered
+`propose_scene_split` or `suggest_entity`. The running-job label says "fact
+queries" like the checkbox. On the review page and in the guided pass, a
+withdrawn follow-up is marked Withdrawn with a line saying why, and a
+turned-down follow-up waiting on the edit it follows says to accept that edit
+again (a new `followedNotAccepted` flag on the listed suggestion, computed
+beside `reopenable` so the two cannot disagree); the MCP pass card no longer
+counts a withdrawn one as decided. A guided pass open in another tab no
+longer strands a reopened edit as Accepted: the pass remembers which of its
+accepts the page data has shown decided (`landed`) and drops an edit from
+`done` only when the data later shows it pending, so a reload still in flight
+from before the accept cannot requeue it (`reconcilePassDone`). Left over:
+when the reload after an accept fails, a reopen elsewhere before the next
+good reload still shows as Accepted until the pass is restarted. Undo and
+Reopen refusals on a review page card show on the card, not at the page top.
+`list_review_notes` lists what was proposed for a rejected loose edit, never
+the writer's wording, and flags a withdrawn one.
+
+Lows from staging review round 3 (2026-12-09,
+`fix/copyedit-round3-lows` into `staging/assistant-copyedit`, #2349 to
+#2355). A check now drops first-person narration too when point-of-view
+slips are left alone: a narrator who knows another character's thoughts is
+such a slip, so the check would have been told both to flag it and to leave
+it. The style sheet field lost its maxlength, which cut a long paste in
+silence; the server already refuses an over-long sheet and the field keeps
+the text, and the hint now counts the characters used, measured as the
+server measures them. No new counter primitive was added; the count sits in
+the field's hint. The review window mentions the cross-scene pass only above
+scene level (a chapter of one scene still mentions it; the window does not
+know the count). Staging a follow-up now takes KEY SHARE on the followed
+edit before its insert takes the pattern note's foreign-key lock, the order
+Clear review notes locks them in; the lock-order test gained a "stage a
+follow-up" step, which found the cycle before the fix. A reopen now checks
+for an overlapping waiting edit inside its transaction under the scene's
+revision lock (the one staging, accepting and saving take), against the
+body read under it. `get_review_note` marks a withdrawn follow-up with
+`withdrawn: true` (the flag sits on `SuggestionView`, from
+`listSuggestions`), and `list_review_notes` counts withdrawn follow-ups apart
+from rejected ones. A reopen whose scene went to the trash while it waited
+for the lock is refused.
+
+Review-thread replies, staging review round 3 (2026-12-09,
+`fix/copyedit-round3-replies` into `staging/assistant-copyedit`, #2345 to
+#2348, #2361). The Assistant never answered a reply on its own standalone edit:
+`checkReviewReplyTarget` wanted the thread's first comment to be the
+Assistant's, but an edit's thread is created empty by the card's first
+reply, so the writer's comment is first. The check now uses `isOwnThread`,
+the same test `reply_in_thread` applies, so the two can no longer disagree;
+the route test posts through the real `replySuggestion` action rather than
+seeding an Assistant comment. A run that posted nothing (no reply and no
+prose, or prose over the comment limit) completed normally and the card
+said "Answered"; `answerReviewThread` now reports `nothing` and `too_long`
+(with whether the edit's wording changed), and the worker settles those and
+`missing` as failed with a reason, with a notice except for `missing` (the
+thread, its scene or the story is gone or in the trash). Retrying too-long prose was considered
+and dropped: the retry would ask the same model the same thing. The in-app
+`update_suggestion` revises once per writer comment it answers, so a retry
+after a revision and a transient error cannot reword the edit again; this
+also stops a second revision in one run, which matches the rule an app
+follows. A first version compared `revised_at` with the answered comment's
+time, but review found (#2361) that it refused the next run when the writer
+wrote again while an answer was still working and that answer then revised.
+Migration 0148 adds `review_suggestions.revised_for_comment_id`, set by
+`updateAssistantSuggestion` under the row lock, and only a revision for the
+same comment is refused. It has no foreign key: a cleared comment leaves an
+id that matches nothing. Not done: the help article's line on Assistant answers
+does not yet say a failed answer shows why on its card (left to the lane
+that owns `reviewing.md`).
 
 Book series, review round 3 fixes (2026-12-08, `fix/series-review-3`). The
 arc job wrote a per-book arc for every series book before the character's
@@ -194,6 +358,287 @@ counts what was left out. Footnotes are appended as a list, as mammoth does.
 Not handled: flat `.fodt`, `text:c` space counts (a run of spaces becomes one),
 italic switched off inside an italic paragraph, and a change of emphasis inside a
 word with no space (markdown cannot say "**a*b****c*" cleanly).
+
+Reopen and undo, staging review round 2 (2026-12-08,
+`fix/copyedit-round2-reopen` into `staging/assistant-copyedit`, #2317 to
+#2320, #2324, #2326, #2327). The follow-ups an undo rejected blocked a later
+re-read and could be reopened on their own. Telling them apart needed a
+marker. A first version read a null `decided_by_user_id` on a rejected
+follow-up as withdrawn, avoiding a migration, but an implicit marker like
+that misreads rows from other paths, older rows and future code that
+rejects without a user, so migration 0148 adds an explicit
+`review_suggestions.withdrawn_at`, stamped by the undo and cleared by any
+later decision, and `withdrawnFollowUp` names the rule in one place. The
+app's unique follow-up index learned the same rule in that migration. The
+re-read's in-process memory was keyed by edit and wording, so an accept
+after an undo and a reopen hit it; it now includes the landing revision.
+Reopening the follow-ups with their edit was considered and dropped: they
+build on wording that a reopened edit does not have until it is accepted
+again. For the edit discussions lost on Clear review notes, deleting the
+comments outright would have dropped words posted after the page loaded, so
+an edit with such a comment stays, and only the comments of an edit that
+goes are deleted with it; deleting a scene for good does the same, and the
+trash needed nothing. The lock-order harness gained suggestion rows (made
+only by the two operations' prepare steps, under fixed ids) and found the
+undo and clear pair before the fix. Not done: a review page card for a
+follow-up that can no longer be reopened says nothing about why; it simply
+has no Reopen button. Review of the PR found three more (#2341 to #2343):
+Clear review notes deleted the comments of an edit whose note sat on a
+trashed scene, so it now keeps such an edit; and a comment on a pass edit
+locked the note thread before its foreign key locked the edit, the reverse
+of Clear review notes (a deadlock the harness reproduced once it had that
+step), so the comment now locks the edit first, as deleting a scene for
+good now locks its suggestions first.
+
+Review replies, staging review round 2 (2026-12-08,
+`fix/copyedit-round2-replies` into `staging/assistant-copyedit`, #2321,
+#2322, #2323, #2325, #2337, #2338). The reply form skipped the request for a second
+question while the first answer was in flight, because one busy flag covered
+the whole job; it now sends every question (the server coalesces with 409)
+and counts requests in flight, so "is replying..." stays until each has
+settled, and the tracked jobs still cover answers asked for before a reload.
+An e2e spec in `pattern-pass.spec.ts` covers it with stubbed job ids. The
+question a run answers is now the owner's newest comment, not anyone's, and
+whether a run answered is judged by `answers_comment_id`, not by the
+thread-wide count of Assistant comments, which another edit's answer could
+raise. A question that joins a waiting answer (409) no longer flashes an
+"Already running" card: `startReviewReply` marks 409 quiet, and `launchJob`
+still picks up the running job. The endpoint now runs a light check
+(`checkReviewReplyTarget`: thread of this story, opened by the Assistant,
+edit of this note, scene not in the trash) instead of
+building the whole turn; `prepareReviewReply` runs the same check first, so
+the rules live in one place. No component test layer was added: the repo has
+none, so the client path is covered end to end.
+
+Copy editing prompt fixes from staging review round 2 (2026-12-08,
+`fix/copyedit-round2-prompts` into `staging/assistant-copyedit`, #2328 to
+#2333, #2335). The style sheet no longer turns every dash lookalike into a hyphen:
+a lone dash or a pair keeps what was typed, so an entry about en dashes
+reaches the model with its en dash, and only a run of three or more (counting
+invisible characters between them) is spaced out as hyphens, which keeps a
+sheet from forging its fence. The wide dashes (two-em, three-em, double
+hyphen) read as a rule alone, so the sheet always turns them into hyphens.
+Dashed box-drawing lines now count as dash lookalikes, and the blank fillers
+(Hangul fillers, the blank Braille pattern) as invisible characters, in both
+the sheet and the notes. The habit notes keep the stricter rule (every
+lookalike becomes a hyphen), since nothing in them needs the exact dash. A
+queries-only first look is told to leave no notes when there is nothing to
+query, in place of the invitation to praise a strong scene. A General notes
+review no longer counts as overlapping a Fact queries review, which it does
+not cover. A queries-only run leaves the reasons setting out of its settings
+key, as its prompt states no reasons. The review window names fact queries
+in its full copyedit summary when they are ticked, and the help says a
+Fact-queries-only review skips the house style, habits and style sheet too.
+
+Reopen and undo, staging review round 1 (2026-12-08,
+`fix/copyedit-round1-reopen` into `staging/assistant-copyedit`, #2309, #2311).
+Placing accepted edits from their landings cost one full comparison per
+accept against the page's shared budget, so a page with many accepts in an
+edited scene left pending edits and comments unchecked. Accepted edits now
+have a mapper of their own (a fifth of the page's budget), and a landing is
+mapped onto the scene's latest landing first and from there onto the current
+text, so most accepts cost a small comparison and the scene one large one; a
+direct comparison is the fallback, then the base revision when the page
+compared it already. The shared mapper prepares pending edits first. Undo now
+keeps the landing, which marks an edit as put back, so any such edit can be
+reopened from its card (the alternative, a confirmation before Undo, was
+dropped as less consistent with the pass). Migration 0148 adds
+`review_suggestions.proposed_replacement`, the proposal kept while the
+writer's own wording is in the text, so a reopen offers the proposal again. A
+first version read this from the landing revision's history note instead,
+avoiding the migration, but that made UI text into data. Reopening is
+refused while another pending
+edit overlaps the same span. Undo rejects pending follow-ups, and
+`createSuggestion` checks under the scene lock that the followed edit is
+still accepted and has no follow-up yet. `changeOverTyping` now lets typing
+touch the change, as the server does, while the characters beside it are
+unchanged. Wording from the review page's forms is turned to \n line breaks.
+The refusal of rejects on a trashed scene stays, documented in
+`assistant.md`. Deferred: pending follow-ups of an edit given new wording
+stay as they are.
+
+Discussing a pass edit with the Assistant (2026-12-08,
+`feat/discuss-pass-edit` into `staging/assistant-copyedit`, #2275). Every
+Assistant reply in a review thread now runs as a background job (decided by
+Mads on the issue), so a slow local model no longer holds a web request open:
+queue `assistant-reply`, grouped by writer, with its own per-queue
+concurrency so a reply does not wait behind the writer's running review. It
+is keyed per conversation (`reply:<threadId>:<suggestionId or note>`) under
+pg-boss's `stately` policy (one job per state per key): the first review kept
+one job per thread under `exclusive`, which turned away a question about
+another edit, or a second question while the first was being answered, and
+left it unanswered. Now a question written during an answer queues one
+follow-up, and one written while that waits joins it. The route checks the thread and
+edit first, so a refusal still reaches the page, then queues; the page
+follows the job through the activity center and `job-status`, and reads the
+threads again when a reply job of the story settles (also one resumed after a
+reload), which leaves the pass's current step where it was. The job runs
+under a job spend meter like the other Assistant jobs; a cap that stops it
+after it revised the edit says the wording changed. Each answer records the
+newest writer comment of its conversation the run read
+(`review_comments.answers_comment_id`), and a run whose newest writer comment
+is already answered posts nothing. That covers both a retry after an attempt
+that answered and a follow-up queued for a question the running answer had
+already read; the first try compared timestamps with the job's queue time,
+which could answer the same question twice. It touches nothing but the thread and the
+pending edit under discussion: `update_suggestion` already refuses a decided
+edit under the row lock, and the seen stamp refuses an accept of wording the
+writer never read. A pattern note is one thread with many edits, so
+`review_comments.suggestion_id` (added with the marker above, both
+nullable; `on delete set null`) says which edit a comment is about; the reply request may name one
+(`suggestionId`, checked against the note), and the run then sees that edit,
+its reason and status, the note, and only the comments about it. Over MCP,
+`reply_in_thread` takes the same optional `suggestionId`, `get_review_note`
+marks such comments `aboutEditId`, and a writer's comment about an edit in
+its note counts as answering in that edit's discussion. In the pass,
+**Discuss** opens a reply box under the current change or an earlier one
+opened from the list; the conversation shows under the change, and on the
+review page the note's card shows those comments marked "About one of the
+edits". A finished reply is not a notification (it shows in the thread); one
+that could not be written (an endpoint failure, the spend cap) is an
+`assistant_reply` notice, a new kind so that muting replies from reviewers
+does not hide it (the kind is a text enum, so no migration).
+
+Copy editing fixes from staging review round 1 (2026-12-08,
+`fix/copyedit-round1-prompts` into `staging/assistant-copyedit`, #2306,
+#2307, #2308, #2310). A check's house-style line now drops the tense whose
+slips the writer left alone, and third-limited narration when point-of-view
+slips (head-hopping) are left alone, rather than telling the model both to
+flag and to leave them; first person and other narration are still checked.
+The style sheet line says it overrides the regional spelling for the words it lists (one clause, not a second line,
+since the model is slow and local), so an en-US story with "grey, not gray"
+no longer flags both. For release notes: `list_stories` no longer returns
+`universeStyleSheet`; each story gives its own `styleSheet`, and the
+universe's comes once from `list_universes`. The style sheet entry earlier
+said the sheet reached every surface the preferences reach: pattern fixes,
+the re-read and review-thread replies do not carry it, and that is now
+documented rather than adding the sheet to three more prompts. `splitQuery`
+takes only spaces and tabs after the label, so a list on the next line keeps
+its first marker. The account web search hint and help now say a review with
+Fact queries may search in any universe (#2274), and the queries-only MCP
+tool set moved into the "one toolbox" exceptions list.
+
+Reopening an accepted edit (2026-12-08, `feat/reopen-pass-edits` into
+`staging/assistant-copyedit`, #2270). An accept now records where it landed:
+`review_suggestions.applied_revision_id` (the `suggestion` revision it wrote,
+`on delete set null`) and `applied_start` (the offset of the replacement in
+that revision). The issue proposed only the revision id; the offset was added
+because the accept's anchor cannot be worked out again from the revision
+alone without guessing between repeats of the same words. `recordRevision`
+returns the id of a revision it inserts for that. `reviseAcceptedSuggestion`
+maps the span onto the scene with `placeSuggestion` (which holds it to exactly
+the accepted words) under the accept's lock order, and also refuses when the
+characters touching the span changed, since `placeSuggestion` accepts a span
+that only starts or ends at the mapped edge ("swift" typed on to make
+"swiftest" would otherwise have been undone to "quickest"). Undo makes the
+edit rejected and clears the landing; new wording keeps it accepted and moves
+the landing to the new revision, carrying the same `seen` stamp check as an
+accept so a second change from a stale page is refused. Accepts from before
+the migration stay closed (the issue's simpler option). The revision is
+labelled "Put back the original" or "Changed wording" in scene history, a
+line break a save turned from \r\n into \n still counts as the same edge, and
+every decision (accept, reject, undo, reword, reopen) is refused on a scene in
+the trash. The open editor takes the change through `applyAccepted`: with
+nothing typed waiting it takes the server's text, and over unsaved typing it
+makes the server's change only when the typing is apart from it
+(`changeOverTyping`); otherwise the save check reports the difference. The
+re-read and an app's follow-up place the edit from its landing too
+(`placeAcceptedEdit`), so all three agree. Wording typed in Edit, or in Change
+wording, is kept per edit while the writer works another change. The re-read memo is keyed by the
+wording, so new wording is re-read once, and is skipped when a follow-up to
+the edit already exists (the tool would refuse a second one). Mads also asked,
+the same day, for earlier pass cards to open in place for reading without
+reopening anything, and for a later card to become the current step when
+picked (the step it replaces stays pending); both are in
+`PatternPassCard.svelte`, which took the faded cards out of `PatternPass`, and
+the pass card styles moved to `review.css` so both components share them.
+Reopening a rejected edit and an Undo on accepted cards on the review page
+were decided by Mads the same day. Not done: rewording outside pattern-note
+edits (as for accepts), and reopening from the MCP guided-pass card, which
+keeps decided edits read-only.
+
+Fact queries in the review (2026-12-08, `feat/review-queries`, #2274). A copy
+editor queries what the book's own lore cannot settle, so `queries` became a
+fourth review category rather than more lines on lore: lore stays "does this
+contradict your world", queries are "does this match the real world or the
+published canon". It is opt-in and not part of the full copyedit
+(`COPYEDIT_CATEGORIES`), so `/copyedit`, the whole-story button and the MCP
+`copyedit` prompt send no extra lines to a slow local model. The source label
+is a body prefix ("Query (real world):", "Query (canon):"), following the
+"Pattern note (...):" precedent, rather than a column: it needs no migration,
+survives export as plain text and reads the same over MCP; the review card
+turns it into a pill. The canon line only appears in an established universe.
+Web search was not given a new network path. Mads decided that a pass with
+queries may use the existing provider search in any universe, so the scene
+pass flags `factQueries` and `webSearchAllowed` drops only the
+established-universe check for it; a mixed pass searches for all its
+categories under the same opt-in rather than splitting queries into a request
+of their own. A queries-only pass is offered no edit tools. A queries pass
+keeps the world tiers but skips related passages, which only serve
+continuity.
+
+House style: numbers, dashes and ellipses (2026-12-08,
+`feat/house-style-marks`, #2273). Three more `HOUSE_STYLE` choices, stored as
+new keys in the existing jsonb object (no migration): numbers (spell out up to
+one hundred, spell out in dialogue only, numerals), the dash for breaks and
+interrupted speech (closed em dash, spaced en dash) and ellipses (three dots,
+three spaced dots, one ellipsis character). Unset still means infer from the
+prose. `houseStyleLine` states them like the others, so every prompt that
+already carried the house style (review, copyedit, drafts, `/write`, pattern
+fixes, review-thread replies, the chat frame, the MCP prompts and
+`list_stories`) picks them up; the pattern survey looks for habits, not house
+style, and still does not carry it. The option labels describe the marks in
+words, since the source stays ASCII. With a number style set, the
+copyedit's in-scene consistency line (#2272) defers to it. A free-text
+"another mark" for interrupted speech, mentioned in the issue, was left out:
+unset already means follow the prose.
+
+Style sheet (#2271, 2026-12-08, `feat/style-sheet` into
+`staging/assistant-copyedit`, migration 0148). A writer-authored list of word
+decisions (spellings of names and coined terms, hyphenation and compounds,
+capitalization, variant spellings), stored as markdown in `style_sheet` on
+universes and stories and capped at 2,000 characters each (`MAX_STYLE_SHEET`),
+so the two together stay about 1,000 tokens of each review request (Mads runs
+a slow local model). It rides on
+`PreferenceSetting` (`styleSheet`) rather than a separate read, so every
+place that already passes the preferences (the review and copyedit passes
+that read wording, the pattern survey, the MCP prompts that build on the same
+builders, the chat's story frame, `list_stories` and `list_universes`) gets it
+without new plumbing, and the review estimate counts it through
+`reviewPreferenceText`. A story's sheet adds to the universe's (Mads decided,
+2026-12-08, since a series shares coined terms): both texts go to the prompt,
+the universe's first, with one line saying the story's entry wins where they
+disagree. Parsing and merging entries was not attempted; a model reads two
+short lists fine. The first version replaced the universe's sheet, as the
+notes do. It joins the review run's settings key only
+when set, so runs keyed before it keep their key. The pattern survey is told
+that a term written against the sheet in several scenes counts as a pattern,
+though the survey otherwise skips spelling; its report rule says so too. The editor is its own settings
+section beside Assistant preferences, shown under the same condition, with
+one autosaving textarea. Export writes `style-sheet` in story.md and
+universe.md as one JSON-quoted line, and the story import reads it back.
+Deferred: offering to add an entry when the writer accepts a consistency fix;
+drafts and `/write` do not get the sheet yet.
+
+Copyedit checks the review prompts did not name (2026-12-08,
+`feat/copyedit-checks`, #2272). The exhaustive category lines in
+`llm/prompts/review.ts` gained one short line each for the checks a fiction
+copyedit expects: dialogue punctuation and consistency of hyphenation,
+capitalization and number style (mechanics); unclear pronouns and speakers
+folded into the existing pacing and clarity line, plus tense slips and
+point-of-view slips (prose); physical continuity within a scene (lore). Tense
+and point of view are checked against what the narration or scene has
+established, so they run without a house-style tense or narration; the
+house-style line still sharpens them when set; the point-of-view line is
+dropped when the house style sets third person omniscient, which moves
+between heads on purpose. Point-of-view slips, tense slips and dialogue
+punctuation became habit switches beside the seven (new keys in the
+existing jsonb object, so no migration); the form, export lines, the
+leave-alone line and the MCP prompts pick them up from `HABIT_CHECKS` and
+`HABIT_PHRASES`. Lines were kept short for slow local models. The pattern
+survey's kinds were left alone: these are one-off slips rather than habits
+that repeat, and the survey already excludes grammar. The sparing general
+review was not given the new list either; it stays a few high-value notes.
 
 v4.3.0 sync with 4.2.2 (2026-12-08, `chore/v4-3-sync-4-2-2`, #2248). Merging
 main brought the new account sidebar, the Usage and Activity pages and the

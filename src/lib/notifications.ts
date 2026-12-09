@@ -10,6 +10,7 @@ export const NOTIFICATION_KINDS = [
 	'assistant_summaries',
 	'assistant_enrich',
 	'assistant_draft',
+	'assistant_reply',
 	'export_ready',
 	'narration'
 ] as const;
@@ -24,6 +25,7 @@ export const NOTIFICATION_LABELS: Record<NotificationKind, string> = {
 	assistant_summaries: 'Assistant summaries you asked for',
 	assistant_enrich: 'Assistant entry suggestions and character arcs you asked for',
 	assistant_draft: 'Assistant scene and chapter drafts you asked for',
+	assistant_reply: 'Assistant answers in your review that could not be written',
 	export_ready: 'Exports you asked for are ready',
 	narration: 'Chapters and stories you asked to have narrated'
 };

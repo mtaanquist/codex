@@ -369,7 +369,8 @@ export async function runImport(
 						styleNotes: plan.story.styleNotes ?? null,
 						language: plan.story.language ?? null,
 						assistantPreferences: limits.preferences,
-						assistantNotes: plan.story.assistantNotes ?? null
+						assistantNotes: plan.story.assistantNotes ?? null,
+						styleSheet: plan.story.styleSheet ?? null
 					})
 					.returning({ id: stories.id });
 				if (checkedTags.ok) {

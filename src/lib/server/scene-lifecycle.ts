@@ -183,6 +183,16 @@ export async function destroyScene(
 	await db.transaction(async (tx) => {
 		// The scene row before its mentions, the order a mention rebuild takes.
 		await tx.select({ id: scenes.id }).from(scenes).where(eq(scenes.id, scene.id)).for('update');
+		// The scene's suggestions before any thread, the order clearReviews
+		// takes them in. A first reply on one of them creates its discussion
+		// thread, and that insert waits on this lock, so no thread appears
+		// unseen while they go.
+		await tx
+			.select({ id: reviewSuggestions.id })
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.sceneId, scene.id))
+			.orderBy(asc(reviewSuggestions.id))
+			.for('update');
 		// Threads before suggestions: a suggestion's discussion thread
 		// references it.
 		const threadRows = await tx

@@ -35,7 +35,10 @@ import {
 	habitNotesLine,
 	houseStyleLine,
 	leaveAloneLine,
+	hasStyleSheet,
 	reviewPreferenceText,
+	styleSheetLine,
+	styleSheetOverrideLine,
 	withReason
 } from './preferences.ts';
 
@@ -103,14 +106,23 @@ export function newestNotesWithin(notes: PriorNote[], budgetTokens: number): Pri
 // told to be sparing still finds the small mechanical errors and then declines
 // to report them.
 // A habit the writer left alone drops out of its line.
+// Queries are comments, never edits, each opening with its source label (see
+// splitQuery in review-shape); canon only in an established setting.
 const categoryLines = (
 	source: WorldSource,
 	language: LanguageSetting,
-	preferences: PreferenceSetting
+	preferences: PreferenceSetting,
+	established: boolean
 ): Record<ReviewCategory, string[]> => ({
 	mechanics: [
 		'- Spelling and typos, including doubled or missing words.',
 		`- Grammar and punctuation: ${checks(preferences, 'commaSplices') ? 'comma splices, ' : ''}missing question marks on questions, possessives, missing commas around direct address and appositives.`,
+		checks(preferences, 'dialoguePunctuation')
+			? '- Dialogue punctuation: a period where a comma should lead into a tag, a capital after a tag, an action beat punctuated as a tag.'
+			: '',
+		preferences.houseStyle.numbers
+			? '- Consistency: hyphenation and capitalization styled one way throughout, and numbers styled as the house style sets them.'
+			: '- Consistency: hyphenation, capitalization, and numbers (words or numerals) styled one way throughout.',
 		spellingCheckLine(language)
 	],
 	prose: [
@@ -126,19 +138,66 @@ const categoryLines = (
 		checks(preferences, 'repetition')
 			? '- Repetition: words or constructions repeated closely enough to register as a tic.'
 			: '',
-		'- Pacing and clarity within the scene.'
+		'- Pacing and clarity within the scene, including a pronoun that could mean two characters and a run of dialogue where the speaker is unclear.',
+		checks(preferences, 'tenseSlips')
+			? '- Tense: narration that slips from the tense it has established (dialogue and quoted thoughts keep their own).'
+			: '',
+		// Omniscient narration moves between heads on purpose, so a slip check
+		// would contradict the house style line.
+		checks(preferences, 'pointOfViewSlips') &&
+		preferences.houseStyle.narration !== 'third-omniscient'
+			? '- Point of view: slips from the point of view the scene has established, such as a thought or feeling the viewpoint character could not know (head-hopping).'
+			: ''
 	],
 	lore: [
 		`- Continuity: names, titles, dates, and facts checked against the world and entity details ${source.where}.`,
 		`- Characterisation: behaviour or voice that contradicts what ${source.establishes} about a character.`,
-		`- Lore: contradictions with the established world, places, and history ${source.where}.`
+		`- Lore: contradictions with the established world, places, and history ${source.where}.`,
+		'- Physical continuity within the scene: who is present, who sits or stands, what is in whose hand, the time of day and the light.'
+	],
+	queries: [
+		'- Real-world facts: dates, places, distances, and how real things work, in a story set in our world.',
+		'- Anachronisms: a word, object, or idiom that does not fit the period.',
+		'- Quoted material that may need permission: song lyrics, poems, epigraphs.',
+		established
+			? '- Canon: characters, places, timeline, and how magic or technology works in the published setting the story is set in.'
+			: '',
+		`- Raise each query with leave_comment, never suggest_edit, opening "Query (real world):"${established ? ' or, for canon, "Query (canon):"' : ''}, and phrase it as a question, not a correction${established ? ': a fan work may depart from canon on purpose' : ''}. If you can search the web, check a query before raising it. A clash with the writer's own world is lore, not a query.`
 	]
 });
+
+// A pass that checks queries alone leaves comments only: it is offered no
+// edit tools (QUERIES_ONLY_WITHOUT) and its task names none.
+export function queriesOnly(categories: ReviewCategory[]): boolean {
+	return categories.length === 1 && categories[0] === 'queries';
+}
+export const QUERIES_ONLY_WITHOUT: readonly string[] = [
+	'suggest_edit',
+	'leave_pattern_note',
+	'propose_scene_split',
+	'suggest_entity'
+];
+
+// The open notes a pass is told not to repeat. A queries-only pass sees only
+// the open queries: an edit or observation on a passage is no reason to skip
+// a fact query there. A comment counts as a query when it opens with the word,
+// wider than splitQuery's labels, so one the model labelled loosely ("Query:")
+// is still not raised again.
+const LOOSE_QUERY = /^[\s*_]*query\b/i;
+export function priorForPass(categories: ReviewCategory[], prior: PriorNote[]): PriorNote[] {
+	return queriesOnly(categories)
+		? prior.filter((note) => note.kind === 'comment' && LOOSE_QUERY.test(note.body))
+		: prior;
+}
 
 // The intro sentence for an exhaustive pass: a fixed line for the full copyedit,
 // otherwise the selected category labels joined into one phrase.
 function passIntro(categories: ReviewCategory[]): string {
-	if (isFullReview(categories)) return 'This is a full copyedit pass.';
+	if (isFullReview(categories)) {
+		return categories.includes('queries')
+			? `This is a full copyedit pass with ${CATEGORY_LABELS.queries}.`
+			: 'This is a full copyedit pass.';
+	}
 	const labels = REVIEW_CATEGORIES.filter((c) => categories.includes(c)).map(
 		(c) => CATEGORY_LABELS[c]
 	);
@@ -153,9 +212,10 @@ function focusInstruction(
 	categories: ReviewCategory[],
 	source: WorldSource,
 	language: LanguageSetting,
-	preferences: PreferenceSetting
+	preferences: PreferenceSetting,
+	established: boolean
 ): string {
-	const all = categoryLines(source, language, preferences);
+	const all = categoryLines(source, language, preferences, established);
 	const lines = REVIEW_CATEGORIES.filter((c) => categories.includes(c)).flatMap((c) => all[c]);
 	// Slips from the writer's native language are a matter of wording, so the
 	// passes that read the wording look for them.
@@ -163,8 +223,12 @@ function focusInstruction(
 	return [
 		`${passIntro(categories)} Work through the scene and report every issue you find in the categories below, including small mechanical ones and ones you are uncertain about; do not filter for importance - the writer accepts or rejects each note and would rather discard a nitpick than miss an error. Stay inside these categories:`,
 		...lines.filter(Boolean),
-		'Prefer suggest_edit with the corrected text for mechanical fixes, and leave_comment for patterns and observations. Do not rewrite the scene wholesale or change the meaning of the prose.'
-	].join('\n');
+		queriesOnly(categories)
+			? ''
+			: 'Prefer suggest_edit with the corrected text for mechanical fixes, and leave_comment for patterns and observations. Do not rewrite the scene wholesale or change the meaning of the prose.'
+	]
+		.filter(Boolean)
+		.join('\n');
 }
 
 // Whether a review reads the wording (the sparing review, or a pass with
@@ -206,8 +270,10 @@ export function reviewSettingsText(
 	preferences: PreferenceSetting,
 	language: LanguageSetting
 ): string {
+	// A queries-only pass names no edits, so states no reasons line.
 	const reasons =
-		preferences.editReasons === 'always' || preferences.editReasons === 'never'
+		!queriesOnly(categories) &&
+		(preferences.editReasons === 'always' || preferences.editReasons === 'never')
 			? editReasonLine(preferences)
 			: '';
 	const feedback =
@@ -267,12 +333,17 @@ export function buildReviewMessage(
 	// the stopped passes is still open, so this pass carries on from it.
 	// stopped: the last pass stopped, whether or not one is. turnedDown: notes
 	// from the stopped passes the writer has rejected or resolved.
-	followUp: { carryOn?: boolean; stopped?: boolean; turnedDown?: PriorNote[] } = {}
+	followUp: { carryOn?: boolean; stopped?: boolean; turnedDown?: PriorNote[] } = {},
+	// The universe is an established published setting: a queries pass also
+	// checks the source canon.
+	established = false
 ): string {
 	const { carryOn = false, turnedDown = [] } = followUp;
+	prior = priorForPass(categories, prior);
 	const title = (scene.title ?? '').trim();
 	const sparing = categories.length === 0;
 	const wording = readsWording(categories);
+	const commentsOnly = queriesOnly(categories);
 	const lines = [
 		title
 			? `Review the scene "${title}" (id: ${scene.id}).`
@@ -282,20 +353,27 @@ export function buildReviewMessage(
 		sceneTextIncluded
 			? "The scene's full text is already in this message. Do not call get_scene for it. Leave your feedback through your tools, anchored to the scene:"
 			: 'Read it in full with get_scene, then leave your feedback through your tools, anchored to the scene:',
-		'- leave_comment for an observation about continuity, characterisation, pacing, or clarity; quote the passage you mean.',
-		`- suggest_edit for a concrete line edit: replace an exact passage with an improved version, keeping the change minimal and faithful to the author's voice. ${editReasonLine(preferences)}`,
+		commentsOnly
+			? '- leave_comment for each query; quote the passage you mean.'
+			: '- leave_comment for an observation about continuity, characterisation, pacing, or clarity; quote the passage you mean.',
+		commentsOnly
+			? ''
+			: `- suggest_edit for a concrete line edit: replace an exact passage with an improved version, keeping the change minimal and faithful to the author's voice. ${editReasonLine(preferences)}`,
 		ONE_THEME_PER_NOTE,
-		patternTool
-			? patternWithTool(
-					wording ? preferences : { ...NO_PREFERENCES, editReasons: preferences.editReasons }
-				)
-			: patternWithoutTool(preferences),
+		commentsOnly
+			? ''
+			: patternTool
+				? patternWithTool(
+						wording ? preferences : { ...NO_PREFERENCES, editReasons: preferences.editReasons }
+					)
+				: patternWithoutTool(preferences),
 		sparing
 			? feedbackLine(preferences, source.where)
-			: focusInstruction(categories, source, language, preferences),
+			: focusInstruction(categories, source, language, preferences, established),
 		contentLimitsLine(preferences, 'check'),
 		wording ? leaveAloneLine(preferences, 'check') : '',
-		wording ? habitNotesLine(preferences, 'review') : ''
+		wording ? habitNotesLine(preferences, 'review') : '',
+		wording ? styleSheetLine(preferences, 'review') : ''
 	].filter(Boolean);
 	if (carryOn && prior.length > 0) {
 		lines.push(
@@ -306,9 +384,13 @@ export function buildReviewMessage(
 	} else if (prior.length === 0) {
 		// Only for a first look: after a stop, or with notes the writer turned
 		// down, "say so" would invite praise in place of the notes still due.
+		// A queries-only pass leaves questions, not verdicts, so it gets no
+		// invitation to praise either.
 		if (!followUp.stopped && turnedDown.length === 0) {
 			lines.push(
-				'If it is already strong, say so in one brief comment rather than inventing problems.'
+				commentsOnly
+					? 'If there is nothing to query, leave no notes.'
+					: 'If it is already strong, say so in one brief comment rather than inventing problems.'
 			);
 		} else {
 			lines.push('If you have nothing new to add, leave no notes.');
@@ -318,6 +400,13 @@ export function buildReviewMessage(
 			'You have reviewed this scene before and these notes of yours are still open:',
 			...prior.map(priorLine),
 			'Do not repeat or rephrase them, and do not leave a new note on a passage an open note already covers. Leave only observations that are genuinely new. If a passage you flagged has since been revised and now reads well, you may say so briefly. If you have nothing new to add, leave no notes.'
+		);
+	}
+	// An open edit or observation answers a different question from a fact
+	// query, so on a mixed pass it is no reason to skip one on the same passage.
+	if (prior.length > 0 && !commentsOnly && categories.includes('queries')) {
+		lines.push(
+			'A fact query may still go on a passage another open note covers, unless an open query already asks the same thing.'
 		);
 	}
 	if (turnedDown.length > 0) {
@@ -743,6 +832,9 @@ export function buildRereadMessage(input: {
 		`You are re-reading a passage of the scene "${title}" (id: ${input.sceneId}) after a fix from one of your pattern notes was accepted.`,
 		...[
 			languageRule(input.language ?? NO_LANGUAGE),
+			// The sheet itself stays out to keep the reread small; the note names
+			// a sheet spelling when that is what it fixes.
+			styleSheetOverrideLine(input.preferences ?? NO_PREFERENCES, 'the pattern note'),
 			// The follow-up it may stage is new text, so it keeps to the house style.
 			houseStyleLine(input.preferences ?? NO_PREFERENCES, 'write'),
 			contentLimitsLine(input.preferences ?? NO_PREFERENCES, 'write')
@@ -847,7 +939,8 @@ const patternLooksFor = (preferences: PreferenceSetting) => {
 	return [
 		...(kinds.length ? kinds : [OTHER_HABITS]),
 		leaveAloneLine(preferences, 'check'),
-		habitNotesLine(preferences, 'pattern')
+		habitNotesLine(preferences, 'pattern'),
+		styleSheetLine(preferences, 'pattern')
 	];
 };
 
@@ -857,8 +950,12 @@ export const PATTERN_FORMAT = [
 	'Name each scene by the exact id given below. Do not stage notes and do not call tools; a later stage goes through each scene and proposes the fixes. If you see no recurring pattern, reply with [].'
 ];
 
-const patternReportRule = (cap: number) =>
-	`Report only patterns with several instances, not one-off fixes, spelling, or grammar. Report at most ${cap}, the ones that matter most.`;
+// With a style sheet, a term written against it across scenes is a pattern
+// (styleSheetLine), so spelling is excepted for it.
+const patternReportRule = (cap: number, preferences: PreferenceSetting) =>
+	`Report only patterns with several instances, not one-off fixes, spelling, or grammar${
+		hasStyleSheet(preferences) ? ' (except words written against the style sheet)' : ''
+	}. Report at most ${cap}, the ones that matter most.`;
 
 export type KnownPattern = { name: string; description: string };
 
@@ -886,7 +983,7 @@ export function buildPatternSurveyMessage(
 			: 'This is the survey stage of a chapter pattern pass. Below is the full text of the chapter, scene by scene. Find the habits in the prose that recur across it:',
 		...patternLooksFor(preferences),
 		nativePatternLine(language),
-		patternReportRule(options.cap),
+		patternReportRule(options.cap, preferences),
 		...PATTERN_FORMAT
 	].filter(Boolean);
 	if (options.known?.length) {
@@ -940,7 +1037,7 @@ export function buildPatternBrief(options: {
 		'Find the scenes with list_scenes and read each one in full with get_scene. Find the habits in the prose that recur across the chapter:',
 		...patternLooksFor(preferences),
 		nativePatternLine(language),
-		patternReportRule(options.cap),
+		patternReportRule(options.cap, preferences),
 		patternWithTool(preferences),
 		'One leave_pattern_note call carries the edits of one scene: make it on the first scene where the pattern shows. For the same pattern in another scene, stage each fix with suggest_edit and pass the id of the note as patternNoteId, so the writer goes through every fix from the one note.'
 	]
@@ -1067,6 +1164,8 @@ export function buildPatternApplyMessage(
 	];
 	const rule = languageRule(language);
 	if (rule) lines.push(rule);
+	const sheet = styleSheetOverrideLine(preferences);
+	if (sheet) lines.push(sheet);
 	const style = houseStyleLine(preferences, 'write');
 	if (style) lines.push(style);
 	const limits = contentLimitsLine(preferences, 'write');

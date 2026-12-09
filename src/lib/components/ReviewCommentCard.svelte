@@ -14,6 +14,7 @@
 		type ReviewThread
 	} from '#lib/review-ui';
 	import { formatDateTime } from '#lib/format';
+	import { QUERY_LABELS, splitQuery } from '#lib/review-shape';
 	import { renderReplyMarkdown } from '#lib/markdown';
 
 	let {
@@ -49,6 +50,13 @@
 	const color = $derived(authorColor(author));
 	const root = $derived(thread.comments[0]);
 	const replies = $derived(thread.comments.slice(1));
+	// A fact query from the Assistant or an app shows its source as a label
+	// in place of the opening "Query (...):".
+	const query = $derived(
+		root && (root.isAssistant || root.isApp)
+			? splitQuery(root.body)
+			: { source: null, text: root?.body ?? '' }
+	);
 	const open = $derived(thread.resolvedAt === null);
 	const byline = $derived(roleLabel(author));
 	// An app's name and its host, shown on lines of their own.
@@ -136,9 +144,12 @@
 		<div class="rv-scene-wide">On the whole scene</div>
 	{/if}
 
+	{#if query.source}
+		<div class="rv-query"><span class="pill">{QUERY_LABELS[query.source]}</span></div>
+	{/if}
 	{#if root.isAssistant || root.isApp}
 		<!-- eslint-disable-next-line svelte/no-at-html-tags (reply renderer escapes raw HTML) -->
-		<div class="rv-body reply-md">{@html renderReplyMarkdown(root.body)}</div>
+		<div class="rv-body reply-md">{@html renderReplyMarkdown(query.text)}</div>
 	{:else}
 		<div class="rv-body">{root.body}</div>
 	{/if}
@@ -169,6 +180,7 @@
 				action="?/reply"
 				fieldName="threadId"
 				fieldValue={thread.id}
+				threadId={thread.id}
 				{assistant}
 				{assistantAnswers}
 				threadIdFromResult={(result) => (result.type === 'success' ? thread.id : null)}

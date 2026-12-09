@@ -3,6 +3,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
+	ASSISTANT_REPLY_QUEUE,
 	DIGEST_DELAY_SECONDS,
 	EMBEDDINGS_INDEX_QUEUE,
 	embeddingsSendOptions,
@@ -79,6 +80,7 @@ import {
 } from '../lib/server/llm/gateway.ts';
 import { EndpointReplyError, WriterStopError } from '../lib/server/llm/providers/types.ts';
 import { summariseCharacterArc } from '../lib/server/llm/arc-summary.ts';
+import { answerReviewThread } from '../lib/server/llm/review-reply.ts';
 import {
 	failChapterDraft,
 	failSceneDraft,
@@ -129,6 +131,7 @@ const defaultServices = {
 	summariseCharacterArc,
 	runSceneDraft,
 	runChapterDraft,
+	answerReviewThread,
 	indexScenes,
 	narrate,
 	sendEmail,
@@ -210,6 +213,13 @@ export type AssistantChapterDraftData = {
 	chapterId: string;
 	draftIds: string[];
 	brief: string;
+};
+
+// The Assistant's answer in a review thread (see answerReviewThread).
+export type AssistantReplyData = {
+	userId: string;
+	storyId: string;
+	threadId: string;
 };
 
 // Why a narration that failed in an unexpected way stopped, for the activity
@@ -709,7 +719,114 @@ export function createHandlers(deps: WorkerDeps) {
 		await notifyWriter(ASSISTANT_DRAFT_QUEUE, job, userId, 'assistant_draft', { title, href });
 	}
 
+	// The Assistant's answer in a review thread. The reply itself shows in the
+	// thread, so only a reply that could not be written is a notice.
+	async function reviewReply(job: JobWithMetadata<AssistantReplyData>) {
+		const { userId, storyId } = job.data;
+		const [story] = await db
+			.select({ title: schema.stories.title })
+			.from(schema.stories)
+			.where(eq(schema.stories.id, storyId));
+		const href = `/stories/${storyId}/review`;
+		const about = `your comment in the review of "${story?.title ?? 'your story'}"`;
+		const notifyFailure = (title: string) =>
+			notifyWriter(ASSISTANT_REPLY_QUEUE, job, userId, 'assistant_reply', { title, href });
+		try {
+			const result = await withJobRunSignal(boss, job, (signal) =>
+				services.answerReviewThread(db, {
+					...job.data,
+					jobId: job.id,
+					signal
+				})
+			);
+			logEvent('info', 'assistant.review_reply', {
+				threadId: job.data.threadId,
+				outcome: result.outcome
+			});
+			// A run that posted no answer is settled as failed with the reason,
+			// which the page shows, rather than read as answered; a retry would
+			// end the same way.
+			const failed = async (title: string, notify = true) => {
+				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
+				if (notify) {
+					await queueDigests(
+						await insertNotifications(db, [userId], 'assistant_reply', { title, href })
+					);
+				}
+			};
+			const revised =
+				'revised' in result && result.revised
+					? ' It had already changed the wording of the edit, so read it again before you decide.'
+					: '';
+			if (result.outcome === 'capped') {
+				await failed(
+					`The Assistant did not answer ${about}: it stopped ${capStopPhrase(result.spentUsd, result.spentEstimated)}.${revised} Raise the cap in settings, then write in the thread again.`
+				);
+			} else if (result.outcome === 'nothing') {
+				await failed(
+					`The Assistant did not answer ${about}: the model ended without writing a reply.${revised} Write in the thread again to ask once more.`
+				);
+			} else if (result.outcome === 'too_long') {
+				await failed(
+					`The Assistant did not answer ${about}: its answer was longer than a comment can be.${revised} Write in the thread again and ask for a shorter answer.`
+				);
+			} else if (result.outcome === 'missing') {
+				// The thread, edit, scene or story was removed or trashed; no notice.
+				await failed(
+					`The Assistant did not answer ${about}: the thread, its scene or the story is gone or in the trash.`,
+					false
+				);
+			}
+		} catch (error) {
+			logEvent('error', 'assistant.review_reply_failed', {
+				threadId: job.data.threadId,
+				...errorFields(error)
+			});
+			if (
+				error instanceof ReplyCutOffError ||
+				error instanceof ReplyRefusedError ||
+				error instanceof EndpointReplyError ||
+				error instanceof AssistantDisabledError
+			) {
+				// A retry would end the same way, so say why and end here, settled
+				// as completed with a failed output and the reason, which the page
+				// reads as failed and shows.
+				const title =
+					error instanceof ReplyCutOffError
+						? `The Assistant could not answer ${about}. ${error.message}`
+						: error instanceof ReplyRefusedError
+							? `The model declined to answer ${about}.`
+							: error instanceof NoModelError
+								? `No model is chosen for the Assistant, so it did not answer ${about}. ${PICK_MODEL}.`
+								: error instanceof AssistantDisabledError
+									? `The Assistant is off for this story, so it did not answer ${about}.`
+									: `The Assistant could not answer ${about}: the endpoint did not send a reply. Check the endpoint in your settings.`;
+				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
+				await queueDigests(
+					await insertNotifications(db, [userId], 'assistant_reply', { title, href })
+				);
+				return;
+			}
+			// A retry answers only if this attempt did not (an answer records the
+			// writer comment it answers, and answerReviewThread skips one already
+			// answered), so say nothing until the last.
+			if (!job.signal?.aborted && job.retryCount < job.retryLimit) throw error;
+			await notifyFailure(
+				job.signal?.aborted
+					? `The Assistant's answer to ${about} was stopped before it finished.`
+					: `The Assistant could not answer ${about}. Check the endpoint in your settings.`
+			);
+			throw error;
+		}
+	}
+
 	return {
+		// The Assistant's answer in a review thread it opened, after the writer
+		// wrote there. Only ever queued by the writer's own request.
+		async assistantReply(jobs: JobWithMetadata<AssistantReplyData>[]) {
+			for (const job of jobs) await reviewReply(job);
+		},
+
 		// One scene drafted from the writer's brief, or a chapter's scenes drafted
 		// one by one, staged for the writer to keep or discard. Only ever queued
 		// by the writer's own request.

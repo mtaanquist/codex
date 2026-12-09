@@ -280,4 +280,19 @@ describe('renderFrame', () => {
 		expect(text).toContain('unless the writer asks about them');
 		expect(text).toContain('Keep it terse.');
 	});
+
+	it('states the style sheet before the world', () => {
+		const text = renderFrame(scope, {
+			writingRules: {
+				language: NO_LANGUAGE,
+				preferences: { ...NO_PREFERENCES, styleSheet: 'firebolt, one word' }
+			}
+		});
+		const begin = text.indexOf("--- the writer's style sheet ---");
+		expect(begin).toBeGreaterThan(-1);
+		expect(text.indexOf('firebolt, one word')).toBeGreaterThan(begin);
+		const end = text.indexOf("--- end of the writer's style sheet ---");
+		expect(end).toBeGreaterThan(text.indexOf('firebolt, one word'));
+		expect(text.indexOf('## World: Vael')).toBeGreaterThan(end);
+	});
 });

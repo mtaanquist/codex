@@ -228,6 +228,11 @@ export const universes = pgTable(
 		// The writer's own notes for review and the pattern pass (habits to look
 		// for or leave alone), markdown, capped at MAX_ASSISTANT_NOTES.
 		assistantNotes: text('assistant_notes'),
+		// The style sheet that applies to its stories: the writer's word
+		// decisions (spellings of coined terms, hyphenation, capitalization),
+		// markdown, capped at MAX_STYLE_SHEET. A story's own sheet adds to it;
+		// the story's entry wins where they disagree.
+		styleSheet: text('style_sheet'),
 		// The known setting from the curated fandom list this universe is set in.
 		// Every story in it carries the fandom on its public pages and in Browse.
 		fandomId: uuid('fandom_id').references((): AnyPgColumn => tags.id, {
@@ -337,6 +342,9 @@ export const stories = pgTable(
 		// effectivePreferences.
 		assistantPreferences: jsonb('assistant_preferences').notNull().default({}),
 		assistantNotes: text('assistant_notes'),
+		// The story's style sheet, which adds to the universe's; the story's
+		// entry wins where they disagree.
+		styleSheet: text('style_sheet'),
 		// The series the story is in, always one of its own universe's (the
 		// stories_series_universe_fk key below); null when it is in none. A
 		// series is only deleted once its stories have left it.
@@ -1620,8 +1628,9 @@ export const reviewThreads = pgTable(
 		anchorEnd: integer('anchor_end'),
 		baseRevisionId: uuid('base_revision_id').references(() => revisions.id),
 		// Set when the thread is a suggestion's discussion, created lazily on
-		// the first reply to that suggestion. Such threads render on the
-		// suggestion's card and stay off the standalone comment lists.
+		// the first reply to that suggestion (also an edit of a pattern note,
+		// which the guided pass shows under the edit). Such threads render on
+		// the suggestion's card and stay off the standalone comment lists.
 		suggestionId: uuid('suggestion_id')
 			.references(() => reviewSuggestions.id)
 			.unique(),
@@ -1664,6 +1673,11 @@ export const reviewComments = pgTable(
 		}),
 		clientName: text('client_name'),
 		clientHost: text('client_host'),
+		// On an Assistant answer posted by a background reply: the newest
+		// writer comment of the thread that run read, so a later run
+		// (a retry or a queued follow-up) does not answer it again. No foreign
+		// key: it is only a marker, and comments go with their thread.
+		answersCommentId: uuid('answers_comment_id'),
 		bodyMd: text('body_md').notNull(),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
@@ -1739,15 +1753,41 @@ export const reviewSuggestions = pgTable(
 			.default('pending'),
 		decidedByUserId: uuid('decided_by_user_id').references(() => users.id),
 		decidedAt: timestamp('decided_at', { withTimezone: true }),
+		// When putting back the edit this one follows withdrew it, while it was
+		// still waiting for the writer (see withdrawnFollowUp in review.ts).
+		// Null for every other edit, and cleared by any later decision.
+		withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
 		// When its author last revised the replacement. An app gets one revision
 		// for each thing the writer says in the edit's discussion.
 		revisedAt: timestamp('revised_at', { withTimezone: true }),
+		// The writer comment the Assistant's answer was replying to when it last
+		// revised the replacement: one revision per question. No foreign key, so
+		// clearing the comment leaves a stale id that matches nothing.
+		revisedForCommentId: uuid('revised_for_comment_id'),
+		// Where an accept landed: the revision it recorded, and the offset in
+		// that revision's text where the replacement starts. Together they find
+		// the accepted text again, so the writer can put back the original or
+		// change the wording. Kept when the writer puts the original back (the
+		// edit is then rejected), which marks it as one that can be reopened.
+		// Null while pending, when rejected outright, and for accepts from
+		// before these columns.
+		appliedRevisionId: uuid('applied_revision_id').references(() => revisions.id, {
+			onDelete: 'set null'
+		}),
+		appliedStart: integer('applied_start'),
+		// The author's proposed wording while the writer's own is in its place
+		// (an accept with other wording, or new wording after it), so reopening
+		// the edit once it is put back offers the proposal again. Null while
+		// the replacement is the proposal.
+		proposedReplacement: text('proposed_replacement'),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
 			.default(sql`clock_timestamp()`)
 	},
 	(table) => [
 		index('review_suggestions_scene_idx').on(table.sceneId),
+		// Every revision delete checks this foreign key.
+		index('review_suggestions_applied_revision_idx').on(table.appliedRevisionId),
 		index('review_suggestions_story_idx').on(table.storyId),
 		index('review_suggestions_base_revision_idx').on(table.baseRevisionId),
 		index('review_suggestions_pattern_thread_idx').on(table.patternThreadId),
@@ -1756,12 +1796,17 @@ export const reviewSuggestions = pgTable(
 		// Every client delete checks this foreign key, and the ceiling on an
 		// app's waiting notes counts by it.
 		index('review_suggestions_client_idx').on(table.clientId),
-		// An app stages one follow-up to an accepted edit, whatever becomes of
-		// it. The check before the insert cannot hold that for two calls sent
-		// together; this does.
+		// An app stages one follow-up to an accepted edit, whatever the writer
+		// makes of it. One that putting back the edit withdrew (withdrawn_at)
+		// does not count,
+		// so the edit reopened and accepted again can be followed up again. The
+		// check before the insert cannot hold that for two calls sent together;
+		// this does.
 		uniqueIndex('review_suggestions_client_follow_up_idx')
 			.on(table.followsSuggestionId, table.clientId)
-			.where(sql`${table.followsSuggestionId} is not null and ${table.clientId} is not null`)
+			.where(
+				sql`${table.followsSuggestionId} is not null and ${table.clientId} is not null and ${table.withdrawnAt} is null`
+			)
 	]
 );
 

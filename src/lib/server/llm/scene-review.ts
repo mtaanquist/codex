@@ -2,9 +2,10 @@ import { storyLanguage } from '../language.ts';
 import { storyAssistantPreferences, universePreferences } from '../assistant-preferences.ts';
 import type { PreferenceSetting } from '../../assistant-preferences.ts';
 import { IN_CONTEXT } from './prompts/format.ts';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, not, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { dbNowText } from '../db-clock.ts';
+import { proposal, withdrawnFollowUp } from '../review.ts';
 import {
 	reviewComments,
 	reviewSuggestions,
@@ -53,6 +54,9 @@ import { MAX_CHUNK_CHARS } from './embeddings/chunks.ts';
 import {
 	buildConfirmMessage,
 	buildReviewMessage,
+	priorForPass,
+	queriesOnly,
+	QUERIES_ONLY_WITHOUT,
 	buildSurveyMessage,
 	parseCandidates,
 	splitSurveyChunks,
@@ -145,7 +149,8 @@ export function focusedPassBudget(
 export const MAX_BUDGET_PASSES = 3;
 
 // The world tiers (entities, lore, notes, the universe backbone) only matter to
-// the lore category. A pass that checks spelling or prose alone is judged on the
+// the lore and queries categories (a query must not be a clash with the
+// writer's own world, and needs the setting). A pass that checks spelling or prose alone is judged on the
 // scene text and the style notes in the frame, so it ships the lean set instead
 // and saves the rest of the prefill. The sparing pass (no categories) can raise
 // anything, so it keeps the full stack.
@@ -176,8 +181,17 @@ export function chapterPatternUnits(
 	return [...units.values()].filter((unit) => unit.scenes.length > 1);
 }
 
+// Passages from other scenes help only a pass that can raise continuity: the
+// general pass, or one with the lore category. A queries pass checks against
+// the real world or canon, not the other scenes.
+export function sendsRelated(categories: ReviewCategory[]): boolean {
+	return categories.length === 0 || categories.includes('lore');
+}
+
 export function reviewTiers(categories: ReviewCategory[]): readonly string[] | undefined {
-	if (categories.length === 0 || categories.includes('lore')) return undefined;
+	if (categories.length === 0 || categories.includes('lore') || categories.includes('queries')) {
+		return undefined;
+	}
 	return LEAN_REVIEW_TIERS;
 }
 // The continuity pass runs in two stages (see prompts/review.ts). The numbers
@@ -374,7 +388,7 @@ export async function sceneRelatedTokens(
 		contextWindow: number | undefined;
 	}
 ): Promise<number> {
-	if (reviewTiers(opts.categories) !== undefined) return 0;
+	if (!sendsRelated(opts.categories)) return 0;
 	const budget = sceneRelatedBudget(opts.contextWindow);
 	if (budget === 0) return 0;
 	const where = await relatedWhere(db, { storyId: opts.storyId });
@@ -465,7 +479,8 @@ export async function countAssistantNotes(db: Database, sceneId: string): Promis
 }
 
 // The Assistant's notes on a scene, staged since a time, that the writer has
-// rejected or resolved: its rejected suggestions, and its standalone threads
+// rejected or resolved: its rejected suggestions (as proposed, not in any
+// wording of the writer's, and not follow-ups an undo withdrew), and its standalone threads
 // (opened by it, judged by their first comment) that are now resolved. Shown to
 // a pass after a stopped one, so it does not raise again what the writer has
 // just dismissed. At most TURNED_DOWN_CAP of each kind, the newest, so a scene
@@ -505,7 +520,7 @@ async function turnedDownAssistantNotes(
 		.select({
 			rangeStart: reviewSuggestions.rangeStart,
 			rangeEnd: reviewSuggestions.rangeEnd,
-			replacement: reviewSuggestions.replacement,
+			replacement: proposal(),
 			baseBody: revisions.bodyMd
 		})
 		.from(reviewSuggestions)
@@ -515,6 +530,7 @@ async function turnedDownAssistantNotes(
 				eq(reviewSuggestions.sceneId, sceneId),
 				eq(reviewSuggestions.assistant, true),
 				eq(reviewSuggestions.status, 'rejected'),
+				not(withdrawnFollowUp()),
 				sql`${reviewSuggestions.createdAt} >= ${since}::timestamptz`
 			)
 		)
@@ -686,11 +702,12 @@ export async function reviewOneScene(
 ): Promise<ScenePassResult> {
 	const categories = opts.categories ?? [];
 	const config = opts.config ?? (await resolveLlmConfig(db, opts.userId, opts.storyId)).config;
-	const patternTool = opts.patternTool ?? offersPatternTool(config);
+	const patternTool = !queriesOnly(categories) && (opts.patternTool ?? offersPatternTool(config));
 	const includeTiers = reviewTiers(categories);
 	let system: ChatMessage | null = null;
 	let scenePrefix = '';
 	let sceneTextIncluded = false;
+	let established = opts.storyFrame?.establishedSetting ?? false;
 	if (opts.storyFrame) {
 		system = buildSystemMessage(opts.storyFrame, { tools: true });
 		const delta = await assembleSceneDelta(db, {
@@ -712,6 +729,7 @@ export async function reviewOneScene(
 		if (context) {
 			system = buildSystemMessage(context, { tools: true });
 			sceneTextIncluded = context.includedTiers.includes('scene-local');
+			established = context.establishedSetting;
 		}
 	}
 	const own = await openAssistantNotes(db, opts.scene.id);
@@ -719,12 +737,12 @@ export async function reviewOneScene(
 	// long run of stopped passes cannot crowd the scene out of the request. The
 	// chapter pattern notes go last, as the newest.
 	const prior = newestNotesWithin(
-		[
+		priorForPass(categories, [
 			...own,
 			...(opts.extraPrior ?? []).filter(
 				(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
 			)
-		],
+		]),
 		priorNotesBudget(modelContextWindow(config, 'reviewer'), config.reviewAreaBudget)
 	);
 	// The carry-on wording only while a note from the stopped passes is still
@@ -752,28 +770,27 @@ export async function reviewOneScene(
 				opts.settings?.language ?? (await storyLanguage(db, opts.storyId, opts.userId)),
 				opts.settings?.preferences ??
 					(await storyAssistantPreferences(db, opts.storyId, opts.userId)),
-				{ carryOn, stopped, turnedDown }
+				{ carryOn, stopped, turnedDown },
+				established
 			)
 	};
-	// Only for a pass that can raise continuity: the general pass, or one that
-	// checks entities and lore. A spelling or prose pass is told to stay inside
-	// its categories, and would only pay for passages it must not use.
-	const related =
-		includeTiers !== undefined
-			? []
-			: await sceneRelated(
-					db,
-					{
-						userId: opts.userId,
-						storyId: opts.storyId,
-						sceneId: opts.scene.id,
-						contextWindow: modelContextWindow(config, 'reviewer'),
-						run: opts.related ?? newRelatedRun(),
-						meter: opts.meter,
-						signal: opts.signal
-					},
-					deps
-				);
+	// A spelling, prose or queries pass is told to stay inside its categories,
+	// and would only pay for passages it must not use.
+	const related = !sendsRelated(categories)
+		? []
+		: await sceneRelated(
+				db,
+				{
+					userId: opts.userId,
+					storyId: opts.storyId,
+					sceneId: opts.scene.id,
+					contextWindow: modelContextWindow(config, 'reviewer'),
+					run: opts.related ?? newRelatedRun(),
+					meter: opts.meter,
+					signal: opts.signal
+				},
+				deps
+			);
 	// The lookup leaves the passages out quietly on a stop, so the stop is
 	// raised here rather than sending the request anyway.
 	opts.signal?.throwIfAborted();
@@ -787,6 +804,8 @@ export async function reviewOneScene(
 			role: 'reviewer',
 			enableTools: true,
 			messages,
+			factQueries: categories.includes('queries'),
+			...(queriesOnly(categories) ? { withoutTools: QUERIES_ONLY_WITHOUT } : {}),
 			...(categories.length === 0
 				? {}
 				: { toolBudget: focusedPassBudget(categories, config.reviewAreaBudget, stopped) }),
@@ -1270,13 +1289,15 @@ export async function readReviewSettings(
 	userId: string
 ): Promise<ReviewSettings> {
 	const [row] = await db
-		.select({ styleNotes: stories.styleNotes })
+		.select({ styleNotes: stories.styleNotes, established: universes.establishedSetting })
 		.from(stories)
+		.innerJoin(universes, eq(stories.universeId, universes.id))
 		.where(eq(stories.id, storyId));
 	return {
 		language: await storyLanguage(db, storyId, userId),
 		preferences: await storyAssistantPreferences(db, storyId, userId),
-		styleNotes: row?.styleNotes ?? null
+		styleNotes: row?.styleNotes ?? null,
+		established: row?.established ?? false
 	};
 }
 

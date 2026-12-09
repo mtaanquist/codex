@@ -44,7 +44,8 @@ import {
 	contentLimitsLine,
 	habitNotesLine,
 	houseStyleLine,
-	leaveAloneLine
+	leaveAloneLine,
+	styleSheetLine
 } from '../prompts/preferences.ts';
 
 // Assemble the world context for a request, in tiers, against a token budget.
@@ -668,6 +669,8 @@ export function renderFrame(
 		if (leaveAlone) lines.push(leaveAlone);
 		const notes = habitNotesLine(preferences, 'chat');
 		if (notes) lines.push(notes);
+		const sheet = styleSheetLine(preferences, 'chat');
+		if (sheet) lines.push(sheet);
 	}
 	if (options?.world === false) return lines.join('\n');
 	lines.push('', `## World: ${scope.universeName}`);

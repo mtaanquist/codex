@@ -40,3 +40,20 @@ export function paragraphWindow(body: string, start: number, end: number, neighb
 	const to = Math.min(spans.length - 1, last + neighbours);
 	return { start: spans[from].start, end: spans[to].end };
 }
+
+// The text of the paragraph a span sits in, split around the span, so the
+// guided pass can show a change inside its paragraph. The paragraph is widened
+// to take in all of the span.
+export function passageAround(
+	body: string,
+	span: Span
+): { before: string; middle: string; after: string } {
+	const window = paragraphWindow(body, span.start, span.end);
+	const from = Math.min(window.start, span.start);
+	const to = Math.max(window.end, span.end);
+	return {
+		before: body.slice(from, span.start),
+		middle: body.slice(span.start, span.end),
+		after: body.slice(span.end, to)
+	};
+}

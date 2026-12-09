@@ -14,6 +14,7 @@ import {
 	oauthClients,
 	oauthGrants,
 	places,
+	reviewComments,
 	reviewInvitations,
 	reviewers,
 	reviewSuggestions,
@@ -74,6 +75,8 @@ const {
 	listSuggestions,
 	listThreads,
 	NOT_CHECKED,
+	reopenRejectedSuggestion,
+	reviseAcceptedSuggestion,
 	updateAssistantSuggestion
 } = await import('#lib/server/review');
 const {
@@ -686,11 +689,18 @@ describe('the protocol', () => {
 		};
 		await db
 			.update(universes)
-			.set({ assistantPreferences: { quoteMarks: 'single', filterVerbs: 'leave' } })
+			.set({
+				assistantPreferences: { quoteMarks: 'single', filterVerbs: 'leave' },
+				styleSheet: 'grey, not gray'
+			})
 			.where(eq(universes.id, alice.universeId));
 		await db
 			.update(stories)
-			.set({ assistantPreferences: { tense: 'present' }, assistantNotes: 'I overuse "just".' })
+			.set({
+				assistantPreferences: { tense: 'present' },
+				assistantNotes: 'I overuse "just".',
+				styleSheet: 'firebolt, one word'
+			})
 			.where(eq(stories.id, alice.storyId));
 		await db
 			.update(universes)
@@ -702,6 +712,10 @@ describe('the protocol', () => {
 		expect(own).toContain('present tense');
 		expect(own).toContain('Leave them alone');
 		expect(own).toContain('I overuse "just".');
+		const universeSheet = own.indexOf("--- the universe's style sheet ---\ngrey, not gray\n");
+		const storySheet = own.indexOf("--- this story's style sheet ---\nfirebolt, one word\n");
+		expect(universeSheet).toBeGreaterThan(-1);
+		expect(storySheet).toBeGreaterThan(universeSheet);
 		expect(
 			await get({ universeId: alice.universeId, sceneId: alice.sceneId, brief: 'b' }, 'draft')
 		).toContain('present tense. Keep to it.');
@@ -709,6 +723,31 @@ describe('the protocol', () => {
 		const others = await get({ universeId: bob.universeId, sceneId: bob.sceneId });
 		expect(others).not.toContain('House style');
 		expect(others).not.toContain('Bob notes.');
+	});
+
+	// #2274: an agent gets canon queries only for the writer's own established
+	// setting, as the Assistant does.
+	it("adds canon queries for the writer's own established setting only", async () => {
+		const get = async (universeId: string, sceneId: string) => {
+			const answered = await rpc(alice.token, 'prompts/get', {
+				name: 'review',
+				arguments: { universeId, sceneId, focus: 'queries' }
+			});
+			return (answered.result!.messages as { content: { text: string } }[])[0].content.text;
+		};
+		const plain = await get(alice.universeId, alice.sceneId);
+		expect(plain).toContain('"Query (real world):"');
+		expect(plain).not.toContain('"Query (canon):"');
+		await db
+			.update(universes)
+			.set({ establishedSetting: true })
+			.where(eq(universes.id, alice.universeId));
+		expect(await get(alice.universeId, alice.sceneId)).toContain('"Query (canon):"');
+		await db
+			.update(universes)
+			.set({ establishedSetting: true })
+			.where(eq(universes.id, bob.universeId));
+		expect(await get(bob.universeId, bob.sceneId)).not.toContain('"Query (canon):"');
 	});
 
 	it('refuses a tool it does not offer, and stages nothing', async () => {
@@ -836,8 +875,12 @@ describe('the Assistant preferences on the list tools', () => {
 			thoughts: null,
 			tense: null,
 			narration: null,
+			numbers: null,
+			dashes: null,
+			ellipses: null,
 			leaveAlone: [],
 			notes: null,
+			styleSheet: null,
 			feedback: null,
 			editReasons: null,
 			summaryLength: null,
@@ -854,7 +897,8 @@ describe('the Assistant preferences on the list tools', () => {
 					draftWords: 1200,
 					'warning:gore': 'avoid'
 				},
-				assistantNotes: 'U'
+				assistantNotes: 'U',
+				styleSheet: 'grey, not gray'
 			})
 			.where(eq(universes.id, alice.universeId));
 		await db
@@ -866,17 +910,27 @@ describe('the Assistant preferences on the list tools', () => {
 			narration: 'first',
 			leaveAlone: [],
 			notes: 'U',
+			styleSheet: null,
 			draftWords: 1200,
 			contentLimits: [{ name: 'Gore', limit: 'avoid' }]
 		});
+		// The universe's sheet is given once, by list_universes, not on every story.
+		expect(await listed()).not.toHaveProperty('universeStyleSheet');
 		const universesListed = JSON.parse((await call(alice, 'list_universes')).text).universes as {
 			id: string;
 			preferences: { quoteMarks: string | null; leaveAlone: string[] };
 		}[];
 		expect(universesListed.find((row) => row.id === alice.universeId)!.preferences).toMatchObject({
 			quoteMarks: 'single',
-			leaveAlone: ['epithets']
+			leaveAlone: ['epithets'],
+			styleSheet: 'grey, not gray'
 		});
+		// A story gives its own sheet.
+		await db
+			.update(stories)
+			.set({ styleSheet: 'firebolt, one word' })
+			.where(eq(stories.id, alice.storyId));
+		expect(await listed()).toMatchObject({ styleSheet: 'firebolt, one word' });
 		expect(
 			universesListed.find((row) => row.id === alice.otherUniverseId)!.preferences.quoteMarks
 		).toBeNull();
@@ -1853,14 +1907,22 @@ describe('a follow-up to an accepted edit on a large scene that was mostly rewri
 	const paragraph = 'She held the dark lantern high.';
 
 	// Leaves a pattern note on the scene, has the writer accept its one edit,
-	// and returns that edit's id.
-	async function acceptedEdit(body: string): Promise<string> {
+	// and returns that edit's id. Unless landed, the accept is one from before
+	// accepts recorded where they landed, so the edit is placed from the text it
+	// was made on: the costly comparison these tests are about.
+	async function acceptedEdit(body: string, landed = false): Promise<string> {
 		await setBody(alice, body);
 		await patternNote(alice, [{ original: 'lantern', replacement: 'lamp' }]);
 		const [first] = await listSuggestions(db, alice.storyId);
 		expect(await decideSuggestion(db, alice.userId, alice.storyId, first.id, true)).toMatchObject({
 			ok: true
 		});
+		if (!landed) {
+			await db
+				.update(reviewSuggestions)
+				.set({ appliedRevisionId: null, appliedStart: null })
+				.where(eq(reviewSuggestions.id, first.id));
+		}
 		return first.id;
 	}
 	const followUp = (followsSuggestionId: string) =>
@@ -1913,6 +1975,42 @@ describe('a follow-up to an accepted edit on a large scene that was mostly rewri
 		expect(result.text).toBe(
 			'That change can no longer be found in the scene; there is nothing to follow.'
 		);
+	});
+
+	// From where the accept landed, the accepted words are found even inside the
+	// rewritten stretch they were joined to.
+	it('follows a landed edit joined to rewritten text, quickly', async () => {
+		const id = await acceptedEdit(
+			`${tide}\n\n${before}\n\n${paragraph}\n\n${before}\n\n${tide}`,
+			true
+		);
+		await setBody(
+			alice,
+			`${tide}\n\n${after}${paragraph.replace('lantern', 'lamp')} ${after}\n\n${tide}`
+		);
+		const staged = await stagedRows();
+		const { result, stall, took } = await longestStall(() => followUp(id));
+		expect(stall).toBeLessThan(STALL_MAX);
+		expect(took).toBeLessThan(400);
+		expect(result.text).toContain('Staged a suggested edit');
+		expect(await stagedRows()).toBe(staged + 1);
+	});
+
+	// Where the accept landed, the paragraph left as accepted is found, however
+	// much around it was rewritten.
+	it('follows an edit placed from where its accept landed', async () => {
+		const id = await acceptedEdit(
+			`${tide}\n\n${before}\n\n${paragraph}\n\n${before}\n\n${tide}`,
+			true
+		);
+		await setBody(
+			alice,
+			`${tide}\n\n${after}\n\n${paragraph.replace('lantern', 'lamp')}\n\n${after}\n\n${tide}`
+		);
+		const { result, stall, took } = await longestStall(() => followUp(id));
+		expect(stall).toBeLessThan(STALL_MAX);
+		expect(took).toBeLessThan(400);
+		expect(result.text).toContain('Staged a suggested edit');
 	});
 
 	it('still follows an edit in the start or the end the texts share', async () => {
@@ -2276,6 +2374,57 @@ describe('update_suggestion', () => {
 		}
 	});
 
+	it("discusses each edit of its pattern note in the edit's own thread (#2365)", async () => {
+		await setBody(alice, PARAGRAPHS);
+		const noteId = await patternNote(alice, [
+			{ original: 'open', replacement: 'shut' },
+			{ original: 'dark', replacement: 'dim' }
+		]);
+		const edits = await db
+			.select({ id: reviewSuggestions.id, replacement: reviewSuggestions.replacement })
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.patternThreadId, noteId));
+		const a = edits.find((e) => e.replacement === 'shut')!.id;
+		const b = edits.find((e) => e.replacement === 'dim')!.id;
+		expect((await revise(alice, a)).text).toContain('after the writer has answered');
+		// The writer asks about edit A, then edit B, each under its edit (the
+		// guided pass's Discuss).
+		const threadA = await discussionOf(alice, a);
+		await writerSays(alice, threadA, 'Another word?');
+		const threadB = await discussionOf(alice, b);
+		await writerSays(alice, threadB, 'Why dim?');
+		const view = JSON.parse(
+			(await call(alice, 'get_review_note', { universeId: alice.universeId, noteId })).text
+		);
+		expect(view.note.comments).toHaveLength(1);
+		const viewOf = (id: string) => view.edits.find((e: { id: string }) => e.id === id);
+		expect(viewOf(a)).toMatchObject({ threadId: threadA, replies: [{ from: 'writer' }] });
+		expect(viewOf(b)).toMatchObject({ threadId: threadB, replies: [{ from: 'writer' }] });
+		expect((await revise(alice, a)).text).toContain('now proposes the revised text');
+		const answer = (threadId: string, comment: string) =>
+			call(alice, 'reply_in_thread', { universeId: alice.universeId, threadId, comment });
+		// It answers A, then B: each thread takes its own turn.
+		expect((await answer(threadA, 'Closed, then.')).text).toBe(
+			'Your reply was posted to the thread.'
+		);
+		expect((await answer(threadB, 'Dim is softer.')).text).toBe(
+			'Your reply was posted to the thread.'
+		);
+		// A second answer in A waits for the writer.
+		expect((await answer(threadA, 'And more.')).text).toContain('Wait for the writer');
+		const bodies = async (threadId: string) =>
+			(
+				await db
+					.select({ body: reviewComments.bodyMd })
+					.from(reviewComments)
+					.where(eq(reviewComments.threadId, threadId))
+					.orderBy(reviewComments.createdAt)
+			).map((row) => row.body);
+		expect(await bodies(threadA)).toEqual(['Another word?', 'Closed, then.']);
+		expect(await bodies(threadB)).toEqual(['Why dim?', 'Dim is softer.']);
+		expect(await bodies(noteId)).toEqual([PATTERN]);
+	});
+
 	it('refuses a revision that changes nothing, or that repeats another of its edits', async () => {
 		const own = idIn((await edit(alice)).text);
 		const twin = idIn((await edit(alice, { replacement: 'closed' })).text);
@@ -2406,6 +2555,27 @@ describe('suggest_edit linked to a pattern note', () => {
 			'You have already staged a follow-up to that edit.'
 		);
 		expect(await listSuggestions(db, alice.storyId)).toHaveLength(2);
+	});
+
+	it('follows an edit up again once it was put back, reopened and accepted again', async () => {
+		await setBody(alice, PARAGRAPHS);
+		await patternNote(alice);
+		const [first] = await listSuggestions(db, alice.storyId);
+		const accept = () => decideSuggestion(db, alice.userId, alice.storyId, first.id, true);
+		await accept();
+		const follow = (original: string, replacement: string) =>
+			edit(alice, { original, replacement, followsSuggestionId: first.id });
+		expect((await follow('dark', 'dim')).text).toContain('Staged a suggested edit');
+		// The undo withdraws the waiting follow-up, which then counts for nothing.
+		await reviseAcceptedSuggestion(db, alice.userId, alice.storyId, first.id, { undo: true });
+		expect(await reopenRejectedSuggestion(db, alice.userId, alice.storyId, first.id)).toEqual({
+			ok: true
+		});
+		await accept();
+		expect((await follow('dark', 'dim')).text).toContain('Staged a suggested edit');
+		expect((await follow('Two', 'Second')).text).toBe(
+			'You have already staged a follow-up to that edit.'
+		);
 	});
 
 	it('links nothing to a note or an accepted edit on a trashed scene', async () => {
@@ -2579,6 +2749,32 @@ describe('list_review_notes', () => {
 		expect(await flagged()).toEqual([true, false]);
 		await writerSays(alice, await discussionOf(alice, loose), 'Not sure about this.');
 		expect(await flagged()).toEqual([true, true]);
+	});
+
+	it('does not wait on the app for talk under the Assistants edit on its note (#2386)', async () => {
+		await setBody(alice, PARAGRAPHS);
+		const noteId = await patternNote(alice);
+		const start = PARAGRAPHS.indexOf('far');
+		const assistants = await createSuggestion(db, {
+			storyId: alice.storyId,
+			sceneId: alice.sceneId,
+			author: { assistant: true },
+			range: { start, end: start + 3 },
+			replacement: 'near',
+			patternThreadId: noteId
+		});
+		if (!assistants.ok) throw new Error(assistants.reason);
+		await writerSays(alice, await discussionOf(alice, assistants.suggestionId), 'Why near?');
+		expect((await listed()).notes[0]).toMatchObject({ id: noteId, writerRepliedLast: false });
+
+		const got = JSON.parse(
+			(await call(alice, 'get_review_note', { universeId: alice.universeId, noteId })).text
+		) as { edits: { id: string; yours: boolean; threadId: string | null; replies: unknown[] }[] };
+		expect(got.edits.find((edit) => edit.id === assistants.suggestionId)).toMatchObject({
+			yours: false,
+			threadId: null,
+			replies: []
+		});
 	});
 
 	it('finds no story that is another writers, muted, in the trash or missing', async () => {

@@ -82,6 +82,9 @@ export type ToolScope = {
 	// suggestion even by inventing ids.
 	threadId?: string;
 	suggestionId?: string;
+	// The newest writer comment of the thread this turn read, recorded
+	// on the reply so a later background run does not answer it again.
+	answersCommentId?: string;
 	// Confine the scene reads (list_scenes, get_scene) to the focus story. Set
 	// where the reply is posted somewhere a guest reviewer can read it, so an
 	// injected instruction cannot pull in stories the guest was never shown.
@@ -514,14 +517,17 @@ function languageFields(tag: string | null) {
 
 // The Assistant preferences as the list tools give them: each house-style
 // choice (null when not set: infer it from the text), the habit checks the
-// writer leaves alone, their own notes (null when none), how much a review
-// points out, reasons on suggested edits, the summary length and the default
-// draft length (each null when not set), and the content limits by warning.
+// writer leaves alone, their own notes and style sheet (each null when none),
+// how much a review points out, reasons on suggested edits, the summary
+// length and the default draft length (each null when not set), and the
+// content limits by warning. A story gives only its own sheet: the universe's
+// applies too, and list_universes gives it once rather than on every story.
 function preferenceFields(setting: PreferenceSetting) {
 	return {
 		...setting.houseStyle,
 		leaveAlone: setting.leaveAlone,
 		notes: setting.notes,
+		styleSheet: setting.styleSheet,
 		feedback: setting.feedback,
 		editReasons: setting.editReasons,
 		summaryLength: setting.summaryLength,
@@ -541,7 +547,8 @@ async function listUniverses(ctx: ToolContext): Promise<string> {
 			establishedSetting: universes.establishedSetting,
 			language: universes.language,
 			assistantPreferences: universes.assistantPreferences,
-			assistantNotes: universes.assistantNotes
+			assistantNotes: universes.assistantNotes,
+			styleSheet: universes.styleSheet
 		})
 		.from(universes)
 		.where(and(eq(universes.ownerId, ctx.userId), isNull(universes.deletedAt)))
@@ -555,13 +562,13 @@ async function listUniverses(ctx: ToolContext): Promise<string> {
 	const storyCount = new Map(counts.map((row) => [row.universeId, row.n]));
 	const warnings = await liveWarnings(ctx.db);
 	return JSON.stringify({
-		universes: rows.map(({ assistantPreferences, assistantNotes, ...row }) => ({
+		universes: rows.map(({ assistantPreferences, assistantNotes, styleSheet, ...row }) => ({
 			...row,
 			...languageFields(row.language),
 			preferences: preferenceFields(
 				effectivePreferences(
 					null,
-					{ preferences: assistantPreferences, notes: assistantNotes },
+					{ preferences: assistantPreferences, notes: assistantNotes, styleSheet },
 					warnings
 				)
 			),
@@ -583,8 +590,10 @@ async function listStories(ctx: ToolContext): Promise<string> {
 			universeLanguage: universes.language,
 			assistantPreferences: stories.assistantPreferences,
 			assistantNotes: stories.assistantNotes,
+			styleSheet: stories.styleSheet,
 			universePreferences: universes.assistantPreferences,
-			universeNotes: universes.assistantNotes
+			universeNotes: universes.assistantNotes,
+			universeSheet: universes.styleSheet
 		})
 		.from(stories)
 		.innerJoin(universes, eq(stories.universeId, universes.id))
@@ -622,8 +631,10 @@ async function listStories(ctx: ToolContext): Promise<string> {
 				universeLanguage,
 				assistantPreferences,
 				assistantNotes,
+				styleSheet,
 				universePreferences,
 				universeNotes,
+				universeSheet,
 				...row
 			}) => ({
 				...row,
@@ -631,8 +642,8 @@ async function listStories(ctx: ToolContext): Promise<string> {
 				...languageFields(effectiveLanguage(language, universeLanguage)),
 				preferences: preferenceFields(
 					effectivePreferences(
-						{ preferences: assistantPreferences, notes: assistantNotes },
-						{ preferences: universePreferences, notes: universeNotes },
+						{ preferences: assistantPreferences, notes: assistantNotes, styleSheet },
+						{ preferences: universePreferences, notes: universeNotes, styleSheet: universeSheet },
 						warnings
 					)
 				),
@@ -1252,6 +1263,8 @@ async function getReviewNote(ctx: ToolContext, noteId: string): Promise<string> 
 // names the thread instead (see reachableStory). It may speak only in a
 // thread of its own (a note it opened, or the discussion under its own edit),
 // and may not answer itself: it replies once, then waits for someone else.
+// The Assistant's background answer replies once per run: addComment refuses
+// a second answer to the same writer comment.
 async function replyInThread(
 	ctx: ToolContext,
 	comment: string,
@@ -1277,7 +1290,10 @@ async function replyInThread(
 		threadId,
 		author: stagingAuthor(ctx),
 		body: comment,
-		waitsItsTurn: Boolean(ctx.external)
+		waitsItsTurn: Boolean(ctx.external),
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { answersCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) return { result: result.reason, staged: false };
 	return { result: 'Your reply was posted to the thread.', staged: true, note: true };
@@ -1310,7 +1326,11 @@ async function updateSuggestion(
 		suggestionId,
 		replacement,
 		author: ctx.external ? stagingAuthor(ctx) : undefined,
-		afterWriter: Boolean(ctx.external)
+		afterWriter: Boolean(ctx.external),
+		// The Assistant's answer revises once per writer comment it answers.
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { forCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) {
 		return {

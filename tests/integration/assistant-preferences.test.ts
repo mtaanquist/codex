@@ -10,6 +10,7 @@ import {
 	HABIT_CHECKS,
 	HOUSE_STYLE,
 	MAX_ASSISTANT_NOTES,
+	MAX_STYLE_SHEET,
 	NO_PREFERENCES,
 	WARNING_LIST_FIELD,
 	warningListFingerprint
@@ -161,6 +162,53 @@ describe('the assistant preferences', () => {
 			.innerJoin(stories, eq(stories.universeId, universes.id))
 			.where(eq(stories.id, storyId));
 		expect(universe.preferences).toEqual({});
+	});
+
+	it("saves a style sheet on a universe and a story, the story's adding to the universe's", async () => {
+		const saveSheet = (target: 'story' | 'universe', styleSheet: string, as = user) =>
+			target === 'story'
+				? storySettings.actions.saveStyleSheet(post({ styleSheet }, { id: storyId }, as))
+				: universePage.actions.saveStyleSheet(post({ styleSheet }, { id: universeId }, as));
+		expect(await saveSheet('universe', 'grey, not gray')).toEqual({
+			action: 'style-sheet',
+			saved: true
+		});
+		expect(await storyAssistantPreferences(db, storyId)).toMatchObject({
+			styleSheet: null,
+			universeStyleSheet: 'grey, not gray'
+		});
+		expect(await universePreferences(db, universeId)).toMatchObject({
+			styleSheet: 'grey, not gray',
+			universeStyleSheet: null
+		});
+		const before = await storyAssistantPreferences(db, storyId);
+
+		await saveSheet('story', ' firebolt, one word \r\n');
+		const after = await storyAssistantPreferences(db, storyId);
+		expect(after).toMatchObject({
+			styleSheet: 'firebolt, one word',
+			universeStyleSheet: 'grey, not gray'
+		});
+		expect((await workPreferences(db, user.id, { storyId })).styleSheet).toBe('firebolt, one word');
+		// A changed sheet starts a capped review over, like any other preference.
+		expect(reviewSettingsKey(NO_LANGUAGE, after, true)).not.toBe(
+			reviewSettingsKey(NO_LANGUAGE, before, true)
+		);
+
+		expect(await saveSheet('story', 'x'.repeat(MAX_STYLE_SHEET + 1))).toMatchObject({
+			status: 400,
+			data: { action: 'style-sheet' }
+		});
+		await expect(saveSheet('story', 'theirs', other)).rejects.toMatchObject({ status: 404 });
+		await expect(saveSheet('universe', 'theirs', other)).rejects.toMatchObject({ status: 404 });
+		expect((await storyAssistantPreferences(db, storyId)).styleSheet).toBe('firebolt, one word');
+
+		// Blank leaves the universe's alone.
+		await saveSheet('story', '');
+		expect(await storyAssistantPreferences(db, storyId)).toMatchObject({
+			styleSheet: null,
+			universeStyleSheet: 'grey, not gray'
+		});
 	});
 
 	it('starts unset, so nothing is stated', async () => {
