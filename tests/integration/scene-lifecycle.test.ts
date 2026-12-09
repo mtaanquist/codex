@@ -10,6 +10,7 @@ import {
 	entityMentions,
 	notes,
 	reviewComments,
+	reviewThreads,
 	revisions,
 	sceneMarkers,
 	scenes,
@@ -32,7 +33,12 @@ import {
 import { rebuildSceneMentions } from '../../src/lib/server/mentions';
 import { applySceneOrder } from '../../src/lib/server/scene-order';
 import { recordRevision } from '../../src/lib/server/revisions';
-import { addComment, createSuggestion, createThread } from '../../src/lib/server/review';
+import {
+	addComment,
+	createSuggestion,
+	createThread,
+	ensureSuggestionThread
+} from '../../src/lib/server/review';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -217,8 +223,8 @@ describe('destroyScene', () => {
 		expect(await db.select().from(revisions).where(eq(revisions.entityId, s1))).toHaveLength(0);
 	});
 	// A chapter-wide pattern note sits on the chapter's first scene; its edits
-	// may be on the others.
-	it('takes the comments on its pass edits out of a note on another scene', async () => {
+	// may be on the others, each discussed in a thread on its own scene.
+	it("takes a pass edit's discussion with it, and leaves the note on another scene as it was", async () => {
 		await db.update(scenes).set({ bodyMd: 'Kara runs on.' }).where(eq(scenes.id, s2));
 		const note = await createThread(db, {
 			storyId,
@@ -237,12 +243,16 @@ describe('destroyScene', () => {
 			patternThreadId: note.threadId
 		});
 		if (!edit.ok) throw new Error(edit.reason);
+		const discussion = await ensureSuggestionThread(db, {
+			storyId,
+			suggestionId: edit.suggestionId
+		});
+		if (!discussion.ok) throw new Error(discussion.reason);
 		const said = await addComment(db, {
 			storyId,
-			threadId: note.threadId,
+			threadId: discussion.threadId,
 			author: { userId: ownerId },
-			body: 'Kara never walks.',
-			suggestionId: edit.suggestionId
+			body: 'Kara never walks.'
 		});
 		if (!said.ok) throw new Error(said.reason);
 		const commentOf = async () =>
@@ -251,11 +261,14 @@ describe('destroyScene', () => {
 		// The trash keeps it all, so a restore brings the discussion back as it was.
 		await trashScene(db, ownerId, s2);
 		await restoreScene(db, ownerId, s2);
-		expect((await commentOf())?.suggestionId).toBe(edit.suggestionId);
+		expect((await commentOf())?.threadId).toBe(discussion.threadId);
 
 		await trashScene(db, ownerId, s2);
 		expect(await destroyScene(db, ownerId, s2)).toBe(true);
 		expect(await commentOf()).toBeUndefined();
+		expect(
+			await db.select().from(reviewThreads).where(eq(reviewThreads.id, discussion.threadId))
+		).toHaveLength(0);
 		const left = await db
 			.select({ body: reviewComments.bodyMd })
 			.from(reviewComments)

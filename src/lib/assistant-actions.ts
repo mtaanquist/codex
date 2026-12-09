@@ -267,18 +267,16 @@ export async function startDetailsJob(opts: {
 
 // Asks the Assistant to answer in a review thread it opened, after the writer
 // wrote there, and waits for the answer, tracked in the activity center.
-// suggestionId names the edit of a pattern note the writer asked about.
 // Resolves when the job settles, so the caller can show the answer.
 export async function startReviewReply(opts: {
 	storyId: string;
 	threadId: string;
-	suggestionId?: string;
 	label: string;
 }): Promise<void> {
-	const { storyId, threadId, suggestionId } = opts;
+	const { storyId, threadId } = opts;
 	await launchJob({
 		url: '/api/assistant/review-reply',
-		payload: { threadId, ...(suggestionId ? { suggestionId } : {}) },
+		payload: { threadId },
 		kind: 'reply',
 		failLabel: `Could not ask the Assistant in the review of ${opts.label}`,
 		startFallback: 'Could not ask the Assistant.',
@@ -287,7 +285,7 @@ export async function startReviewReply(opts: {
 		quietStatuses: [409],
 		track: {
 			...jobLabels('reply', 'full', opts.label),
-			scope: { storyId, threadId, ...(suggestionId ? { suggestionId } : {}) },
+			scope: { storyId, threadId },
 			href: resolve('/stories/[id]/review', { id: storyId })
 		}
 	});
@@ -554,7 +552,7 @@ export async function resumeRunningJobs(): Promise<void> {
 				sceneId,
 				universeId,
 				mode,
-				...(threadId ? { threadId, suggestionId: job.suggestionId } : {})
+				...(threadId ? { threadId } : {})
 			},
 			...labels,
 			href:

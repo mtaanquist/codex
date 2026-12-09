@@ -1,6 +1,6 @@
 {
-	"id": "30400dbb-821a-4c9d-821b-a20b578d99cf",
-	"prevId": "2be6a6cf-9818-456b-8cfb-58a986c08c50",
+	"id": "67427efc-f44a-4bef-97d1-b21b8ee373a7",
+	"prevId": "54f4cd6a-c9ca-4d1e-9119-85a3c950946c",
 	"version": "7",
 	"dialect": "postgresql",
 	"tables": {
@@ -5108,12 +5108,6 @@
 					"primaryKey": false,
 					"notNull": false
 				},
-				"suggestion_id": {
-					"name": "suggestion_id",
-					"type": "uuid",
-					"primaryKey": false,
-					"notNull": false
-				},
 				"answers_comment_id": {
 					"name": "answers_comment_id",
 					"type": "uuid",
@@ -5171,21 +5165,6 @@
 					"concurrently": false,
 					"method": "btree",
 					"with": {}
-				},
-				"review_comments_suggestion_idx": {
-					"name": "review_comments_suggestion_idx",
-					"columns": [
-						{
-							"expression": "suggestion_id",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						}
-					],
-					"isUnique": false,
-					"concurrently": false,
-					"method": "btree",
-					"with": {}
 				}
 			},
 			"foreignKeys": {
@@ -5221,15 +5200,6 @@
 					"tableFrom": "review_comments",
 					"tableTo": "oauth_clients",
 					"columnsFrom": ["client_id"],
-					"columnsTo": ["id"],
-					"onDelete": "set null",
-					"onUpdate": "no action"
-				},
-				"review_comments_suggestion_id_review_suggestions_id_fk": {
-					"name": "review_comments_suggestion_id_review_suggestions_id_fk",
-					"tableFrom": "review_comments",
-					"tableTo": "review_suggestions",
-					"columnsFrom": ["suggestion_id"],
 					"columnsTo": ["id"],
 					"onDelete": "set null",
 					"onUpdate": "no action"

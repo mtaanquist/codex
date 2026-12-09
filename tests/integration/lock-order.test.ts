@@ -77,6 +77,7 @@ import {
 	addComment,
 	createSuggestion,
 	decideSuggestion,
+	ensureSuggestionThread,
 	reopenRejectedSuggestion,
 	reviseAcceptedSuggestion
 } from '../../src/lib/server/review';
@@ -850,19 +851,23 @@ const OPS: Op[] = [
 			)
 	},
 	{
-		// Locks the edit, then the note thread it is discussed in.
-		name: 'add a comment on a pass edit',
+		// Creates the edit's discussion thread (its foreign key locks the
+		// edit), then locks the thread to add the comment.
+		name: 'discuss a pass edit',
 		prepare: seedPassEdits,
-		run: async (db) =>
-			ok(
+		run: async (db) => {
+			const thread = ok(
+				await ensureSuggestionThread(db, { storyId: S.story, suggestionId: S.followUpA })
+			) as { threadId: string };
+			return ok(
 				await addComment(db, {
 					storyId: S.story,
-					threadId: S.passNote,
+					threadId: thread.threadId,
 					author: { userId: S.user },
-					body: 'Not this one.',
-					suggestionId: S.followUpA
+					body: 'Not this one.'
 				})
-			)
+			);
+		}
 	},
 	{
 		name: 'clear review notes',

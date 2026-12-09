@@ -204,15 +204,13 @@
 	});
 
 	// The Assistant answering in its own threads, as a background job followed
-	// in the activity center. suggestionId names the edit of a pattern note the
-	// author asked about. A failure shows as the job's card; the author's reply
-	// already landed.
-	async function assistantReply(threadId: string, suggestionId?: string) {
+	// in the activity center. A failure shows as the job's card; the author's
+	// reply already landed.
+	async function assistantReply(threadId: string) {
 		if (!storyId) return;
 		await startReviewReply({
 			storyId,
 			threadId,
-			suggestionId,
 			label: `"${book?.title ?? 'your story'}"`
 		});
 	}
@@ -918,6 +916,7 @@
 				{#if pass && passNote}
 					<PatternPass
 						note={passNote}
+						{discussions}
 						edits={passEdits}
 						step={passStep}
 						scene={passScene}

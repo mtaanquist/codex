@@ -979,7 +979,7 @@ describe('a reply in a review thread', () => {
 		]);
 	});
 
-	it('ends without retrying when the Assistant is off, settled as failed', async () => {
+	it('ends without retrying when the Assistant is off, settled as failed with why (#2367)', async () => {
 		const { owner, data } = await seedReply();
 		const { handlers, completed } = harness({
 			answerReviewThread: async () => {
@@ -987,10 +987,11 @@ describe('a reply in a review thread', () => {
 			}
 		});
 		await handlers.assistantReply([job(data)]);
-		expect(completed.map((c) => c.data)).toEqual([{ failed: true }]);
-		expect(await titles(owner.id)).toEqual([
-			'The Assistant is off for this story, so it did not answer your comment in the review of "Halden".'
-		]);
+		const why =
+			'The Assistant is off for this story, so it did not answer your comment in the review of "Halden".';
+		// The card shows the reason rather than blaming the endpoint.
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true, reason: why }]);
+		expect(await titles(owner.id)).toEqual([why]);
 	});
 });
 

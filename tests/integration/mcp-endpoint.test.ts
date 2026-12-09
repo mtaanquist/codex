@@ -2374,57 +2374,55 @@ describe('update_suggestion', () => {
 		}
 	});
 
-	it('discusses one edit of its pattern note in the note, naming the edit', async () => {
-		const noteId = await patternNote(alice);
-		const [own] = await db
-			.select({ id: reviewSuggestions.id })
+	it("discusses each edit of its pattern note in the edit's own thread (#2365)", async () => {
+		await setBody(alice, PARAGRAPHS);
+		const noteId = await patternNote(alice, [
+			{ original: 'open', replacement: 'shut' },
+			{ original: 'dark', replacement: 'dim' }
+		]);
+		const edits = await db
+			.select({ id: reviewSuggestions.id, replacement: reviewSuggestions.replacement })
 			.from(reviewSuggestions)
 			.where(eq(reviewSuggestions.patternThreadId, noteId));
-		expect((await revise(alice, own.id)).text).toContain('after the writer has answered');
-		// The writer asks in the note, about this edit (the guided pass).
-		const said = await addComment(db, {
-			storyId: alice.storyId,
-			threadId: noteId,
-			author: { userId: alice.userId },
-			body: 'Another word?',
-			suggestionId: own.id
-		});
-		expect(said.ok).toBe(true);
+		const a = edits.find((e) => e.replacement === 'shut')!.id;
+		const b = edits.find((e) => e.replacement === 'dim')!.id;
+		expect((await revise(alice, a)).text).toContain('after the writer has answered');
+		// The writer asks about edit A, then edit B, each under its edit (the
+		// guided pass's Discuss).
+		const threadA = await discussionOf(alice, a);
+		await writerSays(alice, threadA, 'Another word?');
+		const threadB = await discussionOf(alice, b);
+		await writerSays(alice, threadB, 'Why dim?');
 		const view = JSON.parse(
 			(await call(alice, 'get_review_note', { universeId: alice.universeId, noteId })).text
 		);
-		expect(view.note.comments.at(-1)).toMatchObject({ from: 'writer', aboutEditId: own.id });
-		expect((await revise(alice, own.id)).text).toContain('now proposes the revised text');
-		const answer = (suggestionId: string) =>
-			call(alice, 'reply_in_thread', {
-				universeId: alice.universeId,
-				threadId: noteId,
-				suggestionId,
-				comment: 'Closed, then.'
-			});
-		// An edit of another note is refused; this one's answer lands under it.
-		const other = idIn(
-			(
-				await call(alice, 'leave_pattern_note', {
-					universeId: alice.universeId,
-					sceneId: alice.sceneId,
-					comment: 'Pattern note (doors): another habit.',
-					edits: [{ original: 'open', replacement: 'ajar' }]
-				})
-			).text
+		expect(view.note.comments).toHaveLength(1);
+		const viewOf = (id: string) => view.edits.find((e: { id: string }) => e.id === id);
+		expect(viewOf(a)).toMatchObject({ threadId: threadA, replies: [{ from: 'writer' }] });
+		expect(viewOf(b)).toMatchObject({ threadId: threadB, replies: [{ from: 'writer' }] });
+		expect((await revise(alice, a)).text).toContain('now proposes the revised text');
+		const answer = (threadId: string, comment: string) =>
+			call(alice, 'reply_in_thread', { universeId: alice.universeId, threadId, comment });
+		// It answers A, then B: each thread takes its own turn.
+		expect((await answer(threadA, 'Closed, then.')).text).toBe(
+			'Your reply was posted to the thread.'
 		);
-		expect(other).not.toBe(noteId);
-		const [theirs] = await db
-			.select({ id: reviewSuggestions.id })
-			.from(reviewSuggestions)
-			.where(eq(reviewSuggestions.patternThreadId, other));
-		expect((await answer(theirs.id)).text).toBe('That edit is not part of this note.');
-		expect((await answer(own.id)).text).toBe('Your reply was posted to the thread.');
-		const [reply] = await db
-			.select({ suggestionId: reviewComments.suggestionId })
-			.from(reviewComments)
-			.where(eq(reviewComments.bodyMd, 'Closed, then.'));
-		expect(reply.suggestionId).toBe(own.id);
+		expect((await answer(threadB, 'Dim is softer.')).text).toBe(
+			'Your reply was posted to the thread.'
+		);
+		// A second answer in A waits for the writer.
+		expect((await answer(threadA, 'And more.')).text).toContain('Wait for the writer');
+		const bodies = async (threadId: string) =>
+			(
+				await db
+					.select({ body: reviewComments.bodyMd })
+					.from(reviewComments)
+					.where(eq(reviewComments.threadId, threadId))
+					.orderBy(reviewComments.createdAt)
+			).map((row) => row.body);
+		expect(await bodies(threadA)).toEqual(['Another word?', 'Closed, then.']);
+		expect(await bodies(threadB)).toEqual(['Why dim?', 'Dim is softer.']);
+		expect(await bodies(noteId)).toEqual([PATTERN]);
 	});
 
 	it('refuses a revision that changes nothing, or that repeats another of its edits', async () => {

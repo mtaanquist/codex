@@ -717,15 +717,14 @@ describe('discussing one edit of a pattern note', () => {
 		});
 	}
 
-	// A note of the Assistant's with two edits: "quick" and "lazy". A tag
-	// tells a second note's words apart from the first's.
-	async function patternNote(tag = '') {
+	// A note of the Assistant's with two edits: "quick" and "lazy".
+	async function patternNote() {
 		const note = await createThread(db, {
 			storyId,
 			sceneId,
 			anchor: null,
 			author: { assistant: true },
-			body: `Pattern note: plain adjectives.${tag}`
+			body: 'Pattern note: plain adjectives.'
 		});
 		if (!note.ok) throw new Error(note.reason);
 		const edit = async (word: string, replacement: string, reason: string) => {
@@ -735,7 +734,7 @@ describe('discussing one edit of a pattern note', () => {
 				sceneId,
 				author: { assistant: true },
 				range: { start, end: start + word.length },
-				replacement: `${replacement}${tag}`,
+				replacement,
 				reason,
 				patternThreadId: note.threadId
 			});
@@ -749,49 +748,65 @@ describe('discussing one edit of a pattern note', () => {
 		};
 	}
 
-	async function ask(noteId: string, suggestionId: string, body: string) {
+	// The writer's question under an edit, in the edit's own discussion
+	// thread, as the guided pass's Discuss posts it. Returns the thread.
+	async function ask(suggestionId: string, body: string): Promise<string> {
+		const thread = await ensureSuggestionThread(db, { storyId, suggestionId });
+		if (!thread.ok) throw new Error(thread.reason);
 		const asked = await addComment(db, {
 			storyId,
-			threadId: noteId,
+			threadId: thread.threadId,
 			author: { userId: authorId },
-			body,
-			suggestionId
+			body
 		});
 		if (!asked.ok) throw new Error(asked.reason);
+		return thread.threadId;
 	}
 
-	it('stores the comment with its edit, and refuses an edit of another note', async () => {
-		const { noteId, first } = await patternNote();
-		await ask(noteId, first, 'Why swift?');
-		const [row] = await db
-			.select({ suggestionId: reviewComments.suggestionId })
-			.from(reviewComments)
-			.where(eq(reviewComments.bodyMd, 'Why swift?'));
-		expect(row.suggestionId).toBe(first);
-		const threads = await listThreads(db, storyId, reanchorRange, { userId: authorId });
-		const comments = threads.find((t) => t.id === noteId)?.comments ?? [];
-		expect(comments.map((c) => c.suggestionId)).toEqual([null, first]);
+	const bodiesIn = async (threadId: string) =>
+		(
+			await db
+				.select({ body: reviewComments.bodyMd })
+				.from(reviewComments)
+				.where(eq(reviewComments.threadId, threadId))
+				.orderBy(reviewComments.createdAt)
+		).map((r) => r.body);
 
-		const other = await patternNote(' Again.');
-		const refused = await addComment(db, {
-			storyId,
-			threadId: noteId,
-			author: { userId: authorId },
-			body: 'Wrong note.',
-			suggestionId: other.first
-		});
-		expect(refused).toEqual({ ok: false, reason: 'That edit is not part of this note.' });
+	const silent: Provider = {
+		async *chatStream() {
+			yield { type: 'done' };
+		},
+		async respond() {
+			throw new Error('should not be asked again');
+		},
+		async listModels() {
+			return [];
+		}
+	};
+
+	it("asks in the edit's own thread, apart from the note and the other edit", async () => {
+		const { noteId, first, second } = await patternNote();
+		const firstThread = await ask(first, 'Why swift?');
+		const secondThread = await ask(second, 'Why idle?');
+		expect(new Set([noteId, firstThread, secondThread]).size).toBe(3);
+		expect(await ask(first, 'And again?')).toBe(firstThread);
+		const threads = await listThreads(db, storyId, reanchorRange, { userId: authorId });
+		const byId = new Map(threads.map((t) => [t.id, t]));
+		expect(byId.get(firstThread)?.suggestionId).toBe(first);
+		expect(byId.get(secondThread)?.suggestionId).toBe(second);
+		expect(byId.get(noteId)?.comments.map((c) => c.body)).toEqual([
+			'Pattern note: plain adjectives.'
+		]);
 	});
 
-	it('scopes the reply to the named edit and its own comments', async () => {
-		const { noteId, first, second } = await patternNote();
-		await ask(noteId, second, 'ABOUT THE OTHER EDIT');
-		await ask(noteId, first, 'Why swift?');
+	it("gives the reply the note's reasoning, the edit, and only its own thread", async () => {
+		const { first, second } = await patternNote();
+		await ask(second, 'ABOUT THE OTHER EDIT');
+		const threadId = await ask(first, 'Why swift?');
 		const turn = await prepareReviewReply(db, {
 			userId: authorId,
 			storyId,
-			threadId: noteId,
-			suggestionId: first,
+			threadId,
 			assistantName: 'Muse'
 		});
 		const [asked] = await db
@@ -799,69 +814,60 @@ describe('discussing one edit of a pattern note', () => {
 			.from(reviewComments)
 			.where(eq(reviewComments.bodyMd, 'Why swift?'));
 		expect(turn.toolScope).toEqual({
-			threadId: noteId,
+			threadId,
 			suggestionId: first,
-			noteEditId: first,
 			answersCommentId: asked.id,
 			storyOnly: true
 		});
 		expect(turn.toolNames).toContain('update_suggestion');
 		const task = turn.messages.at(-1)?.content ?? '';
-		expect(task).toContain('one edit of your pattern note');
+		expect(task).toContain('your edit in a pattern note');
 		expect(task).toContain('- It replaces: quick');
 		expect(task).toContain('- Your reason: A sharper word.');
-		expect(task).toContain('Pattern note: plain adjectives.');
+		expect(task).toContain('The pattern note it belongs to, by Muse');
+		expect(task).toContain('> Pattern note: plain adjectives.');
 		expect(task).toContain('Why swift?');
 		expect(task).not.toContain('ABOUT THE OTHER EDIT');
 	});
 
-	it('refuses an edit that is not one of the note', async () => {
-		const { noteId } = await patternNote(' One.');
-		const loose = await assistantSuggestion();
-		const other = await patternNote(' Two.');
-		// Another writer's edit, in a story of theirs.
-		const [stranger] = await db
-			.insert(users)
-			.values({ email: 'b@example.com', displayName: 'B', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
-		const [theirUniverse] = await db
-			.insert(universes)
-			.values({ ownerId: stranger.id, name: 'Theirs' })
-			.returning({ id: universes.id });
-		const [theirStory] = await db
-			.insert(stories)
-			.values({ universeId: theirUniverse.id, ownerId: stranger.id, title: 'T' })
-			.returning({ id: stories.id });
-		const [theirScene] = await db
-			.insert(scenes)
-			.values({ storyId: theirStory.id, globalPosition: 1, bodyMd: BODY })
-			.returning({ id: scenes.id });
-		const theirs = await createSuggestion(db, {
-			storyId: theirStory.id,
-			sceneId: theirScene.id,
-			author: { assistant: true },
-			range: { start: 4, end: 9 },
-			replacement: 'swift'
+	it("reads only the start of a long note's opening comment", async () => {
+		const { noteId, first } = await patternNote();
+		await db
+			.update(reviewComments)
+			.set({ bodyMd: `Pattern note: ${'padding '.repeat(300)}TAIL-MARKER` })
+			.where(eq(reviewComments.threadId, noteId));
+		const threadId = await ask(first, 'Why swift?');
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
 		});
-		if (!theirs.ok) throw new Error(theirs.reason);
-
-		for (const suggestionId of [loose, other.first, theirs.suggestionId]) {
-			await expect(
-				prepareReviewReply(db, {
-					userId: authorId,
-					storyId,
-					threadId: noteId,
-					suggestionId,
-					assistantName: 'Muse'
-				})
-			).rejects.toMatchObject({ status: 404 });
-		}
+		const task = turn.messages.at(-1)?.content ?? '';
+		expect(task).toContain('> Pattern note: padding');
+		expect(task).not.toContain('TAIL-MARKER');
 	});
 
-	it('answers once, under the edit, and revises only that edit', async () => {
+	it('still shows a decided edit, and offers no revision', async () => {
+		const { first } = await patternNote();
+		const threadId = await ask(first, 'Why did I turn this down?');
+		await decideSuggestion(db, authorId, storyId, first, false);
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		const task = turn.messages.at(-1)?.content ?? '';
+		expect(task).toContain('- It replaces: quick');
+		expect(task).toContain('has rejected this edit');
+		expect(turn.toolNames).not.toContain('update_suggestion');
+	});
+
+	it('answers once, in the edit thread, and revises only that edit', async () => {
 		await configure();
-		const { noteId, first, second } = await patternNote();
-		await ask(noteId, first, 'Something plainer?');
+		const { first, second } = await patternNote();
+		const threadId = await ask(first, 'Something plainer?');
 		const provider = scriptedProvider([
 			{
 				content: '',
@@ -880,7 +886,7 @@ describe('discussing one edit of a pattern note', () => {
 			},
 			{ content: 'Done.' }
 		]);
-		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
+		const input = { userId: authorId, storyId, threadId };
 		expect(await answerReviewThread(db, input, { provider, http: noHttp })).toEqual({
 			outcome: 'replied'
 		});
@@ -891,25 +897,10 @@ describe('discussing one edit of a pattern note', () => {
 		const now = new Map(rows.map((r) => [r.id, r.replacement]));
 		expect(now.get(first)).toBe('fast');
 		expect(now.get(second)).toBe('idle');
-		const [reply] = await db
-			.select({ suggestionId: reviewComments.suggestionId })
-			.from(reviewComments)
-			.where(eq(reviewComments.bodyMd, 'Fast, then.'));
-		expect(reply.suggestionId).toBe(first);
+		expect(await bodiesIn(threadId)).toEqual(['Something plainer?', 'Fast, then.']);
 
 		// Run again by pg-boss (a retry): its earlier attempt answered the
 		// writer's newest comment, so nothing is sent.
-		const silent: Provider = {
-			async *chatStream() {
-				yield { type: 'done' };
-			},
-			async respond() {
-				throw new Error('should not be asked again');
-			},
-			async listModels() {
-				return [];
-			}
-		};
 		expect(await answerReviewThread(db, input, { provider: silent, http: noHttp })).toEqual({
 			outcome: 'answered'
 		});
@@ -927,10 +918,34 @@ describe('discussing one edit of a pattern note', () => {
 		expect(stale).toEqual({ ok: false, reason: SUGGESTION_CHANGED });
 	});
 
+	it('posts one answer when the model replies twice in a run (#2368)', async () => {
+		await configure();
+		const { first } = await patternNote();
+		const threadId = await ask(first, 'Why swift?');
+		const provider = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					{ id: 'c1', name: 'reply_in_thread', arguments: JSON.stringify({ comment: 'One.' }) },
+					{ id: 'c2', name: 'reply_in_thread', arguments: JSON.stringify({ comment: 'Two.' }) }
+				]
+			},
+			{ content: '' }
+		]);
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId },
+				{ provider, http: noHttp }
+			)
+		).toEqual({ outcome: 'replied' });
+		expect(await bodiesIn(threadId)).toEqual(['Why swift?', 'One.']);
+	});
+
 	it('leaves an edit the writer decided while it answered as they left it', async () => {
 		await configure();
-		const { noteId, first } = await patternNote();
-		await ask(noteId, first, 'Something plainer?');
+		const { first } = await patternNote();
+		const threadId = await ask(first, 'Something plainer?');
 		let turn = 0;
 		const provider: Provider = {
 			async *chatStream() {
@@ -961,7 +976,7 @@ describe('discussing one edit of a pattern note', () => {
 		expect(
 			await answerReviewThread(
 				db,
-				{ userId: authorId, storyId, threadId: noteId, suggestionId: first },
+				{ userId: authorId, storyId, threadId },
 				{ provider, http: noHttp }
 			)
 		).toEqual({ outcome: 'replied' });
@@ -971,19 +986,15 @@ describe('discussing one edit of a pattern note', () => {
 			.from(reviewSuggestions)
 			.where(eq(reviewSuggestions.id, first));
 		expect(row).toEqual({ replacement: 'swift', status: 'rejected' });
-		// The prose answer is still the reply, under the edit.
-		const [reply] = await db
-			.select({ suggestionId: reviewComments.suggestionId })
-			.from(reviewComments)
-			.where(eq(reviewComments.bodyMd, 'I would keep it.'));
-		expect(reply.suggestionId).toBe(first);
+		// The prose answer is still the reply, in the edit's thread.
+		expect(await bodiesIn(threadId)).toEqual(['Something plainer?', 'I would keep it.']);
 	});
 
 	it('answers a question asked while the last answer was being written', async () => {
 		await configure();
-		const { noteId, first } = await patternNote();
-		await ask(noteId, first, 'Something plainer?');
-		const answer = (comment: string, meanwhile?: () => Promise<void>): Provider => {
+		const { first } = await patternNote();
+		const threadId = await ask(first, 'Something plainer?');
+		const answer = (comment: string, meanwhile?: () => Promise<unknown>): Provider => {
 			let turn = 0;
 			return {
 				async *chatStream() {
@@ -1007,82 +1018,58 @@ describe('discussing one edit of a pattern note', () => {
 		};
 		// The writer asks again after the first answer read the thread; the
 		// follow-up job queued for that question answers it.
-		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
+		const input = { userId: authorId, storyId, threadId };
 		await answerReviewThread(db, input, {
-			provider: answer('Plainer: fast.', () => ask(noteId, first, 'And shorter?')),
+			provider: answer('Plainer: fast.', () => ask(first, 'And shorter?')),
 			http: noHttp
 		});
 		expect(
 			await answerReviewThread(db, input, { provider: answer('Shorter: fast.'), http: noHttp })
 		).toEqual({ outcome: 'replied' });
-		const bodies = (
-			await db
-				.select({ body: reviewComments.bodyMd })
-				.from(reviewComments)
-				.where(eq(reviewComments.threadId, noteId))
-				.orderBy(reviewComments.createdAt)
-		).map((r) => r.body);
-		expect(bodies.slice(-3)).toEqual(['And shorter?', 'Plainer: fast.', 'Shorter: fast.']);
+		expect((await bodiesIn(threadId)).slice(-3)).toEqual([
+			'And shorter?',
+			'Plainer: fast.',
+			'Shorter: fast.'
+		]);
 	});
 
 	it('does not answer twice a question the last answer already read', async () => {
 		await configure();
-		const { noteId, first } = await patternNote();
-		await ask(noteId, first, 'Something plainer?');
+		const { first, second } = await patternNote();
+		const threadId = await ask(first, 'Something plainer?');
 		// Asked before the first answer read the thread: the follow-up job
 		// queued for it finds it answered.
-		await ask(noteId, first, 'And shorter?');
-		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
+		await ask(first, 'And shorter?');
+		const input = { userId: authorId, storyId, threadId };
 		const provider = scriptedProvider([{ content: 'Fast covers both.' }]);
 		expect(await answerReviewThread(db, input, { provider, http: noHttp })).toEqual({
 			outcome: 'replied'
 		});
-		const silent: Provider = {
-			async *chatStream() {
-				yield { type: 'done' };
-			},
-			async respond() {
-				throw new Error('should not be asked again');
-			},
-			async listModels() {
-				return [];
-			}
-		};
 		expect(await answerReviewThread(db, input, { provider: silent, http: noHttp })).toEqual({
 			outcome: 'answered'
 		});
-		// An answer about another edit, or about the note, is not this
-		// conversation's: a note-level question still gets its answer.
-		const note = await addComment(db, {
-			storyId,
-			threadId: noteId,
-			author: { userId: authorId },
-			body: 'And the note as a whole?'
-		});
-		if (!note.ok) throw new Error(note.reason);
+		// The other edit's thread is another conversation: its question still
+		// gets its answer.
+		const other = await ask(second, 'And idle?');
 		expect(
 			await answerReviewThread(
 				db,
-				{ userId: authorId, storyId, threadId: noteId },
-				{ provider: scriptedProvider([{ content: 'It reads well.' }]), http: noHttp }
+				{ userId: authorId, storyId, threadId: other },
+				{ provider: scriptedProvider([{ content: 'Idle reads well.' }]), http: noHttp }
 			)
 		).toEqual({ outcome: 'replied' });
 		expect(
 			await answerReviewThread(
 				db,
-				{ userId: authorId, storyId, threadId: noteId },
+				{ userId: authorId, storyId, threadId: other },
 				{ provider: silent, http: noHttp }
 			)
 		).toEqual({ outcome: 'answered' });
 	});
 
-	// An answer about another edit of the note that lands while this run is
-	// working (another worker process) is not this run's answer.
-	function answerElsewhere(
-		noteId: string,
-		other: string,
-		then: { content: string } | 'cap'
-	): Provider {
+	// An answer in another edit's thread that lands while this run is working
+	// (another worker process) is not this run's answer.
+	function answerElsewhere(otherThread: string, then: { content: string } | 'cap'): Provider {
 		let turn = 0;
 		return {
 			async *chatStream() {
@@ -1093,10 +1080,9 @@ describe('discussing one edit of a pattern note', () => {
 				if (turn === 1) {
 					await addComment(db, {
 						storyId,
-						threadId: noteId,
+						threadId: otherThread,
 						author: { assistant: true },
-						body: 'About the other edit.',
-						suggestionId: other
+						body: 'About the other edit.'
 					});
 				}
 				if (then === 'cap') throw new SpendCapError();
@@ -1110,44 +1096,40 @@ describe('discussing one edit of a pattern note', () => {
 
 	it("still answers when another edit's answer lands during the run", async () => {
 		await configure();
-		const { noteId, first, second } = await patternNote();
-		await ask(noteId, first, 'Something plainer?');
-		const input = { userId: authorId, storyId, threadId: noteId, suggestionId: first };
+		const { first, second } = await patternNote();
+		const otherThread = await ask(second, 'Why idle?');
+		const threadId = await ask(first, 'Something plainer?');
 		expect(
-			await answerReviewThread(db, input, {
-				provider: answerElsewhere(noteId, second, { content: 'Fast is plainer.' }),
-				http: noHttp
-			})
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId },
+				{ provider: answerElsewhere(otherThread, { content: 'Fast is plainer.' }), http: noHttp }
+			)
 		).toEqual({ outcome: 'replied' });
-		const [reply] = await db
-			.select({ suggestionId: reviewComments.suggestionId })
-			.from(reviewComments)
-			.where(eq(reviewComments.bodyMd, 'Fast is plainer.'));
-		expect(reply?.suggestionId).toBe(first);
+		expect(await bodiesIn(threadId)).toEqual(['Something plainer?', 'Fast is plainer.']);
 	});
 
 	it("reports the cap when only another edit's answer landed before it", async () => {
 		await configure();
-		const { noteId, first, second } = await patternNote();
-		await ask(noteId, first, 'Something plainer?');
+		const { first, second } = await patternNote();
+		const otherThread = await ask(second, 'Why idle?');
+		const threadId = await ask(first, 'Something plainer?');
 		expect(
 			await answerReviewThread(
 				db,
-				{ userId: authorId, storyId, threadId: noteId, suggestionId: first },
-				{ provider: answerElsewhere(noteId, second, 'cap'), http: noHttp }
+				{ userId: authorId, storyId, threadId },
+				{ provider: answerElsewhere(otherThread, 'cap'), http: noHttp }
 			)
 		).toMatchObject({ outcome: 'capped' });
 	});
 
 	it('checks a reply target without building the turn', async () => {
 		const { noteId, first } = await patternNote();
-		const other = await patternNote(' other');
+		const threadId = await ask(first, 'Why swift?');
+		await expect(checkReviewReplyTarget(db, { storyId, threadId })).resolves.toBeUndefined();
 		await expect(
-			checkReviewReplyTarget(db, { storyId, threadId: noteId, suggestionId: first })
+			checkReviewReplyTarget(db, { storyId, threadId: noteId })
 		).resolves.toBeUndefined();
-		await expect(
-			checkReviewReplyTarget(db, { storyId, threadId: noteId, suggestionId: other.first })
-		).rejects.toMatchObject({ status: 404 });
 		await expect(
 			checkReviewReplyTarget(db, { storyId, threadId: randomUUID() })
 		).rejects.toMatchObject({ status: 404 });
@@ -1166,8 +1148,8 @@ describe('discussing one edit of a pattern note', () => {
 
 	it('says the wording changed when the cap stops it after a revision', async () => {
 		await configure();
-		const { noteId, first } = await patternNote();
-		await ask(noteId, first, 'Something plainer?');
+		const { first } = await patternNote();
+		const threadId = await ask(first, 'Something plainer?');
 		let turn = 0;
 		const provider: Provider = {
 			async *chatStream() {
@@ -1194,7 +1176,7 @@ describe('discussing one edit of a pattern note', () => {
 		expect(
 			await answerReviewThread(
 				db,
-				{ userId: authorId, storyId, threadId: noteId, suggestionId: first },
+				{ userId: authorId, storyId, threadId },
 				{ provider, http: noHttp }
 			)
 		).toMatchObject({ outcome: 'capped', revised: true });
@@ -1203,6 +1185,47 @@ describe('discussing one edit of a pattern note', () => {
 			.from(reviewSuggestions)
 			.where(eq(reviewSuggestions.id, first));
 		expect(row.replacement).toBe('fast');
+	});
+
+	it('says the wording changed when an earlier attempt reworded it (#2369)', async () => {
+		await configure();
+		const { first } = await patternNote();
+		const threadId = await ask(first, 'Something plainer?');
+		const input = { userId: authorId, storyId, threadId };
+		// Attempt 1 revises, then the endpoint fails before it answers.
+		let turn = 0;
+		const flaky: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				turn += 1;
+				if (turn > 1) throw new Error('endpoint down');
+				return {
+					content: '',
+					toolCalls: [
+						{
+							id: 'c1',
+							name: 'update_suggestion',
+							arguments: JSON.stringify({ replacement: 'fast' })
+						}
+					]
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		await expect(answerReviewThread(db, input, { provider: flaky, http: noHttp })).rejects.toThrow(
+			'endpoint down'
+		);
+		// Attempt 2 ends without a reply: the notice still says the wording changed.
+		expect(
+			await answerReviewThread(db, input, {
+				provider: scriptedProvider([{ content: '' }]),
+				http: noHttp
+			})
+		).toEqual({ outcome: 'nothing', revised: true });
 	});
 
 	it('stops at the spend cap without asking the model', async () => {
@@ -1216,8 +1239,8 @@ describe('discussing one edit of a pattern note', () => {
 			toolCallBudget: 8,
 			spendCapUsd: 1
 		});
-		const { noteId, first } = await patternNote();
-		await ask(noteId, first, 'Something plainer?');
+		const { first } = await patternNote();
+		const threadId = await ask(first, 'Something plainer?');
 		const jobId = randomUUID();
 		await db.insert(assistantJobSpend).values({ jobId, userId: authorId, spentUsd: 1 });
 		const refuse: Provider = {
@@ -1234,7 +1257,7 @@ describe('discussing one edit of a pattern note', () => {
 		expect(
 			await answerReviewThread(
 				db,
-				{ userId: authorId, storyId, threadId: noteId, suggestionId: first, jobId },
+				{ userId: authorId, storyId, threadId, jobId },
 				{ provider: refuse, http: noHttp }
 			)
 		).toMatchObject({ outcome: 'capped', spentUsd: 1 });

@@ -18,12 +18,12 @@
 	// opens in place to be read again or changed (PatternPassCard); a later one
 	// can be picked to work next. The pass itself (which edit is current, what
 	// was skipped) lives in the review workspace. Any edit can be discussed
-	// with the Assistant in the note's thread: the comments about an edit show
-	// under it, and the Assistant answers in the background while the writer
-	// carries on.
+	// with its author in the edit's own discussion thread, shown under it; the
+	// Assistant answers in the background while the writer carries on.
 
 	let {
 		note,
+		discussions,
 		edits,
 		step,
 		scene,
@@ -45,6 +45,8 @@
 		onAssistantReply = null
 	}: {
 		note: ReviewThread;
+		// Each edit's discussion thread, by edit id, once someone has written in it.
+		discussions: Map<string, ReviewThread>;
 		// Every edit of the note, decided or not, in the order the pass shows them.
 		edits: ReviewSuggestion[];
 		// The current edit, or null when none is left.
@@ -86,18 +88,18 @@
 		// writer's latest text; false when that save failed.
 		beforeAccept: () => Promise<boolean>;
 		onStop: () => void;
-		// Set when the Assistant answers in the note; carries its name.
+		// Set when the Assistant answers in its threads; carries its name.
 		assistant?: { name: string } | null;
-		// Asks the Assistant to answer about one edit of the note.
-		onAssistantReply?: ((threadId: string, suggestionId?: string) => Promise<void>) | null;
+		// Asks the Assistant to answer in an edit's discussion.
+		onAssistantReply?: ((threadId: string) => Promise<void>) | null;
 	} = $props();
 
-	// The note's opener can answer about its edits: the Assistant, or an outside
-	// app that reads the note.
-	const canDiscuss = $derived(Boolean(note.comments[0]?.isAssistant || note.comments[0]?.isApp));
-	const assistantAnswers = $derived(
-		Boolean(assistant && onAssistantReply && note.comments[0]?.isAssistant)
-	);
+	// An edit's author can answer about it: the Assistant, or an outside app
+	// that reads its notes. (The Assistant's follow-up on an app's note is the
+	// Assistant's to answer.)
+	const canDiscuss = (edit: ReviewSuggestion) => edit.isAssistant || Boolean(edit.isApp);
+	const assistantAnswers = (edit: ReviewSuggestion) =>
+		Boolean(assistant && onAssistantReply && edit.isAssistant);
 	// The edits the writer opened a reply box under.
 	const talking = new SvelteSet<string>();
 	async function discuss(id: string) {
@@ -271,31 +273,36 @@
 		{/snippet}
 
 		{#snippet editTalk(edit: ReviewSuggestion)}
-			{@const said = note.comments.filter((comment) => comment.suggestionId === edit.id)}
+			{@const discussion = discussions.get(edit.id) ?? null}
+			{@const said = discussion?.comments ?? []}
 			{#if said.length > 0}
 				<div class="rv-replies">
-					{#each said as reply (reply.id)}
+					{#each said as reply, i (reply.id)}
+						<!-- The opening question goes with the whole thread, so it can be
+						     taken back only while no one else has written there. -->
 						<ReviewReplyRow
-							reply={{ ...reply, suggestionId: null }}
-							retractAction="?/deleteComment"
+							{reply}
+							retractAction={i > 0 || said.every((c) => c.mine) ? '?/deleteComment' : null}
 						/>
 					{/each}
 				</div>
 			{/if}
-			{#if canDiscuss && (said.length > 0 || talking.has(edit.id))}
+			{#if canDiscuss(edit) && (said.length > 0 || talking.has(edit.id))}
 				<ReviewReplyForm
-					action="?/reply"
-					fieldName="threadId"
-					fieldValue={note.id}
-					threadId={note.id}
-					aboutEdit={edit.id}
+					action="?/replySuggestion"
+					fieldName="suggestionId"
+					fieldValue={edit.id}
+					threadId={discussion?.id ?? null}
 					placeholder="Ask about this change..."
 					{assistant}
-					{assistantAnswers}
-					threadIdFromResult={(result) => (result.type === 'success' ? note.id : null)}
+					assistantAnswers={assistantAnswers(edit)}
+					threadIdFromResult={(result) =>
+						result.type === 'success' && typeof result.data?.threadId === 'string'
+							? result.data.threadId
+							: null}
 					{onAssistantReply}
 				/>
-			{:else if canDiscuss}
+			{:else if canDiscuss(edit)}
 				<div class="rv-actions">
 					<button class="btn btn-sm btn-ghost" type="button" onclick={() => discuss(edit.id)}>
 						<Icon name="comment" size={13} /> Discuss

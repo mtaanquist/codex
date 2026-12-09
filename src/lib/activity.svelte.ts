@@ -82,10 +82,8 @@ export type JobScope = {
 	sceneId?: string | null;
 	universeId?: string | null;
 	mode?: 'full' | 'continuity';
-	// The review thread a reply answers in, and the edit of a pattern note it
-	// is about.
+	// The review thread a reply answers in.
 	threadId?: string;
-	suggestionId?: string;
 };
 
 export type JobProgress = {

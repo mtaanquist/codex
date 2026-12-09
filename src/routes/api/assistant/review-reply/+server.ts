@@ -17,24 +17,16 @@ import { isUuid } from '#lib/slug';
 // reply_in_thread, and update_suggestion when the thread discusses one of its
 // suggestions, whose targets are fixed server-side, never taken from the
 // model, plus scene reads held to this story (guests read the reply; see
-// prepareReviewReply). suggestionId names the edit of a pattern note the
-// author asked about. Only the story owner can trigger it, and only on
+// prepareReviewReply). An edit of a pattern note is discussed in a thread of
+// its own, like any suggestion. Only the story owner can trigger it, and only on
 // the Assistant's own threads, so a guest reviewer can never spend the owner's
 // endpoint.
 export const POST: RequestHandler = async ({ request, locals }) => {
 	const { userId, payload } = await readAssistantPayload<{
 		threadId?: unknown;
-		suggestionId?: unknown;
 	}>(request, locals);
 	const threadId = typeof payload.threadId === 'string' ? payload.threadId : '';
 	if (!isUuid(threadId)) error(400, 'threadId is required.');
-	if (
-		payload.suggestionId !== undefined &&
-		(typeof payload.suggestionId !== 'string' || !isUuid(payload.suggestionId))
-	) {
-		error(400, 'suggestionId must be an id.');
-	}
-	const suggestionId = payload.suggestionId as string | undefined;
 
 	const [threadRow] = await db
 		.select({ storyId: reviewThreads.storyId })
@@ -50,7 +42,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	// Checked now so a refusal reaches the page; the job checks again when it
 	// runs, against whatever the thread holds then.
 	try {
-		await checkReviewReplyTarget(db, { storyId: story.id, threadId, suggestionId });
+		await checkReviewReplyTarget(db, { storyId: story.id, threadId });
 	} catch (err) {
 		if (err instanceof ReviewReplyRefused) error(err.status, err.message);
 		throw err;
@@ -59,10 +51,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const jobId = await queueAssistantReply({
 		userId,
 		storyId: story.id,
-		threadId,
-		...(suggestionId ? { suggestionId } : {})
+		threadId
 	});
-	// A reply to this conversation is already waiting to start; it reads the
+	// A reply in this thread is already waiting to start; it reads the
 	// thread when it does, so this question is answered with it.
 	if (jobId === 'coalesced') {
 		error(409, 'The Assistant will answer this together with your last question.');

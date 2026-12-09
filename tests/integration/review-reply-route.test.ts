@@ -48,6 +48,8 @@ let strangerId: string;
 let storyId: string;
 let noteId: string;
 let editId: string;
+// The edit's own discussion thread, holding the writer's question.
+let editThreadId: string;
 
 async function call(asUser: string, body: unknown): Promise<{ status: number; json?: unknown }> {
 	try {
@@ -129,36 +131,54 @@ beforeEach(async () => {
 	});
 	if (!edit.ok) throw new Error(edit.reason);
 	editId = edit.suggestionId;
-	await addComment(db, {
-		storyId,
-		threadId: noteId,
-		author: { userId: ownerId },
-		body: 'Why swift?',
-		suggestionId: editId
-	});
+	editThreadId = await askAbout(editId, 'Why swift?');
 });
 
+// The writer's question under an edit, in its discussion thread.
+async function askAbout(suggestionId: string, body: string): Promise<string> {
+	const thread = await ensureSuggestionThread(db, { storyId, suggestionId });
+	if (!thread.ok) throw new Error(thread.reason);
+	const asked = await addComment(db, {
+		storyId,
+		threadId: thread.threadId,
+		author: { userId: ownerId },
+		body
+	});
+	if (!asked.ok) throw new Error(asked.reason);
+	return thread.threadId;
+}
+
 describe('POST /api/assistant/review-reply', () => {
-	it('queues the answer about the named edit and returns the job', async () => {
-		expect(await call(ownerId, { threadId: noteId, suggestionId: editId })).toEqual({
+	it("queues the answer in a pass edit's own thread and returns the job", async () => {
+		expect(await call(ownerId, { threadId: editThreadId })).toEqual({
 			status: 200,
 			json: { jobId: 'job-1' }
 		});
-		expect(queued).toEqual([{ userId: ownerId, storyId, threadId: noteId, suggestionId: editId }]);
+		expect(queued).toEqual([{ userId: ownerId, storyId, threadId: editThreadId }]);
 	});
 
-	it('refuses a malformed thread or edit id', async () => {
+	it("posts the guided pass's question about an edit in that edit's thread", async () => {
+		const form = new FormData();
+		form.set('suggestionId', editId);
+		form.set('body', 'And shorter?');
+		const url = new URL(`http://localhost/stories/${storyId}/review`);
+		const replied = (await page.actions.replySuggestion({
+			params: { id: storyId },
+			url,
+			request: new Request(url, { method: 'POST', body: form }),
+			locals: { user: { id: ownerId, displayName: 'Owner' }, session: null }
+		} as unknown as Parameters<typeof page.actions.replySuggestion>[0])) as { threadId?: string };
+		expect(replied.threadId).toBe(editThreadId);
+	});
+
+	it('refuses a malformed thread id', async () => {
 		expect((await call(ownerId, { threadId: 'nope' })).status).toBe(400);
-		expect((await call(ownerId, { threadId: noteId, suggestionId: 'nope' })).status).toBe(400);
-		expect((await call(ownerId, { threadId: noteId, suggestionId: 7 })).status).toBe(400);
 		expect(queued).toEqual([]);
 	});
 
-	it('answers 404 to anyone but the owner, and for an edit not in the note', async () => {
-		expect((await call(strangerId, { threadId: noteId, suggestionId: editId })).status).toBe(404);
-		expect(
-			(await call(ownerId, { threadId: noteId, suggestionId: crypto.randomUUID() })).status
-		).toBe(404);
+	it('answers 404 to anyone but the owner, and for a thread that does not exist', async () => {
+		expect((await call(strangerId, { threadId: editThreadId })).status).toBe(404);
+		expect((await call(ownerId, { threadId: crypto.randomUUID() })).status).toBe(404);
 		expect(queued).toEqual([]);
 	});
 
@@ -225,7 +245,7 @@ describe('POST /api/assistant/review-reply', () => {
 		expect(queued).toEqual([]);
 	});
 
-	it('refuses a thread or edit whose scene is in the trash (#2338)', async () => {
+	it("refuses a thread whose scene is in the trash, also an edit's (#2338)", async () => {
 		const [scene] = await db.select({ id: scenes.id }).from(scenes);
 		const [other] = await db
 			.insert(scenes)
@@ -240,21 +260,22 @@ describe('POST /api/assistant/review-reply', () => {
 			patternThreadId: noteId
 		});
 		if (!otherEdit.ok) throw new Error(otherEdit.reason);
+		const otherThread = await askAbout(otherEdit.suggestionId, 'Why here?');
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, other.id));
-		// The named edit's scene is trashed; the note's own scene is not.
-		expect(
-			(await call(ownerId, { threadId: noteId, suggestionId: otherEdit.suggestionId })).status
-		).toBe(404);
-		expect((await call(ownerId, { threadId: noteId, suggestionId: editId })).status).toBe(200);
+		// That edit's scene is trashed, and its thread with it; the note's own
+		// scene is not.
+		expect((await call(ownerId, { threadId: otherThread })).status).toBe(404);
+		expect((await call(ownerId, { threadId: editThreadId })).status).toBe(200);
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id));
 		expect((await call(ownerId, { threadId: noteId })).status).toBe(404);
+		expect((await call(ownerId, { threadId: editThreadId })).status).toBe(404);
 		expect(queued).toHaveLength(1);
 	});
 
 	it('says a question joins the answer already waiting, and when nothing could be queued', async () => {
 		queueReply = 'coalesced';
-		expect((await call(ownerId, { threadId: noteId, suggestionId: editId })).status).toBe(409);
+		expect((await call(ownerId, { threadId: editThreadId })).status).toBe(409);
 		queueReply = null;
-		expect((await call(ownerId, { threadId: noteId, suggestionId: editId })).status).toBe(503);
+		expect((await call(ownerId, { threadId: editThreadId })).status).toBe(503);
 	});
 });

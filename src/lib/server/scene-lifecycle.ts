@@ -182,9 +182,10 @@ export async function destroyScene(
 	await db.transaction(async (tx) => {
 		// The scene row before its mentions, the order a mention rebuild takes.
 		await tx.select({ id: scenes.id }).from(scenes).where(eq(scenes.id, scene.id)).for('update');
-		// The scene's suggestions before any thread, the order clearReviews and
-		// a comment on a pass edit take them in, so no comment about one of
-		// them lands while they go.
+		// The scene's suggestions before any thread, the order clearReviews
+		// takes them in. A first reply on one of them creates its discussion
+		// thread, and that insert waits on this lock, so no thread appears
+		// unseen while they go.
 		await tx
 			.select({ id: reviewSuggestions.id })
 			.from(reviewSuggestions)
@@ -206,19 +207,6 @@ export async function destroyScene(
 			);
 		}
 		await tx.delete(reviewThreads).where(eq(reviewThreads.sceneId, scene.id));
-		// A pass edit here may be discussed in a pattern note on another scene;
-		// its comments go with it rather than stay as if about the note.
-		await tx
-			.delete(reviewComments)
-			.where(
-				inArray(
-					reviewComments.suggestionId,
-					tx
-						.select({ id: reviewSuggestions.id })
-						.from(reviewSuggestions)
-						.where(eq(reviewSuggestions.sceneId, scene.id))
-				)
-			);
 		await tx.delete(reviewSuggestions).where(eq(reviewSuggestions.sceneId, scene.id));
 		await tx.delete(sceneMarkers).where(eq(sceneMarkers.sceneId, scene.id));
 		await tx

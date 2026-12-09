@@ -33,10 +33,9 @@ export type RunningAssistantJob = {
 	// The scene a draft is for.
 	sceneId: string | null;
 	universeId: string | null;
-	// On a reply: the review thread it answers in, and the edit of a pattern
-	// note it is about, so the page can show that an answer is coming.
+	// On a reply: the review thread it answers in, so the page can show that
+	// an answer is coming.
 	threadId?: string;
-	suggestionId?: string;
 	// The story, chapter or universe name, for the card's label.
 	title: string;
 	// When the job was queued, for how long it has been going.
@@ -62,7 +61,6 @@ type JobData = {
 	read?: { entityId?: string; name?: string };
 	// A reply in a review thread.
 	threadId?: string;
-	suggestionId?: string;
 	mode?: 'full' | 'continuity';
 	categories?: unknown;
 	patterns?: unknown;
@@ -242,12 +240,7 @@ export async function findRunningAssistantJobs(
 			chapterId: universeId ? null : (chapterId ?? null),
 			sceneId: job.kind === 'draft' ? (job.data.sceneId ?? null) : null,
 			universeId: universeId ?? null,
-			...(job.kind === 'reply' && job.data.threadId
-				? {
-						threadId: job.data.threadId,
-						...(job.data.suggestionId ? { suggestionId: job.data.suggestionId } : {})
-					}
-				: {}),
+			...(job.kind === 'reply' && job.data.threadId ? { threadId: job.data.threadId } : {}),
 			title,
 			startedAt: job.startedAt,
 			...(job.kind === 'review' ? reviewShape(job.data) : {})
