@@ -198,7 +198,6 @@ export type AssistantReplyData = {
 	userId: string;
 	storyId: string;
 	threadId: string;
-	suggestionId?: string;
 };
 
 // The first distinct thing that went wrong in a run, for the notification
@@ -756,22 +755,21 @@ export function createHandlers(deps: WorkerDeps) {
 				error instanceof AssistantDisabledError
 			) {
 				// A retry would end the same way, so say why and end here, settled
-				// as completed with a failed output, which the page reads as failed.
-				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true });
+				// as completed with a failed output and the reason, which the page
+				// reads as failed and shows.
+				const title =
+					error instanceof ReplyCutOffError
+						? `The Assistant could not answer ${about}. ${error.message}`
+						: error instanceof ReplyRefusedError
+							? `The model declined to answer ${about}.`
+							: error instanceof NoModelError
+								? `No model is chosen for the Assistant, so it did not answer ${about}. ${PICK_MODEL}.`
+								: error instanceof AssistantDisabledError
+									? `The Assistant is off for this story, so it did not answer ${about}.`
+									: `The Assistant could not answer ${about}: the endpoint did not send a reply. Check the endpoint in your settings.`;
+				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
 				await queueDigests(
-					await insertNotifications(db, [userId], 'assistant_reply', {
-						title:
-							error instanceof ReplyCutOffError
-								? `The Assistant could not answer ${about}. ${error.message}`
-								: error instanceof ReplyRefusedError
-									? `The model declined to answer ${about}.`
-									: error instanceof NoModelError
-										? `No model is chosen for the Assistant, so it did not answer ${about}. ${PICK_MODEL}.`
-										: error instanceof AssistantDisabledError
-											? `The Assistant is off for this story, so it did not answer ${about}.`
-											: `The Assistant could not answer ${about}: the endpoint did not send a reply. Check the endpoint in your settings.`,
-						href
-					})
+					await insertNotifications(db, [userId], 'assistant_reply', { title, href })
 				);
 				return;
 			}

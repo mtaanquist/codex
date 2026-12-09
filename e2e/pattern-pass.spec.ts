@@ -828,14 +828,15 @@ test.describe('with the Assistant on', () => {
 		}
 	});
 
-	// The writer asks about the current change; the answer comes from a
-	// background job (answered by the test), shows under the change with the
-	// wording it revised, and the pass stays on the same step throughout.
+	// The writer asks about the current change, in that change's own
+	// discussion thread; the answer comes from a background job (answered by
+	// the test), shows under the change with the wording it revised, and the
+	// pass stays on the same step throughout.
 	test('a change can be discussed while the pass waits on the same step', async ({ page }) => {
 		const { pass, current, pool, threadId, done } = await openPass(page);
 		let release!: () => void;
 		const released = new Promise<void>((r) => (release = r));
-		const asked: { threadId: string; suggestionId?: string }[] = [];
+		const asked: { threadId: string }[] = [];
 		try {
 			await page.route('**/api/assistant/review-reply', async (route) => {
 				asked.push(route.request().postDataJSON());
@@ -858,18 +859,30 @@ test.describe('with the Assistant on', () => {
 			await expect(current.locator('.rv-replies')).toContainText('Why Kara here?');
 			await expect(current.getByText('is replying...')).toBeVisible();
 			expect(asked).toHaveLength(1);
-			expect(asked[0].threadId).toBe(threadId);
-			const editId = asked[0].suggestionId!;
+			const discussionId = asked[0].threadId;
+			expect(discussionId).not.toBe(threadId);
+			const {
+				rows: [discussion]
+			} = await pool.query<{ suggestion_id: string }>(
+				'select suggestion_id from review_threads where id = $1',
+				[discussionId]
+			);
+			const editId = discussion.suggestion_id;
 			expect(editId).toBeTruthy();
+			// The note's own thread holds only its opening comment.
+			const { rows: noteComments } = await pool.query(
+				'select id from review_comments where thread_id = $1',
+				[threadId]
+			);
+			expect(noteComments).toHaveLength(1);
 			// The writer could still decide while the answer is on its way.
 			await expect(current.getByRole('button', { name: 'Accept', exact: true })).toBeEnabled();
 			await expect(pass.getByText('1 of 2')).toBeVisible();
 
 			void released.then(async () => {
 				await pool.query(
-					`insert into review_comments (thread_id, assistant, body_md, suggestion_id)
-					 values ($1, true, $2, $3)`,
-					[threadId, 'Kara is the name the scene uses. I made it plainer.', editId]
+					`insert into review_comments (thread_id, assistant, body_md) values ($1, true, $2)`,
+					[discussionId, 'Kara is the name the scene uses. I made it plainer.']
 				);
 				await pool.query(`update review_suggestions set replacement = $1 where id = $2`, [
 					'Kara herself',

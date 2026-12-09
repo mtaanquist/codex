@@ -430,20 +430,18 @@ export async function queueAssistantDetails(input: {
 }
 
 // Queues the Assistant's answer in a review thread it opened, after the
-// writer wrote there. suggestionId names the edit of a pattern note the
-// writer asked about. The singleton key is the conversation: the thread, or
-// one edit's part of a pattern note. 'coalesced': a reply to it is already
-// waiting to start, and will read this question too.
+// writer wrote there. The singleton key is the thread (an edit of a pattern
+// note has a discussion thread of its own). 'coalesced': a reply in it is
+// already waiting to start, and will read this question too.
 export async function queueAssistantReply(input: {
 	userId: string;
 	storyId: string;
 	threadId: string;
-	suggestionId?: string;
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();
 		const jobId = await boss.send(ASSISTANT_REPLY_QUEUE, input, {
-			singletonKey: replyKey(input.threadId, input.suggestionId),
+			singletonKey: replyKey(input.threadId),
 			...assistantSendOptions(input.userId)
 		});
 		return jobId ?? 'coalesced';

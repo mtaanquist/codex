@@ -230,11 +230,12 @@ describe('clearReviews', () => {
 		expect(await threadIds()).toEqual([open]);
 	});
 
-	// A pattern note with one decided edit and the writer's comment on it.
-	async function discussedPassEdit() {
+	// A pattern note with one decided edit, on the given scene, whose note may
+	// sit on another; comment() writes in the edit's own discussion thread.
+	async function discussedPassEdit(noteScene = sceneId) {
 		const note = await createThread(db, {
 			storyId,
-			sceneId,
+			sceneId: noteScene,
 			anchor: null,
 			author: { assistant: true },
 			body: 'Pattern note (speed): fast words.'
@@ -251,91 +252,89 @@ describe('clearReviews', () => {
 		});
 		if (!edit.ok) throw new Error(edit.reason);
 		await decideSuggestion(db, authorId, storyId, edit.suggestionId, false);
+		const discussion = await ensureSuggestionThread(db, {
+			storyId,
+			suggestionId: edit.suggestionId
+		});
+		if (!discussion.ok) throw new Error(discussion.reason);
 		const comment = async (body: string) => {
 			const made = await addComment(db, {
 				storyId,
-				threadId: note.threadId,
+				threadId: discussion.threadId,
 				author: { userId: authorId },
-				body,
-				suggestionId: edit.suggestionId
+				body
 			});
 			if (!made.ok) throw new Error(made.reason);
 			return made.commentId;
 		};
-		return { noteId: note.threadId, editId: edit.suggestionId, comment };
+		return {
+			noteId: note.threadId,
+			editId: edit.suggestionId,
+			discussionId: discussion.threadId,
+			comment
+		};
 	}
 
-	it('keeps a decided pass edit discussed since the page was read, with its comments', async () => {
-		const { noteId, editId, comment } = await discussedPassEdit();
+	const bodiesIn = async (threadId: string) =>
+		(
+			await db
+				.select({ body: reviewComments.bodyMd })
+				.from(reviewComments)
+				.where(eq(reviewComments.threadId, threadId))
+				.orderBy(reviewComments.createdAt)
+		).map((row) => row.body);
+
+	it('keeps a decided pass edit discussed since the page was read, with its discussion', async () => {
+		const { noteId, editId, discussionId, comment } = await discussedPassEdit();
 		await comment('Too fast.');
 		const seenAt = await reviewSeenCutoff(db);
-		const late = await comment('Still too fast.');
+		await comment('Still too fast.');
 		await clearReviews(db, storyId, 'finished', seenAt);
-		expect(await threadIds()).toContain(noteId);
+		expect(await threadIds()).toEqual(expect.arrayContaining([noteId, discussionId]));
 		expect(await suggestionIds()).toEqual([editId]);
-		const [kept] = await db.select().from(reviewComments).where(eq(reviewComments.id, late));
-		expect(kept.suggestionId).toBe(editId);
-		const onEdit = await db
-			.select({ body: reviewComments.bodyMd })
-			.from(reviewComments)
-			.where(eq(reviewComments.suggestionId, editId));
-		expect(onEdit.map((row) => row.body).sort()).toEqual(['Still too fast.', 'Too fast.']);
+		expect(await bodiesIn(discussionId)).toEqual(['Too fast.', 'Still too fast.']);
 	});
 
-	it('takes the comments of a cleared pass edit with it, leaving none about the note', async () => {
-		const { noteId, editId, comment } = await discussedPassEdit();
+	it('takes the discussion of a cleared pass edit with it, and leaves the note as it was', async () => {
+		const { noteId, editId, discussionId, comment } = await discussedPassEdit();
 		await comment('Too fast.');
 		await clearReviews(db, storyId, 'finished', await reviewSeenCutoff(db));
 		// The open note stays, its own opening comment with it.
-		expect(await threadIds()).toContain(noteId);
+		const left = await threadIds();
+		expect(left).toContain(noteId);
+		expect(left).not.toContain(discussionId);
 		expect(await suggestionIds()).not.toContain(editId);
-		const left = await db
-			.select({ body: reviewComments.bodyMd })
-			.from(reviewComments)
-			.where(eq(reviewComments.threadId, noteId));
-		expect(left.map((row) => row.body)).toEqual(['Pattern note (speed): fast words.']);
+		expect(await bodiesIn(noteId)).toEqual(['Pattern note (speed): fast words.']);
+		expect(await bodiesIn(discussionId)).toEqual([]);
 	});
 
-	it('keeps a pass edit whose note sits on a scene in the deleted list, with its comments', async () => {
+	it("clears a pass edit with its discussion when its note sits in the deleted list, leaving the note's words", async () => {
 		const [second] = await db
 			.insert(scenes)
 			.values({ storyId, globalPosition: 2, bodyMd: BODY })
 			.returning({ id: scenes.id });
-		const note = await createThread(db, {
-			storyId,
-			sceneId: second.id,
-			anchor: null,
-			author: { assistant: true },
-			body: 'Pattern note (speed): fast words.'
-		});
-		if (!note.ok) throw new Error(note.reason);
-		const start = BODY.indexOf('quick');
-		const edit = await createSuggestion(db, {
-			storyId,
-			sceneId,
-			author: { assistant: true },
-			range: { start, end: start + 'quick'.length },
-			replacement: 'swift',
-			patternThreadId: note.threadId
-		});
-		if (!edit.ok) throw new Error(edit.reason);
-		await decideSuggestion(db, authorId, storyId, edit.suggestionId, false);
-		const said = await addComment(db, {
-			storyId,
-			threadId: note.threadId,
-			author: { userId: authorId },
-			body: 'Too fast.',
-			suggestionId: edit.suggestionId
-		});
-		if (!said.ok) throw new Error(said.reason);
+		const { noteId, editId, discussionId, comment } = await discussedPassEdit(second.id);
+		await comment('Too fast.');
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, second.id));
 		await clearReviews(db, storyId, 'all', await reviewSeenCutoff(db));
-		expect(await suggestionIds()).toEqual([edit.suggestionId]);
-		const [kept] = await db
-			.select()
-			.from(reviewComments)
-			.where(eq(reviewComments.id, said.commentId));
-		expect(kept?.suggestionId).toBe(edit.suggestionId);
+		// The edit and its discussion sat on a live scene; the note stays with
+		// its scene, its words untouched.
+		expect(await suggestionIds()).not.toContain(editId);
+		expect(await threadIds()).toEqual([noteId]);
+		expect(await bodiesIn(noteId)).toEqual(['Pattern note (speed): fast words.']);
+		expect(await bodiesIn(discussionId)).toEqual([]);
+	});
+
+	it("keeps a pass edit's discussion when its note is cleared and the edit stays", async () => {
+		const { noteId, editId, discussionId, comment } = await discussedPassEdit();
+		await comment('Too fast.');
+		await setThreadResolved(db, authorId, storyId, noteId, true);
+		const seenAt = await reviewSeenCutoff(db);
+		await comment('Really too fast.');
+		await clearReviews(db, storyId, 'finished', seenAt);
+		expect(await threadIds()).toEqual([discussionId]);
+		expect(await suggestionIds()).toEqual([editId]);
+		expect(await bodiesIn(discussionId)).toEqual(['Too fast.', 'Really too fast.']);
 	});
 
 	it('leaves saved drafts as they were', async () => {

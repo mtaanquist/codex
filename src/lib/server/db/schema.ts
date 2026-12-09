@@ -1540,8 +1540,9 @@ export const reviewThreads = pgTable(
 		anchorEnd: integer('anchor_end'),
 		baseRevisionId: uuid('base_revision_id').references(() => revisions.id),
 		// Set when the thread is a suggestion's discussion, created lazily on
-		// the first reply to that suggestion. Such threads render on the
-		// suggestion's card and stay off the standalone comment lists.
+		// the first reply to that suggestion (also an edit of a pattern note,
+		// which the guided pass shows under the edit). Such threads render on
+		// the suggestion's card and stay off the standalone comment lists.
 		suggestionId: uuid('suggestion_id')
 			.references(() => reviewSuggestions.id)
 			.unique(),
@@ -1584,16 +1585,8 @@ export const reviewComments = pgTable(
 		}),
 		clientName: text('client_name'),
 		clientHost: text('client_host'),
-		// In a pattern note, the one edit of the note this comment is about, so
-		// each edit's discussion shows on its own card in the guided pass. Null
-		// for a comment on the note as a whole. Clearing review notes and
-		// deleting a scene for good take an edit's comments with the edit; any
-		// other delete of the edit keeps the comment, about the note again.
-		suggestionId: uuid('suggestion_id').references((): AnyPgColumn => reviewSuggestions.id, {
-			onDelete: 'set null'
-		}),
 		// On an Assistant answer posted by a background reply: the newest
-		// writer comment of the conversation that run read, so a later run
+		// writer comment of the thread that run read, so a later run
 		// (a retry or a queued follow-up) does not answer it again. No foreign
 		// key: it is only a marker, and comments go with their thread.
 		answersCommentId: uuid('answers_comment_id'),
@@ -1609,9 +1602,7 @@ export const reviewComments = pgTable(
 	(table) => [
 		index('review_comments_thread_idx').on(table.threadId),
 		// Every client delete checks this foreign key.
-		index('review_comments_client_idx').on(table.clientId),
-		// So does every suggestion delete.
-		index('review_comments_suggestion_idx').on(table.suggestionId)
+		index('review_comments_client_idx').on(table.clientId)
 	]
 );
 

@@ -115,7 +115,7 @@ export function universeIndexSendOptions(userId: string, universeId: string) {
 	return { singletonKey: `universe:${userId}:${universeId}`, ...embeddingsSendOptions(userId) };
 }
 
-// The singleton key of a reply job: one conversation of a review thread.
-export function replyKey(threadId: string, suggestionId?: string): string {
-	return `reply:${threadId}:${suggestionId ?? 'note'}`;
+// The singleton key of a reply job: one review thread.
+export function replyKey(threadId: string): string {
+	return `reply:${threadId}`;
 }

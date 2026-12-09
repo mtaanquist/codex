@@ -13,6 +13,7 @@
 	function describe(job: TrackedJob): string {
 		if (job.kind === 'summaries') return 'The Assistant is updating summaries';
 		if (job.kind === 'enrich') return 'The Assistant is suggesting details for the entries';
+		if (job.kind === 'reply') return 'The Assistant is answering in the review';
 		if (job.kind === 'draft') {
 			if (job.sceneId || !job.chapterId) return 'The Assistant is drafting a scene';
 			const drafted = job.progress;
@@ -35,7 +36,7 @@
 {#each jobs as job (job.id)}
 	<p class="mode-note run-note">
 		<span class="run-dot" aria-hidden="true"></span>
-		{#if job.kind === 'review'}
+		{#if job.kind === 'review' || job.kind === 'reply'}
 			<a href={resolve('/stories/[id]/review', { id: storyId })}>{describe(job)}</a>
 		{:else}
 			{describe(job)}

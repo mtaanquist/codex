@@ -15,7 +15,6 @@
 		fieldName,
 		fieldValue,
 		threadId = null,
-		aboutEdit = null,
 		placeholder = 'Reply...',
 		assistant = null,
 		assistantAnswers = false,
@@ -29,8 +28,6 @@
 		fieldValue: string;
 		// The thread the replies land in, once there is one.
 		threadId?: string | null;
-		// In a pattern note: the edit of the note the reply is about.
-		aboutEdit?: string | null;
 		placeholder?: string;
 		// Set when the Assistant answers here; carries its name for the note.
 		assistant?: { name: string } | null;
@@ -38,7 +35,7 @@
 		assistantAnswers?: boolean;
 		// The thread id to answer in, read from the reply result, or null to skip.
 		threadIdFromResult: (result: ActionResult) => string | null;
-		onAssistantReply?: ((threadId: string, suggestionId?: string) => Promise<void>) | null;
+		onAssistantReply?: ((threadId: string) => Promise<void>) | null;
 	} = $props();
 
 	let replyText = $state('');
@@ -47,25 +44,19 @@
 	// is on its way (the server folds it into a reply not yet started), so
 	// several can be in flight at once.
 	let asking = $state(0);
-	// Under one edit of a pattern note, an answer about that edit; on a card
-	// for the whole thread, any answer in it. The tracked jobs also cover an
-	// answer asked for before the page was loaded.
+	// The tracked jobs also cover an answer asked for before the page was
+	// loaded.
 	const answering = $derived(
 		asking > 0 ||
 			(threadId !== null &&
-				trackedJobs.list.some(
-					(job) =>
-						job.kind === 'reply' &&
-						job.threadId === threadId &&
-						(aboutEdit === null || job.suggestionId === aboutEdit)
-				))
+				trackedJobs.list.some((job) => job.kind === 'reply' && job.threadId === threadId))
 	);
 
 	async function triggerAssistant(threadId: string) {
 		if (!onAssistantReply) return;
 		asking += 1;
 		try {
-			await onAssistantReply(threadId, aboutEdit ?? undefined);
+			await onAssistantReply(threadId);
 		} finally {
 			asking -= 1;
 		}
@@ -91,7 +82,6 @@
 		}}
 >
 	<input type="hidden" name={fieldName} value={fieldValue} />
-	{#if aboutEdit}<input type="hidden" name="editId" value={aboutEdit} />{/if}
 	<input type="text" name="body" {placeholder} aria-label="Reply" bind:value={replyText} required />
 	<button class="rv-reply-send" type="submit" disabled={!replyText.trim()} aria-label="Send reply">
 		<Icon name="reply" size={15} />

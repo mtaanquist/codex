@@ -10,6 +10,40 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Each pattern-note edit gets its own discussion thread, staging review round
+4 (2026-12-09, `fix/edit-discussion-threads` into `staging/assistant-copyedit`,
+#2365 to #2369). Three review rounds in a row found bugs from one pattern-note
+thread holding several conversations (turn-taking, the "already answered"
+check, reply targeting; last #2365, where an app could answer only one
+per-edit question in its own note). Rather than scope each check to the edit,
+a question about a pass edit now goes to that edit's own
+`review_threads.suggestion_id` thread, the one a standalone suggestion already
+gets (`ensureSuggestionThread`). The guided pass posts through
+`replySuggestion` and reads that thread; the reply job reads the note's
+opening comment through the edit's `pattern_thread_id`, so the model still
+sees the note's reasoning. `review_comments.suggestion_id` and everything
+that special-cased it went: addComment's edit check, the per-edit transcript
+filter, the clear and scene-delete comment deletes, the MCP
+`reply_in_thread` `suggestionId` argument and `aboutEditId`, the
+`noteEditId` scope and the `suggestionId` on reply jobs (the job key is
+`reply:<threadId>`). Since 0144 was unreleased, 0144 to 0147 were deleted
+and regenerated in order from the schema, so the column is never created
+and 0145 to 0147 came out byte-identical; the end state matches the old one
+minus the column. Clear review notes and scene delete needed no new rule: the
+edit's thread is on the edit's scene, so it goes with the edit, and a reply
+since the page loaded keeps both (#2324 in the new shape); the #2341 guard
+for a note on a trashed scene was dropped because the note no longer holds
+the edit's words. The lock-order test's new "discuss a pass edit" step found
+that a suggestion thread's insert locked the story before the scene
+(through its foreign keys), against a purge's scenes-then-story order; the
+insert now takes KEY SHARE on the scene first (this also covered standalone
+suggestions). Also: a second `reply_in_thread` in one in-app run is refused
+under the thread lock (#2368), the failure notice's "wording changed" is read
+from `revised_for_comment_id` so an earlier attempt's revision counts
+(#2369), a reply job that ends on an error a retry would repeat settles with
+its reason (#2367), and the story mode strip says the Assistant is answering
+in the review, linked there (#2366).
+
 Lows from staging review round 3 (2026-12-09,
 `fix/copyedit-round3-lows` into `staging/assistant-copyedit`, #2349 to
 #2355). A check now drops first-person narration too when point-of-view

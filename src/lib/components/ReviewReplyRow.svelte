@@ -22,8 +22,6 @@
 			isApp?: boolean;
 			mine: boolean;
 			body: string;
-			// In a pattern note, the edit of the note it is about.
-			suggestionId?: string | null;
 			createdAt: Date | string;
 		};
 		retractAction?: string | null;
@@ -44,7 +42,6 @@
 		<div class="rv-reply-head">
 			<span class="rv-reply-name">{reply.authorName}</span>
 			<span class="rv-reply-when">{formatDateTime(reply.createdAt, page.data.timeZone)}</span>
-			{#if reply.suggestionId}<span class="rv-reply-when">About one of the edits</span>{/if}
 			{#if reply.mine && retractAction}
 				<form
 					method="POST"

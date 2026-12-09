@@ -1817,12 +1817,9 @@ Exceptions to "one toolbox for both", each with its reason:
   suggestion the open page fixes. Over MCP they take `threadId` and
   `suggestionId` as arguments, and the dispatcher checks that the target is
   in a live, unmuted story of the connected writer in the named universe.
-  `reply_in_thread` also takes an optional `suggestionId` over MCP: the edit
-  of a pattern note the reply is about, which must belong to that note (the
-  in-app run gets it from the request instead). `get_review_note` marks a
-  comment about one edit with `aboutEditId`, and the writer's comment about
-  an edit in its pattern note counts as answering in that edit's discussion
-  for `update_suggestion`.
+  An edit of a pattern note is discussed in its own thread like any other
+  edit, so an app replies there by that thread's id (each edit's `threadId`
+  in `get_review_note`) and `update_suggestion` reads that thread.
 - `suggest_edit` takes `patternNoteId` and `followsSuggestionId` over MCP
   only. In the app the run that calls it fixes both (the pattern pass, the
   re-read), so the model is never asked for them.
@@ -2742,17 +2739,16 @@ calls the gateway, which proxies through the egress guard.
   `list_scenes` and `get_scene` under `toolScope.storyOnly` (live scenes of that
   story only), and no `get_entity`, `find_appearances`, or `search_text`.
 - [built] Review-thread replies run as a background job (#2275): queue
-  `assistant-reply`, policy `stately`, `singletonKey`
-  `reply:<threadId>:<suggestionId or note>` (one conversation: the thread, or
-  one edit's part of a pattern note), grouped by writer like the other
-  Assistant queues. Per conversation one job may wait while another runs: a
+  `assistant-reply`, policy `stately`, `singletonKey` `reply:<threadId>`
+  (one thread; an edit of a pattern note has a thread of its own), grouped by
+  writer like the other Assistant queues. Per thread one job may wait while another runs: a
   question written while an answer is being written queues one follow-up,
   and a question while one waits joins it (409), since the waiting job reads
   the thread when it starts. The page sends every question, also one asked
   while an answer is on its way, and shows "is replying..." until each
   request it made has settled (a question that joined a waiting answer shows
   no card of its own). `/api/assistant/review-reply` checks the thread (and
-  edit, and that its scene is not in the trash) up front
+  that its scene is not in the trash) up front
   (`checkReviewReplyTarget`, without building the turn). The thread must be
   the Assistant's by the same test `reply_in_thread` applies (`isOwnThread`):
   a note it opened, or the discussion under its own edit, whose first
@@ -2765,14 +2761,19 @@ calls the gateway, which proxies through the egress guard.
   settles failed with the reason too, so the card never says "Answered" over
   an empty thread: the turn ended with no reply and no prose, its prose was
   longer than a comment may be (both also an `assistant_reply` notice, and
-  each says when the edit's wording had already changed), or the thread,
-  edit, its scene or the story is gone or in the trash (no notice) (#2346). Each answer records the newest
-  writer comment of its conversation that the run read (`answers_comment_id`;
+  each says when the edit's wording had already changed for this question,
+  also by an earlier attempt of the job, read from `revised_for_comment_id`
+  (#2369)), or the thread, its scene or the story is gone or in the trash (no
+  notice) (#2346). A run that ends on an error a retry would repeat (no
+  model, the Assistant off, declined, cut off) settles failed with the notice
+  as its reason, so the card shows why (#2367). Each answer records the newest
+  writer comment of the thread that the run read (`answers_comment_id`;
   only the owner's comments count, so a guest's comment is read but never
   answered), and a run (a retry, or a follow-up) whose newest writer comment
   is already answered posts nothing. Whether the run itself answered is
-  judged by that column too, so an answer in another conversation of the
-  thread (another edit of the note) never stands in for it. It can only post in the thread
+  judged by that column too, and `addComment` refuses a second answer to the
+  same comment under the thread lock, so one run posts one answer even when
+  the model calls `reply_in_thread` twice (#2368). It can only post in the thread
   and revise the edit under discussion while that edit is still pending
   (`updateAssistantSuggestion` checks under the row lock): a decision the
   writer made meanwhile stands. It revises once per question: a revision
@@ -2786,14 +2787,26 @@ calls the gateway, which proxies through the egress guard.
   the rule an app's `update_suggestion` follows. An answer that could not be written is an
   `assistant_reply` notice, its own kind so muting reviewer replies does not
   hide it; a finished one shows in the thread only.
-- [built] Discussing one edit of a pattern note (#2275): the request may name
-  `suggestionId`, which must be an edit of that note. The run then gets that
-  edit (original, replacement, reason, and whether it is still pending) with
-  the passage around it, the note plus only the comments about that edit, and
-  `update_suggestion` scoped to it (`toolScope.noteEditId` also tags its
-  reply). `review_comments.suggestion_id` (migration 0144, nullable) records
-  which edit a comment in a pattern note is about, so each edit's
-  conversation shows under it in the guided pass. No new tool.
+- [built] Discussing one edit of a pattern note (#2275): each edit has its
+  own discussion thread, the same `review_threads.suggestion_id` thread a
+  standalone suggestion gets (`ensureSuggestionThread`, created on the first
+  question, on the edit's scene). The guided pass's Discuss posts there
+  through the review page's `replySuggestion` action and the guided pass
+  shows that thread under the edit. Turn-taking (`waitsItsTurn`), the
+  answered check, `isOwnThread` (the edit's author answers, so the
+  Assistant's follow-up on an app's note is the Assistant's to answer) and
+  the job key all work per thread with no special case for pattern notes.
+  The run for such a thread gets the edit (original, replacement, reason, and
+  whether it is still pending, also once decided) with the passage around
+  it, the pattern note's opening comment (quoted, read through the edit's
+  `pattern_thread_id`), the thread's own comments, and `update_suggestion`
+  scoped to the edit. Clearing review notes and deleting a scene treat the
+  thread as any suggestion discussion: it goes with its edit, and an edit
+  whose thread has a reply since the page loaded stays. No new tool. An
+  earlier build kept these questions inside the note's thread, tagged by a
+  `review_comments.suggestion_id` column; one thread holding several
+  conversations kept breaking turn-taking, the answered check and reply
+  targeting, so it was replaced before release and the column never shipped.
 - [built] `get_scene` sizes its result against the role model's context window
   when one is known (about a quarter of it, floor 8000 characters, the 200K
   ceiling unchanged). Sizing the assembled world context against the window is

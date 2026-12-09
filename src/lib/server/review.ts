@@ -34,7 +34,6 @@ import {
 	users
 } from './db/schema.ts';
 import { hashToken } from './tokens.ts';
-import { isUuid } from '../slug.ts';
 import { storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { recordRevision } from './revisions.ts';
@@ -520,15 +519,26 @@ export async function ensureSuggestionThread(
 	if (!suggestion) return { ok: false, reason: 'That suggestion does not exist.' };
 	let created: { id: string } | undefined;
 	try {
-		[created] = await db
-			.insert(reviewThreads)
-			.values({
-				storyId: input.storyId,
-				sceneId: suggestion.sceneId,
-				suggestionId: suggestion.id
-			})
-			.onConflictDoNothing({ target: reviewThreads.suggestionId })
-			.returning({ id: reviewThreads.id });
+		// The scene row is locked before the insert's foreign keys lock the
+		// story: purging a story locks its scenes and then the story, and the
+		// other order deadlocks with it.
+		created = await db.transaction(async (tx) => {
+			await tx
+				.select({ id: scenes.id })
+				.from(scenes)
+				.where(eq(scenes.id, suggestion.sceneId))
+				.for('key share');
+			const [row] = await tx
+				.insert(reviewThreads)
+				.values({
+					storyId: input.storyId,
+					sceneId: suggestion.sceneId,
+					suggestionId: suggestion.id
+				})
+				.onConflictDoNothing({ target: reviewThreads.suggestionId })
+				.returning({ id: reviewThreads.id });
+			return row;
+		});
 	} catch (err) {
 		// The suggestion was cleared between the check and the insert.
 		if (isForeignKeyViolation(err)) return { ok: false, reason: 'That suggestion does not exist.' };
@@ -556,10 +566,9 @@ export async function addComment(
 		// For a program: refuse when its own comment is the thread's latest, so
 		// it says one thing and then waits for someone else.
 		waitsItsTurn?: boolean;
-		// In a pattern note: the edit of the note the comment is about. Refused
-		// unless the edit belongs to this note.
-		suggestionId?: string;
 		// For the Assistant's background answer: the writer comment it answers.
+		// Refused when the thread already holds an answer to it, so one run
+		// posts one answer.
 		answersCommentId?: string;
 	}
 ): Promise<{ ok: true; commentId: string } | { ok: false; reason: string }> {
@@ -574,33 +583,24 @@ export async function addComment(
 	// takes the same lock. The turn check reads under it too, so two replies
 	// sent at once cannot both find the other's missing.
 	const inserted = await db.transaction(async (tx) => {
-		// The edit a comment is about is locked before the thread (its foreign
-		// key would lock it after), the order clearReviews takes them in.
-		const edit =
-			input.suggestionId === undefined
-				? undefined
-				: isUuid(input.suggestionId)
-					? ((
-							await tx
-								.select({ patternThreadId: reviewSuggestions.patternThreadId })
-								.from(reviewSuggestions)
-								.where(
-									and(
-										eq(reviewSuggestions.id, input.suggestionId),
-										eq(reviewSuggestions.storyId, input.storyId)
-									)
-								)
-								.for('key share')
-						)[0] ?? null)
-					: null;
 		const [thread] = await tx
 			.select({ id: reviewThreads.id })
 			.from(reviewThreads)
 			.where(and(eq(reviewThreads.id, input.threadId), eq(reviewThreads.storyId, input.storyId)))
 			.for('update');
 		if (!thread) return null;
-		if (edit !== undefined && edit?.patternThreadId !== thread.id) {
-			return 'not-in-note' as const;
+		if (input.answersCommentId) {
+			const [answer] = await tx
+				.select({ id: reviewComments.id })
+				.from(reviewComments)
+				.where(
+					and(
+						eq(reviewComments.threadId, thread.id),
+						eq(reviewComments.answersCommentId, input.answersCommentId)
+					)
+				)
+				.limit(1);
+			if (answer) return 'answered' as const;
 		}
 		if (input.waitsItsTurn && isMachine(author)) {
 			const [last] = await tx
@@ -618,7 +618,6 @@ export async function addComment(
 			.values({
 				threadId: thread.id,
 				...commentAuthorColumns(input.author),
-				suggestionId: input.suggestionId ?? null,
 				answersCommentId: input.answersCommentId ?? null,
 				bodyMd: body
 			})
@@ -626,8 +625,8 @@ export async function addComment(
 		return { id: comment.id };
 	});
 	if (!inserted) return { ok: false, reason: 'That thread does not exist.' };
-	if (inserted === 'not-in-note') {
-		return { ok: false, reason: 'That edit is not part of this note.' };
+	if (inserted === 'answered') {
+		return { ok: false, reason: 'You have already answered in this thread. Do not reply again.' };
 	}
 	if (inserted === 'wait') {
 		return {
@@ -702,8 +701,6 @@ export type ThreadView = {
 		isApp: boolean;
 		// The viewer passed to listThreads authored it, so they may retract it.
 		mine: boolean;
-		// In a pattern note, the edit of the note it is about.
-		suggestionId: string | null;
 		createdAt: Date;
 	}[];
 };
@@ -828,7 +825,6 @@ export async function listThreads(
 					isAssistant: commentRow.comment.assistant,
 					isApp: commentRow.comment.clientHost !== null,
 					mine: ownsComment(commentRow.comment, viewer),
-					suggestionId: commentRow.comment.suggestionId,
 					createdAt: commentRow.comment.createdAt
 				}))
 		};
@@ -1625,12 +1621,10 @@ export async function followUpExists(
 	return Boolean(row);
 }
 
-// aboutEditId: in a pattern note, the edit of the note the comment is about.
 export type OwnNoteReply = {
 	from: 'you' | 'writer';
 	body: string;
 	at: Date;
-	aboutEditId?: string;
 };
 
 // The readable replies of each thread, oldest first.
@@ -1646,8 +1640,7 @@ async function repliesByThread(
 			threadId: reviewComments.threadId,
 			authorUserId: reviewComments.authorUserId,
 			body: reviewComments.bodyMd,
-			at: reviewComments.createdAt,
-			suggestionId: reviewComments.suggestionId
+			at: reviewComments.createdAt
 		})
 		.from(reviewComments)
 		.where(and(inArray(reviewComments.threadId, threadIds), readableBy(author)))
@@ -1657,8 +1650,7 @@ async function repliesByThread(
 		list.push({
 			from: row.authorUserId ? 'writer' : 'you',
 			body: row.body,
-			at: row.at,
-			...(row.suggestionId ? { aboutEditId: row.suggestionId } : {})
+			at: row.at
 		});
 		replies.set(row.threadId, list);
 	}
@@ -2039,16 +2031,7 @@ export async function updateAssistantSuggestion(
 				})
 				.from(reviewComments)
 				.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
-				// Its own discussion, or the part of its pattern note about it.
-				.where(
-					or(
-						eq(reviewThreads.suggestionId, own.id),
-						and(
-							eq(reviewComments.suggestionId, own.id),
-							own.patternThreadId ? eq(reviewThreads.id, own.patternThreadId) : sql`false`
-						)
-					)
-				)
+				.where(eq(reviewThreads.suggestionId, own.id))
 				.orderBy(desc(reviewComments.createdAt))
 				.limit(1);
 			if (!last?.authorUserId) {
@@ -2889,7 +2872,7 @@ export async function reviewSeenCutoff(db: Database): Promise<string> {
 //
 // Only what the writer could have seen goes: a thread or suggestion created
 // after `seenBefore` (when their page loaded), or one with a reply posted
-// since (for a pass edit, a comment about it in its note), is kept, so a
+// since (also in a pass edit's discussion), is kept, so a
 // guest's new note is never cleared unread and nobody's new words go. Notes are
 // stamped when written (clock_timestamp), after their thread lock, and the
 // cutoff allows for notes still being committed (see reviewSeenCutoff).
@@ -2913,7 +2896,6 @@ export async function clearReviews(
 				id: reviewSuggestions.id,
 				status: reviewSuggestions.status,
 				followsId: reviewSuggestions.followsSuggestionId,
-				patternThreadId: reviewSuggestions.patternThreadId,
 				fresh: after(reviewSuggestions.createdAt)
 			})
 			.from(reviewSuggestions)
@@ -2958,36 +2940,14 @@ export async function clearReviews(
 				.filter((thread) => thread.suggestionId)
 				.map((thread) => [thread.suggestionId!, thread.id])
 		);
-		// A pass edit is discussed in its pattern note, in comments that name
-		// it; one discussed since the page loaded stays, as a discussion
-		// thread would.
-		const talkedAbout =
-			suggestions.length === 0
-				? []
-				: await tx
-						.selectDistinct({ suggestionId: reviewComments.suggestionId })
-						.from(reviewComments)
-						.where(
-							and(
-								inArray(
-									reviewComments.suggestionId,
-									suggestions.map((suggestion) => suggestion.id)
-								),
-								after(reviewComments.createdAt)
-							)
-						);
-		const talkedSince = new Set(talkedAbout.map((row) => row.suggestionId));
-		// A pass edit whose note sits on a scene in the deleted list stays: its
-		// comments are in that note, which stays with its scene.
-		const liveThreads = new Set(threads.map((thread) => thread.id));
+		// An edit's discussion thread sits on the edit's own scene (also a pass
+		// edit's), so it was locked above with the edit.
 		const going = clearedSuggestions(
 			suggestions,
 			(suggestion) =>
 				(scope === 'all' || suggestion.status !== 'pending') &&
 				!suggestion.fresh &&
-				!newSince.has(discussed.get(suggestion.id) ?? '') &&
-				!talkedSince.has(suggestion.id) &&
-				(suggestion.patternThreadId === null || liveThreads.has(suggestion.patternThreadId))
+				!newSince.has(discussed.get(suggestion.id) ?? '')
 		);
 		const goingSuggestions = [...going];
 		const goingThreads = threads
@@ -3002,9 +2962,6 @@ export async function clearReviews(
 			await tx.delete(reviewThreads).where(inArray(reviewThreads.id, goingThreads));
 		}
 		if (goingSuggestions.length > 0) {
-			// An edit's comments go with it, rather than staying in its note as
-			// if they were about the note as a whole.
-			await tx.delete(reviewComments).where(inArray(reviewComments.suggestionId, goingSuggestions));
 			await tx.delete(reviewSuggestions).where(inArray(reviewSuggestions.id, goingSuggestions));
 		}
 	});

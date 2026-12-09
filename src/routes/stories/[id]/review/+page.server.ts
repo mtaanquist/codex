@@ -167,14 +167,11 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const threadId = formText(data, 'threadId');
 		if (!isUuid(threadId)) return fail(400, { message: 'That thread does not exist.' });
-		// In a pattern note: the edit of the note the reply is about.
-		const editId = formText(data, 'editId');
 		const result = await addComment(db, {
 			storyId: story.id,
 			threadId,
 			author: { userId: locals.user!.id },
-			body: formText(data, 'body'),
-			...(editId ? { suggestionId: editId } : {})
+			body: formText(data, 'body')
 		});
 		if (!result.ok) return fail(400, { message: result.reason });
 		// Reviewers in the thread hear back; their review link is the way in,
@@ -187,7 +184,8 @@ export const actions: Actions = {
 		});
 		return { done: true };
 	},
-	// The author replying on a suggestion's card: its discussion thread is
+	// The author replying on a suggestion (its card, or an edit in the guided
+	// pass): its discussion thread is
 	// created on the first reply. Returns the thread id so the client can have
 	// the Assistant answer in it when the suggestion is the Assistant's.
 	replySuggestion: async ({ params, request, locals }) => {
