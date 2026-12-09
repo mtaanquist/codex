@@ -49,14 +49,14 @@ export const TOOLS: ToolDef[] = [
 		external: true,
 		name: 'list_stories',
 		description:
-			"List the stories in this universe with each one's id, title, one-line brief, language and spelling convention (null when not set; then work it out from the text), Assistant preferences and number of scenes. The preferences hold the house style (quoteMarks, serialComma, thoughts, tense, narration; null when not set, then follow the text), leaveAlone (habits the writer uses on purpose: do not flag them), notes (the writer's own notes on habits to look for or leave alone), feedback (how much a review points out: sparing, normal or thorough), editReasons (when to give a reason with a suggested edit: always, unobvious or never), summaryLength (short or detailed summaries), draftWords (about how many words a drafted scene runs to) and contentLimits (name and limit for each content warning the writer set a limit on: avoid means keep it off the page, implied or passed over rather than shown, and do not suggest adding it; write means the writer is comfortable with it where the story calls for it). A null preference is not set. Use list_scenes for their chapters and scenes.",
+			"List the stories in this universe in reading order (each series book by book, then the stories in no series) with each one's id, title, one-line brief, series (its id and title and the story's book number in it; null when in no series), language and spelling convention (null when not set; then work it out from the text), Assistant preferences and number of scenes. The preferences hold the house style (quoteMarks, serialComma, thoughts, tense, narration; null when not set, then follow the text), leaveAlone (habits the writer uses on purpose: do not flag them), notes (the writer's own notes on habits to look for or leave alone), feedback (how much a review points out: sparing, normal or thorough), editReasons (when to give a reason with a suggested edit: always, unobvious or never), summaryLength (short or detailed summaries), draftWords (about how many words a drafted scene runs to) and contentLimits (name and limit for each content warning the writer set a limit on: avoid means keep it off the page, implied or passed over rather than shown, and do not suggest adding it; write means the writer is comfortable with it where the story calls for it). A null preference is not set. When you work on a book of a series, the earlier books are established canon for it and the later books have not happened yet: do not treat a later book as canon for it or flag a difference from one. Use list_scenes for their chapters and scenes.",
 		parameters: obj({}, [])
 	},
 	{
 		kind: 'read',
 		name: 'list_scenes',
 		description:
-			'List the chapters and scenes of every story in this universe, grouped by story, with each chapter\'s id and label (the name the writer sees, such as its title or "Chapter 3") and each scene\'s id, title, status, and summary. A chapter that is front or back matter carries its role (dedication, foreword, prologue, epilogue, afterword, acknowledgements or authors_note). Use the scene ids with get_scene to read a scene in full.',
+			"List the chapters and scenes of every story in this universe, grouped by story in reading order, with each story's series (its id and title and the story's book number in it; null when in no series), each chapter's id and label (the name the writer sees, such as its title or \"Chapter 3\") and each scene's id, title, status, and summary. A chapter that is front or back matter carries its role (dedication, foreword, prologue, epilogue, afterword, acknowledgements or authors_note). Use the scene ids with get_scene to read a scene in full.",
 		parameters: obj({}, [])
 	},
 	{
@@ -70,14 +70,22 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'get_entity',
 		description:
-			'Fetch a character, place, or lore entry by its id: name, summary, description, quick details, aliases, and related entities.',
-		parameters: obj({ entityId: str('The entity id.') }, ['entityId'])
+			'Fetch a character, place, or lore entry by its id: name, summary, description, quick details, aliases, and related entities. A character also has arc: what happens to them across the stories, as the Assistant last wrote it (null when there is none), with outOfDate (the scenes have changed since it was written: where they differ, the scenes are right) and upToBook. When you work on a book of a series, pass its storyId: the arc is then the one written only from the books up to it (upToBook is true), or null when there is none, and never one that tells what happens in a later book.',
+		parameters: obj(
+			{
+				entityId: str('The entity id.'),
+				storyId: str(
+					"Optional: the story you are working on, so a character's arc leaves out what has not happened yet in it."
+				)
+			},
+			['entityId']
+		)
 	},
 	{
 		kind: 'read',
 		name: 'find_appearances',
 		description:
-			'List where an entity is mentioned across the stories in this universe, with a text snippet, the owning story, and the character offset of each mention, for grounding and citation.',
+			"List where an entity is mentioned across the stories in this universe, with a text snippet, the owning story, the story's series (its id and title and the story's book number in it; null when in no series), and the character offset of each mention, for grounding and citation.",
 		parameters: obj({ entityId: str('The entity id.') }, ['entityId'])
 	},
 	{
@@ -92,10 +100,14 @@ export const TOOLS: ToolDef[] = [
 		needsIndex: true,
 		name: 'search_passages',
 		description:
-			'Find the passages in this universe\'s stories closest in meaning to what you describe, such as "someone lies to protect a friend" or "the first time they see the sea", even where the words differ. Returns the passages nearest first, each with its scene and story and a similarity from 0 to 1. A passage is the text as it was last indexed: read the scene with get_scene before you quote it or suggest an edit. Use search_text for exact words or names.',
+			'Find the passages in this universe\'s stories closest in meaning to what you describe, such as "someone lies to protect a friend" or "the first time they see the sea", even where the words differ. Returns the passages nearest first, each with its scene, its story, the story\'s series (its id and title and the story\'s book number in it; null when in no series) and a similarity from 0 to 1. Without seriesId or beforeStoryId it searches every story of the universe; only in a Codex chat about a book of a series are the later books of that series left out. Passing seriesId searches every book of that series, later ones included. A passage is the text as it was last indexed: read the scene with get_scene before you quote it or suggest an edit. Use search_text for exact words or names. When you work on a book of a series, pass its id as beforeStoryId to search only the books before it, which are what has already happened.',
 		parameters: obj(
 			{
 				query: str('What to look for, in a few words or a sentence.'),
+				seriesId: str('Optional: search every book of this series, later ones included.'),
+				beforeStoryId: str(
+					"Optional: search only the books of this story's series that come before it."
+				),
 				limit: {
 					type: 'integer',
 					minimum: 1,

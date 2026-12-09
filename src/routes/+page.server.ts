@@ -1,8 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
-import { universes } from '#lib/server/db/schema';
+import { series, universes } from '#lib/server/db/schema';
 import { isUuid } from '#lib/slug';
 import {
 	createStoryInUniverse,
@@ -25,6 +25,7 @@ import { setUniverseFandom } from '#lib/server/tags';
 import { draftsByStory } from '#lib/server/story-drafts';
 import { countProposals } from '#lib/server/proposals';
 import { numberedChapterCount } from '#lib/server/chapter-sql';
+import { storyReadingOrder } from '#lib/server/series';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	// Signed-out visitors get the landing page. The page checks the layout's
@@ -35,6 +36,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		return {
 			universes: [],
 			stories: [],
+			series: [],
 			trashedUniverses: [],
 			trashedStories: [],
 			// The mode, not a boolean: the landing page offers a sign-up only
@@ -59,7 +61,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	// was last touched.
 	const result = await db.execute(sql`
 		select st.id, st.slug, st.title, st.brief, st.universe_id,
-			st.cover_asset_id, st.cover_color, st.position_in_series, st.created_at,
+			st.cover_asset_id, st.cover_color, st.series_id, st.position_in_series, st.created_at,
 			${numberedChapterCount(sql`st.id`)} as chapters,
 			count(s.id)::int as scene_count,
 			coalesce(sum(s.word_count), 0)::int as words,
@@ -77,7 +79,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		left join scenes s on s.story_id = st.id and s.deleted_at is null
 		where st.owner_id = ${user.id} and st.deleted_at is null
 		group by st.id
-		order by st.position_in_series asc nulls last, st.created_at asc
+		order by ${storyReadingOrder('st')}
 	`);
 	const storyList = result.rows.map((row) => {
 		const r = row as {
@@ -86,6 +88,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			title: string;
 			brief: string | null;
 			universe_id: string;
+			series_id: string | null;
 			cover_asset_id: string | null;
 			cover_color: string | null;
 			chapters: number;
@@ -104,6 +107,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			title: r.title,
 			brief: r.brief,
 			universeId: r.universe_id,
+			seriesId: r.series_id,
 			coverAssetId: r.cover_asset_id,
 			coverColor: storyCoverColor({ id: r.id, coverColor: r.cover_color }),
 			chapters: r.chapters,
@@ -121,6 +125,16 @@ export const load: PageServerLoad = async ({ locals }) => {
 		};
 	});
 
+	// The series of the writer's live universes, oldest first, so each universe
+	// can group its stories. Found through the universes, so series_universe_idx
+	// serves the lookup.
+	const seriesList = await db
+		.select({ id: series.id, universeId: series.universeId, title: series.title })
+		.from(universes)
+		.innerJoin(series, eq(series.universeId, universes.id))
+		.where(and(eq(universes.ownerId, user.id), isNull(universes.deletedAt)))
+		.orderBy(asc(series.createdAt), asc(series.id));
+
 	// What the Assistant or an app left for the writer to decide, per universe.
 	const waiting = await countProposals(db, user.id);
 
@@ -128,6 +142,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		libraryView: (await userPreferences(db, user.id)).libraryView,
 		universes: list.map((universe) => ({ ...universe, waiting: waiting.get(universe.id) ?? 0 })),
 		stories: storyList,
+		series: seriesList,
 		trashedUniverses,
 		trashedStories
 	};

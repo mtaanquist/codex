@@ -33,6 +33,7 @@
 	let {
 		story,
 		universeName,
+		bookOf = null,
 		storySiblings = [],
 		chapters,
 		scenes,
@@ -50,6 +51,8 @@
 	}: {
 		story: { id: string; title: string };
 		universeName: string;
+		// "Book N of <Series>" when the story is in a series.
+		bookOf?: string | null;
 		storySiblings?: {
 			id: string;
 			slug: string;
@@ -287,6 +290,7 @@
 				<span class="story-id">
 					<span class="story-title">{story.title}</span>
 					<span class="story-universe">{universeName}</span>
+					{#if bookOf}<span class="story-universe">{bookOf}</span>{/if}
 				</span>
 				{#if storySiblings.length > 1}
 					<span class="story-caret" class:open={storyMenuOpen}>

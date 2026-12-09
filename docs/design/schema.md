@@ -233,6 +233,18 @@ universes (
   updated_at      timestamptz not null
 )
 
+-- A named, ordered group of stories in one universe. Deleting one leaves its
+-- stories in the universe, outside any series.
+series (
+  id              uuid primary key,
+  universe_id     uuid references universes(id) on delete cascade not null,
+  owner_id        uuid references users(id) not null,
+  title           text not null,
+  description_md  text,
+  created_at      timestamptz not null,
+  updated_at      timestamptz not null
+)
+
 stories (
   id                  uuid primary key,
   universe_id         uuid references universes(id) not null,
@@ -241,7 +253,8 @@ stories (
   author              text,
   brief               text,
   description_md      text,
-  position_in_series  int,              -- null if standalone or unordered
+  series_id           uuid,             -- a series of the story's own universe: (series_id, universe_id) references series(id, universe_id); cleared before a series is deleted
+  position_in_series  int,              -- sort key within the series (gaps allowed); set whenever series_id is
   visibility          text not null default 'private',  -- 'private' | 'unlisted' | 'public'
   is_adult            boolean not null default false,   -- author-flagged adult content; readers avoid it by default
   listed_in_browse    boolean not null default false,   -- the author's choice to show it on Browse; cleared when it leaves public
@@ -338,6 +351,21 @@ characters (
   imported_from           jsonb,                         -- reserved jsonb; unused (SillyTavern/lorebook import dropped from the roadmap)
   created_at              timestamptz not null,
   updated_at              timestamptz not null
+)
+
+-- A character's arc at one book of a series, written by the Assistant only from
+-- what is canon for that book (every story but the later books of its series).
+-- Kept only for a book whose universe arc reads a later book; in that book's
+-- context it stands in for the universe arc.
+character_book_arcs (
+  id              uuid primary key,
+  character_id    uuid references characters(id) on delete cascade not null,
+  story_id        uuid references stories(id) on delete cascade not null,
+  arc_md          text not null,
+  written_at      timestamptz not null default now(),
+  input           text not null,                -- fingerprint of the request it was written from
+  story_ids       uuid[] not null,              -- the stories it read; plain ids, as arc_summary_stories
+  unique (character_id, story_id)
 )
 
 places (

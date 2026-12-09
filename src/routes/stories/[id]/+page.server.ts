@@ -23,6 +23,7 @@ import { resumeScene } from '#lib/server/last-place';
 import { sceneManageActions } from '#lib/server/scene-manage-actions';
 import { formText } from '#lib/server/validation';
 import { listDrafts } from '#lib/server/story-drafts';
+import { storySeriesPlace } from '#lib/server/series';
 
 export const load: PageServerLoad = async ({ params, locals, url, request }) => {
 	const { story, universe } = await ownedStory(params.id, locals.user!.id);
@@ -201,6 +202,8 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 		story,
 		universe,
 		reading: await readingPageRef(db, story.id),
+		// "Book N of <Series>" under the title in the sidebar header.
+		seriesPlace: await storySeriesPlace(db, story.id),
 		// The story's language (its own, else its universe's) sets the editor's
 		// spell-check language; the editor preference covers a story with none.
 		preferences: {

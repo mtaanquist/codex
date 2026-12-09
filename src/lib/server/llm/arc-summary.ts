@@ -1,9 +1,16 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { characters } from '../db/schema.ts';
+import { characterBookArcs, characters } from '../db/schema.ts';
+import { isForeignKeyViolation } from '../db-errors.ts';
 import { inLiveUniverse } from '../universe-scope.ts';
-import { completeDetailed, ReplyCutOffError, type GatewayDeps } from './gateway.ts';
-import { arcIsCurrent, arcRequest } from './arc-request.ts';
+import {
+	completeDetailed,
+	ReplyCutOffError,
+	ReplyRefusedError,
+	type GatewayDeps
+} from './gateway.ts';
+import { EndpointReplyError } from './providers/types.ts';
+import { arcIsCurrent, bookArcRequests, type ArcRequest } from './arc-request.ts';
 import { jobSpendMeter } from './job-spend.ts';
 import { SpendCapError } from './spend.ts';
 import { universePreferences } from '../assistant-preferences.ts';
@@ -16,17 +23,23 @@ import { universePreferences } from '../assistant-preferences.ts';
 // (arc_summary_input) and is out of date when the request that would be sent
 // now differs (see arc-request.ts). No save marks it: arc_summary_at is only
 // the time it was written.
+// For a book of a series whose later books the universe arc reads, the job
+// also writes a per-book arc (character_book_arcs) from what is canon for
+// that book, so the book's context has an arc that does not tell its future.
 
 // A detailed arc (the writer's summary length) runs to a paragraph or two.
 const MAX_ARC_TOKENS = { short: 400, detailed: 800 };
 
 export type ArcResult = {
 	// written: a new arc is stored; empty: the character appears in no scene, so
-	// nothing was asked; missing: not the user's character; capped: earlier
-	// attempts of this job already spent the ceiling (spentUsd), so nothing was
-	// asked.
+	// nothing was asked; missing: not the user's character; capped: the job,
+	// with its earlier attempts, reached the ceiling (spentUsd) before the
+	// universe arc was asked for (per-book arcs written before it are kept).
 	outcome: 'written' | 'empty' | 'missing' | 'capped';
 	spentUsd?: number;
+	// Books of a series whose per-book arc could not be written (the reply was
+	// declined, cut off or empty); the universe arc was written all the same.
+	skippedBooks?: number;
 };
 
 // Write (or rewrite) one character's arc. Owner scoped. Throws when the
@@ -54,10 +67,11 @@ export async function summariseCharacterArc(
 	// An arc reads across the universe, so the universe's length applies.
 	const length =
 		(await universePreferences(db, character.universeId, userId)).summaryLength ?? 'short';
-	const request = await arcRequest(db, character, length);
-	if (!request) {
+	const planned = await bookArcRequests(db, character, length);
+	if (!planned) {
 		// Nothing left to retell (scenes deleted, or only in muted stories), so an
 		// earlier arc goes too.
+		await db.delete(characterBookArcs).where(eq(characterBookArcs.characterId, character.id));
 		await db
 			.update(characters)
 			.set({
@@ -71,44 +85,90 @@ export async function summariseCharacterArc(
 		return { outcome: 'empty' };
 	}
 
-	// One request, but a job pg-boss retries sends it again: the meter carries
-	// what earlier attempts spent, and the arc counts towards the ceiling like
-	// any other background run.
+	const { request } = planned;
+	const { books } = await bookArcStates(db, character.id, planned.books);
+
+	// A job pg-boss retries sends its requests again: the meter carries what
+	// earlier attempts spent, and the arcs count towards the ceiling like any
+	// other background run. The per-book arcs go first and one already current
+	// is skipped, so a retry does not pay for them twice; the universe arc,
+	// rewritten even when current, goes last.
 	const meter = await jobSpendMeter(db, { userId, jobId: opts.jobId });
-	if (meter.capReached) return { outcome: 'capped', spentUsd: meter.spentUsd };
-	let result: Awaited<ReturnType<typeof completeDetailed>>;
-	try {
-		result = await completeDetailed(
-			db,
-			{
-				userId,
-				// An arc reads across the universe, so it runs on its models.
-				universeId: character.universeId,
-				role: 'utility',
-				enableTools: false,
-				messages: request.messages,
-				maxTokens: MAX_ARC_TOKENS[length],
-				meter,
-				signal
-			},
-			deps
-		);
-	} catch (err) {
-		if (err instanceof SpendCapError) {
+	const ask = async (messages: ArcRequest['messages']): Promise<string | null> => {
+		if (meter.capReached) return null;
+		let result: Awaited<ReturnType<typeof completeDetailed>>;
+		try {
+			result = await completeDetailed(
+				db,
+				{
+					userId,
+					// An arc reads across the universe, so it runs on its models.
+					universeId: character.universeId,
+					role: 'utility',
+					enableTools: false,
+					messages,
+					maxTokens: MAX_ARC_TOKENS[length],
+					meter,
+					signal
+				},
+				deps
+			);
+		} catch (err) {
+			if (err instanceof SpendCapError) return null;
+			throw err;
+		} finally {
 			await meter.flush();
-			return { outcome: 'capped', spentUsd: meter.spentUsd };
 		}
-		throw err;
-	} finally {
-		await meter.flush();
+		if (result.cutOff) {
+			throw new ReplyCutOffError(
+				'The arc was cut off at the reply limit. Raise Longest reply for Background work in its Tune window under Account, Assistant.'
+			);
+		}
+		const text = result.content.trim();
+		if (!text) throw new EmptyArcError('The Assistant returned an empty arc.');
+		return text;
+	};
+
+	// Two books can read the same scenes (a book the character is not in reads
+	// what the book before it does), so a request already answered is reused.
+	const written = new Map(
+		books.flatMap((book) => (book.stored ? [[book.stored.input, book.stored.arcMd] as const] : []))
+	);
+	let skippedBooks = 0;
+	for (const book of books) {
+		if (!book.request) {
+			await db
+				.delete(characterBookArcs)
+				.where(
+					and(
+						eq(characterBookArcs.characterId, character.id),
+						eq(characterBookArcs.storyId, book.storyId)
+					)
+				);
+			continue;
+		}
+		if (book.stored?.input === book.request.input) continue;
+		let text = written.get(book.request.input) ?? null;
+		if (text === null) {
+			try {
+				text = await ask(book.request.messages);
+			} catch (err) {
+				// A reply that depends on what this book's request holds (declined,
+				// cut off, empty, unreadable) leaves the book out rather than the
+				// universe arc; its arc stays out of date, so the Plan page still
+				// asks for a refresh.
+				if (!isBookArcFailure(err)) throw err;
+				skippedBooks += 1;
+				continue;
+			}
+			if (text === null) return { outcome: 'capped', spentUsd: meter.spentUsd };
+			written.set(book.request.input, text);
+		}
+		await storeBookArc(db, character.id, book.storyId, text, book.request);
 	}
-	if (result.cutOff) {
-		throw new ReplyCutOffError(
-			'The arc was cut off at the reply limit. Raise Longest reply for Background work in its Tune window under Account, Assistant.'
-		);
-	}
-	const text = result.content.trim();
-	if (!text) throw new Error('The Assistant returned an empty arc.');
+
+	const text = await ask(request.messages);
+	if (text === null) return { outcome: 'capped', spentUsd: meter.spentUsd };
 
 	// Stored with the fingerprint of the request that was sent, not of the
 	// scenes as they are now: anything that changed while the model was writing
@@ -125,7 +185,99 @@ export async function summariseCharacterArc(
 			updatedAt: sql`${characters.updatedAt}`
 		})
 		.where(eq(characters.id, character.id));
-	return { outcome: 'written' };
+	// Only now are the rows for books that no longer get one removed: until the
+	// new universe arc is stored, the context still checks the old one, which
+	// may read a later book and so be left out for them (see arcsInScope). A
+	// run that fails or stops before here keeps them.
+	await db.delete(characterBookArcs).where(
+		and(
+			eq(characterBookArcs.characterId, character.id),
+			books.length
+				? notInArray(
+						characterBookArcs.storyId,
+						books.map((book) => book.storyId)
+					)
+				: undefined
+		)
+	);
+	return { outcome: 'written', ...(skippedBooks ? { skippedBooks } : {}) };
+}
+
+class EmptyArcError extends Error {}
+
+function isBookArcFailure(err: unknown): boolean {
+	return (
+		err instanceof ReplyRefusedError ||
+		err instanceof EndpointReplyError ||
+		err instanceof ReplyCutOffError ||
+		err instanceof EmptyArcError
+	);
+}
+
+// Stores a per-book arc with the fingerprint of the request it was written
+// from. A character or story deleted while the model wrote leaves nothing to
+// store it on. Exported for the lock-order tests.
+export async function storeBookArc(
+	db: Database,
+	characterId: string,
+	storyId: string,
+	text: string,
+	request: ArcRequest
+): Promise<void> {
+	const values = { arcMd: text, input: request.input, storyIds: request.storyIds };
+	try {
+		await db.transaction(async (tx) => {
+			// The insert's foreign-key checks would lock the character before the
+			// story; a universe or account purge deletes stories before
+			// characters, so take them in the purge's order first.
+			await tx.execute(sql`select 1 from stories where id = ${storyId} for key share`);
+			await tx.execute(sql`select 1 from characters where id = ${characterId} for key share`);
+			await tx
+				.insert(characterBookArcs)
+				.values({ characterId, storyId, ...values })
+				.onConflictDoUpdate({
+					target: [characterBookArcs.characterId, characterBookArcs.storyId],
+					set: { ...values, writtenAt: sql`now()` }
+				});
+		});
+	} catch (err) {
+		if (!isForeignKeyViolation(err)) throw err;
+	}
+}
+
+type BookArcState = {
+	storyId: string;
+	// The request its arc would be written from now; null when no scene the
+	// Assistant reads for it mentions the character.
+	request: ArcRequest | null;
+	stored: { input: string; arcMd: string } | null;
+};
+
+// The books that get a per-book arc (see bookArcRequests), each with the arc
+// stored for it, and whether an arc is stored for a book that no longer gets
+// one.
+async function bookArcStates(
+	db: Database,
+	characterId: string,
+	books: { storyId: string; request: ArcRequest | null }[]
+): Promise<{ books: BookArcState[]; leftOver: boolean }> {
+	const rows = await db
+		.select({
+			storyId: characterBookArcs.storyId,
+			input: characterBookArcs.input,
+			arcMd: characterBookArcs.arcMd
+		})
+		.from(characterBookArcs)
+		.where(eq(characterBookArcs.characterId, characterId));
+	const stored = new Map(rows.map((row) => [row.storyId, row]));
+	const wanted = new Set(books.map((book) => book.storyId));
+	return {
+		books: books.map((book) => {
+			const row = stored.get(book.storyId);
+			return { ...book, stored: row ? { input: row.input, arcMd: row.arcMd } : null };
+		}),
+		leftOver: rows.some((row) => !wanted.has(row.storyId))
+	};
 }
 
 // staleSummaryStories: see ArcRequest. A refresh before their summaries pass
@@ -155,10 +307,22 @@ export async function planArc(
 	};
 	// An arc never written has nothing to be out of date.
 	if (!stored.arcSummaryMd) return { summaryMd: null, stale: false, staleSummaryStories: [] };
-	const request = await arcRequest(db, entity);
+	const planned = await bookArcRequests(db, entity);
+	const request = planned?.request ?? null;
+	// A per-book arc missing, out of date or left over for a book that no
+	// longer gets one counts too, so a series change that leaves the universe
+	// arc as it is (a story joining a series after a book the character is in,
+	// say) still asks for a refresh.
+	let stale = !arcIsCurrent(stored, request);
+	if (!stale && planned) {
+		const states = await bookArcStates(db, entity.id, planned.books);
+		stale =
+			states.leftOver ||
+			states.books.some((book) => (book.request?.input ?? null) !== (book.stored?.input ?? null));
+	}
 	return {
 		summaryMd: stored.arcSummaryMd,
-		stale: !arcIsCurrent(stored, request),
+		stale,
 		staleSummaryStories: request?.staleSummaryStories ?? []
 	};
 }

@@ -4,6 +4,7 @@ import {
 	boolean,
 	check,
 	customType,
+	foreignKey,
 	date,
 	doublePrecision,
 	index,
@@ -273,6 +274,36 @@ export const universes = pgTable(
 	]
 );
 
+// A named, ordered group of stories in one universe (a trilogy, a spin-off
+// run). A story belongs to at most one, through stories.series_id, and
+// stories.position_in_series orders it there. Deleting a series leaves its
+// stories in the universe, outside any series.
+export const series = pgTable(
+	'series',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		universeId: uuid('universe_id')
+			.references(() => universes.id, { onDelete: 'cascade' })
+			.notNull(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id)
+			.notNull(),
+		title: text('title').notNull(),
+		descriptionMd: text('description_md'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		updatedAt: timestamp('updated_at', { withTimezone: true })
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => sql`clock_timestamp()`)
+	},
+	(table) => [
+		index('series_universe_idx').on(table.universeId),
+		index('series_owner_idx').on(table.ownerId),
+		// The target of stories' (series_id, universe_id) key.
+		unique('series_id_universe_key').on(table.id, table.universeId)
+	]
+);
+
 export const stories = pgTable(
 	'stories',
 	{
@@ -306,7 +337,13 @@ export const stories = pgTable(
 		// effectivePreferences.
 		assistantPreferences: jsonb('assistant_preferences').notNull().default({}),
 		assistantNotes: text('assistant_notes'),
-		// Null if standalone or unordered.
+		// The series the story is in, always one of its own universe's (the
+		// stories_series_universe_fk key below); null when it is in none. A
+		// series is only deleted once its stories have left it.
+		seriesId: uuid('series_id'),
+		// The story's place in its series, a sort key (gaps allowed): the
+		// reading number is its rank among the series' live stories. Null when
+		// in no series.
 		positionInSeries: integer('position_in_series'),
 		visibility: text('visibility', { enum: ['private', 'unlisted', 'public'] })
 			.notNull()
@@ -373,7 +410,18 @@ export const stories = pgTable(
 		uniqueIndex('stories_owner_slug_idx')
 			.on(table.ownerId, table.slug)
 			.where(sql`${table.deletedAt} is null`),
-		index('stories_universe_idx').on(table.universeId)
+		index('stories_universe_idx').on(table.universeId),
+		index('stories_series_idx').on(table.seriesId),
+		// A story's series is one of its own universe's.
+		foreignKey({
+			name: 'stories_series_universe_fk',
+			columns: [table.seriesId, table.universeId],
+			foreignColumns: [series.id, series.universeId]
+		}),
+		check(
+			'stories_series_position_check',
+			sql`${table.seriesId} is null or ${table.positionInSeries} is not null`
+		)
 	]
 );
 
@@ -656,6 +704,35 @@ export const characterStoryNotes = pgTable(
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
 	(table) => [unique('character_story_notes_unique').on(table.characterId, table.storyId)]
+);
+
+// A character's arc as it stands at one book of a series: written, like
+// characters.arc_summary_md, by the Assistant from the scenes the character
+// appears in, but only from what is canon for that book (every story but the
+// later books of its series). Kept only for a book whose universe arc reads a
+// later book; in that book's context it stands in for the universe arc.
+export const characterBookArcs = pgTable(
+	'character_book_arcs',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		characterId: uuid('character_id')
+			.references(() => characters.id, { onDelete: 'cascade' })
+			.notNull(),
+		storyId: uuid('story_id')
+			.references(() => stories.id, { onDelete: 'cascade' })
+			.notNull(),
+		arcMd: text('arc_md').notNull(),
+		writtenAt: timestamp('written_at', { withTimezone: true }).notNull().defaultNow(),
+		// The fingerprint of the request it was written from, as for
+		// characters.arc_summary_input.
+		input: text('input').notNull(),
+		// The stories it read, plain ids, as for characters.arc_summary_stories.
+		storyIds: uuid('story_ids').array().notNull()
+	},
+	(table) => [
+		unique('character_book_arcs_unique').on(table.characterId, table.storyId),
+		index('character_book_arcs_story_idx').on(table.storyId)
+	]
 );
 
 // User-defined groupings. Every lore entry belongs to one; characters and
