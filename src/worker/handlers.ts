@@ -710,16 +710,38 @@ export function createHandlers(deps: WorkerDeps) {
 				threadId: job.data.threadId,
 				outcome: result.outcome
 			});
-			if (result.outcome === 'capped') {
-				// Settled as failed with the reason, which the page shows; a retry
-				// would stop at the same request.
-				const revised = result.revised
+			// A run that posted no answer is settled as failed with the reason,
+			// which the page shows, rather than read as answered; a retry would
+			// end the same way.
+			const failed = async (title: string, notify = true) => {
+				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
+				if (notify) {
+					await queueDigests(
+						await insertNotifications(db, [userId], 'assistant_reply', { title, href })
+					);
+				}
+			};
+			const revised =
+				'revised' in result && result.revised
 					? ' It had already changed the wording of the edit, so read it again before you decide.'
 					: '';
-				const title = `The Assistant did not answer ${about}: it stopped ${capStopPhrase(result.spentUsd, result.spentEstimated)}.${revised} Raise the cap in settings, then write in the thread again.`;
-				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
-				await queueDigests(
-					await insertNotifications(db, [userId], 'assistant_reply', { title, href })
+			if (result.outcome === 'capped') {
+				await failed(
+					`The Assistant did not answer ${about}: it stopped ${capStopPhrase(result.spentUsd, result.spentEstimated)}.${revised} Raise the cap in settings, then write in the thread again.`
+				);
+			} else if (result.outcome === 'nothing') {
+				await failed(
+					`The Assistant did not answer ${about}: the model ended without writing a reply.${revised} Write in the thread again to ask once more.`
+				);
+			} else if (result.outcome === 'too_long') {
+				await failed(
+					`The Assistant did not answer ${about}: its answer was longer than a comment can be.${revised} Write in the thread again and ask for a shorter answer.`
+				);
+			} else if (result.outcome === 'missing') {
+				// The thread, edit, scene or story was removed or trashed; no notice.
+				await failed(
+					`The Assistant did not answer ${about}: the thread, its scene or the story is gone or in the trash.`,
+					false
 				);
 			}
 		} catch (error) {

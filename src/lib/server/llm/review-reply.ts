@@ -1,7 +1,14 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { reviewComments, reviewSuggestions, reviewThreads, scenes, stories } from '../db/schema.ts';
-import { addComment, listSuggestions, listThreads, type ThreadView } from '../review.ts';
+import {
+	addComment,
+	isOwnThread,
+	listSuggestions,
+	listThreads,
+	MAX_COMMENT_LENGTH,
+	type ThreadView
+} from '../review.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { createAnchorMapper, WRITER_DIFF_BUDGET } from '../../review-anchor.ts';
 import { assembleReviewReplyContext, buildSystemMessage } from './context/assemble.ts';
@@ -30,49 +37,43 @@ export class ReviewReplyRefused extends Error {
 }
 
 // The checks a reply request must pass, without building the turn: the thread
-// is this story's and the Assistant opened it, a named edit is one of this
-// note's, and the scene the answer is about (the edit's, or the thread's) is
-// not in the trash. Throws ReviewReplyRefused. The endpoint runs only this; the job
-// runs it again through prepareReviewReply, against the thread as it is then.
+// is this story's and the Assistant's (a note it opened, or the discussion
+// under its own edit), a named edit is one of this note's, and neither the
+// thread's scene nor the named edit's is in the trash. Throws
+// ReviewReplyRefused. The endpoint runs only this; the job runs it again
+// through prepareReviewReply, against the thread as it is then.
 export async function checkReviewReplyTarget(
 	db: Database,
 	input: { storyId: string; threadId: string; suggestionId?: string }
 ): Promise<void> {
 	const [thread] = await db
-		.select({ sceneId: reviewThreads.sceneId })
+		.select({ sceneDeletedAt: scenes.deletedAt })
 		.from(reviewThreads)
+		.innerJoin(scenes, eq(scenes.id, reviewThreads.sceneId))
 		.where(and(eq(reviewThreads.id, input.threadId), eq(reviewThreads.storyId, input.storyId)));
 	if (!thread) throw new ReviewReplyRefused(404, 'That thread does not exist.');
-	// Ordered as listThreads orders a thread's comments.
-	const [first] = await db
-		.select({ assistant: reviewComments.assistant })
-		.from(reviewComments)
-		.where(eq(reviewComments.threadId, input.threadId))
-		.orderBy(asc(reviewComments.createdAt))
-		.limit(1);
-	if (!first?.assistant) {
-		throw new ReviewReplyRefused(400, 'The Assistant only replies in threads it opened.');
+	if (thread.sceneDeletedAt) throw new ReviewReplyRefused(404, 'That scene does not exist.');
+	// The test reply_in_thread applies: a note the Assistant opened, or the
+	// discussion under its own edit, where the writer's reply is the first
+	// comment.
+	if (!(await isOwnThread(db, input.threadId, { assistant: true }))) {
+		throw new ReviewReplyRefused(400, 'The Assistant only replies in its own threads.');
 	}
-	let sceneId = thread.sceneId;
-	if (input.suggestionId) {
-		const [edit] = await db
-			.select({ sceneId: reviewSuggestions.sceneId })
-			.from(reviewSuggestions)
-			.where(
-				and(
-					eq(reviewSuggestions.id, input.suggestionId),
-					eq(reviewSuggestions.storyId, input.storyId),
-					eq(reviewSuggestions.patternThreadId, input.threadId)
-				)
-			);
-		if (!edit) throw new ReviewReplyRefused(404, 'That edit is not part of this note.');
-		sceneId = edit.sceneId;
-	}
-	const [scene] = await db
-		.select({ id: scenes.id })
-		.from(scenes)
-		.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)));
-	if (!scene) throw new ReviewReplyRefused(404, 'That scene does not exist.');
+	if (!input.suggestionId) return;
+	// A named edit of a pattern note may sit on another scene of the story.
+	const [edit] = await db
+		.select({ sceneDeletedAt: scenes.deletedAt })
+		.from(reviewSuggestions)
+		.innerJoin(scenes, eq(scenes.id, reviewSuggestions.sceneId))
+		.where(
+			and(
+				eq(reviewSuggestions.id, input.suggestionId),
+				eq(reviewSuggestions.storyId, input.storyId),
+				eq(reviewSuggestions.patternThreadId, input.threadId)
+			)
+		);
+	if (!edit) throw new ReviewReplyRefused(404, 'That edit is not part of this note.');
+	if (edit.sceneDeletedAt) throw new ReviewReplyRefused(404, 'That scene does not exist.');
 }
 
 // The comments of the conversation being answered: the whole thread, or,
@@ -200,7 +201,8 @@ export async function prepareReviewReply(
 }
 
 export type ReviewReplyOutcome =
-	| { outcome: 'replied' | 'answered' | 'nothing' | 'missing' }
+	| { outcome: 'replied' | 'answered' | 'missing' }
+	| { outcome: 'nothing' | 'too_long'; revised?: boolean }
 	| { outcome: 'capped'; spentUsd: number; spentEstimated?: boolean; revised?: boolean };
 
 // The Assistant's answer in a review thread, run by the worker after the
@@ -212,8 +214,9 @@ export type ReviewReplyOutcome =
 // after an attempt that answered, or a follow-up queued for a question the
 // running answer had already read. 'missing': the story, thread or edit is
 // gone, or no longer the writer's. 'capped': the spend cap held a request
-// back before anything was posted; revised says the edit's wording changed
-// first.
+// back before anything was posted. 'nothing': the turn ended with no reply
+// and no prose; 'too_long': its prose was longer than a comment may be. For
+// these three, revised says the edit's wording changed first.
 export async function answerReviewThread(
 	db: Database,
 	input: {
@@ -276,6 +279,7 @@ export async function answerReviewThread(
 	if (meter.capReached) return capped();
 	const editId = turn.toolScope?.suggestionId;
 	const wordingBefore = editId ? await editWording(db, editId) : null;
+	const revised = async () => (editId ? (await editWording(db, editId)) !== wordingBefore : false);
 	let content: string;
 	try {
 		content = await complete(db, { ...turn, meter, signal: input.signal }, deps);
@@ -283,21 +287,25 @@ export async function answerReviewThread(
 		if (err instanceof SpendCapError) {
 			// An answer posted before the cap held the next request back stands.
 			if (await answered()) return { outcome: 'replied' };
-			return capped(editId ? (await editWording(db, editId)) !== wordingBefore : false);
+			return capped(await revised());
 		}
 		throw err;
 	} finally {
 		await meter.flush();
 	}
 	if (await answered()) return { outcome: 'replied' };
+	const unanswered = async (outcome: 'nothing' | 'too_long') =>
+		(await revised()) ? { outcome, revised: true } : { outcome };
 	// The writer asked a question and must hear back in the thread: if the turn
 	// ended in prose without a reply_in_thread call, that prose is the reply.
-	if (!content.trim()) return { outcome: 'nothing' };
+	const body = content.trim();
+	if (!body) return await unanswered('nothing');
+	if (body.length > MAX_COMMENT_LENGTH) return await unanswered('too_long');
 	const staged = await addComment(db, {
 		storyId,
 		threadId,
 		author: { assistant: true },
-		body: content.trim(),
+		body,
 		answersCommentId: answers,
 		...(suggestionId ? { suggestionId } : {})
 	});

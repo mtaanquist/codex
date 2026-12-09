@@ -9,7 +9,8 @@ import { checkReviewReplyTarget, ReviewReplyRefused } from '#lib/server/llm/revi
 import { queueAssistantReply } from '#lib/server/jobs';
 import { isUuid } from '#lib/slug';
 
-// The Assistant answering in a review thread it opened: triggered after the
+// The Assistant answering in a review thread of its own (a note it opened, or
+// the discussion under its own edit): triggered after the
 // author replies there. The answer runs as a background job (see
 // answerReviewThread), since a slow model can take minutes; the page follows
 // the job and shows the reply when it lands. The run has two scoped tools,
@@ -18,7 +19,7 @@ import { isUuid } from '#lib/slug';
 // model, plus scene reads held to this story (guests read the reply; see
 // prepareReviewReply). suggestionId names the edit of a pattern note the
 // author asked about. Only the story owner can trigger it, and only on
-// assistant-rooted threads, so a guest reviewer can never spend the owner's
+// the Assistant's own threads, so a guest reviewer can never spend the owner's
 // endpoint.
 export const POST: RequestHandler = async ({ request, locals }) => {
 	const { userId, payload } = await readAssistantPayload<{
