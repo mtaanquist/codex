@@ -388,6 +388,19 @@ describe('open_guided_pass', () => {
 		expect(await open(alice.token, alice, own)).toMatchObject({ text: NO_NOTE, isError: true });
 	});
 
+	it('does not count a follow-up an undo withdrew as decided (#2374)', async () => {
+		const noteId = await patternNote(alice.token, alice);
+		const [first] = (await open(alice.token, alice, noteId)).pass!.edits;
+		await db
+			.update(reviewSuggestions)
+			.set({ status: 'rejected', withdrawnAt: new Date() })
+			.where(eq(reviewSuggestions.id, first.id));
+		const opened = await open(alice.token, alice, noteId);
+		expect(opened.pass!.decided).toBe(0);
+		expect(opened.pass!.edits.map((edit) => edit.id)).not.toContain(first.id);
+		expect(opened.text).toContain('0 decided');
+	});
+
 	it('sends at most MAX_CARD_EDITS edits and counts the rest as more', async () => {
 		const words = Array.from({ length: MAX_CARD_EDITS + 5 }, (_, n) => `word${n}x`);
 		await db

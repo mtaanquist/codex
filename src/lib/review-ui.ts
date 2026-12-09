@@ -222,8 +222,29 @@ export type ReviewSuggestion = {
 	// The writer can change their mind about it: an accepted edit can be put
 	// back or reworded, a rejected pattern-note edit reopened.
 	reopenable?: boolean;
+	// A rejected follow-up that an undo of the edit it follows took back,
+	// rather than one the writer turned down.
+	withdrawn?: boolean;
+	// A rejected follow-up the writer turned down, kept from Reopen while the
+	// edit it follows is not accepted.
+	followedNotAccepted?: boolean;
 	createdAt: Date | string;
 };
+
+// Why a rejected edit offers no Reopen, when the reason is not plain: a
+// follow-up taken back by an undo, or one waiting on the edit it follows.
+export function closedFollowUpNote(suggestion: {
+	status: string;
+	withdrawn?: boolean;
+	followedNotAccepted?: boolean;
+}): string | null {
+	if (suggestion.status !== 'rejected') return null;
+	if (suggestion.withdrawn) return 'Withdrawn when you put back the change it followed.';
+	if (suggestion.followedNotAccepted) {
+		return 'This builds on an earlier change that is not in the text now. Accept that change again to reopen this one.';
+	}
+	return null;
+}
 
 // A thread is coloured by whoever opened it (its first comment).
 export function threadAuthor(thread: ReviewThread): AuthorRef {
@@ -556,6 +577,29 @@ export function patternQueue<
 	}
 >(suggestions: S[], threadId: string, sceneOrder: string[]): S[] {
 	return patternEdits(suggestions, threadId, sceneOrder).filter((s) => s.status === 'pending');
+}
+
+// A guided pass remembers what it accepted until the page data says so. Once
+// the data has shown such an edit decided (landed), seeing it pending again
+// means it was put back and reopened elsewhere, such as in another tab, so it
+// leaves done and is offered again. Skipped edits are pending by design and
+// stay. Changes done and landed in place.
+// One case is left over: if the reload after an accept fails, the edit never
+// lands here, so a reopen elsewhere before the next good reload keeps it
+// showing as Accepted. Telling that apart from a reload still in flight would
+// need the data's age; stopping and starting the pass clears it.
+export function reconcilePassDone(
+	edits: { id: string; status: string }[],
+	pass: { done: Set<string>; skipped: Set<string>; landed: Set<string> }
+): void {
+	for (const edit of edits) {
+		if (!pass.done.has(edit.id) || pass.skipped.has(edit.id)) continue;
+		if (edit.status !== 'pending') pass.landed.add(edit.id);
+		else if (pass.landed.has(edit.id)) {
+			pass.done.delete(edit.id);
+			pass.landed.delete(edit.id);
+		}
+	}
 }
 
 // The note's name for the pass header: the label in its opening

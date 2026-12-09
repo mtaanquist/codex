@@ -54,6 +54,7 @@ import { MAX_CHUNK_CHARS } from './embeddings/chunks.ts';
 import {
 	buildConfirmMessage,
 	buildReviewMessage,
+	priorForPass,
 	queriesOnly,
 	QUERIES_ONLY_WITHOUT,
 	buildSurveyMessage,
@@ -724,12 +725,12 @@ export async function reviewOneScene(
 	// long run of stopped passes cannot crowd the scene out of the request. The
 	// chapter pattern notes go last, as the newest.
 	const prior = newestNotesWithin(
-		[
+		priorForPass(categories, [
 			...own,
 			...(opts.extraPrior ?? []).filter(
 				(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
 			)
-		],
+		]),
 		priorNotesBudget(modelContextWindow(config, 'reviewer'), config.reviewAreaBudget)
 	);
 	// The carry-on wording only while a note from the stopped passes is still

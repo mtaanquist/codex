@@ -63,7 +63,7 @@ const AREA_LABELS: Record<ReviewCategory, string> = {
 	mechanics: 'spelling and grammar',
 	prose: 'prose and style',
 	lore: 'entities and lore',
-	queries: 'fact and canon queries'
+	queries: 'fact queries'
 };
 
 export function areasLabel(job: RunningAssistantJob): string {

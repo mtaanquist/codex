@@ -91,6 +91,6 @@ describe('areasLabel', () => {
 			'prose and style, habits that repeat in the prose'
 		);
 		expect(areasLabel(job({ mode: 'continuity' }))).toBe('continuity between the scenes');
-		expect(areasLabel(job({ categories: ['queries'] }))).toBe('fact and canon queries');
+		expect(areasLabel(job({ categories: ['queries'] }))).toBe('fact queries');
 	});
 });

@@ -77,9 +77,12 @@ export const QUERY_LABELS: Record<QuerySource, string> = {
 // A dash and space after the label are dropped too, so the text does not
 // render as a list item; a dash with no space after it ("-40") is kept. Only
 // spaces and tabs are taken after the label, so a list that starts on the
-// next line keeps its first marker.
+// next line keeps its first marker. Bold or italic markers around the label
+// ("**Query (canon):**") are taken with it, both of them even when the model
+// did not pair them up ("**Query (canon):*"). A closing marker counts only
+// straight after the label, so emphasis that opens the text is kept.
 const QUERY_OPENING =
-	/^\s*query\s*\(\s*(real[\s-]*world|canon)\s*\)[ \t]*:?[ \t]*(?:[-\u2013\u2014]+[ \t]+)?/i;
+	/^\s*[*_]{0,2}query\s*\(\s*(real[\s-]*world|canon)\s*\)[ \t]*:?[*_]{0,2}[ \t]*:?[ \t]*(?:[-\u2013\u2014]+[ \t]+)?/i;
 
 // The source of a query note and its text after the opening label; null
 // source for any other comment, whose body comes back untouched.
