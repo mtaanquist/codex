@@ -15,8 +15,15 @@ const {
 	startBackgroundReview,
 	startSummariesJob,
 	startEmbeddingsIndex,
+	startNarration,
+	startSceneDraft,
+	startReviewReply,
 	resumeRunningJobs,
-	watchRunningJobs
+	watchRunningJobs,
+	UNCONFIRMED_START_MESSAGE,
+	START_NOT_CONFIRMED_LABEL,
+	NOT_RUNNING_MESSAGE,
+	sameScope
 } = await import('./assistant-actions');
 const { flashActivity, trackJob, labelJob } = await import('#lib/activity.svelte');
 
@@ -78,6 +85,77 @@ describe('startBackgroundReview job start reporting', () => {
 		expect(calls[0].message).toBe('Could not start the review. Try again.');
 	});
 
+	function unreadableStart(jobs: unknown[]) {
+		vi.mocked(flashActivity).mockClear();
+		const fetch = vi.fn(async (url: string) =>
+			url === '/api/jobs'
+				? new Response(JSON.stringify({ jobs }), { status: 200 })
+				: new Response('<html>proxy page</html>', { status: 200 })
+		);
+		vi.stubGlobal('fetch', fetch);
+		return fetch;
+	}
+
+	it('answers when the reply is not the JSON it expects, and picks up the job', async () => {
+		const fetch = unreadableStart([
+			{ id: 'job-9', kind: 'review', mode: 'full', title: 'Tides', storyId: 'story-1' }
+		]);
+		const { calls, onJobId } = collect();
+		await review(onJobId);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({
+			jobId: null,
+			reason: 'network',
+			message: UNCONFIRMED_START_MESSAGE
+		});
+		expect(fetch.mock.calls.map(([url]) => url)).toContain('/api/jobs');
+		// The job is running: its own card shows, no other.
+		expect(flashActivity).not.toHaveBeenCalled();
+	});
+
+	it('says the start was not confirmed when the running job of that kind is elsewhere', async () => {
+		unreadableStart([
+			{ id: 'job-9', kind: 'review', mode: 'full', title: 'Other', storyId: 'story-2' }
+		]);
+		const { onJobId } = collect();
+		await review(onJobId);
+		expect(flashActivity).toHaveBeenCalledWith(
+			'done',
+			START_NOT_CONFIRMED_LABEL,
+			NOT_RUNNING_MESSAGE
+		);
+	});
+
+	it('says the start was not confirmed when no such job is running', async () => {
+		unreadableStart([]);
+		const { calls, onJobId } = collect();
+		await review(onJobId);
+		expect(calls).toHaveLength(1);
+		expect(flashActivity).toHaveBeenCalledWith(
+			'done',
+			START_NOT_CONFIRMED_LABEL,
+			NOT_RUNNING_MESSAGE
+		);
+	});
+
+	it('gives up on a start that never answers', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_url: string, init: RequestInit) =>
+					new Promise((_resolve, reject) => {
+						// Stands in for the time limit running out.
+						expect(init.signal).toBeInstanceOf(AbortSignal);
+						reject(new DOMException('The operation timed out.', 'TimeoutError'));
+					})
+			)
+		);
+		const { calls, onJobId } = collect();
+		await review(onJobId);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({ jobId: null, reason: 'network' });
+	});
+
 	it('reports a request that never landed', async () => {
 		vi.stubGlobal(
 			'fetch',
@@ -90,6 +168,64 @@ describe('startBackgroundReview job start reporting', () => {
 		expect(calls).toHaveLength(1);
 		expect(calls[0].jobId).toBeNull();
 		expect(calls[0].reason).toBe('network');
+	});
+});
+
+describe('a started job named as the jobs list names it', () => {
+	beforeEach(() => {
+		vi.unstubAllGlobals();
+		vi.mocked(trackJob).mockClear();
+	});
+
+	function replies(body: unknown) {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }))
+		);
+	}
+
+	it('labels a narration with the title the server sent', async () => {
+		replies({ ok: true, jobId: 'n1', title: 'Tides: Chapter 2' });
+		await startNarration({
+			storyId: 'story-1',
+			chapterId: 'ch-2',
+			label: 'Chapter 2',
+			expect: { voiceKey: 'v', price: null }
+		});
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({
+			jobId: 'n1',
+			runningLabel: 'Narrating "Tides: Chapter 2"...',
+			doneLabel: 'Finished narrating "Tides: Chapter 2"'
+		});
+	});
+
+	it('labels a review the same way, and keeps the page label without a title', async () => {
+		replies({ ok: true, jobId: 'r1', title: 'Tides' });
+		await review(() => {});
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({
+			runningLabel: 'Reviewing "Tides"...'
+		});
+		replies({ ok: true, jobId: 'r2', title: null });
+		await review(() => {});
+		expect(vi.mocked(trackJob).mock.calls[1][0]).toMatchObject({
+			runningLabel: 'Reviewing your story...'
+		});
+	});
+
+	it('labels a scene draft with the title the server sent', async () => {
+		replies({ ok: true, jobId: 'd1', draftId: 'x', title: 'Tides: The harbour' });
+		await startSceneDraft({
+			storyId: 'story-1',
+			sceneId: 'scene-1',
+			brief: '',
+			targetWords: 500,
+			pov: '',
+			label: 'this scene'
+		});
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({
+			jobId: 'd1',
+			runningLabel: 'Drafting "Tides: The harbour"...'
+		});
 	});
 });
 
@@ -113,7 +249,7 @@ describe('a request that joined a job already running (#1046)', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string) =>
-				url === '/api/assistant/jobs'
+				url === '/api/jobs'
 					? new Response(JSON.stringify({ jobs: [running] }), { status: 200 })
 					: new Response(JSON.stringify({ message: 'Already going.' }), { status: 409 })
 			)
@@ -124,6 +260,29 @@ describe('a request that joined a job already running (#1046)', () => {
 		expect(vi.mocked(flashActivity).mock.calls.map(([state]) => state)).toEqual(['done']);
 		expect(vi.mocked(flashActivity).mock.calls[0][2]).toBe('Already going.');
 		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({ jobId: 'j9', kind: 'summaries' });
+	});
+
+	it('follows the waiting answer a review question joined, with no card (#2337)', async () => {
+		const waiting = {
+			id: 'r1',
+			kind: 'reply',
+			storyId: 's1',
+			threadId: 't1',
+			title: 'Saltglass'
+		};
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) =>
+				url === '/api/jobs'
+					? new Response(JSON.stringify({ jobs: [waiting] }), { status: 200 })
+					: new Response(JSON.stringify({ message: 'Joined.' }), { status: 409 })
+			)
+		);
+		await startReviewReply({ storyId: 's1', threadId: 't1', label: '"Saltglass"' });
+		await vi.waitFor(() => expect(trackJob).toHaveBeenCalled());
+
+		expect(flashActivity).not.toHaveBeenCalled();
+		expect(vi.mocked(trackJob).mock.calls[0][0]).toMatchObject({ jobId: 'r1', kind: 'reply' });
 	});
 
 	it('still flashes a failure for any other refusal', async () => {
@@ -263,5 +422,47 @@ describe('watchRunningJobs', () => {
 		expect(fetch).toHaveBeenCalledTimes(2);
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
+	});
+});
+
+describe('sameScope', () => {
+	it('matches the same story, chapter and scene, a missing chapter meaning the whole story', () => {
+		expect(sameScope({ storyId: 's1' }, { storyId: 's1' })).toBe(true);
+		expect(sameScope({ storyId: 's2' }, { storyId: 's1' })).toBe(false);
+		expect(sameScope({ storyId: 's1', chapterId: 'c1' }, { storyId: 's1', chapterId: 'c1' })).toBe(
+			true
+		);
+		expect(sameScope({ storyId: 's1', chapterId: 'c2' }, { storyId: 's1', chapterId: 'c1' })).toBe(
+			false
+		);
+		// A chapter job against a story-wide start, and the reverse.
+		expect(sameScope({ storyId: 's1', chapterId: 'c1' }, { storyId: 's1' })).toBe(false);
+		expect(sameScope({ storyId: 's1', chapterId: null }, { storyId: 's1', chapterId: 'c1' })).toBe(
+			false
+		);
+		expect(sameScope({ storyId: 's1', sceneId: 'x2' }, { storyId: 's1', sceneId: 'x1' })).toBe(
+			false
+		);
+		expect(sameScope({ storyId: 's1' }, undefined)).toBe(true);
+	});
+
+	it('lets a universe job stand for a start naming a story in it', () => {
+		expect(sameScope({ universeId: 'u1' }, { storyId: 's1' })).toBe(true);
+		expect(sameScope({ universeId: 'u1' }, { universeId: 'u1' })).toBe(true);
+		expect(sameScope({ universeId: 'u2' }, { universeId: 'u1' })).toBe(false);
+		expect(sameScope({ storyId: 's1' }, { universeId: 'u1' })).toBe(false);
+	});
+
+	it('tells a continuity check from a full review of the same story', () => {
+		expect(sameScope({ storyId: 's1', mode: 'full' }, { storyId: 's1', mode: 'continuity' })).toBe(
+			false
+		);
+		expect(
+			sameScope({ storyId: 's1', mode: 'continuity' }, { storyId: 's1', mode: 'continuity' })
+		).toBe(true);
+		expect(sameScope({ storyId: 's1', mode: 'continuity' }, { storyId: 's1', mode: 'full' })).toBe(
+			false
+		);
+		expect(sameScope({ storyId: 's1', mode: 'full' }, { storyId: 's1' })).toBe(true);
 	});
 });

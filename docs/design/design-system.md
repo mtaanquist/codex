@@ -143,7 +143,7 @@ Every page uses exactly one of these five wrappers. Do not build a sixth.
 | Workspace | `.app` grid + `AppBar.svelte` | Write, Plan, Notes, Review (story scope); Plan, Notes, Insights (universe scope); help; guest review |
 | Page | `.page-shell` + `AppBar.svelte` | Library, print preview, a saved draft, the error page when signed in |
 | Settings | `SettingsShell.svelte` + `AppBar.svelte` | Account, admin, story settings, universe settings |
-| Reader | `.reader-shell` + `AppBar.svelte` (`shell="reader"`) | The public shelf, the public universe page, and the public story page |
+| Reader | `.reader-shell` + `AppBar.svelte` (`shell="reader"`) | The public shelf, the public universe and series pages, and the public story page |
 | Public | `.public-surface` + `AppBar.svelte` (`shell="public"`) + `ReaderFooter.svelte` (`shell="public"`) | The landing page, and `AuthShell.svelte` over it for sign-in, sign-up, every email-flow page, a story's report form, and the error page when signed out |
 
 **Narrow windows.** At 960px wide and narrower the story editor and the review shell (owner
@@ -485,7 +485,8 @@ primitive's own class too, but do not copy the pattern.
   (see "Setting rows" above). `.input.short` caps a field for a short value (a display name,
   a pen name, a handle) at 36ch instead of the full column. `.input.sm` is the
   compact field at the top of a popover (the chat list search, the command
-  menu filter, the context picker search). The focus ring
+  menu filter, the context picker search). `.select.sm` is its select twin, for a
+  compact pick inside a toolbar row (the scene player's voice list). The focus ring
   (accent border plus `--accent-soft` glow) comes from the shared rule;
   never redefine it.
 - `.slider` (`primitives.css`) is a range input for a bounded value that is
@@ -538,8 +539,8 @@ primitive's own class too, but do not copy the pattern.
   plain save. A button without `formaction` posts to the form's own action
   and counts as a plain save.
 - The account Assistant forms (Identity, Endpoint, Models per role with its
-  Tune window, Embeddings) are the exception: they save with a Save button
-  (`savedForm` in `AccountAssistant.svelte`), because autosaving forms whose
+  Tune window, Embeddings) and the account Voice form are the exception: they
+  save with a Save button (`savedForm` in `#lib/saved-form.svelte`), because autosaving forms whose
   fields belong to a provider and base URL kept losing edits to timing races.
   A save posts only the fields edited (an `input` or `change` event) since the
   form last loaded or saved, plus the connection it was shown with in hidden
@@ -567,19 +568,24 @@ primitive's own class too, but do not copy the pattern.
   connection and press Save again." Discard changes (shown only with unsaved
   changes) builds the form again, after reloading the page data when the last
   save had no answer. Leaving the page or the section with unsaved changes
-  asks first (`holdsLeaving`, called before the page's autosave flush); a
-  link that stays on the same path does not. A save
+  asks first, once for all sections together (`leaveGuard` over each section's
+  `leaveState`, called before the page's autosave flush); a link that stays on
+  the same path does not. A save
   carrying a key posts the connection shown when the key box was first typed
   into (`keyBox`), so a key is only stored for the connection it was typed
   under. Tune's Done hands the fields edited in the window to the Models form
   as unsaved changes (hidden fields, and "(not saved)" on the role's line);
   Cancel, Escape and a click outside ask before discarding the window's
-  changes. The provider select and the custom base URL box have no `name`: a
+  changes. The provider select and the custom base URL box (Assistant, Embeddings,
+  and the Voice form for an OpenAI-compatible server) have no `name`: a
   change of either is its own step (`changeConnection`), posted to its own
-  action (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only
+  action (`switchAssistantConnection`, `switchEmbeddingsConnection`, `switchVoiceConnection`) with only
   the new provider and base URL and the ones the page showed (read before any
   question), and the server refuses it with a 409 if those are no longer
-  stored. It is turned down while the forms it clears (Endpoint and Models;
+  stored. A base URL box applies when it loses focus or on Enter
+  (`onRealChange` in `#lib/saved-form.svelte`, which waits out the moment
+  kit's focus reset blurs it; `urlParts` tells a new server from a new path).
+  It is turned down while the forms it clears (Endpoint and Models;
   Embeddings) hold unsaved changes or a save ("Save or discard your changes
   first."); a base URL turned down this way is not kept in the box, which goes
   back to the stored URL, and the note names the typed one ("..., then enter
@@ -606,6 +612,17 @@ primitive's own class too, but do not copy the pattern.
   save lays its posted picks, tuning (`patchRoleTuning`), context windows and
   prices over the stored maps under the users-row lock (`patch` in
   `SaveAccountInput`).
+- The admin connection forms (asset storage, backups, email relay) save with
+  Save, and their test button (Test connection, Send test email) tries the
+  values in the form without saving them (`#lib/server/connection-test`): a
+  blank secret uses the stored one only while the fields it was saved with
+  are unchanged. They are enhanced with `connectionForm`
+  (`src/routes/admin/[[section]]/connection-form.svelte.ts`), which never
+  resets the fields, shows "Unsaved changes" (`.unsaved-hint`, first in
+  `.settings-actions`) while they hold edits, and empties the secret box once a
+  save lands. Leaving the admin page with unsaved changes asks first
+  (`leaveGuard`). A new admin form with a secret or a test button follows the
+  same pattern.
 - In an autosaving form, while more of its saves are queued, an answer skips its reload of the
   page data, and a later success with nothing queued reloads for all of them.
   A refusal or an error never reloads, since a reload would put the stored
@@ -683,7 +700,7 @@ focus mode does not also fire), and focus returns to the opener on close
 unless something run from the dialog moved it on purpose. A backdrop click
 closes only when nothing is unsaved. Every modal uses the action
 (`CommandPalette`, `ImportStoryModal`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`,
-`ClearReviewsModal`, `ReviewDecideModal`,
+`ClearReviewsModal`, `ReviewDecideModal`, `NarrateModal`,
 `PenNamePrompt`); `QuickNote` is a floating card, not a modal, and keeps its
 own focus return. A search modal keeps focus in its box and drives the
 results with `role="combobox"` and `aria-activedescendant` (the options are
@@ -841,8 +858,11 @@ The outward face of the work, built from the same tokens as everything else.
   all draw the same blank, so a book looks the same everywhere. The public
   shelf, the public universe page and Browse draw their covers with
   `ShelfGrid.svelte`; do not copy its markup into another page. Browse passes
-  books that carry their own `handle` and `byline` (and `universe`), and the
-  grid adds `.shelf-item-by` under each card, outside the card's link.
+  books that carry their own `handle` and `byline` (and `universe` and
+  `series`), and the grid adds `.shelf-item-by` under each card, outside the
+  card's link. A series page passes each book's `number`, shown as "Book N"
+  above the title. A reading page in a series ends with `.reader-series-nav`:
+  previous and next book links.
 - **One footer, on both pages:** the mark and "Written in Codex", who
   published it, and three links (Reading in Codex, About Codex, Write your
   own). "Write your own" targets the app root - the library for a signed-in
@@ -1203,7 +1223,7 @@ Shared composites: `AppBar`, `SettingsShell`, `SettingsNavItem`, `DocsShell`, `A
 
 Single-purpose surfaces: `Landing`, `CommandPalette`,
 `SceneEditor`, `StoryPreview`, `NoteEditor`, `RevisionPreview`,
-`ExportPanel`, `AssistantPanel`, `AssistantCommandMenu`, `AssistantModelMenu`, `ScopeModels`, `AssistantContextPicker`, `CoauthorPanel`,
-`ReviewWorkspace`, `ReviewEditor`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`,
+`ExportPanel`, `AssistantPanel`, `AssistantCommandMenu`, `AssistantModelMenu`, `ScopeModels`, `ScopeVoice`, `AssistantContextPicker`, `CoauthorPanel`,
+`ReviewWorkspace`, `ReviewEditor`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`, `NarrateModal`,
 `EntityEditor`,
 `EntityCard`, `RelationshipWeb`, `SceneBoard`, `StoryBoard`.

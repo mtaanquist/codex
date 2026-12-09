@@ -11,8 +11,10 @@
 		dismissActivity,
 		flashActivity,
 		resolveActivity,
-		startActivity
+		startActivity,
+		trackedJobs
 	} from '#lib/activity.svelte';
+	import { startReviewReply } from '#lib/assistant-actions';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import Icon from './Icon.svelte';
@@ -34,6 +36,7 @@
 		anchorPos,
 		patternEdits,
 		patternQueue,
+		reconcilePassDone,
 		pendingPatternCounts,
 		suggestionInFilter,
 		threadInFilter,
@@ -200,21 +203,30 @@
 		return m;
 	});
 
-	// The Assistant answering in its own threads: POST the trigger, then pull
-	// the fresh thread in. Failures stay quiet - the author's reply already
-	// landed; the Assistant just has not answered.
+	// The Assistant answering in its own threads, as a background job followed
+	// in the activity center. A failure shows as the job's card; the author's
+	// reply already landed.
 	async function assistantReply(threadId: string) {
-		try {
-			await fetch('/api/assistant/review-reply', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ threadId })
-			});
-		} catch {
-			// reported by the missing reply itself
-		}
-		await refreshAll();
+		if (!storyId) return;
+		await startReviewReply({
+			storyId,
+			threadId,
+			label: `"${book?.title ?? 'your story'}"`
+		});
 	}
+	// When an answer settles, also one asked for before this page loaded, the
+	// threads are read again so it shows. Nothing else moves: the pass keeps
+	// its step, and an edit the answer revised shows its new wording.
+	const replyJobs = $derived(
+		trackedJobs.list.filter((job) => job.kind === 'reply' && job.storyId === storyId)
+	);
+	let lastReplyJobs: string[] = [];
+	$effect(() => {
+		const ids = replyJobs.map((job) => job.id);
+		const settled = lastReplyJobs.some((id) => !ids.includes(id));
+		lastReplyJobs = ids;
+		if (settled) void untrack(() => refreshAll());
+	});
 
 	let filter = $state<ReviewFilter>('all');
 	let focusedId = $state<string | null>(null);
@@ -503,6 +515,8 @@
 		done: SvelteSet<string>;
 		// The ones of done the writer skipped.
 		skipped: SvelteSet<string>;
+		// The ones of done the page data has shown decided (reconcilePassDone).
+		landed: Set<string>;
 		currentId: string | null;
 	} | null>(null);
 	const passNote = $derived(pass ? (threads.find((t) => t.id === pass!.threadId) ?? null) : null);
@@ -515,12 +529,24 @@
 				)
 			: []
 	);
+	// An edit this pass accepted that was put back and reopened elsewhere
+	// (another tab) is offered again once the page data shows it.
+	$effect(() => {
+		const edits = passEdits;
+		untrack(() => {
+			if (pass) reconcilePassDone(edits, pass);
+		});
+	});
 	const passOpen = $derived(
 		pass ? passEdits.filter((s) => s.status === 'pending' && !pass!.done.has(s.id)) : []
 	);
-	// Decided before this pass started, so left out of its count.
+	// Decided before this pass started, so left out of its count. A withdrawn
+	// follow-up was never the writer's to decide, so it is not counted at all.
 	const passEarlier = $derived(
-		pass ? passEdits.filter((s) => s.status !== 'pending' && !pass!.done.has(s.id)).length : 0
+		pass
+			? passEdits.filter((s) => s.status !== 'pending' && !s.withdrawn && !pass!.done.has(s.id))
+					.length
+			: 0
 	);
 	const passStep = $derived(
 		pass ? (passOpen.find((s) => s.id === pass!.currentId) ?? passOpen[0] ?? null) : null
@@ -539,6 +565,8 @@
 			threadId,
 			done: new SvelteSet(),
 			skipped: new SvelteSet(),
+			// Only read inside reconcilePassDone, so not state.
+			landed: new Set(),
 			currentId: queue[0]?.id ?? null
 		};
 		composer = null;
@@ -610,6 +638,27 @@
 		if (!pass) return;
 		pass.done.add(id);
 		if (assistantSurfaces) void rereadAfter(id);
+	}
+
+	// An accepted edit put back or reworded from the pass list: the server
+	// changed the text, so the open editor takes it the way it takes an accept.
+	// New wording is re-read like an accept.
+	function passRevised(
+		id: string,
+		changed: { bodyMd: string; baseHash: string } | null,
+		reworded: boolean
+	) {
+		editorRef?.applyAccepted([id], changed);
+		if (reworded && pass && assistantSurfaces) void rereadAfter(id);
+	}
+	// A later edit picked to work next, or a skipped one gone back to, or a
+	// rejected one reopened: back in the queue, and for the first two, current.
+	function passRequeue(id: string, current: boolean) {
+		if (!pass) return;
+		pass.done.delete(id);
+		pass.skipped.delete(id);
+		pass.landed.delete(id);
+		if (current) pass.currentId = id;
 	}
 
 	// The Assistant re-reads the changed paragraph and its neighbours and may
@@ -867,6 +916,7 @@
 				{#if pass && passNote}
 					<PatternPass
 						note={passNote}
+						{discussions}
 						edits={passEdits}
 						step={passStep}
 						scene={passScene}
@@ -882,8 +932,13 @@
 							pass?.skipped.add(id);
 							pass?.done.add(id);
 						}}
+						onChoose={(id) => passRequeue(id, true)}
+						onRevised={passRevised}
+						onReopened={(id) => passRequeue(id, false)}
 						beforeAccept={flushEditor}
 						onStop={() => (pass = null)}
+						{assistant}
+						onAssistantReply={assistantSurfaces ? assistantReply : null}
 					/>
 				{:else if selectedScene}
 					<ReviewPanel

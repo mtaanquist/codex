@@ -10,6 +10,1144 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Assistant copy editing onto v4.3.0 (2026-12-09,
+`chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
+`staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,
+reopened edits, answered comments, proposed replacements, withdrawn follow-ups,
+revised-for-comment) were dropped and regenerated as one,
+`0148_assistant-copyedit`, on top of v4.3.0's 0147 snapshot; v4.3.0's own 0142
+to 0147 are unchanged. The review-reply job kind joined the shared `JOB_KINDS`
+list, so the job status and running-jobs endpoints, the activity center and the
+queue map take both `reply` and `narration`. `list_stories` gives each story's
+series and its own style sheet.
+
+Book series onto v4.3.0 (2026-12-09, `chore/book-series-into-v4.3.0`, #2358).
+`staging/book-series` merged into `staging/v4.3.0`. Its two unreleased
+migrations (book series and per-book arcs) were regenerated as one,
+`0147_book-series`, on top of v4.3.0's 0146 snapshot, and gained
+`series_owner_idx`, so an account purge's foreign-key check on `series.owner_id`
+no longer scans the table. The account purge keeps the series branch's retry on
+a foreign-key error with v4.3.0's saved speech audio step inside it.
+
+Book series, review round 4 fixes (2026-12-09, `fix/series-review-4`).
+Taking a story out of a series and deleting a series went through a Drizzle
+`.update()`, whose `$onUpdate` bumped `stories.updated_at`, so a deleted
+series put all its books at the top of Recent; both now keep the stamp, like
+add and reorder, and a test covers all four. A book's in-app chat frame no
+longer gives the series id (passing it to `search_passages` searches the
+later books too); it tells the model to pass the story id as `beforeStoryId`.
+`seriesId` still works for MCP and for a writer who asks for the whole
+series; the MCP prompt already pointed at `beforeStoryId`. New tests:
+`get_entity` with a per-book arc left from a story's old series (given out
+of date while what it read is still canon, dropped once it read a later
+book); the per-book arc insert as an entry in the lock-order harness, whose
+"no two operations" check guards its lock order; and a hand-written case
+that checks the end state when it runs before or after a universe or an
+account purge (one after the other, so it does not guard the ordering). The
+harness entry found a real deadlock: the insert's foreign-key checks locked
+the character before the story, while the purges delete stories before
+characters (worst case an aborted arc job that pg-boss retried).
+`storeBookArc` now locks the story, then the character, before it inserts,
+and is exported for the test. `deleteSeries` and `reorderSeries` updated
+their books in scan order while a warning rename's limit move locks stories
+in id order, so two books of one series could deadlock; both now lock them
+in id order first. New harness entries (the series deleted after a
+scan-order change, and the rename) failed before the fix: the delete in the
+"no two operations" check, the reorder in the races. The owner index (#2358) waits for the
+migration renumber.
+
+Lows from staging review round 5 (2026-12-09,
+`fix/copyedit-round5-lows` into `staging/assistant-copyedit`, #2384 to
+#2389), the last findings of the staging review loop, kept small. The
+pattern reread now sends `styleSheetOverrideLine` after the language rule,
+like the apply stage, so a follow-up keeps a sheet spelling such as "grey" in
+an en-US story. A mixed pass that includes fact queries and has open notes
+gets one line saying a query may still go on a passage another open note
+covers; listing open queries apart was the other option, but one line is
+enough and leaves the queries-only narrowing (#2372) as it is. For an app,
+`list_review_notes` and `get_review_note` count talk as waiting only under
+the app's own edits: the Assistant's follow-up on an app's note now comes
+back with `yours: false` and no thread, since the app cannot reply there. The
+reply turn for a decided edit with no anchor (an accepted deletion, wording
+rewritten since) is centred on the edit's position (`editExcerpt`); one that
+cannot be placed at all says the passage is gone instead of quoting the scene's
+opening. The reply box clears only once the reply is posted, shows the
+refusal or a no-answer note under itself through `FormStatus` (not handed to
+the page too), keeps typing added while the reply was on its way, holds the
+button while sending, and has `maxlength` from `MAX_COMMENT_LENGTH`, now in
+`review-shape.ts` so client and server share it. Putting back an accepted
+edit in the guided pass asks first, through `ConfirmDialog`, when a follow-up
+still waiting on it has wording the writer typed (`followUpWithDraft`); a
+note on the card was the alternative, but a confirmation is what the design
+system names for an irreversible step and it costs nothing when there is no
+draft. Text typed in a follow-up's reply box is not covered by the prompt.
+The PR review (#2391) had a posted reply keep only the text typed after it,
+name "the pattern note" in the reread's override line, and drop the guess at
+why a lost edit's passage is gone. CI found the reply box's live status
+region gave the side panel a second `role="status"`, so the failure line is
+now an alert that renders only when there is a failure.
+
+Each pattern-note edit gets its own discussion thread, staging review round
+4 (2026-12-09, `fix/edit-discussion-threads` into `staging/assistant-copyedit`,
+#2365 to #2369). Three review rounds in a row found bugs from one pattern-note
+thread holding several conversations (turn-taking, the "already answered"
+check, reply targeting; last #2365, where an app could answer only one
+per-edit question in its own note). Rather than scope each check to the edit,
+a question about a pass edit now goes to that edit's own
+`review_threads.suggestion_id` thread, the one a standalone suggestion already
+gets (`ensureSuggestionThread`). The guided pass posts through
+`replySuggestion` and reads that thread; the reply job reads the note's
+opening comment through the edit's `pattern_thread_id`, so the model still
+sees the note's reasoning. `review_comments.suggestion_id` and everything
+that special-cased it went: addComment's edit check, the per-edit transcript
+filter, the clear and scene-delete comment deletes, the MCP
+`reply_in_thread` `suggestionId` argument and `aboutEditId`, the
+`noteEditId` scope and the `suggestionId` on reply jobs (the job key is
+`reply:<threadId>`). Since 0144 was unreleased, 0144 to 0147 were deleted
+and regenerated in order from the schema, so the column is never created
+and 0145 to 0147 came out byte-identical (all six were later folded into 0148); the end state matches the old one
+minus the column. Clear review notes and scene delete needed no new rule: the
+edit's thread is on the edit's scene, so it goes with the edit, and a reply
+since the page loaded keeps both (#2324 in the new shape); the #2341 guard
+for a note on a trashed scene was dropped because the note no longer holds
+the edit's words. The lock-order test's new "discuss a pass edit" step found
+that a suggestion thread's insert locked the story before the scene
+(through its foreign keys), against a purge's scenes-then-story order; the
+insert now takes KEY SHARE on the scene first (this also covered standalone
+suggestions). Also: a second `reply_in_thread` in one in-app run is refused
+under the thread lock (#2368), the failure notice's "wording changed" is read
+from `revised_for_comment_id` so an earlier attempt's revision counts
+(#2369), a reply job that ends on an error a retry would repeat settles with
+its reason (#2367), the story mode strip says the Assistant is answering
+in the review, linked there (#2366), and a reply that may revise a pending
+edit gets the story's style sheet itself (`styleSheetLine`, chat wording),
+closing the gap #2370 left for this lane. The PR review (#2382, #2383) also
+had the guided pass hide Retract on an edit's opening question once someone
+else has written there (deleteComment refuses it), cut the note's opening
+comment in the reply turn at 1000 characters, and fixed the lock-order and
+clearing paragraph of the design doc, which still described the old shape.
+
+Lows from staging review round 4 (2026-12-09,
+`fix/copyedit-round4-lows` into `staging/assistant-copyedit`, #2370 to
+#2377). The pattern pass's apply stage sends the language rule but not the
+style sheet, so one line (`styleSheetOverrideLine`) now says a style-sheet
+spelling the pattern names beats the regional spelling; the same gap in the
+review-reply turn is left to the lane reworking replies. A fact query label
+the model put in bold or italics is read (`QUERY_OPENING` takes the markers
+on both sides, paired or not, but a closing one only straight after the
+label, so emphasis opening the text stays). A queries-only pass is
+shown only the open queries as its earlier notes (any comment opening with
+"Query", wider than the labels, so a loosely labelled one still counts;
+`priorForPass`, applied
+before the notes budget and again in the builder), so a pending typo edit no
+longer keeps a query off that sentence; it is also no longer offered
+`propose_scene_split` or `suggest_entity`. The running-job label says "fact
+queries" like the checkbox. On the review page and in the guided pass, a
+withdrawn follow-up is marked Withdrawn with a line saying why, and a
+turned-down follow-up waiting on the edit it follows says to accept that edit
+again (a new `followedNotAccepted` flag on the listed suggestion, computed
+beside `reopenable` so the two cannot disagree); the MCP pass card no longer
+counts a withdrawn one as decided. A guided pass open in another tab no
+longer strands a reopened edit as Accepted: the pass remembers which of its
+accepts the page data has shown decided (`landed`) and drops an edit from
+`done` only when the data later shows it pending, so a reload still in flight
+from before the accept cannot requeue it (`reconcilePassDone`). Left over:
+when the reload after an accept fails, a reopen elsewhere before the next
+good reload still shows as Accepted until the pass is restarted. Undo and
+Reopen refusals on a review page card show on the card, not at the page top.
+`list_review_notes` lists what was proposed for a rejected loose edit, never
+the writer's wording, and flags a withdrawn one.
+
+Lows from staging review round 3 (2026-12-09,
+`fix/copyedit-round3-lows` into `staging/assistant-copyedit`, #2349 to
+#2355). A check now drops first-person narration too when point-of-view
+slips are left alone: a narrator who knows another character's thoughts is
+such a slip, so the check would have been told both to flag it and to leave
+it. The style sheet field lost its maxlength, which cut a long paste in
+silence; the server already refuses an over-long sheet and the field keeps
+the text, and the hint now counts the characters used, measured as the
+server measures them. No new counter primitive was added; the count sits in
+the field's hint. The review window mentions the cross-scene pass only above
+scene level (a chapter of one scene still mentions it; the window does not
+know the count). Staging a follow-up now takes KEY SHARE on the followed
+edit before its insert takes the pattern note's foreign-key lock, the order
+Clear review notes locks them in; the lock-order test gained a "stage a
+follow-up" step, which found the cycle before the fix. A reopen now checks
+for an overlapping waiting edit inside its transaction under the scene's
+revision lock (the one staging, accepting and saving take), against the
+body read under it. `get_review_note` marks a withdrawn follow-up with
+`withdrawn: true` (the flag sits on `SuggestionView`, from
+`listSuggestions`), and `list_review_notes` counts withdrawn follow-ups apart
+from rejected ones. A reopen whose scene went to the trash while it waited
+for the lock is refused.
+
+Review-thread replies, staging review round 3 (2026-12-09,
+`fix/copyedit-round3-replies` into `staging/assistant-copyedit`, #2345 to
+#2348, #2361). The Assistant never answered a reply on its own standalone edit:
+`checkReviewReplyTarget` wanted the thread's first comment to be the
+Assistant's, but an edit's thread is created empty by the card's first
+reply, so the writer's comment is first. The check now uses `isOwnThread`,
+the same test `reply_in_thread` applies, so the two can no longer disagree;
+the route test posts through the real `replySuggestion` action rather than
+seeding an Assistant comment. A run that posted nothing (no reply and no
+prose, or prose over the comment limit) completed normally and the card
+said "Answered"; `answerReviewThread` now reports `nothing` and `too_long`
+(with whether the edit's wording changed), and the worker settles those and
+`missing` as failed with a reason, with a notice except for `missing` (the
+thread, its scene or the story is gone or in the trash). Retrying too-long prose was considered
+and dropped: the retry would ask the same model the same thing. The in-app
+`update_suggestion` revises once per writer comment it answers, so a retry
+after a revision and a transient error cannot reword the edit again; this
+also stops a second revision in one run, which matches the rule an app
+follows. A first version compared `revised_at` with the answered comment's
+time, but review found (#2361) that it refused the next run when the writer
+wrote again while an answer was still working and that answer then revised.
+Migration 0148 adds `review_suggestions.revised_for_comment_id`, set by
+`updateAssistantSuggestion` under the row lock, and only a revision for the
+same comment is refused. It has no foreign key: a cleared comment leaves an
+id that matches nothing. Not done: the help article's line on Assistant answers
+does not yet say a failed answer shows why on its card (left to the lane
+that owns `reviewing.md`).
+
+Book series, review round 3 fixes (2026-12-08, `fix/series-review-3`). The
+arc job wrote a per-book arc for every series book before the character's
+last appearance, though a book only goes without the universe arc when that
+arc reads a later book of its series; with sampling the universe arc can
+stop short of the last appearance, so those extra per-book requests bought
+nothing. Books now qualify only before the last book of the series the
+universe arc request reads (`booksBeforeLastRead` over its sampled
+`storyIds`), in the job, the Plan page and so the context alike. The rows
+for books that no longer qualify are deleted only after the new universe arc
+is stored: the context checks the stored universe arc's stories too, so a
+run that failed or hit the cap in between left such a book with no arc. The
+`search_passages` description no longer assumes a focus book (MCP has none),
+and the MCP prompt frame tells clients to pass storyId and beforeStoryId for
+a book. get_entity's storyId and beforeStoryId refuse a story the Assistant
+is off for; the universe page's Add refuses a story trashed meanwhile; the
+library finds series through the writer's universes, so
+`series_universe_idx` serves it. Help wording for restore after a reorder
+and for where the Series section is was corrected.
+
+Book series, review round 2 fixes (2026-12-08, `fix/series-review-2`). The
+story Details Series picker is gone: Details now shows the story's place read
+only ("Book N of <series>", nothing when in no series) with a link to the
+universe's Series section, where adding, removing and ordering happen. Three
+review rounds running found a medium in the picker: first it saved on every
+change (a closed select fires a change per arrow key, so A, B, A put the
+story at the end of A), then it had no guard against a stale page, then the
+fix (a Save series button posting the series it showed, 409 on a stale save)
+let an unsaved pick snap back whenever another Details field autosaved and
+reloaded the page data. One place to change series, with the guarded forms
+the universe page already has, is simpler than keeping a second picker
+correct beside an autosaving form.
+`tests/integration/lock-order.test.ts` now seeds two series (the story and a
+second story in one) and checks the series writes against every other
+operation, with the move and the reorder among the racers and a check that
+no two books share a place. In an in-app session on a book, `search_passages` with no series
+arguments leaves out the later books (`canonFor`), as `get_entity` does; MCP
+still searches the whole universe. `find_appearances` results carry the
+series place. The standalone-stories universe holds no series: its Series
+section and the Details field are hidden and the series module refuses it.
+
+Book series, review round 1 fixes (2026-12-08, #2314). Adding a story to a
+series is guarded against a stale list, the database enforces that a story's
+series is in its own universe (one composite key; a second key made a series
+delete depend on trigger order) and that a story in a series has a position,
+`search_passages` results carry their series place, and the universe and
+account purges lock before listing so a row written alongside them is purged
+too.
+
+Book series, export (2026-12-08, `feat/series-export-import`, #2285, #2290). Export
+only: a universe export writes one markdown file per series (title and
+description) under `series/`, and each story.md names its series, its reading
+number and `series-file`, the series file's path relative to the universe
+folder (a single-story export has no series file, so it leaves that out).
+Story import ignores the series front matter by Mads's decision: a story
+comes in outside any series, even when the universe has a series of that
+name, and the writer adds it on the universe page.
+
+Book series, writer UI (2026-12-08, `feat/series-writer-ui`, #2282, #2292).
+The universe page's Series section creates, renames, describes and deletes
+series and orders their stories with Move up and Move down buttons rather
+than drag and drop, which keeps it keyboard and screen reader friendly with
+no new dependency. Adding and removing a story post the series the page
+showed, so a story moved in another tab is refused rather than moved twice.
+The story Details page has a Series field, and the library groups a
+universe's stories by series.
+
+Book series, data model (2026-12-08, `feat/series-data-model`, #2281, #2288).
+A `series` table inside one universe, with no slug (public URLs use the id)
+and no trash (deleting a series leaves its stories in the universe). A
+story's series is enforced by a composite key (series_id, universe_id), so a
+story can only be in a series of its own universe. `position_in_series` is a
+sort key with gaps allowed; the reading number is a story's rank among the
+series' live stories, so trashing or restoring a story renumbers nothing.
+Every series write takes its locks in one order, matching restoreStory and
+the purges: the account row, the universe row (both shared), the series rows
+in id order, then the story rows, so a move and a reorder take turns instead
+of deadlocking.
+
+Book series, per-book character arcs (2026-12-08, `feat/series-book-arcs`,
+#2300). Mads chose per-book summaries for #2300; the Assistant-written text
+that spans the universe is the character arc (the one-line entity summary is
+the writer's own field), so the per-book text is an arc:
+`character_book_arcs`, one row per character and book. The request is the
+universe arc's with `canonFor` (everything but the later books of the book's
+series, matching `universeSkeleton` and `IndexScope`). The arc job writes a
+per-book arc for every live, read book that comes before the character's last
+appearance in its series (`booksBeforeLastAppearance` over every story they
+appear in, not only the sampled scenes, so sampling never skips a book, and a
+book between two appearances counts; a request already answered in the run is
+reused), per-book arcs before the universe arc so a retry skips
+the current ones by hash, and deletes rows that no longer apply. The arc
+choice moved from `buildScopeEntities` to `arcsInScope` so `get_entity`
+(which now returns the arc, with an optional `storyId`) gives the same arc as
+context; in an in-app story session the focus story decides. A declined,
+cut-off or empty per-book reply skips that book (reported as `skippedBooks`)
+rather than failing the job before the universe arc. A per-book arc
+is used only where the universe arc is not given, so a row left over after a
+series change never replaces an arc that is fine for the book. Every book's
+request is built in memory from one read of the character's scenes
+(`bookArcRequests`, `canonForBook`), so the Plan page does not scan once per
+book. The Plan page's out-of-date mark also covers a missing, out-of-date or
+left-over per-book arc, so a series change that leaves the universe arc current still asks for a
+refresh. An out-of-date per-book arc is sent labelled, like the universe arc,
+unless a story it read is muted or gone or is now a later book than the focus
+(a reorder); then the book has no arc until a refresh. A story-scoped enrich
+was checked and reads only the focus story, so it needed no change. No new UI:
+the Plan page still shows the universe arc only.
+
+Book series, Assistant lane (2026-12-08, `feat/series-assistant`, #2283).
+One reading order (`storyReadingOrder`) for every universe-wide Assistant
+read; with no series it is the old creation order, so no stored fingerprint
+changed. Book N's context drops the later books of its series from the
+backbone and drops an arc that read one; review related passages search with
+`canonFor`. The read tools still reach later books (the writer may ask about
+them on purpose); the frame and tool texts carry the rule, and
+`search_passages` gained `seriesId` and `beforeStoryId`. `positionInSeries`
+left `list_stories` for `series.number` (it was a raw sort key nothing set).
+Deferred: a series context chip (#1172) and per-book arcs (since built, #2300).
+
+Book series on public pages and Browse (2026-12-08, `feat/series-public`,
+#2284). The series page (`/@handle/series/<id>`, no slug) is `publicShelf`
+scoped to the series and ordered by `position_in_series`, so it shows exactly
+the books the shelf shows (public, current edition, not taken down) and
+numbers them among those alone; an unlisted, private or unpublished book leaves
+no gap. The title and description are live, like a universe's name. A story
+page gets "Book N of" and previous and next links only when the story is one of
+those books, so an unlisted story names no series. Browse cards count the same
+way in SQL (`SERIES_NUMBER` in `browse.ts`); a story removed from Browse still
+counts, since it stays on the series page.
+OpenDocument import (2026-12-08, `feat/odt-import`, #2279, review fixes
+#2293-#2297). `.odt` goes through the same document path as Word and EPUB
+(worker thread, zip guards, the 10 MB XML cap, Turndown, detectStructure). No
+dependency was added: mammoth is Word-only, and the XML is read by a small
+reader in `import-odt.ts` that refuses a document type declaration, decodes only
+the five XML entities and character references, caps nesting at 256 and
+namespace declarations at 2000 (each declaring element copies the scope), and
+maps prefixes by namespace URI. Style resolution is memoised per style, since a
+chain resolved per span was quadratic. Formatting is emitted as nested open
+tags rather than per run, because LibreOffice splits text into many identical
+automatic styles and sibling `<em>`/`<strong>` gave stray asterisks (the Word
+path still has that, #2298). The review's real LibreOffice files drove the list
+rules: a list item holding a heading (Word's numbered headings) is written
+outside the list, and an item holding only a nested list continues the item
+before it. Embedded objects keep only an `ObjectReplacements/` metafile, so
+those are skipped and pictures are named by their sniffed type; the preview
+counts what was left out. Footnotes are appended as a list, as mammoth does.
+Not handled: flat `.fodt`, `text:c` space counts (a run of spaces becomes one),
+italic switched off inside an italic paragraph, and a change of emphasis inside a
+word with no space (markdown cannot say "**a*b****c*" cleanly).
+
+Reopen and undo, staging review round 2 (2026-12-08,
+`fix/copyedit-round2-reopen` into `staging/assistant-copyedit`, #2317 to
+#2320, #2324, #2326, #2327). The follow-ups an undo rejected blocked a later
+re-read and could be reopened on their own. Telling them apart needed a
+marker. A first version read a null `decided_by_user_id` on a rejected
+follow-up as withdrawn, avoiding a migration, but an implicit marker like
+that misreads rows from other paths, older rows and future code that
+rejects without a user, so migration 0148 adds an explicit
+`review_suggestions.withdrawn_at`, stamped by the undo and cleared by any
+later decision, and `withdrawnFollowUp` names the rule in one place. The
+app's unique follow-up index learned the same rule in that migration. The
+re-read's in-process memory was keyed by edit and wording, so an accept
+after an undo and a reopen hit it; it now includes the landing revision.
+Reopening the follow-ups with their edit was considered and dropped: they
+build on wording that a reopened edit does not have until it is accepted
+again. For the edit discussions lost on Clear review notes, deleting the
+comments outright would have dropped words posted after the page loaded, so
+an edit with such a comment stays, and only the comments of an edit that
+goes are deleted with it; deleting a scene for good does the same, and the
+trash needed nothing. The lock-order harness gained suggestion rows (made
+only by the two operations' prepare steps, under fixed ids) and found the
+undo and clear pair before the fix. Not done: a review page card for a
+follow-up that can no longer be reopened says nothing about why; it simply
+has no Reopen button. Review of the PR found three more (#2341 to #2343):
+Clear review notes deleted the comments of an edit whose note sat on a
+trashed scene, so it now keeps such an edit; and a comment on a pass edit
+locked the note thread before its foreign key locked the edit, the reverse
+of Clear review notes (a deadlock the harness reproduced once it had that
+step), so the comment now locks the edit first, as deleting a scene for
+good now locks its suggestions first.
+
+Review replies, staging review round 2 (2026-12-08,
+`fix/copyedit-round2-replies` into `staging/assistant-copyedit`, #2321,
+#2322, #2323, #2325, #2337, #2338). The reply form skipped the request for a second
+question while the first answer was in flight, because one busy flag covered
+the whole job; it now sends every question (the server coalesces with 409)
+and counts requests in flight, so "is replying..." stays until each has
+settled, and the tracked jobs still cover answers asked for before a reload.
+An e2e spec in `pattern-pass.spec.ts` covers it with stubbed job ids. The
+question a run answers is now the owner's newest comment, not anyone's, and
+whether a run answered is judged by `answers_comment_id`, not by the
+thread-wide count of Assistant comments, which another edit's answer could
+raise. A question that joins a waiting answer (409) no longer flashes an
+"Already running" card: `startReviewReply` marks 409 quiet, and `launchJob`
+still picks up the running job. The endpoint now runs a light check
+(`checkReviewReplyTarget`: thread of this story, opened by the Assistant,
+edit of this note, scene not in the trash) instead of
+building the whole turn; `prepareReviewReply` runs the same check first, so
+the rules live in one place. No component test layer was added: the repo has
+none, so the client path is covered end to end.
+
+Copy editing prompt fixes from staging review round 2 (2026-12-08,
+`fix/copyedit-round2-prompts` into `staging/assistant-copyedit`, #2328 to
+#2333, #2335). The style sheet no longer turns every dash lookalike into a hyphen:
+a lone dash or a pair keeps what was typed, so an entry about en dashes
+reaches the model with its en dash, and only a run of three or more (counting
+invisible characters between them) is spaced out as hyphens, which keeps a
+sheet from forging its fence. The wide dashes (two-em, three-em, double
+hyphen) read as a rule alone, so the sheet always turns them into hyphens.
+Dashed box-drawing lines now count as dash lookalikes, and the blank fillers
+(Hangul fillers, the blank Braille pattern) as invisible characters, in both
+the sheet and the notes. The habit notes keep the stricter rule (every
+lookalike becomes a hyphen), since nothing in them needs the exact dash. A
+queries-only first look is told to leave no notes when there is nothing to
+query, in place of the invitation to praise a strong scene. A General notes
+review no longer counts as overlapping a Fact queries review, which it does
+not cover. A queries-only run leaves the reasons setting out of its settings
+key, as its prompt states no reasons. The review window names fact queries
+in its full copyedit summary when they are ticked, and the help says a
+Fact-queries-only review skips the house style, habits and style sheet too.
+
+Reopen and undo, staging review round 1 (2026-12-08,
+`fix/copyedit-round1-reopen` into `staging/assistant-copyedit`, #2309, #2311).
+Placing accepted edits from their landings cost one full comparison per
+accept against the page's shared budget, so a page with many accepts in an
+edited scene left pending edits and comments unchecked. Accepted edits now
+have a mapper of their own (a fifth of the page's budget), and a landing is
+mapped onto the scene's latest landing first and from there onto the current
+text, so most accepts cost a small comparison and the scene one large one; a
+direct comparison is the fallback, then the base revision when the page
+compared it already. The shared mapper prepares pending edits first. Undo now
+keeps the landing, which marks an edit as put back, so any such edit can be
+reopened from its card (the alternative, a confirmation before Undo, was
+dropped as less consistent with the pass). Migration 0148 adds
+`review_suggestions.proposed_replacement`, the proposal kept while the
+writer's own wording is in the text, so a reopen offers the proposal again. A
+first version read this from the landing revision's history note instead,
+avoiding the migration, but that made UI text into data. Reopening is
+refused while another pending
+edit overlaps the same span. Undo rejects pending follow-ups, and
+`createSuggestion` checks under the scene lock that the followed edit is
+still accepted and has no follow-up yet. `changeOverTyping` now lets typing
+touch the change, as the server does, while the characters beside it are
+unchanged. Wording from the review page's forms is turned to \n line breaks.
+The refusal of rejects on a trashed scene stays, documented in
+`assistant.md`. Deferred: pending follow-ups of an edit given new wording
+stay as they are.
+
+Discussing a pass edit with the Assistant (2026-12-08,
+`feat/discuss-pass-edit` into `staging/assistant-copyedit`, #2275). Every
+Assistant reply in a review thread now runs as a background job (decided by
+Mads on the issue), so a slow local model no longer holds a web request open:
+queue `assistant-reply`, grouped by writer, with its own per-queue
+concurrency so a reply does not wait behind the writer's running review. It
+is keyed per conversation (`reply:<threadId>:<suggestionId or note>`) under
+pg-boss's `stately` policy (one job per state per key): the first review kept
+one job per thread under `exclusive`, which turned away a question about
+another edit, or a second question while the first was being answered, and
+left it unanswered. Now a question written during an answer queues one
+follow-up, and one written while that waits joins it. The route checks the thread and
+edit first, so a refusal still reaches the page, then queues; the page
+follows the job through the activity center and `job-status`, and reads the
+threads again when a reply job of the story settles (also one resumed after a
+reload), which leaves the pass's current step where it was. The job runs
+under a job spend meter like the other Assistant jobs; a cap that stops it
+after it revised the edit says the wording changed. Each answer records the
+newest writer comment of its conversation the run read
+(`review_comments.answers_comment_id`), and a run whose newest writer comment
+is already answered posts nothing. That covers both a retry after an attempt
+that answered and a follow-up queued for a question the running answer had
+already read; the first try compared timestamps with the job's queue time,
+which could answer the same question twice. It touches nothing but the thread and the
+pending edit under discussion: `update_suggestion` already refuses a decided
+edit under the row lock, and the seen stamp refuses an accept of wording the
+writer never read. A pattern note is one thread with many edits, so
+`review_comments.suggestion_id` (added with the marker above, both
+nullable; `on delete set null`) says which edit a comment is about; the reply request may name one
+(`suggestionId`, checked against the note), and the run then sees that edit,
+its reason and status, the note, and only the comments about it. Over MCP,
+`reply_in_thread` takes the same optional `suggestionId`, `get_review_note`
+marks such comments `aboutEditId`, and a writer's comment about an edit in
+its note counts as answering in that edit's discussion. In the pass,
+**Discuss** opens a reply box under the current change or an earlier one
+opened from the list; the conversation shows under the change, and on the
+review page the note's card shows those comments marked "About one of the
+edits". A finished reply is not a notification (it shows in the thread); one
+that could not be written (an endpoint failure, the spend cap) is an
+`assistant_reply` notice, a new kind so that muting replies from reviewers
+does not hide it (the kind is a text enum, so no migration).
+
+Copy editing fixes from staging review round 1 (2026-12-08,
+`fix/copyedit-round1-prompts` into `staging/assistant-copyedit`, #2306,
+#2307, #2308, #2310). A check's house-style line now drops the tense whose
+slips the writer left alone, and third-limited narration when point-of-view
+slips (head-hopping) are left alone, rather than telling the model both to
+flag and to leave them; first person and other narration are still checked.
+The style sheet line says it overrides the regional spelling for the words it lists (one clause, not a second line,
+since the model is slow and local), so an en-US story with "grey, not gray"
+no longer flags both. For release notes: `list_stories` no longer returns
+`universeStyleSheet`; each story gives its own `styleSheet`, and the
+universe's comes once from `list_universes`. The style sheet entry earlier
+said the sheet reached every surface the preferences reach: pattern fixes,
+the re-read and review-thread replies do not carry it, and that is now
+documented rather than adding the sheet to three more prompts. `splitQuery`
+takes only spaces and tabs after the label, so a list on the next line keeps
+its first marker. The account web search hint and help now say a review with
+Fact queries may search in any universe (#2274), and the queries-only MCP
+tool set moved into the "one toolbox" exceptions list.
+
+Reopening an accepted edit (2026-12-08, `feat/reopen-pass-edits` into
+`staging/assistant-copyedit`, #2270). An accept now records where it landed:
+`review_suggestions.applied_revision_id` (the `suggestion` revision it wrote,
+`on delete set null`) and `applied_start` (the offset of the replacement in
+that revision). The issue proposed only the revision id; the offset was added
+because the accept's anchor cannot be worked out again from the revision
+alone without guessing between repeats of the same words. `recordRevision`
+returns the id of a revision it inserts for that. `reviseAcceptedSuggestion`
+maps the span onto the scene with `placeSuggestion` (which holds it to exactly
+the accepted words) under the accept's lock order, and also refuses when the
+characters touching the span changed, since `placeSuggestion` accepts a span
+that only starts or ends at the mapped edge ("swift" typed on to make
+"swiftest" would otherwise have been undone to "quickest"). Undo makes the
+edit rejected and clears the landing; new wording keeps it accepted and moves
+the landing to the new revision, carrying the same `seen` stamp check as an
+accept so a second change from a stale page is refused. Accepts from before
+the migration stay closed (the issue's simpler option). The revision is
+labelled "Put back the original" or "Changed wording" in scene history, a
+line break a save turned from \r\n into \n still counts as the same edge, and
+every decision (accept, reject, undo, reword, reopen) is refused on a scene in
+the trash. The open editor takes the change through `applyAccepted`: with
+nothing typed waiting it takes the server's text, and over unsaved typing it
+makes the server's change only when the typing is apart from it
+(`changeOverTyping`); otherwise the save check reports the difference. The
+re-read and an app's follow-up place the edit from its landing too
+(`placeAcceptedEdit`), so all three agree. Wording typed in Edit, or in Change
+wording, is kept per edit while the writer works another change. The re-read memo is keyed by the
+wording, so new wording is re-read once, and is skipped when a follow-up to
+the edit already exists (the tool would refuse a second one). Mads also asked,
+the same day, for earlier pass cards to open in place for reading without
+reopening anything, and for a later card to become the current step when
+picked (the step it replaces stays pending); both are in
+`PatternPassCard.svelte`, which took the faded cards out of `PatternPass`, and
+the pass card styles moved to `review.css` so both components share them.
+Reopening a rejected edit and an Undo on accepted cards on the review page
+were decided by Mads the same day. Not done: rewording outside pattern-note
+edits (as for accepts), and reopening from the MCP guided-pass card, which
+keeps decided edits read-only.
+
+Fact queries in the review (2026-12-08, `feat/review-queries`, #2274). A copy
+editor queries what the book's own lore cannot settle, so `queries` became a
+fourth review category rather than more lines on lore: lore stays "does this
+contradict your world", queries are "does this match the real world or the
+published canon". It is opt-in and not part of the full copyedit
+(`COPYEDIT_CATEGORIES`), so `/copyedit`, the whole-story button and the MCP
+`copyedit` prompt send no extra lines to a slow local model. The source label
+is a body prefix ("Query (real world):", "Query (canon):"), following the
+"Pattern note (...):" precedent, rather than a column: it needs no migration,
+survives export as plain text and reads the same over MCP; the review card
+turns it into a pill. The canon line only appears in an established universe.
+Web search was not given a new network path. Mads decided that a pass with
+queries may use the existing provider search in any universe, so the scene
+pass flags `factQueries` and `webSearchAllowed` drops only the
+established-universe check for it; a mixed pass searches for all its
+categories under the same opt-in rather than splitting queries into a request
+of their own. A queries-only pass is offered no edit tools. A queries pass
+keeps the world tiers but skips related passages, which only serve
+continuity.
+
+House style: numbers, dashes and ellipses (2026-12-08,
+`feat/house-style-marks`, #2273). Three more `HOUSE_STYLE` choices, stored as
+new keys in the existing jsonb object (no migration): numbers (spell out up to
+one hundred, spell out in dialogue only, numerals), the dash for breaks and
+interrupted speech (closed em dash, spaced en dash) and ellipses (three dots,
+three spaced dots, one ellipsis character). Unset still means infer from the
+prose. `houseStyleLine` states them like the others, so every prompt that
+already carried the house style (review, copyedit, drafts, `/write`, pattern
+fixes, review-thread replies, the chat frame, the MCP prompts and
+`list_stories`) picks them up; the pattern survey looks for habits, not house
+style, and still does not carry it. The option labels describe the marks in
+words, since the source stays ASCII. With a number style set, the
+copyedit's in-scene consistency line (#2272) defers to it. A free-text
+"another mark" for interrupted speech, mentioned in the issue, was left out:
+unset already means follow the prose.
+
+Style sheet (#2271, 2026-12-08, `feat/style-sheet` into
+`staging/assistant-copyedit`, migration 0148). A writer-authored list of word
+decisions (spellings of names and coined terms, hyphenation and compounds,
+capitalization, variant spellings), stored as markdown in `style_sheet` on
+universes and stories and capped at 2,000 characters each (`MAX_STYLE_SHEET`),
+so the two together stay about 1,000 tokens of each review request (Mads runs
+a slow local model). It rides on
+`PreferenceSetting` (`styleSheet`) rather than a separate read, so every
+place that already passes the preferences (the review and copyedit passes
+that read wording, the pattern survey, the MCP prompts that build on the same
+builders, the chat's story frame, `list_stories` and `list_universes`) gets it
+without new plumbing, and the review estimate counts it through
+`reviewPreferenceText`. A story's sheet adds to the universe's (Mads decided,
+2026-12-08, since a series shares coined terms): both texts go to the prompt,
+the universe's first, with one line saying the story's entry wins where they
+disagree. Parsing and merging entries was not attempted; a model reads two
+short lists fine. The first version replaced the universe's sheet, as the
+notes do. It joins the review run's settings key only
+when set, so runs keyed before it keep their key. The pattern survey is told
+that a term written against the sheet in several scenes counts as a pattern,
+though the survey otherwise skips spelling; its report rule says so too. The editor is its own settings
+section beside Assistant preferences, shown under the same condition, with
+one autosaving textarea. Export writes `style-sheet` in story.md and
+universe.md as one JSON-quoted line, and the story import reads it back.
+Deferred: offering to add an entry when the writer accepts a consistency fix;
+drafts and `/write` do not get the sheet yet.
+
+Copyedit checks the review prompts did not name (2026-12-08,
+`feat/copyedit-checks`, #2272). The exhaustive category lines in
+`llm/prompts/review.ts` gained one short line each for the checks a fiction
+copyedit expects: dialogue punctuation and consistency of hyphenation,
+capitalization and number style (mechanics); unclear pronouns and speakers
+folded into the existing pacing and clarity line, plus tense slips and
+point-of-view slips (prose); physical continuity within a scene (lore). Tense
+and point of view are checked against what the narration or scene has
+established, so they run without a house-style tense or narration; the
+house-style line still sharpens them when set; the point-of-view line is
+dropped when the house style sets third person omniscient, which moves
+between heads on purpose. Point-of-view slips, tense slips and dialogue
+punctuation became habit switches beside the seven (new keys in the
+existing jsonb object, so no migration); the form, export lines, the
+leave-alone line and the MCP prompts pick them up from `HABIT_CHECKS` and
+`HABIT_PHRASES`. Lines were kept short for slow local models. The pattern
+survey's kinds were left alone: these are one-off slips rather than habits
+that repeat, and the survey already excludes grammar. The sparing general
+review was not given the new list either; it stays a few high-value notes.
+
+v4.3.0 sync with 4.2.2 (2026-12-08, `chore/v4-3-sync-4-2-2`, #2248). Merging
+main brought the new account sidebar, the Usage and Activity pages and the
+search-index flow into the voice branch. Both sides had changed how the
+account page asks before leaving unsaved changes: main kept a
+`holdsLeaving` in AccountAssistant and reworded its same-path rule, while
+the voice branch had moved it into one page-level `leaveGuard` (in
+`#lib/saved-form.svelte`) over each section's `leaveState`. The page-level
+guard was kept, since Voice relies on it and it already had the same-path
+rule; only its comment changed now that the usage pages live on Usage.
+For #2248, Voice is a `SettingsNavItem` under Workspace after Assistant,
+with no "On this page" list (it is one form), and it gained the page head
+the other sections have, with the help link in the lede instead of a group
+heading that repeated it. The Usage page has a third source, Voice, read
+from `speech_usage` (`recentSpeechUsage`) in characters, each row at the
+cost stored on it; the cost phrase logic was pulled out of
+`usageTotalPhrase` into `costTotalPhrase` so both share it. The Voice page
+keeps its "this month so far" line under the spend cap, since the cap counts
+the calendar month and Usage the last 30 days, and links to Usage for the
+list, as Assistant does.
+
+v4.3.0 follow-up (2026-12-06, `fix/v4-3-2134`, #2134). The "Start not
+confirmed" card now looks for a running job of the same kind over the same
+scope (`sameScope`), so a job running elsewhere no longer hides it. A
+missing chapter means the whole story, so a story review and a chapter
+review do not stand for each other, and the mode counts (a continuity check
+is not a full review). Only a job over a universe, which the jobs list
+gives without a story or chapter, matches a start naming a story in it.
+Treating any missing id as a wildcard was tried first and dropped in
+review. The second point of #2134 (the player keeping its first
+service voice after a refused chunk) was checked and is not a bug:
+`serverSpeechBackend` replaces its voice with the refreshed one on the 409
+retry, which a unit test already covers.
+
+v4.3.0 final low fixes (2026-12-06, `fix/v4-3-final-lows`, #2128 #2129
+#2130 #2131 #2132). Listening now detaches the browser's cancel before the
+usage is settled when the reply will be saved (`onAnswered`, as narration
+does), so a cancel during the settle no longer loses a paid reply. A
+narration whose story or chapter was deleted before the job started settles
+as failed with the deleted reason instead of finishing empty, and one whose
+scenes were all deleted while it ran says so rather than "narrated
+already". Narration reads the key-free voice config before each chunk, so a
+lower cap, a price change or a removed key applies at the next paragraph
+rather than the next scene, and checks the scene is not in the trash before
+each chunk and after its last one (a trashed scene saves without a
+foreign-key failure). For the overlap between a post-expiry read and the
+pg-boss retry, shortening the read was chosen over a lock: once the queue
+ends the run (expiry, shutdown) a reply already arriving may take 45 seconds
+more (`STOPPED_READ_MS`), under the queue's 60-second first retry delay,
+which a test pins. A writer's Stop is not retried, so it keeps the full read
+(applying the limit there too was tried first and dropped in review: it
+lost slow replies already paid for). The
+player model gained `lookupFailed`, so a failed voice lookup in a browser
+with voices says so; a removed service voice leaves the voice list; and an
+ok start reply that cannot be read picks up the job from the jobs list
+rather than reporting a lost connection, and shows a "Start not confirmed"
+card when no job of that kind is running.
+
+v4.3.0 review round 4 fixes (2026-12-06, `fix/v4-3-review-r4`, #2123
+#2124 #2125 #2126). Narration named the missing piece rather than asking
+for a voice service when only the key or the base URL was missing (two
+messages, told apart by the base URL now carried on the resolved settings).
+For the spend cap, pricing rows saved with no price at the current price
+was tried first and dropped in review: it charges characters read on an
+earlier (perhaps free) service at the new service's price, so 500k
+characters on a local server would fill a $20 ElevenLabs cap at once. The
+rule kept is that the cap counts only spend made while a price was set, and
+the account page and help now say so. Narration stopped or expired
+mid-reply used to drop a reply already paid for: the job signal now aborts
+the request only until the service answers (`speakChunk` calls
+`onAnswered` before settling the usage, so a Stop during the settle does
+not cut the paid body), and the reply is read whole under its own idle
+timer and the shared 10-minute background deadline per chunk
+(`DRAIN_DEADLINE_MS`), saved, and the run stops on its next check. A small
+local reader was used rather than `keepWhole`, which only applies its
+deadline after the listener cancels and has no failure callback to await.
+Polish: a scene deleted before or during its turn leaves the progress
+total instead of counting as done; POST refuses an empty scope and the
+worker says "no text" rather than "narrated already" for a run whose
+scope had none when it began (an `empty` flag, not the final count, which
+also drops when every scene is deleted mid-run). In the player model, Next and Previous while paused now stay
+paused at the new paragraph (Play starts it), `canStop` decides when Stop
+is offered (also idle past paragraph 1 and failed), and a `noVoice` flag
+covers a browser with no voices whose service lookup failed or found
+nothing (the `serviceVoice` event says whether the lookup failed, so the
+component holds no flag; Play does nothing and the player says why). The slow-save and
+empty notes moved into a polite live region, and the listen e2e `settle()`
+waits for the editor's save indicator instead of a fixed 500 ms.
+
+v4.3.0 scene player state model (2026-12-06, `fix/v4-3-player-model`,
+#2111 #2114, part of #2110). Three review rounds running found a medium bug
+in the player's controls (#2088 Play reading unsaved text, #2100 Stop
+ignored during the save wait, #2111 a voice switch rewinding to paragraph
+1). Each came from control state spread over `ScenePlayer.svelte` (a
+`saving` flag, a `presses` counter, a `closed` flag, an await in `play()`)
+on top of the pure paragraph queue, so every fix patched one ordering and
+left the next. The queue in `src/lib/speech-queue.ts` became the whole
+player model instead: statuses loading, idle, saving, starting, playing,
+paused, failed and closed, the position, the chosen voice family and a
+turn, with every control and every answer (save landed, save slow, text
+read in, paragraph ended or failed, service voice looked up) as an event,
+and the side effects (unlock, flush the save, read the text in, speak,
+pause, resume, cancel) as data the runner carries out. The component now
+only dispatches and shows state. Rules picked: a service/device switch
+while reading or paused stops at the current paragraph and the next Play
+uses the new voice (simpler than continuing at once, which would need a
+fresh save wait from a select change); a switch to a device voice during
+the save wait starts at once, since a device voice needs no save; the save
+wait no longer runs out after five seconds, it only shows a note, so a
+paragraph is never asked for while the save holding it is in flight (the
+first bullet of #2110). The unit suite is table-driven over event
+sequences, with a "Stop wins from every status" table and an exhaustive
+walk over every four-event sequence checking invariants (one speak per
+step, speak only while playing and at the current turn). Also: a non-OK
+`/api/speech` reply now throws in `loadPlayerVoice`, so a 500 or 401 during
+the 409 refresh keeps the refusal instead of reading as "voice removed".
+From the review of that PR: Play from stopped carries the paragraph count of
+the editor's text, so Next and Previous work during the save wait even on the
+first Play after opening (the count is checked again once the save lands); a
+backend that throws turns into a paragraph failure; a device voice picked
+while the service voice is being looked up is kept; and the event walk also
+checks that the service voice reads nothing in before that turn's save
+landed and that a mid-reading switch keeps the place.
+
+v4.3.0 review round 3 fixes (2026-12-06, `fix/v4-3-review-r3`, #2112, #2113,
+#2115 to #2118, part of #2110). A spend cap with no price now refuses in
+`reserveSpeech` (listening answers 402 `no-price`, Test connection reads no
+sample) and makes narration unavailable, instead of silently not applying;
+changing service or server clears the price, so this is the case it guards.
+Releasing the reservation of a listener who left before the reply headers was
+weighed and not done: the request has reached the service by then, which may
+bill it, so the row stays and the help says such a paragraph is not saved.
+Narration marks a paragraph repeated within a scene as saved (it shares the
+chunk hash and the per-scene unique index), so it is bought once, left out of
+the estimate, and passes on its first reading's request id once; `made`
+counts only inserts. A story or chapter deleted mid-run ends the run as
+`deleted` with its own notice. An unexpected throw from the narrate service is
+retried by pg-boss and the last try settles as failed with a generic reason
+and a notice. Error bodies from the speech adapters are read through
+`readErrorBody`, at most 8 KB, and the connection is closed after. The
+listening abort listener is removed when the reply is refused as well as when
+it is kept; a reply passed straight through still keeps it, because
+cancelling the response body cannot close the connection while a read waits
+on the service (an async iterator queues `return()` behind a pending
+`next()`). Narrate stays focusable with `aria-disabled` while the estimate
+reloads after a 412. `account-voice.spec` signs in as `voice-e2e@example.com`. Follow-up lows from the PR review: a throw after a Stop or an expiry takes the stopped path rather than reporting a failure; `readErrorBody` drops a character the byte limit cuts; the deleted check runs before each paragraph bought (`scopeIsLive`, one query), so a trashed story stops buying within a paragraph; and the Voice page warns under the cap while there is no price, and the switch prompt says the cap stays.
+
+v4.3.0 review round 2 fixes (2026-12-06, `fix/v4-3-review-r2`, #2100 to
+#2107). Play now waits for the save only on a start from idle, and a press
+counter bumped by Stop, Next and Previous makes a Play that was waiting give
+up; Stop is pressable during that wait, and a switch to a device voice during
+it still plays. A chunk the listener leaves partway is no longer thrown away
+once the service has started answering: listening links the request's abort
+to the service connection only until the reply's headers arrive, and
+`keepWhole` reads the rest in the background when the body is cancelled,
+stopping (and closing the connection) past 32 MB or after the speech idle
+timeout, so the spend row, already settled at the headers, matches audio that
+is kept. With saving off, full or no bucket, a cancel still closes the
+connection, since there is nothing to keep. Narration keeps the old
+behaviour: its job signal ends the read. A spend cap of 0 is now a real cap.
+`speechServer` moved to `src/lib/speech-server.ts` so the account form, the
+account save, the scope voices and the hash share one same-server rule: a
+new path on the same host is now another server for the account too, and
+asks before clearing the key and voice. Narration that the queue ends on its
+last attempt notifies the writer. `saveChunk` queues the object's key for the
+deferred object sweep before writing it and takes it off after the row
+lands, which closes the orphan-object gap without a new table. The upgrade
+test now starts from v4.1.0 (139 migrations), and `speech_usage.scene_id`
+got an index (migration 0145).
+
+v4.3.0 review round 1 fixes (2026-12-06, `fix/v4-3-review-r1`, #2085 to
+#2093). The account Voice form now carries a hidden `voiceName` field beside
+the voice select: the select's `data-edits` names both fields, and an edit
+with no control of its name was pruned as gone, which dropped the name and
+showed the "no longer on this form" note at once. The voice list for the
+universe and story pickers moved off `testVoiceConnection` (which reads a
+billed sample on an OpenAI-compatible server) to `listServiceVoices`, which
+shares its setup and error wording but only lists, and the route now wants
+the `x-codex-speech` header. With no spend left on that path, it reads no
+time zone. Play with a service voice waits for the editor's pending
+autosave (at most five seconds, then it plays anyway and a changed
+paragraph stops with the usual note), so the hash the browser sends matches
+the saved scene; it never forces anything beyond the save that was already
+due. Listening resolves the voice without the key first
+(`resolveVoiceIdentity`) and decrypts it only on a saved-audio miss, then
+checks the decrypted settings still give the same voice key. The chunk hash
+now covers the normalised full base URL (`speechServer`), with the version
+bumped to `speech-v3`; audio saved under v2 is no longer found and the
+nightly sweep removes it once unused, which costs a writer one fresh read of
+each paragraph. `speakChunk` frees the reservation when the stop came
+before the request was sent. Narration treats a foreign-key failure on
+saving a chunk as the scene being deleted and moves on. Test connection now
+counts a sample the service took even when its audio was cut off, but an
+abort while reading the sample still frees the reservation (the probe
+throws and cannot say what was sent). The other job start endpoints return
+the job's title as review and narration do, and the scene and chapter draft
+flows use it. A second review pass added: the player is offered the service
+voice whenever a service and address are set, key or not (a miss without a
+key is the existing 400, worded for the missing key); `launchJob` bounds the
+start request with `AbortSignal.timeout` and always answers `onJobId`, so a
+prompt waiting on it can close; Test connection counts every sample sent when
+the probe throws (through a new `onSent` hook on the probe request), unless
+the failure shows nothing was read; the universe and story voice list asks a
+server that needs no key; and the account specs scope their locators to the
+Assistant's endpoint form.
+
+v4.3.0 polish after narration (2026-12-06, `fix/v4-3-lows`, #2069 #2080
+#2081). The Assistant's custom endpoint now explains an egress refusal the
+way the voices do: `advisedHttpRequest` wraps the guarded transport and
+rewrites an `EgressDeniedError` with `egressAdvice` for the refused URL, so
+chat (streamed and buffered), test connection, model discovery and the
+embeddings test all name the host and the admin setting; the chat and the
+synchronous endpoints pass that message through instead of their generic
+fallback. Only the production transport is wrapped, so a test seam's own
+transport is untouched. The job status, list and stop endpoints moved
+from `/api/assistant/` to `/api/jobs`, `/api/jobs/status` and
+`/api/jobs/stop` without the old paths kept, since only the app's own pages
+call them (no MCP tool, no documented API). The job kinds live once in
+`src/lib/job-kinds.ts`. A tab-started job used to carry the page's label
+("Narrating Chapter 2") until the jobs list renamed it to the list's title;
+the review and narration start endpoints now return that title (read back
+through `findRunningAssistantJobs`, so there is one naming rule) and
+`launchJob` labels the card with it. The other job kinds still rename on the
+next list read. Narration got a command palette entry for the open scene's
+chapter and the story, through a shared `narrate-modal` state like find and
+replace.
+
+v4.3.0 narrate a chapter or a story ahead of time (2026-12-06, `feat/tts-narrate`,
+#1758). One job per request iterating the scenes, not a parent fanning out
+per-scene jobs: the saved chunks already make it resumable (a retry, an
+expiry or a second run skips what was saved), the spend cap and the
+saved-audio limit have to stop the whole run at once, and Stop and the
+Background jobs list then deal with one job, as for the chapter draft. The
+cap path was pulled out of listening into `speakChunk` (tts/speak.ts) so both
+reserve, settle and free a request the same way. Progress is written to the
+running job's own `output` row in `pgboss.job` rather than a new table, since
+pg-boss replaces it on settling and the list already reads that table
+directly (pinned by an integration test); no migration. The job also checks
+the voice key and price the writer confirmed, as the search index does, so
+the cost shown is the cost charged. The limit is checked before each chunk
+so nothing is bought that cannot be saved. Deferred: an audiobook export,
+narrating a universe, and a narrate action outside story settings and the
+chapter menu (the command palette, say).
+
+v4.3.0 a voice per universe and story (2026-12-06, `feat/tts-scope-voice`,
+#1757). Stored as `{ voice }` in new `voice_config` columns on universes and
+stories (migration 0144) rather than under `llm_config`, since voice is
+independent of the Assistant and its mute. Resolution is a pure
+`layerVoice` beside the reads (`tts/scope-voice.ts`), story over universe over
+account like `layerModels`, but the whole voice wins rather than per field. A
+service voice remembers its service id, so one left behind when the account
+switches service is passed over to the next usable level (not straight to the
+account, so a universe voice set after the switch still counts), and the
+player shows why. The account's endpoint is stored with the voice and compared too (trailing
+slash and case ignored, a missing one read as the preset's), so a voice id is
+never sent to another server once the writer changes the base URL.
+Picking the stale placeholder or "Type a voice ID" with no id yet saves
+nothing (the action answers `saved: false`) rather than cancelling the
+submit client-side, which would drop a queued resend. A scene whose voice
+became a device voice while a service is connected gets a 409 from the chunk
+endpoint, so the player reads `/api/speech` again. `GET /api/speech` takes
+`?scene=` and the chunk endpoint resolves from the scene's story, so both
+agree and the hash check stays the 409 contract. A device voice choice is a
+name hint matched by name (then voiceURI) once the browser's list settles;
+it overrides the player's remembered pick until the writer picks in the
+player. The settings pickers list voices live through `GET /api/speech/voices`
+(the account's Test connection, not a stored list), with a typed id as the
+fallback; a voice kept from a service the account left shows as its own
+placeholder option, so choosing the inherit option is a change that clears
+it. Missing-key service voices fall back to the device voice with a
+notice, which the account-level default did silently before. The saved-audio
+sweep resolves each story's voice the same way (once per story), so audio
+saved in a story's or universe's voice is kept while that voice is chosen.
+
+v4.3.0 per-writer limit on saved audio (2026-12-06, `feat/tts-saved-audio-cap`,
+#1756). One instance-wide figure in `app_settings` (`saved_audio_limit`, bytes),
+set in Admin > Usage & storage beside the bucket it fills, with the plan
+editor's MB field helpers (`megabytesValue`, `parseMegabytesField`). Empty
+means no limit, matching "nobody has limits unless you set them" for
+self-hosting; 0 means never save. It is not a plan entitlement: plans hold
+image storage, and the issue asked for one default with a per-writer override
+later, so folding it into quotas (#858) is left for then. The check is a plain
+sum over `scene_audio_chunks.byte_size` before the chunk is made, with no lock:
+the worst case is two chunks at once taking a writer one chunk past the limit,
+which is cheaper than serializing saves. Over the limit the reply carries
+`x-speech-not-saved: limit` and the player shows a note under the controls
+without stopping; at 0 nothing is said, as with no bucket. So that a writer at
+the limit is not stuck for good, the nightly sweep also deletes any chunk not
+played for 90 days, even one still current: it is derived data and is made
+again on the next listen. The player's note says so and that the admin can
+raise the limit.
+
+v4.3.0 saved speech audio (2026-12-06, `feat/tts-saved-chunks`, #1755). One
+row per (scene, chunk hash) in `scene_audio_chunks` (migration 0143), the
+object in the asset bucket under `<prefix>/speech/<uuid>`. Keyed per scene
+rather than per writer: the same paragraph in two scenes is rare, and per scene
+makes every purge a plain delete by scene id; within a scene a repeated
+paragraph shares one row, so there is no chunk index column. The hash already
+covers provider, server, voice, model and format, so those are not stored either, and neither is
+a duration (not cheap to know for every format, and nothing reads it yet). On
+a miss the provider's stream is passed through a TransformStream that buffers
+it and hands the bytes over only from `flush`, which runs only when the
+upstream ended normally: an `interrupted` error, an abort or a cancel never
+reaches it, so a cut-off reply is never saved. The save (object, then row with
+on-conflict-do-nothing, object removed again if the row does not land) runs
+after the last byte is passed on, so the listener never waits for the bucket.
+A hit still runs every check up to the 409 (access, voice, hash), then plays
+from the bucket with the stored request id and no reservation; a row whose
+object is gone (a restore) is dropped and the chunk made again, which is why
+audio does not need the backup retention guarantee. Two exceptions keep the
+row: a bucket that fails to answer (logged; the chunk is made and not saved,
+so a bucket outage costs credits but never blocks listening), and a missing
+object while a bucket migration is pending (the copy may not have reached it
+yet; the chunk is made without saving rather than reading from the old
+bucket, which is simpler and only costs during the migration). A stored
+request id older than two hours is not passed on: it is unverified whether
+ElevenLabs refuses an old one or ignores it. Unused chunks: sweeping on
+save would put work on the autosave path, so the nightly unused-asset job
+runs `sweepUnusedSpeechAudio` first: for every scene with a chunk not played
+for 7 days, it cuts the scene's saved text in the writer's current voice and
+deletes those of its old chunks whose hash is not among them, queuing their
+objects in `pending_object_deletions`. The 7 days also cover a chunk saved for
+text newer than the body the sweep read, and a writer trying another voice
+for a few days. To avoid cutting every scene every night, only scenes saved
+since one of their stale chunks was made (`scenes.updated_at` past the chunk's
+`created_at`) or holding a chunk with another `voice_key` than the writer's
+current one are cut; `voice_key` is the hash of an empty text in the voice,
+so it changes with anything besides the text that the hash covers. A body
+change that keeps `updated_at` is not seen. Each writer and each scene is
+swept in its own try, so one failure does not stop the run. Purges: `dropSceneAudio` runs in `destroyScene` and
+`deleteStoryWithin` (which story, universe and account purges all go through)
+after the scene rows are locked; the account purge reads the queued audio
+(and any row left) after its universe purges, so a chunk saved while it
+waited is not missed, and removes those objects at once with its other keys. The scene
+foreign key cascades too, as a net for a path that forgets. The deleted-object
+sweep keeps a queued key a chunk row points at again, and the bucket migration
+copies audio objects. The cost estimate does not exist yet; `savedChunkHashes`
+is the helper #1758 will use to count only unsaved chunks. Voice per universe
+or story (#1757) will need the sweep to cut each scene in that scene's voice.
+
+v4.3.0 OpenAI-compatible speech adapter (2026-12-06,
+`feat/tts-openai-compatible`, #1759). A second speech provider,
+`openai-compatible` (`src/lib/server/tts/openai-speech.ts`), named for the
+protocol rather than a vendor: POST `{base}/v1/audio/speech` with `model`,
+`input`, `voice`, `response_format` and an optional `speed`, Bearer key only
+when one is saved (an empty Authorization header makes some local servers
+refuse). The base URL is taken with or without the trailing `/v1`, since
+OpenAI-style clients disagree on it. No request ids and no reported count:
+`requestId` is null and the characters billed are the input length, flagged
+as not reported. The per-request limit is OpenAI's documented 4096
+characters (`OPENAI_SPEECH_CHARACTER_LIMIT`). Voice discovery tries
+`GET /v1/audio/voices` and reads the shapes found in the wild:
+Kokoro-FastAPI's current `{voices: [{id, name}], default_voice}` and its
+legacy `{voices: ["..."]}`, Speaches' `{voices: [{name, language, id}]}`,
+plus `{data: [...]}` and a bare array; a 404/405/501, a web page or an odd
+shape count as "no list", and a 401 is a refused key. Formats are the six the
+protocol names, mapped to content types for a reply that says only
+octet-stream; pcm is not offered in the settings because it has no header
+and an audio element cannot play it. The provider interface gained an
+optional `probe` for services checked by trying them: Test connection lists
+the voices, then reads one two-sentence sample (the chosen voice, else the
+server's default voice, else the first listed, else `alloy`) and reports
+whether more than one piece arrived with no length up front (streams) or
+the whole file came at once, and, when the chosen format is refused with a
+plain 4xx, tries mp3 once to tell a missing format from another fault (two
+samples at most). A failed sample still returns the voices found. Settings:
+the preset table says which services take a base URL, need a key, type the
+voice and fix the formats. The base URL is part of the connection, so it
+changes only through `switchVoiceConnection` (renamed from
+`switchVoiceProvider`), with the same shown-connection 409 and `mayClear`
+check as the provider switch. Moving to another origin clears the key,
+voice, model and format and price (unlike the Assistant, which keeps typed
+prices across a port change: another port is often another server program
+with other voice names); a first URL or a new path clears nothing; a URL
+with a user name or password is refused. `onRealChange` and `urlParts` moved
+from `AccountAssistant.svelte` into `#lib/saved-form.svelte` for the Voice
+form's base URL box. An egress refusal is turned into advice by
+`egressAdvice` (`llm/egress.ts`): the host, and which admin setting to
+change for the policy in force. The Assistant still shows the guard's own
+message; it could use the same helper. Through the listen path from #1754:
+`speechCharacterLimit` and a new `speechContentType` cover the provider,
+`serviceVoiceFor` checks `connected` rather than `hasKey` so a keyless
+server plays, and the egress refusal uses `egressAdvice`. After review: the
+idle timeout is five minutes for a server on a private or local network
+(`endpointIsPrivate`) and 30 seconds otherwise, keyed on the address rather
+than the provider, since a CPU-bound local server may send nothing until a
+long paragraph is done; the chunk hash (`speech-v2`) now covers the provider
+and the origin of its address on both sides, so saved audio (#1755) cannot
+serve one server's voice for another's of the same name; the Test
+connection sample is reserved and recorded as speech usage (no scene) and
+skipped once the cap is reached; a voice list that fails for any reason but
+the key or the connection is treated as no list; the streaming guess also
+needs the audio to keep arriving after its first piece, and the page words
+it as a guess; a base URL with a query or fragment is refused; and the
+block-private advice warns that the allowlist must also hold every public
+service writers use.
+
+v4.3.0 listening in a service voice, streamed (2026-12-06, `feat/tts-stream`,
+#1754). The endpoint is a GET per chunk
+(`/api/scenes/[id]/speech/[chunk]?hash=&prev=`) and the server cuts the saved
+scene itself with the shared text prep, so it only ever synthesizes stored
+text; the browser's hash of the chunk it expects doubles as the check for
+unsaved edits (409, which the player words as "not saved yet"). Forcing a save
+before listening was the other option; the hash check was simpler, needs no
+hook into the autosave, and never touches the document. Collaborators are not
+a case here: scenes are owner-only (`ownedScene`), so the listener is always
+the owner and uses their own key and cap. Spend got its own small table
+(`speech_usage`, migration 0142) rather than a kind column on
+`assistant_usage`, whose columns are all token-shaped. The cap is monthly, in
+the writer's time zone from the `codex-tz` cookie as insights do, and the
+check is a reservation: under a per-account advisory lock the month's cost is
+summed and the request's row inserted before the request goes out, then
+settled with the `character-cost` count (or removed when the service refuses
+or is unreachable; a stop before the reply keeps it, since it may have been
+billed). The integration test holds the race open with a slow insert trigger,
+and fails with the lock taken out. On the client, fetch was chosen over
+pointing the audio element at the URL, because an element's error says
+nothing about why (cap, key, quota), and the messages had to be in plain
+words; playback then goes through Media Source Extensions where the browser
+supports the format (Chrome, Firefox, desktop Safari for MP3), else a Blob
+once the chunk is in (iOS Safari). That MSE path is not covered by the e2e
+test, which stubs playback and forces the Blob path. The next chunk is fetched
+once the current one has fully arrived, so it carries the current one's
+request id; a skip drops the fetched-ahead chunk and the continuity ids. The
+speech queue gained an optional `prepare(paragraphs)` and a paragraph index on
+`speak`, since one paragraph can be several server chunks. The egress idle
+timeout for speech is 30 seconds. Not verified: the `request-id` and
+`character-cost` headers on a live ElevenLabs reply (the docs were not
+reachable from the sandbox). `character-cost` may count credits rather than
+characters on Flash and Turbo (which bill fewer credits per character), so
+the figure stored and priced as characters needs checking against a live
+reply on each model. Review fixes in the same PR: a pause now holds a chunk
+that arrives or follows while paused; a 409 re-reads the Voice settings and
+retries once (a settings change in another tab otherwise read as "not
+saved"); the chunk GET needs an `x-codex-speech` header against cross-site
+navigation; only audio content types pass through; continuity ids are keyed
+by chunk hash so they survive a new Play; the account page shows this month's
+speech spend; Listen shows without the browser speech API when a service
+voice is set up.
+
+v4.3.0 Voice settings on the account (2026-12-06, `feat/tts-voice-settings`,
+#1753). A new `users.voice_config` jsonb column (migration 0141, renumbered
+after v4.2.0), beside `llm_config` rather than inside it, so the Assistant's switch
+and its saves never touch it; it goes with the users row on account deletion
+and no export reads it. One service per account: the provider id (null for
+the device voice only), its endpoint (fixed by the preset for ElevenLabs, so
+the OpenAI-compatible adapter can store a base URL there later), the key
+encrypted with `crypto.ts`, the default voice (id and name; absent is the
+device voice, whose choice stays on each device), model and format (absent is
+the service default, and saving the default stores nothing so the page can
+tell a choice from the default), price per 1,000 characters as typed, and a
+spend cap. The cap is monthly: one figure per calendar month across all
+listening (and later narration), enforced by #1754; it is kept apart from
+Assistant spend. The form follows the Assistant
+forms: the generic pieces (`savedForm`, `keyBox`, `changeConnection`,
+`heldBy`, `onConnectionChange`, `statusOf`) moved out of
+`AccountAssistant.svelte` unchanged into `#lib/saved-form.svelte`, and the
+Voice form uses them. A change of service is its own action
+(`switchVoiceProvider`) with the shown service and what the page counted as
+cleared (key, voice, model and format, price; the cap stays). Test connection
+saves the form first, then lists the voices, which fill the voice picker
+until the next change of service. `resolveVoiceSettings` hands #1754 the
+decrypted connection, voice, model, format, price and cap.
+
+v4.3.0 text-to-speech, device voices (2026-12-06, `feat/tts-device-voice`,
+#1750 #1751). The text prep reuses `markdownToPlainText` (the public renderer,
+so the \center/\indent/\page plugins already strip their markers and images
+already drop) after cutting `TODO:` lines with `findTodoLines`; mentions,
+comments and selection marks are not in `body_md`, so there was nothing else
+to strip. The chunk hash is SHA-256 over a stable JSON of the prepared text
+and voice options, with a small pure implementation (`src/lib/sha256.ts`)
+rather than `crypto.subtle`, which is missing on plain-http self-hosted
+origins (the same reason `text-hash.ts` is pure); `cyrb53` was too short for a
+cache key. The queue is a pure step function (state, event) -> (state,
+effects) with a turn counter so a late end or `interrupted` error from a
+cancelled utterance is ignored. Chunks were first packed greedily up to the
+limit, but an edit early in a scene then shifted every later boundary and
+changed every later hash, so each paragraph is now its own chunk (split only
+when over the limit). The device backend speaks a paragraph as sentence pieces
+of about 220 characters, since Chrome's online voices stop after about 15
+seconds of one utterance without an end event; on Android, where pause() drops
+the utterance, Pause cancels and Play restarts the paragraph. The player snapshots the paragraphs on each
+start from idle; edits made while it reads are heard after Stop and Play.
+Deferred on purpose: following along in the editor (the `boundary` event),
+starting from the cursor, and the server backend.
+
+v4.3.0 speech provider interface and ElevenLabs adapter (2026-12-06,
+`feat/tts-provider`, #1752). Server only, under `src/lib/server/tts/`. The
+interface follows the Assistant adapters: the connection (endpoint and key)
+and the egress-guarded transport are arguments, so nothing reaches the network
+around the guard and tests point the endpoint at a local fake server.
+`synthesize` resolves once the reply has started, with the audio as a web
+`ReadableStream`, the request id and the billed characters, read from the
+`request-id` (or `x-request-id`) and `character-cost` reply headers (falling
+back to the text length, flagged, when the count is missing). A connection
+that drops partway errors the stream with an `interrupted` error rather than
+ending it short, so a cut-off chunk can never be cached as whole; a stop the
+caller asked for surfaces as its abort instead, so it is never retried as a
+fault. Voices come from `/v2/voices`, paged, rather than `/v1/voices`, which
+stops answering past 500 voices in a workspace. ElevenLabs answers an
+exhausted quota with a 401, the same as a bad key, so the error code in the
+body is read before the status. Continuity ids are not sent to Eleven v3,
+which is not listed for request stitching. The ElevenLabs docs could not be
+fetched from the build sandbox. The endpoints and fields come from the
+official SDK package, but the SDK never names the success headers: the
+`request-id` and `character-cost` names come from search results quoting the
+docs and are unverified against a live reply, as are the per-model character
+limits. Check them once a key is set up.
+
 Settings layout milestone (2026-12-08, `staging/settings-layout`, milestone 27:
 #2220, #2222-#2225, #2231, #2237 and review issues). The account sidebar's
 "On this page" links now nest under the active item (`SettingsNavItem.svelte`),

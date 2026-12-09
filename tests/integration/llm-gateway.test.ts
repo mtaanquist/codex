@@ -18,7 +18,7 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'llm-gateway-test-secret';
 
-import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
+import type { GatewayDeps, GatewayRequest } from '../../src/lib/server/llm/gateway';
 import type {
 	ChatMessage,
 	Provider,
@@ -27,11 +27,11 @@ import type {
 	StreamEvent
 } from '../../src/lib/server/llm/providers/types';
 
-const { saveAccountLlmConfig, saveModelContext, saveModelPricing } =
+const { resolveLlmConfig, saveAccountLlmConfig, saveModelContext, saveModelPricing } =
 	await import('../../src/lib/server/llm/config');
 const { WEB_SEARCH_FEE_USD } = await import('../../src/lib/assistant-cost');
 const { listSuggestions, decideSuggestion } = await import('../../src/lib/server/review');
-const { complete, completeDetailed, stream, AssistantDisabledError } =
+const { complete, completeDetailed, stream, AssistantDisabledError, webSearchAllowed } =
 	await import('../../src/lib/server/llm/gateway');
 const { anthropicProvider } = await import('../../src/lib/server/llm/providers/anthropic');
 const { SpendMeter, SpendCapError, spentFields } = await import('../../src/lib/server/llm/spend');
@@ -345,6 +345,68 @@ describe('gateway gating', () => {
 			{ userId, universeId: established.id, role: 'chat', messages: [] },
 			stubDeps
 		);
+		expect(captured?.webSearch).toBe(false);
+	});
+
+	// #2274: a review pass with fact queries may search in any universe; the
+	// opt-in, provider and role checks stand.
+	it('offers web search to a fact-queries review pass in any universe', async () => {
+		const anthropic = {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced' as const,
+			provider: 'anthropic' as const,
+			endpoint: 'https://api.anthropic.com',
+			apiKey: 'sk-ant',
+			models: { chat: 'claude-opus-5', reviewer: 'claude-opus-5' },
+			webSearch: true,
+			toolCallBudget: 8
+		};
+		await saveAccountLlmConfig(db, userId, anthropic);
+		// universeId is the one seeded per test, which is not established.
+		const [ownWorld] = await db
+			.insert(stories)
+			.values({ universeId, ownerId: userId, title: 'T' })
+			.returning({ id: stories.id });
+		const ask = (over: Partial<GatewayRequest>) =>
+			complete(
+				db,
+				{ userId, storyId: ownWorld.id, messages: [], role: 'reviewer', ...over },
+				stubDeps
+			);
+
+		await ask({ factQueries: true });
+		expect(captured?.webSearch).toBe(true);
+		await ask({});
+		expect(captured?.webSearch).toBe(false);
+		// Only the reviewer role takes the exception.
+		await ask({ role: 'chat', factQueries: true });
+		expect(captured?.webSearch).toBe(false);
+		// Still only on a story the writer owns.
+		const [stranger] = await db
+			.insert(users)
+			.values({ email: 'q@example.com', displayName: 'Q', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		const { config } = await resolveLlmConfig(db, userId);
+		expect(
+			await webSearchAllowed(db, config, {
+				userId: stranger.id,
+				storyId: ownWorld.id,
+				role: 'reviewer',
+				factQueries: true
+			})
+		).toBe(false);
+		expect(
+			await webSearchAllowed(db, config, {
+				userId,
+				storyId: ownWorld.id,
+				role: 'reviewer',
+				factQueries: true
+			})
+		).toBe(true);
+		// Opted out: never.
+		await saveAccountLlmConfig(db, userId, { ...anthropic, webSearch: false });
+		await ask({ factQueries: true });
 		expect(captured?.webSearch).toBe(false);
 	});
 
@@ -935,7 +997,9 @@ describe('gateway over the real egress guard', () => {
 		expect(events).toHaveLength(1);
 		expect(events[0].type).toBe('error');
 		expect(events[0]).toHaveProperty('message');
-		expect((events[0] as { message: string }).message.toLowerCase()).toMatch(/block|loopback/);
+		expect((events[0] as { message: string }).message.toLowerCase()).toMatch(
+			/not allowed to connect to 127\.0\.0\.1/
+		);
 	});
 });
 

@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { JobKind } from '../job-kinds.ts';
 import type { PgBoss } from 'pg-boss';
 import type { Database } from './auth.ts';
 import { isUuid } from '../slug.ts';
@@ -13,9 +14,11 @@ import { chapters, characters, scenes, stories, universes } from './db/schema.ts
 import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
+	ASSISTANT_REPLY_QUEUE,
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
-	EMBEDDINGS_INDEX_QUEUE
+	EMBEDDINGS_INDEX_QUEUE,
+	NARRATION_QUEUE
 } from './queues.ts';
 
 // The writer's Assistant jobs that have not settled yet, so a page that loads
@@ -25,13 +28,16 @@ import {
 
 export type RunningAssistantJob = {
 	id: string;
-	kind: 'review' | 'summaries' | 'enrich' | 'arc' | 'details' | 'draft' | 'embeddings';
+	kind: JobKind;
 	mode: 'full' | 'continuity';
 	storyId: string | null;
 	chapterId: string | null;
 	// The scene a draft is for.
 	sceneId: string | null;
 	universeId: string | null;
+	// On a reply: the review thread it answers in, so the page can show that
+	// an answer is coming.
+	threadId?: string;
 	// The story, chapter or universe name, for the card's label.
 	title: string;
 	// When the job was queued, for how long it has been going.
@@ -55,6 +61,8 @@ type JobData = {
 	characterId?: string;
 	// A full-text read of one entity (the "Suggest details" button).
 	read?: { entityId?: string; name?: string };
+	// A reply in a review thread.
+	threadId?: string;
 	mode?: 'full' | 'continuity';
 	categories?: unknown;
 	patterns?: unknown;
@@ -84,7 +92,7 @@ export async function findRunningAssistantJobs(
 		select id, name, data, created_on from pgboss.job
 		where name in (
 			${ASSISTANT_REVIEW_QUEUE}, ${ASSISTANT_SUMMARIES_QUEUE}, ${ASSISTANT_ENRICH_QUEUE},
-			${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}
+			${ASSISTANT_DRAFT_QUEUE}, ${ASSISTANT_REPLY_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}, ${NARRATION_QUEUE}
 		)
 			and state in ('created', 'retry', 'active')
 			and data @> ${JSON.stringify({ userId })}::jsonb
@@ -106,9 +114,13 @@ export async function findRunningAssistantJobs(
 							: ('enrich' as const)
 					: row.name === ASSISTANT_DRAFT_QUEUE
 						? ('draft' as const)
-						: row.name === EMBEDDINGS_INDEX_QUEUE
-							? ('embeddings' as const)
-							: ('review' as const),
+						: row.name === ASSISTANT_REPLY_QUEUE
+							? ('reply' as const)
+							: row.name === EMBEDDINGS_INDEX_QUEUE
+								? ('embeddings' as const)
+								: row.name === NARRATION_QUEUE
+									? ('narration' as const)
+									: ('review' as const),
 		data: row.data,
 		startedAt: new Date(row.created_on).toISOString()
 	}));
@@ -232,12 +244,26 @@ export async function findRunningAssistantJobs(
 			chapterId: universeId ? null : (chapterId ?? null),
 			sceneId: job.kind === 'draft' ? (job.data.sceneId ?? null) : null,
 			universeId: universeId ?? null,
+			...(job.kind === 'reply' && job.data.threadId ? { threadId: job.data.threadId } : {}),
 			title,
 			startedAt: job.startedAt,
 			...(job.kind === 'review' ? reviewShape(job.data) : {})
 		});
 	}
 	return out;
+}
+
+// The name the jobs list shows a job under, so the tab that starts it can
+// name it the same way from the start. Null when the job is not listed
+// (already settled, say).
+export async function findJobTitle(
+	db: Database,
+	userId: string,
+	jobId: string
+): Promise<string | null> {
+	return (
+		(await findRunningAssistantJobs(db, userId)).find((job) => job.id === jobId)?.title ?? null
+	);
 }
 
 // Stops one of the writer's unsettled Assistant jobs, so a run that hangs does
@@ -257,7 +283,7 @@ export async function stopAssistantJob(
 		where id = ${jobId}::uuid
 			and name in (
 				${ASSISTANT_REVIEW_QUEUE}, ${ASSISTANT_SUMMARIES_QUEUE}, ${ASSISTANT_ENRICH_QUEUE},
-				${ASSISTANT_DRAFT_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}
+				${ASSISTANT_DRAFT_QUEUE}, ${ASSISTANT_REPLY_QUEUE}, ${EMBEDDINGS_INDEX_QUEUE}, ${NARRATION_QUEUE}
 			)
 			and state in ('created', 'retry', 'active')
 			and data @> ${JSON.stringify({ userId })}::jsonb

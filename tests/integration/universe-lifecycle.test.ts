@@ -637,3 +637,26 @@ describe('purging a universe', () => {
 		expect(await db.select().from(universes).where(eq(universes.id, universeId))).toEqual([]);
 	});
 });
+
+describe('a purge alongside a story write', () => {
+	it('waits for a story added at the same time and removes it too', async () => {
+		await trashUniverse(db, ownerId, universeId);
+		const client = await pool.connect();
+		try {
+			await client.query('begin');
+			await client.query(
+				`insert into stories (universe_id, owner_id, title, slug) values ($1, $2, 'Late', 'late')`,
+				[universeId, ownerId]
+			);
+			const purge = purgeUniverse(db, universeId);
+			// Give the purge time to reach the universe row before the story commits.
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await client.query('commit');
+			expect(await purge).toBe(true);
+		} finally {
+			client.release();
+		}
+		expect(await db.select().from(stories).where(eq(stories.universeId, universeId))).toEqual([]);
+		expect(await db.select().from(universes).where(eq(universes.id, universeId))).toEqual([]);
+	});
+});

@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "voice_config" jsonb DEFAULT '{}'::jsonb NOT NULL;

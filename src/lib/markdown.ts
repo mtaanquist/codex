@@ -78,14 +78,19 @@ export function renderMarkdown(markdown: string): string {
 // serves itself. Any other image becomes a plain link to it, labelled with its
 // alt text, so a listed author cannot learn who reads their page from an image
 // request. The writer's own views keep remote images (renderMarkdown).
-function localImagesOnly(isLocal: (src: string) => boolean) {
+// With showLocal false, a Codex image is replaced by its alt text, for text
+// whose images readers cannot load (see renderPublicMarkdownWithoutImages).
+function localImagesOnly(isLocal: (src: string) => boolean, showLocal = true) {
 	return (md: MarkdownItInstance) => {
 		const defaultImage = md.renderer.rules.image!;
 		md.renderer.rules.image = (tokens, index, options, env, self) => {
 			const token = tokens[index];
 			const src = String(token.attrGet('src') ?? '');
-			if (src && isLocal(src)) return defaultImage(tokens, index, options, env, self);
 			const escape = md.utils.escapeHtml;
+			if (src && isLocal(src)) {
+				if (showLocal) return defaultImage(tokens, index, options, env, self);
+				return escape(self.renderInlineAsText(token.children ?? [], options, env));
+			}
 			// renderInlineAsText returns raw token content, so it must be escaped here.
 			const label = self.renderInlineAsText(token.children ?? [], options, env) || src;
 			// Inside a link the label alone stands in, since anchors cannot nest.
@@ -111,6 +116,19 @@ export function renderPublicMarkdown(markdown: string): string {
 	return publicRenderer.render(markdown);
 }
 
+// Public markdown whose images are not served to signed-out readers (a
+// series description: the asset check knows only editions, covers and
+// avatars). Codex images show as their alt text; other images as links.
+const publicNoImagesRenderer = new MarkdownIt({ html: false, linkify: false, typographer: false })
+	.use(pageBreaks)
+	.use(alignments)
+	.use(indents)
+	.use(localImagesOnly((src) => OWN_ASSET.test(src), false));
+
+export function renderPublicMarkdownWithoutImages(markdown: string): string {
+	return publicNoImagesRenderer.render(markdown);
+}
+
 // EPUB chapters are XHTML, which wants self-closed void elements. An EPUB can
 // be offered to signed-out readers as a download, so it follows the public
 // rule: only the images bundled in it (rewritten to images/<id>.<ext>) load,
@@ -127,8 +145,9 @@ export function renderEpubMarkdown(markdown: string): string {
 }
 
 // The words of a markdown snippet with every bit of markup dropped, for a
-// place that shows a short text inside a link (a shelf card): link text stays,
-// images go, and each block ends on its own line.
+// place that shows a short text inside a link (a shelf card) and for the text
+// a scene is read aloud from (speech-text.ts): link text stays, images go,
+// paragraph markers and page breaks go, and each block ends on its own line.
 export function markdownToPlainText(markdown: string): string {
 	const lines: string[] = [];
 	for (const token of publicRenderer.parse(markdown, {})) {

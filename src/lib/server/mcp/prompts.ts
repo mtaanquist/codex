@@ -1,6 +1,6 @@
 import { findAsk, whoAsk } from '../../assistant-slash.ts';
 import type { McpPermission } from '../../mcp-access.ts';
-import { REVIEW_CATEGORIES, type ReviewCategory } from '../../review-shape.ts';
+import { COPYEDIT_CATEGORIES, REVIEW_CATEGORIES, type ReviewCategory } from '../../review-shape.ts';
 import {
 	clampDraftWords,
 	FALLBACK_DRAFT_WORDS,
@@ -56,6 +56,9 @@ export type PromptConnection = {
 	language?: LanguageSetting;
 	// The Assistant preferences of that work; left out, none are stated.
 	preferences?: PreferenceSetting;
+	// The universe is an established published setting, so a queries pass
+	// also checks canon.
+	established?: boolean;
 };
 
 // How a drafting prompt ends: staged where the connection may suggest, else
@@ -125,7 +128,9 @@ const story = (args: Args, required = true) => id(args, 'storyId', 'list_stories
 const reading = (universeId: string) =>
 	[
 		`You are working in a writer's Codex through its tools. The universe id is ${universeId}; pass it as universeId on every call.`,
-		"The instructions below were written for an assistant that is handed the story as context. You have no such context: read what you need with the tools. list_stories and list_scenes give the outline with each scene's summary, get_scene gives a scene's text, and search_text, get_entity and find_appearances give the characters, places and lore."
+		"The instructions below were written for an assistant that is handed the story as context. You have no such context: read what you need with the tools. list_stories and list_scenes give the outline with each scene's summary, get_scene gives a scene's text, and search_text, get_entity and find_appearances give the characters, places and lore.",
+		"list_stories gives each story's series and its book number there. For a book of a series, the earlier books are established canon and the later books have not happened yet: do not treat a later book as canon for it or flag a difference from one.",
+		"When you work on a book of a series, pass its id as storyId to get_entity, so a character's arc covers only the books up to it, and as beforeStoryId to search_passages, so the search keeps to the earlier books."
 	].join('\n');
 
 const STAGES_ONLY =
@@ -178,7 +183,9 @@ const review = (args: Args, picked: ReviewCategory[], connection: PromptConnecti
 				true,
 				READ_WITH_TOOLS,
 				connection.language ?? NO_LANGUAGE,
-				connection.preferences ?? NO_PREFERENCES
+				connection.preferences ?? NO_PREFERENCES,
+				{},
+				connection.established ?? false
 			)
 		],
 		STAGES_ONLY
@@ -197,7 +204,7 @@ const PROMPTS: PromptDef[] = [
 			{
 				name: 'focus',
 				description:
-					'Optional. Leave out for a few high-value notes. For an exhaustive pass name any of: mechanics (spelling and grammar), prose (prose and style), lore (entities, continuity and lore), separated by commas.',
+					'Optional. Leave out for a few high-value notes. For an exhaustive pass name any of: mechanics (spelling and grammar), prose (prose and style), lore (entities, continuity and lore), queries (real-world facts, anachronisms, quoted material, and canon in an established setting, left as comments opening "Query (real world):" or "Query (canon):"), separated by commas.',
 				required: false
 			}
 		],
@@ -210,7 +217,7 @@ const PROMPTS: PromptDef[] = [
 			'A full copyedit of one scene: every spelling, grammar, prose and continuity issue, staged for the writer to decide on. For a chapter or a story, run it for each scene in order.',
 		needs: 'suggest',
 		arguments: [UNIVERSE, SCENE],
-		build: (args, connection) => review(args, [...REVIEW_CATEGORIES], connection)
+		build: (args, connection) => review(args, [...COPYEDIT_CATEGORIES], connection)
 	},
 	{
 		name: 'continuity-review',

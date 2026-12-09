@@ -4,7 +4,7 @@ import {
 	requireAssistantStory,
 	requireAssistantUniverse
 } from '#lib/server/llm/assistant-route';
-import { listRunningAssistantJobs, queueAssistantReview } from '#lib/server/jobs';
+import { listRunningAssistantJobs, queueAssistantReview, runningJobTitle } from '#lib/server/jobs';
 import { parseCategories, parsePatternScope, runPatternScope } from '#lib/review-shape';
 import { db } from '#lib/server/db';
 import { estimateStoryReview, wholeBookCheck } from '#lib/server/llm/estimate';
@@ -125,7 +125,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 	if (!jobId) error(503, 'Could not start the review. Try again in a moment.');
 
-	return new Response(JSON.stringify({ ok: true, jobId }), {
+	const title = await runningJobTitle(userId, jobId);
+	return new Response(JSON.stringify({ ok: true, jobId, title }), {
 		headers: { 'content-type': 'application/json' }
 	});
 };

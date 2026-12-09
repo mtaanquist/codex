@@ -15,6 +15,8 @@
 	import AccountInvites from './AccountInvites.svelte';
 	import AccountApps from './AccountApps.svelte';
 	import AccountAssistant from './AccountAssistant.svelte';
+	import AccountVoice from './AccountVoice.svelte';
+	import { leaveGuard } from '#lib/saved-form.svelte';
 	import AccountDisplay from './AccountDisplay.svelte';
 	import AccountEditor from './AccountEditor.svelte';
 	import AccountNotifications from './AccountNotifications.svelte';
@@ -28,12 +30,20 @@
 	// The settings forms save on change instead of with a button; see
 	// #lib/autosave-form. One-shot actions (claim a handle, change the
 	// password, test the connection) keep their buttons, and so do the
-	// Assistant section's forms, which ask before the writer leaves them with
+	// Assistant and Voice sections' forms, which ask before the writer leaves them with
 	// changes not saved. Flushing a focused field before navigation is
 	// page-level, across every section.
 	let assistant = $state<ReturnType<typeof AccountAssistant>>();
+	let voice = $state<ReturnType<typeof AccountVoice>>();
+	const holdsLeaving = leaveGuard(() => {
+		const held = [assistant?.leaveState(), voice?.leaveState()];
+		return {
+			unsaved: held.some((state) => state?.unsaved),
+			saving: held.some((state) => state?.saving)
+		};
+	});
 	beforeNavigate((navigation) => {
-		if (assistant?.holdsLeaving(navigation)) return;
+		if (holdsLeaving(navigation)) return;
 		flushBeforeNavigate(navigation);
 	});
 
@@ -43,6 +53,7 @@
 		| 'invites'
 		| 'apps'
 		| 'assistant'
+		| 'voice'
 		| 'display'
 		| 'editor'
 		| 'notifications'
@@ -82,7 +93,8 @@
 		],
 		usage: [
 			{ id: 'usage-assistant', label: 'Assistant' },
-			{ id: 'usage-embeddings', label: 'Embeddings' }
+			{ id: 'usage-embeddings', label: 'Embeddings' },
+			{ id: 'usage-voice', label: 'Voice' }
 		]
 	};
 	// The provider block shows only while one is configured or still connected.
@@ -282,6 +294,28 @@
 				{/snippet}
 			</SettingsNavItem>
 			<SettingsNavItem
+				href={sectionHref('voice')}
+				label="Voice"
+				active={active === 'voice'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M11 5 6 9H2v6h4l5 4V5Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path
+							d="M19 5a10 10 0 0 1 0 14"
+						/>
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
+			<SettingsNavItem
 				href={sectionHref('display')}
 				label="Appearance"
 				active={active === 'display' || active === 'editor'}
@@ -445,6 +479,11 @@
 	<!-- ========== ASSISTANT ========== -->
 	<section class="admin-section" class:active={active === 'assistant'}>
 		<AccountAssistant bind:this={assistant} {data} {form} />
+	</section>
+
+	<!-- ========== VOICE ========== -->
+	<section class="admin-section" class:active={active === 'voice'}>
+		<AccountVoice bind:this={voice} {data} {form} />
 	</section>
 
 	<!-- ========== DISPLAY ========== -->

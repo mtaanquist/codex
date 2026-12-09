@@ -141,6 +141,41 @@ describe('reviewSettingsKey', () => {
 		).not.toBe(plain);
 	});
 
+	it('changes with the style sheet, and keeps the old key without one', () => {
+		const plain = reviewSettingsKey(NO_LANGUAGE, NO_PREFERENCES, true);
+		expect(reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, styleSheet: null }, true)).toBe(
+			plain
+		);
+		const grey = reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, styleSheet: 'grey' }, true);
+		expect(grey).not.toBe(plain);
+		expect(
+			reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, styleSheet: 'gray' }, true)
+		).not.toBe(grey);
+		expect(
+			reviewSettingsKey(NO_LANGUAGE, { ...NO_PREFERENCES, universeStyleSheet: 'grey' }, true)
+		).not.toBe(grey);
+	});
+
+	it('keeps the key of a run made before numbers, dashes and ellipses existed', () => {
+		const plain = reviewSettingsKey(NO_LANGUAGE, NO_PREFERENCES, true);
+		const before = {
+			...NO_PREFERENCES,
+			houseStyle: {
+				quoteMarks: null,
+				serialComma: null,
+				thoughts: null,
+				tense: null,
+				narration: null
+			}
+		} as unknown as typeof NO_PREFERENCES;
+		expect(reviewSettingsKey(NO_LANGUAGE, before, true)).toBe(plain);
+		const numerals = {
+			...NO_PREFERENCES,
+			houseStyle: { ...NO_PREFERENCES.houseStyle, numbers: 'numerals' as const }
+		};
+		expect(reviewSettingsKey(NO_LANGUAGE, numerals, true)).not.toBe(plain);
+	});
+
 	it("changes when a story turns its universe's notes off", () => {
 		const universe = { preferences: {}, notes: 'Fragments are on purpose.' };
 		const using = effectivePreferences({ preferences: {}, notes: null }, universe);
@@ -224,6 +259,37 @@ describe('reviewSettingsKey', () => {
 		);
 		expect(storyReviewSettingsKey(more, ['lore'], undefined)).toBe(
 			storyReviewSettingsKey(settings, ['lore'], undefined)
+		);
+	});
+
+	// #2333: a queries-only pass suggests no edits, so states no reasons.
+	it('leaves the reasons setting out of a queries-only run', () => {
+		const settings = { language: NO_LANGUAGE, preferences: NO_PREFERENCES, styleNotes: null };
+		const never = {
+			...settings,
+			preferences: { ...NO_PREFERENCES, editReasons: 'never' as const }
+		};
+		expect(storyReviewSettingsKey(never, ['queries'], undefined)).toBe(
+			storyReviewSettingsKey(settings, ['queries'], undefined)
+		);
+		expect(storyReviewSettingsKey(never, ['lore', 'queries'], undefined)).not.toBe(
+			storyReviewSettingsKey(settings, ['lore', 'queries'], undefined)
+		);
+	});
+
+	// #2274: the canon line of a queries pass depends on the flag.
+	it('keys the established setting only for a run with queries', () => {
+		const settings = { language: NO_LANGUAGE, preferences: NO_PREFERENCES, styleNotes: null };
+		const canon = { ...settings, established: true };
+		expect(storyReviewSettingsKey(canon, ['queries'], undefined)).not.toBe(
+			storyReviewSettingsKey(settings, ['queries'], undefined)
+		);
+		expect(storyReviewSettingsKey(canon, ['lore'], undefined)).toBe(
+			storyReviewSettingsKey(settings, ['lore'], undefined)
+		);
+		// A run without queries keys as it did before the flag was keyed.
+		expect(storyReviewSettingsKey(canon, ['lore'], undefined)).toBe(
+			reviewSettingsKey(NO_LANGUAGE, null, false, null, NO_PREFERENCES)
 		);
 	});
 

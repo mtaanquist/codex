@@ -48,6 +48,7 @@ users (
   password_hash       text,                 -- null for an account made through the OpenID Connect provider that has not set a password (migration 0140)
   role                text not null,        -- 'admin' | 'moderator' | 'user'
   llm_config          jsonb not null default '{}',  -- Assistant config; '{}' until configured
+  voice_config        jsonb not null default '{}',  -- Voice settings (text-to-speech): speech service, its base URL and encrypted key, default voice, model, format, price per 1,000 characters, spend cap; '{}' is the device voice only. See tts/settings.ts
   preferences         jsonb not null default '{}',  -- theme, content width, autocomplete mode, entity underline toggle, library view, etc.
   plan_id             uuid references plans(id),    -- null falls back to the default plan; see Plans and entitlements
   storage_used_bytes  bigint not null default 0,    -- bytes of uploaded files (sum of the account's assets.byte_size); checked against storage_bytes
@@ -60,6 +61,10 @@ users (
 ```
 
 Sign-in succeeds only when **both** `email_verified_at` and `approved_at` are non-null. The two gates exist for different reasons: email verification confirms the address is real and reachable; approval is the operator's call about who gets to use the instance. Either may be skipped in a self-hosted single-user setup by setting both columns on the admin row at seed time.
+
+**Speech usage.** Listening to a scene in a service voice (#1754) records one `speech_usage` row per request to the writer's speech service (migration 0143): `user_id` (cascade), `scene_id` (set null), `provider`, `model`, `voice_id`, `characters`, `estimated` (true until the service reported its own count), `price_per_1k_chars_usd` and `cost_usd` (both null when no price was set), `request_id`, `created_at`, indexed on (`user_id`, `created_at`) and on `scene_id` (migration 0146, so a scene delete does not scan the table). The row is written before the request goes out, as a reservation, under a per-account advisory lock (`speech-spend:<user id>`) that the monthly cap check holds, settled with the billed count once the service answers, and deleted when the service refuses or cannot be reached. The month runs from the 1st in the writer's time zone (the `codex-tz` cookie, else UTC). The account Usage page lists the rows, newest first, with thirty-day totals (`recentSpeechUsage`, on the same index). The text read is never stored.
+
+**Saved speech audio.** `scene_audio_chunks` (migration 0144, #1755) holds one row per saved chunk of audio: `user_id` (cascade), `scene_id` (cascade, as a net; purges delete the rows and queue the objects themselves), `hash` (the chunk hash from `speechChunkHash`, which covers the prepared text, provider, the service's normalised base URL, voice, model and format), `voice_key` (the same hash over an empty text, so the sweep can find chunks of a voice no longer used), `storage_key` (unique, `<asset prefix>/speech/<uuid>` in the asset bucket), `content_type`, `byte_size`, `request_id` (the service's, returned for continuity), `characters` (billed), `created_at`, `last_used_at` (set on every play). Unique on (`scene_id`, `hash`), indexed on (`user_id`, `last_used_at`). Rows are written only after the object, and only for a reply that arrived whole. The object's key is queued in `pending_object_deletions` before the object is written and taken off once the row is in, so a crash in between leaves an object the deleted-object sweep removes. A reply the listener leaves partway (Stop, Next, a replaced fetch-ahead) is still read to the end in the background and saved, once the service has started answering, bounded by the 32 MB chunk limit and the speech idle timeout. The nightly unused-asset job deletes rows not played for 7 days whose hash is not among the scene's current chunks in the voice the scene is read in now (its story's or universe's choice over the writer's default) and queues their objects in `pending_object_deletions`; `destroyScene`, `deleteStoryWithin` and `purgeAccount` take a scene's or account's rows along. The deleted-object sweep keeps a queued key a row points at, and the bucket migration copies the objects. Not exported; a row whose object is missing is dropped and the chunk made again. The admin's limit on a writer's saved audio (#1756) is the `saved_audio_limit` app setting (`{ bytes }`; absent is no limit, 0 never saves), checked against the sum of the writer's `byte_size` before each chunk is made.
 
 **Plans and entitlements.** What a user is allowed to do (quotas, access to a public archive, and so on) is expressed through a plan and its entitlements, modelled below. Every user is on a plan, and the default plan grants everything, which is the right setting for self-host. What is deliberately not here yet is billing: there is no payment processing and no subscription state. Assigning a plan is an admin action for now, and a future subscription layer can set `plan_id` without disturbing anything else. The `storage_used_bytes` counter holds the bytes of the account's uploaded files and is kept in step with every asset insert and delete (see Plans and entitlements).
 
@@ -222,7 +227,20 @@ universes (
   name            text not null,
   description_md  text,
   fandom_id       uuid references tags on delete set null, -- a fandom from the curated list; its stories carry it
+  voice_config    jsonb not null default '{}',  -- the voice that reads this universe: { voice }; '{}' uses the account's (tts/scope-voice.ts)
   deleted_at      timestamptz,      -- set while in the trash; null means live
+  created_at      timestamptz not null,
+  updated_at      timestamptz not null
+)
+
+-- A named, ordered group of stories in one universe. Deleting one leaves its
+-- stories in the universe, outside any series.
+series (
+  id              uuid primary key,
+  universe_id     uuid references universes(id) on delete cascade not null,
+  owner_id        uuid references users(id) not null,
+  title           text not null,
+  description_md  text,
   created_at      timestamptz not null,
   updated_at      timestamptz not null
 )
@@ -235,7 +253,8 @@ stories (
   author              text,
   brief               text,
   description_md      text,
-  position_in_series  int,              -- null if standalone or unordered
+  series_id           uuid,             -- a series of the story's own universe: (series_id, universe_id) references series(id, universe_id); cleared before a series is deleted
+  position_in_series  int,              -- sort key within the series (gaps allowed); set whenever series_id is
   visibility          text not null default 'private',  -- 'private' | 'unlisted' | 'public'
   is_adult            boolean not null default false,   -- author-flagged adult content; readers avoid it by default
   listed_in_browse    boolean not null default false,   -- the author's choice to show it on Browse; cleared when it leaves public
@@ -247,6 +266,7 @@ stories (
   cover_asset_id      uuid references assets(id),       -- null renders a default cover from title and author
   cover_color         text,                             -- palette token tinting the default cover; random on insert, null on rows from before it
   llm_config          jsonb not null default '{}',  -- Assistant config; '{}' until configured
+  voice_config        jsonb not null default '{}',  -- the voice that reads this story: { voice }; '{}' uses the universe's or account's
   deleted_at          timestamptz,      -- set while in the trash; null means live
   created_at          timestamptz not null,
   updated_at          timestamptz not null
@@ -256,6 +276,8 @@ stories (
 **Universe and story trash.** Deleting a universe or a story only stamps its `deleted_at`. Every listing and by-id lookup treats a trashed row, and everything under it, as gone: the library, search, the Assistant, exports, and review links. A trashed story's published edition also leaves the public page; a trashed universe's editions stay up, frozen, until the purge. The library lists trashed universes and stories (a story only while its universe is live) with Restore and Delete forever. After 30 days the worker purges the row for good with the same hard delete that "Delete forever" runs; purging a universe takes all its stories, trashed or not. Only live rows reserve a slug (the owner-slug unique indexes are partial on `deleted_at is null`), so a trashed universe's or story's name and URL can be reused at once. A restore that finds its slug taken by a live row comes back under a fresh one, as on a rename; ids keep working either way. A live story inside a trashed universe still holds its slug until the universe is restored or purged (#827).
 
 `llm_config` on both `users` and `stories` holds the **Assistant's configuration** (`src/lib/server/llm/config.ts`). The per-user column holds the endpoint, the encrypted key, the master switch, budget, and model-per-role mappings, plus the writer's embeddings model under an `embeddings` key (`src/lib/server/llm/embeddings/config.ts`); the per-story column holds overrides merged at request time, which can only subtract (mute, or pick a different model). Both stay `{}` until the writer configures the Assistant. They were reserved on the tables in v1 so the feature landed without migrating live data.
+
+`voice_config` on `universes` and `stories` (#1757, migration 0145) holds the **voice chosen to read that universe or story**, laid over `users.voice_config` story over universe over account: `{ voice: { kind: 'device', name? } }` or `{ voice: { kind: 'provider', provider, endpoint, id, name } }`. It names a voice only; the key, model and format stay on the account, and a service voice whose service or endpoint the account no longer uses is passed over.
 
 ### Chapters and scenes
 
@@ -329,6 +351,21 @@ characters (
   imported_from           jsonb,                         -- reserved jsonb; unused (SillyTavern/lorebook import dropped from the roadmap)
   created_at              timestamptz not null,
   updated_at              timestamptz not null
+)
+
+-- A character's arc at one book of a series, written by the Assistant only from
+-- what is canon for that book (every story but the later books of its series).
+-- Kept only for a book whose universe arc reads a later book; in that book's
+-- context it stands in for the universe arc.
+character_book_arcs (
+  id              uuid primary key,
+  character_id    uuid references characters(id) on delete cascade not null,
+  story_id        uuid references stories(id) on delete cascade not null,
+  arc_md          text not null,
+  written_at      timestamptz not null default now(),
+  input           text not null,                -- fingerprint of the request it was written from
+  story_ids       uuid[] not null,              -- the stories it read; plain ids, as arc_summary_stories
+  unique (character_id, story_id)
 )
 
 places (
@@ -627,6 +664,7 @@ review_suggestions (
   decided_by_user_id uuid references users(id),
   decided_at         timestamptz,
   revised_at         timestamptz,            -- when its author last revised the replacement; an app revises once per writer reply
+  revised_for_comment_id uuid,              -- the writer comment the Assistant's answer replied to when it last revised (no FK); one revision per question
   created_at         timestamptz not null,
   client_id          uuid references oauth_clients(id) on delete set null,  -- as on review_comments
   client_name        text,

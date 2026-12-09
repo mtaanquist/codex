@@ -27,7 +27,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-	await pool.query('truncate table assistant_usage, app_settings, users cascade');
+	await pool.query('truncate table assistant_usage, speech_usage, app_settings, users cascade');
 	const [user] = await db
 		.insert(users)
 		.values({ email: 'w@example.com', displayName: 'Wren', passwordHash: 'x', role: 'user' })
@@ -85,7 +85,8 @@ describe('accountUsage', () => {
 		const usage = await accountUsage(db, userId);
 		expect(usage.map((s) => [s.id, s.unit])).toEqual([
 			['assistant', 'tokens'],
-			['embeddings', 'tokens-sent']
+			['embeddings', 'tokens-sent'],
+			['voice', 'characters']
 		]);
 
 		const assistant = source(usage, 'assistant');
@@ -102,6 +103,59 @@ describe('accountUsage', () => {
 		expect(embeddings.totals).toMatchObject({ requests: 1, promptTokens: 500000 });
 		expect(embeddings.rows[0].costUsd).toBeCloseTo(0.05);
 		expect(embeddings.costPhrase).toBe('about $0.05');
+		expect(source(usage, 'voice')).toMatchObject({ rows: [], costPhrase: null });
+	});
+
+	// #2248: narration and listening, from speech_usage.
+	it('lists voice requests in characters, at the cost stored on each', async () => {
+		await pool.query(
+			`insert into speech_usage
+			   (user_id, provider, model, voice_id, characters, estimated, price_per_1k_chars_usd, cost_usd, created_at)
+			 values ($1, 'elevenlabs', 'priced', 'v', 2000, false, 0.15, 0.3, now() - interval '2 minutes'),
+			        ($1, 'openai-compatible', 'free', 'v', 500, true, null, null, now() - interval '1 minute'),
+			        ($1, 'elevenlabs', 'old', 'v', 9000, false, 0.15, 1.35, now() - interval '40 days')`,
+			[userId]
+		);
+		const voice = source(await accountUsage(db, userId), 'voice');
+		expect(voice.rows.map((r) => [r.model, r.characters, r.estimated, r.costUsd])).toEqual([
+			['free', 500, true, null],
+			['priced', 2000, false, 0.3],
+			['old', 9000, false, 1.35]
+		]);
+		expect(voice.rows[0]).toMatchObject({ role: 'voice', promptTokens: null });
+		// Thirty-day totals leave the 40-day-old row out.
+		expect(voice.totals).toMatchObject({ requests: 2, characters: 2500, estimatedRequests: 1 });
+		expect(voice.costPhrase).toBe('about $0.30, and some requests could not be priced');
+	});
+
+	it('pages voice requests on their own', async () => {
+		await pool.query(
+			`insert into speech_usage (user_id, provider, model, voice_id, characters, created_at)
+			 select $1, 'elevenlabs', 'm', 'v', 10, now() - (n || ' minutes')::interval
+			 from generate_series(1, $2::int) n`,
+			[userId, USAGE_PAGE_SIZE + 1]
+		);
+		const usage = await accountUsage(db, userId, { voice: 1 });
+		const voice = source(usage, 'voice');
+		expect(voice).toMatchObject({ page: 1, hasMore: false });
+		expect(voice.rows).toHaveLength(1);
+		expect(voice.totals.requests).toBe(USAGE_PAGE_SIZE + 1);
+		expect(source(usage, 'assistant').page).toBe(0);
+	});
+
+	it('leaves out the voice requests of other accounts', async () => {
+		const [other] = await db
+			.insert(users)
+			.values({ email: 'o@example.com', displayName: 'Other', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		await pool.query(
+			`insert into speech_usage (user_id, provider, model, voice_id, characters)
+			 values ($1, 'elevenlabs', 'm', 'v', 10)`,
+			[other.id]
+		);
+		const voice = source(await accountUsage(db, userId), 'voice');
+		expect(voice.rows).toEqual([]);
+		expect(voice.totals.requests).toBe(0);
 	});
 
 	it('prices a row at the price stored on it, and leaves one with no counts unpriced', async () => {

@@ -3,7 +3,7 @@
 // environment; see settings.ts. With neither set, messages are logged instead
 // of sent, which is what a self-host instance without mail or a dev box wants.
 import type { Database } from './auth.ts';
-import { effectiveSmtp } from './settings.ts';
+import { effectiveSmtp, type SmtpConfig } from './settings.ts';
 
 export type EmailMessage = { to: string; subject: string; text: string };
 
@@ -17,6 +17,12 @@ export async function sendEmail(db: Database, message: EmailMessage): Promise<vo
 		);
 		return;
 	}
+	await sendEmailWith(config, message);
+}
+
+// Sends with the given relay settings rather than the stored ones (the admin
+// panel's test email, which tries what the form holds).
+export async function sendEmailWith(config: SmtpConfig, message: EmailMessage): Promise<void> {
 	const { createTransport } = await import('nodemailer');
 	const transport = createTransport({
 		host: config.host,

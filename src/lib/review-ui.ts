@@ -4,6 +4,7 @@
 // with no I/O so it unit-tests directly. The author colours are derived, not
 // stored: owner and assistant get fixed tints, guests hash their name through
 // the same palette the plan sidebar uses.
+import type { ActionResult } from '$app/forms';
 import { entityColor } from './entity-color';
 
 export type ReviewFilter = 'all' | 'comments' | 'suggestions' | 'resolved';
@@ -108,6 +109,38 @@ export function insertionFits(
 	return base.slice(0, place) + insert + base.slice(place) === stored;
 }
 
+// A change the server made to base (giving stored), as one change to live,
+// the editor's text: base with the writer's unsaved typing since. Null unless
+// the two are apart, so the server's change cannot land on anything the
+// writer typed. Used for an accepted edit put back or reworded, which has no
+// mark in the editor to apply at. Typing may touch the change, as the server
+// allows (see reviseAcceptedSuggestion): "very " typed before "swift" is
+// kept, but only while the character next to the change still reads as in
+// base, so "swift" made "swiftest" is not.
+export function changeOverTyping(
+	base: string,
+	live: string,
+	stored: string
+): { from: number; to: number; insert: string } | null {
+	const server = editSpan(base, stored);
+	const from = server.prefix;
+	const to = base.length - server.suffix;
+	const insert = stored.slice(server.prefix, stored.length - server.suffix);
+	if (live === base) return { from, to, insert };
+	const typed = editSpan(base, live);
+	const typedEnd = base.length - typed.suffix;
+	const shift = live.length - base.length;
+	// Both at one point: which goes first is a guess.
+	if (from === to && typed.prefix === typedEnd && from === typed.prefix) return null;
+	if (to < typed.prefix) return { from, to, insert };
+	if (to === typed.prefix && live.charAt(to) === base.charAt(to)) return { from, to, insert };
+	if (from > typedEnd) return { from: from + shift, to: to + shift, insert };
+	if (from === typedEnd && live.charAt(from + shift - 1) === base.charAt(from - 1)) {
+		return { from: from + shift, to: to + shift, insert };
+	}
+	return null;
+}
+
 // Whether a scene body from a page data reload is a change made elsewhere
 // that the review editor must take: a new value of the prop (seen is the one
 // it last saw) that is neither the text the editor last took from or saved to
@@ -173,6 +206,9 @@ export type ReviewSuggestion = {
 	status: 'pending' | 'accepted' | 'rejected';
 	anchor: { start: number; end: number } | null;
 	anchorLost: boolean;
+	// Where it sits in the current text, also for a decided edit that left
+	// nothing to mark (an accepted removal).
+	position?: number | null;
 	// Lost only because that part of the scene could not be compared with
 	// the version it was made on.
 	anchorNotSought?: boolean;
@@ -182,8 +218,32 @@ export type ReviewSuggestion = {
 	followsId: string | null;
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
+	// The writer can change their mind about it: an accepted edit can be put
+	// back or reworded, a rejected pattern-note edit reopened.
+	reopenable?: boolean;
+	// A rejected follow-up that an undo of the edit it follows took back,
+	// rather than one the writer turned down.
+	withdrawn?: boolean;
+	// A rejected follow-up the writer turned down, kept from Reopen while the
+	// edit it follows is not accepted.
+	followedNotAccepted?: boolean;
 	createdAt: Date | string;
 };
+
+// Why a rejected edit offers no Reopen, when the reason is not plain: a
+// follow-up taken back by an undo, or one waiting on the edit it follows.
+export function closedFollowUpNote(suggestion: {
+	status: string;
+	withdrawn?: boolean;
+	followedNotAccepted?: boolean;
+}): string | null {
+	if (suggestion.status !== 'rejected') return null;
+	if (suggestion.withdrawn) return 'Withdrawn when you put back the change it followed.';
+	if (suggestion.followedNotAccepted) {
+		return 'This builds on an earlier change that is not in the text now. Accept that change again to reopen this one.';
+	}
+	return null;
+}
 
 // A thread is coloured by whoever opened it (its first comment).
 export function threadAuthor(thread: ReviewThread): AuthorRef {
@@ -518,6 +578,29 @@ export function patternQueue<
 	return patternEdits(suggestions, threadId, sceneOrder).filter((s) => s.status === 'pending');
 }
 
+// A guided pass remembers what it accepted until the page data says so. Once
+// the data has shown such an edit decided (landed), seeing it pending again
+// means it was put back and reopened elsewhere, such as in another tab, so it
+// leaves done and is offered again. Skipped edits are pending by design and
+// stay. Changes done and landed in place.
+// One case is left over: if the reload after an accept fails, the edit never
+// lands here, so a reopen elsewhere before the next good reload keeps it
+// showing as Accepted. Telling that apart from a reload still in flight would
+// need the data's age; stopping and starting the pass clears it.
+export function reconcilePassDone(
+	edits: { id: string; status: string }[],
+	pass: { done: Set<string>; skipped: Set<string>; landed: Set<string> }
+): void {
+	for (const edit of edits) {
+		if (!pass.done.has(edit.id) || pass.skipped.has(edit.id)) continue;
+		if (edit.status !== 'pending') pass.landed.add(edit.id);
+		else if (pass.landed.has(edit.id)) {
+			pass.done.delete(edit.id);
+			pass.landed.delete(edit.id);
+		}
+	}
+}
+
 // The note's name for the pass header: the label in its opening
 // "Pattern note (...):", or the start of its first line.
 export function patternName(body: string): string {
@@ -544,4 +627,30 @@ export function bulkDecisionNote(
 	const reasons = [...new Set(failedReasons.filter((r) => r.trim()))];
 	const why = reasons.length > 0 ? ` ${reasons.join(' ')}` : '';
 	return `${done} ${editCount(failedReasons.length)} could not be ${verb}.${why}`;
+}
+
+// What the reply box says when a reply did not go through, or null when it
+// did. A failure keeps the typed text, so the writer can fix it and send again.
+export const REPLY_NOT_SENT =
+	'Your reply may not have been sent. Check your connection and try again.';
+export function replyFailure(result: ActionResult): string | null {
+	if (result.type === 'success' || result.type === 'redirect') return null;
+	if (result.type === 'failure' && typeof result.data?.message === 'string') {
+		return result.data.message;
+	}
+	return REPLY_NOT_SENT;
+}
+
+// Whether putting back edit id would lose wording the writer typed on a
+// follow-up still waiting on it: the undo withdraws that follow-up for good.
+export function followUpWithDraft(
+	id: string,
+	edits: readonly { id: string; followsId: string | null; status: string }[],
+	drafts: ReadonlyMap<string, { text: string; from: string }>
+): boolean {
+	return edits.some((edit) => {
+		if (edit.followsId !== id || edit.status !== 'pending') return false;
+		const draft = drafts.get(edit.id);
+		return draft !== undefined && draft.text !== draft.from;
+	});
 }

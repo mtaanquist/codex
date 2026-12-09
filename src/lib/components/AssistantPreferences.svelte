@@ -321,8 +321,8 @@
 		<fieldset class="field-set prefs-set">
 			<legend>House style</legend>
 			<p class="field-hint prefs-lead">
-				How your text is set out: quote marks, the serial comma, how thoughts are shown, tense and
-				narration.
+				How your text is set out: quote marks, the serial comma, how thoughts are shown, tense,
+				narration, numbers, dashes and ellipses.
 			</p>
 			{#each HOUSE_STYLE as item (item.key)}
 				<div class="field">

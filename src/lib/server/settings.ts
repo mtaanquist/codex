@@ -67,8 +67,28 @@ export type SaveS3Input = {
 	secretAccessKey: string;
 };
 
+// Whether a stored secret stays with submitted settings whose secret box is
+// blank: only while the fields it was saved for are unchanged, so a stored
+// secret is never signed for or sent to a host or account typed in since.
+export function s3SecretCarriesOver(
+	stored: { endpoint?: string; accessKeyId: string },
+	input: { endpoint: string; accessKeyId: string }
+): boolean {
+	return (
+		(stored.endpoint ?? '').trim() === input.endpoint.trim() &&
+		stored.accessKeyId.trim() === input.accessKeyId.trim()
+	);
+}
+
+export function smtpPasswordCarriesOver(
+	stored: { host: string; user: string },
+	input: { host: string; user: string }
+): boolean {
+	return stored.host.trim() === input.host.trim() && stored.user.trim() === input.user.trim();
+}
+
 // Validates and stores one S3 connection under the given key. A blank secret
-// keeps the stored one, like the SMTP password. Extra fields (retention
+// keeps the stored one while its endpoint and key id stay, like the SMTP password. Extra fields (retention
 // numbers, say) ride along in the same row.
 export async function saveS3Settings(
 	db: Database,
@@ -81,14 +101,22 @@ export async function saveS3Settings(
 	if (!input.accessKeyId.trim()) return { ok: false, reason: 'Enter the access key id.' };
 
 	const existing = await readSetting<StoredS3>(db, key);
-	let secretAccessKeyEnc = existing?.secretAccessKeyEnc ?? null;
+	const carried = existing !== null && s3SecretCarriesOver(existing, input);
+	let secretAccessKeyEnc = carried ? existing.secretAccessKeyEnc : null;
 	if (input.secretAccessKey) {
 		if (!secretsAvailable()) {
 			return { ok: false, reason: 'Set APP_SECRET on the server before storing a secret here.' };
 		}
 		secretAccessKeyEnc = encryptSecret(input.secretAccessKey);
 	}
-	if (!secretAccessKeyEnc) return { ok: false, reason: 'Enter the secret access key.' };
+	if (!secretAccessKeyEnc) {
+		return {
+			ok: false,
+			reason: existing?.secretAccessKeyEnc
+				? 'Enter the secret access key again: the endpoint or access key id changed.'
+				: 'Enter the secret access key.'
+		};
+	}
 
 	const value: StoredS3 & Record<string, unknown> = {
 		...extra,
@@ -221,6 +249,8 @@ export async function saveBrowseEnabled(db: Database, enabled: boolean): Promise
 	clearBrowseCache();
 }
 
+export const SMTP_DEFAULT_FROM = 'Codex <no-reply@localhost>';
+
 // What the worker needs to actually send: the password is decrypted here.
 export type SmtpConfig = {
 	host: string;
@@ -262,7 +292,7 @@ function fromEnv(): StoredSmtp | null {
 		port: Number(process.env.SMTP_PORT || 587),
 		secure: process.env.SMTP_SECURE === 'true',
 		user: process.env.SMTP_USER ?? '',
-		from: process.env.SMTP_FROM || 'Codex <no-reply@localhost>',
+		from: process.env.SMTP_FROM || SMTP_DEFAULT_FROM,
 		// The env password is plaintext from the operator's environment; mark it
 		// so resolution below uses it directly rather than trying to decrypt.
 		passwordEnc: null
@@ -341,7 +371,14 @@ export async function saveSmtp(
 	}
 
 	const existing = await storedSmtp(db);
-	let passwordEnc = existing?.passwordEnc ?? null;
+	const carried = existing !== null && smtpPasswordCarriesOver(existing, input);
+	let passwordEnc = carried ? existing.passwordEnc : null;
+	if (!input.password && existing?.passwordEnc && !carried && input.user.trim()) {
+		return {
+			ok: false,
+			reason: 'Enter the password again: the host or username changed.'
+		};
+	}
 	if (input.password) {
 		if (!secretsAvailable()) {
 			return { ok: false, reason: 'Set APP_SECRET on the server before storing a password here.' };
@@ -354,9 +391,25 @@ export async function saveSmtp(
 		port: input.port,
 		secure: input.secure,
 		user: input.user.trim(),
-		from: input.from.trim() || 'Codex <no-reply@localhost>',
+		from: input.from.trim() || SMTP_DEFAULT_FROM,
 		passwordEnc
 	};
 	await writeSetting(db, SMTP_KEY, value);
 	return { ok: true };
+}
+
+// ============ Saved speech audio ============
+// The most saved speech audio one writer may have, in bytes, set by the admin
+// for every writer. Null (never set, or cleared) is no limit; 0 means audio is
+// never saved. See tts/saved-audio.ts.
+const SAVED_AUDIO_LIMIT_KEY = 'saved_audio_limit';
+
+export async function savedAudioLimit(db: Database): Promise<number | null> {
+	const bytes = (await readSetting<{ bytes?: unknown }>(db, SAVED_AUDIO_LIMIT_KEY))?.bytes;
+	return typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+}
+
+export async function saveSavedAudioLimit(db: Database, bytes: number | null): Promise<void> {
+	if (bytes === null) await clearSetting(db, SAVED_AUDIO_LIMIT_KEY);
+	else await writeSetting(db, SAVED_AUDIO_LIMIT_KEY, { bytes });
 }

@@ -52,14 +52,18 @@ import { browseEnabled } from '#lib/server/settings';
 import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
 import { modelsFromForm, scopeModelSettings } from '#lib/server/llm/scope-models';
 import { formText } from '#lib/server/validation';
+import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
+import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
+import { voiceView } from '#lib/server/tts/settings';
 import { isCoverColor } from '#lib/entity-color';
 import { normaliseLanguage } from '#lib/writing-languages';
-import { readPreferencesForm } from '#lib/assistant-preferences';
+import { readPreferencesForm, readStyleSheetForm } from '#lib/assistant-preferences';
 import {
 	assistantPreferencesShown,
 	liveWarnings,
 	OUTDATED_WARNINGS,
-	savePreferences
+	savePreferences,
+	saveStyleSheet
 } from '#lib/server/assistant-preferences';
 import {
 	checkTagNames,
@@ -72,6 +76,7 @@ import {
 } from '#lib/server/tags';
 import { MAX_GENRES } from '#lib/story-tags';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
+import { storySeriesPlace } from '#lib/server/series';
 
 // One form field per chip, so a name that contains a comma stays whole.
 function chipValues(data: FormData, name: string): string[] {
@@ -101,6 +106,7 @@ async function currentEdition(storyId: string) {
 
 const SECTIONS = [
 	'preferences',
+	'stylesheet',
 	'editor',
 	'pagesetup',
 	'goals',
@@ -108,6 +114,7 @@ const SECTIONS = [
 	'publish',
 	'review',
 	'assistant',
+	'voice',
 	'export',
 	'drafts',
 	'history',
@@ -166,19 +173,27 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		locals.user!.id,
 		assistant.tabEnabled
 	);
-	if (params.section === 'preferences' && !preferencesShown) error(404, 'Not found');
+	if ((params.section === 'preferences' || params.section === 'stylesheet') && !preferencesShown)
+		error(404, 'Not found');
 	return {
 		// The model pickers of the Assistant section; null hides the section.
 		assistantModels: assistant.tabEnabled
 			? await scopeModelSettings(db, locals.user!.id, { storyId: story.id })
 			: null,
 		assistantPreferencesShown: preferencesShown,
+		// The Voice section's picker.
+		voiceSettings:
+			params.section === 'voice'
+				? await scopeVoiceSettings(db, locals.user!.id, { storyId: story.id })
+				: null,
 		// The content warnings the preferences set a limit on, in list order.
 		contentWarnings: preferencesShown
 			? (await liveWarnings(db)).map(({ slug, name, merged }) => ({ slug, name, merged }))
 			: [],
 		story,
 		universe,
+		// The story's place in its series, shown read only in Details.
+		seriesPlace: await storySeriesPlace(db, story.id),
 		timeline,
 		trashDays: STORY_TRASH_DAYS,
 		assetsConfigured,
@@ -306,6 +321,19 @@ export const actions: Actions = {
 		}
 		return { action: 'assistant-preferences', saved: true };
 	},
+	saveStyleSheet: async ({ request, params, locals }) => {
+		const { story } = await ownedStory(params.id, locals.user!.id);
+		const read = readStyleSheetForm(await request.formData());
+		if (!read.ok) return fail(400, { action: 'style-sheet', message: read.reason });
+		const result = await saveStyleSheet(
+			db,
+			locals.user!.id,
+			{ storyId: story.id },
+			read.styleSheet
+		);
+		if (result === 'missing') error(404, 'Not found');
+		return { action: 'style-sheet', saved: true };
+	},
 	saveGoals: async ({ request, params, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);
 		const data = await request.formData();
@@ -327,6 +355,15 @@ export const actions: Actions = {
 		const { story } = await ownedStory(params.id, locals.user!.id);
 		await saveStoryLlmOverride(db, story.id, { models: modelsFromForm(await request.formData()) });
 		return { action: 'assistant-models', saved: true };
+	},
+	saveVoice: async ({ request, params, locals }) => {
+		const { story } = await ownedStory(params.id, locals.user!.id);
+		const read = scopeVoiceFromForm(await request.formData(), await voiceView(db, locals.user!.id));
+		if (!read.ok) return fail(400, { action: 'voice', message: read.reason });
+		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
+		if ('unchanged' in read) return { action: 'voice', saved: false };
+		await saveScopeVoice(db, { storyId: story.id }, read.voice);
+		return { action: 'voice', saved: true };
 	},
 	savePreferences: async ({ request, params, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);

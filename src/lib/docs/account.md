@@ -2,10 +2,10 @@
 
 Open your account page from the avatar menu at the top right of any page. Under
 You are Profile, Security, Connected apps, and Notifications, plus Invites once
-an admin has given you invites. Under Workspace are Assistant, Appearance (with
-its two pages, Display and Editor), Page setup, Activity, and Usage. Connected
-apps is missing when the person who runs your Codex has turned it off. If you
-run the site, an Administration group links to Site admin.
+an admin has given you invites. Under Workspace are Assistant, Voice, Appearance
+(with its two pages, Display and Editor), Page setup, Activity, and Usage.
+Connected apps is missing when the person who runs your Codex has turned it off.
+If you run the site, an Administration group links to Site admin.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
 text field saves when you leave it. A "Saved." note confirms each save. If a
@@ -16,11 +16,11 @@ saving, or has failed, the link waits for the save (trying it again if it
 failed) and you stay on the page with your text if it does not go through. If
 you close the tab or reload first, your browser asks you to confirm.
 
-The Assistant section is different: each part of it (Identity, Endpoint, Models
-per role, Embeddings) has its own Save button. Make your changes, then press
-Save, or press Enter in a text box. While it saves, that part waits and the
-button says "Saving...". A "Saved." note confirms it. Discard changes puts
-back what is saved. If you leave the page, or go to another section, with
+The Assistant and Voice sections are different: each part of them (Identity,
+Endpoint, Models per role, Embeddings, Voice) has its own Save button. Make
+your changes, then press Save, or press Enter in a text box. While it saves,
+that part waits and the button says "Saving...". A "Saved." note confirms it.
+Discard changes puts back what is saved. If you leave the page, or go to another section, with
 changes you have not saved, you are asked first.
 
 - If a save cannot be made, for example because a value is not something Codex
@@ -32,8 +32,8 @@ changes you have not saved, you are asked first.
 - Saving only sends the settings you changed, so a page left open in another
   tab never puts back an older setting you did not touch there. If you change
   the same setting in two tabs, the one saved last is kept.
-- If the provider or base URL was changed somewhere else (in another tab, for
-  example), your save is not made. The page then shows the settings as they
+- If the provider or base URL (or the voice service) was changed somewhere
+  else (in another tab, for example), your save is not made. The page then shows the settings as they
   are saved now and says so; check them and make your change again. An API key
   you typed is emptied from its box, so enter it again if the new provider
   needs one. A key is only ever saved for the provider and base URL shown when
@@ -257,9 +257,10 @@ contacts a model on its own.
   way, do the same for Background work.
 - **Let the assistant search the web (Claude only)**: off unless you turn it on.
   With it on, Claude may look things up when it reviews your work or answers you
-  in the side panel, and only in a universe you have marked as an established
-  setting, where checking your draft against a published world's canon is the
-  point. Inline suggestions, drafting, and the summaries the Background work
+  in the side panel, in a universe you have marked as an established setting,
+  to check your draft against a published world's canon. A review with Fact
+  queries ticked may also search in any other universe, to check real-world
+  facts. Inline suggestions, drafting, and the summaries the Background work
   role keeps never search; a chapter or whole-story review can. The search runs on Anthropic's servers,
   not yours, and the results come back as part of Claude's answer; Codex itself
   still only ever talks to the endpoint you configured. Anthropic bills you for
@@ -525,6 +526,112 @@ search sends your question, not your writing, to your embeddings model, and
 shows under Embeddings on the Usage page. The Assistant only offers
 this in a universe that reads "Up to date".
 
+## Voice
+
+Codex can read your writing aloud. The Voice section sets up the voice it uses.
+It does not depend on the Assistant: it works the same with the Assistant on or
+off.
+
+Your device's own voice needs no setup and costs nothing. To use voices from a
+voice service instead, such as ones you made yourself on ElevenLabs, connect the
+service with your own API key. The text you listen to is then sent to that
+service, and the service charges you for it. You can also use a voice server
+you run yourself (see below).
+
+- **Voice service**: pick the service, or "None" to use only your device's
+  voice. Switching to another service, or to None, clears the saved key, the
+  default voice, the model and format, and the price, so you are asked first.
+  The spend cap stays.
+- **API key**: get one from the service (the link under the box goes to the
+  right page) and paste it in. It is kept encrypted and is never shown again;
+  the box says when a key is saved. Leave it blank to keep the saved key.
+- **Test connection**: saves your changes, then asks the service for your
+  voices. If it works, it says how many it found and lists them under Default
+  voice. If not, it says what went wrong, for example that the key was not
+  accepted.
+- **Default voice**: the voice that reads your writing. Pick Device voice to
+  use your device's own voice, or one of the voices Test connection found,
+  including voices you cloned on the service. Which of your device's voices
+  it uses is picked in the player on each device (see
+  [Listening to a scene](/docs/editor)). With a service voice here, the player
+  starts with it, and you can still pick a device voice there. A universe or a
+  story can use another voice: pick it under Voice in the universe's or the
+  story's settings.
+- **Model** and **Audio format**: leave them empty for the defaults
+  (eleven_multilingual_v2 and mp3_44100_64 on ElevenLabs). To use another,
+  type its name as the service writes it, or pick one from the suggestions.
+  Higher quality formats may need a paid plan with the service.
+- **Price per 1,000 characters**: what your plan charges, in US dollars. Look
+  it up on the service's pricing page. Every character counts, spaces and
+  punctuation included. Leave it empty if you do not know it and have no
+  spend cap. For a server that costs nothing, enter 0.
+- **Monthly spend cap**: the most listening may cost in one calendar month,
+  in US dollars. Before each paragraph is sent, Codex adds its cost to what
+  listening has cost so far this month, and the player stops instead of going
+  over. The month starts on the 1st in your own time zone. It needs a price:
+  while a cap is set and the price is empty, nothing new is read in a service
+  voice and narrating is not offered, until you enter a price or empty the
+  cap; the page shows a warning under the cap while this is so. Switching to
+  another service or server clears the price (the prompt says the cap stays),
+  so enter the new one afterwards. The cap counts only what was read while a
+  price was set: characters read with the price empty are counted but cost
+  nothing toward it. A paragraph counts once it has been sent to the service,
+  even if you stop before its audio arrives. It is separate from the Assistant's
+  spend cap, and voice costs are not counted against the Assistant's. Leave it
+  empty for no cap. With a price set, enter 0 to stop anything new being
+  read in a service voice; paragraphs already saved still play. Under the cap, the page shows
+  how many characters you have listened to this month and, with a price set,
+  about what they cost. Each request to the service is listed under Voice on
+  the Usage page (see Usage, below).
+
+Where the server has file storage, each paragraph you listen to in a service
+voice is saved, so listening to it again costs nothing (see
+[Listening to a scene](/docs/editor)). The person who runs your Codex may set
+a limit on how much saved audio each writer can have. Once you reach it,
+listening still works, but new paragraphs are not saved and the player tells
+you so. Saved audio you have not played for 90 days is cleared, which makes
+room again, and the person who runs your Codex can raise the limit.
+
+### Using your own voice server
+
+Pick "OpenAI-compatible speech server" to use any server that takes the same
+requests as OpenAI's speech service. That includes OpenAI itself and many voice
+servers you can run on your own computer or network, such as Kokoro-FastAPI,
+Speaches, LocalAI or openedai-speech. With a server on your own machine, your
+writing never leaves it, and listening costs nothing.
+
+- **Base URL**: the server's address, for example `http://localhost:8880/v1`
+  for a server on the same machine as Codex, or `https://api.openai.com/v1` for
+  OpenAI. Your server's own documentation gives its address and port. The
+  address is used once you leave the box. Moving to another server (another
+  address, port or path) clears the saved key, the default voice, the model and
+  format, and the price, so you are asked first.
+- **API key**: many servers you run yourself need none, so leave it blank.
+  Enter one if your server asks for it. OpenAI always needs one.
+- **Default voice**: type the voice's name as your server writes it. If the
+  server can list its voices, Test connection fills in suggestions as you type.
+  Leave it empty to use your device's voice.
+- **Model**: leave it empty for `tts-1`, which most servers accept, or type
+  the name your server gives.
+- **Audio format**: mp3 works everywhere. Not every server takes every format.
+- **Test connection**: saves your changes, asks the server for its voices,
+  then has it read one short sample. It tells you how many voices it found (or
+  that the server does not list them), whether the server sends audio while it
+  is still making it or only once each paragraph is ready, and whether it takes
+  the format you picked. The sample counts toward your monthly spend cap like
+  any listening (on OpenAI it costs a fraction of a cent), and none is read
+  once the cap is reached, or while a cap is set and the price is empty. The voice lists on universe and story settings
+  only ask for the voices and never read a sample.
+
+To read with a voice of your own, such as a cloned voice, create it with the
+server's own tools first, then type its name under Default voice. Codex only
+uses the name.
+
+If Test connection says Codex is not allowed to connect to your server, the
+server is on a private or local network, which Codex blocks unless the site
+admin allows it. The message names the address to ask your site admin to
+allow. If you run Codex yourself, see [Running Codex yourself](/docs/selfhosting).
+
 ## Display
 
 Display is under Appearance in the sidebar. Under Theme and accent, choose a light, warm, or dark
@@ -703,9 +810,10 @@ of the new scene, and merging shows as words added to the scene you keep.
 
 ## Usage
 
-Usage lists every request Codex sends to your models, with the token counts
-the endpoint reported. Only counts are kept; the text itself is never stored.
-The page has one list for each kind of request:
+Usage lists every request Codex sends to your models and to your voice
+service, with the tokens or characters each one counted. Only counts are kept;
+the text itself is never stored. The page has one list for each kind of
+request:
 
 - **Assistant**: every request the Assistant sends to your endpoint, with what
   it was for (chat, a review, a summary, and so on), the model, and the tokens
@@ -713,10 +821,18 @@ The page has one list for each kind of request:
 - **Embeddings**: every request sent to your embeddings model, to build or keep
   up a search index or to search by meaning. These show "Embeddings" and the
   tokens sent.
+- **Voice**: every paragraph sent to your voice service to be read aloud,
+  when you listen in a service voice or narrate a chapter or story. These show
+  "Read aloud", the model and the characters sent. A row says "estimated" when
+  the service did not report its own count. Saved audio you play again is not sent,
+  so it is not listed. Reading with your device's voice sends nothing and is
+  not listed either.
 
 Each list starts with a total for the last 30 days. When a model has a price
 (see Prices and Embeddings, under Assistant above), the total and each request
-show an estimated cost too. A list shows 50 requests at a time; use Older and
+show an estimated cost too. A voice request is priced at the price per 1,000
+characters set under Voice when it was read; one read with no price set shows
+no cost. A list shows 50 requests at a time; use Older and
 Newer to page through the rest.
 
 ### Usage and cost
@@ -834,6 +950,7 @@ single zip of everything you own: every universe, story, scene, entity, note,
 and uploaded image, all as markdown. It is built in the background and appears
 ready to download a moment later (a bell notification tells you when). Review
 comments are in the zip. Suggested edits that are still waiting are not, nor
-are suggested entries, proposed scene splits or drafts you have not kept. Delete
+are suggested entries, proposed scene splits, drafts you have not kept, or saved
+audio from listening with a voice service. Delete
 removes your account and everything in it. See
 [keeping your account secure](/docs/security) for both.

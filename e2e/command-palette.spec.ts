@@ -34,6 +34,78 @@ test('command palette: search jumps to a story, commands create a scene', async 
 	await page.getByRole('option', { name: 'Command New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 
+	// Narrate opens the same prompt as the chapter menu, which says why it
+	// cannot start without a voice service.
+	await page.keyboard.press('ControlOrMeta+k');
+	await page.getByLabel('Search everything').fill('narrate');
+	await page.getByRole('option', { name: 'Command Narrate the story' }).click();
+	const narrate = page.getByRole('dialog', { name: `Narrate "${storyTitle}"` });
+	await expect(narrate.getByText(/needs a voice service/)).toBeVisible();
+	await expect(narrate.getByRole('button', { name: 'Narrate', exact: true })).toHaveAttribute(
+		'aria-disabled',
+		'true'
+	);
+	await narrate.getByRole('button', { name: 'Cancel' }).click();
+	await expect(narrate).toHaveCount(0);
+
+	// While Narrate is starting, the prompt cannot be closed, so a refusal
+	// still has somewhere to show. The voice service is faked here.
+	let release = () => {};
+	const started = new Promise<void>((resolve) => (release = resolve));
+	let estimates = 0;
+	await page.route('**/api/speech/narrate**', async (route) => {
+		if (route.request().method() === 'GET') {
+			estimates += 1;
+			return route.fulfill({
+				json: {
+					available: true,
+					service: 'ElevenLabs',
+					voiceName: 'Rachel',
+					scenes: 1,
+					chunks: 1,
+					saved: 0,
+					characters: 10,
+					costUsd: 0.01,
+					spentUsd: 0,
+					capUsd: null,
+					credits: null,
+					expect: { voiceKey: 'k', price: 1 }
+				}
+			});
+		}
+		await started;
+		return route.fulfill({
+			status: 412,
+			json: { message: 'Your Voice settings changed. Check the new estimate.' }
+		});
+	});
+	await page.keyboard.press('ControlOrMeta+k');
+	await page.getByLabel('Search everything').fill('narrate');
+	await page.getByRole('option', { name: 'Command Narrate the story' }).click();
+	const starting = narrate.getByRole('button', { name: 'Narrate', exact: true });
+	await starting.click();
+	const busy = narrate.getByRole('button', { name: 'Starting...' });
+	await expect(busy).toHaveAttribute('aria-disabled', 'true');
+	await page.keyboard.press('Escape');
+	// Forced: Playwright waits for an aria-disabled button to be enabled.
+	await narrate.getByRole('button', { name: 'Cancel' }).click({ force: true });
+	await narrate.getByRole('button', { name: 'Close' }).click({ force: true });
+	await expect(narrate).toHaveCount(1);
+	release();
+	await expect(narrate.getByText('Your Voice settings changed.')).toBeVisible();
+	// Refused again from the keyboard: Narrate keeps focus while the new
+	// estimate loads.
+	await expect(starting).toHaveAttribute('aria-disabled', 'false');
+	const before = estimates;
+	await starting.focus();
+	await page.keyboard.press('Enter');
+	await expect.poll(() => estimates).toBe(before + 1);
+	await expect(starting).toHaveAttribute('aria-disabled', 'false');
+	await expect(starting).toBeFocused();
+	await page.unroute('**/api/speech/narrate**');
+	await narrate.getByRole('button', { name: 'Cancel' }).click();
+	await expect(narrate).toHaveCount(0);
+
 	// Focus mode toggles from the palette; Escape leaves it.
 	await page.keyboard.press('ControlOrMeta+k');
 	await page.getByLabel('Search everything').fill('focus');

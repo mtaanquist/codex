@@ -7,6 +7,7 @@ import { entityRelationships, relationTypes } from './db/schema';
 import { dailyNetWords, dayAxis, streaks, type DailyWords } from '../insights';
 import type { WebLink } from '../relationship-web';
 import { WHITE_SPACE_CLASS } from './white-space';
+import { storyReadingOrder } from './series.ts';
 
 export type StoryProgress = {
 	id: string;
@@ -61,7 +62,7 @@ export async function storyProgress(db: Database, universeId: string): Promise<S
 		left join scenes s on s.story_id = st.id and s.deleted_at is null
 		where st.universe_id = ${universeId} and st.deleted_at is null
 		group by st.id
-		order by st.position_in_series asc, st.created_at asc
+		order by ${storyReadingOrder('st')}
 	`);
 	return result.rows.map((row) => {
 		const r = row as {

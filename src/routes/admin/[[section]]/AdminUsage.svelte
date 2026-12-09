@@ -4,12 +4,16 @@
 	import { page } from '$app/state';
 	import type { PageData, ActionData } from './$types';
 	import { enhance } from '#lib/enhance';
+	import { connectionForm } from './connection-form.svelte';
 	import { withQuery } from '#lib/href';
 	import { formatBytes, formatDate, formatNumber } from '#lib/format';
-	import { NO_LIMITS } from '#lib/quota';
+	import { megabytesValue, NO_LIMITS } from '#lib/quota';
 	import S3Fields from './S3Fields.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	const storage = connectionForm();
+	export const leaveState = storage.leaveState;
 
 	const usage = $derived(data.usage ?? { accounts: [], total: 0, page: 0, hasMore: false });
 	const query = $derived(page.url.searchParams.get('q') ?? '');
@@ -74,6 +78,12 @@
 	</div>
 {/if}
 
+{#if storage.lost}
+	<div class="status-banner error" role="alert">
+		<span class="x">{storage.lost}</span>
+	</div>
+{/if}
+
 {#if data.assetMigrationPending}
 	<div class="status-banner warn">
 		<span class="x">
@@ -121,12 +131,74 @@
 		</div>
 	</div>
 	<div class="admin-card">
-		<form method="POST" action="?/saveAssets">
+		<form
+			method="POST"
+			action="?/saveAssets"
+			use:enhance={storage.submit}
+			oninput={storage.oninput}
+		>
 			<S3Fields idPrefix="asset" view={data.assetStorage} />
 			<div class="settings-actions">
+				{#if storage.dirty}
+					<span class="field-hint unsaved-hint" role="status">Unsaved changes</span>
+				{/if}
 				<button type="submit" formaction="?/testAssets" class="btn btn-ghost">
 					Test connection
 				</button>
+				<button type="submit" class="btn btn-primary">Save</button>
+			</div>
+		</form>
+	</div>
+</div>
+
+<div class="admin-block">
+	<div class="admin-block-head">
+		<div>
+			<h2 class="admin-block-title">Saved audio</h2>
+			<p class="admin-block-sub">
+				When writers listen to a scene in a voice from a voice service, each paragraph's audio is
+				saved in the asset storage above, so listening again costs them nothing. Set how much saved
+				audio each writer may have. Once a writer reaches it, listening still works but new audio is
+				not saved, and the player tells them why. Saved audio nobody has played for 90 days is
+				deleted, which makes room again. Leave it empty for no limit, or enter 0 to never save
+				audio. Saved audio does not count toward image storage.
+			</p>
+		</div>
+	</div>
+
+	{#if form?.scope === 'audio' && form.message}
+		<div class="status-banner error" role="alert">
+			<span class="x">{form.message}</span>
+		</div>
+	{:else if form?.scope === 'audio' && form.saved}
+		<div class="status-banner ok" role="status">
+			<span class="dot"></span><span class="v">Saved.</span>
+		</div>
+	{/if}
+
+	<div class="admin-card">
+		<form method="POST" action="?/saveAudioLimit">
+			<!-- The stored size, kept as it is when the rounded MB field is not edited. -->
+			<input type="hidden" name="limitBytes" value={data.savedAudioLimit ?? ''} />
+			<div class="field">
+				<label for="audio-limit">Limit per writer (MB)</label>
+				<div>
+					<input
+						id="audio-limit"
+						class="input short"
+						type="number"
+						name="limitMb"
+						min="0"
+						step="0.1"
+						placeholder="No limit"
+						value={megabytesValue(data.savedAudioLimit)}
+					/>
+					<span class="field-hint">
+						About 0.5 MB holds a minute of audio at the default quality.
+					</span>
+				</div>
+			</div>
+			<div class="settings-actions">
 				<button type="submit" class="btn btn-primary">Save</button>
 			</div>
 		</form>

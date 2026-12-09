@@ -1,6 +1,15 @@
 import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
-import { reviewSuggestions, reviewThreads, scenes, stories, universes } from '../../db/schema.ts';
+import {
+	characters,
+	reviewSuggestions,
+	reviewThreads,
+	scenes,
+	series,
+	stories,
+	universes
+} from '../../db/schema.ts';
+import { seriesField, seriesPlaces, storyReadingOrder } from '../../series.ts';
 import { resolveOwnedEntity } from '../../entity-lookups.ts';
 import { ownedUniverseRow, storyAssistantOn, storyIsLive } from '../../universe-scope.ts';
 import { entityAppearances, getEntityCard } from '../../plan-data.ts';
@@ -44,9 +53,11 @@ import { chapterLabels } from '#lib/chapter-role';
 import { locateSplitBefore } from '#lib/scene-split-locate';
 import { locateQuote } from '#lib/quote-locate';
 import { universeSkeleton, type SceneSummary } from '../context/sources.ts';
+import { arcsInScope } from '../arc-scope.ts';
 import { sceneSummaryToSend } from '../../summary-currency.ts';
 import type { ProviderToolCall, SplitProposal } from '../providers/types.ts';
 import type { EmbedDeps } from '../embeddings/embed.ts';
+import type { IndexScope } from '../embeddings/scene-index.ts';
 import type { SpendMeter } from '../spend.ts';
 import {
 	PASSAGES_BUSY,
@@ -71,6 +82,9 @@ export type ToolScope = {
 	// suggestion even by inventing ids.
 	threadId?: string;
 	suggestionId?: string;
+	// The newest writer comment of the thread this turn read, recorded
+	// on the reply so a later background run does not answer it again.
+	answersCommentId?: string;
 	// Confine the scene reads (list_scenes, get_scene) to the focus story. Set
 	// where the reply is posted somewhere a guest reviewer can read it, so an
 	// injected instruction cannot pull in stories the guest was never shown.
@@ -368,13 +382,22 @@ async function runTool(
 		case 'get_scene':
 			return { result: await getScene(ctx, asString(args.sceneId)), staged: false };
 		case 'get_entity':
-			return { result: await getEntity(ctx, asString(args.entityId)), staged: false };
+			return {
+				result: await getEntity(ctx, asString(args.entityId), asString(args.storyId)),
+				staged: false
+			};
 		case 'find_appearances':
 			return { result: await findAppearances(ctx, asString(args.entityId)), staged: false };
 		case 'search_text':
 			return { result: await searchText(ctx, asString(args.query)), staged: false };
 		case 'search_passages':
-			return { result: await passageSearch(ctx, asString(args.query), args.limit), staged: false };
+			return {
+				result: await passageSearch(ctx, asString(args.query), args.limit, {
+					seriesId: asString(args.seriesId),
+					beforeStoryId: asString(args.beforeStoryId)
+				}),
+				staged: false
+			};
 		case 'list_review_notes':
 			return { result: await listReviewNotes(ctx, asString(args.storyId)), staged: false };
 		case 'get_review_note':
@@ -494,14 +517,17 @@ function languageFields(tag: string | null) {
 
 // The Assistant preferences as the list tools give them: each house-style
 // choice (null when not set: infer it from the text), the habit checks the
-// writer leaves alone, their own notes (null when none), how much a review
-// points out, reasons on suggested edits, the summary length and the default
-// draft length (each null when not set), and the content limits by warning.
+// writer leaves alone, their own notes and style sheet (each null when none),
+// how much a review points out, reasons on suggested edits, the summary
+// length and the default draft length (each null when not set), and the
+// content limits by warning. A story gives only its own sheet: the universe's
+// applies too, and list_universes gives it once rather than on every story.
 function preferenceFields(setting: PreferenceSetting) {
 	return {
 		...setting.houseStyle,
 		leaveAlone: setting.leaveAlone,
 		notes: setting.notes,
+		styleSheet: setting.styleSheet,
 		feedback: setting.feedback,
 		editReasons: setting.editReasons,
 		summaryLength: setting.summaryLength,
@@ -521,7 +547,8 @@ async function listUniverses(ctx: ToolContext): Promise<string> {
 			establishedSetting: universes.establishedSetting,
 			language: universes.language,
 			assistantPreferences: universes.assistantPreferences,
-			assistantNotes: universes.assistantNotes
+			assistantNotes: universes.assistantNotes,
+			styleSheet: universes.styleSheet
 		})
 		.from(universes)
 		.where(and(eq(universes.ownerId, ctx.userId), isNull(universes.deletedAt)))
@@ -535,13 +562,13 @@ async function listUniverses(ctx: ToolContext): Promise<string> {
 	const storyCount = new Map(counts.map((row) => [row.universeId, row.n]));
 	const warnings = await liveWarnings(ctx.db);
 	return JSON.stringify({
-		universes: rows.map(({ assistantPreferences, assistantNotes, ...row }) => ({
+		universes: rows.map(({ assistantPreferences, assistantNotes, styleSheet, ...row }) => ({
 			...row,
 			...languageFields(row.language),
 			preferences: preferenceFields(
 				effectivePreferences(
 					null,
-					{ preferences: assistantPreferences, notes: assistantNotes },
+					{ preferences: assistantPreferences, notes: assistantNotes, styleSheet },
 					warnings
 				)
 			),
@@ -550,21 +577,23 @@ async function listUniverses(ctx: ToolContext): Promise<string> {
 	});
 }
 
-// The stories of the universe, in series order. A muted story is left out,
-// as it is from every other tool.
+// The stories of the universe, in reading order (see storyReadingOrder). A
+// muted story is left out, as it is from every other tool; its book still
+// counts in the reading numbers, which are the ones the writer sees.
 async function listStories(ctx: ToolContext): Promise<string> {
 	const rows = await ctx.db
 		.select({
 			id: stories.id,
 			title: stories.title,
 			brief: stories.brief,
-			positionInSeries: stories.positionInSeries,
 			language: stories.language,
 			universeLanguage: universes.language,
 			assistantPreferences: stories.assistantPreferences,
 			assistantNotes: stories.assistantNotes,
+			styleSheet: stories.styleSheet,
 			universePreferences: universes.assistantPreferences,
-			universeNotes: universes.assistantNotes
+			universeNotes: universes.assistantNotes,
+			universeSheet: universes.styleSheet
 		})
 		.from(stories)
 		.innerJoin(universes, eq(stories.universeId, universes.id))
@@ -576,7 +605,8 @@ async function listStories(ctx: ToolContext): Promise<string> {
 				storyAssistantOn()
 			)
 		)
-		.orderBy(asc(stories.positionInSeries), asc(stories.createdAt));
+		.orderBy(storyReadingOrder());
+	const places = await seriesPlaces(ctx.db, ctx.universeId);
 	const counts = rows.length
 		? await ctx.db
 				.select({ storyId: scenes.storyId, n: count() })
@@ -601,16 +631,19 @@ async function listStories(ctx: ToolContext): Promise<string> {
 				universeLanguage,
 				assistantPreferences,
 				assistantNotes,
+				styleSheet,
 				universePreferences,
 				universeNotes,
+				universeSheet,
 				...row
 			}) => ({
 				...row,
+				series: seriesField(places.get(row.id)),
 				...languageFields(effectiveLanguage(language, universeLanguage)),
 				preferences: preferenceFields(
 					effectivePreferences(
-						{ preferences: assistantPreferences, notes: assistantNotes },
-						{ preferences: universePreferences, notes: universeNotes },
+						{ preferences: assistantPreferences, notes: assistantNotes, styleSheet },
+						{ preferences: universePreferences, notes: universeNotes, styleSheet: universeSheet },
 						warnings
 					)
 				),
@@ -655,6 +688,7 @@ async function listScenes(ctx: ToolContext): Promise<string> {
 			return {
 				storyId: story.storyId,
 				storyTitle: story.storyTitle,
+				series: seriesField(story.series),
 				chapters: story.chapters.map((c, index) => ({
 					// Two empty untitled chapters share a label; the id tells them apart.
 					id: c.id,
@@ -687,7 +721,35 @@ async function getScene(ctx: ToolContext, sceneId: string): Promise<string> {
 	});
 }
 
-async function getEntity(ctx: ToolContext, entityId: string): Promise<string> {
+export const NO_STORY = 'No story with that id in this universe.';
+
+// A storyId the Assistant is turned off for reads as missing, like a trashed
+// one. A character comes with the arc the Assistant wrote for them: for the focus
+// story of an in-app session, or else (an outside app has none) storyId, the
+// arc as context for that story would give it (see arcsInScope), so for a
+// book of a series its per-book arc, and never one that tells a later book.
+// Left out where scene reads are confined to the focus story (ToolScope), as
+// an arc retells other stories.
+async function getEntity(ctx: ToolContext, entityId: string, storyId: string): Promise<string> {
+	// An in-app session's open story decides; the argument is for outside apps.
+	if (ctx.storyId) storyId = ctx.storyId;
+	else if (storyId) {
+		const [story] = isUuid(storyId)
+			? await ctx.db
+					.select({ id: stories.id })
+					.from(stories)
+					.where(
+						and(
+							eq(stories.id, storyId),
+							eq(stories.universeId, ctx.universeId),
+							eq(stories.ownerId, ctx.userId),
+							isNull(stories.deletedAt),
+							storyAssistantOn()
+						)
+					)
+			: [];
+		if (!story) return NO_STORY;
+	}
 	const card = await loadEntityCard(ctx, entityId);
 	if (!card) return 'No entity with that id.';
 	return JSON.stringify({
@@ -698,8 +760,29 @@ async function getEntity(ctx: ToolContext, entityId: string): Promise<string> {
 		description: card.bodyMd,
 		aliases: card.aliases,
 		details: card.details,
-		related: card.related.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label }))
+		related: card.related.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label })),
+		...(card.kind === 'character'
+			? { arc: await characterArc(ctx, card.id, storyId || undefined) }
+			: {})
 	});
+}
+
+async function characterArc(ctx: ToolContext, characterId: string, storyId: string | undefined) {
+	if (ctx.scope?.storyOnly) return null;
+	const rows = await ctx.db
+		.select({
+			id: characters.id,
+			name: characters.name,
+			arcSummaryMd: characters.arcSummaryMd,
+			arcSummaryInput: characters.arcSummaryInput,
+			arcSummaryStories: characters.arcSummaryStories
+		})
+		.from(characters)
+		.where(eq(characters.id, characterId));
+	const arc = (await arcsInScope(ctx.db, ctx.universeId, rows, storyId || undefined)).get(
+		characterId
+	);
+	return arc ? { text: arc.summaryMd, outOfDate: arc.outOfDate, upToBook: arc.upToBook } : null;
 }
 
 async function findAppearances(ctx: ToolContext, entityId: string): Promise<string> {
@@ -711,10 +794,12 @@ async function findAppearances(ctx: ToolContext, entityId: string): Promise<stri
 		{ universeId: ctx.universeId },
 		{ assistant: true }
 	);
+	const places = await seriesPlaces(ctx.db, ctx.universeId);
 	return JSON.stringify(
 		appearances.slice(0, MAX_APPEARANCES).map((a) => ({
 			storyId: a.storyId,
 			storyTitle: a.storyTitle,
+			series: seriesField(places.get(a.storyId)),
 			sceneId: a.sceneId,
 			sceneTitle: a.sceneTitle,
 			position: a.position,
@@ -723,19 +808,94 @@ async function findAppearances(ctx: ToolContext, entityId: string): Promise<stri
 	);
 }
 
-// Confined to the focus story where the scene reads are (see ToolScope).
-async function passageSearch(ctx: ToolContext, query: string, limit: unknown): Promise<string> {
+export const NO_SERIES = 'No series with that id in this universe.';
+export const NO_EARLIER_BOOKS =
+	'That story is not in a series, or is not in this universe, so it has no earlier books.';
+
+// Where search_passages looks: the universe, one series of it, or the books
+// of a story's series before that story. The series and the story are
+// checked against the call's universe; the index itself checks the owner.
+async function passageScope(
+	ctx: ToolContext,
+	args: { seriesId: string; beforeStoryId: string }
+): Promise<IndexScope | string> {
+	if (args.beforeStoryId) {
+		const [story] = isUuid(args.beforeStoryId)
+			? await ctx.db
+					.select({ seriesId: stories.seriesId })
+					.from(stories)
+					.where(
+						and(
+							eq(stories.id, args.beforeStoryId),
+							eq(stories.universeId, ctx.universeId),
+							eq(stories.ownerId, ctx.userId),
+							isNull(stories.deletedAt),
+							storyAssistantOn()
+						)
+					)
+			: [];
+		if (!story?.seriesId) return NO_EARLIER_BOOKS;
+		if (args.seriesId && args.seriesId.toLowerCase() !== story.seriesId) {
+			return 'That story is in another series. Give one of seriesId or beforeStoryId.';
+		}
+		return { seriesId: story.seriesId, before: args.beforeStoryId };
+	}
+	if (args.seriesId) {
+		const [row] = isUuid(args.seriesId)
+			? await ctx.db
+					.select({ id: series.id })
+					.from(series)
+					.where(
+						and(
+							eq(series.id, args.seriesId),
+							eq(series.universeId, ctx.universeId),
+							eq(series.ownerId, ctx.userId)
+						)
+					)
+			: [];
+		if (!row) return NO_SERIES;
+		return { seriesId: row.id };
+	}
+	return { universeId: ctx.universeId };
+}
+
+// Confined to the focus story where the scene reads are (see ToolScope); the
+// series arguments then have nothing to narrow.
+async function passageSearch(
+	ctx: ToolContext,
+	query: string,
+	limit: unknown,
+	where: { seriesId: string; beforeStoryId: string }
+): Promise<string> {
 	if (ctx.scope?.storyOnly && !ctx.storyId) return JSON.stringify({ passages: [] });
 	const stillAllowed = ctx.external?.stillAllowed;
+	// The series lookups are reads of the search like any other (see
+	// PassageSearchContext): in a read place, and only while the app is still
+	// allowed, so a universe it lost reads as refused, not as a missing series.
+	const lookup = () =>
+		(ctx.external?.readSlot ?? (<T>(work: () => Promise<T>) => work()))(async () => {
+			if (stillAllowed && !(await stillAllowed(ctx.db))) throw new PassageSearchRefused();
+			return await passageScope(ctx, where);
+		}, false);
+	// A refusal or a full read line ends the call as the search's own reads do
+	// (toolFailure); nothing has been paid for yet.
+	// With no series arguments, a session on a book leaves out the later books
+	// of its series, as get_entity does; MCP has no book and searches it all.
+	const scope: IndexScope | string =
+		ctx.scope?.storyOnly && ctx.storyId
+			? { storyId: ctx.storyId }
+			: where.seriesId || where.beforeStoryId
+				? await lookup()
+				: ctx.storyId
+					? { universeId: ctx.universeId, canonFor: ctx.storyId }
+					: { universeId: ctx.universeId };
+	if (typeof scope === 'string') return scope;
 	return await searchPassages(
 		{
 			db: ctx.db,
 			userId: ctx.userId,
 			universeId: ctx.universeId,
-			scope:
-				ctx.scope?.storyOnly && ctx.storyId
-					? { storyId: ctx.storyId }
-					: { universeId: ctx.universeId },
+			scope,
 			meter: ctx.meter,
 			signal: ctx.signal,
 			embedTimeoutMs: ctx.external?.embedTimeoutMs,
@@ -1103,6 +1263,8 @@ async function getReviewNote(ctx: ToolContext, noteId: string): Promise<string> 
 // names the thread instead (see reachableStory). It may speak only in a
 // thread of its own (a note it opened, or the discussion under its own edit),
 // and may not answer itself: it replies once, then waits for someone else.
+// The Assistant's background answer replies once per run: addComment refuses
+// a second answer to the same writer comment.
 async function replyInThread(
 	ctx: ToolContext,
 	comment: string,
@@ -1128,7 +1290,10 @@ async function replyInThread(
 		threadId,
 		author: stagingAuthor(ctx),
 		body: comment,
-		waitsItsTurn: Boolean(ctx.external)
+		waitsItsTurn: Boolean(ctx.external),
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { answersCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) return { result: result.reason, staged: false };
 	return { result: 'Your reply was posted to the thread.', staged: true, note: true };
@@ -1161,7 +1326,11 @@ async function updateSuggestion(
 		suggestionId,
 		replacement,
 		author: ctx.external ? stagingAuthor(ctx) : undefined,
-		afterWriter: Boolean(ctx.external)
+		afterWriter: Boolean(ctx.external),
+		// The Assistant's answer revises once per writer comment it answers.
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { forCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) {
 		return {

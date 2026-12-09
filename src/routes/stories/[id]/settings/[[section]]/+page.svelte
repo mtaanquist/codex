@@ -21,10 +21,15 @@
 	import SettingsHistory from './SettingsHistory.svelte';
 	import SettingsDanger from './SettingsDanger.svelte';
 	import ScopeModels from '#lib/components/ScopeModels.svelte';
+	import ScopeVoice from '#lib/components/ScopeVoice.svelte';
+	import NarrateModal from '#lib/components/NarrateModal.svelte';
 	import AssistantPreferences from '#lib/components/AssistantPreferences.svelte';
+	import StyleSheet from '#lib/components/StyleSheet.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	// The narrate prompt in the Voice section.
+	let narrating = $state(false);
 
 	// Each section is its own page (/settings/pagesetup, /settings/export, ...);
 	// a plain /settings is the details. Forms post to the section they sit on.
@@ -38,7 +43,9 @@
 		pagesetup: 'publishing',
 		review: 'reviewing',
 		preferences: 'reviewing',
+		stylesheet: 'reviewing',
 		assistant: 'account',
+		voice: 'editor',
 		editor: 'editor',
 		goals: 'planning',
 		drafts: 'drafts'
@@ -65,6 +72,7 @@
 		[
 			{ id: 'details', label: 'Details' },
 			{ id: 'preferences', label: 'Assistant preferences' },
+			{ id: 'stylesheet', label: 'Style sheet' },
 			{ id: 'editor', label: 'Editor' },
 			{ id: 'pagesetup', label: 'Page setup' },
 			{ id: 'goals', label: 'Goals' },
@@ -72,6 +80,7 @@
 			{ id: 'publish', label: 'Publish' },
 			{ id: 'review', label: 'Review' },
 			{ id: 'assistant', label: 'Assistant' },
+			{ id: 'voice', label: 'Voice' },
 			{ id: 'export', label: 'Export' },
 			{ id: 'drafts', label: 'Saved drafts' },
 			{ id: 'history', label: 'History' },
@@ -80,7 +89,10 @@
 			.filter((item) => item.id !== 'cover' || data.assetsConfigured)
 			.filter((item) => item.id !== 'publish' || (data.archive?.enabled && data.archive?.handle))
 			.filter((item) => item.id !== 'assistant' || data.assistantModels)
-			.filter((item) => item.id !== 'preferences' || data.assistantPreferencesShown)
+			.filter(
+				(item) =>
+					(item.id !== 'preferences' && item.id !== 'stylesheet') || data.assistantPreferencesShown
+			)
 	);
 </script>
 
@@ -163,6 +175,21 @@
 		</div>
 	{/if}
 
+	{#if data.assistantPreferencesShown}
+		<div class="admin-block" class:active={active === 'stylesheet'} id="stylesheet">
+			{#key data.story.id}
+				<StyleSheet
+					level="story"
+					sheet={data.story.styleSheet}
+					inherited={data.universe.styleSheet}
+					standalone={data.universe.standalone}
+					saved={form?.action === 'style-sheet' && form.saved === true}
+					error={form?.action === 'style-sheet' && form.message ? form.message : null}
+				/>
+			{/key}
+		</div>
+	{/if}
+
 	<div class="admin-block" class:active={active === 'editor'} id="editor">
 		<SettingsEditor {data} {form} />
 	</div>
@@ -202,6 +229,43 @@
 					saved={form?.action === 'assistant-models' && form.saved === true}
 				/>
 			{/key}
+		</div>
+	{/if}
+
+	{#if data.voiceSettings}
+		<div class="admin-block" class:active={active === 'voice'} id="voice">
+			{#key data.story.id}
+				<ScopeVoice
+					level="story"
+					settings={data.voiceSettings}
+					active={active === 'voice'}
+					error={form?.action === 'voice' && 'message' in form ? (form.message ?? null) : null}
+					saved={form?.action === 'voice' && 'saved' in form && form.saved === true}
+				/>
+			{/key}
+			<div class="settings-group">
+				<header class="settings-group-header">
+					<h3 class="settings-group-title">Narrate the story</h3>
+					<p class="settings-group-subtitle">
+						Have every scene read in your service voice now and saved, so each one plays at once
+						when you press Play. You see the cost before it starts, and it runs in Background jobs.
+						To narrate one chapter, right-click it in the sidebar in Write and choose "Narrate
+						chapter...", or press Ctrl+K in Write and run "Narrate this chapter".
+					</p>
+				</header>
+				<div class="settings-actions">
+					<button class="btn btn-sm btn-secondary" type="button" onclick={() => (narrating = true)}>
+						Narrate the story...
+					</button>
+				</div>
+			</div>
+			{#if narrating}
+				<NarrateModal
+					storyId={data.story.id}
+					label={`"${data.story.title}"`}
+					onClose={() => (narrating = false)}
+				/>
+			{/if}
 		</div>
 	{/if}
 

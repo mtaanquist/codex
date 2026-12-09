@@ -6,6 +6,7 @@ import { unzipSync, zipSync, strFromU8 } from 'fflate';
 import TurndownService from 'turndown';
 import HTMLParser from '@mixmark-io/domino/lib/HTMLParser.js';
 import mammoth from 'mammoth';
+import { nestInlineFormatting } from './import-inline';
 import {
 	detectStructure,
 	markdownToBlocks,
@@ -13,10 +14,11 @@ import {
 	type DocBlock
 } from '../import-document-structure';
 import type { ImportedAsset, ImportedFreeformNote, ImportPlan } from '../import-markdown';
-import { extensionFor } from './media-types';
+import { extensionFor, sniffImageType } from './media-types';
 import { decodeCharRefs, parseAo3Bodies, type Ao3Work } from './import-ao3';
+import { odtMetadata, odtToHtml, OdtNotText, XmlError, XmlTooDeep } from './import-odt';
 
-// Builds an ImportPlan from a Word (.docx) or EPUB (.epub) manuscript: convert
+// Builds an ImportPlan from a Word (.docx), OpenDocument (.odt) or EPUB (.epub) manuscript: convert
 // the document to markdown blocks, let detectStructure guess chapters and
 // scenes, and carry embedded images as assets the importer can store. Pure over
 // the file bytes; previewImport/runImport take it from here, exactly as they do
@@ -32,7 +34,7 @@ const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 // times its size in memory, so this keeps a conversion well under a gigabyte.
 // A whole novel in a single file is a few megabytes.
 const MAX_SPINE_FILE_BYTES = 10 * 1024 * 1024;
-// The XML of a Word document, all parts together, in bytes. mammoth holds
+// The XML of a Word or OpenDocument file, all parts together, in bytes. mammoth holds
 // about 100 times this in memory while reading it; a long novel's XML is a
 // few megabytes.
 const MAX_DOCX_XML_BYTES = 10 * 1024 * 1024;
@@ -44,8 +46,11 @@ export async function parseDocument(bytes: Uint8Array, filename: string): Promis
 	}
 	const extension = filename.slice(filename.lastIndexOf('.') + 1).toLowerCase();
 	if (extension === 'docx') return parseDocx(bytes, filename);
+	if (extension === 'odt') return parseOdt(bytes, filename);
 	if (extension === 'epub') return parseEpub(bytes, filename);
-	throw new DocumentImportError('Codex can import Word (.docx) and EPUB (.epub) files.');
+	throw new DocumentImportError(
+		'Codex can import Word (.docx), OpenDocument (.odt) and EPUB (.epub) files.'
+	);
 }
 
 // Converting a document can take tens of seconds (Turndown slows with the
@@ -225,6 +230,7 @@ function newBudget(): MarkdownBudget {
 function htmlToMarkdown(html: string, budget: MarkdownBudget): string {
 	const root = parseHtml(html);
 	if (nestingDepth(root) > MAX_NESTING_DEPTH) throw new DocumentImportError(NESTED_TOO_DEEPLY);
+	nestInlineFormatting(root);
 	const service = new TurndownService({
 		headingStyle: 'atx',
 		bulletListMarker: '-',
@@ -423,6 +429,88 @@ function docxCoreProperties(core: Uint8Array | undefined): {
 	return { title: tagText(xml, 'dc:title'), author: tagText(xml, 'dc:creator') };
 }
 
+// --- OpenDocument text ---
+
+const ODT = 'OpenDocument file';
+const ODT_UNREADABLE = 'This file could not be read as an OpenDocument file.';
+
+async function parseOdt(bytes: Uint8Array, filename: string): Promise<ImportPlan> {
+	const entries = unzipGuarded(bytes, ODT);
+	const manifest = entries['META-INF/manifest.xml'];
+	if (manifest && /encryption-data/.test(strFromU8(manifest))) {
+		throw new DocumentImportError(
+			'This document is protected with a password. Save a copy without one and import that.'
+		);
+	}
+	const content = entries['content.xml'];
+	if (!content) throw new DocumentImportError(ODT_UNREADABLE);
+	const styles = entries['styles.xml'];
+	const meta = entries['meta.xml'];
+	const xmlBytes = content.length + (styles?.length ?? 0) + (meta?.length ?? 0);
+	if (xmlBytes > MAX_DOCX_XML_BYTES) {
+		throw new DocumentImportError(
+			'This document is too large to import. Try splitting it into smaller files.'
+		);
+	}
+
+	const assets: ImportedAsset[] = [];
+	const assetPaths = new Map<string, string>();
+	// Only pictures in a format Codex stores are taken, named by what their
+	// bytes are; the metafile formats office suites also use are left out.
+	const resolveImage = (href: string) => {
+		const resolved = posixResolve('', decodePath(href));
+		const data = entries[resolved];
+		if (!data) return null;
+		let path = assetPaths.get(resolved);
+		if (!path) {
+			const type = sniffImageType(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+			if (!type) return null;
+			const ext = extensionFor(type);
+			const id = randomUUID();
+			path = `${id}.${ext}`;
+			assets.push({ id, path, bytes: data });
+			assetPaths.set(resolved, path);
+		}
+		return `assets/${path}`;
+	};
+
+	let converted: ReturnType<typeof odtToHtml>;
+	try {
+		converted = odtToHtml(strFromU8(content), styles ? strFromU8(styles) : null, resolveImage);
+	} catch (err) {
+		if (err instanceof XmlTooDeep) throw new DocumentImportError(NESTED_TOO_DEEPLY);
+		if (err instanceof OdtNotText) {
+			throw new DocumentImportError(
+				'This OpenDocument file is not a text document. Only text documents can be imported.'
+			);
+		}
+		if (err instanceof XmlError) throw new DocumentImportError(ODT_UNREADABLE);
+		throw err;
+	}
+
+	const { chapters, problems } = detectStructure(htmlToBlocks(converted.html, newBudget()));
+	if (converted.missedPictures > 0) {
+		const n = converted.missedPictures;
+		problems.push(
+			n === 1
+				? 'One picture or embedded object (such as a formula or chart) is in a format Codex cannot show and was left out.'
+				: `${n} pictures or embedded objects (such as formulas or charts) are in a format Codex cannot show and were left out.`
+		);
+	}
+	const core = meta ? readOdtMetadata(meta) : { title: null, author: null };
+	return buildPlan(core.title ?? fileStem(filename), core.author, chapters, assets, problems);
+}
+
+// A broken meta.xml costs only the title and author.
+function readOdtMetadata(meta: Uint8Array): { title: string | null; author: string | null } {
+	try {
+		return odtMetadata(strFromU8(meta));
+	} catch (err) {
+		if (err instanceof XmlError || err instanceof XmlTooDeep) return { title: null, author: null };
+		throw err;
+	}
+}
+
 // --- EPUB ---
 
 async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPlan> {
@@ -586,7 +674,7 @@ function rewriteEpubImages(
 
 function unzipGuarded(
 	bytes: Uint8Array,
-	kind: 'EPUB' | 'Word document'
+	kind: 'EPUB' | 'Word document' | 'OpenDocument file'
 ): Record<string, Uint8Array> {
 	let count = 0;
 	let total = 0;
@@ -614,7 +702,7 @@ function unzipGuarded(
 		});
 	} catch (err) {
 		if (err instanceof DocumentImportError) throw err;
-		const article = kind === 'EPUB' ? 'an' : 'a';
+		const article = kind === 'Word document' ? 'a' : 'an';
 		throw new DocumentImportError(`This file could not be read as ${article} ${kind}.`);
 	}
 	// Entry names are untrusted, so they are copied onto an object with no

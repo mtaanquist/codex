@@ -136,7 +136,7 @@ export async function purgeUniverse(
 		// images. The universe row is then read under its lock, so a restore
 		// (which locks it for update) either finished before this or waits for
 		// it. No key update leaves foreign-key checks on the universe free until
-		// the row is deleted at the end, as before. The owner's row is locked
+		// purgeUniverseWithin locks the row for update. The owner's row is locked
 		// even when there are no images, so this takes rows in the account
 		// purge's order (account, then universe) and the two cannot deadlock.
 		const [owner] = await tx
@@ -208,6 +208,12 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 	// The owners of the images the detach below changes, locked before any
 	// other row (see lockStorageOwners).
 	await lockStorageOwners(tx, await universeImageOwners(tx, universeId));
+	// The universe row for update before its stories are listed: a story
+	// insert's foreign-key check (key share) still in flight finishes first, so
+	// its story is listed below, and a later one waits and then finds the
+	// universe gone. Otherwise a story committed meanwhile would block the
+	// delete at the end.
+	await tx.execute(sql`select id from universes where id = ${universeId} for update`);
 
 	// Stories first: each clears its scenes, chapters, markers, revisions,
 	// memberships, notes, publications, reviews, and mentions.

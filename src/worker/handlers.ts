@@ -3,9 +3,11 @@ import { and, eq, isNull } from 'drizzle-orm';
 import {
 	ASSISTANT_DRAFT_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
+	ASSISTANT_REPLY_QUEUE,
 	DIGEST_DELAY_SECONDS,
 	EMBEDDINGS_INDEX_QUEUE,
 	embeddingsSendOptions,
+	NARRATION_QUEUE,
 	NOTIFICATION_DIGEST_QUEUE,
 	universeIndexSendOptions
 } from '../lib/server/queues.ts';
@@ -37,6 +39,15 @@ import {
 import { listStoriesDueForPurge, STORY_TRASH_DAYS } from '../lib/server/story-lifecycle.ts';
 import { purgeStory } from '../lib/server/story-delete.ts';
 import { sweepUnusedAssets } from '../lib/server/unused-assets.ts';
+import { sweepUnusedSpeechAudio } from '../lib/server/tts/audio-sweep.ts';
+import {
+	narrate,
+	narrationLabel,
+	saveNarrationProgress,
+	CHAPTER_DELETED_MESSAGE,
+	STORY_DELETED_MESSAGE,
+	type NarrationExpect
+} from '../lib/server/tts/narrate.ts';
 import {
 	assetMigrationSource,
 	clearAssetMigrationSource,
@@ -67,8 +78,9 @@ import {
 	ReplyCutOffError,
 	ReplyRefusedError
 } from '../lib/server/llm/gateway.ts';
-import { EndpointReplyError } from '../lib/server/llm/providers/types.ts';
+import { EndpointReplyError, WriterStopError } from '../lib/server/llm/providers/types.ts';
 import { summariseCharacterArc } from '../lib/server/llm/arc-summary.ts';
+import { answerReviewThread } from '../lib/server/llm/review-reply.ts';
 import {
 	failChapterDraft,
 	failSceneDraft,
@@ -119,7 +131,9 @@ const defaultServices = {
 	summariseCharacterArc,
 	runSceneDraft,
 	runChapterDraft,
+	answerReviewThread,
 	indexScenes,
+	narrate,
 	sendEmail,
 	s3AssetStore
 };
@@ -172,6 +186,17 @@ export type EmbeddingsIndexData = {
 	autoClaimedAt?: string;
 };
 
+// A chapter (chapterId) or a whole story narrated ahead of time, with the
+// voice and price of the estimate the writer confirmed and the time zone the
+// spend cap's month is counted in.
+export type NarrationData = {
+	userId: string;
+	storyId: string;
+	chapterId?: string;
+	expect?: NarrationExpect;
+	timeZone?: string;
+};
+
 // One scene draft: the staged row (assistant_drafts) the job writes.
 export type AssistantDraftData = {
 	userId: string;
@@ -189,6 +214,23 @@ export type AssistantChapterDraftData = {
 	draftIds: string[];
 	brief: string;
 };
+
+// The Assistant's answer in a review thread (see answerReviewThread).
+export type AssistantReplyData = {
+	userId: string;
+	storyId: string;
+	threadId: string;
+};
+
+// Why a narration that failed in an unexpected way stopped, for the activity
+// card and the notice.
+const NARRATION_FAILED_REASON =
+	'Something went wrong on this site. What was read by then is kept, so narrate again to carry on where it stopped.';
+
+// The notice for a narration the queue ended (an expiry, a shutdown).
+function narrationTimedOut(label: string): string {
+	return `Narrating ${label} stopped before the end because it took too long or the site restarted. Narrate again to carry on where it stopped.`;
+}
 
 // The first distinct thing that went wrong in a run, for the notification
 // title. The whole list rides on the job status the review modal polls.
@@ -296,7 +338,9 @@ export function createHandlers(deps: WorkerDeps) {
 					? `The Assistant did not write the arc for ${character.name}: it stopped ${capStopPhrase(result.spentUsd ?? 0)}. Raise the cap in settings, then ${ARC_AGAIN}.`
 					: result.outcome === 'empty'
 						? `The Assistant found no scenes that mention ${character.name}, so there is no arc to write yet.`
-						: `The Assistant wrote the arc for ${character.name}.`;
+						: result.skippedBooks
+							? `The Assistant wrote the arc for ${character.name}, but not the arc for ${result.skippedBooks === 1 ? 'one book' : `${result.skippedBooks} books`} of a series: ${ARC_AGAIN}.`
+							: `The Assistant wrote the arc for ${character.name}.`;
 		} catch (error) {
 			logEvent('error', 'assistant.arc_failed', { characterId, ...errorFields(error) });
 			if (
@@ -675,7 +719,114 @@ export function createHandlers(deps: WorkerDeps) {
 		await notifyWriter(ASSISTANT_DRAFT_QUEUE, job, userId, 'assistant_draft', { title, href });
 	}
 
+	// The Assistant's answer in a review thread. The reply itself shows in the
+	// thread, so only a reply that could not be written is a notice.
+	async function reviewReply(job: JobWithMetadata<AssistantReplyData>) {
+		const { userId, storyId } = job.data;
+		const [story] = await db
+			.select({ title: schema.stories.title })
+			.from(schema.stories)
+			.where(eq(schema.stories.id, storyId));
+		const href = `/stories/${storyId}/review`;
+		const about = `your comment in the review of "${story?.title ?? 'your story'}"`;
+		const notifyFailure = (title: string) =>
+			notifyWriter(ASSISTANT_REPLY_QUEUE, job, userId, 'assistant_reply', { title, href });
+		try {
+			const result = await withJobRunSignal(boss, job, (signal) =>
+				services.answerReviewThread(db, {
+					...job.data,
+					jobId: job.id,
+					signal
+				})
+			);
+			logEvent('info', 'assistant.review_reply', {
+				threadId: job.data.threadId,
+				outcome: result.outcome
+			});
+			// A run that posted no answer is settled as failed with the reason,
+			// which the page shows, rather than read as answered; a retry would
+			// end the same way.
+			const failed = async (title: string, notify = true) => {
+				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
+				if (notify) {
+					await queueDigests(
+						await insertNotifications(db, [userId], 'assistant_reply', { title, href })
+					);
+				}
+			};
+			const revised =
+				'revised' in result && result.revised
+					? ' It had already changed the wording of the edit, so read it again before you decide.'
+					: '';
+			if (result.outcome === 'capped') {
+				await failed(
+					`The Assistant did not answer ${about}: it stopped ${capStopPhrase(result.spentUsd, result.spentEstimated)}.${revised} Raise the cap in settings, then write in the thread again.`
+				);
+			} else if (result.outcome === 'nothing') {
+				await failed(
+					`The Assistant did not answer ${about}: the model ended without writing a reply.${revised} Write in the thread again to ask once more.`
+				);
+			} else if (result.outcome === 'too_long') {
+				await failed(
+					`The Assistant did not answer ${about}: its answer was longer than a comment can be.${revised} Write in the thread again and ask for a shorter answer.`
+				);
+			} else if (result.outcome === 'missing') {
+				// The thread, edit, scene or story was removed or trashed; no notice.
+				await failed(
+					`The Assistant did not answer ${about}: the thread, its scene or the story is gone or in the trash.`,
+					false
+				);
+			}
+		} catch (error) {
+			logEvent('error', 'assistant.review_reply_failed', {
+				threadId: job.data.threadId,
+				...errorFields(error)
+			});
+			if (
+				error instanceof ReplyCutOffError ||
+				error instanceof ReplyRefusedError ||
+				error instanceof EndpointReplyError ||
+				error instanceof AssistantDisabledError
+			) {
+				// A retry would end the same way, so say why and end here, settled
+				// as completed with a failed output and the reason, which the page
+				// reads as failed and shows.
+				const title =
+					error instanceof ReplyCutOffError
+						? `The Assistant could not answer ${about}. ${error.message}`
+						: error instanceof ReplyRefusedError
+							? `The model declined to answer ${about}.`
+							: error instanceof NoModelError
+								? `No model is chosen for the Assistant, so it did not answer ${about}. ${PICK_MODEL}.`
+								: error instanceof AssistantDisabledError
+									? `The Assistant is off for this story, so it did not answer ${about}.`
+									: `The Assistant could not answer ${about}: the endpoint did not send a reply. Check the endpoint in your settings.`;
+				await boss.complete(ASSISTANT_REPLY_QUEUE, job, { failed: true, reason: title });
+				await queueDigests(
+					await insertNotifications(db, [userId], 'assistant_reply', { title, href })
+				);
+				return;
+			}
+			// A retry answers only if this attempt did not (an answer records the
+			// writer comment it answers, and answerReviewThread skips one already
+			// answered), so say nothing until the last.
+			if (!job.signal?.aborted && job.retryCount < job.retryLimit) throw error;
+			await notifyFailure(
+				job.signal?.aborted
+					? `The Assistant's answer to ${about} was stopped before it finished.`
+					: `The Assistant could not answer ${about}. Check the endpoint in your settings.`
+			);
+			throw error;
+		}
+	}
+
 	return {
+		// The Assistant's answer in a review thread it opened, after the writer
+		// wrote there. Only ever queued by the writer's own request.
+		async assistantReply(jobs: JobWithMetadata<AssistantReplyData>[]) {
+			for (const job of jobs) await reviewReply(job);
+		},
+
 		// One scene drafted from the writer's brief, or a chapter's scenes drafted
 		// one by one, staged for the writer to keep or discard. Only ever queued
 		// by the writer's own request.
@@ -808,6 +959,129 @@ export function createHandlers(deps: WorkerDeps) {
 				if (!complete && !result.aborted) {
 					await boss.complete(job.name, job.id, { failed: true, reason: indexStopReason(result) });
 				}
+			}
+		},
+
+		// Narrates a chapter or a story scene by scene, saving every chunk (see
+		// tts/narrate.ts). A run that ends early (the spend cap, the saved-audio
+		// limit, a refusal) settles as failed with the reason, which the
+		// activity card shows; one a busy service failed is run again and skips
+		// what it saved.
+		async narrate(jobs: JobWithMetadata<NarrationData>[]) {
+			for (const job of jobs) {
+				const { userId, storyId, chapterId, expect, timeZone } = job.data;
+				const scope = chapterId ? { storyId, chapterId } : { storyId };
+				const label = await narrationLabel(db, userId, scope);
+				if (!label) {
+					// Deleted before the job started: settled as failed so the
+					// activity card says why rather than showing it finished.
+					logEvent('warn', 'speech.narrate_skipped', { userId, storyId, chapterId });
+					const storyLabel = chapterId && (await narrationLabel(db, userId, { storyId }));
+					await boss.complete(NARRATION_QUEUE, job.id, {
+						failed: true,
+						reason: storyLabel ? CHAPTER_DELETED_MESSAGE : STORY_DELETED_MESSAGE
+					});
+					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+						title: storyLabel
+							? `Narrating a chapter of ${storyLabel} did not start because the chapter was deleted.`
+							: 'Narrating did not start because the story was deleted.',
+						...(storyLabel ? { href: `/stories/${storyId}` } : {})
+					});
+					continue;
+				}
+				const href = `/stories/${storyId}`;
+				let runSignal: AbortSignal | undefined;
+				let result: Awaited<ReturnType<WorkerServices['narrate']>>;
+				try {
+					result = await withJobRunSignal(boss, job, (signal) => {
+						runSignal = signal;
+						return services.narrate(db, {
+							userId,
+							scope,
+							expect,
+							timeZone: timeZone ?? 'UTC',
+							signal,
+							onProgress: (progress) => saveNarrationProgress(db, job, progress)
+						});
+					});
+				} catch (error) {
+					const stopped = job.signal.aborted;
+					logEvent(stopped ? 'warn' : 'error', 'speech.narrate_failed', {
+						userId,
+						storyId,
+						...(chapterId ? { chapterId } : {}),
+						stopped,
+						...errorFields(error)
+					});
+					// Thrown after a Stop or an expiry: treated as that stop, not as a
+					// failure.
+					if (stopped) {
+						if (runSignal?.reason instanceof WriterStopError) continue;
+						if (job.retryCount < job.retryLimit) throw error;
+						await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+							title: narrationTimedOut(label),
+							href
+						});
+						continue;
+					}
+					// Something unexpected (the database, the account deleted while it
+					// ran). pg-boss runs it again, and the retry skips what was saved;
+					// the last try settles as failed and says so.
+					if (job.retryCount < job.retryLimit) throw error;
+					await boss.complete(NARRATION_QUEUE, job.id, {
+						failed: true,
+						reason: NARRATION_FAILED_REASON
+					});
+					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+						title: `Narrating ${label} stopped before the end. ${NARRATION_FAILED_REASON}`,
+						href
+					});
+					continue;
+				}
+				const { message, ...counts } = result;
+				logEvent(result.outcome === 'done' ? 'info' : 'warn', 'speech.narrate', {
+					userId,
+					storyId,
+					...(chapterId ? { chapterId } : {}),
+					...counts
+				});
+				if (result.outcome === 'stopped') {
+					// A Stop says nothing: the writer asked for it. The queue also
+					// ends a run that took too long (or the worker shutting down);
+					// pg-boss runs it again, and only the last try tells the
+					// writer (see shouldNotifyWriter).
+					if (!job.signal.aborted || runSignal?.reason instanceof WriterStopError) continue;
+					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
+						title: narrationTimedOut(label),
+						href
+					});
+					continue;
+				}
+				if (result.outcome === 'failed' && result.retryable && job.retryCount < job.retryLimit) {
+					throw new Error(message ?? 'Narration failed.');
+				}
+				let title: string;
+				if (result.outcome === 'done') {
+					title = result.empty
+						? `There was no text to narrate in ${label}, so nothing was read.`
+						: result.scenes === 0
+							? `Narrating ${label} ended because its scenes were deleted.`
+							: result.made === 0
+								? `Everything in ${label} was narrated already, so nothing new was read.`
+								: `Finished narrating ${label}. Press Play in a scene to listen.`;
+				} else {
+					await boss.complete(NARRATION_QUEUE, job.id, {
+						failed: true,
+						reason: message,
+						completed: result.completed,
+						total: result.scenes
+					});
+					title =
+						result.outcome === 'deleted'
+							? `Narrating ${label} stopped because the ${message === CHAPTER_DELETED_MESSAGE ? 'chapter' : 'story'} was deleted.`
+							: `Narrating ${label} stopped before the end. ${message ?? ''}`.trim();
+				}
+				await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', { title, href });
 			}
 		},
 
@@ -1410,6 +1684,16 @@ export function createHandlers(deps: WorkerDeps) {
 		// rows go and their bytes come back now; the objects are queued for the
 		// sweep above.
 		async sweepUnusedAssets() {
+			// Saved speech audio no longer used, first and apart: a failure here
+			// is logged and leaves the image sweep to run.
+			try {
+				const audio = await sweepUnusedSpeechAudio(db);
+				if (audio.count + audio.failed > 0) {
+					logEvent(audio.failed > 0 ? 'warn' : 'info', 'speech.unused_sweep', audio);
+				}
+			} catch (error) {
+				logEvent('error', 'speech.unused_sweep_failed', errorFields(error));
+			}
 			const progress = { count: 0, bytes: 0 };
 			try {
 				const result = await sweepUnusedAssets(db, progress);

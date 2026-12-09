@@ -1,7 +1,7 @@
 import type { Database } from '../../auth.ts';
 import { logEvent } from '../../log.ts';
 import { ceilingTokens } from '../context/budgets.ts';
-import { egressHttpRequest, egressPolicy } from '../egress.ts';
+import { advisedHttpRequest, egressHttpRequest, egressPolicy } from '../egress.ts';
 import { isTransientFailure, RETRY_DELAYS_MS } from '../retry.ts';
 import { SpendCapError, type SpendMeter } from '../spend.ts';
 import { EMBEDDINGS_ROLE, recordAssistantUsage } from '../usage.ts';
@@ -226,6 +226,12 @@ async function embedBatch(
 	return reply.vectors;
 }
 
+async function guardedHttp(db: Database, deps: EmbedDeps): Promise<HttpRequest> {
+	if (deps.http) return deps.http;
+	const policy = await egressPolicy(db);
+	return advisedHttpRequest(egressHttpRequest(policy), policy);
+}
+
 // Embed texts with the writer's embeddings model. Throws EmbeddingsDisabledError
 // when embeddings may not run (or opts.storyId is muted) and ModelChangedError
 // when the settings are no longer opts.expect (or, without it, the model and
@@ -247,7 +253,7 @@ export async function embed(
 		if (opts.storyId && (await storyMuted(db, opts.storyId))) throw new EmbeddingsDisabledError();
 		return {
 			config: await resolveEmbeddings(db, userId),
-			http: deps.http ?? egressHttpRequest(await egressPolicy(db))
+			http: await guardedHttp(db, deps)
 		};
 	}, false);
 	// A second read: settings saved between the two may have turned it off.
@@ -312,7 +318,7 @@ export async function testEmbeddings(
 		if (!config.endpoint) return { ok: false, reason: 'Enter a base URL first.' };
 		if (!config.model) return { ok: false, reason: 'Enter a model name first.' };
 		const provider = deps.provider ?? openaiEmbeddings;
-		const http = deps.http ?? egressHttpRequest(await egressPolicy(db));
+		const http = await guardedHttp(db, deps);
 		const reply = await provider.embed(
 			{ model: config.model, input: ['This is a connection test.'] },
 			connection(config),

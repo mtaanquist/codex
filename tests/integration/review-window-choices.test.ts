@@ -43,7 +43,8 @@ vi.mock('#lib/server/jobs', async () => {
 		queueAssistantReview: async (input: Record<string, unknown>) => {
 			queued.calls.push(input);
 			return randomUUID();
-		}
+		},
+		runningJobTitle: async () => null
 	};
 });
 

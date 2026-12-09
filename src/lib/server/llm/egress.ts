@@ -29,11 +29,77 @@ const EGRESS_KEY = 'llm-egress';
 // unique-local addresses.
 const DEFAULT_POLICY: EgressPolicy = { policy: 'block-private', allowlist: [] };
 
+// Why the guard refused: a host missing from the allowlist, an address on a
+// private or local network, a name that did not resolve, a scheme other than
+// http or https, or an address that is not a unicast target or a URL at all.
+export type EgressDenial = 'not-listed' | 'private' | 'unresolved' | 'scheme' | 'invalid';
+
 export class EgressDeniedError extends Error {
-	constructor(message: string) {
+	readonly reason: EgressDenial;
+
+	constructor(message: string, reason: EgressDenial) {
 		super(message);
+		this.reason = reason;
 		this.name = 'EgressDeniedError';
 	}
+}
+
+// A refusal in words a writer can act on: the host, and what to ask the site
+// admin to change in the admin AI panel. Only a host off the allowlist or on a
+// private network is something the admin can allow; any other refusal, and a
+// URL that is not one, keeps the guard's own message.
+export function egressAdvice(
+	err: EgressDeniedError,
+	policy: EgressPolicy,
+	endpoint: string
+): string {
+	let host: string;
+	try {
+		host = normaliseHost(new URL(endpoint).hostname);
+	} catch {
+		return err.message;
+	}
+	if (!host) return err.message;
+	if (policy.policy === 'allowlist' && err.reason === 'not-listed') {
+		return `Codex is not allowed to connect to ${host}. Ask your site admin to add ${host} to Allowed hosts in the admin panel, under AI.`;
+	}
+	if (policy.policy === 'block-private' && err.reason === 'private') {
+		return `Codex is not allowed to connect to ${host}, because it is on a private or local network. Ask your site admin to allow it in the admin panel, under AI: either choose "Only allow the hosts listed below" and list ${host} together with every other service writers use, since nothing else can be reached then, or choose "Allow any address" if only people the admin trusts use this Codex.`;
+	}
+	return err.message;
+}
+
+// A transport whose refusals carry egressAdvice for the URL that was refused,
+// so the Assistant and the voices tell the writer the same thing.
+export function advisedHttpRequest(http: HttpRequest, policy: EgressPolicy): HttpRequest {
+	return async (url, init) => {
+		try {
+			return await http(url, init);
+		} catch (err) {
+			if (err instanceof EgressDeniedError) {
+				throw new EgressDeniedError(egressAdvice(err, policy, url), err.reason);
+			}
+			throw err;
+		}
+	};
+}
+
+// Whether an endpoint's host is on a private or local network (any resolved
+// address not public). False when it cannot be resolved or is not a URL.
+export async function endpointIsPrivate(endpoint: string): Promise<boolean> {
+	let host: string;
+	try {
+		host = normaliseHost(new URL(endpoint).hostname);
+	} catch {
+		return false;
+	}
+	if (isIP(host)) return classifyAddress(host) !== 'public';
+	return new Promise((resolve) => {
+		dnsLookup(host, { all: true }, (err, addrs) => {
+			if (err || !Array.isArray(addrs) || addrs.length === 0) return resolve(false);
+			resolve(addrs.some((a) => classifyAddress(a.address) !== 'public'));
+		});
+	});
 }
 
 export type AddressClass =
@@ -125,7 +191,8 @@ export function classifyAddress(ip: string): AddressClass {
 	return 'invalid';
 }
 
-export type EgressDecision = { allowed: true } | { allowed: false; reason: string };
+export type EgressDecision =
+	{ allowed: true } | { allowed: false; reason: string; denial: EgressDenial };
 
 // The policy decision for a host and its resolved addresses. The request path
 // re-runs this at connect time (via the lookup) to defeat rebinding; exposing
@@ -139,14 +206,24 @@ export function decideEgress(
 	if (policy.policy === 'allowlist') {
 		return policy.allowlist.includes(normaliseHost(host))
 			? { allowed: true }
-			: { allowed: false, reason: `Host ${host} is not on the allowed list.` };
+			: {
+					allowed: false,
+					reason: `Host ${host} is not on the allowed list.`,
+					denial: 'not-listed'
+				};
 	}
 	// block-private: every resolved address must be public.
-	if (addresses.length === 0) return { allowed: false, reason: `Could not resolve ${host}.` };
+	if (addresses.length === 0) {
+		return { allowed: false, reason: `Could not resolve ${host}.`, denial: 'unresolved' };
+	}
 	for (const address of addresses) {
 		const cls = classifyAddress(address);
 		if (cls !== 'public') {
-			return { allowed: false, reason: `Blocked egress to a ${cls} address (${address}).` };
+			return {
+				allowed: false,
+				reason: `Blocked egress to a ${cls} address (${address}).`,
+				denial: cls === 'invalid' ? 'invalid' : 'private'
+			};
 		}
 	}
 	return { allowed: true };
@@ -216,7 +293,8 @@ function guardedLookup(host: string, policy: EgressPolicy) {
 					list.map((a) => a.address),
 					policy
 				);
-				if (!decision.allowed) return callback(new EgressDeniedError(decision.reason), '', 0);
+				if (!decision.allowed)
+					return callback(new EgressDeniedError(decision.reason, decision.denial), '', 0);
 				if (options?.all) return callback(null, list);
 				callback(null, list[0].address, list[0].family);
 			}
@@ -253,22 +331,26 @@ function doRequest(
 	try {
 		parsed = new URL(url);
 	} catch {
-		return Promise.reject(new EgressDeniedError('The endpoint URL is not valid.'));
+		return Promise.reject(new EgressDeniedError('The endpoint URL is not valid.', 'invalid'));
 	}
 	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-		return Promise.reject(new EgressDeniedError('Only http and https endpoints are allowed.'));
+		return Promise.reject(
+			new EgressDeniedError('Only http and https endpoints are allowed.', 'scheme')
+		);
 	}
 	const host = normaliseHost(parsed.hostname);
 
 	if (policy.policy === 'allowlist' && !policy.allowlist.includes(host)) {
 		return Promise.reject(
-			new EgressDeniedError(`Host ${parsed.hostname} is not on the allowed list.`)
+			new EgressDeniedError(`Host ${parsed.hostname} is not on the allowed list.`, 'not-listed')
 		);
 	}
 	// An IP-literal host bypasses the lookup, so validate it directly here.
 	if (policy.policy === 'block-private' && isIP(host)) {
 		const decision = decideEgress(host, [host], policy);
-		if (!decision.allowed) return Promise.reject(new EgressDeniedError(decision.reason));
+		if (!decision.allowed) {
+			return Promise.reject(new EgressDeniedError(decision.reason, decision.denial));
+		}
 	}
 	const useLookup =
 		policy.policy === 'block-private' && !isIP(host) ? guardedLookup(host, policy) : undefined;

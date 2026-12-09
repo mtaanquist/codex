@@ -13,6 +13,7 @@
 	import { openReviewModal } from '#lib/review-modal.svelte';
 	import { openQuickNote } from '#lib/quick-note.svelte';
 	import { openFindReplace } from '#lib/find-replace.svelte';
+	import { openNarrate } from '#lib/narrate-modal.svelte';
 	import { startSummariesJob } from '#lib/assistant-actions';
 	import type { MeaningResult, SearchResult } from '#lib/wire-types';
 
@@ -130,6 +131,33 @@
 					openFindReplace({ chapterId: null });
 				}
 			});
+			// Narrating ahead of time, as from a chapter's row menu: the prompt shows
+			// the cost first, or says why it cannot start. Not while a revision is
+			// previewed, like the menu.
+			if (!page.data.revisionPreview) {
+				const chapterId = (page.data.selectedScene as { chapterId: string | null } | null)
+					?.chapterId;
+				if (chapterId) {
+					list.push({
+						label: 'Narrate this chapter',
+						sublabel: 'Read the open chapter in your service voice and save it',
+						kind: 'Command',
+						run: () => {
+							closePalette();
+							openNarrate(chapterId);
+						}
+					});
+				}
+				list.push({
+					label: 'Narrate the story',
+					sublabel: 'Read every scene in your service voice and save it',
+					kind: 'Command',
+					run: () => {
+						closePalette();
+						openNarrate(null);
+					}
+				});
+			}
 			// The Assistant's quick actions, gated like its other surfaces; the
 			// write page's data carries the gate and the open story.
 			const assistant = page.data.assistant as

@@ -1,6 +1,6 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { readAssistantPayload, requireAssistantStory } from '#lib/server/llm/assistant-route';
-import { queueAssistantSummaries } from '#lib/server/jobs';
+import { queueAssistantSummaries, runningJobTitle } from '#lib/server/jobs';
 
 // Queues whole-story summary maintenance as a background job (it reads every
 // scene, too long for a request). The Assistant drafts missing scene and chapter
@@ -21,7 +21,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 	if (!jobId) error(503, 'Could not start the summary pass. Try again in a moment.');
 
-	return new Response(JSON.stringify({ ok: true, jobId }), {
-		headers: { 'content-type': 'application/json' }
-	});
+	return new Response(
+		JSON.stringify({ ok: true, jobId, title: await runningJobTitle(userId, jobId) }),
+		{
+			headers: { 'content-type': 'application/json' }
+		}
+	);
 };

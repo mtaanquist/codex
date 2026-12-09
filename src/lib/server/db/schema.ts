@@ -4,6 +4,7 @@ import {
 	boolean,
 	check,
 	customType,
+	foreignKey,
 	date,
 	doublePrecision,
 	index,
@@ -91,6 +92,10 @@ export const users = pgTable('users', {
 	// The Assistant's BYO endpoint, key (encrypted at rest), and per-role
 	// models; see #lib/server/llm/config.ts.
 	llmConfig: jsonb('llm_config').notNull().default({}),
+	// The writer's own speech service (provider, key encrypted at rest), default
+	// voice, model, format, price and spend cap; see #lib/server/tts/settings.ts.
+	// Separate from llm_config: the Assistant's switch does not cover it.
+	voiceConfig: jsonb('voice_config').notNull().default({}),
 	// Theme, content width, autocomplete mode, entity underline toggle, etc.
 	preferences: jsonb('preferences').notNull().default({}),
 	// The account's default print/PDF page setup; stories may override per
@@ -223,6 +228,11 @@ export const universes = pgTable(
 		// The writer's own notes for review and the pattern pass (habits to look
 		// for or leave alone), markdown, capped at MAX_ASSISTANT_NOTES.
 		assistantNotes: text('assistant_notes'),
+		// The style sheet that applies to its stories: the writer's word
+		// decisions (spellings of coined terms, hyphenation, capitalization),
+		// markdown, capped at MAX_STYLE_SHEET. A story's own sheet adds to it;
+		// the story's entry wins where they disagree.
+		styleSheet: text('style_sheet'),
 		// The known setting from the curated fandom list this universe is set in.
 		// Every story in it carries the fandom on its public pages and in Browse.
 		fandomId: uuid('fandom_id').references((): AnyPgColumn => tags.id, {
@@ -232,6 +242,10 @@ export const universes = pgTable(
 		// and under a story's own: { models }. Normalised in
 		// #lib/server/llm/config.ts.
 		llmConfig: jsonb('llm_config').notNull().default({}),
+		// The voice chosen to read this universe, laid over the account's
+		// default and under a story's own: { voice }. Normalised in
+		// #lib/server/tts/scope-voice.ts.
+		voiceConfig: jsonb('voice_config').notNull().default({}),
 		// The auto-created home for one-off stories outside any universe; at
 		// most one per owner, made lazily the first time it is needed.
 		standalone: boolean('standalone').notNull().default(false),
@@ -262,6 +276,36 @@ export const universes = pgTable(
 		index('universes_fandom_idx')
 			.on(table.fandomId)
 			.where(sql`${table.fandomId} is not null`)
+	]
+);
+
+// A named, ordered group of stories in one universe (a trilogy, a spin-off
+// run). A story belongs to at most one, through stories.series_id, and
+// stories.position_in_series orders it there. Deleting a series leaves its
+// stories in the universe, outside any series.
+export const series = pgTable(
+	'series',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		universeId: uuid('universe_id')
+			.references(() => universes.id, { onDelete: 'cascade' })
+			.notNull(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id)
+			.notNull(),
+		title: text('title').notNull(),
+		descriptionMd: text('description_md'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		updatedAt: timestamp('updated_at', { withTimezone: true })
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => sql`clock_timestamp()`)
+	},
+	(table) => [
+		index('series_universe_idx').on(table.universeId),
+		index('series_owner_idx').on(table.ownerId),
+		// The target of stories' (series_id, universe_id) key.
+		unique('series_id_universe_key').on(table.id, table.universeId)
 	]
 );
 
@@ -298,7 +342,16 @@ export const stories = pgTable(
 		// effectivePreferences.
 		assistantPreferences: jsonb('assistant_preferences').notNull().default({}),
 		assistantNotes: text('assistant_notes'),
-		// Null if standalone or unordered.
+		// The story's style sheet, which adds to the universe's; the story's
+		// entry wins where they disagree.
+		styleSheet: text('style_sheet'),
+		// The series the story is in, always one of its own universe's (the
+		// stories_series_universe_fk key below); null when it is in none. A
+		// series is only deleted once its stories have left it.
+		seriesId: uuid('series_id'),
+		// The story's place in its series, a sort key (gaps allowed): the
+		// reading number is its rank among the series' live stories. Null when
+		// in no series.
 		positionInSeries: integer('position_in_series'),
 		visibility: text('visibility', { enum: ['private', 'unlisted', 'public'] })
 			.notNull()
@@ -332,6 +385,9 @@ export const stories = pgTable(
 		// Per-story Assistant overrides (the mute, model choices); merged over
 		// users.llm_config in #lib/server/llm/config.ts.
 		llmConfig: jsonb('llm_config').notNull().default({}),
+		// The voice chosen to read this story, laid over the universe's and the
+		// account's: { voice }. See #lib/server/tts/scope-voice.ts.
+		voiceConfig: jsonb('voice_config').notNull().default({}),
 		// Per-story overrides of the owner's editor preferences; keys absent
 		// here fall back to users.preferences at load time.
 		preferences: jsonb('preferences').notNull().default({}),
@@ -362,7 +418,18 @@ export const stories = pgTable(
 		uniqueIndex('stories_owner_slug_idx')
 			.on(table.ownerId, table.slug)
 			.where(sql`${table.deletedAt} is null`),
-		index('stories_universe_idx').on(table.universeId)
+		index('stories_universe_idx').on(table.universeId),
+		index('stories_series_idx').on(table.seriesId),
+		// A story's series is one of its own universe's.
+		foreignKey({
+			name: 'stories_series_universe_fk',
+			columns: [table.seriesId, table.universeId],
+			foreignColumns: [series.id, series.universeId]
+		}),
+		check(
+			'stories_series_position_check',
+			sql`${table.seriesId} is null or ${table.positionInSeries} is not null`
+		)
 	]
 );
 
@@ -645,6 +712,35 @@ export const characterStoryNotes = pgTable(
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
 	(table) => [unique('character_story_notes_unique').on(table.characterId, table.storyId)]
+);
+
+// A character's arc as it stands at one book of a series: written, like
+// characters.arc_summary_md, by the Assistant from the scenes the character
+// appears in, but only from what is canon for that book (every story but the
+// later books of its series). Kept only for a book whose universe arc reads a
+// later book; in that book's context it stands in for the universe arc.
+export const characterBookArcs = pgTable(
+	'character_book_arcs',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		characterId: uuid('character_id')
+			.references(() => characters.id, { onDelete: 'cascade' })
+			.notNull(),
+		storyId: uuid('story_id')
+			.references(() => stories.id, { onDelete: 'cascade' })
+			.notNull(),
+		arcMd: text('arc_md').notNull(),
+		writtenAt: timestamp('written_at', { withTimezone: true }).notNull().defaultNow(),
+		// The fingerprint of the request it was written from, as for
+		// characters.arc_summary_input.
+		input: text('input').notNull(),
+		// The stories it read, plain ids, as for characters.arc_summary_stories.
+		storyIds: uuid('story_ids').array().notNull()
+	},
+	(table) => [
+		unique('character_book_arcs_unique').on(table.characterId, table.storyId),
+		index('character_book_arcs_story_idx').on(table.storyId)
+	]
 );
 
 // User-defined groupings. Every lore entry belongs to one; characters and
@@ -1532,8 +1628,9 @@ export const reviewThreads = pgTable(
 		anchorEnd: integer('anchor_end'),
 		baseRevisionId: uuid('base_revision_id').references(() => revisions.id),
 		// Set when the thread is a suggestion's discussion, created lazily on
-		// the first reply to that suggestion. Such threads render on the
-		// suggestion's card and stay off the standalone comment lists.
+		// the first reply to that suggestion (also an edit of a pattern note,
+		// which the guided pass shows under the edit). Such threads render on
+		// the suggestion's card and stay off the standalone comment lists.
 		suggestionId: uuid('suggestion_id')
 			.references(() => reviewSuggestions.id)
 			.unique(),
@@ -1576,6 +1673,11 @@ export const reviewComments = pgTable(
 		}),
 		clientName: text('client_name'),
 		clientHost: text('client_host'),
+		// On an Assistant answer posted by a background reply: the newest
+		// writer comment of the thread that run read, so a later run
+		// (a retry or a queued follow-up) does not answer it again. No foreign
+		// key: it is only a marker, and comments go with their thread.
+		answersCommentId: uuid('answers_comment_id'),
 		bodyMd: text('body_md').notNull(),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
@@ -1651,15 +1753,41 @@ export const reviewSuggestions = pgTable(
 			.default('pending'),
 		decidedByUserId: uuid('decided_by_user_id').references(() => users.id),
 		decidedAt: timestamp('decided_at', { withTimezone: true }),
+		// When putting back the edit this one follows withdrew it, while it was
+		// still waiting for the writer (see withdrawnFollowUp in review.ts).
+		// Null for every other edit, and cleared by any later decision.
+		withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
 		// When its author last revised the replacement. An app gets one revision
 		// for each thing the writer says in the edit's discussion.
 		revisedAt: timestamp('revised_at', { withTimezone: true }),
+		// The writer comment the Assistant's answer was replying to when it last
+		// revised the replacement: one revision per question. No foreign key, so
+		// clearing the comment leaves a stale id that matches nothing.
+		revisedForCommentId: uuid('revised_for_comment_id'),
+		// Where an accept landed: the revision it recorded, and the offset in
+		// that revision's text where the replacement starts. Together they find
+		// the accepted text again, so the writer can put back the original or
+		// change the wording. Kept when the writer puts the original back (the
+		// edit is then rejected), which marks it as one that can be reopened.
+		// Null while pending, when rejected outright, and for accepts from
+		// before these columns.
+		appliedRevisionId: uuid('applied_revision_id').references(() => revisions.id, {
+			onDelete: 'set null'
+		}),
+		appliedStart: integer('applied_start'),
+		// The author's proposed wording while the writer's own is in its place
+		// (an accept with other wording, or new wording after it), so reopening
+		// the edit once it is put back offers the proposal again. Null while
+		// the replacement is the proposal.
+		proposedReplacement: text('proposed_replacement'),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
 			.default(sql`clock_timestamp()`)
 	},
 	(table) => [
 		index('review_suggestions_scene_idx').on(table.sceneId),
+		// Every revision delete checks this foreign key.
+		index('review_suggestions_applied_revision_idx').on(table.appliedRevisionId),
 		index('review_suggestions_story_idx').on(table.storyId),
 		index('review_suggestions_base_revision_idx').on(table.baseRevisionId),
 		index('review_suggestions_pattern_thread_idx').on(table.patternThreadId),
@@ -1668,12 +1796,17 @@ export const reviewSuggestions = pgTable(
 		// Every client delete checks this foreign key, and the ceiling on an
 		// app's waiting notes counts by it.
 		index('review_suggestions_client_idx').on(table.clientId),
-		// An app stages one follow-up to an accepted edit, whatever becomes of
-		// it. The check before the insert cannot hold that for two calls sent
-		// together; this does.
+		// An app stages one follow-up to an accepted edit, whatever the writer
+		// makes of it. One that putting back the edit withdrew (withdrawn_at)
+		// does not count,
+		// so the edit reopened and accepted again can be followed up again. The
+		// check before the insert cannot hold that for two calls sent together;
+		// this does.
 		uniqueIndex('review_suggestions_client_follow_up_idx')
 			.on(table.followsSuggestionId, table.clientId)
-			.where(sql`${table.followsSuggestionId} is not null and ${table.clientId} is not null`)
+			.where(
+				sql`${table.followsSuggestionId} is not null and ${table.clientId} is not null and ${table.withdrawnAt} is null`
+			)
 	]
 );
 
@@ -1846,6 +1979,78 @@ export const assistantUsage = pgTable(
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(table) => [index('assistant_usage_user_idx').on(table.userId, table.createdAt)]
+);
+
+// One row per request sent to the writer's speech service (listening to a
+// scene in a service voice). Written before the request goes out, as a
+// reservation the monthly spend cap counts, and settled with the billed count
+// once the service answers; an error reply removes it. Metadata only: the text
+// read is never stored.
+export const speechUsage = pgTable(
+	'speech_usage',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		sceneId: uuid('scene_id').references(() => scenes.id, { onDelete: 'set null' }),
+		provider: text('provider').notNull(),
+		model: text('model').notNull(),
+		voiceId: text('voice_id').notNull(),
+		characters: integer('characters').notNull(),
+		// True until the service reported its own count: the count is the text
+		// length sent.
+		estimated: boolean('estimated').notNull().default(true),
+		// The writer's price per 1,000 characters when the request was sent, and
+		// the cost at it. Null when no price was set: the characters still count,
+		// but nothing is priced.
+		pricePer1kCharsUsd: doublePrecision('price_per_1k_chars_usd'),
+		costUsd: doublePrecision('cost_usd'),
+		requestId: text('request_id'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		index('speech_usage_user_idx').on(table.userId, table.createdAt),
+		// Every scene delete sets scene_id to null through this foreign key.
+		index('speech_usage_scene_idx').on(table.sceneId)
+	]
+);
+
+// Audio a speech service made for one chunk of a scene, saved in the asset
+// bucket so listening again costs nothing (see tts/saved-audio.ts). Filed
+// under the chunk hash, which covers the prepared text, voice, model and
+// format; one row serves every place the same text appears in the scene.
+// Derived data: not exported, and a restore that finds the object gone makes
+// it again.
+export const sceneAudioChunks = pgTable(
+	'scene_audio_chunks',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		userId: uuid('user_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		// Purges queue the object before the scene goes; the cascade only
+		// catches a path that forgot to.
+		sceneId: uuid('scene_id')
+			.references(() => scenes.id, { onDelete: 'cascade' })
+			.notNull(),
+		hash: text('hash').notNull(),
+		// The voice the chunk was read in (voiceKey in tts/chunk-hash.ts), so the
+		// unused-audio sweep finds chunks of a voice no longer used without
+		// cutting every scene.
+		voiceKey: text('voice_key').notNull(),
+		storageKey: text('storage_key').notNull().unique(),
+		contentType: text('content_type').notNull(),
+		byteSize: integer('byte_size').notNull(),
+		requestId: text('request_id'),
+		characters: integer('characters').notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		uniqueIndex('scene_audio_chunks_scene_hash_idx').on(table.sceneId, table.hash),
+		index('scene_audio_chunks_user_idx').on(table.userId, table.lastUsedAt)
+	]
 );
 
 // One degraded outcome in a review run: a scene whose pass threw, a scene the

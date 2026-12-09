@@ -12,6 +12,7 @@ import {
 	loreEntries,
 	pendingObjectDeletions,
 	places,
+	sceneAudioChunks,
 	stories,
 	universes,
 	users
@@ -69,7 +70,7 @@ export function assetConfig(env: Record<string, string | undefined> = process.en
 }
 
 const ASSETS_KEY = 'asset-storage';
-const ASSET_PREFIX_DEFAULT = 'codex-assets';
+export const ASSET_PREFIX_DEFAULT = 'codex-assets';
 
 // The effective asset storage: settings saved in the admin panel win, the
 // environment is the fallback for instances configured the old way. Every
@@ -507,7 +508,11 @@ export async function sweepDeletedObjects(
 				...(await db
 					.select({ storageKey: exportArtifacts.storageKey })
 					.from(exportArtifacts)
-					.where(inArray(exportArtifacts.storageKey, keys)))
+					.where(inArray(exportArtifacts.storageKey, keys))),
+				...(await db
+					.select({ storageKey: sceneAudioChunks.storageKey })
+					.from(sceneAudioChunks)
+					.where(inArray(sceneAudioChunks.storageKey, keys)))
 			].map((row) => row.storageKey)
 		);
 		const done: string[] = [];
@@ -632,8 +637,9 @@ export async function assetMigrationResult(db: Database): Promise<AssetMigration
 	return readSetting<AssetMigrationResult>(db, ASSET_MIGRATION_RESULT_KEY);
 }
 
-// Every object the database knows about: uploaded assets plus the stored
-// export files of published editions, which live in the same bucket.
+// Every object the database knows about: uploaded assets, the stored export
+// files of published editions and saved speech audio, which live in the same
+// bucket.
 export async function listStoredObjects(
 	db: Database
 ): Promise<{ storageKey: string; contentType: string }[]> {
@@ -643,7 +649,10 @@ export async function listStoredObjects(
 	const artifacts = await db
 		.select({ storageKey: exportArtifacts.storageKey, contentType: exportArtifacts.contentType })
 		.from(exportArtifacts);
-	return [...uploaded, ...artifacts];
+	const audio = await db
+		.select({ storageKey: sceneAudioChunks.storageKey, contentType: sceneAudioChunks.contentType })
+		.from(sceneAudioChunks);
+	return [...uploaded, ...artifacts, ...audio];
 }
 
 async function countStoredObjects(db: Database): Promise<number> {

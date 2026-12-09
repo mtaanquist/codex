@@ -15,22 +15,94 @@ import { listUserExports, markExportFailed, requestExport } from '#lib/server/us
 import { queueUserExport } from '#lib/server/jobs';
 import { exportLimit, importLimit } from '#lib/server/rate-limit';
 import { formText } from '#lib/server/validation';
+import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
+import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
+import { voiceView } from '#lib/server/tts/settings';
 import { assistantLayout, saveUniverseModels } from '#lib/server/llm/config';
 import { modelsFromForm, scopeModelSettings } from '#lib/server/llm/scope-models';
 import { decideEntityProposal, decideSplitProposal, listProposals } from '#lib/server/proposals';
 import { queueSceneMentions, queueUniverseMentions } from '#lib/server/jobs';
 import { isUuid, slugAddress, withRef } from '#lib/slug';
 import { normaliseLanguage } from '#lib/writing-languages';
-import { readPreferencesForm, USE_UNIVERSE_NOTES } from '#lib/assistant-preferences';
+import {
+	readPreferencesForm,
+	readStyleSheetForm,
+	USE_UNIVERSE_NOTES
+} from '#lib/assistant-preferences';
 import {
 	assistantPreferencesShown,
 	liveWarnings,
 	OUTDATED_WARNINGS,
-	savePreferences
+	savePreferences,
+	saveStyleSheet
 } from '#lib/server/assistant-preferences';
 import { pickableFandom, setUniverseFandom, universeFandom } from '#lib/server/tags';
 import { embeddingsSettings } from '#lib/server/llm/embeddings';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
+import {
+	createSeries,
+	deleteSeries,
+	listSeries,
+	reorderSeries,
+	setStorySeries,
+	STORY_MOVED,
+	updateSeries
+} from '#lib/server/series';
+import { series, stories } from '#lib/server/db/schema';
+import { and, asc, eq, isNull } from 'drizzle-orm';
+
+// The universe's live stories in no series, oldest first: the ones a series
+// can take in, and the list shown after the series.
+async function storiesOutsideSeries(universeId: string) {
+	return db
+		.select({ id: stories.id, slug: stories.slug, title: stories.title })
+		.from(stories)
+		.where(
+			and(eq(stories.universeId, universeId), isNull(stories.deletedAt), isNull(stories.seriesId))
+		)
+		.orderBy(asc(stories.createdAt), asc(stories.id));
+}
+
+// A form's series id when it names one of this universe's series, else null.
+// The series module checks the owner; this keeps each page to its own universe.
+async function seriesHere(
+	data: FormData,
+	universeId: string,
+	field = 'seriesId'
+): Promise<string | null> {
+	const id = formText(data, field);
+	if (!isUuid(id)) return null;
+	const [row] = await db
+		.select({ id: series.id })
+		.from(series)
+		.where(and(eq(series.id, id), eq(series.universeId, universeId)));
+	return row?.id ?? null;
+}
+
+// Same for a story id: one of this universe's stories.
+// With live, a story in the trash reads as gone: Add offers only live
+// stories, so a page that still lists one trashed since cannot add it.
+async function storyHere(
+	data: FormData,
+	universeId: string,
+	options: { live?: boolean } = {}
+): Promise<string | null> {
+	const id = formText(data, 'storyId');
+	if (!isUuid(id)) return null;
+	const [row] = await db
+		.select({ id: stories.id })
+		.from(stories)
+		.where(
+			and(
+				eq(stories.id, id),
+				eq(stories.universeId, universeId),
+				options.live ? isNull(stories.deletedAt) : undefined
+			)
+		);
+	return row?.id ?? null;
+}
+
+const SERIES_GONE = 'That series is no longer there.';
 
 // The universe's search index, while embeddings are ready (which needs the
 // Assistant on). Null when they are not, or when the writer has no story with
@@ -42,7 +114,7 @@ async function searchIndex(userId: string, universeId: string) {
 	return status ? { status, autoIndex: settings.autoIndex } : null;
 }
 
-// The uploaded file, parsed into a plan: a Codex export zip, or a Word/EPUB
+// The uploaded file, parsed into a plan: a Codex export zip, or a Word, OpenDocument or EPUB
 // manuscript by its extension. Returns a fail() the action passes straight back.
 async function planFromUpload(userId: string, data: FormData) {
 	if (!importLimit(userId).allowed) {
@@ -58,7 +130,7 @@ async function planFromUpload(userId: string, data: FormData) {
 		return { fail: fail(400, { action: 'import' as const, message: 'Choose a file first.' }) };
 	}
 	const bytes = new Uint8Array(await file.arrayBuffer());
-	const isManuscript = /\.(docx|epub)$/i.test(file.name);
+	const isManuscript = /\.(docx|odt|epub)$/i.test(file.name);
 	try {
 		const plan = isManuscript
 			? await parseDocumentInWorker(bytes, file.name)
@@ -77,9 +149,16 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	// their own page.
 	if (
 		params.section !== undefined &&
-		!['preferences', 'categories', 'suggestions', 'assistant', 'history', 'export'].includes(
-			params.section
-		)
+		![
+			'preferences',
+			'stylesheet',
+			'categories',
+			'suggestions',
+			'assistant',
+			'voice',
+			'history',
+			'export'
+		].includes(params.section)
 	)
 		error(404, 'Not found');
 	const universe = await ownedUniverse(params.id, locals.user!.id);
@@ -104,13 +183,19 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		locals.user!.id,
 		assistant.tabEnabled
 	);
-	if (params.section === 'preferences' && !preferencesShown) error(404, 'Not found');
+	if ((params.section === 'preferences' || params.section === 'stylesheet') && !preferencesShown)
+		error(404, 'Not found');
 	return {
 		// The model pickers of the Assistant section; null hides the section.
 		assistantModels: assistant.tabEnabled
 			? await scopeModelSettings(db, locals.user!.id, { universeId: universe.id })
 			: null,
 		assistantPreferencesShown: preferencesShown,
+		// The Voice section's picker.
+		voiceSettings:
+			params.section === 'voice'
+				? await scopeVoiceSettings(db, locals.user!.id, { universeId: universe.id })
+				: null,
 		// The content warnings the preferences set a limit on, in list order.
 		contentWarnings: preferencesShown
 			? (await liveWarnings(db)).map(({ slug, name, merged }) => ({ slug, name, merged }))
@@ -127,6 +212,14 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		trashDays: UNIVERSE_TRASH_DAYS,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
 		searchIndex: searchIndexShown,
+		// Details lists the series and the stories outside them; the
+		// standalone-stories universe has no Series block.
+		...(params.section === undefined && !universe.standalone
+			? {
+					series: await listSeries(db, universe.id),
+					looseStories: await storiesOutsideSeries(universe.id)
+				}
+			: { series: [], looseStories: [] }),
 		exports: await listUserExports(db, locals.user!.id, {
 			scope: 'universe',
 			targetId: universe.id
@@ -135,6 +228,94 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 };
 
 export const actions: Actions = {
+	createSeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const result = await createSeries(db, locals.user!.id, universe.id, {
+			title: formText(data, 'title'),
+			descriptionMd: formText(data, 'description')
+		});
+		if (!result) error(404, 'Not found');
+		if (!result.ok) return fail(400, { action: 'series', message: result.reason });
+		return { action: 'series', created: result.id };
+	},
+	updateSeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const seriesId = await seriesHere(data, universe.id);
+		const result = seriesId
+			? await updateSeries(db, locals.user!.id, seriesId, {
+					title: formText(data, 'title'),
+					descriptionMd: formText(data, 'description')
+				})
+			: null;
+		if (!result) return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
+		if (!result.ok) return fail(400, { action: 'series', seriesId, message: result.reason });
+		return { action: 'series', seriesId, saved: true };
+	},
+	deleteSeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const seriesId = await seriesHere(await request.formData(), universe.id);
+		if (!seriesId || !(await deleteSeries(db, locals.user!.id, seriesId))) {
+			return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
+		}
+		return { action: 'series', deleted: true };
+	},
+	// Adds a story to a series, or with an empty seriesId takes it out.
+	setStorySeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const leaving = formText(data, 'seriesId') === '';
+		const seriesId = leaving ? null : await seriesHere(data, universe.id);
+		if (!leaving && !seriesId) {
+			return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
+		}
+		// Removing posts the series it came from, so a refusal shows in its card,
+		// and the story only leaves if it is still in that series. Adding only
+		// offers stories in no series, so it only adds one that still is in none.
+		const shownFor = leaving ? await seriesHere(data, universe.id, 'fromSeriesId') : seriesId;
+		const guarded = !leaving || formText(data, 'fromSeriesId') !== '';
+		if (guarded && !shownFor) {
+			return fail(409, { action: 'series', seriesId: null, message: STORY_MOVED });
+		}
+		const storyId = await storyHere(data, universe.id, { live: !leaving });
+		const result = storyId
+			? await setStorySeries(
+					db,
+					locals.user!.id,
+					storyId,
+					seriesId,
+					guarded ? { from: leaving ? shownFor : null } : {}
+				)
+			: null;
+		if (!result) {
+			return fail(404, {
+				action: 'series',
+				seriesId: shownFor,
+				message: 'That story is no longer there.'
+			});
+		}
+		if (!result.ok) {
+			// A story moved in another tab gets 409, so the page reloads its list.
+			const status = result.reason === STORY_MOVED ? 409 : 400;
+			return fail(status, { action: 'series', seriesId: shownFor, message: result.reason });
+		}
+		return { action: 'series', seriesId, saved: true };
+	},
+	// The series' stories in their new reading order, one storyId field each.
+	reorderSeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const seriesId = await seriesHere(data, universe.id);
+		const storyIds = data.getAll('storyId').map(String);
+		if (storyIds.some((id) => !isUuid(id))) {
+			return fail(400, { action: 'series', seriesId, message: 'Could not read the new order.' });
+		}
+		const result = seriesId ? await reorderSeries(db, locals.user!.id, seriesId, storyIds) : null;
+		if (!result) return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
+		if (!result.ok) return fail(409, { action: 'series', seriesId, message: result.reason });
+		return { action: 'series', seriesId, saved: true };
+	},
 	requestExport: async ({ params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
 		if (!exportLimit(locals.user!.id).allowed) {
@@ -178,6 +359,19 @@ export const actions: Actions = {
 			return { action: 'assistant-preferences', saved: true, notice: OUTDATED_WARNINGS };
 		}
 		return { action: 'assistant-preferences', saved: true };
+	},
+	saveStyleSheet: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const read = readStyleSheetForm(await request.formData());
+		if (!read.ok) return fail(400, { action: 'style-sheet', message: read.reason });
+		const result = await saveStyleSheet(
+			db,
+			locals.user!.id,
+			{ universeId: universe.id },
+			read.styleSheet
+		);
+		if (result === 'missing') error(404, 'Not found');
+		return { action: 'style-sheet', saved: true };
 	},
 	update: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
@@ -253,6 +447,15 @@ export const actions: Actions = {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
 		await saveUniverseModels(db, universe.id, modelsFromForm(await request.formData()));
 		return { action: 'assistant-models' as const, saved: true };
+	},
+	saveVoice: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const read = scopeVoiceFromForm(await request.formData(), await voiceView(db, locals.user!.id));
+		if (!read.ok) return fail(400, { action: 'voice' as const, message: read.reason });
+		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
+		if ('unchanged' in read) return { action: 'voice' as const, saved: false };
+		await saveScopeVoice(db, { universeId: universe.id }, read.voice);
+		return { action: 'voice' as const, saved: true };
 	},
 	delete: async ({ params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);

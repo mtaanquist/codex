@@ -13,11 +13,15 @@ import {
 	parseCandidates,
 	parsePatterns,
 	patternNoteBody,
+	priorForPass,
+	QUERIES_ONLY_WITHOUT,
 	readsNative,
 	relatedPassagesBlock,
 	relatedPassageText,
 	REVIEW_RELATED_HEADING,
 	REVIEW_RELATED_END,
+	SERIES_CANON,
+	SERIES_CANON_IF,
 	reviewSettingsText,
 	splitPatternChunks,
 	splitSurveyChunks,
@@ -68,7 +72,7 @@ describe('reviewSettingsText', () => {
 		contentLimits: [{ id: 'gore', name: 'Gore', limit: 'avoid' as const }]
 	};
 	const language = { language: 'en-GB' as const, native: 'da' as const };
-	const cases: ReviewCategory[][] = [[], ['prose'], ['mechanics'], ['lore']];
+	const cases: ReviewCategory[][] = [[], ['prose'], ['mechanics'], ['lore'], ['queries']];
 	for (const categories of cases) {
 		it(`matches the task message for ${categories.join('+') || 'general notes'}`, () => {
 			const message = buildReviewMessage(
@@ -185,6 +189,15 @@ describe('buildReviewMessage', () => {
 		).not.toContain('already strong');
 	});
 
+	it('does not invite praise on a queries-only first look (#2329)', () => {
+		const message = buildReviewMessage({ id: 's1', title: null }, [], ['queries']);
+		expect(message).not.toContain('already strong');
+		expect(message).toContain('If there is nothing to query, leave no notes.');
+		expect(buildReviewMessage({ id: 's1', title: null }, [], ['mechanics', 'queries'])).toContain(
+			'already strong'
+		);
+	});
+
 	it('carries open notes and tells the reviewer not to repeat them', () => {
 		const message = buildReviewMessage({ id: 's1', title: null }, [
 			{ kind: 'comment', body: 'The flashback timing is unclear.' },
@@ -197,6 +210,60 @@ describe('buildReviewMessage', () => {
 		);
 		expect(message).toContain('Do not repeat or rephrase them');
 		expect(message).toContain('If you have nothing new to add, leave no notes.');
+	});
+
+	it('lets open edits and comments not hold back a queries-only pass (#2372)', () => {
+		const prior = [
+			{ kind: 'suggestion' as const, quote: 'teh bridge', body: 'the bridge' },
+			{ kind: 'comment' as const, body: 'The pacing drags here.' },
+			{ kind: 'comment' as const, body: '**Query (real world):** Was the bridge built by 1890?' },
+			{ kind: 'comment' as const, body: 'Query: did trams run here then?' }
+		];
+		expect(priorForPass(['queries'], prior)).toEqual([prior[2], prior[3]]);
+		expect(priorForPass(['mechanics', 'queries'], prior)).toEqual(prior);
+		const message = buildReviewMessage({ id: 's1', title: null }, prior, ['queries']);
+		expect(message).toContain('Was the bridge built by 1890?');
+		expect(message).not.toContain('teh bridge');
+		expect(message).not.toContain('pacing drags');
+		// With only edits open, it is a first look for queries.
+		expect(buildReviewMessage({ id: 's1', title: null }, prior.slice(0, 2), ['queries'])).toContain(
+			'If there is nothing to query, leave no notes.'
+		);
+	});
+
+	it('lets a mixed pass still raise a query under another open note (#2385)', () => {
+		const prior = [{ kind: 'suggestion' as const, quote: 'teh bridge', body: 'the bridge' }];
+		const line = 'A fact query may still go on a passage';
+		const mixed = buildReviewMessage({ id: 's1', title: null }, prior, ['mechanics', 'queries']);
+		expect(mixed).toContain('Do not repeat or rephrase them');
+		expect(mixed).toContain(line);
+		const carryOn = buildReviewMessage(
+			{ id: 's1', title: null },
+			prior,
+			['mechanics', 'queries'],
+			false,
+			false,
+			undefined,
+			NO_LANGUAGE,
+			NO_PREFERENCES,
+			{ carryOn: true }
+		);
+		expect(carryOn).toContain(line);
+		expect(buildReviewMessage({ id: 's1', title: null }, prior, ['mechanics'])).not.toContain(line);
+		expect(
+			buildReviewMessage({ id: 's1', title: null }, [], ['mechanics', 'queries'])
+		).not.toContain(line);
+	});
+
+	it('offers a queries-only pass no tools it cannot use (#2373)', () => {
+		for (const name of [
+			'suggest_edit',
+			'leave_pattern_note',
+			'propose_scene_split',
+			'suggest_entity'
+		]) {
+			expect(QUERIES_ONLY_WITHOUT).toContain(name);
+		}
 	});
 
 	it('tells a pass after one that ran out of tool calls to carry on from its notes (#2187)', () => {
@@ -286,6 +353,49 @@ describe('review categories', () => {
 		expect(lore).not.toContain('comma splices');
 	});
 
+	it('each category names the copyedit checks that belong to it', () => {
+		const mechanics = buildReviewMessage(scene, [], ['mechanics']);
+		expect(mechanics).toContain('- Dialogue punctuation:');
+		expect(mechanics).toContain('- Consistency: hyphenation, capitalization, and numbers');
+		expect(mechanics).not.toContain('- Tense:');
+
+		const prose = buildReviewMessage(scene, [], ['prose']);
+		expect(prose).toContain('a pronoun that could mean two characters');
+		expect(prose).toContain('a run of dialogue where the speaker is unclear');
+		expect(prose).toContain('- Tense: narration that slips from the tense it has established');
+		// Looked for with no narration set in the house style.
+		expect(prose).toContain('slips from the point of view the scene has established');
+		expect(prose).not.toContain('- Dialogue punctuation:');
+
+		const lore = buildReviewMessage(scene, [], ['lore']);
+		expect(lore).toContain('- Physical continuity within the scene:');
+		expect(lore).not.toContain('- Point of view:');
+	});
+
+	it('holds numbers to the house style in the consistency check when one is set', () => {
+		expect(buildReviewMessage(scene, [], ['mechanics'])).toContain(
+			'and numbers (words or numerals) styled one way'
+		);
+		const numerals = {
+			...NO_PREFERENCES,
+			houseStyle: { ...NO_PREFERENCES.houseStyle, numbers: 'numerals' as const }
+		};
+		const message = buildReviewMessage(
+			scene,
+			[],
+			['mechanics'],
+			false,
+			false,
+			IN_CONTEXT,
+			NO_LANGUAGE,
+			numerals
+		);
+		expect(message).toContain(
+			'- Consistency: hyphenation and capitalization styled one way throughout, and numbers styled as the house style sets them.'
+		);
+		expect(message).toContain('numerals for counts, ages and measures');
+	});
+
 	it('a subset names every chosen category and only those', () => {
 		const message = buildReviewMessage(scene, [], ['mechanics', 'prose']);
 		expect(message).toContain('spelling and grammar and prose and style pass');
@@ -326,6 +436,74 @@ describe('review categories', () => {
 		expect(message).toContain('filter verbs');
 		expect(message).toContain('Lore: contradictions');
 		expect(message).not.toContain('specific and sparing');
+		expect(message).not.toContain('Query (');
+	});
+
+	// #2274: queries are comments with a source label, and canon only where
+	// the universe is an established setting.
+	it('a queries pass asks for labelled comments, never edits', () => {
+		const queries = buildReviewMessage(scene, [], ['queries']);
+		expect(queries).toContain('This is a fact queries pass.');
+		expect(queries).toContain('- Real-world facts:');
+		expect(queries).toContain('- Anachronisms:');
+		expect(queries).toContain('- Quoted material that may need permission:');
+		expect(queries).toContain('leave_comment, never suggest_edit, opening "Query (real world):"');
+		expect(queries).toContain("A clash with the writer's own world is lore, not a query.");
+		expect(queries).not.toContain('- Canon:');
+		expect(queries).not.toContain('Query (canon)');
+		expect(queries).not.toContain('Lore: contradictions');
+		expect(queries).toContain('phrase it as a question, not a correction');
+		// It is offered no edit tools, so its task names none.
+		expect(queries).not.toContain('Prefer suggest_edit');
+		expect(queries).not.toContain('- suggest_edit for');
+		expect(queries).not.toContain('leave_pattern_note');
+		expect(queries).not.toContain('Pattern note (');
+		expect(buildReviewMessage(scene, [], ['queries'], false, true)).not.toContain(
+			'leave_pattern_note'
+		);
+		// Mixed with another category, the edit lines stay.
+		expect(buildReviewMessage(scene, [], ['mechanics', 'queries'])).toContain(
+			'Prefer suggest_edit'
+		);
+	});
+
+	it('adds canon queries in an established setting, worded for a fan work', () => {
+		const canon = buildReviewMessage(
+			scene,
+			[],
+			['queries'],
+			false,
+			false,
+			IN_CONTEXT,
+			NO_LANGUAGE,
+			NO_PREFERENCES,
+			{},
+			true
+		);
+		expect(canon).toContain('- Canon:');
+		expect(canon).toContain('"Query (canon):"');
+		expect(canon).toContain('a fan work may depart from canon on purpose');
+		// The established flag changes nothing outside a queries pass.
+		const lore = (established: boolean) =>
+			buildReviewMessage(
+				scene,
+				[],
+				['lore'],
+				false,
+				false,
+				IN_CONTEXT,
+				NO_LANGUAGE,
+				NO_PREFERENCES,
+				{},
+				established
+			);
+		expect(lore(true)).toBe(lore(false));
+	});
+
+	it('names queries on top of a full copyedit', () => {
+		const message = buildReviewMessage(scene, [], ['mechanics', 'prose', 'lore', 'queries']);
+		expect(message).toContain('This is a full copyedit pass with fact queries.');
+		expect(message).toContain('- Anachronisms:');
 	});
 });
 
@@ -892,5 +1070,50 @@ describe('passages from elsewhere in the universe', () => {
 			passages
 		);
 		expect(message.indexOf('(id: s1)')).toBeLessThan(message.indexOf(REVIEW_RELATED_HEADING));
+	});
+});
+
+describe('the series rule in the continuity pass', () => {
+	const scene = (id: string, storyId: string, seriesId?: string, place?: string) => ({
+		id,
+		title: id,
+		bodyMd: `Body of ${id}.`,
+		storyTitle: storyId,
+		storyId,
+		storySeriesId: seriesId,
+		storySeries: place
+	});
+	const confirm = (scenes: ReturnType<typeof scene>[]) =>
+		buildConfirmMessage('A claim.', scenes, 1000);
+
+	it('says the rule only when the scenes are in different books of one series', () => {
+		const one = 'Book 1 of 2 in the series "Saga"';
+		const two = 'Book 2 of 2 in the series "Saga"';
+		expect(confirm([scene('a', 'b1', 'saga', one), scene('b', 'b1', 'saga', one)])).not.toContain(
+			SERIES_CANON
+		);
+		expect(confirm([scene('a', 'b1', 'saga', one), scene('b', 'lone')])).not.toContain(
+			SERIES_CANON
+		);
+		expect(
+			confirm([
+				scene('a', 'b1', 'saga', one),
+				scene('b', 'b1', 'saga', one),
+				scene('c', 'b2', 'saga', two)
+			])
+		).toContain(SERIES_CANON);
+		expect(
+			confirm([
+				scene('a', 'b1', 'saga', one),
+				scene('b', 's1', 'side', 'Book 1 of 1 in the series "Side"')
+			])
+		).not.toContain(SERIES_CANON);
+	});
+
+	it('gives the conditional rule to the universe brief only', () => {
+		expect(buildContinuityBrief({ scope: 'universe' })).toContain(SERIES_CANON_IF);
+		expect(buildContinuityBrief({ scope: 'story', storyId: 'story-1' })).not.toContain(
+			SERIES_CANON_IF
+		);
 	});
 });

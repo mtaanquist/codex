@@ -71,7 +71,7 @@ export function backupConfig(env: Record<string, string | undefined> = process.e
 }
 
 const BACKUPS_KEY = 'backup-storage';
-const BACKUP_PREFIX_DEFAULT = 'codex-backups';
+export const BACKUP_PREFIX_DEFAULT = 'codex-backups';
 
 type StoredBackups = StoredS3 & { keepRecentHours: number; keepDays: number };
 

@@ -13,6 +13,7 @@
 	import { enhance } from '#lib/enhance';
 	import { LIBRARY_VIEWS, recentStories, relativeTime, type LibraryView } from '#lib/dashboard';
 	import { now } from '#lib/now.svelte';
+	import { groupBySeries } from '#lib/series';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -57,6 +58,14 @@
 		return data.stories.filter((story) => story.universeId === universeId);
 	}
 
+	// A universe's stories by series in reading order, then the rest.
+	function universeGroups(universeId: string) {
+		return groupBySeries(
+			data.series.filter((s) => s.universeId === universeId),
+			universeStories(universeId)
+		);
+	}
+
 	// Stories that do not belong to a world file under one "Standalone
 	// stories" universe, created on first use. Until then the section is
 	// rendered from nothing so the create card always has a home, and once
@@ -84,7 +93,7 @@
 	}
 
 	const IMPORT_NOTE =
-		"Import reads a Codex export, a Word document (.docx) and an EPUB; the document's headings become your chapters. A universe holds stories that share a world, cast and notes.";
+		"Import reads a Codex export, a Word document (.docx), an OpenDocument file (.odt) and an EPUB; the document's headings become your chapters. A universe holds stories that share a world, cast and notes.";
 	const UNIVERSE_STORY_NOTE = 'A story in a universe shares its cast, places and notes.';
 	const STANDALONE_NOTE = 'A standalone story keeps its own cast and notes.';
 </script>
@@ -99,7 +108,7 @@
 	{@render library()}
 {/if}
 
-{#snippet storyCard(story: Story)}
+{#snippet storyCard(story: Story, book: number | null = null, nested = false)}
 	<!-- The drafts menu sits beside the card's link, not inside it. -->
 	<div class="story-card-wrap" class:has-drafts={story.drafts.length > 0 && view === 'compact'}>
 		<a class="story-card" href={resolve('/stories/[id]', { id: story.slug })}>
@@ -125,13 +134,15 @@
 			<div class="story-card-header">
 				<!-- A blank cover already shows the title, so the heading is only
 			     for assistive technology there. -->
-				<h3
+				<!-- Under a series heading the title is one level down. -->
+				<svelte:element
+					this={nested ? 'h4' : 'h3'}
 					class="story-card-title"
 					class:story-card-empty={story.words === 0}
 					class:visually-hidden={view === 'covers' && !story.coverAssetId}
 				>
 					{story.title}
-				</h3>
+				</svelte:element>
 				<span class="story-card-status">
 					<span class="scene-dot" style="background: var(--status-{story.status.token});"></span>
 					{story.status.label}
@@ -139,6 +150,10 @@
 			</div>
 			{#if story.brief}<p class="story-card-brief">{story.brief}</p>{/if}
 			<div class="story-card-meta">
+				{#if book !== null}
+					<span>Book {book}</span>
+					<span class="story-card-meta-sep">·</span>
+				{/if}
 				<!-- As in the public reader, a story with no numbered chapters yet
 				     shows no count. -->
 				{#if story.chapters > 0}
@@ -161,11 +176,13 @@
 	</div>
 {/snippet}
 
-{#snippet storyTable(stories: Story[], label: string)}
+{#snippet storyTable(stories: (Story & { number?: number })[], label: string)}
+	{@const numbered = stories.some((story) => story.number !== undefined)}
 	<div class="admin-card tight library-table-card">
 		<table class="admin-table library-table" aria-label={label}>
 			<thead>
 				<tr>
+					{#if numbered}<th class="num">Book</th>{/if}
 					<th>Title</th>
 					<th>Status</th>
 					<th class="num">Words</th>
@@ -176,6 +193,7 @@
 			<tbody>
 				{#each stories as story (story.id)}
 					<tr>
+						{#if numbered}<td class="num">{story.number}</td>{/if}
 						<td>
 							<a
 								class="library-table-title"
@@ -353,6 +371,7 @@
 				{/if}
 
 				{#each orderedUniverses as universe (universe.id)}
+					{@const grouped = universeGroups(universe.id)}
 					<section class="universe-section">
 						<header class="universe-header">
 							<span class="universe-mark universe-mark-icon" title="Universe">
@@ -423,13 +442,28 @@
 								/>
 							</div>
 						</header>
-						{#if view === 'table' && universeStories(universe.id).length > 0}
-							{@render storyTable(universeStories(universe.id), universe.name)}
+						{#each grouped.groups as group (group.series.id)}
+							<h3 class="series-mark">{group.series.title}</h3>
+							{#if view === 'table'}
+								{@render storyTable(group.stories, group.series.title)}
+							{:else}
+								<div class="story-grid series-grid">
+									{#each group.stories as story (story.id)}
+										{@render storyCard(story, story.number, true)}
+									{/each}
+								</div>
+							{/if}
+						{/each}
+						{#if grouped.groups.length > 0 && grouped.loose.length > 0}
+							<h3 class="series-mark">Not in a series</h3>
+						{/if}
+						{#if view === 'table' && grouped.loose.length > 0}
+							{@render storyTable(grouped.loose, universe.name)}
 						{/if}
 						<div class="story-grid">
 							{#if view !== 'table'}
-								{#each universeStories(universe.id) as story (story.id)}
-									{@render storyCard(story)}
+								{#each grouped.loose as story (story.id)}
+									{@render storyCard(story, null, grouped.groups.length > 0)}
 								{/each}
 							{/if}
 							{#if newStoryFor === universe.id}
@@ -668,6 +702,16 @@
 		min-width: 0;
 		display: block;
 		margin-bottom: var(--space-4, 16px);
+	}
+	.series-mark {
+		font-family: var(--font-serif);
+		font-size: var(--text-lg);
+		font-weight: 600;
+		color: var(--text-muted);
+		margin: var(--space-5) 0 var(--space-3);
+	}
+	.series-grid {
+		margin-bottom: var(--space-4);
 	}
 	.library-table-card {
 		margin-bottom: var(--space-4, 16px);

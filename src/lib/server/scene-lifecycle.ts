@@ -15,6 +15,7 @@ import {
 import { keepTimestamps, keepUpdatedAt, ownedScene } from './scene-access.ts';
 import { lockStoryChapters, lockStoryScenes } from './row-locks.ts';
 import { storyIsLive } from './universe-scope.ts';
+import { dropSceneAudio } from './tts/saved-audio.ts';
 import type { ChapterRole } from '../chapter-role.ts';
 
 // Scene trash and chapter management. A deleted scene keeps its row (and its
@@ -171,7 +172,7 @@ export async function restoreScene(
 }
 
 /** Deletes a trashed scene for good: markers, mentions, revisions, review
- * threads and suggestions, then the row. Notes on the scene are detached. */
+ * threads and suggestions, saved audio, then the row. Notes on the scene are detached. */
 export async function destroyScene(
 	db: Database,
 	userId: string,
@@ -182,6 +183,16 @@ export async function destroyScene(
 	await db.transaction(async (tx) => {
 		// The scene row before its mentions, the order a mention rebuild takes.
 		await tx.select({ id: scenes.id }).from(scenes).where(eq(scenes.id, scene.id)).for('update');
+		// The scene's suggestions before any thread, the order clearReviews
+		// takes them in. A first reply on one of them creates its discussion
+		// thread, and that insert waits on this lock, so no thread appears
+		// unseen while they go.
+		await tx
+			.select({ id: reviewSuggestions.id })
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.sceneId, scene.id))
+			.orderBy(asc(reviewSuggestions.id))
+			.for('update');
 		// Threads before suggestions: a suggestion's discussion thread
 		// references it.
 		const threadRows = await tx
@@ -205,6 +216,7 @@ export async function destroyScene(
 		await tx.delete(revisions).where(eq(revisions.entityId, scene.id));
 		// Notes on the scene are the writer's own words; keep them as story notes.
 		await tx.update(notes).set({ sceneId: null }).where(eq(notes.sceneId, scene.id));
+		await dropSceneAudio(tx, [scene.id]);
 		await tx.delete(scenes).where(eq(scenes.id, scene.id));
 	});
 	return true;

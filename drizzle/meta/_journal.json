@@ -995,6 +995,55 @@
 			"when": 1796719233295,
 			"tag": "0141_last-scene",
 			"breakpoints": true
+		},
+		{
+			"idx": 142,
+			"version": "7",
+			"when": 1796719234295,
+			"tag": "0142_voice-config",
+			"breakpoints": true
+		},
+		{
+			"idx": 143,
+			"version": "7",
+			"when": 1796719235295,
+			"tag": "0143_speech-usage",
+			"breakpoints": true
+		},
+		{
+			"idx": 144,
+			"version": "7",
+			"when": 1796719236295,
+			"tag": "0144_saved-speech-audio",
+			"breakpoints": true
+		},
+		{
+			"idx": 145,
+			"version": "7",
+			"when": 1796719237295,
+			"tag": "0145_scope-voice",
+			"breakpoints": true
+		},
+		{
+			"idx": 146,
+			"version": "7",
+			"when": 1796719238295,
+			"tag": "0146_speech-usage-scene-index",
+			"breakpoints": true
+		},
+		{
+			"idx": 147,
+			"version": "7",
+			"when": 1796778612475,
+			"tag": "0147_book-series",
+			"breakpoints": true
+		},
+		{
+			"idx": 148,
+			"version": "7",
+			"when": 1796787536918,
+			"tag": "0148_assistant-copyedit",
+			"breakpoints": true
 		}
 	]
 }

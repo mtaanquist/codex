@@ -12,6 +12,7 @@ import {
 import { nearestChunks, type IndexScope } from '../embeddings/scene-index.ts';
 import { SpendCapError, type SpendMeter } from '../spend.ts';
 import { GateBusyError } from '../../mcp/call-gate.ts';
+import { seriesField, seriesPlaces, type SeriesPlace } from '../../series.ts';
 
 // The search_passages tool: the passages of the writer's own stories closest
 // in meaning to a query, from the search index (scene_chunks). It is offered
@@ -198,13 +199,16 @@ export async function searchPassages(
 	// but paid: the call is not refunded as one turned away before it did
 	// anything.
 	let rows: Awaited<ReturnType<typeof nearestChunks>> | null;
+	let places = new Map<string, SeriesPlace>();
 	try {
-		rows = await read(async () =>
+		rows = await read(async () => {
 			// Embeddings may have been switched off while the query was embedded.
-			(await embeddingsView(ctx.db, ctx.userId)).ready
-				? await nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit))
-				: null
-		);
+			if (!(await embeddingsView(ctx.db, ctx.userId)).ready) return null;
+			const found = await nearestChunks(ctx.db, ctx.userId, ctx.scope, vector, clampLimit(limit));
+			// Each passage says which book it is from, so a later book reads as one.
+			if (found.length > 0) places = await seriesPlaces(ctx.db, ctx.universeId);
+			return found;
+		});
 	} catch (err) {
 		if (err instanceof GateBusyError) throw new PassageSearchBusy();
 		throw err;
@@ -216,6 +220,7 @@ export async function searchPassages(
 			sceneTitle: row.sceneTitle,
 			storyId: row.storyId,
 			storyTitle: row.storyTitle,
+			series: seriesField(places.get(row.storyId)),
 			text: row.content.slice(0, MAX_PASSAGE_CHARS),
 			similarity: similarityOf(row.distance)
 		}))

@@ -143,9 +143,11 @@ field, so the scratchpad never reaches the transcript.
 The Claude provider can also run a web search itself, off unless the account
 turns it on and then only on a universe flagged as an established published
 setting: canon is the thing a search settles that the writer's own notes
-cannot. The adapter attaches Anthropic's `web_search` server tool (the dated
-2026 variant on the models that carry it, the original elsewhere, capped at
-five searches a turn); the search runs on Anthropic's servers and the answer
+cannot. A review pass with the fact-queries category, on a story the writer
+owns, is the exception and may search in any universe (#2274, see the
+category lines below). The adapter attaches Anthropic's `web_search` server
+tool (the dated 2026 variant on the models that carry it, the original
+elsewhere, capped at five searches a turn); the search runs on Anthropic's servers and the answer
 returns as ordinary content, so Codex's tool loop never touches a raw web
 result and the only outbound traffic from the server is still the request to
 the configured endpoint. Each search also bills a flat fee
@@ -448,7 +450,9 @@ stories are searched, as `nearestChunks` guarantees.
 `search_passages` (`llm/tools/passages.ts`) is a read tool in the shared
 toolbox: it embeds the query with `embed` (no `storyId`) and returns
 `nearestChunks` for the call's universe, or the focus story under
-`toolScope.storyOnly`. Its registry entry carries `needsIndex`, so it is offered
+`toolScope.storyOnly`. `seriesId` narrows it to one series and `beforeStoryId`
+to the books of that story's series before it; with neither, an in-app
+session on a book leaves out the later books of its series (see Book series). Its registry entry carries `needsIndex`, so it is offered
 only where `passageSearchReady` holds: embeddings ready and a completed index on
 the current model and server in that universe (the gateway asks for the turn's
 universe; the MCP endpoint asks once per request for any of the writer's
@@ -683,15 +687,17 @@ estimates it from the characters streamed so far.
 The Usage page (`/account/usage`, #2224; `accountUsage` in
 `#lib/server/account-usage.ts`) lists `assistant_usage` in one section per
 source: Assistant (every role but `embeddings`) and Embeddings (role
-`embeddings`). Each section has its thirty-day totals and cost phrase
+`embeddings`), and `speech_usage` as a third, Voice (#2248). Each section has its thirty-day totals and cost phrase
 (`usageTotalPhrase`) and a list of 50 rows a page, paged by its own query
-parameter (`?assistant=N`, `?embeddings=N`), each row priced on the server with
-`usageRowCostUsd`. A row with no stored price falls back to the Assistant's
+parameter (`?assistant=N`, `?embeddings=N`, `?voice=N`), each token row
+priced on the server with `usageRowCostUsd`. A row with no stored price falls back to the Assistant's
 price list for Assistant rows and to the embeddings price for Embeddings rows,
 never across. Each source has its own loader (`USAGE_LOADERS`) and a `unit`
-the page reads its counts by, so narration joins as a third source in #2248
-without going through `assistant_usage`. The Assistant page
-keeps only a link to it. Spend caps are per run (`SpendMeter`) and do not read
+the page reads its counts by: Voice reads `speech_usage` (`recentSpeechUsage`
+in `tts/usage.ts`) in `characters`, each row at the cost stored on it when it
+was read, and its total says when some rows had no price. The Assistant and
+Voice pages keep only a link to it; Voice still shows this month's characters
+and cost under its spend cap, since the cap counts the calendar month. Spend caps are per run (`SpendMeter`) and do not read
 this table, so splitting the list changes no cap.
 
 The tool-call budget is a writer-set value in `users.llm_config`, not a
@@ -993,6 +999,117 @@ retried on the next message; deleting the chat deletes its summary. One
 summarising step serves every provider rather than Claude's
 server-side compaction, so the behaviour is the same everywhere.
 
+### Book series (#2283)
+
+Every query that reads several stories of a universe for the Assistant
+orders them with `storyReadingOrder` (`#lib/server/series`): the series by
+age, each in its reading order, then the stories in no series by age. That
+covers the outline and backbone (`universeSkeleton`), enrich reads
+(`readableScenes`), the arc request (`arcRequests`), `entityAppearances`
+(and so `find_appearances`), the universe continuity survey, `list_stories`
+and `list_scenes`. With no series in a universe the order is the creation
+order used before, so no fingerprint changed on upgrade.
+
+When the focus is book N of a series (decided 2026-12-08), the earlier books
+of that series are canon for it and the later books are not. Stories outside
+the series, and other series, keep the universe-wide treatment. Per place:
+
+- The story frame says "This story is book N of M in the series ..." with the
+  story id, that the earlier books are canon (and to pass the story id as
+  `beforeStoryId` to `search_passages` to search them), and that the later
+  books have not happened yet and must not be treated as canon or flagged
+  against. It leaves the series id out: `seriesId` searches the later books
+  too, so it stays for MCP and for a writer who asks for the whole series. Left out of the guest review-reply
+  frame with the rest of the world.
+- The universe backbone leaves out the later books (`universeSkeleton`'s
+  `canonFor`, applied before the 25-story cap) and labels each story in a
+  series with its place. The universe outline labels them too.
+- A character arc spans the universe, so in a story's context an arc written
+  from, or that would now read, a later book of the focus story's series is
+  left out (`arcsInScope`, used by `buildScopeEntities`), like an out-of-date
+  arc that read a muted story. In its place (and only when the universe arc
+  is not given, so a left-over row never replaces an arc that is fine for the
+  book) goes the book's per-book arc
+  (`character_book_arcs`, #2300), written only from what is canon for the
+  book (`arcRequests` with `canonFor`: every story but the later books of its
+  series) and labelled "Across the stories up to this book". The arc job
+  writes one for every live, read book of a series that comes before the
+  last book of that series the universe arc request reads (its sampled
+  `storyIds`, `booksBeforeLastRead`; a book between two it reads qualifies
+  too), since only those books are left without the universe arc, so a
+  universe arc that reads no later book costs no per-book request; one
+  request per book, reusing an arc already written for
+  the same request (a book they are not in reads what the book before it
+  does), per-book arcs first so a retried job skips
+  the ones already current (by input hash) before it rewrites the universe
+  arc; rows for books that no longer qualify are deleted only once the new
+  universe arc is stored, since until then the context still checks the old
+  one, which may leave those books without it. A per-book reply
+  that is declined, cut off or empty skips that book (the job's notice says
+  so, and the Plan page still flags the arc) without stopping the universe
+  arc. A per-book arc out
+  of date is still given, labelled like the universe arc, unless a story it
+  was written from is muted, trashed or gone, or is now a later book than the
+  focus (after a reorder); then the book has no arc until a refresh. `get_entity` returns a character's arc
+  (universe, or with `storyId` the one that story's context would get, the
+  per-book arc for a series book; in an in-app story session the focus story
+  is used and `storyId` is ignored, and a trashed story, or one the Assistant is off for, is refused) with `outOfDate` and `upToBook`; none
+  where scene reads are confined to the focus story. The Plan page marks the
+  arc out of date when a qualifying book's per-book arc is missing or out of
+  date, or a row is left over for a book that no longer qualifies, as well as
+  when the universe arc is. The job and the Plan page build every book's
+  request from one read of the character's scenes (`bookArcRequests`,
+  filtering with `canonForBook` over `universeStoryOrder` in memory).
+- A story-scoped entity enrich already reads only the focus story (its
+  appearances, excerpts and related passages are all scoped to the story),
+  so it cannot carry a later book into a book's suggested summary.
+- Related passages in a review pass (`relatedWhere`) search the universe
+  without the later books (`IndexScope` `{ universeId, canonFor }`), since they
+  are shown as evidence.
+- The read tools (`list_scenes`, `get_scene`, `search_text`,
+  `find_appearances`) still reach every story, so the writer can ask about a
+  later book on purpose; the frame and the tool descriptions carry the rule.
+  `search_passages` takes `seriesId` and `beforeStoryId` (the earlier books
+  only); both are checked against the call's universe (a trashed story, or
+  one the Assistant is off for, is refused as `beforeStoryId`), and each passage carries its story's series
+  place, as each `find_appearances` result does. Without either, an in-app
+  session on a book searches the universe without the later books of its
+  series (`{ universeId, canonFor }`, as `get_entity` treats arcs); over MCP,
+  where there is no focus book, it searches the whole universe. The search index stays per scene and per
+  universe, so joining, leaving or reordering a series re-embeds nothing.
+- `list_scenes` and the backbone keep their 25-story cap, taken in reading
+  order, so in a universe of more than 25 stories the stories in no series
+  are the first to fall past it.
+- Enrich reads have no focus story (a story-scoped read reads only that
+  story), so they only follow the order.
+
+- The universe continuity pass labels each story in a series with its place
+  (the in-app survey and confirm stages, and `list_scenes` for the MCP brief)
+  and says that the earlier books of a series are canon, so a note goes on
+  the later book: the survey only when a series is listed, the confirm stage
+  only when its scenes are in different books of one series. The MCP
+  universe brief cannot know, so it always carries the rule as a conditional
+  sentence ("If list_scenes shows stories in a series ..."); it is not
+  fingerprinted.
+
+Known limit: entity summaries and details the enrich pass writes are read
+from the entity's appearances across the whole universe, so an accepted
+suggestion can carry a later book's facts into book N's context. The
+writer accepts each one, and they are not filtered per book. The same holds
+for a universe-scope "Find more" (`enrich.ts`): it can suggest details drawn
+from later books, which the writer reviews before keeping, and once kept they
+are the writer's own canon.
+
+Staleness (#1197): series order reaches a fingerprinted request only through
+the order of what it reads, which is in the hashed messages. A reorder puts
+out of date the arcs and universe enrich reads that read more than one book of
+that series, and nothing that reads only other series. The frame and backbone
+feed no fingerprint.
+
+Deferred: a series as a context chip (#1172). It needs a new attachment kind,
+a reader, the picker and panel icons and a size estimate across several
+books, which is more than a small change.
+
 TODO (needs a real corpus): the token budget per tier, the split between the
 stable and per-scene shares, the truncation and prioritisation strategy when a
 story outgrows the budget, and how far the neighbour window reaches. These are
@@ -1017,8 +1134,10 @@ Two execution modes, already separable by the existing architecture:
   co-author, single-scene review.
 - Background jobs (the pg-boss worker, as exports and backups already run):
   whole-story review, regenerating entity arc summaries across a universe,
-  refreshing scene and chapter summaries in bulk, and drafting a whole scene
-  (a long generation on a slow model, so it is a job and not a stream).
+  refreshing scene and chapter summaries in bulk, drafting a whole scene
+  (a long generation on a slow model, so it is a job and not a stream), and
+  the Assistant's answers in review threads (queue `assistant-reply`, see
+  "Review-thread replies run as a background job" below).
 
 Derived artifacts that are expensive to compute (a character's arc summary,
 "what happened to them across the stories they are in") are cached on the
@@ -1139,14 +1258,19 @@ These cut across the surfaces and the architecture.
   carry `assistant_preferences`, a jsonb object of known keys from
   `#lib/assistant-preferences` (absent is not set), and `assistant_notes`, one
   markdown field capped at 1,000 characters (migration 0123). The keys are a
-  house style (quote marks, serial comma, thoughts, tense, narration, each a
-  fixed choice) and seven habit checks (filter verbs, point-of-view epithets,
+  house style (quote marks, serial comma, thoughts, tense, narration, and
+  numbers, dashes and ellipses added in #2273, each a fixed choice; with a
+  number style set, the copyedit's consistency line holds numbers to it) and ten habit checks (filter verbs, point-of-view epithets,
   dangling modifiers, close repetition, comma splices, pet phrases, repeated
-  sentence shapes), each "check" or "leave". A story's own key wins over the
+  sentence shapes, point-of-view slips, tense slips, dialogue punctuation; the
+  last three added in #2272), each "check" or "leave". A story's own key wins over the
   universe's, key by key; its notes replace the universe's when set.
   `#lib/server/assistant-preferences` reads the effective setting and
   `llm/prompts/preferences.ts` writes every line once. Review and copyedit
-  state the house style (judge against it rather than infer it) and, with
+  state the house style (judge against it rather than infer it; a tense whose
+  slips the writer left alone, or third-limited narration when they left
+  point-of-view slips alone, is dropped from that check line, so the two
+  lines never contradict) and, with
   the pattern survey and the MCP pattern brief, the habits to leave alone and
   the writer's notes; a habit left alone also drops out of the category lines,
   the survey's list of kinds and the pattern examples (with every kind left
@@ -1165,6 +1289,51 @@ These cut across the surfaces and the architecture.
   language, the house style, the habits to leave alone (which the chat does
   not flag or change unprompted, but discusses when the writer asks) and the
   fenced notes.
+  The exhaustive passes' category lines (`categoryLines` in
+  `llm/prompts/review.ts`) also name the usual fiction copyedit checks
+  (#2272): mechanics adds dialogue punctuation (a switch) and consistency of
+  hyphenation, capitalization and number style; prose adds unclear pronoun
+  reference and unclear speakers, tense slips against the tense the narration
+  has established (a switch), and point-of-view slips against the point of
+  view the scene has established (a switch; looked for with or without a
+  narration in the house style, but dropped when the house style sets third
+  person omniscient); lore adds physical continuity within the scene. The
+  pattern survey's kinds are unchanged: these are one-off slips, not habits.
+  A fourth category, `queries` (#2274), asks what the writer's own lore
+  cannot settle: real-world facts, anachronisms, and quoted material that may
+  need permission, plus source canon when the universe is an established
+  setting. It is opt-in on top of the copyedit (`COPYEDIT_CATEGORIES` in
+  `review-shape.ts` is the other three; `isFullReview` and `/copyedit`, the
+  whole-story button and the MCP `copyedit` prompt use them, never queries).
+  A query is a comment, never an edit, whose body opens "Query (real world):"
+  or "Query (canon):"; the label lives in the body (no column), so it
+  round-trips through export and reads the same to an MCP client, and
+  `splitQuery` turns it into a pill on the review card. The canon line and
+  label appear only for an established universe (the scene pass reads the
+  flag off its assembled context; the MCP prompt looks it up with
+  `workEstablished`, scoped to the writer). The model's knowledge is the
+  baseline. Where the account opted into web search, a scene pass with the
+  queries category may search in any universe (decided by Mads on #2274):
+  the pass sets `factQueries` on its gateway request and `webSearchAllowed`
+  skips the established-universe check for it, keeping the opt-in, provider
+  and role checks; every other request, the run's continuity and pattern
+  stages included, keeps the established-only rule. A pass that mixes
+  queries with other categories is one request, so it may search for those
+  too, under the same opt-in (simpler than splitting the queries into a
+  request of their own, which would double the scene's prefill). The
+  estimate holds room for search on a queries run's scene requests only;
+  its surveys keep the established-only rule.
+  The line says to check a query there when it can. A queries-only pass is
+  offered no edit or proposal tools (`QUERIES_ONLY_WITHOUT`) and its task
+  names none. It is shown only the open queries as its earlier notes
+  (`priorForPass`), so an open edit or comment on a passage does not stop a
+  query there (#2372). A queries pass keeps the world tiers, so it can
+  tell a query from a clash with the writer's lore, but sends no related
+  passages (`sendsRelated`). The settings key of a queries run includes the
+  established flag, which its canon line depends on. The MCP `review` prompt
+  takes `queries` in `focus`, so an agent asks for and reads the same
+  category and label; the one exception is the tool set (listed under
+  "Exceptions to one toolbox for both").
   Items 4 to 8 (#1778 to #1782) add keys to the same object, so no migration:
   `feedback` (sparing, normal, thorough) swaps the default review's "specific
   and sparing" line (the exhaustive passes ignore it); `editReasons` (always,
@@ -1296,6 +1465,45 @@ These cut across the surfaces and the architecture.
   with the Assistant tab on or with connected apps on for the account
   (`assistantPreferencesShown`), since both read the preferences, and a save
   changes only the keys the form posts.
+- **Style sheet (#2271).** A universe and a story each carry `style_sheet`
+  (migration 0148), the writer's list of word decisions: spellings of names
+  and coined terms, hyphenation and compounds, capitalization, and words with
+  more than one accepted spelling. Markdown, capped at 2,000 characters per
+  sheet (`MAX_STYLE_SHEET`), so the two together stay about 1,000 tokens of a
+  review's context; the form refuses a longer one and the import leaves it
+  off with a notice. A story's sheet adds to its universe's (decided by Mads
+  on 2026-12-08): both are sent, the universe's first, each fenced, with one
+  line saying the story's entry wins where they disagree; entries are not
+  parsed or merged. It is part of `PreferenceSetting` (`styleSheet`, the
+  story's own or a universe's own, and `universeStyleSheet`, the universe's
+  beside a story's), so it reaches the surfaces that pass it on: review and copyedit passes that read the wording check
+  the text against it and flag a word written another way (a lore-only pass
+  does not carry it); the pattern survey and the MCP pattern brief report a
+  term written against it across scenes as a pattern; the chat's story frame
+  keeps to it; and `list_stories` returns the story's own as `styleSheet`,
+  `list_universes` the universe's as `styleSheet` (given once there rather
+  than repeated on every story; the `list_stories` description says it applies
+  and that the story's entry wins). For the words it lists, the sheet
+  overrides the regional spelling (`spellingCheckLine`), so an en-US story
+  with "grey, not gray" flags only "gray". Each sheet sits between its own begin and end markers, fenced
+  the same way as the notes (`styleSheetLine`). With a sheet set, the pattern
+  survey's "not spelling" rule excepts words written against it. Each sheet
+  joins the review run's settings key (`reviewSettingsKey`) only when set, so
+  a changed sheet starts a capped run over, like any preference. Drafts, `/write`, the
+  continuity (cross-scene) review, pattern fixes, the re-read after an
+  accepted pattern fix and review-thread replies do not carry it (they write
+  prose and keep only the house style, to keep those prompts short); the
+  pattern survey covers terms written against it across scenes, and a fix
+  works from the pattern it names. The pattern apply stage gets one line
+  instead (`styleSheetOverrideLine`, only when a sheet is set): a spelling
+  from the sheet beats the regional spelling (#2370). A review-thread reply
+  that may revise a pending edit gets the sheet itself
+  (`styleSheetLine(..., 'chat')`), whose intro says the same (#2383). It is edited in its own settings section ("Style sheet") beside the
+  Assistant preferences, shown under the same condition
+  (`assistantPreferencesShown`). Exports write `style-sheet` in story.md and
+  universe.md as one JSON-quoted line; the story import reads it back. Not
+  built yet: offering to add an entry when the writer accepts a consistency
+  fix.
 - **Accessibility.** The streaming chat and the ghost-text continuation follow
   the same WCAG 2.1 AA bar as the rest of the app: streamed output is
   announced to assistive tech, and the inline suggestion is operable and
@@ -1628,9 +1836,17 @@ sides: the Assistant gets its own notes, an app gets its own. A note is a
 thread the caller opened; the result carries the replies between the caller
 and the writer in order (on the note and under each edit), and for each edit
 its status, the original, the text as applied (the writer's wording when they
-changed it on accept) and the paragraph as the scene has it now. A guest
+changed it on accept; for a rejected edit, what was proposed, also when it was
+put back while the writer's wording was in the text) and the paragraph as the
+scene has it now. A rejected follow-up that an undo of the edit it follows
+withdrew carries `withdrawn: true`, so the caller does not read it as the
+writer turning it down; the listing counts such edits as `withdrawn`, apart
+from `rejected`. A guest
 reviewer's comments and another program's replies are left out.
-`writerRepliedLast` in the listing marks a note the writer wrote last on. With
+`writerRepliedLast` in the listing marks a note the writer wrote last on, on
+the note or under one of the caller's own edits. Talk under an edit someone
+else linked to the note (the Assistant's follow-up on an app's note) is left
+out of it, and such an edit comes back with `yours: false` and no thread. With
 `reply_in_thread` and `update_suggestion` this is how an app talks an edit
 over with the writer before they decide, as an editor would.
 
@@ -1643,7 +1859,8 @@ Assistant's, linked to the app's note. The app can follow up as well:
 `suggest_edit` over MCP takes an optional `patternNoteId` (add the edit to a
 pattern note the app opened) and `followsSuggestionId` (an accepted edit in
 such a note). A follow-up is held to the changed paragraph and one either
-side, in the same scene, one per accepted edit and app.
+side, in the same scene, one per accepted edit and app (one that putting back
+the edit withdrew does not count, see the guided pass below).
 
 Proposals that are not notes on a scene (`src/lib/server/proposals.ts`). Two
 kinds wait in the universe's settings under Suggestions
@@ -1701,11 +1918,15 @@ nothing set. `list_universes` and `list_stories` return the setting as
 `language` (the tag) and `languageName`, null when not set; a story's is its
 effective one. The Assistant preferences are looked up the same way
 (`workPreferences`), and both list tools return them as `preferences`: the
-five house-style keys (null when not set), `leaveAlone` (the habit keys),
-`notes`, `feedback`, `editReasons`, `summaryLength` and `draftWords` (each
-null when not set) and `contentLimits` (the warning's name and the limit); a
+eight house-style keys (null when not set), `leaveAlone` (the habit keys),
+`notes`, `styleSheet`, `feedback`, `editReasons`, `summaryLength` and
+`draftWords` (each null when not set) and `contentLimits` (the warning's name and the limit); a
 story's is its effective one, a universe's is the default for its
-stories. The prompts that stage
+stories, except `styleSheet`: `list_stories` returns the story's own sheet
+and the universe's comes from `list_universes`, since both apply.
+`list_stories` also gives each story's `series` (id, title and reading number;
+null when in none), in reading order, and every prompt's frame states the
+series rule (see Book series). The prompts that stage
 notes are offered only to a connection that may suggest. `rewrite` stages its
 result as a suggested edit when the connection may suggest. `write`, `draft`
 and `draft-chapter` hand their result over with `stage_scene_draft` when the
@@ -1723,9 +1944,17 @@ Exceptions to "one toolbox for both", each with its reason:
   suggestion the open page fixes. Over MCP they take `threadId` and
   `suggestionId` as arguments, and the dispatcher checks that the target is
   in a live, unmuted story of the connected writer in the named universe.
+  An edit of a pattern note is discussed in its own thread like any other
+  edit, so an app replies there by that thread's id (each edit's `threadId`
+  in `get_review_note`) and `update_suggestion` reads that thread.
 - `suggest_edit` takes `patternNoteId` and `followsSuggestionId` over MCP
   only. In the app the run that calls it fixes both (the pattern pass, the
   re-read), so the model is never asked for them.
+- A queries-only review offers no edit or proposal tools in the app
+  (`withoutTools`: `suggest_edit`, `leave_pattern_note`,
+  `propose_scene_split`, `suggest_entity`). Over MCP the tool set is the
+  connection's and cannot be narrowed per prompt, so a queries-only `review`
+  prompt relies on its "never suggest_edit" line.
 - `stage_scene_draft` is offered over MCP only. In the app a draft is asked
   for by the writer with `/draft`, who sees its cost first and whose job
   writes the row; the model does not start one unasked.
@@ -1746,7 +1975,10 @@ Exceptions to "one toolbox for both", each with its reason:
   sent in the result's `_meta`. The reference client hands `_meta` to the
   card; the spec does not promise it stays away from the model, so the key
   narrows the risk and the guarantee rests on the client. The residual risk is an arbitrary write, not only an accept: Edit sends the card's own `replacement`, so a client that leaked the key to its model would let the model write any wording into the scene (the help says to tick the permission only for a trusted app). A revised edit
-  needs a new key. Skip stays in the card (the edit waits in Codex). Discuss
+  needs a new key. Skip stays in the card (the edit waits in Codex). Decided
+  edits stay read-only in the card: putting back or rewording an accepted
+  edit, and reopening a rejected one (#2270), are writer actions in Codex's
+  own pass and review page only, with no tool for either side. Discuss
   sends the edit to the conversation as the writer's message (`ui/message`),
   and each accept is told to the model through `ui/update-model-context`;
   the in-app re-read after an accept is not run, since the app's own model
@@ -1885,7 +2117,7 @@ nothing once a fingerprint is stored.
 
 A review job writes its progress to `assistant_review_runs` (one row per
 pg-boss job id, a jsonb state: phase, scenes completed, current scene, counts,
-and the failure list). The job-status endpoint reads it while the job runs, so
+and the failure list). The job status endpoint (`/api/jobs/status`) reads it while the job runs, so
 the review window can show where the pass is; a retry of the same job after a
 worker restart reads it too and skips the scenes already handled, unless the
 settings key recorded in it (see below) differs from the retry's, in which case
@@ -2088,6 +2320,8 @@ context assembly and the cross-scene pass read them.
   `stories.assistant_preferences` (jsonb, not null, default `{}`) with
   `assistant_notes` text beside each (migration 0123). See "Assistant
   preferences" above.
+- Style sheet: `universes.style_sheet` and `stories.style_sheet` (nullable
+  text, migration 0148). See "Style sheet" above.
 - Persisted chats: `assistant_chats`, with `chat_id` on
   `assistant_chat_messages` and `assistant_chat_summaries` (migration 0080,
   which made each earlier conversation its scope's first chat).
@@ -2322,7 +2556,83 @@ calls the gateway, which proxies through the egress guard.
   edits, oldest first (#1296), so the pass only moves forward. The pass shows every edit of
   the note as one list (#1297): the current one full with its buttons, the rest
   faded with their outcome, and a follow-up links back to its original. The
-  re-read's status shows as a corner activity card (#1295).
+  re-read's status shows as a corner activity card (#1295). An earlier card
+  opens in place (`PatternPassCard.svelte`) with its paragraph and reason, and
+  a later one can be picked as the current step, the one it replaces staying
+  pending (#2270). The writer can change their mind there: an accept records
+  where it landed (`review_suggestions.applied_revision_id`, the `suggestion`
+  revision it wrote, and `applied_start`, the offset of the replacement in it),
+  and `reviseAcceptedSuggestion` maps that span onto the scene as it now reads,
+  under the same locks as an accept (scene, then edit). It puts back the
+  original (the edit becomes rejected) or writes new wording (the edit stays
+  accepted with that wording, so `get_review_note` reports what is in the
+  text), and records a revision. It is refused when the accepted words, or the
+  characters touching them, changed since: nothing the writer typed is
+  overwritten (a line break saved from \r\n to \n still counts as the same),
+  and on a scene in the trash, as every decision now is. The revision is
+  labelled "Put back the original" or "Changed wording". The re-read and an
+  app's follow-up place the edit from its landing too (`placeAcceptedEdit`).
+  A rejected pattern-note edit can be set back to pending
+  (`reopenRejectedSuggestion`). Accepts from before the columns stay closed.
+  New wording is re-read like an accept, unless a follow-up to the edit
+  already exists. Accepted cards on the review page offer Undo through the
+  same function; rewording stays with pattern-note edits.
+  Round 1 fixes (#2311): an undo keeps the landing, which marks the edit as
+  put back, so any edit put back can be reopened (Reopen on its card), not
+  only a pattern note's. While the writer's own wording is in the text (an
+  accept with other wording, or new wording after it),
+  `review_suggestions.proposed_replacement` (migration 0148) keeps the
+  author's proposal, and a reopen puts it back as the replacement, so the
+  writer's words never show as the Assistant's. The history notes "Your
+  wording" and "Changed wording" are labels only. Reopening is refused while
+  another pending edit placed on the same span overlaps it. An undo rejects
+  the edit's pending follow-ups, and `createSuggestion` checks again under the
+  scene lock (which an undo also takes) that the followed edit is still
+  accepted and has no follow-up from the same author, so a re-read still
+  running after an undo, or two re-reads of one edit, stage nothing more.
+  Every decision is refused on a scene in the trash, a reject included:
+  restoring the scene first is the one rule for all of them, and a reject on
+  a trashed scene would decide an edit the writer cannot see in context.
+  Line breaks in wording from the review page's forms are stored as \n, as
+  the editor has them.
+  Round 2 fixes (#2317 to #2327). One rule for follow-ups of an edit that
+  was put back: the undo withdraws its pending follow-ups, which leaves them
+  rejected and stamps `review_suggestions.withdrawn_at` (migration 0148;
+  `withdrawnFollowUp` in `review.ts`). A
+  withdrawn follow-up does not count as the edit's one follow-up
+  (`followUpExists`, the check under the scene lock in `createSuggestion`,
+  and the app's partial unique index, also 0148), so an edit reopened and accepted again is re-read again (the
+  re-read's in-process memory is keyed by the accept's landing revision
+  too). It is never reopened, and is left out of the turned-down notes a
+  later pass is shown. A follow-up the writer turned down still counts, and
+  can be reopened only while the edit it follows is accepted (the reopen
+  holds that edit's row, so an undo either lands first or withdraws the
+  reopened follow-up after); the card offers no Reopen otherwise. The review
+  page and the guided pass mark a withdrawn follow-up Withdrawn with a line
+  saying why, and a turned-down one waiting on the edit it follows with a
+  line saying to accept that edit again (`followedNotAccepted` on the
+  listed suggestion; #2374). The MCP pass card does not count a withdrawn
+  follow-up as decided. A rejected
+  edit is shown, to the writer and to `get_review_note` and the later
+  passes, with what was proposed (`coalesce(proposed_replacement,
+  replacement)`), never the writer's own wording. An accepted edit whose
+  words the writer has since changed keeps its place in the scene's order
+  (mapped from its landing's start). An undo locks the edit and the
+  follow-ups it withdraws in one statement in id order, and Clear review
+  notes locks suggestions and threads in id order, so the two cannot
+  deadlock (covered in `lock-order.test.ts`). A pass edit is discussed in
+  its own suggestion thread, which sits on the edit's scene (a pattern note
+  may sit on another): Clear review notes takes the thread with a cleared
+  edit, and keeps a decided edit whose thread has a reply since the page
+  loaded, as for any suggestion; deleting a scene for good takes the thread
+  with the edit, and the trash keeps both, so a restore brings them back as
+  they were. The note's own comments are not touched by either.
+  `ensureSuggestionThread` takes KEY SHARE on the scene before the thread
+  insert locks the story through its foreign key, the scenes-then-story
+  order a purge takes (#2381), and deleting a scene for good locks its
+  suggestions before anything else (#2343), the order Clear review notes
+  takes them in. Accept and Undo on a review page card say so on the card when
+  the open editor could not be saved first.
 - [built] Reasons on suggested edits (#1304): `suggest_edit` and each
   `leave_pattern_note` edit take an optional one-sentence `reason`, stored on
   `review_suggestions.reason` (nullable, whitespace collapsed, cut at 300
@@ -2537,7 +2847,7 @@ calls the gateway, which proxies through the egress guard.
   discarded. A row the writer discards mid-run is passed over, and does not
   stop the job; while a scene's request is out the run checks its row every
   few seconds, and a row discarded meanwhile calls that request off as a
-  writer's stop. The job-status poll reports scenes settled out of scenes
+  writer's stop. The job status poll (`/api/jobs/status`) reports scenes settled out of scenes
   asked for (`chapterDraftProgress`), which the activity card and the
   Background jobs list show, and the notice says how many scenes were
   drafted and why the run ended when it ended early.
@@ -2563,6 +2873,75 @@ calls the gateway, which proxies through the egress guard.
   carries their comments, so its reads are held to the thread's own story:
   `list_scenes` and `get_scene` under `toolScope.storyOnly` (live scenes of that
   story only), and no `get_entity`, `find_appearances`, or `search_text`.
+- [built] Review-thread replies run as a background job (#2275): queue
+  `assistant-reply`, policy `stately`, `singletonKey` `reply:<threadId>`
+  (one thread; an edit of a pattern note has a thread of its own), grouped by
+  writer like the other Assistant queues. Per thread one job may wait while another runs: a
+  question written while an answer is being written queues one follow-up,
+  and a question while one waits joins it (409), since the waiting job reads
+  the thread when it starts. The page sends every question, also one asked
+  while an answer is on its way, and shows "is replying..." until each
+  request it made has settled (a question that joined a waiting answer shows
+  no card of its own). `/api/assistant/review-reply` checks the thread (and
+  that its scene is not in the trash) up front
+  (`checkReviewReplyTarget`, without building the turn). The thread must be
+  the Assistant's by the same test `reply_in_thread` applies (`isOwnThread`):
+  a note it opened, or the discussion under its own edit, whose first
+  comment is the writer's reply on the card (#2345). The endpoint
+  queues the job and returns its id; the page follows it
+  through `job-status` (kind `reply`) and Background jobs, and reads the
+  threads again when it settles, without moving the guided pass. The job
+  (`answerReviewThread`) counts towards the spend cap (`jobSpendMeter`, a
+  capped run settles failed with the reason). A run that posts no answer
+  settles failed with the reason too, so the card never says "Answered" over
+  an empty thread: the turn ended with no reply and no prose, its prose was
+  longer than a comment may be (both also an `assistant_reply` notice, and
+  each says when the edit's wording had already changed for this question,
+  also by an earlier attempt of the job, read from `revised_for_comment_id`
+  (#2369)), or the thread, its scene or the story is gone or in the trash (no
+  notice) (#2346). A run that ends on an error a retry would repeat (no
+  model, the Assistant off, declined, cut off) settles failed with the notice
+  as its reason, so the card shows why (#2367). Each answer records the newest
+  writer comment of the thread that the run read (`answers_comment_id`;
+  only the owner's comments count, so a guest's comment is read but never
+  answered), and a run (a retry, or a follow-up) whose newest writer comment
+  is already answered posts nothing. Whether the run itself answered is
+  judged by that column too, and `addComment` refuses a second answer to the
+  same comment under the thread lock, so one run posts one answer even when
+  the model calls `reply_in_thread` twice (#2368). It can only post in the thread
+  and revise the edit under discussion while that edit is still pending
+  (`updateAssistantSuggestion` checks under the row lock): a decision the
+  writer made meanwhile stands. It revises once per question: a revision
+  records the writer comment the run answers
+  (`review_suggestions.revised_for_comment_id`, migration 0148, no foreign
+  key), and a revision for that same comment is refused, so a retry after a
+  revision and a transient error, or a second call in the same run, cannot
+  reword the edit again with no new word from the writer (#2347). A question
+  written while an answer was working is a new comment, so its own run may
+  still revise even if that answer revised after it was written (#2361). This is the in-app form of
+  the rule an app's `update_suggestion` follows. An answer that could not be written is an
+  `assistant_reply` notice, its own kind so muting reviewer replies does not
+  hide it; a finished one shows in the thread only.
+- [built] Discussing one edit of a pattern note (#2275): each edit has its
+  own discussion thread, the same `review_threads.suggestion_id` thread a
+  standalone suggestion gets (`ensureSuggestionThread`, created on the first
+  question, on the edit's scene). The guided pass's Discuss posts there
+  through the review page's `replySuggestion` action and the guided pass
+  shows that thread under the edit. Turn-taking (`waitsItsTurn`), the
+  answered check, `isOwnThread` (the edit's author answers, so the
+  Assistant's follow-up on an app's note is the Assistant's to answer) and
+  the job key all work per thread with no special case for pattern notes.
+  The run for such a thread gets the edit (original, replacement, reason, and
+  whether it is still pending, also once decided) with the passage around
+  it, the pattern note's opening comment (quoted, cut at 1000 characters,
+  read through the edit's `pattern_thread_id`), the thread's own comments, and `update_suggestion`
+  scoped to the edit. Clearing review notes and deleting a scene treat the
+  thread as any suggestion discussion: it goes with its edit, and an edit
+  whose thread has a reply since the page loaded stays. No new tool. An
+  earlier build kept these questions inside the note's thread, tagged by a
+  `review_comments.suggestion_id` column; one thread holding several
+  conversations kept breaking turn-taking, the answered check and reply
+  targeting, so it was replaced before release and the column never shipped.
 - [built] `get_scene` sizes its result against the role model's context window
   when one is known (about a quarter of it, floor 8000 characters, the 200K
   ceiling unchanged). Sizing the assembled world context against the window is

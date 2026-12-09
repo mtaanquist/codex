@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	effectivePreferences,
+	MAX_STYLE_SHEET,
+	readStyleSheetForm,
 	foldedLimit,
 	foldedPreferences,
 	HABIT_CHECKS,
@@ -77,7 +79,10 @@ describe('assistant preferences', () => {
 			serialComma: null,
 			thoughts: null,
 			tense: 'present',
-			narration: null
+			narration: null,
+			numbers: null,
+			dashes: null,
+			ellipses: null
 		});
 		// The story checks filter verbs again; epithets stay left alone.
 		expect(setting.leaveAlone).toEqual(['epithets']);
@@ -156,6 +161,14 @@ describe('preference lines', () => {
 		const lines = preferenceLines(stored);
 		expect(lines).toEqual(['quoteMarks: single', 'narration: third-limited', 'filterVerbs: leave']);
 		expect(preferencesFromLines(lines)).toEqual({ preferences: stored, unread: 0 });
+	});
+
+	it('round-trips the numbers, dashes and ellipses choices', () => {
+		const stored = { numbers: 'dialogue', dashes: 'en-spaced', ellipses: 'spaced-dots' };
+		const lines = preferenceLines(stored);
+		expect(lines).toEqual(['numbers: dialogue', 'dashes: en-spaced', 'ellipses: spaced-dots']);
+		expect(preferencesFromLines(lines)).toEqual({ preferences: stored, unread: 0 });
+		expect(normalisePreferences({ dashes: 'em', ellipses: 'four' })).toEqual({});
 	});
 
 	it('writes nothing for no preferences and counts lines it cannot use', () => {
@@ -638,5 +651,50 @@ describe('content limits folded with the warnings merged in', () => {
 		expect(
 			limitNote({ 'warning:violence': 'write' }, { 'warning:violence': 'avoid' }, violence)
 		).toBeNull();
+	});
+});
+
+describe('the style sheet', () => {
+	const form = (value?: string) => {
+		const data = new FormData();
+		if (value !== undefined) data.set('styleSheet', value);
+		return data;
+	};
+
+	it("gives a story its own sheet and, beside it, the universe's", () => {
+		const universe = { preferences: {}, notes: null, styleSheet: 'grey, not gray' };
+		const sheets = (setting: { styleSheet: string | null; universeStyleSheet: string | null }) => [
+			setting.styleSheet,
+			setting.universeStyleSheet
+		];
+		expect(sheets(effectivePreferences(null, null))).toEqual([null, null]);
+		// Read for the universe itself, its sheet is its own.
+		expect(sheets(effectivePreferences(null, universe))).toEqual(['grey, not gray', null]);
+		expect(sheets(effectivePreferences({ preferences: {}, notes: null }, universe))).toEqual([
+			null,
+			'grey, not gray'
+		]);
+		expect(
+			sheets(
+				effectivePreferences({ preferences: {}, notes: null, styleSheet: '  firebolt  ' }, universe)
+			)
+		).toEqual(['firebolt', 'grey, not gray']);
+		// A blank sheet on the story is not set.
+		expect(
+			effectivePreferences({ preferences: {}, notes: null, styleSheet: '  ' }, universe).styleSheet
+		).toBeNull();
+	});
+
+	it('reads the form: trimmed, blank clears it, and over the cap is refused', () => {
+		expect(readStyleSheetForm(form(' firebolt\r\nthe Order '))).toEqual({
+			ok: true,
+			styleSheet: 'firebolt\nthe Order'
+		});
+		expect(readStyleSheetForm(form(''))).toEqual({ ok: true, styleSheet: null });
+		expect(readStyleSheetForm(form('x'.repeat(MAX_STYLE_SHEET))).ok).toBe(true);
+		expect(readStyleSheetForm(form('x'.repeat(MAX_STYLE_SHEET + 1)))).toEqual({
+			ok: false,
+			reason: `Keep the style sheet to ${MAX_STYLE_SHEET} characters or fewer.`
+		});
 	});
 });

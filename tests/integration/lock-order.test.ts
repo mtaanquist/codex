@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -8,15 +8,20 @@ import {
 	assets,
 	assistantDrafts,
 	chapters,
+	characterBookArcs,
 	characters,
 	entitlements,
 	entityCategories,
 	loreEntries,
 	places,
 	plans,
+	reviewSuggestions,
+	reviewThreads,
 	revisions,
 	scenes,
 	stories,
+	series,
+	tags,
 	universes,
 	users
 } from '../../src/lib/server/db/schema';
@@ -38,6 +43,13 @@ import { rebuildSceneMentions, universeMentionContext } from '../../src/lib/serv
 import { saveStoryDetails } from '../../src/lib/server/story-details';
 import { restoreStory, STORY_TRASH_DAYS, trashStory } from '../../src/lib/server/story-lifecycle';
 import { saveUniverseDetails } from '../../src/lib/server/universe-details';
+import {
+	createSeries,
+	deleteSeries,
+	reorderSeries,
+	setStorySeries,
+	updateSeries
+} from '../../src/lib/server/series';
 import { purgeStory } from '../../src/lib/server/story-delete';
 import { sweepUnusedAssets } from '../../src/lib/server/unused-assets';
 import { publishStory } from '../../src/lib/server/publish';
@@ -64,13 +76,25 @@ import {
 	requestChapterDraft
 } from '../../src/lib/server/scene-drafts';
 import { replaceProse } from '../../src/lib/server/prose-replace';
+import { storeBookArc } from '../../src/lib/server/llm/arc-summary';
+import { renameTag } from '../../src/lib/server/tags';
+import { warningKey } from '../../src/lib/assistant-preferences';
+import type { ArcRequest } from '../../src/lib/server/llm/arc-request';
 import {
 	findInStory,
 	replaceInStory,
 	type SceneReplacement
 } from '../../src/lib/server/story-replace';
 import { recordRevision, restoreRevision } from '../../src/lib/server/revisions';
-import { createSuggestion, decideSuggestion } from '../../src/lib/server/review';
+import {
+	clearReviews,
+	addComment,
+	createSuggestion,
+	decideSuggestion,
+	ensureSuggestionThread,
+	reopenRejectedSuggestion,
+	reviseAcceptedSuggestion
+} from '../../src/lib/server/review';
 import {
 	newStoryFromDraft,
 	replaceCover,
@@ -145,6 +169,8 @@ const KEYS = {
 	user: 1,
 	universe: 2,
 	story: 3,
+	book2: 5,
+	spinoff: 4,
 	ch1: 12,
 	ch2: 11,
 	A: 23,
@@ -156,7 +182,13 @@ const KEYS = {
 	quay: 32,
 	toll: 33,
 	category: 34,
-	image: 41
+	image: 41,
+	saga: 52,
+	sequel: 51,
+	passEdit: 62,
+	followUpB: 61,
+	followUpA: 63,
+	passNote: 64
 };
 type Key = keyof typeof KEYS;
 const S = {} as Record<Key, string>;
@@ -166,6 +198,8 @@ const NAMES: Record<Key, string> = {
 	user: 'user',
 	universe: 'universe',
 	story: 'story',
+	book2: 'story Book Two',
+	spinoff: 'story Spinoff',
 	ch1: 'chapter 1',
 	ch2: 'chapter 2',
 	A: 'scene A',
@@ -177,7 +211,13 @@ const NAMES: Record<Key, string> = {
 	quay: 'place Quay',
 	toll: 'lore entry Toll',
 	category: 'lore category',
-	image: 'image'
+	image: 'image',
+	saga: 'series Saga',
+	sequel: 'series Sequel',
+	passEdit: 'accepted pass edit',
+	followUpA: 'follow-up A',
+	followUpB: 'follow-up B',
+	passNote: 'pattern note'
 };
 
 // What a holder takes: a row, or an advisory lock by the text its key hashes.
@@ -188,6 +228,8 @@ const ROWS: { table: string; key: Key }[] = [
 	{ table: 'users', key: 'user' },
 	{ table: 'universes', key: 'universe' },
 	{ table: 'stories', key: 'story' },
+	{ table: 'stories', key: 'book2' },
+	{ table: 'stories', key: 'spinoff' },
 	{ table: 'chapters', key: 'ch1' },
 	{ table: 'chapters', key: 'ch2' },
 	{ table: 'scenes', key: 'A' },
@@ -198,7 +240,14 @@ const ROWS: { table: string; key: Key }[] = [
 	{ table: 'characters', key: 'aldric' },
 	{ table: 'places', key: 'quay' },
 	{ table: 'lore_entries', key: 'toll' },
-	{ table: 'assets', key: 'image' }
+	{ table: 'assets', key: 'image' },
+	{ table: 'series', key: 'saga' },
+	{ table: 'series', key: 'sequel' },
+	// Only there when an operation's prepare made them (seedPassEdits).
+	{ table: 'review_suggestions', key: 'passEdit' },
+	{ table: 'review_suggestions', key: 'followUpA' },
+	{ table: 'review_suggestions', key: 'followUpB' },
+	{ table: 'review_threads', key: 'passNote' }
 ];
 
 // The advisory locks the write paths take (row-locks.ts, revisions.ts,
@@ -276,9 +325,28 @@ async function seed() {
 		publicArchiveEnabled: true
 	});
 	await db.insert(universes).values({ id: S.universe, ownerId: S.user, name: 'Lockland' });
+	// The story is book 1 of Saga, before Book Two; Sequel holds Spinoff, so a
+	// move of the story there lands after a real member and a reorder of Saga
+	// orders two books: a shared place in either would show.
+	await db.insert(series).values([
+		{ id: S.saga, universeId: S.universe, ownerId: S.user, title: 'Saga' },
+		{ id: S.sequel, universeId: S.universe, ownerId: S.user, title: 'Sequel' }
+	]);
+	const book = (key: Key, seriesId: string, positionInSeries: number) => ({
+		id: S[key],
+		universeId: S.universe,
+		ownerId: S.user,
+		title: NAMES[key],
+		seriesId,
+		positionInSeries
+	});
 	await db
 		.insert(stories)
-		.values({ id: S.story, universeId: S.universe, ownerId: S.user, title: 'Turns' });
+		.values([
+			{ ...book('story', S.saga, 1), title: 'Turns' },
+			book('book2', S.saga, 2),
+			book('spinoff', S.sequel, 1)
+		]);
 	await db.insert(chapters).values([
 		{ id: S.ch1, storyId: S.story, position: 1, title: 'One' },
 		{ id: S.ch2, storyId: S.story, position: 2, title: 'Two' }
@@ -376,7 +444,9 @@ const made = {
 	sceneDraftId: '',
 	draftId: '',
 	suggestionId: '',
+	acceptedId: '',
 	revisionId: '',
+	tagId: '',
 	replacements: [] as SceneReplacement[]
 };
 
@@ -385,6 +455,68 @@ async function saveDraftOfStory() {
 		id: string;
 	};
 	made.draftId = draft.id;
+}
+
+// An accepted edit on scene D with two follow-ups still waiting, under fixed
+// ids so the holders can lock them: one follow-up's id sorts before the
+// edit's, one after, and table-scan order (follow-ups first) differs from id
+// order. Safe to call twice in one scenario.
+async function seedPassEdits() {
+	const [existing] = await db
+		.select({ id: reviewSuggestions.id })
+		.from(reviewSuggestions)
+		.where(eq(reviewSuggestions.id, S.passEdit));
+	if (existing) return;
+	const [scene] = await db.select().from(scenes).where(eq(scenes.id, S.D));
+	const [base, applied] = await db
+		.insert(revisions)
+		.values([
+			{
+				entityType: 'scene',
+				entityId: S.D,
+				bodyMd: scene.bodyMd.replace('walks', 'ambles')
+			},
+			{ entityType: 'scene', entityId: S.D, bodyMd: scene.bodyMd, reason: 'suggestion' }
+		])
+		.returning({ id: revisions.id });
+	const [note] = await db
+		.insert(reviewThreads)
+		.values({ id: S.passNote, storyId: S.story, sceneId: S.D })
+		.returning({ id: reviewThreads.id });
+	const followUp = (key: Key, word: string) => {
+		const start = scene.bodyMd.indexOf(word);
+		return {
+			id: S[key],
+			storyId: S.story,
+			sceneId: S.D,
+			assistant: true,
+			baseRevisionId: applied.id,
+			rangeStart: start,
+			rangeEnd: start + word.length,
+			replacement: word.toUpperCase(),
+			patternThreadId: note.id,
+			followsSuggestionId: S.passEdit
+		};
+	};
+	await db.insert(reviewSuggestions).values([
+		followUp('followUpB', 'goes'),
+		followUp('followUpA', 'on'),
+		{
+			id: S.passEdit,
+			storyId: S.story,
+			sceneId: S.D,
+			assistant: true,
+			baseRevisionId: base.id,
+			rangeStart: 'Aldric '.length,
+			rangeEnd: 'Aldric ambles'.length,
+			replacement: 'walks',
+			status: 'accepted',
+			decidedByUserId: S.user,
+			decidedAt: new Date(),
+			appliedRevisionId: applied.id,
+			appliedStart: 'Aldric '.length
+		}
+	]);
 }
 
 const WORD = { matchCase: true, wholeWord: true };
@@ -416,6 +548,13 @@ async function stageSceneDraft(sceneId: string, emptyScene: boolean) {
 		.returning({ id: assistantDrafts.id });
 	return row.id;
 }
+
+const BOOK_ARC_REQUEST: ArcRequest = {
+	messages: [],
+	input: 'fingerprint',
+	storyIds: [],
+	staleSummaryStories: []
+};
 
 const OPS: Op[] = [
 	{
@@ -531,6 +670,62 @@ const OPS: Op[] = [
 				{ id: S.universe },
 				{ name: 'Other Lockland', descriptionMd: null, establishedSetting: false }
 			)
+	},
+	{
+		name: 'create series',
+		run: async (db) =>
+			ok(await createSeries(db, S.user, S.universe, { title: 'More', descriptionMd: null }))
+	},
+	{
+		name: 'rename series',
+		run: async (db) =>
+			ok(await updateSeries(db, S.user, S.saga, { title: 'Saga II', descriptionMd: null }))
+	},
+	{ name: 'delete series', run: async (db) => ok(await deleteSeries(db, S.user, S.saga)) },
+	{
+		// Rewriting the story's series (an indexed column, so a new row version
+		// with a new index entry) puts it after Book Two in any scan of the
+		// series, which then meets its books out of id order.
+		name: 'delete series after its first book was rewritten',
+		prepare: async () => {
+			for (const seriesId of [S.sequel, S.saga]) {
+				await db.update(stories).set({ seriesId }).where(eq(stories.id, S.story));
+			}
+		},
+		run: async (db) => ok(await deleteSeries(db, S.user, S.saga))
+	},
+	{
+		// Moves the writers' limits on a warning to its new slug, locking the
+		// stories that have one in id order.
+		name: 'rename a warning the books have a limit on',
+		prepare: async () => {
+			const slug = `lock-warning-${scenario}`;
+			const [tag] = await db
+				.insert(tags)
+				.values({ kind: 'warning', name: slug, slug })
+				.returning({ id: tags.id });
+			made.tagId = tag.id;
+			for (const id of [S.story, S.book2]) {
+				await db
+					.update(stories)
+					.set({ assistantPreferences: { [warningKey(slug)]: 'avoid' } })
+					.where(eq(stories.id, id));
+			}
+		},
+		run: async (db) =>
+			ok(await renameTag(db, 'warning', made.tagId, `Lock warning ${scenario} renamed`))
+	},
+	{
+		name: 'move story to another series',
+		run: async (db) => ok(await setStorySeries(db, S.user, S.story, S.sequel, { from: S.saga }))
+	},
+	{
+		name: 'take story out of its series',
+		run: async (db) => ok(await setStorySeries(db, S.user, S.story, null))
+	},
+	{
+		name: 'reorder series',
+		run: async (db) => ok(await reorderSeries(db, S.user, S.saga, [S.book2, S.story]))
 	},
 	{ name: 'trash story', run: async (db) => ok(await trashStory(db, S.user, S.story)) },
 	{
@@ -699,6 +894,96 @@ const OPS: Op[] = [
 		run: async (db) => ok(await decideSuggestion(db, S.user, S.story, made.suggestionId, true))
 	},
 	{
+		name: 'put back an accepted suggestion',
+		prepare: async () => {
+			const start = 'Aldric '.length;
+			const created = ok(
+				await createSuggestion(db, {
+					storyId: S.story,
+					sceneId: S.C,
+					author: { userId: S.user },
+					range: { start, end: start + 'walks'.length },
+					replacement: 'strides'
+				})
+			) as { suggestionId: string };
+			ok(await decideSuggestion(db, S.user, S.story, created.suggestionId, true));
+			made.acceptedId = created.suggestionId;
+		},
+		run: async (db) =>
+			ok(
+				await reviseAcceptedSuggestion(db, S.user, S.story, made.acceptedId, {
+					undo: true
+				})
+			)
+	},
+	{
+		// Locks the edit and the follow-ups it withdraws.
+		name: 'put back an accepted pass edit with follow-ups',
+		prepare: seedPassEdits,
+		run: async (db) =>
+			ok(await reviseAcceptedSuggestion(db, S.user, S.story, S.passEdit, { undo: true }))
+	},
+	{
+		// Locks the follow-up and the edit it follows.
+		name: 'reopen a turned-down follow-up',
+		prepare: async () => {
+			await seedPassEdits();
+			await db
+				.update(reviewSuggestions)
+				.set({ status: 'rejected', decidedByUserId: S.user, decidedAt: new Date() })
+				.where(eq(reviewSuggestions.id, S.followUpB));
+		},
+		run: async (db) => ok(await reopenRejectedSuggestion(db, S.user, S.story, S.followUpB))
+	},
+	{
+		// A re-read of the pass edit staging its follow-up on the pattern note:
+		// locks the edit before the note thread, as clearing the notes does.
+		name: 'stage a follow-up',
+		prepare: async () => {
+			await seedPassEdits();
+			await db
+				.update(reviewSuggestions)
+				.set({ status: 'rejected', withdrawnAt: new Date() })
+				.where(inArray(reviewSuggestions.id, [S.followUpA, S.followUpB]));
+		},
+		run: async (db) =>
+			ok(
+				await createSuggestion(db, {
+					storyId: S.story,
+					sceneId: S.D,
+					author: { assistant: true },
+					range: { start: 0, end: 'Aldric'.length },
+					replacement: 'He',
+					patternThreadId: S.passNote,
+					followsSuggestionId: S.passEdit
+				})
+			)
+	},
+	{
+		// Creates the edit's discussion thread (its foreign key locks the
+		// edit), then locks the thread to add the comment.
+		name: 'discuss a pass edit',
+		prepare: seedPassEdits,
+		run: async (db) => {
+			const thread = ok(
+				await ensureSuggestionThread(db, { storyId: S.story, suggestionId: S.followUpA })
+			) as { threadId: string };
+			return ok(
+				await addComment(db, {
+					storyId: S.story,
+					threadId: thread.threadId,
+					author: { userId: S.user },
+					body: 'Not this one.'
+				})
+			);
+		}
+	},
+	{
+		name: 'clear review notes',
+		prepare: seedPassEdits,
+		run: async (db) => clearReviews(db, S.story, 'all', '9999-01-01T00:00:00Z')
+	},
+	{
 		name: 'restore scene from draft',
 		prepare: saveDraftOfStory,
 		run: async (db) => ok(await restoreDraftScene(db, S.story, made.draftId, S.A))
@@ -856,6 +1141,12 @@ const OPS: Op[] = [
 					categoryId: S.category
 				})
 			)
+	},
+	{
+		// The arc job's per-book arc insert: it locks the story and the
+		// character, which a universe or account purge deletes.
+		name: 'write a per-book arc',
+		run: async (db) => await storeBookArc(db, S.aldric, S.story, 'Arc.', BOOK_ARC_REQUEST)
 	},
 	{
 		name: 'save character with a first story note',
@@ -1052,7 +1343,7 @@ function databaseError(error: unknown): string | null {
 	return code ? `${code} ${(error as { cause?: Error }).cause?.message ?? error}` : null;
 }
 
-// Positions that two live scenes, or two chapters, share.
+// Positions that two live scenes, two chapters, or two stories of a series share.
 async function sharedPositions(): Promise<string[]> {
 	const { rows } = await pool.query(
 		`select 'scene' as kind, global_position::text as at from scenes
@@ -1063,8 +1354,12 @@ async function sharedPositions(): Promise<string[]> {
 		 group by chapter_id, position_in_chapter having count(*) > 1
 		 union all
 		 select 'chapter', position::text from chapters
-		 where story_id = $1 group by position having count(*) > 1`,
-		[S.story]
+		 where story_id = $1 group by position having count(*) > 1
+		 union all
+		 select 'story in series', series_id || ' ' || position_in_series from stories
+		 where universe_id = $2 and series_id is not null
+		 group by series_id, position_in_series having count(*) > 1`,
+		[S.story, S.universe]
 	);
 	return rows.map((row) => `${row.kind} position ${row.at}`);
 }
@@ -1117,8 +1412,8 @@ async function allStops(): Promise<{ stops: Stop[]; failures: string[] }> {
 	return { stops, failures };
 }
 
-// The operations that add, move or remove scenes and chapters, raced against
-// every stop of every operation.
+// The operations that add, move or remove scenes, chapters and series
+// members, raced against every stop of every operation.
 const RACERS = [
 	'restore scene',
 	'trash scene',
@@ -1129,7 +1424,9 @@ const RACERS = [
 	'create scene in chapter 2',
 	'create chapter',
 	'move chapter',
-	'delete chapter'
+	'delete chapter',
+	'move story to another series',
+	'reorder series'
 ];
 
 describe('lock order', () => {
@@ -1379,6 +1676,33 @@ describe('lock order around scenes being added', () => {
 		expect(purged).toBe(false);
 		expect(await db.select().from(stories).where(eq(stories.id, S.story))).toHaveLength(1);
 		expect(await db.select().from(assets).where(eq(assets.id, S.image))).toHaveLength(1);
+	});
+
+	// The end state of a per-book arc insert and a purge, either one first: an
+	// insert after the purge stores nothing, and a purge after the insert takes
+	// the new row with the character. overlap() runs them one after the other,
+	// so this does not guard their lock order; the "write a per-book arc" entry
+	// in OPS does, in the "no two operations" check.
+	it('a per-book arc written while a universe or account is purged leaves no row', async () => {
+		const purges: [string, (db: Database) => Promise<unknown>][] = [
+			['purge universe', (db) => purgeUniverse(db, S.universe)],
+			['delete the account', (db) => purgeAccount(db, S.user, null)]
+		];
+		const write = (db: Database) => storeBookArc(db, S.aldric, S.story, 'Arc.', BOOK_ARC_REQUEST);
+		const arcRows = async () =>
+			db.select().from(characterBookArcs).where(eq(characterBookArcs.characterId, S.aldric));
+		for (const [name, purge] of purges) {
+			for (const writeFirst of [true, false]) {
+				await seed();
+				await trashUniverse(db, S.user, S.universe);
+				const failure = writeFirst
+					? await overlap(write, () => purge(opDb))
+					: await overlap(purge, () => write(opDb));
+				expect(failure, `${name}, write first: ${writeFirst}`).toBeNull();
+				expect(await arcRows()).toEqual([]);
+				expect(await db.select().from(characters).where(eq(characters.id, S.aldric))).toEqual([]);
+			}
+		}
 	});
 
 	// The move must read the chapter list under its lock, or it writes back a

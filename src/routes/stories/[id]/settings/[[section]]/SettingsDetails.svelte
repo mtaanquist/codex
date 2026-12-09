@@ -12,6 +12,7 @@
 	} from '#lib/writing-languages';
 	import type { ActionData, PageData } from './$types';
 	import { untrack } from 'svelte';
+	import { bookLabel } from '#lib/series';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -151,6 +152,19 @@
 			/>
 		</div>
 	</form>
+	<!-- Read only: series are made, filled and ordered on the universe page. -->
+	{#if data.seriesPlace}
+		<div class="field" data-series-place>
+			<span class="field-label">Series</span>
+			<p>{bookLabel(data.seriesPlace.number, data.seriesPlace.title)}</p>
+			<p class="field-hint">
+				To add or remove stories or change the reading order, use the Series section of the
+				<a href={resolve('/universes/[id]/[[section]]#series', { id: data.universe.slug })}>
+					universe's settings
+				</a>.
+			</p>
+		</div>
+	{/if}
 </div>
 
 <style>
