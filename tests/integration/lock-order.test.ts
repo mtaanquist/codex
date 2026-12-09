@@ -19,6 +19,7 @@ import {
 	scenes,
 	stories,
 	series,
+	tags,
 	universes,
 	users
 } from '../../src/lib/server/db/schema';
@@ -74,6 +75,8 @@ import {
 } from '../../src/lib/server/scene-drafts';
 import { replaceProse } from '../../src/lib/server/prose-replace';
 import { storeBookArc } from '../../src/lib/server/llm/arc-summary';
+import { renameTag } from '../../src/lib/server/tags';
+import { warningKey } from '../../src/lib/assistant-preferences';
 import type { ArcRequest } from '../../src/lib/server/llm/arc-request';
 import {
 	findInStory,
@@ -419,6 +422,7 @@ const made = {
 	draftId: '',
 	suggestionId: '',
 	revisionId: '',
+	tagId: '',
 	replacements: [] as SceneReplacement[]
 };
 
@@ -592,6 +596,39 @@ const OPS: Op[] = [
 			ok(await updateSeries(db, S.user, S.saga, { title: 'Saga II', descriptionMd: null }))
 	},
 	{ name: 'delete series', run: async (db) => ok(await deleteSeries(db, S.user, S.saga)) },
+	{
+		// Rewriting the story's series (an indexed column, so a new row version
+		// with a new index entry) puts it after Book Two in any scan of the
+		// series, which then meets its books out of id order.
+		name: 'delete series after its first book was rewritten',
+		prepare: async () => {
+			for (const seriesId of [S.sequel, S.saga]) {
+				await db.update(stories).set({ seriesId }).where(eq(stories.id, S.story));
+			}
+		},
+		run: async (db) => ok(await deleteSeries(db, S.user, S.saga))
+	},
+	{
+		// Moves the writers' limits on a warning to its new slug, locking the
+		// stories that have one in id order.
+		name: 'rename a warning the books have a limit on',
+		prepare: async () => {
+			const slug = `lock-warning-${scenario}`;
+			const [tag] = await db
+				.insert(tags)
+				.values({ kind: 'warning', name: slug, slug })
+				.returning({ id: tags.id });
+			made.tagId = tag.id;
+			for (const id of [S.story, S.book2]) {
+				await db
+					.update(stories)
+					.set({ assistantPreferences: { [warningKey(slug)]: 'avoid' } })
+					.where(eq(stories.id, id));
+			}
+		},
+		run: async (db) =>
+			ok(await renameTag(db, 'warning', made.tagId, `Lock warning ${scenario} renamed`))
+	},
 	{
 		name: 'move story to another series',
 		run: async (db) => ok(await setStorySeries(db, S.user, S.story, S.sequel, { from: S.saga }))
@@ -1465,9 +1502,11 @@ describe('lock order around scenes being added', () => {
 		expect(await db.select().from(assets).where(eq(assets.id, S.image))).toHaveLength(1);
 	});
 
-	// A per-book arc insert is a row no holder can lock ahead of time. One that
-	// waits on a purge stores nothing, and a purge that waits on one takes the
-	// new row with the character.
+	// The end state of a per-book arc insert and a purge, either one first: an
+	// insert after the purge stores nothing, and a purge after the insert takes
+	// the new row with the character. overlap() runs them one after the other,
+	// so this does not guard their lock order; the "write a per-book arc" entry
+	// in OPS does, in the "no two operations" check.
 	it('a per-book arc written while a universe or account is purged leaves no row', async () => {
 		const purges: [string, (db: Database) => Promise<unknown>][] = [
 			['purge universe', (db) => purgeUniverse(db, S.universe)],
