@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paragraphSpans, paragraphWindow } from './paragraphs';
+import { paragraphSpans, paragraphWindow, passageAround } from './paragraphs';
 
 const body = 'One para.\n\nTwo para here.\n\n  \nThree.\n\nFour last.';
 const text = (span: { start: number; end: number }) => body.slice(span.start, span.end);
@@ -57,5 +57,34 @@ describe('paragraphWindow', () => {
 	it('falls back to the last paragraph past the end, and the whole body when empty', () => {
 		expect(text(paragraphWindow(body, body.length + 5, body.length + 5))).toBe('Four last.');
 		expect(paragraphWindow('', 0, 0)).toEqual({ start: 0, end: 0 });
+	});
+});
+
+describe('passageAround', () => {
+	const at = (s: string) => body.indexOf(s);
+	it('splits the paragraph around the span', () => {
+		const start = at('para here');
+		expect(passageAround(body, { start, end: start + 4 })).toEqual({
+			before: 'Two ',
+			middle: 'para',
+			after: ' here.'
+		});
+	});
+
+	it('splits around an empty span', () => {
+		const start = at('last');
+		expect(passageAround(body, { start, end: start })).toEqual({
+			before: 'Four ',
+			middle: '',
+			after: 'last.'
+		});
+	});
+
+	it('takes in a span that runs past the paragraph', () => {
+		const start = at('here.');
+		const end = at('Three');
+		const passage = passageAround(body, { start, end });
+		expect(passage.middle).toBe(body.slice(start, end));
+		expect(passage.before).toBe('Two para ');
 	});
 });

@@ -24,12 +24,17 @@ import { decideEntityProposal, decideSplitProposal, listProposals } from '#lib/s
 import { queueSceneMentions, queueUniverseMentions } from '#lib/server/jobs';
 import { isUuid, slugAddress, withRef } from '#lib/slug';
 import { normaliseLanguage } from '#lib/writing-languages';
-import { readPreferencesForm, USE_UNIVERSE_NOTES } from '#lib/assistant-preferences';
+import {
+	readPreferencesForm,
+	readStyleSheetForm,
+	USE_UNIVERSE_NOTES
+} from '#lib/assistant-preferences';
 import {
 	assistantPreferencesShown,
 	liveWarnings,
 	OUTDATED_WARNINGS,
-	savePreferences
+	savePreferences,
+	saveStyleSheet
 } from '#lib/server/assistant-preferences';
 import { pickableFandom, setUniverseFandom, universeFandom } from '#lib/server/tags';
 import { embeddingsSettings } from '#lib/server/llm/embeddings';
@@ -146,6 +151,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		params.section !== undefined &&
 		![
 			'preferences',
+			'stylesheet',
 			'categories',
 			'suggestions',
 			'assistant',
@@ -177,7 +183,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		locals.user!.id,
 		assistant.tabEnabled
 	);
-	if (params.section === 'preferences' && !preferencesShown) error(404, 'Not found');
+	if ((params.section === 'preferences' || params.section === 'stylesheet') && !preferencesShown)
+		error(404, 'Not found');
 	return {
 		// The model pickers of the Assistant section; null hides the section.
 		assistantModels: assistant.tabEnabled
@@ -352,6 +359,19 @@ export const actions: Actions = {
 			return { action: 'assistant-preferences', saved: true, notice: OUTDATED_WARNINGS };
 		}
 		return { action: 'assistant-preferences', saved: true };
+	},
+	saveStyleSheet: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const read = readStyleSheetForm(await request.formData());
+		if (!read.ok) return fail(400, { action: 'style-sheet', message: read.reason });
+		const result = await saveStyleSheet(
+			db,
+			locals.user!.id,
+			{ universeId: universe.id },
+			read.styleSheet
+		);
+		if (result === 'missing') error(404, 'Not found');
+		return { action: 'style-sheet', saved: true };
 	},
 	update: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);

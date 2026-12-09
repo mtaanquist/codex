@@ -52,7 +52,7 @@
 	} from '#lib/assistant-actions';
 	import { openReviewModal } from '#lib/review-modal.svelte';
 	import type { WaitingDraft } from '#lib/scene-draft';
-	import { REVIEW_CATEGORIES } from '#lib/review-shape';
+	import { COPYEDIT_CATEGORIES } from '#lib/review-shape';
 	import { flashActivity, pollPause } from '#lib/activity.svelte';
 	import { parseSseFrames } from '#lib/assistant-stream';
 	import { renderReplyBlocks } from '#lib/markdown';
@@ -1064,7 +1064,7 @@
 			assistantSay('A copyedit runs on an open story. Open a story to use /copyedit.');
 			return;
 		}
-		const categories = [...REVIEW_CATEGORIES];
+		const categories = [...COPYEDIT_CATEGORIES];
 		if (sceneId) {
 			await reviewSceneWithAssistant(sceneId, reviewHref, categories, 'this scene');
 		} else {

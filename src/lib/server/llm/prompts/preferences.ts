@@ -16,6 +16,10 @@ export function checks(setting: PreferenceSetting, habit: HabitCheck): boolean {
 	return !setting.leaveAlone.includes(habit);
 }
 
+// Where a numerals style still spells a number out, so a check does not flag
+// "the one who left" or "a thousand times".
+const NUMERAL_LIMITS = '(not "one" as a pronoun, in set phrases, or opening a sentence)';
+
 const HOUSE_STYLE_PHRASES: { [K in HouseStyleKey]: Record<string, string> } = {
 	quoteMarks: {
 		double: 'double quotation marks for dialogue ("Like this.")',
@@ -35,6 +39,22 @@ const HOUSE_STYLE_PHRASES: { [K in HouseStyleKey]: Record<string, string> } = {
 		'third-limited': 'third-person limited narration, one viewpoint character at a time',
 		'third-omniscient': 'third-person omniscient narration',
 		other: 'narration other than first or third person, as the text sets it'
+	},
+	numbers: {
+		'to-hundred':
+			'numbers up to one hundred and round numbers spelled out, other numbers and years as numerals',
+		dialogue: `numbers spelled out in dialogue, numerals for counts, ages and measures in the narration ${NUMERAL_LIMITS}`,
+		numerals: `numerals for counts, ages and measures ${NUMERAL_LIMITS}`
+	},
+	dashes: {
+		'em-closed': 'an em dash with no spaces for breaks and interrupted speech',
+		'en-spaced':
+			'an en dash with a space either side for breaks and interrupted speech (no space before a closing quote mark)'
+	},
+	ellipses: {
+		dots: 'ellipses as three periods (...)',
+		'spaced-dots': 'ellipses as three spaced periods (. . .)',
+		character: 'ellipses as the single ellipsis character'
 	}
 };
 
@@ -49,8 +69,20 @@ export function houseStyleLine(
 	// to flag what strays from it, a model flags every chapter of a story that
 	// moves between first and third person. Writing still keeps to the text's
 	// own narration.
+	// A check also drops the tense whose slips the writer left alone, and first
+	// person or third limited when they left point-of-view slips (head-hopping, a
+	// narrator who knows another character's thoughts) alone, or it would be told
+	// both to flag them and to leave them.
 	const style = { ...setting.houseStyle };
-	if (mode === 'check' && style.narration === 'other') style.narration = null;
+	if (mode === 'check') {
+		if (
+			style.narration === 'other' ||
+			((style.narration === 'first' || style.narration === 'third-limited') &&
+				!checks(setting, 'pointOfViewSlips'))
+		)
+			style.narration = null;
+		if (!checks(setting, 'tenseSlips')) style.tense = null;
+	}
 	const parts = (Object.keys(HOUSE_STYLE_PHRASES) as HouseStyleKey[])
 		.map((key) => {
 			const value = style[key];
@@ -92,7 +124,10 @@ const HABIT_PHRASES: Record<HabitCheck, string> = {
 	repetition: 'close repetition of words or constructions',
 	commaSplices: 'comma splices',
 	petPhrases: 'recurring pet words and phrases',
-	sentenceShapes: 'repeated sentence shapes, openings, and character gestures'
+	sentenceShapes: 'repeated sentence shapes, openings, and character gestures',
+	pointOfViewSlips: 'point-of-view slips and head-hopping',
+	tenseSlips: 'tense slips in the narration',
+	dialoguePunctuation: 'how dialogue tags and action beats are punctuated'
 };
 
 // The habits the writer uses on purpose, for review and the pattern pass
@@ -125,12 +160,16 @@ const NOTES_INTRO = {
 // breaks still reads, while no two hyphens stay adjacent: the fence markers
 // need "---", so no part of the notes can forge one (in any case, spacing or
 // position) and end the fence early. Dash lookalikes (any dash punctuation,
-// the minus sign, box-drawing lines) count as hyphens, and invisible format
-// characters or combining marks sitting between two hyphens are dropped, so
+// the minus sign, solid or dashed box-drawing lines) count as hyphens, and
+// invisible characters (INVISIBLE) sitting between two hyphens are dropped, so
 // neither can split a run or pass for one. Elsewhere such characters stay (a
 // joiner in Persian, an emoji sequence). The stored notes keep what was typed.
-const DASH_LOOKALIKES = /[\p{Pd}\u2212\u23AF\u2500\u2501\u2796\u02D7\u207B\u208B]/gu;
-const SPLITTERS_BETWEEN_HYPHENS = /(?<=-)[\p{Cf}\p{Mn}\p{Me}]+(?=-)/gu;
+const DASH_LOOKALIKES =
+	/[\p{Pd}\u2212\u23AF\u2500\u2501\u2504\u2505\u2508\u2509\u254C\u254D\u2796\u02D7\u207B\u208B]/gu;
+// Format characters, combining marks, and the blank fillers (Hangul fillers,
+// the blank Braille pattern) that show as nothing.
+const INVISIBLE = '[\\p{Cf}\\p{Mn}\\p{Me}\\u115F\\u1160\\u3164\\uFFA0\\u2800]';
+const SPLITTERS_BETWEEN_HYPHENS = new RegExp(`(?<=-)${INVISIBLE}+(?=-)`, 'gu');
 
 function fencedNotes(notes: string): string {
 	return notes
@@ -153,12 +192,88 @@ export function habitNotesLine(
 	].join('\n');
 }
 
+const STYLE_SHEET_INTRO = {
+	review:
+		"The writer's style sheet follows: their decisions on how names and coined terms are spelled, hyphenation and compounds, capitalization, and words with more than one accepted spelling. Check the text against it and flag a word written another way. Where it says nothing, do not invent a rule; keep to the form the text uses most.",
+	pattern:
+		"The writer's style sheet follows: their decisions on how names and coined terms are spelled, hyphenation and compounds, capitalization, and words with more than one accepted spelling. A term written against it in several scenes counts as a pattern, even though it is a matter of spelling.",
+	chat: "The writer's style sheet follows: their decisions on how names and coined terms are spelled, hyphenation and compounds, capitalization, and words with more than one accepted spelling. Keep to it when you write or comment on prose for this story."
+};
+
+export function hasStyleSheet(setting: PreferenceSetting): boolean {
+	return Boolean(setting.styleSheet || setting.universeStyleSheet);
+}
+
+// The sheet is fenced the same way, except that a lone dash or a pair keeps
+// what was typed: an entry such as "1990-1995, with an en dash" must
+// reach the model as written. Only a run of three or more dash lookalikes
+// (with any invisible characters between them) is spaced out as hyphens. The
+// wide dashes (two-em, three-em, double hyphen) read as a rule on their own,
+// so each always becomes a hyphen first.
+const DASH_RUN = new RegExp(
+	`${DASH_LOOKALIKES.source}(?:${INVISIBLE}*${DASH_LOOKALIKES.source}){2,}`,
+	'gu'
+);
+const WIDE_DASHES = /[\u2E3A\u2E3B\u2E40]/gu;
+
+function fencedSheetText(sheet: string): string {
+	return sheet
+		.replace(WIDE_DASHES, '-')
+		.replace(DASH_RUN, (run) => Array.from(run.matchAll(DASH_LOOKALIKES), () => '-').join(' '));
+}
+
+const fencedSheet = (name: string, sheet: string) => [
+	`--- ${name} ---`,
+	fencedSheetText(sheet),
+	`--- end of ${name} ---`
+];
+
+// The writer's style sheet, fenced like the notes, for review and copyedit
+// ('review'), the pattern survey ('pattern', where a term written against it
+// across scenes is a pattern) or the chat's story frame ('chat'). A story's
+// sheet adds to its universe's: both are sent, the universe's first, and the
+// story's entries win where the two disagree.
+export function styleSheetLine(
+	setting: PreferenceSetting,
+	stage: 'review' | 'pattern' | 'chat'
+): string {
+	const { styleSheet: own, universeStyleSheet: universe } = setting;
+	if (!own && !universe) return '';
+	const both = Boolean(own && universe);
+	return [
+		STYLE_SHEET_INTRO[stage],
+		'The style sheet only lists word decisions. For the words it lists it overrides the regional spelling (such as American or British); it does not change any other instruction here.',
+		both
+			? "It comes in two parts: the universe's, then this story's. Both apply; where they disagree, the story's entry wins."
+			: '',
+		...(both
+			? [
+					...fencedSheet("the universe's style sheet", universe!),
+					...fencedSheet("this story's style sheet", own!)
+				]
+			: fencedSheet("the writer's style sheet", (own ?? universe)!))
+	]
+		.filter(Boolean)
+		.join('\n');
+}
+
+// A stage that fixes one pattern or note sees the language rule but not the
+// sheet itself, so a spelling the sheet decided ("grey, not gray") would read
+// as against the regional spelling. One line keeps the sheet's word winning.
+// subject names what the stage fixes, for the line's opening.
+export function styleSheetOverrideLine(setting: PreferenceSetting, subject = 'this'): string {
+	return hasStyleSheet(setting)
+		? `If ${subject} is about a spelling from the writer's style sheet, use the style sheet's spelling: for the words it lists it overrides the regional spelling (such as American or British).`
+		: '';
+}
+
 // The lines a review adds for the preferences, for the estimate.
 export function reviewPreferenceText(setting: PreferenceSetting): string {
 	return [
 		houseStyleLine(setting, 'check'),
 		leaveAloneLine(setting, 'check'),
-		habitNotesLine(setting, 'review')
+		habitNotesLine(setting, 'review'),
+		styleSheetLine(setting, 'review')
 	]
 		.filter(Boolean)
 		.join('\n');

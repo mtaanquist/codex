@@ -14,6 +14,7 @@
 		suggestionAuthor,
 		appAuthorParts,
 		suggestionKind,
+		closedFollowUpNote,
 		type ReviewSuggestion,
 		type ReviewThread
 	} from '#lib/review-ui';
@@ -37,11 +38,11 @@
 		// Clicking the card jumps to and pulses its passage in the manuscript.
 		onFocus: (id: string) => void;
 		// Called with the suggestion id the moment the server confirms an
-		// accept, before the page data reloads, so the author's live editor can
-		// apply the change at once.
+		// accept (or an undo of one), before the page data reloads, so the
+		// author's live editor can apply the change at once.
 		onAccepted?:
 			((ids: string[], accepted: { bodyMd: string; baseHash: string } | null) => void) | null;
-		// Saves the author's open editor before an accept; false stops it.
+		// Saves the author's open editor before an accept or undo; false stops it.
 		beforeAccept?: (() => Promise<boolean>) | null;
 		// Set when the Assistant answers replies on its suggestions (author
 		// page, Assistant live); carries its display name for the waiting note.
@@ -59,12 +60,19 @@
 		author.isApp ? appAuthorParts(author.name) : { name: author.name, host: null }
 	);
 	const pending = $derived(suggestion.status === 'pending');
+	const closedNote = $derived(closedFollowUpNote(suggestion));
 	// The author works an open suggestion straight from the card corner.
 	const canDecide = $derived(role === 'author' && pending);
 	// While an accept or reject runs (an accept first saves the open editor,
 	// which can stall), so repeated clicks do not queue more. The buttons are
 	// marked aria-disabled rather than disabled so they keep focus.
 	let deciding = $state(false);
+	// Why the last accept or undo stopped before it reached the server.
+	let failure = $state<string | null>(null);
+
+	// The server's reason for refusing an Undo or Reopen, shown on the card.
+	const refusal = (data: Record<string, unknown> | undefined, fallback: string) =>
+		typeof data?.message === 'string' ? data.message : fallback;
 
 	const confirmRetract = confirmEnhance({
 		title: 'Delete your suggested edit?',
@@ -122,8 +130,10 @@
 						use:enhance={async ({ cancel }) => {
 							if (deciding) return cancel();
 							deciding = true;
+							failure = null;
 							if (beforeAccept && !(await beforeAccept())) {
 								deciding = false;
+								failure = 'Your latest typing could not be saved, so nothing was accepted.';
 								cancel();
 								return;
 							}
@@ -200,6 +210,7 @@
 	{#if suggestion.reason}
 		<p class="rv-reason"><span class="rv-reason-k">Why:</span>{suggestion.reason}</p>
 	{/if}
+	{#if closedNote && role === 'author'}<p class="rv-reason">{closedNote}</p>{/if}
 
 	{#if pending && suggestion.anchorLost}
 		<div class="rv-anchor-lost">
@@ -209,6 +220,7 @@
 				: 'The text changed since; this can only be rejected.'}
 		</div>
 	{/if}
+	{#if failure}<p class="pp-failure" role="alert">{failure}</p>{/if}
 
 	{#if replies.length > 0}
 		<div class="rv-replies">
@@ -225,6 +237,7 @@
 				action="?/replySuggestion"
 				fieldName="suggestionId"
 				fieldValue={suggestion.id}
+				threadId={discussion?.id ?? null}
 				{assistant}
 				{assistantAnswers}
 				threadIdFromResult={(result) =>
@@ -256,8 +269,95 @@
 			<div class="rv-actions">
 				{#if suggestion.status === 'accepted'}
 					<span class="rv-status accepted"><Icon name="check" size={12} /> Accepted</span>
+					{#if role === 'author' && suggestion.reopenable}
+						<form
+							method="POST"
+							action="?/reviseSuggestion"
+							use:enhance={async ({ cancel }) => {
+								if (deciding) return cancel();
+								deciding = true;
+								failure = null;
+								if (beforeAccept && !(await beforeAccept())) {
+									deciding = false;
+									failure = 'Your latest typing could not be saved, so nothing was changed.';
+									cancel();
+									return;
+								}
+								return async ({ result, update }) => {
+									try {
+										if (result.type === 'success') {
+											const { bodyMd, baseHash } = result.data ?? {};
+											onAccepted?.(
+												[suggestion.id],
+												typeof bodyMd === 'string' && typeof baseHash === 'string'
+													? { bodyMd, baseHash }
+													: null
+											);
+										} else if (result.type === 'failure') {
+											failure = refusal(result.data, 'The original could not be put back.');
+											// Said on the card, so it is not handed to the page as well.
+											await invalidateAll();
+											return;
+										}
+										await update();
+									} finally {
+										deciding = false;
+									}
+								};
+							}}
+						>
+							<input type="hidden" name="suggestionId" value={suggestion.id} />
+							<input type="hidden" name="seen" value={suggestion.stamp ?? ''} />
+							<input type="hidden" name="undo" value="1" />
+							<button
+								class="btn btn-sm btn-ghost"
+								type="submit"
+								title="Put back the original"
+								aria-disabled={deciding}
+							>
+								<Icon name="restore" size={13} /> Undo
+							</button>
+						</form>
+					{/if}
 				{:else}
-					<span class="rv-status rejected"><Icon name="close" size={12} /> Rejected</span>
+					<span class="rv-status rejected">
+						<Icon name="close" size={12} />
+						{suggestion.withdrawn ? 'Withdrawn' : 'Rejected'}
+					</span>
+					{#if role === 'author' && suggestion.reopenable}
+						<!-- Takes back an Undo or a rejection: the change waits again. -->
+						<form
+							method="POST"
+							action="?/reopenSuggestion"
+							use:enhance={({ cancel }) => {
+								if (deciding) return cancel();
+								deciding = true;
+								failure = null;
+								return async ({ result, update }) => {
+									try {
+										if (result.type === 'failure') {
+											failure = refusal(result.data, 'That change could not be reopened.');
+											await invalidateAll();
+											return;
+										}
+										await update();
+									} finally {
+										deciding = false;
+									}
+								};
+							}}
+						>
+							<input type="hidden" name="suggestionId" value={suggestion.id} />
+							<button
+								class="btn btn-sm btn-ghost"
+								type="submit"
+								title="Offer this change again"
+								aria-disabled={deciding}
+							>
+								<Icon name="restore" size={13} /> Reopen
+							</button>
+						</form>
+					{/if}
 				{/if}
 			</div>
 		{/if}

@@ -34,11 +34,11 @@ test('Assistant preferences has its own settings page for a universe and a story
 	).toBeVisible();
 	await expect(page.locator('#u-name')).toBeHidden();
 	// A choice saves as soon as it is made, and the page stays put.
-	await page.getByRole('combobox', { name: 'Tense' }).selectOption('present');
+	await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 	await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
 	await expect(page).toHaveURL(`${universeUrl}/preferences`);
 	await page.reload();
-	await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('present');
+	await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
 	expect(await violations(page)).toEqual([]);
 
 	// A story in the universe shows the universe's choice as its default.
@@ -57,7 +57,7 @@ test('Assistant preferences has its own settings page for a universe and a story
 		.getByRole('link', { name: 'Assistant preferences' })
 		.click();
 	await expect(page).toHaveURL(`/stories/${slug}/settings/preferences`);
-	const tense = page.getByRole('combobox', { name: 'Tense' });
+	const tense = page.getByRole('combobox', { name: 'Tense', exact: true });
 	await expect(tense.locator('option').first()).toHaveText(/: Present$/);
 	await tense.selectOption('past');
 	await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
@@ -75,7 +75,7 @@ test('Assistant preferences has its own settings page for a universe and a story
 		.click();
 	await expect(page.locator('#st-title')).toBeVisible();
 	await gotoReady(page, `/stories/${slug}/settings/preferences`);
-	await expect(page.getByRole('combobox', { name: 'Tense' })).toHaveValue('past');
+	await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('past');
 	await expect(page.getByLabel('Your own habits')).toHaveValue('Fragments are on purpose.');
 	expect(await violations(page)).toEqual([]);
 

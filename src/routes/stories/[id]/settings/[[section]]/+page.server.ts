@@ -57,12 +57,13 @@ import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
 import { voiceView } from '#lib/server/tts/settings';
 import { isCoverColor } from '#lib/entity-color';
 import { normaliseLanguage } from '#lib/writing-languages';
-import { readPreferencesForm } from '#lib/assistant-preferences';
+import { readPreferencesForm, readStyleSheetForm } from '#lib/assistant-preferences';
 import {
 	assistantPreferencesShown,
 	liveWarnings,
 	OUTDATED_WARNINGS,
-	savePreferences
+	savePreferences,
+	saveStyleSheet
 } from '#lib/server/assistant-preferences';
 import {
 	checkTagNames,
@@ -105,6 +106,7 @@ async function currentEdition(storyId: string) {
 
 const SECTIONS = [
 	'preferences',
+	'stylesheet',
 	'editor',
 	'pagesetup',
 	'goals',
@@ -171,7 +173,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		locals.user!.id,
 		assistant.tabEnabled
 	);
-	if (params.section === 'preferences' && !preferencesShown) error(404, 'Not found');
+	if ((params.section === 'preferences' || params.section === 'stylesheet') && !preferencesShown)
+		error(404, 'Not found');
 	return {
 		// The model pickers of the Assistant section; null hides the section.
 		assistantModels: assistant.tabEnabled
@@ -317,6 +320,19 @@ export const actions: Actions = {
 			return { action: 'assistant-preferences', saved: true, notice: OUTDATED_WARNINGS };
 		}
 		return { action: 'assistant-preferences', saved: true };
+	},
+	saveStyleSheet: async ({ request, params, locals }) => {
+		const { story } = await ownedStory(params.id, locals.user!.id);
+		const read = readStyleSheetForm(await request.formData());
+		if (!read.ok) return fail(400, { action: 'style-sheet', message: read.reason });
+		const result = await saveStyleSheet(
+			db,
+			locals.user!.id,
+			{ storyId: story.id },
+			read.styleSheet
+		);
+		if (result === 'missing') error(404, 'Not found');
+		return { action: 'style-sheet', saved: true };
 	},
 	saveGoals: async ({ request, params, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);

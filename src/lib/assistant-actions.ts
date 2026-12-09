@@ -129,7 +129,8 @@ async function launchJob(opts: {
 	startFallback: string;
 	track: Omit<Parameters<typeof trackJob>[0], 'jobId' | 'kind'>;
 	onJobId?: JobIdHandler;
-	// Refusals the caller shows itself, through onJobId: no failure card.
+	// Refusals that need no card: the caller shows them itself (through
+	// onJobId, or a note of its own for a 409).
 	quietStatuses?: number[];
 }): Promise<void> {
 	const lost = () => {
@@ -176,8 +177,9 @@ async function launchJob(opts: {
 		opts.onJobId?.(null, { reason: 'rejected', status: response.status, message });
 		if (response.status === 409) {
 			// The request joined a job that is already queued or running, so its own
-			// card is shown rather than a failure.
-			flashActivity('done', 'Already running', message);
+			// card is shown rather than a failure, with a note unless the caller
+			// shows that itself.
+			if (!opts.quietStatuses?.includes(409)) flashActivity('done', 'Already running', message);
 			void resumeRunningJobs();
 			return;
 		}
@@ -319,6 +321,32 @@ export async function startDetailsJob(opts: {
 		failLabel: `Could not suggest details for ${opts.name}`,
 		startFallback: 'Could not start the read.',
 		track: { ...jobLabels('details', 'full', opts.name), scope: opts.scope }
+	});
+}
+
+// Asks the Assistant to answer in a review thread it opened, after the writer
+// wrote there, and waits for the answer, tracked in the activity center.
+// Resolves when the job settles, so the caller can show the answer.
+export async function startReviewReply(opts: {
+	storyId: string;
+	threadId: string;
+	label: string;
+}): Promise<void> {
+	const { storyId, threadId } = opts;
+	await launchJob({
+		url: '/api/assistant/review-reply',
+		payload: { threadId },
+		kind: 'reply',
+		failLabel: `Could not ask the Assistant in the review of ${opts.label}`,
+		startFallback: 'Could not ask the Assistant.',
+		// A question that joined an answer still waiting to start: the form's
+		// "is replying..." note already covers it.
+		quietStatuses: [409],
+		track: {
+			...jobLabels('reply', 'full', opts.label),
+			scope: { storyId, threadId },
+			href: resolve('/stories/[id]/review', { id: storyId })
+		}
 	});
 }
 
@@ -535,6 +563,13 @@ function jobLabels(
 			failedLabel: `Could not finish narrating ${label}`
 		};
 	}
+	if (kind === 'reply') {
+		return {
+			runningLabel: `Answering in the review of ${label}...`,
+			doneLabel: `Answered in the review of ${label}`,
+			failedLabel: `Could not answer in the review of ${label}`
+		};
+	}
 	if (kind === 'embeddings') {
 		return {
 			runningLabel: `Indexing ${label} for search...`,
@@ -612,17 +647,24 @@ export async function resumeRunningJobs(): Promise<RunningJob[]> {
 		return [];
 	}
 	for (const job of jobs) {
-		const { id, kind, mode, title, storyId, chapterId, sceneId, universeId } = job;
+		const { id, kind, mode, title, storyId, chapterId, sceneId, universeId, threadId } = job;
 		const queued = job.startedAt ? Date.parse(job.startedAt) : NaN;
 		const labels = jobLabels(kind, mode, `"${title}"`);
 		void trackJob({
 			jobId: id,
 			kind,
 			startedAt: Number.isFinite(queued) ? queued : undefined,
-			scope: { storyId, chapterId, sceneId, universeId, mode },
+			scope: {
+				storyId,
+				chapterId,
+				sceneId,
+				universeId,
+				mode,
+				...(threadId ? { threadId } : {})
+			},
 			...labels,
 			href:
-				kind === 'review' && storyId
+				(kind === 'review' || kind === 'reply') && storyId
 					? resolve('/stories/[id]/review', { id: storyId })
 					: kind === 'draft' && storyId && sceneId
 						? sceneDraftPath(storyId, sceneId)

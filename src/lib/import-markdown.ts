@@ -6,6 +6,7 @@ import { toLf } from './line-endings';
 import { normaliseLanguage, type WritingLanguage } from './writing-languages';
 import {
 	MAX_ASSISTANT_NOTES,
+	MAX_STYLE_SHEET,
 	normaliseNotes,
 	preferencesFromLines,
 	type StoredPreferences
@@ -78,6 +79,7 @@ export type ImportPlan = {
 		language?: WritingLanguage;
 		assistantPreferences?: StoredPreferences;
 		assistantNotes?: string;
+		styleSheet?: string;
 	};
 	chapters: ImportedChapter[];
 	unfiled: ImportedScene[];
@@ -186,6 +188,7 @@ function assistantSettings(fields: FrontMatter, problems: string[]) {
 		language?: WritingLanguage;
 		assistantPreferences?: StoredPreferences;
 		assistantNotes?: string;
+		styleSheet?: string;
 	} = {};
 	const styleNotes = scalar(fields, 'style-notes');
 	if (styleNotes) out.styleNotes = styleNotes;
@@ -213,6 +216,14 @@ function assistantSettings(fields: FrontMatter, problems: string[]) {
 		);
 	} else if (notes) {
 		out.assistantNotes = notes;
+	}
+	const styleSheet = normaliseNotes(scalar(fields, 'style-sheet'));
+	if (styleSheet && styleSheet.length > MAX_STYLE_SHEET) {
+		problems.push(
+			`story.md: the style sheet is longer than ${MAX_STYLE_SHEET} characters, so it was left off.`
+		);
+	} else if (styleSheet) {
+		out.styleSheet = styleSheet;
 	}
 	return out;
 }

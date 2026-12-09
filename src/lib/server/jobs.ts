@@ -27,7 +27,8 @@ export {
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
-	ASSISTANT_DRAFT_QUEUE
+	ASSISTANT_DRAFT_QUEUE,
+	ASSISTANT_REPLY_QUEUE
 } from './queues.ts';
 import {
 	DIGEST_DELAY_SECONDS,
@@ -45,6 +46,8 @@ import {
 	ASSISTANT_SUMMARIES_QUEUE,
 	ASSISTANT_ENRICH_QUEUE,
 	ASSISTANT_DRAFT_QUEUE,
+	ASSISTANT_REPLY_QUEUE,
+	ASSISTANT_REPLY_QUEUE_OPTIONS,
 	ASSISTANT_QUEUE_OPTIONS,
 	ASSISTANT_JOB_EXPIRY_SECONDS,
 	EMBEDDINGS_INDEX_QUEUE,
@@ -53,6 +56,7 @@ import {
 	JOB_HEARTBEAT_SECONDS,
 	NARRATION_QUEUE,
 	narrationSendOptions,
+	replyKey,
 	universeIndexSendOptions
 } from './queues.ts';
 import {
@@ -92,6 +96,7 @@ function getBoss(): Promise<PgBoss> {
 		await boss.createQueue(ASSISTANT_SUMMARIES_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+		await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_REPLY_QUEUE_OPTIONS);
 		await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		return boss;
@@ -429,6 +434,32 @@ export async function queueAssistantDetails(input: {
 	}
 }
 
+// Queues the Assistant's answer in a review thread it opened, after the
+// writer wrote there. The singleton key is the thread (an edit of a pattern
+// note has a discussion thread of its own). 'coalesced': a reply in it is
+// already waiting to start, and will read this question too.
+export async function queueAssistantReply(input: {
+	userId: string;
+	storyId: string;
+	threadId: string;
+}): Promise<string | 'coalesced' | null> {
+	try {
+		const boss = await getBoss();
+		const jobId = await boss.send(ASSISTANT_REPLY_QUEUE, input, {
+			singletonKey: replyKey(input.threadId),
+			...assistantSendOptions(input.userId)
+		});
+		return jobId ?? 'coalesced';
+	} catch (error) {
+		logEvent('error', 'job.queue_failed', {
+			queue: ASSISTANT_REPLY_QUEUE,
+			threadId: input.threadId,
+			...errorFields(error)
+		});
+		return null;
+	}
+}
+
 // Queues the job that writes one scene draft (the row it fills is staged
 // first, see scene-drafts.ts). The singleton key holds one unfinished draft
 // per scene.
@@ -711,6 +742,7 @@ const JOB_QUEUES = {
 	arc: ASSISTANT_ENRICH_QUEUE,
 	details: ASSISTANT_ENRICH_QUEUE,
 	draft: ASSISTANT_DRAFT_QUEUE,
+	reply: ASSISTANT_REPLY_QUEUE,
 	embeddings: EMBEDDINGS_INDEX_QUEUE,
 	narration: NARRATION_QUEUE
 } as const satisfies Record<JobKind, string>;
@@ -733,18 +765,24 @@ export async function getAssistantJobState(kind: JobKind, id: string): Promise<A
 	}
 }
 
-// Why the writer's own search index job stopped, as the worker recorded it
-// (see indexStopReason); null for another writer's job or one with none.
-export async function embeddingsJobReason(userId: string, id: string): Promise<string | null> {
+// Why the writer's own job stopped, as the worker recorded it in the job's
+// output (a search index, see indexStopReason; a reply held at the spend
+// cap); null for another writer's job or one with none.
+export async function assistantJobReason(
+	kind: 'embeddings' | 'reply',
+	userId: string,
+	id: string
+): Promise<string | null> {
+	const queue = JOB_QUEUES[kind];
 	try {
 		const boss = await getBoss();
-		const job = await boss.getJobById(EMBEDDINGS_INDEX_QUEUE, id);
+		const job = await boss.getJobById(queue, id);
 		if ((job?.data as { userId?: unknown } | undefined)?.userId !== userId) return null;
 		const reason = (job?.output as { reason?: unknown } | null | undefined)?.reason;
 		return typeof reason === 'string' ? reason : null;
 	} catch (error) {
 		logEvent('error', 'job.state_failed', {
-			queue: EMBEDDINGS_INDEX_QUEUE,
+			queue,
 			jobId: id,
 			...errorFields(error)
 		});

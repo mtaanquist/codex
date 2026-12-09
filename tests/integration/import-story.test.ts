@@ -530,7 +530,8 @@ describe('runImport', () => {
 				'warning:graphic:violence': 'avoid',
 				'warning:death': 'write'
 			},
-			assistantNotes: 'Keep "ye" and "thee".\n\nLeave the dialect alone.'
+			assistantNotes: 'Keep "ye" and "thee".\n\nLeave the dialect alone.',
+			styleSheet: 'firebolt, one word\nthe Order, capital O'
 		};
 		// Limits come in only for warnings on this site's list.
 		await db.insert(tags).values([
@@ -671,7 +672,13 @@ describe('runImport', () => {
 			)
 		);
 		const front = strFromU8(files['halden/story.md']);
-		for (const key of ['style-notes', 'language', 'assistant-preferences', 'assistant-notes']) {
+		for (const key of [
+			'style-notes',
+			'language',
+			'assistant-preferences',
+			'assistant-notes',
+			'style-sheet'
+		]) {
 			expect(front).not.toContain(`${key}:`);
 		}
 		const result = await runImport(db, universe, parseStoryZip(zipSync(files)));
@@ -680,7 +687,8 @@ describe('runImport', () => {
 			styleNotes: null,
 			language: null,
 			assistantPreferences: {},
-			assistantNotes: null
+			assistantNotes: null,
+			styleSheet: null
 		});
 	});
 

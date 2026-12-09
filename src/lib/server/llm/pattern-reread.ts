@@ -3,7 +3,13 @@ import { storyAssistantPreferences } from '../assistant-preferences.ts';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Database } from '../auth';
 import { reviewComments, reviewSuggestions, reviewThreads } from '../db/schema';
-import { acceptedPatternEdit, FOLLOW_UP_NEIGHBOURS, placeAcceptedEdit } from '../review';
+import {
+	acceptedPatternEdit,
+	FOLLOW_UP_NEIGHBOURS,
+	followUpExists,
+	placeAcceptedEdit,
+	suggestionStamp
+} from '../review';
 import { paragraphWindow } from '#lib/paragraphs';
 import { assembleReviewReplyContext, buildSystemMessage } from './context/assemble';
 import { buildRereadMessage } from './prompts/review';
@@ -22,9 +28,12 @@ import type { ChatMessage } from './providers/types';
 // scope is what holds the re-read to one follow-up.
 const REREAD_TOOL_BUDGET = 3;
 
-// Accepted edits already re-read by this process. The client asks once per
-// accept; this stops a repeat (a double fire, a retry) from paying for the
-// same re-read again and stacking follow-ups. Bounded, oldest first out.
+// Accepted edits already re-read by this process, with the accept and the
+// wording read. The client asks once per accept (and once per new wording,
+// when the writer rewords an accepted edit); this stops a repeat (a double
+// fire, a retry) from paying for the same re-read again and stacking
+// follow-ups. An accept after an undo and a reopen records a new revision, so
+// it is re-read afresh. Bounded, oldest first out.
 const reread = new Set<string>();
 const REREAD_MEMORY = 5000;
 
@@ -43,8 +52,15 @@ export async function rereadPatternEdit(
 	// A follow-up is staged through suggest_edit; without tools there is none.
 	const { config } = await resolveLlmConfig(db, input.userId, edit.storyId);
 	if (config.supportsTools === false) return { skipped: 'done' };
-	if (reread.has(input.suggestionId)) return { skipped: 'done' };
-	reread.add(input.suggestionId);
+	// One follow-up per accepted edit: after a reword, a re-read is only worth
+	// asking for when the first one staged none. One an undo withdrew does not
+	// count (see withdrawnFollowUp).
+	if (await followUpExists(db, input.suggestionId, { assistant: true })) {
+		return { skipped: 'done' };
+	}
+	const key = `${input.suggestionId}:${edit.appliedRevisionId}:${suggestionStamp(edit.replacement)}`;
+	if (reread.has(key)) return { skipped: 'done' };
+	reread.add(key);
 	if (reread.size > REREAD_MEMORY) reread.delete(reread.values().next().value!);
 	// Not found, or the scene changed too much since to look for it: either way
 	// there is nothing to re-read.
@@ -123,7 +139,7 @@ export async function rereadPatternEdit(
 		},
 		deps
 	).catch((err: unknown) => {
-		reread.delete(input.suggestionId);
+		reread.delete(key);
 		throw err;
 	});
 	if (!result.notes) return { staged: 0, ids: [] };

@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+	followUpWithDraft,
+	replyFailure,
+	REPLY_NOT_SENT,
 	bulkDecisionNote,
 	nudgeMarkers,
 	authorColor,
@@ -12,6 +15,7 @@ import {
 	reviewProse,
 	suggestionKind,
 	insertionFits,
+	changeOverTyping,
 	isServerChange,
 	suggestionSnippet,
 	suggestionInFilter,
@@ -21,6 +25,8 @@ import {
 	patternEdits,
 	patternQueue,
 	pendingPatternCounts,
+	closedFollowUpNote,
+	reconcilePassDone,
 	type MarkSuggestion,
 	type MarkThread,
 	type ReviewSuggestion,
@@ -444,6 +450,47 @@ describe('the guided pass over a pattern note', () => {
 	});
 });
 
+describe('reconcilePassDone', () => {
+	const fresh = (done: string[], skipped: string[] = []) => ({
+		done: new Set(done),
+		skipped: new Set(skipped),
+		landed: new Set<string>()
+	});
+
+	it('keeps an accept the page data has not caught up with', () => {
+		const pass = fresh(['a']);
+		reconcilePassDone([{ id: 'a', status: 'pending' }], pass);
+		expect(pass.done.has('a')).toBe(true);
+	});
+
+	it('offers again an accepted edit that was reopened in another tab (#2375)', () => {
+		const pass = fresh(['a']);
+		reconcilePassDone([{ id: 'a', status: 'accepted' }], pass);
+		expect(pass.done.has('a')).toBe(true);
+		reconcilePassDone([{ id: 'a', status: 'pending' }], pass);
+		expect(pass.done.has('a')).toBe(false);
+	});
+
+	it('leaves skipped edits in done', () => {
+		const pass = fresh(['a'], ['a']);
+		reconcilePassDone([{ id: 'a', status: 'pending' }], pass);
+		expect(pass.done.has('a')).toBe(true);
+	});
+});
+
+describe('closedFollowUpNote', () => {
+	it('explains a withdrawn follow-up and one waiting on the edit it follows (#2374)', () => {
+		expect(closedFollowUpNote({ status: 'rejected', withdrawn: true })).toBe(
+			'Withdrawn when you put back the change it followed.'
+		);
+		expect(closedFollowUpNote({ status: 'rejected', followedNotAccepted: true })).toContain(
+			'Accept that change again to reopen this one.'
+		);
+		expect(closedFollowUpNote({ status: 'rejected' })).toBeNull();
+		expect(closedFollowUpNote({ status: 'pending', withdrawn: true })).toBeNull();
+	});
+});
+
 describe('bulkDecisionNote', () => {
 	it('says how many went through when none failed', () => {
 		expect(bulkDecisionNote(3, [], true)).toBe('3 edits accepted.');
@@ -484,5 +531,97 @@ describe('isServerChange', () => {
 		const held = new Set(['A', 'C']);
 		expect(isServerChange('A', 'A', 'C', (body) => held.has(body))).toBe(false);
 		expect(isServerChange('C', 'A', 'C', (body) => held.has(body))).toBe(false);
+	});
+});
+
+describe('changeOverTyping', () => {
+	// The server put back "quick" where "swift" was.
+	const base = 'The swift fox. It ran.';
+	const stored = 'The quick fox. It ran.';
+	const apply = (live: string, change: { from: number; to: number; insert: string } | null) =>
+		change && live.slice(0, change.from) + change.insert + live.slice(change.to);
+
+	it('is the server change itself with no typing', () => {
+		expect(apply(base, changeOverTyping(base, base, stored))).toBe(stored);
+	});
+
+	it('lands around typing after it', () => {
+		const live = 'The swift fox. It ran away.';
+		expect(apply(live, changeOverTyping(base, live, stored))).toBe('The quick fox. It ran away.');
+	});
+
+	it('lands around typing before it', () => {
+		const live = 'Then: The swift fox. It ran.';
+		expect(apply(live, changeOverTyping(base, live, stored))).toBe('Then: The quick fox. It ran.');
+	});
+
+	it('lands next to typing that leaves the characters beside it alone', () => {
+		const before = 'The very swift fox. It ran.';
+		expect(apply(before, changeOverTyping(base, before, stored))).toBe(
+			'The very quick fox. It ran.'
+		);
+		const after = 'The swift and sly fox. It ran.';
+		expect(apply(after, changeOverTyping(base, after, stored))).toBe(
+			'The quick and sly fox. It ran.'
+		);
+	});
+
+	it('gives up when the typing changes the words or a character beside them', () => {
+		expect(changeOverTyping(base, 'The swiftest fox. It ran.', stored)).toBeNull();
+		expect(changeOverTyping(base, 'The swoft fox. It ran.', stored)).toBeNull();
+		expect(changeOverTyping(base, 'The aswift fox. It ran.', stored)).toBeNull();
+		expect(changeOverTyping(base, 'Theswift fox. It ran.', stored)).toBeNull();
+	});
+
+	it('gives up on typing at the very point the server inserted at', () => {
+		const removed = 'The fox. It ran.';
+		expect(changeOverTyping(removed, 'The big fox. It ran.', 'The swift fox. It ran.')).toBeNull();
+	});
+});
+
+describe('replyFailure (#2388)', () => {
+	const at = { location: '/stories/s/review' };
+	it('is null for a reply that was posted', () => {
+		expect(replyFailure({ ...at, type: 'success', status: 200, data: { done: true } })).toBeNull();
+		expect(replyFailure({ type: 'redirect', status: 303, location: '/' })).toBeNull();
+	});
+
+	it("shows the server's refusal", () => {
+		expect(
+			replyFailure({
+				...at,
+				type: 'failure',
+				status: 400,
+				data: { message: 'That comment is too long.' }
+			})
+		).toBe('That comment is too long.');
+		expect(replyFailure({ ...at, type: 'failure', status: 400 })).toBe(REPLY_NOT_SENT);
+	});
+
+	it('says a reply with no answer may not have been sent', () => {
+		expect(replyFailure({ type: 'error', error: { message: 'timeout', status: 500 } })).toBe(
+			REPLY_NOT_SENT
+		);
+	});
+});
+
+describe('followUpWithDraft (#2389)', () => {
+	const edits = [
+		{ id: 'a', followsId: null, status: 'accepted' as const },
+		{ id: 'b', followsId: 'a', status: 'pending' as const },
+		{ id: 'c', followsId: 'a', status: 'rejected' as const }
+	];
+
+	it('finds wording typed on a follow-up still waiting on the edit', () => {
+		const drafts = new Map([['b', { text: 'Kara herself', from: 'Kara' }]]);
+		expect(followUpWithDraft('a', edits, drafts)).toBe(true);
+	});
+
+	it('ignores a box opened but not changed, a decided follow-up, and other edits', () => {
+		expect(followUpWithDraft('a', edits, new Map([['b', { text: 'Kara', from: 'Kara' }]]))).toBe(
+			false
+		);
+		expect(followUpWithDraft('a', edits, new Map([['c', { text: 'x', from: 'y' }]]))).toBe(false);
+		expect(followUpWithDraft('b', edits, new Map([['b', { text: 'x', from: 'y' }]]))).toBe(false);
 	});
 });

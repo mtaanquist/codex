@@ -6,7 +6,7 @@ import { parseCategories, type PatternScope, type ReviewCategory } from '../revi
 import type { PreferenceSetting } from '../assistant-preferences.ts';
 import type { LanguageSetting } from '../writing-languages.ts';
 import { hintedNative } from './llm/prompts/language.ts';
-import { readsNative, readsWording } from './llm/prompts/review.ts';
+import { queriesOnly, readsNative, readsWording } from './llm/prompts/review.ts';
 
 // Progress storage for the background review job. The job writes its state as
 // it advances (one row per pg-boss job id), so the status endpoint can report
@@ -47,8 +47,19 @@ export function reviewScopeKey(input: ScopeInput): string {
 	return input.patterns ? `${base}:patterns-${input.patterns}` : base;
 }
 
+// The house-style keys every key has listed, set or not. A key added since
+// (#2273) is listed only when set, so a run made before it existed keeps its
+// key.
+const FIRST_HOUSE_STYLE_KEYS: readonly string[] = [
+	'quoteMarks',
+	'serialComma',
+	'thoughts',
+	'tense',
+	'narration'
+];
+
 // A short hash of the settings a review's prompts read: the story language,
-// the Assistant preferences each pass states (see storyReviewSettingsKey for
+// the Assistant preferences (the style sheet among them) each pass states (see storyReviewSettingsKey for
 // which), the story's style notes for a pass that reads the wording (null
 // otherwise, so changing them does not restart a lore-only review), and the
 // native language only where the prompts hint at it (see readsNative). Kept
@@ -62,7 +73,10 @@ export function reviewSettingsKey(
 	styleNotes: string | null = null,
 	// The choices every pass states whatever it reads: how much feedback, the
 	// reasons on edits and the content limits.
-	choices: PreferenceSetting | null = null
+	choices: PreferenceSetting | null = null,
+	// Whether the universe is an established setting, for a run with the
+	// queries category (its canon line depends on it); null otherwise.
+	established: boolean | null = null
 ): string {
 	// By the warning's id, which a rename keeps (the name and slug change), so
 	// an admin renaming a warning does not restart a capped run.
@@ -73,9 +87,17 @@ export function reviewSettingsKey(
 		language: language.language,
 		native: readsNative ? hintedNative(language) : null,
 		preferences: preferences && {
-			houseStyle: Object.entries(preferences.houseStyle).sort(([a], [b]) => a.localeCompare(b)),
+			houseStyle: Object.entries(preferences.houseStyle)
+				.filter(([key, value]) => value !== null || FIRST_HOUSE_STYLE_KEYS.includes(key))
+				.sort(([a], [b]) => a.localeCompare(b)),
 			leaveAlone: [...preferences.leaveAlone].sort(),
-			notes: preferences.notes
+			notes: preferences.notes,
+			// Only when set, so a run made before the style sheet was keyed keeps
+			// its key.
+			...(preferences.styleSheet ? { styleSheet: preferences.styleSheet } : {}),
+			...(preferences.universeStyleSheet
+				? { universeStyleSheet: preferences.universeStyleSheet }
+				: {})
 		},
 		// Only when set, so a run made before style notes were keyed, on a story
 		// without them, keeps its key.
@@ -86,7 +108,9 @@ export function reviewSettingsKey(
 		...(choices?.editReasons && choices.editReasons !== 'unobvious'
 			? { editReasons: choices.editReasons }
 			: {}),
-		...(limits.length ? { contentLimits: limits } : {})
+		...(limits.length ? { contentLimits: limits } : {}),
+		// Only for a queries run, so every other run keeps its key.
+		...(established === null ? {} : { established })
 	});
 	return createHash('sha256').update(input).digest('hex').slice(0, 16);
 }
@@ -106,8 +130,16 @@ export function storyReviewSettingsKey(
 		reads ? settings.preferences : null,
 		readsNative(parsed, patterns),
 		reads ? settings.styleNotes : null,
-		// Only the sparing pass (no categories) states how much feedback.
-		parsed.length ? { ...settings.preferences, feedback: null } : settings.preferences
+		// Only the sparing pass (no categories) states how much feedback, and a
+		// queries-only pass, which suggests no edits, states no reasons.
+		parsed.length
+			? {
+					...settings.preferences,
+					feedback: null,
+					...(queriesOnly(parsed) ? { editReasons: null } : {})
+				}
+			: settings.preferences,
+		parsed.includes('queries') ? (settings.established ?? false) : null
 	);
 }
 
@@ -118,6 +150,8 @@ export type ReviewSettings = {
 	language: LanguageSetting;
 	preferences: PreferenceSetting;
 	styleNotes: string | null;
+	// The universe is an established published setting (see storyReviewSettingsKey).
+	established?: boolean;
 };
 
 // The earlier progress of a review could not be read. The review does not

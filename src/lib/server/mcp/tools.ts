@@ -82,7 +82,7 @@ const EXTRA_ARGUMENTS: Record<string, ExtraArgument[]> = {
 		{
 			name: 'suggestionId',
 			description:
-				'The id of your own pending suggestion to revise. Revise only after the writer has answered in its discussion (see get_review_note).',
+				"The id of your own pending suggestion to revise. Revise only after the writer has answered in its discussion (the edit's threadId in get_review_note).",
 			required: true
 		}
 	],

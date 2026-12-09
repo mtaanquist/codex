@@ -69,6 +69,8 @@ async function isPinnedBaseRevision(db: Database, revisionId: string): Promise<b
 // one is the marker, even on unchanged text. Rows are stamped with the time
 // of the write, not of the transaction's start, so a split or merge that
 // waited on the scene lock still sorts after the autosave it waited for.
+// Any reason but autosave returns the new row's id (an accept records where
+// it landed with it).
 export async function recordRevision(
 	db: Database,
 	entityType: RevisionEntityType,
@@ -76,21 +78,24 @@ export async function recordRevision(
 	bodyMd: string,
 	reason: RevisionReason = 'autosave',
 	options: { label?: string; snapshot?: EntitySnapshot | null } = {}
-): Promise<{ recorded: boolean }> {
+): Promise<{ recorded: boolean; id?: string }> {
 	const snapshot = options.snapshot ?? null;
 	const words = wordCount(bodyMd);
 	if (reason !== 'autosave') {
-		await db.insert(revisions).values({
-			entityType,
-			entityId,
-			bodyMd,
-			wordCount: words,
-			snapshot,
-			reason,
-			label: options.label?.trim() || null,
-			createdAt: sql`clock_timestamp()`
-		});
-		return { recorded: true };
+		const [row] = await db
+			.insert(revisions)
+			.values({
+				entityType,
+				entityId,
+				bodyMd,
+				wordCount: words,
+				snapshot,
+				reason,
+				label: options.label?.trim() || null,
+				createdAt: sql`clock_timestamp()`
+			})
+			.returning({ id: revisions.id });
+		return { recorded: true, id: row.id };
 	}
 	// Read-latest then coalesce-or-insert is a check-then-act race: two tabs
 	// saving the same entity at once could both read the same latest row and

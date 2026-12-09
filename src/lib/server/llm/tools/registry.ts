@@ -49,7 +49,7 @@ export const TOOLS: ToolDef[] = [
 		external: true,
 		name: 'list_stories',
 		description:
-			"List the stories in this universe in reading order (each series book by book, then the stories in no series) with each one's id, title, one-line brief, series (its id and title and the story's book number in it; null when in no series), language and spelling convention (null when not set; then work it out from the text), Assistant preferences and number of scenes. The preferences hold the house style (quoteMarks, serialComma, thoughts, tense, narration; null when not set, then follow the text), leaveAlone (habits the writer uses on purpose: do not flag them), notes (the writer's own notes on habits to look for or leave alone), feedback (how much a review points out: sparing, normal or thorough), editReasons (when to give a reason with a suggested edit: always, unobvious or never), summaryLength (short or detailed summaries), draftWords (about how many words a drafted scene runs to) and contentLimits (name and limit for each content warning the writer set a limit on: avoid means keep it off the page, implied or passed over rather than shown, and do not suggest adding it; write means the writer is comfortable with it where the story calls for it). A null preference is not set. When you work on a book of a series, the earlier books are established canon for it and the later books have not happened yet: do not treat a later book as canon for it or flag a difference from one. Use list_scenes for their chapters and scenes.",
+			"List the stories in this universe in reading order (each series book by book, then the stories in no series) with each one's id, title, one-line brief, series (its id and title and the story's book number in it; null when in no series), language and spelling convention (null when not set; then work it out from the text), Assistant preferences and number of scenes. The preferences hold the house style (quoteMarks, serialComma, thoughts, tense, narration, numbers, dashes, ellipses; null when not set, then follow the text), leaveAlone (habits the writer uses on purpose: do not flag them), notes (the writer's own notes on habits to look for or leave alone), styleSheet (the story's own word decisions: how names and coined terms are spelled, hyphenation, capitalization and preferred spellings; check the text against it and keep to it. The universe's styleSheet from list_universes applies too; where the two disagree, the story's wins), feedback (how much a review points out: sparing, normal or thorough), editReasons (when to give a reason with a suggested edit: always, unobvious or never), summaryLength (short or detailed summaries), draftWords (about how many words a drafted scene runs to) and contentLimits (name and limit for each content warning the writer set a limit on: avoid means keep it off the page, implied or passed over rather than shown, and do not suggest adding it; write means the writer is comfortable with it where the story calls for it). A null preference is not set. When you work on a book of a series, the earlier books are established canon for it and the later books have not happened yet: do not treat a later book as canon for it or flag a difference from one. Use list_scenes for their chapters and scenes.",
 		parameters: obj({}, [])
 	},
 	{
@@ -122,14 +122,14 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'list_review_notes',
 		description:
-			'List the review notes you have left on a story: the comments and pattern notes you opened, each with how many of its edits are pending, accepted or rejected, and your other suggested edits with their status. writerRepliedLast marks a note where the writer wrote last and may be waiting for your answer. Use get_review_note to read one.',
+			'List the review notes you have left on a story: the comments and pattern notes you opened, each with how many of its edits are pending, accepted, rejected or withdrawn, and your other suggested edits with their status (withdrawn marks a follow-up an undo took back, not one the writer rejected). writerRepliedLast marks a note where the writer wrote last and may be waiting for your answer. Use get_review_note to read one.',
 		parameters: obj({ storyId: str('The story id.') }, ['storyId'])
 	},
 	{
 		kind: 'read',
 		name: 'get_review_note',
 		description:
-			'Read one of your own review notes: the note, the replies between you and the writer in order, and for each of its edits the status, the original text, the text as applied if the writer accepted it, and the paragraph as it now stands. Use it to see what the writer decided and to answer what they wrote.',
+			'Read one of your own review notes: the note, the replies between you and the writer in order, and for each of its edits the status, the original text, the text as applied if the writer accepted it, and the paragraph as it now stands. withdrawn marks a follow-up an undo took back, not one the writer rejected. Use it to see what the writer decided and to answer what they wrote.',
 		parameters: obj(
 			{
 				noteId: str(

@@ -1,6 +1,6 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
-import { embeddingsJobReason, getAssistantJobState, reviewJobState } from '#lib/server/jobs';
+import { assistantJobReason, getAssistantJobState, reviewJobState } from '#lib/server/jobs';
 import { loadReviewRun } from '#lib/server/review-runs';
 import { chapterDraftProgress } from '#lib/server/scene-drafts';
 import { narrationJobStatus } from '#lib/server/tts/narrate';
@@ -8,7 +8,8 @@ import { isJobKind } from '#lib/job-kinds';
 
 // Where the activity center and the review modal poll a queued background job
 // (review, summaries, enrichment, a character arc, a details read, a scene
-// draft, a search index, or a narration) to completion. Job ids are unguessable, and the reply
+// draft, a reply in a review thread, a search index, or a narration) to
+// completion. Job ids are unguessable, and the reply
 // carries only the job's progress, so a signed-in user may read any id they
 // hold; the recorded progress of a review is scoped to the user who started it.
 export const GET: RequestHandler = async ({ url, locals }) => {
@@ -24,8 +25,8 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		const progress = await chapterDraftProgress(db, locals.user.id, id);
 		return Response.json(progress ? { state, phase: 'scenes', ...progress } : { state });
 	}
-	if (kind === 'embeddings' && state === 'failed') {
-		const reason = await embeddingsJobReason(locals.user.id, id);
+	if ((kind === 'embeddings' || kind === 'reply') && state === 'failed') {
+		const reason = await assistantJobReason(kind, locals.user.id, id);
 		return Response.json(reason ? { state, reason } : { state });
 	}
 	if (kind === 'narration') {

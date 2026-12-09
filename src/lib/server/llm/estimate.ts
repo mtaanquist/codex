@@ -489,11 +489,15 @@ export async function estimateStoryReview(
 	const promptUnits =
 		sceneTokens * (multiplier - 1 + firstReadRate) + (surveyTokens + patternTokens) * firstReadRate;
 	const estCompletionCostUsd = price ? estCompletionTokens * price.completion : undefined;
-	const webSearch = await webSearchAllowed(db, resolved.config, {
-		userId: opts.userId,
-		storyId: opts.storyId,
-		role: 'reviewer'
-	});
+	// A queries run's scene passes may search in any universe; its surveys
+	// only in an established one, like every other request.
+	const searchAsk = { userId: opts.userId, storyId: opts.storyId, role: 'reviewer' as const };
+	const surveySearch = await webSearchAllowed(db, resolved.config, searchAsk);
+	const sceneSearch =
+		surveySearch ||
+		(categories.includes('queries') &&
+			(await webSearchAllowed(db, resolved.config, { ...searchAsk, factQueries: true })));
+	const webSearch = sceneSearch;
 
 	// With web search on, the cap holds back room for every round of the search
 	// loop before each request (capCeilingUsage), counted the way the gateway
@@ -525,18 +529,18 @@ export async function estimateStoryReview(
 	// can be held sooner than this says (the note says so). The habits
 	// figure also leaves out the open and known pattern lists a chapter survey
 	// carries (see pattern-pass.ts).
-	const largestCeiling: [OverCapPart, number][] = [
-		['habits', largestPatternCeiling],
-		['scene', largestSceneCeiling],
-		['continuity', largestSurveyCeiling]
+	// Each part only where its requests may search.
+	const largestCeiling: [OverCapPart, number, boolean][] = [
+		['habits', largestPatternCeiling, surveySearch],
+		['scene', largestSceneCeiling, sceneSearch],
+		['continuity', largestSurveyCeiling, surveySearch]
 	];
-	const overCapAt =
-		webSearch && capUsd
-			? largestCeiling.find(([, prompt]) => {
-					const usd = prompt > 0 ? ceilingUsd(prompt) : undefined;
-					return usd !== undefined && usd > capUsd + 1e-9;
-				})?.[0]
-			: undefined;
+	const overCapAt = capUsd
+		? largestCeiling.find(([, prompt, searches]) => {
+				const usd = searches && prompt > 0 ? ceilingUsd(prompt) : undefined;
+				return usd !== undefined && usd > capUsd + 1e-9;
+			})?.[0]
+		: undefined;
 
 	return {
 		scenes: toRead.length,

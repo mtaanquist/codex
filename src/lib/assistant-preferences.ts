@@ -52,6 +52,32 @@ export const HOUSE_STYLE = [
 			{ value: 'third-omniscient', label: 'Third person, omniscient' },
 			{ value: 'other', label: 'Other' }
 		]
+	},
+	{
+		key: 'numbers',
+		label: 'Numbers',
+		options: [
+			{ value: 'to-hundred', label: 'Spell out up to one hundred' },
+			{ value: 'dialogue', label: 'Spell out in dialogue, numerals elsewhere' },
+			{ value: 'numerals', label: 'Numerals' }
+		]
+	},
+	{
+		key: 'dashes',
+		label: 'Dashes for breaks and interrupted speech',
+		options: [
+			{ value: 'em-closed', label: 'Em dash, no spaces' },
+			{ value: 'en-spaced', label: 'En dash, with spaces' }
+		]
+	},
+	{
+		key: 'ellipses',
+		label: 'Ellipses',
+		options: [
+			{ value: 'dots', label: 'Three dots (...)' },
+			{ value: 'spaced-dots', label: 'Three spaced dots (. . .)' },
+			{ value: 'character', label: 'One ellipsis character' }
+		]
 	}
 ] as const;
 
@@ -63,7 +89,13 @@ export const HABIT_CHECKS = [
 	{ key: 'repetition', label: 'Close repetition' },
 	{ key: 'commaSplices', label: 'Comma splices (it rained, we stayed in)' },
 	{ key: 'petPhrases', label: 'Pet words and phrases' },
-	{ key: 'sentenceShapes', label: 'Repeated sentence shapes and gestures' }
+	{ key: 'sentenceShapes', label: 'Repeated sentence shapes and gestures' },
+	{
+		key: 'pointOfViewSlips',
+		label: 'Point-of-view slips (a thought the viewpoint character could not know)'
+	},
+	{ key: 'tenseSlips', label: 'Tense slips in the narration' },
+	{ key: 'dialoguePunctuation', label: 'Dialogue punctuation ("Hi," she said.)' }
 ] as const;
 
 // How the Assistant gives feedback and how long it writes. Each blank choice
@@ -150,6 +182,12 @@ export type PreferenceSetting = {
 	houseStyle: { [K in HouseStyleKey]: HouseStyleValue<K> | null };
 	leaveAlone: HabitCheck[];
 	notes: string | null;
+	// The writer's style sheet (see MAX_STYLE_SHEET): the story's own (a
+	// universe's own when read for a universe), null when none. On a story,
+	// universeStyleSheet is its universe's, which applies too; where the two
+	// disagree, the story's entry wins.
+	styleSheet: string | null;
+	universeStyleSheet: string | null;
 	feedback: ChoiceValue<'feedback'> | null;
 	editReasons: ChoiceValue<'editReasons'> | null;
 	summaryLength: ChoiceValue<'summaryLength'> | null;
@@ -170,9 +208,20 @@ export type LiveWarning = {
 };
 
 export const NO_PREFERENCES: PreferenceSetting = {
-	houseStyle: { quoteMarks: null, serialComma: null, thoughts: null, tense: null, narration: null },
+	houseStyle: {
+		quoteMarks: null,
+		serialComma: null,
+		thoughts: null,
+		tense: null,
+		narration: null,
+		numbers: null,
+		dashes: null,
+		ellipses: null
+	},
 	leaveAlone: [],
 	notes: null,
+	styleSheet: null,
+	universeStyleSheet: null,
 	feedback: null,
 	editReasons: null,
 	summaryLength: null,
@@ -334,9 +383,35 @@ export function normaliseNotes(raw: unknown): string | null {
 	return text || null;
 }
 
+// The style sheet: the writer's own list of word decisions (how names and
+// coined terms are spelled, hyphenation and compounds, capitalization, words
+// with more than one accepted spelling), markdown, on a universe and a
+// story. A story's sheet adds to its universe's, and its entries win where
+// the two disagree. Review, copyedit and the pattern pass check the text
+// against them. Capped in characters per sheet, so the two together stay
+// about 1,000 tokens of every review's context.
+export const MAX_STYLE_SHEET = 2000;
+
+export type StyleSheetForm =
+	{ ok: true; styleSheet: string | null } | { ok: false; reason: string };
+
+// The style sheet form as submitted: blank clears it, and one over the cap is
+// refused rather than cut, so nothing typed is lost.
+export function readStyleSheetForm(data: FormData): StyleSheetForm {
+	const styleSheet = normaliseNotes(data.get('styleSheet'));
+	if (styleSheet && styleSheet.length > MAX_STYLE_SHEET) {
+		return {
+			ok: false,
+			reason: `Keep the style sheet to ${MAX_STYLE_SHEET} characters or fewer.`
+		};
+	}
+	return { ok: true, styleSheet };
+}
+
 // The preferences a story works under: each key the story's own, else the
 // universe's, else not set; the story's notes, else the universe's unless the
-// story turned those off (only the story's own choice counts). warnings is
+// story turned those off (only the story's own choice counts); the story's
+// style sheet and, beside it, the universe's. warnings is
 // the live list of content warnings; a limit on a slug not on it, or merged
 // into one on it, is left out, and with no list given there are no content
 // limits.
@@ -346,8 +421,16 @@ export function normaliseNotes(raw: unknown): string | null {
 // those slugs resolves as the story's own, else the universe's, and the
 // warning is "avoid" when any of them is, else "write" when any is.
 export function effectivePreferences(
-	story: { preferences: unknown; notes: string | null | undefined } | null,
-	universe: { preferences: unknown; notes: string | null | undefined } | null,
+	story: {
+		preferences: unknown;
+		notes: string | null | undefined;
+		styleSheet?: string | null;
+	} | null,
+	universe: {
+		preferences: unknown;
+		notes: string | null | undefined;
+		styleSheet?: string | null;
+	} | null,
 	warnings: readonly LiveWarning[] = []
 ): PreferenceSetting {
 	const own = normalisePreferences(story?.preferences);
@@ -368,6 +451,8 @@ export function effectivePreferences(
 		notes:
 			normaliseNotes(story?.notes) ??
 			(own[USE_UNIVERSE_NOTES] === 'no' ? null : normaliseNotes(universe?.notes)),
+		styleSheet: story ? normaliseNotes(story.styleSheet) : normaliseNotes(universe?.styleSheet),
+		universeStyleSheet: story ? normaliseNotes(universe?.styleSheet) : null,
 		feedback: merged.feedback ?? null,
 		editReasons: merged.editReasons ?? null,
 		summaryLength: merged.summaryLength ?? null,

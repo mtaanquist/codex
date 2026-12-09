@@ -20,6 +20,7 @@
 	import { CATEGORY_COLORS, entityColor } from '#lib/entity-color';
 	import { WRITING_LANGUAGES } from '#lib/writing-languages';
 	import AssistantPreferences from '#lib/components/AssistantPreferences.svelte';
+	import StyleSheet from '#lib/components/StyleSheet.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
 	import SearchIndexAsk from '#lib/components/SearchIndexAsk.svelte';
@@ -70,6 +71,7 @@
 	type Section =
 		| 'details'
 		| 'preferences'
+		| 'stylesheet'
 		| 'categories'
 		| 'suggestions'
 		| 'assistant'
@@ -84,6 +86,7 @@
 		[
 			{ id: 'details' as const, label: 'Details' },
 			{ id: 'preferences' as const, label: 'Assistant preferences' },
+			{ id: 'stylesheet' as const, label: 'Style sheet' },
 			{ id: 'categories' as const, label: 'Entity categories' },
 			{
 				id: 'suggestions' as const,
@@ -95,7 +98,10 @@
 			{ id: 'export' as const, label: 'Import and export' }
 		]
 			.filter((item) => item.id !== 'assistant' || data.assistantModels)
-			.filter((item) => item.id !== 'preferences' || data.assistantPreferencesShown)
+			.filter(
+				(item) =>
+					(item.id !== 'preferences' && item.id !== 'stylesheet') || data.assistantPreferencesShown
+			)
 	);
 	let active: Section = $derived((page.params.section as Section) ?? 'details');
 
@@ -359,7 +365,7 @@
 			})}
 			helpTopic={active === 'export'
 				? 'getting-started'
-				: active === 'preferences'
+				: active === 'preferences' || active === 'stylesheet'
 					? 'reviewing'
 					: active === 'voice'
 						? 'editor'
@@ -887,6 +893,22 @@
 						submitted={form?.action === 'assistant-preferences' && 'submitted' in form
 							? form.submitted
 							: null}
+					/>
+				{/key}
+			</div>
+		</section>
+	{/if}
+
+	{#if data.assistantPreferencesShown}
+		<section class="admin-section" class:active={active === 'stylesheet'}>
+			<div class="admin-block">
+				{#key data.universe.id}
+					<StyleSheet
+						level="universe"
+						standalone={data.universe.standalone}
+						sheet={data.universe.styleSheet}
+						saved={form?.action === 'style-sheet' && form.saved === true}
+						error={form?.action === 'style-sheet' && form.message ? form.message : null}
 					/>
 				{/key}
 			</div>

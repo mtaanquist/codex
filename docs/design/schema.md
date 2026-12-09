@@ -664,6 +664,7 @@ review_suggestions (
   decided_by_user_id uuid references users(id),
   decided_at         timestamptz,
   revised_at         timestamptz,            -- when its author last revised the replacement; an app revises once per writer reply
+  revised_for_comment_id uuid,              -- the writer comment the Assistant's answer replied to when it last revised (no FK); one revision per question
   created_at         timestamptz not null,
   client_id          uuid references oauth_clients(id) on delete set null,  -- as on review_comments
   client_name        text,

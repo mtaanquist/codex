@@ -7,6 +7,7 @@ import {
 	StoryZipError
 } from './import-markdown';
 import { overlappingStoredZip } from '../../tests/zip-fixtures';
+import { MAX_STYLE_SHEET } from './assistant-preferences';
 
 const ASSET_ID = '0b154c2d-13ef-4f3c-9a85-2f1c0a9d8e11';
 
@@ -81,6 +82,7 @@ describe('parseStoryZip', () => {
 					'  - "quoteMarks: single"',
 					'  - "filterVerbs: leave"',
 					'assistant-notes: "Keep \\"ye\\".\\nNo modern slang."',
+					'style-sheet: "firebolt, one word\\nthe Order, capital O"',
 					'---',
 					''
 				].join('\n')
@@ -90,14 +92,21 @@ describe('parseStoryZip', () => {
 			styleNotes: 'Epic fantasy,\nformal prose.',
 			language: 'en-GB',
 			assistantPreferences: { quoteMarks: 'single', filterVerbs: 'leave' },
-			assistantNotes: 'Keep "ye".\nNo modern slang.'
+			assistantNotes: 'Keep "ye".\nNo modern slang.',
+			styleSheet: 'firebolt, one word\nthe Order, capital O'
 		});
 		expect(plan.problems).toEqual([]);
 	});
 
 	it('leaves the settings out when story.md has none', () => {
 		const plan = parseStoryZip(zip({ 'halden/story.md': '---\ntitle: "Halden"\n---\n' }));
-		for (const key of ['styleNotes', 'language', 'assistantPreferences', 'assistantNotes']) {
+		for (const key of [
+			'styleNotes',
+			'language',
+			'assistantPreferences',
+			'assistantNotes',
+			'styleSheet'
+		]) {
 			expect(plan.story).not.toHaveProperty(key);
 		}
 	});
@@ -112,15 +121,17 @@ describe('parseStoryZip', () => {
 					'assistant-preferences:',
 					'  - "tense: future"',
 					`assistant-notes: "${'x'.repeat(1001)}"`,
+					`style-sheet: "${'x'.repeat(MAX_STYLE_SHEET + 1)}"`,
 					'---',
 					''
 				].join('\n')
 			})
 		);
-		for (const key of ['language', 'assistantPreferences', 'assistantNotes']) {
+		for (const key of ['language', 'assistantPreferences', 'assistantNotes', 'styleSheet']) {
 			expect(plan.story).not.toHaveProperty(key);
 		}
-		expect(plan.problems).toHaveLength(3);
+		expect(plan.problems).toHaveLength(4);
+		expect(plan.problems[3]).toContain('style sheet');
 		expect(plan.problems[0]).toContain('Klingon');
 	});
 
