@@ -328,7 +328,8 @@ async function buildPass(
 		sceneRows.map((scene) => scene.id)
 	);
 	const waiting = ordered.filter((s) => s.status === 'pending');
-	const decided = ordered.filter((s) => s.status !== 'pending');
+	// A follow-up an undo withdrew was never the writer's to decide.
+	const decided = ordered.filter((s) => s.status !== 'pending' && !s.withdrawn);
 	const shown = [...decided.slice(0, MAX_CARD_EDITS), ...waiting.slice(0, MAX_CARD_EDITS)];
 
 	const all = shown.map((s): CardEdit => {

@@ -506,6 +506,26 @@ describe('the style sheet', () => {
 		expect(text).toContain('grey, not gray');
 	});
 
+	it('tells the pattern apply stage a style-sheet spelling beats the regional one', () => {
+		const us = { language: 'en-US', native: null } as const;
+		const grey = prefs({ styleSheet: 'grey, not gray' });
+		const greyPattern = {
+			name: 'gray',
+			description: 'Uses "gray"; the sheet says grey.',
+			sceneIds: ['s1'],
+			examples: ['gray']
+		};
+		const scene1 = { id: 's1', title: 'One', bodyMd: 'A gray sky.' };
+		const line = 'for the words it lists it overrides the regional spelling';
+		const text = buildPatternApplyMessage(greyPattern, scene1, 1000, us, grey);
+		expect(text).toContain('American English');
+		expect(text).toContain(line);
+		expect(text.indexOf(line)).toBeGreaterThan(text.indexOf('American English'));
+		expect(buildPatternApplyMessage(greyPattern, scene1, 1000, us, NO_PREFERENCES)).not.toContain(
+			line
+		);
+	});
+
 	it("sends the universe's sheet, then the story's, saying the story's entries win", () => {
 		const both = prefs({ styleSheet: 'fire-bolt', universeStyleSheet: 'firebolt' });
 		const line = styleSheetLine(both, 'review');

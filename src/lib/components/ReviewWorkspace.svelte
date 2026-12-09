@@ -36,6 +36,7 @@
 		anchorPos,
 		patternEdits,
 		patternQueue,
+		reconcilePassDone,
 		pendingPatternCounts,
 		suggestionInFilter,
 		threadInFilter,
@@ -514,6 +515,8 @@
 		done: SvelteSet<string>;
 		// The ones of done the writer skipped.
 		skipped: SvelteSet<string>;
+		// The ones of done the page data has shown decided (reconcilePassDone).
+		landed: Set<string>;
 		currentId: string | null;
 	} | null>(null);
 	const passNote = $derived(pass ? (threads.find((t) => t.id === pass!.threadId) ?? null) : null);
@@ -526,12 +529,24 @@
 				)
 			: []
 	);
+	// An edit this pass accepted that was put back and reopened elsewhere
+	// (another tab) is offered again once the page data shows it.
+	$effect(() => {
+		const edits = passEdits;
+		untrack(() => {
+			if (pass) reconcilePassDone(edits, pass);
+		});
+	});
 	const passOpen = $derived(
 		pass ? passEdits.filter((s) => s.status === 'pending' && !pass!.done.has(s.id)) : []
 	);
-	// Decided before this pass started, so left out of its count.
+	// Decided before this pass started, so left out of its count. A withdrawn
+	// follow-up was never the writer's to decide, so it is not counted at all.
 	const passEarlier = $derived(
-		pass ? passEdits.filter((s) => s.status !== 'pending' && !pass!.done.has(s.id)).length : 0
+		pass
+			? passEdits.filter((s) => s.status !== 'pending' && !s.withdrawn && !pass!.done.has(s.id))
+					.length
+			: 0
 	);
 	const passStep = $derived(
 		pass ? (passOpen.find((s) => s.id === pass!.currentId) ?? passOpen[0] ?? null) : null
@@ -550,6 +565,8 @@
 			threadId,
 			done: new SvelteSet(),
 			skipped: new SvelteSet(),
+			// Only read inside reconcilePassDone, so not state.
+			landed: new Set(),
 			currentId: queue[0]?.id ?? null
 		};
 		composer = null;
@@ -640,6 +657,7 @@
 		if (!pass) return;
 		pass.done.delete(id);
 		pass.skipped.delete(id);
+		pass.landed.delete(id);
 		if (current) pass.currentId = id;
 	}
 

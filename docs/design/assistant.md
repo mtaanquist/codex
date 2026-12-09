@@ -1209,8 +1209,10 @@ These cut across the surfaces and the architecture.
   estimate holds room for search on a queries run's scene requests only;
   its surveys keep the established-only rule.
   The line says to check a query there when it can. A queries-only pass is
-  offered no edit tools (`withoutTools`: `suggest_edit`, `leave_pattern_note`)
-  and its task names none. A queries pass keeps the world tiers, so it can
+  offered no edit or proposal tools (`QUERIES_ONLY_WITHOUT`) and its task
+  names none. It is shown only the open queries as its earlier notes
+  (`priorForPass`), so an open edit or comment on a passage does not stop a
+  query there (#2372). A queries pass keeps the world tiers, so it can
   tell a query from a clash with the writer's lore, but sends no related
   passages (`sendsRelated`). The settings key of a queries run includes the
   established flag, which its canon line depends on. The MCP `review` prompt
@@ -1377,7 +1379,10 @@ These cut across the surfaces and the architecture.
   accepted pattern fix and review-thread replies do not carry it (they write
   prose and keep only the house style, to keep those prompts short); the
   pattern survey covers terms written against it across scenes, and a fix
-  works from the pattern it names. It is edited in its own settings section ("Style sheet") beside the
+  works from the pattern it names. The pattern apply stage and a
+  review-thread reply that may revise an edit get one line instead
+  (`styleSheetOverrideLine`, only when a sheet is set): a spelling from the
+  sheet beats the regional spelling (#2370). It is edited in its own settings section ("Style sheet") beside the
   Assistant preferences, shown under the same condition
   (`assistantPreferencesShown`). Exports write `style-sheet` in story.md and
   universe.md as one JSON-quoted line; the story import reads it back. Not
@@ -1823,8 +1828,9 @@ Exceptions to "one toolbox for both", each with its reason:
 - `suggest_edit` takes `patternNoteId` and `followsSuggestionId` over MCP
   only. In the app the run that calls it fixes both (the pattern pass, the
   re-read), so the model is never asked for them.
-- A queries-only review offers no edit tools in the app (`withoutTools`:
-  `suggest_edit`, `leave_pattern_note`). Over MCP the tool set is the
+- A queries-only review offers no edit or proposal tools in the app
+  (`withoutTools`: `suggest_edit`, `leave_pattern_note`,
+  `propose_scene_split`, `suggest_entity`). Over MCP the tool set is the
   connection's and cannot be narrowed per prompt, so a queries-only `review`
   prompt relies on its "never suggest_edit" line.
 - `stage_scene_draft` is offered over MCP only. In the app a draft is asked
@@ -2470,7 +2476,7 @@ calls the gateway, which proxies through the egress guard.
   Round 2 fixes (#2317 to #2327). One rule for follow-ups of an edit that
   was put back: the undo withdraws its pending follow-ups, which leaves them
   rejected and stamps `review_suggestions.withdrawn_at` (migration 0146;
-  any later decision clears it; `withdrawnFollowUp` in `review.ts`). A
+  `withdrawnFollowUp` in `review.ts`). A
   withdrawn follow-up does not count as the edit's one follow-up
   (`followUpExists`, the check under the scene lock in `createSuggestion`,
   and the app's partial unique index, also 0146), so an edit reopened and accepted again is re-read again (the
@@ -2479,7 +2485,12 @@ calls the gateway, which proxies through the egress guard.
   later pass is shown. A follow-up the writer turned down still counts, and
   can be reopened only while the edit it follows is accepted (the reopen
   holds that edit's row, so an undo either lands first or withdraws the
-  reopened follow-up after); the card offers no Reopen otherwise. A rejected
+  reopened follow-up after); the card offers no Reopen otherwise. The review
+  page and the guided pass mark a withdrawn follow-up Withdrawn with a line
+  saying why, and a turned-down one waiting on the edit it follows with a
+  line saying to accept that edit again (`followedNotAccepted` on the
+  listed suggestion; #2374). The MCP pass card does not count a withdrawn
+  follow-up as decided. A rejected
   edit is shown, to the writer and to `get_review_note` and the later
   passes, with what was proposed (`coalesce(proposed_replacement,
   replacement)`), never the writer's own wording. An accepted edit whose

@@ -22,6 +22,8 @@ import {
 	patternEdits,
 	patternQueue,
 	pendingPatternCounts,
+	closedFollowUpNote,
+	reconcilePassDone,
 	type MarkSuggestion,
 	type MarkThread,
 	type ReviewSuggestion,
@@ -442,6 +444,47 @@ describe('the guided pass over a pattern note', () => {
 			'The narration leans on "seemed".'
 		);
 		expect(patternName('x'.repeat(80))).toBe(`${'x'.repeat(60)}...`);
+	});
+});
+
+describe('reconcilePassDone', () => {
+	const fresh = (done: string[], skipped: string[] = []) => ({
+		done: new Set(done),
+		skipped: new Set(skipped),
+		landed: new Set<string>()
+	});
+
+	it('keeps an accept the page data has not caught up with', () => {
+		const pass = fresh(['a']);
+		reconcilePassDone([{ id: 'a', status: 'pending' }], pass);
+		expect(pass.done.has('a')).toBe(true);
+	});
+
+	it('offers again an accepted edit that was reopened in another tab (#2375)', () => {
+		const pass = fresh(['a']);
+		reconcilePassDone([{ id: 'a', status: 'accepted' }], pass);
+		expect(pass.done.has('a')).toBe(true);
+		reconcilePassDone([{ id: 'a', status: 'pending' }], pass);
+		expect(pass.done.has('a')).toBe(false);
+	});
+
+	it('leaves skipped edits in done', () => {
+		const pass = fresh(['a'], ['a']);
+		reconcilePassDone([{ id: 'a', status: 'pending' }], pass);
+		expect(pass.done.has('a')).toBe(true);
+	});
+});
+
+describe('closedFollowUpNote', () => {
+	it('explains a withdrawn follow-up and one waiting on the edit it follows (#2374)', () => {
+		expect(closedFollowUpNote({ status: 'rejected', withdrawn: true })).toBe(
+			'Withdrawn when you put back the change it followed.'
+		);
+		expect(closedFollowUpNote({ status: 'rejected', followedNotAccepted: true })).toContain(
+			'Accept that change again to reopen this one.'
+		);
+		expect(closedFollowUpNote({ status: 'rejected' })).toBeNull();
+		expect(closedFollowUpNote({ status: 'pending', withdrawn: true })).toBeNull();
 	});
 });
 

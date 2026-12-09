@@ -177,6 +177,24 @@ describe('buildReviewReplyMessage for an edit of a pattern note', () => {
 		}
 	});
 
+	it('says a style-sheet spelling beats the regional one, only when there is a sheet (#2370)', () => {
+		const suggestion = {
+			original: 'gray',
+			replacement: 'grey',
+			ofNote: true,
+			reason: null,
+			status: 'pending' as const
+		};
+		const withSheet = buildReviewReplyMessage({
+			...base,
+			suggestion,
+			preferences: { ...NO_PREFERENCES, styleSheet: 'grey, not gray' }
+		});
+		expect(withSheet).toContain("use the style sheet's spelling");
+		const without = buildReviewReplyMessage({ ...base, suggestion, preferences: NO_PREFERENCES });
+		expect(without).not.toContain('style sheet');
+	});
+
 	it("quotes the note's opening comment, so an app's words cannot pose as the prompt", () => {
 		const message = buildReviewReplyMessage({
 			...base,

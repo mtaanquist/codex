@@ -1138,6 +1138,9 @@ export type SuggestionView = {
 	// A rejected follow-up an undo of the edit it follows took back, rather
 	// than one the writer turned down (see withdrawnFollowUp).
 	withdrawn?: true;
+	// A rejected follow-up the writer turned down that is not reopenable only
+	// because the edit it follows is not accepted (see followUpReopenable).
+	followedNotAccepted?: true;
 	createdAt: Date;
 	decidedAt: Date | null;
 };
@@ -1392,6 +1395,10 @@ export async function listSuggestions(
 		}
 		const isOwner = row.suggestion.authorUserId !== null;
 		const isAssistant = row.suggestion.assistant;
+		// A rejection that can be offered again, follow-ups aside.
+		const reopenableRejection =
+			row.suggestion.status === 'rejected' &&
+			(row.suggestion.appliedRevisionId !== null || row.suggestion.patternThreadId !== null);
 		const mine = viewer
 			? 'userId' in viewer
 				? row.suggestion.authorUserId === viewer.userId
@@ -1427,11 +1434,13 @@ export async function listSuggestions(
 			reopenable:
 				row.suggestion.status === 'accepted'
 					? row.suggestion.appliedRevisionId !== null
-					: row.suggestion.status === 'rejected' &&
-						(row.suggestion.appliedRevisionId !== null ||
-							row.suggestion.patternThreadId !== null) &&
-						followUpReopenable(row.suggestion, row.followedStatus),
+					: reopenableRejection && followUpReopenable(row.suggestion, row.followedStatus),
 			...(row.suggestion.withdrawnAt !== null ? { withdrawn: true as const } : {}),
+			...(reopenableRejection &&
+			row.suggestion.withdrawnAt === null &&
+			!followUpReopenable(row.suggestion, row.followedStatus)
+				? { followedNotAccepted: true as const }
+				: {}),
 			createdAt: row.suggestion.createdAt,
 			decidedAt: row.suggestion.decidedAt
 		};
@@ -1682,6 +1691,8 @@ export type OwnEditSummary = {
 	sceneTitle: string | null;
 	status: 'pending' | 'accepted' | 'rejected';
 	replacement: string;
+	// A rejected follow-up an undo took back (see withdrawnFollowUp).
+	withdrawn?: true;
 	createdAt: Date;
 	writerRepliedLast: boolean;
 };
@@ -1723,6 +1734,8 @@ export async function listOwnNotes(
 			sceneTitle: scenes.title,
 			status: reviewSuggestions.status,
 			replacement: reviewSuggestions.replacement,
+			proposedReplacement: reviewSuggestions.proposedReplacement,
+			withdrawnAt: reviewSuggestions.withdrawnAt,
 			createdAt: reviewSuggestions.createdAt
 		})
 		.from(reviewSuggestions)
@@ -1799,7 +1812,9 @@ export async function listOwnNotes(
 			sceneId: edit.sceneId,
 			sceneTitle: edit.sceneTitle,
 			status: edit.status,
-			replacement: clipped(edit.replacement, LISTED_TEXT),
+			// Once rejected, what was proposed, never the writer's wording.
+			replacement: clipped(shownReplacement(edit), LISTED_TEXT),
+			...(edit.withdrawnAt !== null ? { withdrawn: true as const } : {}),
 			createdAt: edit.createdAt,
 			writerRepliedLast: waiting.has(edit.id)
 		})),

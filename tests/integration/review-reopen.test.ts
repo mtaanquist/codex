@@ -593,6 +593,34 @@ describe('reopening an edit that was put back', () => {
 	});
 });
 
+describe('list_review_notes on loose edits (#2377)', () => {
+	it('lists what was proposed for a rejected loose edit, and flags a withdrawn one', async () => {
+		const reworded = await stage('quick', 'swift', true);
+		const withdrawn = await stage('lazy', 'sleepy', true);
+		// As an edit kept by Clear after its note was deleted, put back after an
+		// accept in the writer's own wording, might be left.
+		await db
+			.update(reviewSuggestions)
+			.set({ status: 'rejected', replacement: 'my own words', proposedReplacement: 'swift' })
+			.where(eq(reviewSuggestions.id, reworded));
+		await db
+			.update(reviewSuggestions)
+			.set({ status: 'rejected', withdrawnAt: new Date() })
+			.where(eq(reviewSuggestions.id, withdrawn));
+		const listed = (await listOwnNotes(db, storyId, { assistant: true })).edits.map((edit) => ({
+			id: edit.id,
+			replacement: edit.replacement,
+			withdrawn: edit.withdrawn
+		}));
+		expect(listed).toEqual(
+			expect.arrayContaining([
+				{ id: reworded, replacement: 'swift', withdrawn: undefined },
+				{ id: withdrawn, replacement: 'sleepy', withdrawn: true }
+			])
+		);
+	});
+});
+
 describe('follow-ups of an edit that was put back', () => {
 	async function followUp(follows: string, word: string, replacement: string) {
 		const start = (await sceneBody()).indexOf(word);
@@ -655,6 +683,43 @@ describe('follow-ups of an edit that was put back', () => {
 			accepted: 1,
 			rejected: 1,
 			withdrawn: 1
+		});
+	});
+
+	it('tells the review page why a closed follow-up offers no Reopen (#2374)', async () => {
+		const id = await accepted();
+		const withdrawn = await followUp(id, 'lazy', 'sleepy');
+		if (!withdrawn.ok) throw new Error(withdrawn.reason);
+		expect(await undo(id)).toMatchObject({ ok: true });
+		const flags = async (suggestionId: string) => {
+			const found = (await listSuggestions(db, storyId)).find((s) => s.id === suggestionId)!;
+			return {
+				reopenable: found.reopenable,
+				withdrawn: found.withdrawn,
+				followedNotAccepted: found.followedNotAccepted
+			};
+		};
+		expect(await flags(withdrawn.suggestionId)).toEqual({
+			reopenable: false,
+			withdrawn: true,
+			followedNotAccepted: undefined
+		});
+		// One the writer turned down waits on the edit it follows.
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
+		expect(await decideSuggestion(db, authorId, storyId, id, true)).toMatchObject({ ok: true });
+		const turnedDown = await followUp(id, 'brown', 'tan');
+		if (!turnedDown.ok) throw new Error(turnedDown.reason);
+		await decideSuggestion(db, authorId, storyId, turnedDown.suggestionId, false);
+		expect(await flags(turnedDown.suggestionId)).toEqual({
+			reopenable: true,
+			withdrawn: undefined,
+			followedNotAccepted: undefined
+		});
+		expect(await undo(id)).toMatchObject({ ok: true });
+		expect(await flags(turnedDown.suggestionId)).toEqual({
+			reopenable: false,
+			withdrawn: undefined,
+			followedNotAccepted: true
 		});
 	});
 

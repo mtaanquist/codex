@@ -110,7 +110,7 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'list_review_notes',
 		description:
-			'List the review notes you have left on a story: the comments and pattern notes you opened, each with how many of its edits are pending, accepted, rejected or withdrawn, and your other suggested edits with their status. writerRepliedLast marks a note where the writer wrote last and may be waiting for your answer. Use get_review_note to read one.',
+			'List the review notes you have left on a story: the comments and pattern notes you opened, each with how many of its edits are pending, accepted, rejected or withdrawn, and your other suggested edits with their status (withdrawn marks a follow-up an undo took back, not one the writer rejected). writerRepliedLast marks a note where the writer wrote last and may be waiting for your answer. Use get_review_note to read one.',
 		parameters: obj({ storyId: str('The story id.') }, ['storyId'])
 	},
 	{

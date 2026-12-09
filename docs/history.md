@@ -41,8 +41,41 @@ suggestions). Also: a second `reply_in_thread` in one in-app run is refused
 under the thread lock (#2368), the failure notice's "wording changed" is read
 from `revised_for_comment_id` so an earlier attempt's revision counts
 (#2369), a reply job that ends on an error a retry would repeat settles with
-its reason (#2367), and the story mode strip says the Assistant is answering
-in the review, linked there (#2366).
+its reason (#2367), the story mode strip says the Assistant is answering
+in the review, linked there (#2366), and a reply that may revise an edit
+gets `styleSheetOverrideLine` when the story has a style sheet, closing the
+gap #2370 left for this lane.
+
+Lows from staging review round 4 (2026-12-09,
+`fix/copyedit-round4-lows` into `staging/assistant-copyedit`, #2370 to
+#2377). The pattern pass's apply stage sends the language rule but not the
+style sheet, so one line (`styleSheetOverrideLine`) now says a style-sheet
+spelling the pattern names beats the regional spelling; the same gap in the
+review-reply turn is left to the lane reworking replies. A fact query label
+the model put in bold or italics is read (`QUERY_OPENING` takes the markers
+on both sides, paired or not, but a closing one only straight after the
+label, so emphasis opening the text stays). A queries-only pass is
+shown only the open queries as its earlier notes (any comment opening with
+"Query", wider than the labels, so a loosely labelled one still counts;
+`priorForPass`, applied
+before the notes budget and again in the builder), so a pending typo edit no
+longer keeps a query off that sentence; it is also no longer offered
+`propose_scene_split` or `suggest_entity`. The running-job label says "fact
+queries" like the checkbox. On the review page and in the guided pass, a
+withdrawn follow-up is marked Withdrawn with a line saying why, and a
+turned-down follow-up waiting on the edit it follows says to accept that edit
+again (a new `followedNotAccepted` flag on the listed suggestion, computed
+beside `reopenable` so the two cannot disagree); the MCP pass card no longer
+counts a withdrawn one as decided. A guided pass open in another tab no
+longer strands a reopened edit as Accepted: the pass remembers which of its
+accepts the page data has shown decided (`landed`) and drops an edit from
+`done` only when the data later shows it pending, so a reload still in flight
+from before the accept cannot requeue it (`reconcilePassDone`). Left over:
+when the reload after an accept fails, a reopen elsewhere before the next
+good reload still shows as Accepted until the pass is restarted. Undo and
+Reopen refusals on a review page card show on the card, not at the page top.
+`list_review_notes` lists what was proposed for a rejected loose edit, never
+the writer's wording, and flags a withdrawn one.
 
 Lows from staging review round 3 (2026-12-09,
 `fix/copyedit-round3-lows` into `staging/assistant-copyedit`, #2349 to

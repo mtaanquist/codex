@@ -38,6 +38,7 @@ import {
 	hasStyleSheet,
 	reviewPreferenceText,
 	styleSheetLine,
+	styleSheetOverrideLine,
 	withReason
 } from './preferences.ts';
 
@@ -170,7 +171,24 @@ const categoryLines = (
 export function queriesOnly(categories: ReviewCategory[]): boolean {
 	return categories.length === 1 && categories[0] === 'queries';
 }
-export const QUERIES_ONLY_WITHOUT: readonly string[] = ['suggest_edit', 'leave_pattern_note'];
+export const QUERIES_ONLY_WITHOUT: readonly string[] = [
+	'suggest_edit',
+	'leave_pattern_note',
+	'propose_scene_split',
+	'suggest_entity'
+];
+
+// The open notes a pass is told not to repeat. A queries-only pass sees only
+// the open queries: an edit or observation on a passage is no reason to skip
+// a fact query there. A comment counts as a query when it opens with the word,
+// wider than splitQuery's labels, so one the model labelled loosely ("Query:")
+// is still not raised again.
+const LOOSE_QUERY = /^[\s*_]*query\b/i;
+export function priorForPass(categories: ReviewCategory[], prior: PriorNote[]): PriorNote[] {
+	return queriesOnly(categories)
+		? prior.filter((note) => note.kind === 'comment' && LOOSE_QUERY.test(note.body))
+		: prior;
+}
 
 // The intro sentence for an exhaustive pass: a fixed line for the full copyedit,
 // otherwise the selected category labels joined into one phrase.
@@ -321,6 +339,7 @@ export function buildReviewMessage(
 	established = false
 ): string {
 	const { carryOn = false, turnedDown = [] } = followUp;
+	prior = priorForPass(categories, prior);
 	const title = (scene.title ?? '').trim();
 	const sparing = categories.length === 0;
 	const wording = readsWording(categories);
@@ -1099,6 +1118,8 @@ export function buildPatternApplyMessage(
 	];
 	const rule = languageRule(language);
 	if (rule) lines.push(rule);
+	const sheet = styleSheetOverrideLine(preferences);
+	if (sheet) lines.push(sheet);
 	const style = houseStyleLine(preferences, 'write');
 	if (style) lines.push(style);
 	const limits = contentLimitsLine(preferences, 'write');
