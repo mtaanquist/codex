@@ -539,6 +539,7 @@ describe('the style sheet', () => {
 		const line = 'for the words it lists it overrides the regional spelling';
 		const text = buildRereadMessage({ ...reread, preferences: prefs({ styleSheet: 'grey' }) });
 		expect(text).toContain(line);
+		expect(text).toContain("If the pattern note is about a spelling from the writer's style sheet");
 		expect(text.indexOf(line)).toBeGreaterThan(text.indexOf('American English'));
 		expect(buildRereadMessage({ ...reread, preferences: NO_PREFERENCES })).not.toContain(line);
 	});

@@ -43,7 +43,7 @@ describe('editExcerpt (#2387)', () => {
 	it('says the passage is gone rather than quoting the scene opening', () => {
 		const excerpt = editExcerpt(body, { anchor: null, position: null });
 		expect(excerpt).not.toContain('aaaa');
-		expect(excerpt).toContain('can no longer be found');
+		expect(excerpt).toBe('(The passage can no longer be found in the scene.)');
 	});
 });
 

@@ -35,6 +35,11 @@ still waiting on it has wording the writer typed (`followUpWithDraft`); a
 note on the card was the alternative, but a confirmation is what the design
 system names for an irreversible step and it costs nothing when there is no
 draft. Text typed in a follow-up's reply box is not covered by the prompt.
+The PR review (#2391) had a posted reply keep only the text typed after it,
+name "the pattern note" in the reread's override line, and drop the guess at
+why a lost edit's passage is gone. CI found the reply box's live status
+region gave the side panel a second `role="status"`, so the failure line is
+now an alert that renders only when there is a failure.
 
 Each pattern-note edit gets its own discussion thread, staging review round
 4 (2026-12-09, `fix/edit-discussion-threads` into `staging/assistant-copyedit`,

@@ -89,8 +89,8 @@
 			// Said under the box, so it is not handed to the page as well.
 			failure = replyFailure(result);
 			if (failure) return;
-			// Typing added while it was sent stays.
-			if (replyText === sent) replyText = '';
+			// Only typing added while it was sent stays.
+			replyText = replyText.startsWith(sent) ? replyText.slice(sent.length).trimStart() : replyText;
 			await update({ reset: false });
 			const threadId = threadIdFromResult(result);
 			if (assistantAnswers && threadId) void triggerAssistant(threadId);
@@ -116,4 +116,6 @@
 		<Icon name="reply" size={15} />
 	</button>
 </form>
-<FormStatus error={failure} live />
+<!-- Only while there is something to say: an idle reply box adds no status
+     region to the panel. The alert is read out when it appears. -->
+{#if failure}<FormStatus error={failure} block />{/if}

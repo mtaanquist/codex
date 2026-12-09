@@ -796,7 +796,9 @@ export function buildRereadMessage(input: {
 		`You are re-reading a passage of the scene "${title}" (id: ${input.sceneId}) after a fix from one of your pattern notes was accepted.`,
 		...[
 			languageRule(input.language ?? NO_LANGUAGE),
-			styleSheetOverrideLine(input.preferences ?? NO_PREFERENCES),
+			// The sheet itself stays out to keep the reread small; the note names
+			// a sheet spelling when that is what it fixes.
+			styleSheetOverrideLine(input.preferences ?? NO_PREFERENCES, 'the pattern note'),
 			// The follow-up it may stage is new text, so it keeps to the house style.
 			houseStyleLine(input.preferences ?? NO_PREFERENCES, 'write'),
 			contentLimitsLine(input.preferences ?? NO_PREFERENCES, 'write')
