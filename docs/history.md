@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Lows from staging review round 3 (2026-12-09,
+`fix/copyedit-round3-lows` into `staging/assistant-copyedit`, #2349 to
+#2355). A check now drops first-person narration too when point-of-view
+slips are left alone: a narrator who knows another character's thoughts is
+such a slip, so the check would have been told both to flag it and to leave
+it. The style sheet field lost its maxlength, which cut a long paste in
+silence; the server already refuses an over-long sheet and the field keeps
+the text, and the hint now counts the characters used, measured as the
+server measures them. No new counter primitive was added; the count sits in
+the field's hint. The review window mentions the cross-scene pass only above
+scene level (a chapter of one scene still mentions it; the window does not
+know the count). Staging a follow-up now takes KEY SHARE on the followed
+edit before its insert takes the pattern note's foreign-key lock, the order
+Clear review notes locks them in; the lock-order test gained a "stage a
+follow-up" step, which found the cycle before the fix. A reopen now checks
+for an overlapping waiting edit inside its transaction under the scene's
+revision lock (the one staging, accepting and saving take), against the
+body read under it. `get_review_note` marks a withdrawn follow-up with
+`withdrawn: true` (the flag sits on `SuggestionView`, from
+`listSuggestions`), and `list_review_notes` counts withdrawn follow-ups apart
+from rejected ones. A reopen whose scene went to the trash while it waited
+for the lock is refused.
+
 Review-thread replies, staging review round 3 (2026-12-09,
 `fix/copyedit-round3-replies` into `staging/assistant-copyedit`, #2345 to
 #2348, #2361). The Assistant never answered a reply on its own standalone edit:

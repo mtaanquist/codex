@@ -69,14 +69,16 @@ export function houseStyleLine(
 	// to flag what strays from it, a model flags every chapter of a story that
 	// moves between first and third person. Writing still keeps to the text's
 	// own narration.
-	// A check also drops the tense whose slips the writer left alone, and third
-	// limited when they left point-of-view slips (head-hopping) alone, or it
-	// would be told both to flag them and to leave them.
+	// A check also drops the tense whose slips the writer left alone, and first
+	// person or third limited when they left point-of-view slips (head-hopping, a
+	// narrator who knows another character's thoughts) alone, or it would be told
+	// both to flag them and to leave them.
 	const style = { ...setting.houseStyle };
 	if (mode === 'check') {
 		if (
 			style.narration === 'other' ||
-			(style.narration === 'third-limited' && !checks(setting, 'pointOfViewSlips'))
+			((style.narration === 'first' || style.narration === 'third-limited') &&
+				!checks(setting, 'pointOfViewSlips'))
 		)
 			style.narration = null;
 		if (!checks(setting, 'tenseSlips')) style.tense = null;

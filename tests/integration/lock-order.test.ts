@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -824,6 +824,30 @@ const OPS: Op[] = [
 				.where(eq(reviewSuggestions.id, S.followUpB));
 		},
 		run: async (db) => ok(await reopenRejectedSuggestion(db, S.user, S.story, S.followUpB))
+	},
+	{
+		// A re-read of the pass edit staging its follow-up on the pattern note:
+		// locks the edit before the note thread, as clearing the notes does.
+		name: 'stage a follow-up',
+		prepare: async () => {
+			await seedPassEdits();
+			await db
+				.update(reviewSuggestions)
+				.set({ status: 'rejected', withdrawnAt: new Date() })
+				.where(inArray(reviewSuggestions.id, [S.followUpA, S.followUpB]));
+		},
+		run: async (db) =>
+			ok(
+				await createSuggestion(db, {
+					storyId: S.story,
+					sceneId: S.D,
+					author: { assistant: true },
+					range: { start: 0, end: 'Aldric'.length },
+					replacement: 'He',
+					patternThreadId: S.passNote,
+					followsSuggestionId: S.passEdit
+				})
+			)
 	},
 	{
 		// Locks the edit, then the note thread it is discussed in.

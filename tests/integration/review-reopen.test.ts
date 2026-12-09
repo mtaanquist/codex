@@ -39,6 +39,7 @@ const {
 	decideSuggestion,
 	followUpExists,
 	getOwnNote,
+	listOwnNotes,
 	listSuggestions,
 	placeAcceptedEdit,
 	reopenRejectedSuggestion,
@@ -546,6 +547,50 @@ describe('reopening an edit that was put back', () => {
 		await stage('lazy', 'sleepy');
 		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
 	});
+
+	it('refuses a reopen when the scene goes to the trash while it waits', async () => {
+		const id = await stage('quick', 'swift');
+		await decideSuggestion(db, authorId, storyId, id, false);
+		const holder = await pool.connect();
+		try {
+			await holder.query('begin');
+			await holder.query('select id from scenes where id = $1 for update', [sceneId]);
+			const reopen = reopenRejectedSuggestion(db, authorId, storyId, id);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await holder.query('update scenes set deleted_at = now() where id = $1', [sceneId]);
+			await holder.query('commit');
+			expect(await reopen).toEqual({ ok: false, reason: SCENE_IN_TRASH });
+		} finally {
+			holder.release();
+		}
+		expect((await row(id)).status).toBe('rejected');
+	});
+
+	it('reopens only one of two overlapping edits reopened at once', async () => {
+		const first = await stage('quick brown', 'swift tan');
+		const second = await stage('brown', 'tan');
+		await decideSuggestion(db, authorId, storyId, first, false);
+		await decideSuggestion(db, authorId, storyId, second, false);
+		// Two tabs reopen at the same moment, while a save holds the scene.
+		const holder = await pool.connect();
+		try {
+			await holder.query('begin');
+			await holder.query('select id from scenes where id = $1 for update', [sceneId]);
+			const both = Promise.all([
+				reopenRejectedSuggestion(db, authorId, storyId, first),
+				reopenRejectedSuggestion(db, authorId, storyId, second)
+			]);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await holder.query('commit');
+			const results = await both;
+			expect(results.filter((r) => r.ok)).toHaveLength(1);
+			expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, reason: REOPEN_OVERLAPS }]);
+		} finally {
+			holder.release();
+		}
+		const statuses = [(await row(first)).status, (await row(second)).status].sort();
+		expect(statuses).toEqual(['pending', 'rejected']);
+	});
 });
 
 describe('follow-ups of an edit that was put back', () => {
@@ -571,6 +616,45 @@ describe('follow-ups of an edit that was put back', () => {
 			status: 'rejected',
 			decidedByUserId: authorId,
 			withdrawnAt: expect.any(Date)
+		});
+	});
+
+	it('tells the Assistant reading its note back which follow-ups were withdrawn', async () => {
+		const id = await accepted();
+		const withdrawn = await followUp(id, 'lazy', 'sleepy');
+		if (!withdrawn.ok) throw new Error(withdrawn.reason);
+		expect(await undo(id)).toMatchObject({ ok: true });
+		const note = (await row(id)).patternThreadId!;
+		const read = async () =>
+			(await getOwnNote(db, storyId, { assistant: true }, note))!.edits.map((edit) => ({
+				id: edit.id,
+				status: edit.status,
+				withdrawn: edit.withdrawn
+			}));
+		expect(await read()).toEqual(
+			expect.arrayContaining([
+				{ id: withdrawn.suggestionId, status: 'rejected', withdrawn: true },
+				{ id, status: 'rejected', withdrawn: undefined }
+			])
+		);
+		// One the writer turned down themselves carries no flag.
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toEqual({ ok: true });
+		expect(await decideSuggestion(db, authorId, storyId, id, true)).toMatchObject({ ok: true });
+		const turnedDown = await followUp(id, 'brown', 'tan');
+		if (!turnedDown.ok) throw new Error(turnedDown.reason);
+		await decideSuggestion(db, authorId, storyId, turnedDown.suggestionId, false);
+		expect(await read()).toContainEqual({
+			id: turnedDown.suggestionId,
+			status: 'rejected',
+			withdrawn: undefined
+		});
+		// The listing counts the withdrawn one apart from the writer's rejections.
+		const listed = await listOwnNotes(db, storyId, { assistant: true });
+		expect(listed.notes.find((entry) => entry.id === note)?.edits).toEqual({
+			pending: 0,
+			accepted: 1,
+			rejected: 1,
+			withdrawn: 1
 		});
 	});
 
