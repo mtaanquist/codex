@@ -77,6 +77,10 @@ describe('what a prompt says', () => {
 				`The universe id is ${UNIVERSE}; pass it as universeId on every call.`
 			);
 			expect(text).toContain('get_scene');
+			// A client has no focus book: it names the book itself.
+			expect(text).toContain(
+				"pass its id as storyId to get_entity, so a character's arc covers only the books up to it, and as beforeStoryId to search_passages"
+			);
 			const stages = text.includes("You cannot change the writer's text.");
 			const replies = text.includes('Nothing you write here is put into Codex');
 			expect(stages || replies).toBe(true);

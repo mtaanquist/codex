@@ -34,6 +34,7 @@ import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { listUniverseNotes } from '#lib/server/notes';
 import type { EntityKind } from '#lib/components/EntityEditor.svelte';
 import { formText } from '#lib/server/validation';
+import { storyReadingOrder } from '#lib/server/series';
 
 type StoryBoardRow = {
 	id: string;
@@ -59,7 +60,7 @@ async function loadStoryBoard(universeId: string): Promise<StoryBoardRow[]> {
 		left join scenes s on s.story_id = st.id and s.deleted_at is null
 		where st.universe_id = ${universeId} and st.deleted_at is null
 		group by st.id
-		order by st.position_in_series asc nulls last, st.created_at asc
+		order by ${storyReadingOrder('st')}
 	`);
 	return result.rows.map((row) => {
 		const r = row as {

@@ -34,6 +34,70 @@ import {
 import { pickableFandom, setUniverseFandom, universeFandom } from '#lib/server/tags';
 import { embeddingsSettings } from '#lib/server/llm/embeddings';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
+import {
+	createSeries,
+	deleteSeries,
+	listSeries,
+	reorderSeries,
+	setStorySeries,
+	STORY_MOVED,
+	updateSeries
+} from '#lib/server/series';
+import { series, stories } from '#lib/server/db/schema';
+import { and, asc, eq, isNull } from 'drizzle-orm';
+
+// The universe's live stories in no series, oldest first: the ones a series
+// can take in, and the list shown after the series.
+async function storiesOutsideSeries(universeId: string) {
+	return db
+		.select({ id: stories.id, slug: stories.slug, title: stories.title })
+		.from(stories)
+		.where(
+			and(eq(stories.universeId, universeId), isNull(stories.deletedAt), isNull(stories.seriesId))
+		)
+		.orderBy(asc(stories.createdAt), asc(stories.id));
+}
+
+// A form's series id when it names one of this universe's series, else null.
+// The series module checks the owner; this keeps each page to its own universe.
+async function seriesHere(
+	data: FormData,
+	universeId: string,
+	field = 'seriesId'
+): Promise<string | null> {
+	const id = formText(data, field);
+	if (!isUuid(id)) return null;
+	const [row] = await db
+		.select({ id: series.id })
+		.from(series)
+		.where(and(eq(series.id, id), eq(series.universeId, universeId)));
+	return row?.id ?? null;
+}
+
+// Same for a story id: one of this universe's stories.
+// With live, a story in the trash reads as gone: Add offers only live
+// stories, so a page that still lists one trashed since cannot add it.
+async function storyHere(
+	data: FormData,
+	universeId: string,
+	options: { live?: boolean } = {}
+): Promise<string | null> {
+	const id = formText(data, 'storyId');
+	if (!isUuid(id)) return null;
+	const [row] = await db
+		.select({ id: stories.id })
+		.from(stories)
+		.where(
+			and(
+				eq(stories.id, id),
+				eq(stories.universeId, universeId),
+				options.live ? isNull(stories.deletedAt) : undefined
+			)
+		);
+	return row?.id ?? null;
+}
+
+const SERIES_GONE = 'That series is no longer there.';
 
 // The universe's search index, while embeddings are ready (which needs the
 // Assistant on). Null when they are not, or when the writer has no story with
@@ -141,6 +205,14 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		trashDays: UNIVERSE_TRASH_DAYS,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
 		searchIndex: searchIndexShown,
+		// Details lists the series and the stories outside them; the
+		// standalone-stories universe has no Series block.
+		...(params.section === undefined && !universe.standalone
+			? {
+					series: await listSeries(db, universe.id),
+					looseStories: await storiesOutsideSeries(universe.id)
+				}
+			: { series: [], looseStories: [] }),
 		exports: await listUserExports(db, locals.user!.id, {
 			scope: 'universe',
 			targetId: universe.id
@@ -149,6 +221,94 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 };
 
 export const actions: Actions = {
+	createSeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const result = await createSeries(db, locals.user!.id, universe.id, {
+			title: formText(data, 'title'),
+			descriptionMd: formText(data, 'description')
+		});
+		if (!result) error(404, 'Not found');
+		if (!result.ok) return fail(400, { action: 'series', message: result.reason });
+		return { action: 'series', created: result.id };
+	},
+	updateSeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const seriesId = await seriesHere(data, universe.id);
+		const result = seriesId
+			? await updateSeries(db, locals.user!.id, seriesId, {
+					title: formText(data, 'title'),
+					descriptionMd: formText(data, 'description')
+				})
+			: null;
+		if (!result) return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
+		if (!result.ok) return fail(400, { action: 'series', seriesId, message: result.reason });
+		return { action: 'series', seriesId, saved: true };
+	},
+	deleteSeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const seriesId = await seriesHere(await request.formData(), universe.id);
+		if (!seriesId || !(await deleteSeries(db, locals.user!.id, seriesId))) {
+			return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
+		}
+		return { action: 'series', deleted: true };
+	},
+	// Adds a story to a series, or with an empty seriesId takes it out.
+	setStorySeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const leaving = formText(data, 'seriesId') === '';
+		const seriesId = leaving ? null : await seriesHere(data, universe.id);
+		if (!leaving && !seriesId) {
+			return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
+		}
+		// Removing posts the series it came from, so a refusal shows in its card,
+		// and the story only leaves if it is still in that series. Adding only
+		// offers stories in no series, so it only adds one that still is in none.
+		const shownFor = leaving ? await seriesHere(data, universe.id, 'fromSeriesId') : seriesId;
+		const guarded = !leaving || formText(data, 'fromSeriesId') !== '';
+		if (guarded && !shownFor) {
+			return fail(409, { action: 'series', seriesId: null, message: STORY_MOVED });
+		}
+		const storyId = await storyHere(data, universe.id, { live: !leaving });
+		const result = storyId
+			? await setStorySeries(
+					db,
+					locals.user!.id,
+					storyId,
+					seriesId,
+					guarded ? { from: leaving ? shownFor : null } : {}
+				)
+			: null;
+		if (!result) {
+			return fail(404, {
+				action: 'series',
+				seriesId: shownFor,
+				message: 'That story is no longer there.'
+			});
+		}
+		if (!result.ok) {
+			// A story moved in another tab gets 409, so the page reloads its list.
+			const status = result.reason === STORY_MOVED ? 409 : 400;
+			return fail(status, { action: 'series', seriesId: shownFor, message: result.reason });
+		}
+		return { action: 'series', seriesId, saved: true };
+	},
+	// The series' stories in their new reading order, one storyId field each.
+	reorderSeries: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const seriesId = await seriesHere(data, universe.id);
+		const storyIds = data.getAll('storyId').map(String);
+		if (storyIds.some((id) => !isUuid(id))) {
+			return fail(400, { action: 'series', seriesId, message: 'Could not read the new order.' });
+		}
+		const result = seriesId ? await reorderSeries(db, locals.user!.id, seriesId, storyIds) : null;
+		if (!result) return fail(404, { action: 'series', seriesId, message: SERIES_GONE });
+		if (!result.ok) return fail(409, { action: 'series', seriesId, message: result.reason });
+		return { action: 'series', seriesId, saved: true };
+	},
 	requestExport: async ({ params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
 		if (!exportLimit(locals.user!.id).allowed) {

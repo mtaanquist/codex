@@ -14,6 +14,7 @@ import {
 import { buildEpub } from './epub.ts';
 import { reviewLoader } from './export-reviews.ts';
 import { storyPageSetup } from './page-setup.ts';
+import { storySeriesPlace } from './series.ts';
 import { uploadZip, type ZipArchive } from './zip-stream.ts';
 
 // User-requested exports (account, story, or universe archive, or a story
@@ -173,7 +174,11 @@ export async function runUserExport(
 						)
 					: await buildStoryZip(
 							story,
-							{ ...content, drafts: await gatherDrafts(db, story.id) },
+							{
+								...content,
+								drafts: await gatherDrafts(db, story.id),
+								series: await storySeriesPlace(db, story.id)
+							},
 							loadAssets
 						);
 		}

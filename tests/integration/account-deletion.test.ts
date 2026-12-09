@@ -196,6 +196,47 @@ afterAll(async () => {
 });
 
 describe('purgeAccount', () => {
+	it('waits for a universe added at the same time and removes it too', async () => {
+		const victim = await makeUser('late-universe@example.com');
+		const client = await pool.connect();
+		try {
+			await client.query('begin');
+			await client.query(`insert into universes (owner_id, name) values ($1, 'Late')`, [victim]);
+			const purge = purgeAccount(db, victim, stubStore);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await client.query('commit');
+			await purge;
+		} finally {
+			client.release();
+		}
+		expect(await db.select().from(users).where(eq(users.id, victim))).toEqual([]);
+		expect(await db.select().from(universes).where(eq(universes.ownerId, victim))).toEqual([]);
+	});
+
+	it('waits for a story added at the same time and removes it too', async () => {
+		const victim = await makeUser('late@example.com');
+		const [universe] = await db
+			.insert(universes)
+			.values({ ownerId: victim, name: 'U' })
+			.returning();
+		const client = await pool.connect();
+		try {
+			await client.query('begin');
+			await client.query(
+				`insert into stories (universe_id, owner_id, title, slug) values ($1, $2, 'Late', 'late')`,
+				[universe.id, victim]
+			);
+			const purge = purgeAccount(db, victim, stubStore);
+			// Give the purge time to reach the universe row before the story commits.
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await client.query('commit');
+			await purge;
+		} finally {
+			client.release();
+		}
+		expect(await db.select().from(users).where(eq(users.id, victim))).toEqual([]);
+	});
+
 	it('erases everything the account owns and leaves other accounts intact', async () => {
 		const victim = await makeUser('victim@example.com');
 		const bystander = await makeUser('bystander@example.com');

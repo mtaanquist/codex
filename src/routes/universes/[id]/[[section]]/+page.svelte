@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { withQuery } from '#lib/href';
 	import type { ResolvedPathname } from '$app/types';
-	import { confirmSubmit } from '#lib/confirm.svelte';
+	import { askConfirm, confirmSubmit } from '#lib/confirm.svelte';
+	import type { SubmitFunction } from '$app/forms';
+	import NewMenu from '#lib/components/NewMenu.svelte';
+	import { bookLabel, movedOrder } from '#lib/series';
 	import { beforeNavigate, invalidateAll, refreshAll } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
@@ -138,6 +141,121 @@
 		const to = index + direction;
 		if (to < 0 || to >= drafts.length) return;
 		[drafts[index], drafts[to]] = [drafts[to], drafts[index]];
+	}
+
+	// The Series block: which series has its edit form open, and the new one.
+	let editingSeries = $state<string | null>(null);
+	let creatingSeries = $state(false);
+	// A refusal shows by the series it was about, or above the list when that
+	// series is gone or the refusal was about making one.
+	const seriesFailure = $derived(
+		form?.action === 'series' && 'message' in form && form.message
+			? { seriesId: ('seriesId' in form ? form.seriesId : null) ?? null, message: form.message }
+			: null
+	);
+	const seriesErrorFor = (id: string) =>
+		seriesFailure?.seriesId === id ? seriesFailure.message : null;
+	const seriesErrorAbove = $derived(
+		seriesFailure && !data.series.some((item) => item.id === seriesFailure.seriesId)
+			? seriesFailure.message
+			: null
+	);
+
+	const SERIES_SECTION = '#series-heading';
+	const seriesHeading = (id: string) => `#series-${id}`;
+	const editButton = (id: string) => `[data-series-edit="${id}"]`;
+	const addPicker = (id: string) => `[data-series-add="${id}"]`;
+	const NEW_SERIES = '[data-series-new] button';
+	const NEW_SERIES_NOTE = 'A series holds stories from this universe in reading order.';
+
+	// Hands focus on once the list has re-rendered: to the first candidate on
+	// the page and enabled, else the section heading, which is always there,
+	// so focus never falls to the page body (a series may have gone meanwhile).
+	async function focusAfterReload(...candidates: string[]) {
+		await tick();
+		for (const selector of [...candidates, SERIES_SECTION]) {
+			const el = document.querySelector<HTMLElement>(selector);
+			if (el && !(el as HTMLButtonElement).disabled) {
+				el.focus();
+				return;
+			}
+		}
+	}
+
+	// Every series form is enhanced. Its reload goes through reloadKeepingTyped
+	// so typing in the autosaving Details form survives it; a refusal because
+	// the series changed or went away reloads the list too. Then `after` closes
+	// what the action finished and names where focus goes, in order of choice.
+	function seriesSubmit(
+		after: (ok: boolean, data: Record<string, unknown> | undefined) => string[]
+	): SubmitFunction {
+		return ({ formElement }) =>
+			async ({ result, update }) => {
+				const ok = result.type === 'success';
+				await reloadKeepingTyped(() => update(), ok ? formElement : undefined);
+				if (result.type === 'failure' && (result.status === 404 || result.status === 409)) {
+					await reloadKeepingTyped(invalidateAll);
+				}
+				// A series deleted elsewhere takes its open edit form with it.
+				if (editingSeries && !data.series.some((item) => item.id === editingSeries)) {
+					editingSeries = null;
+				}
+				await focusAfterReload(...after(ok, 'data' in result ? result.data : undefined));
+			};
+	}
+
+	function closeCreate() {
+		creatingSeries = false;
+		focusAfterReload(NEW_SERIES);
+	}
+
+	function closeEdit(id: string) {
+		editingSeries = null;
+		focusAfterReload(editButton(id), seriesHeading(id));
+	}
+
+	const createSubmit = seriesSubmit((ok, result) => {
+		if (!ok) return ['#series-new-title'];
+		creatingSeries = false;
+		return typeof result?.created === 'string' ? [seriesHeading(result.created)] : [];
+	});
+
+	const editSubmit = (id: string) =>
+		seriesSubmit((ok) => {
+			if (ok) editingSeries = null;
+			return [`#series-title-${id}`, editButton(id), seriesHeading(id)];
+		});
+
+	// A move puts focus back on the moved story's button, or its other one
+	// when that end is reached.
+	function moveSubmit(seriesId: string, storyId: string, direction: 'up' | 'down') {
+		const other = direction === 'up' ? 'down' : 'up';
+		return seriesSubmit(() => [
+			`[data-move="${storyId}:${direction}"]`,
+			`[data-move="${storyId}:${other}"]`,
+			seriesHeading(seriesId)
+		]);
+	}
+
+	// Adding or removing a story: back to the series' Add picker, or its
+	// heading once there is nothing left to add.
+	const addOrRemoveSubmit = (id: string) => seriesSubmit(() => [addPicker(id), seriesHeading(id)]);
+
+	function deleteSubmit(id: string, title: string): SubmitFunction {
+		const submit = seriesSubmit(() => [editButton(id)]);
+		return async (input) => {
+			const ok = await askConfirm({
+				title: `Delete the series "${title}"?`,
+				body: 'Its stories stay in this universe, outside any series.',
+				confirmLabel: 'Delete series',
+				danger: true
+			});
+			if (!ok) {
+				input.cancel();
+				return;
+			}
+			return submit(input);
+		};
 	}
 
 	// The history filters work over the loaded rows.
@@ -410,6 +528,270 @@
 				</div>
 			</form>
 		</div>
+
+		<!-- The standalone-stories universe holds no series. -->
+		{#if !data.universe.standalone}
+			<div class="admin-block" id="series">
+				<div class="admin-block-head">
+					<div>
+						<h2 class="admin-block-title" id="series-heading" tabindex="-1">
+							Series <HelpLink topic="series" label="series" />
+						</h2>
+						<p class="admin-block-sub">
+							Group stories into a series to give them a reading order, such as the books of a
+							trilogy. A story can be in one series at a time.
+						</p>
+					</div>
+					<span data-series-new>
+						<NewMenu
+							label="New series"
+							items={[{ label: 'New series', onSelect: () => (creatingSeries = true) }]}
+							note={NEW_SERIES_NOTE}
+						/>
+					</span>
+				</div>
+				<FormStatus live error={seriesErrorAbove} />
+				{#if creatingSeries}
+					<form
+						class="admin-card series-card"
+						method="POST"
+						action="?/createSeries"
+						use:enhance={createSubmit}
+					>
+						<div class="field">
+							<label for="series-new-title">Series title</label>
+							<!-- svelte-ignore a11y_autofocus (the field only appears on the menu pick) -->
+							<input
+								id="series-new-title"
+								class="input"
+								type="text"
+								name="title"
+								required
+								autofocus
+								onkeydown={(e) => {
+									if (e.key === 'Escape') closeCreate();
+								}}
+							/>
+						</div>
+						<div class="row-actions">
+							<button class="btn btn-primary btn-sm" type="submit">Create series</button>
+							<button class="btn btn-ghost btn-sm" type="button" onclick={closeCreate}>
+								Cancel
+							</button>
+						</div>
+					</form>
+				{/if}
+				{#if data.series.length === 0 && !creatingSeries}
+					<!-- The one variant: an empty collection repeats its header's menu. -->
+					<div class="collection-empty">
+						<p class="collection-empty-text">
+							No series yet. A series puts stories from this universe in reading order, such as the
+							books of a trilogy.
+						</p>
+						<span data-series-new>
+							<NewMenu
+								label="New series"
+								variant="primary"
+								size="md"
+								align="start"
+								items={[{ label: 'New series', onSelect: () => (creatingSeries = true) }]}
+								note={NEW_SERIES_NOTE}
+							/>
+						</span>
+					</div>
+				{/if}
+				{#each data.series as item (item.id)}
+					{@const ids = item.stories.map((story) => story.id)}
+					<div class="admin-card series-card">
+						{#if editingSeries === item.id}
+							<form method="POST" action="?/updateSeries" use:enhance={editSubmit(item.id)}>
+								<input type="hidden" name="seriesId" value={item.id} />
+								<div class="field">
+									<label for="series-title-{item.id}">Title</label>
+									<!-- svelte-ignore a11y_autofocus (the field only appears on the Edit click) -->
+									<input
+										id="series-title-{item.id}"
+										class="input"
+										type="text"
+										name="title"
+										value={item.title}
+										required
+										autofocus
+										onkeydown={(e) => {
+											if (e.key === 'Escape') closeEdit(item.id);
+										}}
+									/>
+								</div>
+								<div class="field">
+									<label for="series-description-{item.id}">Description</label>
+									<textarea
+										id="series-description-{item.id}"
+										class="input"
+										name="description"
+										rows="3"
+										value={item.descriptionMd ?? ''}></textarea>
+									<span class="field-hint">
+										Markdown is fine. Shown on the series' public page once a story in it is public.
+										Images in it do not show to readers.
+									</span>
+								</div>
+								<div class="row-actions">
+									<button class="btn btn-primary btn-sm" type="submit">Save series</button>
+									<button
+										class="btn btn-ghost btn-sm"
+										type="button"
+										onclick={() => closeEdit(item.id)}
+									>
+										Cancel
+									</button>
+								</div>
+							</form>
+						{:else}
+							<div class="series-head">
+								<div class="list-main">
+									<h3 class="series-title" id="series-{item.id}" tabindex="-1">{item.title}</h3>
+									{#if item.descriptionMd}
+										<p class="list-sub series-description">{item.descriptionMd}</p>
+									{/if}
+								</div>
+								<div class="list-actions">
+									<button
+										class="btn btn-ghost btn-sm"
+										type="button"
+										aria-label="Edit {item.title}"
+										data-series-edit={item.id}
+										onclick={() => (editingSeries = item.id)}
+									>
+										Edit
+									</button>
+									<form
+										method="POST"
+										action="?/deleteSeries"
+										use:enhance={deleteSubmit(item.id, item.title)}
+									>
+										<input type="hidden" name="seriesId" value={item.id} />
+										<button
+											class="btn btn-ghost btn-sm"
+											type="submit"
+											aria-label="Delete {item.title}"
+										>
+											Delete
+										</button>
+									</form>
+								</div>
+							</div>
+						{/if}
+						{#if item.stories.length === 0}
+							<p class="field-hint">No stories in this series yet. Add one below.</p>
+						{:else}
+							<ol class="series-stories" aria-label="Reading order of {item.title}">
+								{#each item.stories as story, index (story.id)}
+									<li class="list-row">
+										<span class="series-move">
+											<form
+												method="POST"
+												action="?/reorderSeries"
+												use:enhance={moveSubmit(item.id, story.id, 'up')}
+											>
+												<input type="hidden" name="seriesId" value={item.id} />
+												{#each movedOrder(ids, index, -1) as id (id)}
+													<input type="hidden" name="storyId" value={id} />
+												{/each}
+												<button
+													class="icon-btn sm turn-up"
+													type="submit"
+													title="Move up"
+													aria-label="Move {story.title} up"
+													data-move="{story.id}:up"
+													disabled={index === 0}
+												>
+													<Icon name="chevron" size={12} />
+												</button>
+											</form>
+											<form
+												method="POST"
+												action="?/reorderSeries"
+												use:enhance={moveSubmit(item.id, story.id, 'down')}
+											>
+												<input type="hidden" name="seriesId" value={item.id} />
+												{#each movedOrder(ids, index, 1) as id (id)}
+													<input type="hidden" name="storyId" value={id} />
+												{/each}
+												<button
+													class="icon-btn sm turn-down"
+													type="submit"
+													title="Move down"
+													aria-label="Move {story.title} down"
+													data-move="{story.id}:down"
+													disabled={index === item.stories.length - 1}
+												>
+													<Icon name="chevron" size={12} />
+												</button>
+											</form>
+										</span>
+										<div class="list-main">
+											<div class="list-title">
+												<a href={resolve('/stories/[id]', { id: story.slug })}>{story.title}</a>
+											</div>
+											<div class="list-sub">{bookLabel(story.number, item.title)}</div>
+										</div>
+										<form
+											method="POST"
+											action="?/setStorySeries"
+											use:enhance={addOrRemoveSubmit(item.id)}
+										>
+											<input type="hidden" name="storyId" value={story.id} />
+											<input type="hidden" name="seriesId" value="" />
+											<!-- Which card shows a refusal. -->
+											<input type="hidden" name="fromSeriesId" value={item.id} />
+											<button
+												class="btn btn-ghost btn-sm"
+												type="submit"
+												aria-label="Remove {story.title} from {item.title}"
+											>
+												Remove
+											</button>
+										</form>
+									</li>
+								{/each}
+							</ol>
+						{/if}
+						{#if data.looseStories.length > 0}
+							<form
+								class="series-add"
+								method="POST"
+								action="?/setStorySeries"
+								use:enhance={addOrRemoveSubmit(item.id)}
+							>
+								<input type="hidden" name="seriesId" value={item.id} />
+								<select
+									class="select"
+									name="storyId"
+									aria-label="Story to add to {item.title}"
+									data-series-add={item.id}
+								>
+									{#each data.looseStories as story (story.id)}
+										<option value={story.id}>{story.title}</option>
+									{/each}
+								</select>
+								<button class="btn btn-secondary btn-sm" type="submit">Add to series</button>
+							</form>
+						{/if}
+						<FormStatus live error={seriesErrorFor(item.id)} />
+					</div>
+				{/each}
+				{#if data.series.length > 0 && data.looseStories.length > 0}
+					<h3 class="series-loose-title">Not in a series</h3>
+					<ul class="series-loose">
+						{#each data.looseStories as story (story.id)}
+							<li>
+								<a href={resolve('/stories/[id]', { id: story.slug })}>{story.title}</a>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
+		{/if}
 
 		<div class="admin-block">
 			<div class="admin-block-head">
@@ -829,16 +1211,68 @@
 <ImportStoryModal universe={importFor} onClose={() => (importFor = null)} />
 
 <style>
-	.category-tools {
+	.category-tools,
+	.series-move {
 		display: inline-flex;
 		gap: 1px;
 		flex: none;
 	}
-	.category-tools .icon-btn.turn-up :global(svg) {
+	.category-tools .icon-btn.turn-up :global(svg),
+	.series-move .icon-btn.turn-up :global(svg) {
 		transform: rotate(-90deg);
 	}
-	.category-tools .icon-btn.turn-down :global(svg) {
+	.category-tools .icon-btn.turn-down :global(svg),
+	.series-move .icon-btn.turn-down :global(svg) {
 		transform: rotate(90deg);
+	}
+	.series-card {
+		margin-bottom: var(--space-3);
+	}
+	.series-head {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-3);
+	}
+	.series-description {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		white-space: pre-line;
+	}
+	.series-title {
+		font-family: var(--font-serif);
+		font-size: var(--text-lg);
+		font-weight: 600;
+		margin: 0;
+	}
+	.series-stories {
+		list-style: none;
+		margin: var(--space-2) 0 0;
+		padding: 0;
+	}
+	.series-add {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
+		margin-top: var(--space-3);
+	}
+	.series-add .select {
+		width: auto;
+		min-width: 0;
+		flex: 1;
+	}
+	.series-loose-title {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--text-muted);
+		margin: var(--space-5) 0 var(--space-2);
+	}
+	.series-loose {
+		margin: 0;
+		padding-left: var(--space-5);
+		font-size: var(--text-base);
 	}
 	.category-color-dot {
 		width: 16px;

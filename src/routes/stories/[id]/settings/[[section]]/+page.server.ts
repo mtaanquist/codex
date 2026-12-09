@@ -75,6 +75,7 @@ import {
 } from '#lib/server/tags';
 import { MAX_GENRES } from '#lib/story-tags';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
+import { storySeriesPlace } from '#lib/server/series';
 
 // One form field per chip, so a name that contains a comma stays whole.
 function chipValues(data: FormData, name: string): string[] {
@@ -188,6 +189,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 			: [],
 		story,
 		universe,
+		// The story's place in its series, shown read only in Details.
+		seriesPlace: await storySeriesPlace(db, story.id),
 		timeline,
 		trashDays: STORY_TRASH_DAYS,
 		assetsConfigured,

@@ -2,6 +2,12 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
+import {
+	booksBeforeLastRead,
+	canonForBook,
+	storyReadingOrder,
+	universeStoryOrder
+} from '../series.ts';
 import { buildArcMessage, type ArcScene } from './prompts/arc.ts';
 import type { SummaryLength } from './prompts/summary.ts';
 import { requestHash } from './request-hash.ts';
@@ -43,14 +49,69 @@ export type ArcRequest = {
 // live scene the Assistant reads mentions has no entry. The length the writer
 // chose shapes the request sent, not the fingerprint, so changing it leaves
 // stored arcs current.
+// canonFor (a story id) asks for that story's per-book arc: the later books of
+// its series are left out, as everywhere the Assistant takes the universe as
+// canon for a book (see laterBookThan). Other series and stories in no series
+// stay in.
 export async function arcRequests(
 	db: Database,
 	universeId: string,
 	characters: { id: string; name: string }[],
-	length: SummaryLength = 'short'
+	length: SummaryLength = 'short',
+	opts: { canonFor?: string } = {}
 ): Promise<Map<string, ArcRequest>> {
-	const out = new Map<string, ArcRequest>();
-	if (characters.length === 0) return out;
+	if (characters.length === 0) return new Map();
+	const reader = await arcReader(
+		db,
+		universeId,
+		characters.map((c) => c.id)
+	);
+	return await reader.requests(characters, length, opts);
+}
+
+// One read of these characters' scenes, from which the requests for the
+// universe arc and any book's arc are built in memory (see arcRequests).
+export async function arcReader(db: Database, universeId: string, characterIds: string[]) {
+	const found =
+		characterIds.length > 0
+			? await arcScenes(db, universeId, characterIds)
+			: new Map<string, ArcSceneRow[]>();
+	let order: Awaited<ReturnType<typeof universeStoryOrder>> | undefined;
+	return {
+		async requests(
+			characters: { id: string; name: string }[],
+			length: SummaryLength = 'short',
+			opts: { canonFor?: string } = {}
+		): Promise<Map<string, ArcRequest>> {
+			const out = new Map<string, ArcRequest>();
+			if (characters.length === 0) return out;
+			let keep: (storyId: string) => boolean = () => true;
+			if (opts.canonFor) {
+				order ??= await universeStoryOrder(db, universeId);
+				keep = canonForBook(order, opts.canonFor);
+			}
+			for (const character of characters) {
+				const request = buildArcRequest(
+					character.name,
+					(found.get(character.id) ?? []).filter((scene) => keep(scene.storyId)),
+					length
+				);
+				if (request) out.set(character.id, request);
+			}
+			return out;
+		}
+	};
+}
+
+type ArcSceneRow = ArcScene & { storyId: string; staleSummary: boolean };
+
+// The scenes each character's arc reads, by character id, in reading order:
+// see arcRequests.
+async function arcScenes(
+	db: Database,
+	universeId: string,
+	characterIds: string[]
+): Promise<Map<string, ArcSceneRow[]>> {
 	// The first mention of each character in each scene, picked in the
 	// database: a lead character is mentioned many times a scene, and only one
 	// passage per scene is read.
@@ -65,10 +126,7 @@ export async function arcRequests(
 			and(
 				eq(entityMentions.sourceType, 'scene'),
 				eq(entityMentions.targetType, 'character'),
-				inArray(
-					entityMentions.targetId,
-					characters.map((c) => c.id)
-				)
+				inArray(entityMentions.targetId, characterIds)
 			)
 		)
 		.orderBy(
@@ -99,8 +157,8 @@ export async function arcRequests(
 				storyAssistantOn()
 			)
 		)
-		.orderBy(asc(stories.positionInSeries), asc(stories.createdAt), asc(scenes.globalPosition));
-	const found = new Map<string, (ArcScene & { storyId: string; staleSummary: boolean })[]>();
+		.orderBy(storyReadingOrder(), asc(scenes.globalPosition));
+	const found = new Map<string, ArcSceneRow[]>();
 	for (const row of rows) {
 		// A summary the Assistant wrote before the scene last changed tells an
 		// older scene, so the passage is read instead until it is rewritten.
@@ -117,31 +175,69 @@ export async function arcRequests(
 			staleSummary: !summary && !!row.summaryMd?.trim()
 		});
 	}
-	for (const character of characters) {
-		const sampled = sampleEvenly(found.get(character.id) ?? [], MAX_ARC_SCENES);
-		if (sampled.length === 0) continue;
-		const arcScenes = sampled.map(({ storyTitle, sceneTitle, text }) => ({
-			storyTitle,
-			sceneTitle,
-			text
-		}));
-		const messages: ChatMessage[] = [
-			{ role: 'user', content: buildArcMessage(character.name, arcScenes, length) }
-		];
-		const fingerprinted: ChatMessage[] =
-			length === 'short'
-				? messages
-				: [{ role: 'user', content: buildArcMessage(character.name, arcScenes) }];
-		out.set(character.id, {
-			messages,
-			input: requestHash(fingerprinted),
-			storyIds: [...new Set(sampled.map((scene) => scene.storyId))],
-			staleSummaryStories: [
-				...new Set(sampled.filter((scene) => scene.staleSummary).map((scene) => scene.storyTitle))
-			]
-		});
-	}
-	return out;
+	return found;
+}
+
+// The request from these scenes (in reading order); null when there are none.
+function buildArcRequest(
+	name: string,
+	all: ArcSceneRow[],
+	length: SummaryLength
+): ArcRequest | null {
+	const sampled = sampleEvenly(all, MAX_ARC_SCENES);
+	if (sampled.length === 0) return null;
+	const arcScenes = sampled.map(({ storyTitle, sceneTitle, text }) => ({
+		storyTitle,
+		sceneTitle,
+		text
+	}));
+	const messages: ChatMessage[] = [
+		{ role: 'user', content: buildArcMessage(name, arcScenes, length) }
+	];
+	const fingerprinted: ChatMessage[] =
+		length === 'short' ? messages : [{ role: 'user', content: buildArcMessage(name, arcScenes) }];
+	return {
+		messages,
+		input: requestHash(fingerprinted),
+		storyIds: [...new Set(sampled.map((scene) => scene.storyId))],
+		staleSummaryStories: [
+			...new Set(sampled.filter((scene) => scene.staleSummary).map((scene) => scene.storyTitle))
+		]
+	};
+}
+
+// A character's universe arc request and, for each book of a series that gets
+// a per-book arc, that book's request, from one read of their scenes. A book
+// gets one when the universe arc reads a later book of its series (see
+// booksBeforeLastRead over the request's storyIds): only then is the universe
+// arc left out of the book's context (arcsInScope), so a universe arc that
+// reads no later book costs no per-book requests. Null when no live scene the Assistant reads
+// mentions them. A book's request is null when none of the scenes canon for
+// it does.
+export async function bookArcRequests(
+	db: Database,
+	character: { id: string; name: string; universeId: string },
+	length: SummaryLength = 'short'
+): Promise<{
+	request: ArcRequest;
+	books: { storyId: string; request: ArcRequest | null }[];
+} | null> {
+	const all = (await arcScenes(db, character.universeId, [character.id])).get(character.id) ?? [];
+	const request = buildArcRequest(character.name, all, length);
+	if (!request) return null;
+	const order = await universeStoryOrder(db, character.universeId);
+	const books = booksBeforeLastRead(order, request.storyIds).map((storyId) => {
+		const keep = canonForBook(order, storyId);
+		return {
+			storyId,
+			request: buildArcRequest(
+				character.name,
+				all.filter((scene) => keep(scene.storyId)),
+				length
+			)
+		};
+	});
+	return { request, books };
 }
 
 // arcRequests for one character; null when no live scene the Assistant reads
@@ -149,10 +245,12 @@ export async function arcRequests(
 export async function arcRequest(
 	db: Database,
 	character: { id: string; name: string; universeId: string },
-	length: SummaryLength = 'short'
+	length: SummaryLength = 'short',
+	opts: { canonFor?: string } = {}
 ): Promise<ArcRequest | null> {
 	return (
-		(await arcRequests(db, character.universeId, [character], length)).get(character.id) ?? null
+		(await arcRequests(db, character.universeId, [character], length, opts)).get(character.id) ??
+		null
 	);
 }
 

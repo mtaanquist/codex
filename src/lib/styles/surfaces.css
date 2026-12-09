@@ -403,6 +403,31 @@
 	text-transform: uppercase;
 	color: var(--text-muted);
 }
+/* previous and next book in a series, under the last chapter */
+.reader-series-nav {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--space-5);
+	margin: var(--space-10) 0 0;
+	padding: var(--space-4) 0 0;
+	border-top: 1px solid var(--border);
+	font-size: var(--text-prose-sm);
+}
+.reader-series-nav a {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+.reader-series-next {
+	margin-left: auto;
+	text-align: right;
+}
+.reader-series-dir {
+	font-size: var(--text-micro);
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+	color: var(--text-muted);
+}
 .shelf-grid {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
