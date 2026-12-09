@@ -8,6 +8,10 @@
 
 export type ReviewLevel = 'scene' | 'chapter' | 'story';
 
+// The longest review comment or reply, checked by the server and set as the
+// reply box's maxlength.
+export const MAX_COMMENT_LENGTH = 5000;
+
 // The exhaustive review categories. An empty set is the sparing "general notes"
 // pass (a few high-value observations); the three copyedit categories together
 // are the full copyedit, which also runs the cross-scene consistency pass at

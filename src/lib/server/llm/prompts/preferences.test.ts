@@ -526,6 +526,23 @@ describe('the style sheet', () => {
 		);
 	});
 
+	it('tells the pattern reread a style-sheet spelling beats the regional one', () => {
+		const us = { language: 'en-US', native: null } as const;
+		const reread = {
+			sceneId: 's1',
+			sceneTitle: 'One',
+			passage: 'A grey sky.',
+			changed: 'grey',
+			note: 'n',
+			language: us
+		};
+		const line = 'for the words it lists it overrides the regional spelling';
+		const text = buildRereadMessage({ ...reread, preferences: prefs({ styleSheet: 'grey' }) });
+		expect(text).toContain(line);
+		expect(text.indexOf(line)).toBeGreaterThan(text.indexOf('American English'));
+		expect(buildRereadMessage({ ...reread, preferences: NO_PREFERENCES })).not.toContain(line);
+	});
+
 	it("sends the universe's sheet, then the story's, saying the story's entries win", () => {
 		const both = prefs({ styleSheet: 'fire-bolt', universeStyleSheet: 'firebolt' });
 		const line = styleSheetLine(both, 'review');

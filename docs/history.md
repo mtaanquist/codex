@@ -10,6 +10,32 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Lows from staging review round 5 (2026-12-09,
+`fix/copyedit-round5-lows` into `staging/assistant-copyedit`, #2384 to
+#2389), the last findings of the staging review loop, kept small. The
+pattern reread now sends `styleSheetOverrideLine` after the language rule,
+like the apply stage, so a follow-up keeps a sheet spelling such as "grey" in
+an en-US story. A mixed pass that includes fact queries and has open notes
+gets one line saying a query may still go on a passage another open note
+covers; listing open queries apart was the other option, but one line is
+enough and leaves the queries-only narrowing (#2372) as it is. For an app,
+`list_review_notes` and `get_review_note` count talk as waiting only under
+the app's own edits: the Assistant's follow-up on an app's note now comes
+back with `yours: false` and no thread, since the app cannot reply there. The
+reply turn for a decided edit with no anchor (an accepted deletion, wording
+rewritten since) is centred on the edit's position (`editExcerpt`); one that
+cannot be placed at all says the passage is gone instead of quoting the scene's
+opening. The reply box clears only once the reply is posted, shows the
+refusal or a no-answer note under itself through `FormStatus` (not handed to
+the page too), keeps typing added while the reply was on its way, holds the
+button while sending, and has `maxlength` from `MAX_COMMENT_LENGTH`, now in
+`review-shape.ts` so client and server share it. Putting back an accepted
+edit in the guided pass asks first, through `ConfirmDialog`, when a follow-up
+still waiting on it has wording the writer typed (`followUpWithDraft`); a
+note on the card was the alternative, but a confirmation is what the design
+system names for an irreversible step and it costs nothing when there is no
+draft. Text typed in a follow-up's reply box is not covered by the prompt.
+
 Each pattern-note edit gets its own discussion thread, staging review round
 4 (2026-12-09, `fix/edit-discussion-threads` into `staging/assistant-copyedit`,
 #2365 to #2369). Three review rounds in a row found bugs from one pattern-note

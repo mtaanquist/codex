@@ -48,6 +48,7 @@ import {
 import { wordCount } from '../word-count.ts';
 import { paragraphWindow } from '../paragraphs.ts';
 import { clearedSuggestions } from '../review-clear.ts';
+import { MAX_COMMENT_LENGTH } from '../review-shape.ts';
 import { normaliseAssistantName } from './llm/prompts/persona.ts';
 import { EMAIL_RE } from './signup.ts';
 import { isForeignKeyViolation, isUniqueViolation } from './db-errors.ts';
@@ -59,9 +60,10 @@ import { isForeignKeyViolation, isUniqueViolation } from './db-errors.ts';
 // link token's hash is stored, and revoking an invitation cuts access while
 // keeping the threads.
 
-// The body caps live here, in the functions every caller goes through
-// (author actions, guest actions, assistant tools), not per route.
-export const MAX_COMMENT_LENGTH = 5000;
+// The body caps are checked here, in the functions every caller goes through
+// (author actions, guest actions, assistant tools), not per route. The comment
+// cap is shared with the reply box.
+export { MAX_COMMENT_LENGTH };
 const REVIEWER_COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const REVIEWER_COOKIE = 'reviewer';
@@ -1755,20 +1757,26 @@ export async function listOwnNotes(
 	const loose = looseRows.slice(0, OWN_NOTES_LISTED);
 	const noteIds = notes.map((note) => note.id);
 
-	// Every edit linked to one of the notes, for the counts and to find the
-	// discussions under them.
+	// Every edit linked to one of the notes, for the counts, and the program's
+	// own among them to find the discussions it can answer. Talk under an edit
+	// someone else linked (the Assistant's follow-up on an app's note) is not
+	// waiting on this program.
 	const linked = noteIds.length
 		? await db
 				.select({
 					id: reviewSuggestions.id,
 					noteId: reviewSuggestions.patternThreadId,
 					status: reviewSuggestions.status,
-					withdrawn: sql<boolean>`${withdrawnFollowUp()}`
+					withdrawn: sql<boolean>`${withdrawnFollowUp()}`,
+					mine: sql<boolean>`${writtenBy(reviewSuggestions, author)}`
 				})
 				.from(reviewSuggestions)
 				.where(inArray(reviewSuggestions.patternThreadId, noteIds))
 		: [];
-	const editIds = [...linked.map((edit) => edit.id), ...loose.map((edit) => edit.id)];
+	const editIds = [
+		...linked.filter((edit) => edit.mine).map((edit) => edit.id),
+		...loose.map((edit) => edit.id)
+	];
 	const discussions = editIds.length
 		? await db
 				.select({ id: reviewThreads.id, suggestionId: reviewThreads.suggestionId })
@@ -1846,7 +1854,8 @@ export type OwnEditView = {
 	// Present when the scene has changed too much to look for the spot (see
 	// getOwnNote's diffBudget).
 	notice?: string;
-	// The discussion under the edit, once someone has replied there.
+	// The discussion under the edit, once someone has replied there; null on
+	// an edit that is not yours.
 	threadId: string | null;
 	replies: OwnNoteReply[];
 };
@@ -1929,14 +1938,16 @@ export async function getOwnNote(
 	const shown = wanted.filter((suggestion) => bodies.has(suggestion.sceneId));
 	if (!thread && shown.length === 0) return null;
 
-	const discussions = shown.length
+	// Only the program's own edits: it cannot reply under someone else's.
+	const yours = shown.filter((suggestion) => own.has(suggestion.id));
+	const discussions = yours.length
 		? await db
 				.select({ id: reviewThreads.id, suggestionId: reviewThreads.suggestionId })
 				.from(reviewThreads)
 				.where(
 					inArray(
 						reviewThreads.suggestionId,
-						shown.map((suggestion) => suggestion.id)
+						yours.map((suggestion) => suggestion.id)
 					)
 				)
 		: [];

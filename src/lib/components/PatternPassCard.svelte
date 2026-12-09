@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { enhance } from '#lib/enhance';
+	import { askConfirm } from '#lib/confirm.svelte';
 	import Icon from './Icon.svelte';
 	import { passageAround } from '#lib/paragraphs';
 	import { closedFollowUpNote, type ReviewSuggestion } from '#lib/review-ui';
@@ -24,6 +25,7 @@
 		onShowFollowed,
 		onBack,
 		beforeAccept,
+		withdrawsDraft = false,
 		onRevised,
 		onReopened,
 		talk
@@ -43,6 +45,9 @@
 		// Scrolls back to the current step; null when there is none to go to.
 		onBack: (() => void) | null;
 		beforeAccept: () => Promise<boolean>;
+		// Putting this edit back would withdraw a follow-up the writer has typed
+		// wording on, so it asks first.
+		withdrawsDraft?: boolean;
 		// The server changed the text: the scene's text now and the fingerprint
 		// of the text it changed, and whether the writer gave new wording.
 		onRevised: (
@@ -148,9 +153,22 @@
 				method="POST"
 				action="?/reviseSuggestion"
 				use:enhance={async ({ cancel }) => {
+					const reworded = rewording;
+					if (
+						!reworded &&
+						withdrawsDraft &&
+						!(await askConfirm({
+							title: 'Put back the original?',
+							body: 'The follow-up change waiting on this one will be withdrawn, and the wording you typed for it will be lost.',
+							confirmLabel: 'Put back the original',
+							danger: true
+						}))
+					) {
+						cancel();
+						return;
+					}
 					busy = true;
 					failure = null;
-					const reworded = rewording;
 					if (!(await beforeAccept())) {
 						busy = false;
 						failure = 'Your latest typing could not be saved, so nothing was changed.';

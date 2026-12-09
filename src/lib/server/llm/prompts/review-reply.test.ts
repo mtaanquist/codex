@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReviewReplyMessage, excerptAround } from './review-reply';
+import { buildReviewReplyMessage, editExcerpt, excerptAround } from './review-reply';
 import { NO_PREFERENCES } from '../../../assistant-preferences.ts';
 
 describe('excerptAround', () => {
@@ -22,6 +22,28 @@ describe('excerptAround', () => {
 	it('falls back to the scene head without an anchor', () => {
 		const excerpt = excerptAround(body, null);
 		expect(excerpt).toBe(body.slice(0, 1200));
+	});
+});
+
+describe('editExcerpt (#2387)', () => {
+	const body = 'a'.repeat(1000) + 'HERE' + 'b'.repeat(1000);
+
+	it('centres a decided edit with nothing left to mark on where it was', () => {
+		const excerpt = editExcerpt(body, { anchor: null, position: 1000 });
+		expect(excerpt).toContain('aHEREb');
+		expect(excerpt.startsWith('...')).toBe(true);
+	});
+
+	it('uses the anchor when there is one', () => {
+		expect(editExcerpt(body, { anchor: { start: 1000, end: 1004 }, position: 1000 })).toBe(
+			excerptAround(body, { start: 1000, end: 1004 })
+		);
+	});
+
+	it('says the passage is gone rather than quoting the scene opening', () => {
+		const excerpt = editExcerpt(body, { anchor: null, position: null });
+		expect(excerpt).not.toContain('aaaa');
+		expect(excerpt).toContain('can no longer be found');
 	});
 });
 

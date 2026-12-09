@@ -229,6 +229,30 @@ describe('buildReviewMessage', () => {
 		);
 	});
 
+	it('lets a mixed pass still raise a query under another open note (#2385)', () => {
+		const prior = [{ kind: 'suggestion' as const, quote: 'teh bridge', body: 'the bridge' }];
+		const line = 'A fact query may still go on a passage';
+		const mixed = buildReviewMessage({ id: 's1', title: null }, prior, ['mechanics', 'queries']);
+		expect(mixed).toContain('Do not repeat or rephrase them');
+		expect(mixed).toContain(line);
+		const carryOn = buildReviewMessage(
+			{ id: 's1', title: null },
+			prior,
+			['mechanics', 'queries'],
+			false,
+			false,
+			undefined,
+			NO_LANGUAGE,
+			NO_PREFERENCES,
+			{ carryOn: true }
+		);
+		expect(carryOn).toContain(line);
+		expect(buildReviewMessage({ id: 's1', title: null }, prior, ['mechanics'])).not.toContain(line);
+		expect(
+			buildReviewMessage({ id: 's1', title: null }, [], ['mechanics', 'queries'])
+		).not.toContain(line);
+	});
+
 	it('offers a queries-only pass no tools it cannot use (#2373)', () => {
 		for (const name of [
 			'suggest_edit',

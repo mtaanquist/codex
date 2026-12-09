@@ -13,6 +13,7 @@ import { createAnchorMapper, WRITER_DIFF_BUDGET } from '../../review-anchor.ts';
 import { assembleReviewReplyContext, buildSystemMessage } from './context/assemble.ts';
 import {
 	buildReviewReplyMessage,
+	editExcerpt,
 	excerptAround,
 	reviewReplyToolNames
 } from './prompts/review-reply.ts';
@@ -147,7 +148,7 @@ export async function prepareReviewReply(
 			sceneTitle: scene.title,
 			// An edit's discussion has no anchor of its own; the passage is the
 			// edit's.
-			excerpt: excerptAround(scene.bodyMd, edit ? edit.anchor : thread.anchor),
+			excerpt: edit ? editExcerpt(scene.bodyMd, edit) : excerptAround(scene.bodyMd, thread.anchor),
 			transcript: thread.comments.map((comment) => ({
 				author: comment.isAssistant ? input.assistantName : comment.authorName,
 				body: comment.body
