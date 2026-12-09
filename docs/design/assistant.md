@@ -2763,7 +2763,7 @@ calls the gateway, which proxies through the egress guard.
   an empty thread: the turn ended with no reply and no prose, its prose was
   longer than a comment may be (both also an `assistant_reply` notice, and
   each says when the edit's wording had already changed), or the thread,
-  edit or story is gone (no notice) (#2346). Each answer records the newest
+  edit, its scene or the story is gone or in the trash (no notice) (#2346). Each answer records the newest
   writer comment of its conversation that the run read (`answers_comment_id`;
   only the owner's comments count, so a guest's comment is read but never
   answered), and a run (a retry, or a follow-up) whose newest writer comment
@@ -2773,10 +2773,13 @@ calls the gateway, which proxies through the egress guard.
   and revise the edit under discussion while that edit is still pending
   (`updateAssistantSuggestion` checks under the row lock): a decision the
   writer made meanwhile stands. It revises once per question: a revision
-  newer than the writer comment the run answers (`revised_at` against that
-  comment's time) refuses another, so a retry after a revision and a
-  transient error, or a second call in the same run, cannot reword the edit
-  again with no new word from the writer (#2347). This is the in-app form of
+  records the writer comment the run answers
+  (`review_suggestions.revised_for_comment_id`, migration 0147, no foreign
+  key), and a revision for that same comment is refused, so a retry after a
+  revision and a transient error, or a second call in the same run, cannot
+  reword the edit again with no new word from the writer (#2347). A question
+  written while an answer was working is a new comment, so its own run may
+  still revise even if that answer revised after it was written (#2361). This is the in-app form of
   the rule an app's `update_suggestion` follows. An answer that could not be written is an
   `assistant_reply` notice, its own kind so muting reviewer replies does not
   hide it; a finished one shows in the thread only.

@@ -952,7 +952,7 @@ describe('a reply in a review thread', () => {
 			{
 				failed: true,
 				reason:
-					'The Assistant did not answer your comment in the review of "Halden": the thread or the edit is no longer there.'
+					'The Assistant did not answer your comment in the review of "Halden": the thread, its scene or the story is gone or in the trash.'
 			}
 		]);
 		expect(await titles(owner.id)).toEqual([]);

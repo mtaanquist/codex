@@ -1405,4 +1405,56 @@ describe("answering on the Assistant's own standalone edit", () => {
 		});
 		expect(await replacement(suggestionId)).toBe('fast');
 	});
+
+	it('still revises for a question written while the last answer was working (#2361)', async () => {
+		await configure();
+		const { suggestionId, threadId } = await askOnCard('Something plainer?');
+		const input = { userId: authorId, storyId, threadId };
+		// The writer asks again before run 1 revises; run 1 never read it.
+		let turn = 0;
+		const first: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				turn += 1;
+				if (turn > 1) return { content: '', toolCalls: [] };
+				await addComment(db, {
+					storyId,
+					threadId,
+					author: { userId: authorId },
+					body: 'Shorter, too?'
+				});
+				return {
+					content: '',
+					toolCalls: [
+						call('update_suggestion', { replacement: 'brisk' }),
+						call('reply_in_thread', { comment: 'Brisk.' })
+					]
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		expect(await answerReviewThread(db, input, { provider: first, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
+		expect(await replacement(suggestionId)).toBe('brisk');
+		// Run 2 answers the question run 1 did not read, so it may revise.
+		const second = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('update_suggestion', { replacement: 'fast' }),
+					call('reply_in_thread', { comment: 'Fast is shorter.' })
+				]
+			},
+			{ content: '' }
+		]);
+		expect(await answerReviewThread(db, input, { provider: second, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
+		expect(await replacement(suggestionId)).toBe('fast');
+	});
 });

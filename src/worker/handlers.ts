@@ -738,9 +738,9 @@ export function createHandlers(deps: WorkerDeps) {
 					`The Assistant did not answer ${about}: its answer was longer than a comment can be.${revised} Write in the thread again and ask for a shorter answer.`
 				);
 			} else if (result.outcome === 'missing') {
-				// The writer removed the thread, edit or story; no notice for that.
+				// The thread, edit, scene or story was removed or trashed; no notice.
 				await failed(
-					`The Assistant did not answer ${about}: the thread or the edit is no longer there.`,
+					`The Assistant did not answer ${about}: the thread, its scene or the story is gone or in the trash.`,
 					false
 				);
 			}

@@ -1,13 +1,6 @@
-import { and, asc, count, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
-import {
-	reviewComments,
-	reviewSuggestions,
-	reviewThreads,
-	scenes,
-	stories,
-	universes
-} from '../../db/schema.ts';
+import { reviewSuggestions, reviewThreads, scenes, stories, universes } from '../../db/schema.ts';
 import { resolveOwnedEntity } from '../../entity-lookups.ts';
 import { ownedUniverseRow, storyAssistantOn, storyIsLive } from '../../universe-scope.ts';
 import { entityAppearances, getEntityCard } from '../../plan-data.ts';
@@ -1191,23 +1184,16 @@ async function updateSuggestion(
 	if (!suggestionId || !storyId) {
 		return { result: 'There is no suggestion under discussion.', staged: false };
 	}
-	// The Assistant's answer revises at most once per question: a retried job,
-	// or a second call in the same run, finds the revision newer than the
-	// comment it answers and leaves the wording as the writer will see it.
-	const answers = !ctx.external ? ctx.scope?.answersCommentId : undefined;
-	if (answers && (await revisedSince(ctx.db, suggestionId, answers))) {
-		return {
-			result:
-				'You have already revised this suggestion since the writer last wrote. Wait for them to answer again.',
-			staged: false
-		};
-	}
 	const result = await updateAssistantSuggestion(ctx.db, {
 		storyId,
 		suggestionId,
 		replacement,
 		author: ctx.external ? stagingAuthor(ctx) : undefined,
-		afterWriter: Boolean(ctx.external)
+		afterWriter: Boolean(ctx.external),
+		// The Assistant's answer revises once per writer comment it answers.
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { forCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) {
 		return {
@@ -1219,20 +1205,6 @@ async function updateSuggestion(
 		result: 'Your suggestion now proposes the revised text; the author still decides on it.',
 		staged: true
 	};
-}
-
-async function revisedSince(db: Database, suggestionId: string, commentId: string) {
-	const [row] = await db
-		.select({ id: reviewSuggestions.id })
-		.from(reviewSuggestions)
-		.innerJoin(reviewComments, eq(reviewComments.id, commentId))
-		.where(
-			and(
-				eq(reviewSuggestions.id, suggestionId),
-				gt(reviewSuggestions.revisedAt, reviewComments.createdAt)
-			)
-		);
-	return row !== undefined;
 }
 
 async function leaveComment(
