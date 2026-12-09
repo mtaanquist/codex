@@ -214,9 +214,10 @@ describe('buildReviewMessage', () => {
 		const prior = [
 			{ kind: 'suggestion' as const, quote: 'teh bridge', body: 'the bridge' },
 			{ kind: 'comment' as const, body: 'The pacing drags here.' },
-			{ kind: 'comment' as const, body: '**Query (real world):** Was the bridge built by 1890?' }
+			{ kind: 'comment' as const, body: '**Query (real world):** Was the bridge built by 1890?' },
+			{ kind: 'comment' as const, body: 'Query: did trams run here then?' }
 		];
-		expect(priorForPass(['queries'], prior)).toEqual([prior[2]]);
+		expect(priorForPass(['queries'], prior)).toEqual([prior[2], prior[3]]);
 		expect(priorForPass(['mechanics', 'queries'], prior)).toEqual(prior);
 		const message = buildReviewMessage({ id: 's1', title: null }, prior, ['queries']);
 		expect(message).toContain('Was the bridge built by 1890?');

@@ -8,7 +8,6 @@ import {
 	CATEGORY_LABELS,
 	isFullReview,
 	REVIEW_CATEGORIES,
-	splitQuery,
 	type PatternScope,
 	type ReviewCategory
 } from '../../../review-shape.ts';
@@ -181,10 +180,13 @@ export const QUERIES_ONLY_WITHOUT: readonly string[] = [
 
 // The open notes a pass is told not to repeat. A queries-only pass sees only
 // the open queries: an edit or observation on a passage is no reason to skip
-// a fact query there.
+// a fact query there. A comment counts as a query when it opens with the word,
+// wider than splitQuery's labels, so one the model labelled loosely ("Query:")
+// is still not raised again.
+const LOOSE_QUERY = /^[\s*_]*query\b/i;
 export function priorForPass(categories: ReviewCategory[], prior: PriorNote[]): PriorNote[] {
 	return queriesOnly(categories)
-		? prior.filter((note) => note.kind === 'comment' && splitQuery(note.body).source !== null)
+		? prior.filter((note) => note.kind === 'comment' && LOOSE_QUERY.test(note.body))
 		: prior;
 }
 

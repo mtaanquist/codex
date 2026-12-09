@@ -475,6 +475,7 @@ describe('reopening an edit that was put back', () => {
 		await decideSuggestion(db, authorId, storyId, id, false);
 		const [view] = await listSuggestions(db, storyId);
 		expect(view.reopenable).toBe(false);
+		expect(await reopenRejectedSuggestion(db, authorId, storyId, id)).toMatchObject({ ok: false });
 	});
 
 	it('offers the proposal again after an accept in the writer own wording', async () => {

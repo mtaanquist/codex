@@ -584,6 +584,10 @@ export function patternQueue<
 // means it was put back and reopened elsewhere, such as in another tab, so it
 // leaves done and is offered again. Skipped edits are pending by design and
 // stay. Changes done and landed in place.
+// One case is left over: if the reload after an accept fails, the edit never
+// lands here, so a reopen elsewhere before the next good reload keeps it
+// showing as Accepted. Telling that apart from a reload still in flight would
+// need the data's age; stopping and starting the pass clears it.
 export function reconcilePassDone(
 	edits: { id: string; status: string }[],
 	pass: { done: Set<string>; skipped: Set<string>; landed: Set<string> }

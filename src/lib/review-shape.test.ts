@@ -73,6 +73,14 @@ describe('splitQuery', () => {
 		});
 		expect(splitQuery('__Query (canon)__: Is she older?').text).toBe('Is she older?');
 		expect(splitQuery('_Query (real world)_ - Check the date.').text).toBe('Check the date.');
+		// Markers the model did not pair up are taken too.
+		expect(splitQuery('**Query (canon):* Is she older?').text).toBe('Is she older?');
+		expect(splitQuery('*Query (canon):** Is she older?').text).toBe('Is she older?');
+		expect(splitQuery('*Query (canon): Is she older?').text).toBe('Is she older?');
+		// Emphasis that opens the text stays.
+		expect(splitQuery('Query (canon): *Vorpal* is spelled two ways.').text).toBe(
+			'*Vorpal* is spelled two ways.'
+		);
 	});
 
 	it('leaves any other comment untouched', () => {

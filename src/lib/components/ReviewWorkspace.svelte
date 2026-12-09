@@ -542,9 +542,13 @@
 	const passOpen = $derived(
 		pass ? passEdits.filter((s) => s.status === 'pending' && !pass!.done.has(s.id)) : []
 	);
-	// Decided before this pass started, so left out of its count.
+	// Decided before this pass started, so left out of its count. A withdrawn
+	// follow-up was never the writer's to decide, so it is not counted at all.
 	const passEarlier = $derived(
-		pass ? passEdits.filter((s) => s.status !== 'pending' && !pass!.done.has(s.id)).length : 0
+		pass
+			? passEdits.filter((s) => s.status !== 'pending' && !s.withdrawn && !pass!.done.has(s.id))
+					.length
+			: 0
 	);
 	const passStep = $derived(
 		pass ? (passOpen.find((s) => s.id === pass!.currentId) ?? passOpen[0] ?? null) : null
