@@ -1011,9 +1011,11 @@ of that series are canon for it and the later books are not. Stories outside
 the series, and other series, keep the universe-wide treatment. Per place:
 
 - The story frame says "This story is book N of M in the series ..." with the
-  story and series ids (for `search_passages`), that the earlier books are
-  canon, and that the later books have not happened yet and must not be
-  treated as canon or flagged against. Left out of the guest review-reply
+  story id, that the earlier books are canon (and to pass the story id as
+  `beforeStoryId` to `search_passages` to search them), and that the later
+  books have not happened yet and must not be treated as canon or flagged
+  against. It leaves the series id out: `seriesId` searches the later books
+  too, so it stays for MCP and for a writer who asks for the whole series. Left out of the guest review-reply
   frame with the rest of the world.
 - The universe backbone leaves out the later books (`universeSkeleton`'s
   `canonFor`, applied before the 25-story cap) and labels each story in a

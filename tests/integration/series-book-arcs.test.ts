@@ -634,6 +634,25 @@ describe('get_entity', () => {
 		expect(await arcOf(book.two)).toBeNull();
 	});
 
+	it('checks a per-book arc left from the old series against the new one', async () => {
+		await writeArcs();
+		const arcOf = async (storyId: string) =>
+			JSON.parse(await onBoth({ entityId: characterId, storyId })).arc;
+		// Book two moves to Side, and book three follows it there: Side is spin,
+		// two, three. The universe arc reads book three, a later book for two,
+		// so the row from the Saga stands in. It was written for another place
+		// in another series, so it is out of date, but every story it read is
+		// still canon for book two.
+		await setStorySeries(db, userId, book.two, sideId);
+		await setStorySeries(db, userId, book.three, sideId);
+		expect(await arcOf(book.two)).toEqual({ text: ARC_TO_TWO, outOfDate: true, upToBook: true });
+		// Book one moves to Side ahead of spin. Its row read spin, a later book
+		// for it now, so neither it nor the universe arc is given.
+		await setStorySeries(db, userId, book.one, sideId);
+		await reorderSeries(db, userId, sideId, [book.one, book.spin, book.two, book.three]);
+		expect(await arcOf(book.one)).toBeNull();
+	});
+
 	it('gives a place no arc', async () => {
 		const [place] = await db
 			.insert(places)

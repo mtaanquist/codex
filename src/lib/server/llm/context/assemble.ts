@@ -675,15 +675,18 @@ export function renderFrame(
 	return lines.join('\n');
 }
 
-// Where the story sits in its series, and what that makes canon for it. The
-// ids are there for search_passages, which can search the earlier books only.
+// Where the story sits in its series, and what that makes canon for it. No
+// series id: search_passages with one searches the later books too, so the
+// frame points the model at beforeStoryId instead.
 function seriesFrameLine(scope: StoryScope): string {
 	const place = scope.series!;
 	const lines = [
-		`This story is book ${place.number} of ${place.of} in the series "${place.seriesTitle}" (story id: ${scope.storyId}, series id: ${place.seriesId}).`
+		`This story is book ${place.number} of ${place.of} in the series "${place.seriesTitle}" (story id: ${scope.storyId}).`
 	];
 	if (place.number > 1) {
-		lines.push('The earlier books of the series are established canon for it.');
+		lines.push(
+			'The earlier books of the series are established canon for it. To search them with search_passages, pass this story id as beforeStoryId.'
+		);
 	}
 	if (place.number < place.of) {
 		lines.push(

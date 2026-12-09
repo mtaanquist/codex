@@ -181,6 +181,18 @@ async function lockOwnedSeries(tx: Tx, ownerId: string, seriesId: string): Promi
 	return (await lockSeries(tx, ownerId, universeId, [seriesId])).has(seriesId);
 }
 
+// Locks a series' stories in id order before an update that changes them all.
+// The update alone would lock them in scan order, and a bulk write such as a
+// warning rename's limit move (tags.ts) locks stories in id order.
+async function lockSeriesStories(tx: Tx, seriesId: string): Promise<void> {
+	await tx
+		.select({ id: stories.id })
+		.from(stories)
+		.where(eq(stories.seriesId, seriesId))
+		.orderBy(asc(stories.id))
+		.for('no key update');
+}
+
 /** Creates a series in a universe the owner has; null when the universe is gone. */
 export async function createSeries(
 	db: Database,
@@ -226,9 +238,11 @@ export async function deleteSeries(
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
 		if (!(await lockOwnedSeries(tx, ownerId, seriesId))) return false;
+		await lockSeriesStories(tx, seriesId);
+		// Series membership is not an edit: keep updated_at (its $onUpdate would bump it).
 		await tx
 			.update(stories)
-			.set({ seriesId: null, positionInSeries: null })
+			.set({ seriesId: null, positionInSeries: null, updatedAt: sql`${stories.updatedAt}` })
 			.where(eq(stories.seriesId, seriesId));
 		await tx.delete(series).where(eq(series.id, seriesId));
 		return true;
@@ -301,7 +315,7 @@ async function trySetStorySeries(
 		if (seriesId === null) {
 			await tx
 				.update(stories)
-				.set({ seriesId: null, positionInSeries: null })
+				.set({ seriesId: null, positionInSeries: null, updatedAt: sql`${stories.updatedAt}` })
 				.where(eq(stories.id, storyId));
 			return { ok: true } as const;
 		}
@@ -329,6 +343,7 @@ export async function reorderSeries(
 ): Promise<Result | null> {
 	return db.transaction(async (tx) => {
 		if (!(await lockOwnedSeries(tx, ownerId, seriesId))) return null;
+		await lockSeriesStories(tx, seriesId);
 		const members = await tx
 			.select({ id: stories.id, deletedAt: stories.deletedAt })
 			.from(stories)

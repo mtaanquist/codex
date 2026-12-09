@@ -10,6 +10,33 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Book series, review round 4 fixes (2026-12-09, `fix/series-review-4`).
+Taking a story out of a series and deleting a series went through a Drizzle
+`.update()`, whose `$onUpdate` bumped `stories.updated_at`, so a deleted
+series put all its books at the top of Recent; both now keep the stamp, like
+add and reorder, and a test covers all four. A book's in-app chat frame no
+longer gives the series id (passing it to `search_passages` searches the
+later books too); it tells the model to pass the story id as `beforeStoryId`.
+`seriesId` still works for MCP and for a writer who asks for the whole
+series; the MCP prompt already pointed at `beforeStoryId`. New tests:
+`get_entity` with a per-book arc left from a story's old series (given out
+of date while what it read is still canon, dropped once it read a later
+book); the per-book arc insert as an entry in the lock-order harness, whose
+"no two operations" check guards its lock order; and a hand-written case
+that checks the end state when it runs before or after a universe or an
+account purge (one after the other, so it does not guard the ordering). The
+harness entry found a real deadlock: the insert's foreign-key checks locked
+the character before the story, while the purges delete stories before
+characters (worst case an aborted arc job that pg-boss retried).
+`storeBookArc` now locks the story, then the character, before it inserts,
+and is exported for the test. `deleteSeries` and `reorderSeries` updated
+their books in scan order while a warning rename's limit move locks stories
+in id order, so two books of one series could deadlock; both now lock them
+in id order first. New harness entries (the series deleted after a
+scan-order change, and the rename) failed before the fix: the delete in the
+"no two operations" check, the reorder in the races. The owner index (#2358) waits for the
+migration renumber.
+
 Book series, review round 3 fixes (2026-12-08, `fix/series-review-3`). The
 arc job wrote a per-book arc for every series book before the character's
 last appearance, though a book only goes without the universe arc when that
