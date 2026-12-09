@@ -298,7 +298,7 @@ describe('clearReviews', () => {
 	it('keeps a decided pass edit discussed since the page was read, with its discussion', async () => {
 		const { noteId, editId, discussionId, comment } = await discussedPassEdit();
 		await comment('Too fast.');
-		const seenAt = await reviewSeenCutoff(db);
+		const seenAt = await seenNow();
 		await comment('Still too fast.');
 		await clearReviews(db, storyId, 'finished', seenAt);
 		expect(await threadIds()).toEqual(expect.arrayContaining([noteId, discussionId]));
@@ -309,7 +309,7 @@ describe('clearReviews', () => {
 	it('takes the discussion of a cleared pass edit with it, and leaves the note as it was', async () => {
 		const { noteId, editId, discussionId, comment } = await discussedPassEdit();
 		await comment('Too fast.');
-		await clearReviews(db, storyId, 'finished', await reviewSeenCutoff(db));
+		await clearReviews(db, storyId, 'finished', await seenNow());
 		// The open note stays, its own opening comment with it.
 		const left = await threadIds();
 		expect(left).toContain(noteId);
@@ -327,7 +327,7 @@ describe('clearReviews', () => {
 		const { noteId, editId, discussionId, comment } = await discussedPassEdit(second.id);
 		await comment('Too fast.');
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, second.id));
-		await clearReviews(db, storyId, 'all', await reviewSeenCutoff(db));
+		await clearReviews(db, storyId, 'all', await seenNow());
 		// The edit and its discussion sat on a live scene; the note stays with
 		// its scene, its words untouched.
 		expect(await suggestionIds()).not.toContain(editId);
@@ -340,7 +340,7 @@ describe('clearReviews', () => {
 		const { noteId, editId, discussionId, comment } = await discussedPassEdit();
 		await comment('Too fast.');
 		await setThreadResolved(db, authorId, storyId, noteId, true);
-		const seenAt = await reviewSeenCutoff(db);
+		const seenAt = await seenNow();
 		await comment('Really too fast.');
 		await clearReviews(db, storyId, 'finished', seenAt);
 		expect(await threadIds()).toEqual([discussionId]);
