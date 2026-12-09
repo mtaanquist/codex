@@ -1379,10 +1379,11 @@ These cut across the surfaces and the architecture.
   accepted pattern fix and review-thread replies do not carry it (they write
   prose and keep only the house style, to keep those prompts short); the
   pattern survey covers terms written against it across scenes, and a fix
-  works from the pattern it names. The pattern apply stage and a
-  review-thread reply that may revise an edit get one line instead
-  (`styleSheetOverrideLine`, only when a sheet is set): a spelling from the
-  sheet beats the regional spelling (#2370). It is edited in its own settings section ("Style sheet") beside the
+  works from the pattern it names. The pattern apply stage gets one line
+  instead (`styleSheetOverrideLine`, only when a sheet is set): a spelling
+  from the sheet beats the regional spelling (#2370). A review-thread reply
+  that may revise a pending edit gets the sheet itself
+  (`styleSheetLine(..., 'chat')`), whose intro says the same (#2383). It is edited in its own settings section ("Style sheet") beside the
   Assistant preferences, shown under the same condition
   (`assistantPreferencesShown`). Exports write `style-sheet` in story.md and
   universe.md as one JSON-quoted line; the story import reads it back. Not
@@ -2498,16 +2499,18 @@ calls the gateway, which proxies through the egress guard.
   (mapped from its landing's start). An undo locks the edit and the
   follow-ups it withdraws in one statement in id order, and Clear review
   notes locks suggestions and threads in id order, so the two cannot
-  deadlock (covered in `lock-order.test.ts`). The comments about a pass edit
-  live in its pattern note: Clear review notes keeps a decided edit
-  discussed since the page loaded, and takes the comments of one it clears
-  with it, as does deleting a scene for good (a pattern note may sit on
-  another scene); the trash keeps them, so a restore brings them back as
-  they were. An edit whose note sits on a scene in the deleted list is not
-  cleared, as its comments stay with that note. A comment on a pass edit
-  locks the edit before the note thread (#2342), and deleting a scene for
-  good locks its suggestions before anything else (#2343), the order Clear
-  review notes takes them in. Accept and Undo on a review page card say so on the card when
+  deadlock (covered in `lock-order.test.ts`). A pass edit is discussed in
+  its own suggestion thread, which sits on the edit's scene (a pattern note
+  may sit on another): Clear review notes takes the thread with a cleared
+  edit, and keeps a decided edit whose thread has a reply since the page
+  loaded, as for any suggestion; deleting a scene for good takes the thread
+  with the edit, and the trash keeps both, so a restore brings them back as
+  they were. The note's own comments are not touched by either.
+  `ensureSuggestionThread` takes KEY SHARE on the scene before the thread
+  insert locks the story through its foreign key, the scenes-then-story
+  order a purge takes (#2381), and deleting a scene for good locks its
+  suggestions before anything else (#2343), the order Clear review notes
+  takes them in. Accept and Undo on a review page card say so on the card when
   the open editor could not be saved first.
 - [built] Reasons on suggested edits (#1304): `suggest_edit` and each
   `leave_pattern_note` edit take an optional one-sentence `reason`, stored on
@@ -2809,8 +2812,8 @@ calls the gateway, which proxies through the egress guard.
   the job key all work per thread with no special case for pattern notes.
   The run for such a thread gets the edit (original, replacement, reason, and
   whether it is still pending, also once decided) with the passage around
-  it, the pattern note's opening comment (quoted, read through the edit's
-  `pattern_thread_id`), the thread's own comments, and `update_suggestion`
+  it, the pattern note's opening comment (quoted, cut at 1000 characters,
+  read through the edit's `pattern_thread_id`), the thread's own comments, and `update_suggestion`
   scoped to the edit. Clearing review notes and deleting a scene treat the
   thread as any suggestion discussion: it goes with its edit, and an edit
   whose thread has a reply since the page loaded stays. No new tool. An

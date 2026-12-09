@@ -177,22 +177,34 @@ describe('buildReviewReplyMessage for an edit of a pattern note', () => {
 		}
 	});
 
-	it('says a style-sheet spelling beats the regional one, only when there is a sheet (#2370)', () => {
-		const suggestion = {
+	it('includes the style sheet only while the edit may be revised (#2370)', () => {
+		const sheet = { ...NO_PREFERENCES, styleSheet: 'grey, not gray' };
+		const edit = (status: 'pending' | 'accepted') => ({
 			original: 'gray',
 			replacement: 'grey',
 			ofNote: true,
 			reason: null,
-			status: 'pending' as const
-		};
-		const withSheet = buildReviewReplyMessage({
-			...base,
-			suggestion,
-			preferences: { ...NO_PREFERENCES, styleSheet: 'grey, not gray' }
+			status
 		});
-		expect(withSheet).toContain("use the style sheet's spelling");
-		const without = buildReviewReplyMessage({ ...base, suggestion, preferences: NO_PREFERENCES });
-		expect(without).not.toContain('style sheet');
+		const pending = buildReviewReplyMessage({
+			...base,
+			suggestion: edit('pending'),
+			preferences: sheet
+		});
+		expect(pending).toContain("The writer's style sheet follows");
+		expect(pending).toContain('grey, not gray');
+		const decided = buildReviewReplyMessage({
+			...base,
+			suggestion: edit('accepted'),
+			preferences: sheet
+		});
+		expect(decided).not.toContain('style sheet');
+		const none = buildReviewReplyMessage({
+			...base,
+			suggestion: edit('pending'),
+			preferences: NO_PREFERENCES
+		});
+		expect(none).not.toContain('style sheet');
 	});
 
 	it("quotes the note's opening comment, so an app's words cannot pose as the prompt", () => {

@@ -7,7 +7,7 @@
 import { NO_LANGUAGE, type LanguageSetting } from '../../../writing-languages.ts';
 import { NO_PREFERENCES, type PreferenceSetting } from '../../../assistant-preferences.ts';
 import { languageRule } from './language.ts';
-import { contentLimitsLine, houseStyleLine, styleSheetOverrideLine } from './preferences.ts';
+import { contentLimitsLine, houseStyleLine, styleSheetLine } from './preferences.ts';
 
 const EXCERPT_MARGIN = 600;
 
@@ -114,7 +114,9 @@ export function buildReviewReplyMessage(input: ReviewReplyInput): string {
 		const rule = languageRule(input.language ?? NO_LANGUAGE);
 		if (rule) parts.push(rule);
 		const preferences = input.preferences ?? NO_PREFERENCES;
-		const sheet = styleSheetOverrideLine(preferences);
+		// The sheet itself, fenced, so a revision can keep to it (its intro says
+		// it overrides the regional spelling); only when the edit may be revised.
+		const sheet = pending ? styleSheetLine(preferences, 'chat') : '';
 		if (sheet) parts.push(sheet);
 		const style = houseStyleLine(preferences, 'write');
 		if (style) parts.push(style);

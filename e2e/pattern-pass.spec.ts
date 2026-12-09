@@ -858,6 +858,8 @@ test.describe('with the Assistant on', () => {
 			await ask.press('Enter');
 			await expect(current.locator('.rv-replies')).toContainText('Why Kara here?');
 			await expect(current.getByText('is replying...')).toBeVisible();
+			// The question can be taken back while no one else has written.
+			await expect(current.locator('.rv-replies .rv-reply-del')).toHaveCount(1);
 			expect(asked).toHaveLength(1);
 			const discussionId = asked[0].threadId;
 			expect(discussionId).not.toBe(threadId);
@@ -893,6 +895,8 @@ test.describe('with the Assistant on', () => {
 			release();
 
 			await expect(current.locator('.rv-replies')).toContainText('I made it plainer.');
+			// Once someone else has written there, it can no longer be taken back.
+			await expect(current.locator('.rv-replies .rv-reply-del')).toHaveCount(0);
 			await expect(current.locator('.pp-para')).toContainText('Kara herself');
 			await expect(current.getByText('is replying...')).toHaveCount(0);
 			await expect(pass.getByText('1 of 2')).toBeVisible();

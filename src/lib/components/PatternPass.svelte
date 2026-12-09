@@ -277,8 +277,13 @@
 			{@const said = discussion?.comments ?? []}
 			{#if said.length > 0}
 				<div class="rv-replies">
-					{#each said as reply (reply.id)}
-						<ReviewReplyRow {reply} retractAction="?/deleteComment" />
+					{#each said as reply, i (reply.id)}
+						<!-- The opening question goes with the whole thread, so it can be
+						     taken back only while no one else has written there. -->
+						<ReviewReplyRow
+							{reply}
+							retractAction={i > 0 || said.every((c) => c.mine) ? '?/deleteComment' : null}
+						/>
 					{/each}
 				</div>
 			{/if}

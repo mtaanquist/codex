@@ -830,6 +830,24 @@ describe('discussing one edit of a pattern note', () => {
 		expect(task).not.toContain('ABOUT THE OTHER EDIT');
 	});
 
+	it("reads only the start of a long note's opening comment", async () => {
+		const { noteId, first } = await patternNote();
+		await db
+			.update(reviewComments)
+			.set({ bodyMd: `Pattern note: ${'padding '.repeat(300)}TAIL-MARKER` })
+			.where(eq(reviewComments.threadId, noteId));
+		const threadId = await ask(first, 'Why swift?');
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		const task = turn.messages.at(-1)?.content ?? '';
+		expect(task).toContain('> Pattern note: padding');
+		expect(task).not.toContain('TAIL-MARKER');
+	});
+
 	it('still shows a decided edit, and offers no revision', async () => {
 		const { first } = await patternNote();
 		const threadId = await ask(first, 'Why did I turn this down?');

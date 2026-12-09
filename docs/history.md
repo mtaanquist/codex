@@ -42,9 +42,13 @@ under the thread lock (#2368), the failure notice's "wording changed" is read
 from `revised_for_comment_id` so an earlier attempt's revision counts
 (#2369), a reply job that ends on an error a retry would repeat settles with
 its reason (#2367), the story mode strip says the Assistant is answering
-in the review, linked there (#2366), and a reply that may revise an edit
-gets `styleSheetOverrideLine` when the story has a style sheet, closing the
-gap #2370 left for this lane.
+in the review, linked there (#2366), and a reply that may revise a pending
+edit gets the story's style sheet itself (`styleSheetLine`, chat wording),
+closing the gap #2370 left for this lane. The PR review (#2382, #2383) also
+had the guided pass hide Retract on an edit's opening question once someone
+else has written there (deleteComment refuses it), cut the note's opening
+comment in the reply turn at 1000 characters, and fixed the lock-order and
+clearing paragraph of the design doc, which still described the old shape.
 
 Lows from staging review round 4 (2026-12-09,
 `fix/copyedit-round4-lows` into `staging/assistant-copyedit`, #2370 to

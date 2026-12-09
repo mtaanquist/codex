@@ -59,6 +59,10 @@ export async function checkReviewReplyTarget(
 	}
 }
 
+// How much of a pattern note's opening comment a reply about one of its
+// edits reads: the reasoning, not a note an app padded out.
+const NOTE_OPENING_MAX = 1000;
+
 // The opening comment of the pattern note an edit belongs to: the note's
 // reasoning, which the edit's own discussion does not repeat.
 async function noteOpening(
@@ -77,9 +81,13 @@ async function noteOpening(
 		.orderBy(asc(reviewComments.createdAt))
 		.limit(1);
 	if (!opening) return null;
+	const body =
+		opening.bodyMd.length > NOTE_OPENING_MAX
+			? `${opening.bodyMd.slice(0, NOTE_OPENING_MAX)}...`
+			: opening.bodyMd;
 	return {
 		author: opening.assistant ? assistantName : (opening.clientName ?? 'Author'),
-		body: opening.bodyMd
+		body
 	};
 }
 
