@@ -41,6 +41,7 @@ const {
 	ensureReviewer,
 	ensureSuggestionThread,
 	listThreads,
+	MAX_COMMENT_LENGTH,
 	suggestionStamp,
 	SUGGESTION_CHANGED,
 	updateAssistantSuggestion
@@ -1237,5 +1238,223 @@ describe('discussing one edit of a pattern note', () => {
 				{ provider: refuse, http: noHttp }
 			)
 		).toMatchObject({ outcome: 'capped', spentUsd: 1 });
+	});
+});
+
+describe("answering on the Assistant's own standalone edit", () => {
+	async function configure() {
+		await saveAccountLlmConfig(db, authorId, {
+			enabled: true,
+			assistantName: 'Muse',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { chat: 'chat-model' },
+			toolCallBudget: 8
+		});
+	}
+
+	// The card's first reply creates the edit's thread, so the writer's
+	// comment is its first; no Assistant comment is seeded.
+	async function askOnCard(body: string) {
+		const suggestionId = await assistantSuggestion();
+		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId });
+		if (!ensured.ok) throw new Error(ensured.reason);
+		const asked = await addComment(db, {
+			storyId,
+			threadId: ensured.threadId,
+			author: { userId: authorId },
+			body
+		});
+		if (!asked.ok) throw new Error(asked.reason);
+		return { suggestionId, threadId: ensured.threadId };
+	}
+
+	const replacement = async (id: string) =>
+		(
+			await db
+				.select({ replacement: reviewSuggestions.replacement })
+				.from(reviewSuggestions)
+				.where(eq(reviewSuggestions.id, id))
+		)[0].replacement;
+
+	const call = (name: string, args: object): ProviderToolCall => ({
+		id: randomUUID(),
+		name,
+		arguments: JSON.stringify(args)
+	});
+
+	it('answers in the thread and may revise the edit (#2345)', async () => {
+		await configure();
+		const { suggestionId, threadId } = await askOnCard('Why swift?');
+		const provider = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('update_suggestion', { replacement: 'brisk' }),
+					call('reply_in_thread', { comment: 'Brisk, then.' })
+				]
+			},
+			{ content: '' }
+		]);
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId },
+				{ provider, http: noHttp }
+			)
+		).toEqual({ outcome: 'replied' });
+		expect(await replacement(suggestionId)).toBe('brisk');
+		const bodies = (
+			await db
+				.select({ body: reviewComments.bodyMd })
+				.from(reviewComments)
+				.where(eq(reviewComments.threadId, threadId))
+				.orderBy(reviewComments.createdAt)
+		).map((r) => r.body);
+		expect(bodies).toEqual(['Why swift?', 'Brisk, then.']);
+	});
+
+	it('says when the turn posted nothing, and whether the edit changed (#2346)', async () => {
+		await configure();
+		const { threadId } = await askOnCard('Why swift?');
+		const provider = scriptedProvider([
+			{ content: '', toolCalls: [call('update_suggestion', { replacement: 'brisk' })] },
+			{ content: '  ' }
+		]);
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId },
+				{ provider, http: noHttp }
+			)
+		).toEqual({ outcome: 'nothing', revised: true });
+	});
+
+	it('says when the prose answer is too long to post (#2346)', async () => {
+		await configure();
+		const { threadId } = await askOnCard('Why swift?');
+		const provider = scriptedProvider([{ content: 'x'.repeat(MAX_COMMENT_LENGTH + 1) }]);
+		expect(
+			await answerReviewThread(
+				db,
+				{ userId: authorId, storyId, threadId },
+				{ provider, http: noHttp }
+			)
+		).toEqual({ outcome: 'too_long' });
+	});
+
+	it('does not reword the edit again on a retry with no new word from the writer (#2347)', async () => {
+		await configure();
+		const { suggestionId, threadId } = await askOnCard('Something plainer?');
+		const input = { userId: authorId, storyId, threadId };
+		// The first attempt revises, then the endpoint fails before it answers.
+		let turn = 0;
+		const flaky: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				turn += 1;
+				if (turn > 1) throw new Error('endpoint down');
+				return { content: '', toolCalls: [call('update_suggestion', { replacement: 'brisk' })] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		await expect(answerReviewThread(db, input, { provider: flaky, http: noHttp })).rejects.toThrow(
+			'endpoint down'
+		);
+		expect(await replacement(suggestionId)).toBe('brisk');
+		// pg-boss retries: the revision is refused, the answer still lands.
+		const retry = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('update_suggestion', { replacement: 'fast' }),
+					call('reply_in_thread', { comment: 'Brisk is plainer.' })
+				]
+			},
+			{ content: '' }
+		]);
+		expect(await answerReviewThread(db, input, { provider: retry, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
+		expect(await replacement(suggestionId)).toBe('brisk');
+
+		// A new word from the writer opens the edit to a revision again.
+		await addComment(db, {
+			storyId,
+			threadId,
+			author: { userId: authorId },
+			body: 'Shorter still?'
+		});
+		const again = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('update_suggestion', { replacement: 'fast' }),
+					call('reply_in_thread', { comment: 'Fast.' })
+				]
+			},
+			{ content: '' }
+		]);
+		expect(await answerReviewThread(db, input, { provider: again, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
+		expect(await replacement(suggestionId)).toBe('fast');
+	});
+
+	it('still revises for a question written while the last answer was working (#2361)', async () => {
+		await configure();
+		const { suggestionId, threadId } = await askOnCard('Something plainer?');
+		const input = { userId: authorId, storyId, threadId };
+		// The writer asks again before run 1 revises; run 1 never read it.
+		let turn = 0;
+		const first: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				turn += 1;
+				if (turn > 1) return { content: '', toolCalls: [] };
+				await addComment(db, {
+					storyId,
+					threadId,
+					author: { userId: authorId },
+					body: 'Shorter, too?'
+				});
+				return {
+					content: '',
+					toolCalls: [
+						call('update_suggestion', { replacement: 'brisk' }),
+						call('reply_in_thread', { comment: 'Brisk.' })
+					]
+				};
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		expect(await answerReviewThread(db, input, { provider: first, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
+		expect(await replacement(suggestionId)).toBe('brisk');
+		// Run 2 answers the question run 1 did not read, so it may revise.
+		const second = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('update_suggestion', { replacement: 'fast' }),
+					call('reply_in_thread', { comment: 'Fast is shorter.' })
+				]
+			},
+			{ content: '' }
+		]);
+		expect(await answerReviewThread(db, input, { provider: second, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
+		expect(await replacement(suggestionId)).toBe('fast');
 	});
 });

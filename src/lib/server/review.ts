@@ -1992,6 +1992,8 @@ export async function getOwnNote(
 // turn up: a second would refuse the accept of what the writer just read, and
 // an app that loops could keep doing so. The row is locked, so an accept under way either sees
 // the revision (and is refused, see decideSuggestion) or lands first.
+// forCommentId is the writer comment the Assistant's answer replies to: it
+// revises once for each, so a retried run cannot reword the edit again.
 export async function updateAssistantSuggestion(
 	db: Database,
 	input: {
@@ -2000,6 +2002,7 @@ export async function updateAssistantSuggestion(
 		replacement: string;
 		author?: MachineAuthor;
 		afterWriter?: boolean;
+		forCommentId?: string;
 	}
 ): Promise<{ ok: true } | { ok: false; reason: string; notFound?: true }> {
 	if (input.replacement.length > MAX_REPLACEMENT_LENGTH) {
@@ -2063,6 +2066,13 @@ export async function updateAssistantSuggestion(
 				};
 			}
 		}
+		if (input.forCommentId && own.revisedForCommentId === input.forCommentId) {
+			return {
+				ok: false,
+				reason:
+					'You have already revised this suggestion since the writer last wrote. Wait for them to answer again.'
+			};
+		}
 		const [base] = await tx
 			.select({ bodyMd: revisions.bodyMd })
 			.from(revisions)
@@ -2093,7 +2103,11 @@ export async function updateAssistantSuggestion(
 		}
 		await tx
 			.update(reviewSuggestions)
-			.set({ replacement: input.replacement, revisedAt: sql`clock_timestamp()` })
+			.set({
+				replacement: input.replacement,
+				revisedAt: sql`clock_timestamp()`,
+				revisedForCommentId: input.forCommentId ?? null
+			})
 			.where(eq(reviewSuggestions.id, own.id));
 		return { ok: true };
 	});

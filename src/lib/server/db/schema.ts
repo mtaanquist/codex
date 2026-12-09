@@ -1681,6 +1681,10 @@ export const reviewSuggestions = pgTable(
 		// When its author last revised the replacement. An app gets one revision
 		// for each thing the writer says in the edit's discussion.
 		revisedAt: timestamp('revised_at', { withTimezone: true }),
+		// The writer comment the Assistant's answer was replying to when it last
+		// revised the replacement: one revision per question. No foreign key, so
+		// clearing the comment leaves a stale id that matches nothing.
+		revisedForCommentId: uuid('revised_for_comment_id'),
 		// Where an accept landed: the revision it recorded, and the offset in
 		// that revision's text where the replacement starts. Together they find
 		// the accepted text again, so the writer can put back the original or

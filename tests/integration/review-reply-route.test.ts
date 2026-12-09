@@ -37,8 +37,10 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { addComment, createSuggestion, createThread } = await import('#lib/server/review');
+const { addComment, createSuggestion, createThread, ensureSuggestionThread } =
+	await import('#lib/server/review');
 const route = await import('../../src/routes/api/assistant/review-reply/+server');
+const page = await import('../../src/routes/stories/[id]/review/+page.server');
 
 const BODY = 'The quick brown fox jumps over the lazy dog.';
 let ownerId: string;
@@ -171,6 +173,55 @@ describe('POST /api/assistant/review-reply', () => {
 		});
 		if (!mine.ok) throw new Error(mine.reason);
 		expect((await call(ownerId, { threadId: mine.threadId })).status).toBe(400);
+		expect(queued).toEqual([]);
+	});
+
+	it('answers a reply on its own standalone edit, posted through the card (#2345)', async () => {
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		const lone = await createSuggestion(db, {
+			storyId,
+			sceneId: scene.id,
+			author: { assistant: true },
+			range: { start: 10, end: 15 },
+			replacement: 'russet'
+		});
+		if (!lone.ok) throw new Error(lone.reason);
+		// The card's reply form: the first reply creates the edit's thread, so
+		// the writer's comment is its first.
+		const form = new FormData();
+		form.set('suggestionId', lone.suggestionId);
+		form.set('body', 'Why russet?');
+		const url = new URL(`http://localhost/stories/${storyId}/review`);
+		const replied = (await page.actions.replySuggestion({
+			params: { id: storyId },
+			url,
+			request: new Request(url, { method: 'POST', body: form }),
+			locals: { user: { id: ownerId, displayName: 'Owner' }, session: null }
+		} as unknown as Parameters<typeof page.actions.replySuggestion>[0])) as { threadId?: string };
+		expect(typeof replied.threadId).toBe('string');
+		expect((await call(ownerId, { threadId: replied.threadId })).status).toBe(200);
+		expect(queued).toEqual([{ userId: ownerId, storyId, threadId: replied.threadId }]);
+	});
+
+	it('refuses a reply on an edit the writer suggested', async () => {
+		const [scene] = await db.select({ id: scenes.id }).from(scenes);
+		const own = await createSuggestion(db, {
+			storyId,
+			sceneId: scene.id,
+			author: { userId: ownerId },
+			range: { start: 10, end: 15 },
+			replacement: 'russet'
+		});
+		if (!own.ok) throw new Error(own.reason);
+		const thread = await ensureSuggestionThread(db, { storyId, suggestionId: own.suggestionId });
+		if (!thread.ok) throw new Error(thread.reason);
+		await addComment(db, {
+			storyId,
+			threadId: thread.threadId,
+			author: { userId: ownerId },
+			body: 'A note to self.'
+		});
+		expect((await call(ownerId, { threadId: thread.threadId })).status).toBe(400);
 		expect(queued).toEqual([]);
 	});
 

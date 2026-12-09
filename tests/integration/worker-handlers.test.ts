@@ -918,6 +918,46 @@ describe('a reply in a review thread', () => {
 		expect(notice.kind).toBe('assistant_reply');
 	});
 
+	it('settles an answer that posted nothing as failed, with the reason (#2346)', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers, completed } = harness({
+			answerReviewThread: async () => ({ outcome: 'nothing', revised: true })
+		});
+		await handlers.assistantReply([job(data)]);
+		const title =
+			'The Assistant did not answer your comment in the review of "Halden": the model ended without writing a reply. It had already changed the wording of the edit, so read it again before you decide. Write in the thread again to ask once more.';
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true, reason: title }]);
+		expect(await titles(owner.id)).toEqual([title]);
+	});
+
+	it('settles an answer too long to post as failed, with the reason (#2346)', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers, completed } = harness({
+			answerReviewThread: async () => ({ outcome: 'too_long' })
+		});
+		await handlers.assistantReply([job(data)]);
+		const title =
+			'The Assistant did not answer your comment in the review of "Halden": its answer was longer than a comment can be. Write in the thread again and ask for a shorter answer.';
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true, reason: title }]);
+		expect(await titles(owner.id)).toEqual([title]);
+	});
+
+	it('settles an answer whose thread is gone as failed, without a notice (#2346)', async () => {
+		const { owner, data } = await seedReply();
+		const { handlers, completed } = harness({
+			answerReviewThread: async () => ({ outcome: 'missing' })
+		});
+		await handlers.assistantReply([job(data)]);
+		expect(completed.map((c) => c.data)).toEqual([
+			{
+				failed: true,
+				reason:
+					'The Assistant did not answer your comment in the review of "Halden": the thread, its scene or the story is gone or in the trash.'
+			}
+		]);
+		expect(await titles(owner.id)).toEqual([]);
+	});
+
 	it('retries a failed answer quietly, and reports on the last attempt', async () => {
 		const { owner, data } = await seedReply();
 		const { handlers } = harness(

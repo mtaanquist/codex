@@ -1189,7 +1189,11 @@ async function updateSuggestion(
 		suggestionId,
 		replacement,
 		author: ctx.external ? stagingAuthor(ctx) : undefined,
-		afterWriter: Boolean(ctx.external)
+		afterWriter: Boolean(ctx.external),
+		// The Assistant's answer revises once per writer comment it answers.
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { forCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) {
 		return {
