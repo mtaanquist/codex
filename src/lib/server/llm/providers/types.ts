@@ -7,9 +7,23 @@ import type { TokenPrice } from '../../../assistant-cost.ts';
 
 export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 
+// An image sent to the model, as base64 bytes of one of the types both
+// adapters accept (see MODEL_IMAGE_TYPES).
+export type ImagePart = {
+	mediaType: string;
+	data: string;
+};
+
+// The image types every vision endpoint Codex talks to accepts.
+export const MODEL_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
 export type ChatMessage = {
 	role: ChatRole;
 	content: string;
+	// Images riding with a tool result, for a model that can view them. Only
+	// the agent loop sets these, and only when the model is marked as able to
+	// read images; the adapters send them as image content after the text.
+	images?: ImagePart[];
 	// An assistant turn that requests tool calls.
 	toolCalls?: ProviderToolCall[];
 	// A tool-result turn replies to this call id.

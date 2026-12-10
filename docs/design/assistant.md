@@ -2865,6 +2865,19 @@ calls the gateway, which proxies through the egress guard.
   index, offered only where the universe has a current index (see "Passage
   search tool" above); under `toolScope.storyOnly` it searches the thread's
   own story only.
+- [built] Entity galleries (#2401): `get_entity` lists the entry's gallery
+  (image id, caption, description), `get_entity_image` returns one image with
+  its entity, caption and description, and `search_entity_images` searches
+  captions, descriptions and entity names in the universe. Owner-scoped and
+  universe-scoped like the other reads; the same tools on MCP. The image itself
+  rides with the tool result (`ToolOutcome.image`, `ChatMessage.images`) only
+  for a model the writer marked "Can read images" (`modelVision` in the account
+  config, per model id) and always on MCP (as MCP image content); any other
+  model gets the caption and description with a note saying why. Only PNG,
+  JPEG, WebP and GIF up to 3.75 MB are sent. The Anthropic adapter puts the
+  image inside the `tool_result`; the OpenAI-compatible adapter follows the run
+  of tool messages with one user message of `image_url` parts. Each image
+  counts about 1,600 tokens in the context guard. Not in the `minimal` profile.
 - [built] The account `toolProfile` shapes the default set: `minimal` offers only
   `get_scene`, `suggest_edit`, and `leave_comment` and halves the budget, for
   endpoints running a smaller local model. A surface that names its own tools

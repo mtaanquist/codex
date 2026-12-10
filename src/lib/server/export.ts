@@ -28,6 +28,7 @@ import { draftOutline, type DraftContent, type DraftEntityType } from '../drafts
 import { findAssetReferences, rewriteAssetReferences } from '../markdown.ts';
 import { preferenceLines } from '../assistant-preferences.ts';
 import { effectiveAssetConfig, s3AssetStore, type AssetObjectStore } from './assets.ts';
+import { galleryImagesFor } from './entity-gallery.ts';
 import { extensionFor } from './media-types.ts';
 import { assetEntry, textEntry, type ZipArchive, type ZipEntry } from './zip-stream.ts';
 import {
@@ -712,6 +713,10 @@ async function gatherUniverseDocs(
 				.orderBy(asc(name));
 			const { dir, nameKey, tagsKey } = ARCHIVE_LAYOUT[type];
 			const fileName = uniqueNamer();
+			const galleries = await galleryImagesFor(
+				db,
+				rows.map((row) => row.id)
+			);
 			for (const row of rows) {
 				docs.push({
 					dir: `${uDir}/${dir}`,
@@ -722,7 +727,9 @@ async function gatherUniverseDocs(
 						category: categoryName(row.categoryId),
 						details: detailLines(row.details)
 					},
-					body: joinBody(row.summaryMd, row.bodyMd)
+					body: [joinBody(row.summaryMd, row.bodyMd), galleryMarkdown(galleries.get(row.id))]
+						.filter(Boolean)
+						.join('\n\n')
 				});
 			}
 		}
@@ -979,6 +986,24 @@ async function packDocs(
 		entries.push(textEntry('README.md', '# Codex export\n\nThere is no content here yet.\n'));
 
 	return { filename, entries };
+}
+
+// An entity's gallery as a section of its file: each image linked (so the
+// export bundles it), with its caption and description. Empty when it has no
+// images.
+export function galleryMarkdown(
+	images: { id: string; caption: string; descriptionMd: string }[] | undefined
+): string {
+	if (!images?.length) return '';
+	const parts = ['## Gallery'];
+	for (const image of images) {
+		const alt = image.caption.replace(/[[\]\n]/g, ' ');
+		const lines = [`![${alt}](/assets/${image.id})`];
+		if (image.caption) lines.push(`*${image.caption}*`);
+		if (image.descriptionMd) lines.push(image.descriptionMd);
+		parts.push(lines.join('\n\n'));
+	}
+	return parts.join('\n\n');
 }
 
 function joinBody(summaryMd: string | null, bodyMd: string): string {

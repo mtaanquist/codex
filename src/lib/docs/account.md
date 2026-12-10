@@ -208,6 +208,11 @@ contacts a model on its own.
   under Models per role to save prices, context windows and model picks. If
   you switch provider, or move a custom endpoint to another server, the prices
   you typed are cleared, so enter them again.
+- **Can read images**: tick this beside a model that accepts pictures (most
+  recent Claude, GPT and Gemini models do; many models you run yourself do
+  not). The Assistant is then shown the images in your entries' galleries when
+  it looks at one. With the box clear, it reads each image's caption and
+  description instead.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
   text it was sent a short while ago, such as your story notes going out again
   with each message. Normally it remembers that text for 5 minutes. Choose 1
@@ -947,7 +952,7 @@ enough; its images are kept until the trash is emptied.
 
 The Security section has two ways to take your work with you. Export prepares a
 single zip of everything you own: every universe, story, scene, entity, note,
-and uploaded image, all as markdown. It is built in the background and appears
+and uploaded image, gallery images included, all as markdown. It is built in the background and appears
 ready to download a moment later (a bell notification tells you when). Review
 comments are in the zip. Suggested edits that are still waiting are not, nor
 are suggested entries, proposed scene splits, drafts you have not kept, or saved

@@ -1356,6 +1356,39 @@ export const assets = pgTable(
 	]
 );
 
+// An entity's gallery: ordered images of a character, place or lore entry,
+// each with a short caption and an optional longer description (markdown),
+// which the Assistant and outside apps read in place of the image when they
+// cannot see it. Private to the writer. The image id is the asset id. The
+// entity is polymorphic (no foreign key), like revisions; the universe purge
+// deletes the rows with the entities, and the images are left to the unused
+// image sweep.
+export const ENTITY_GALLERY_TYPES = ['character', 'place', 'lore_entry'] as const;
+export const entityGalleryImages = pgTable(
+	'entity_gallery_images',
+	{
+		assetId: uuid('asset_id')
+			.primaryKey()
+			.references(() => assets.id),
+		ownerId: uuid('owner_id')
+			.references(() => users.id)
+			.notNull(),
+		universeId: uuid('universe_id')
+			.references(() => universes.id)
+			.notNull(),
+		entityType: text('entity_type', { enum: ENTITY_GALLERY_TYPES }).notNull(),
+		entityId: uuid('entity_id').notNull(),
+		position: integer('position').notNull(),
+		caption: text('caption').notNull().default(''),
+		descriptionMd: text('description_md').notNull().default(''),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		index('entity_gallery_images_entity_idx').on(table.entityId, table.position),
+		index('entity_gallery_images_universe_idx').on(table.universeId)
+	]
+);
+
 // Bucket objects whose rows are gone, waiting out the backup retention window
 // before the worker removes them, so restoring an older database dump still
 // finds every image it points at. See sweepDeletedObjects in assets.ts.

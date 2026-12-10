@@ -857,6 +857,24 @@ assets (
 - **Covers.** `stories.cover_asset_id` points at a cover image. When it is null, the app renders a default cover from the title, tinted in `stories.cover_color` (a category palette token picked at random when the story is made and changeable in story settings; older rows without one get a stable pick from the story id), so every book on a shelf has one.
 - **Inline images.** The markdown editor inserts an uploaded image as a normal markdown image whose URL is an app-served asset path (for example `/assets/{id}`). Pasting an external image URL is also allowed, but only uploaded assets are stored, exported, and guaranteed not to rot.
 - **Export.** A markdown export writes referenced assets into an `assets/` folder in the zip and rewrites the links, keeping the archive self-contained and Obsidian-friendly.
+- **Entity galleries** (#2401, migration 0149). An ordered set of images per character, place or lore entry, private to the writer:
+
+```sql
+entity_gallery_images (
+  asset_id        uuid primary key references assets(id),  -- the image id; asset kind 'gallery'
+  owner_id        uuid references users(id) not null,
+  universe_id     uuid references universes(id) not null,
+  entity_type     text not null,               -- 'character' | 'place' | 'lore_entry'
+  entity_id       uuid not null,               -- polymorphic, no foreign key (like revisions)
+  position        int not null,
+  caption         text not null default '',
+  description_md  text not null default '',
+  created_at      timestamptz not null
+)
+-- indexes: (entity_id, position), (universe_id); trigger clear_asset_marks
+```
+
+  At most 50 per entry, checked under the entry's row lock in the upload's transaction. Removing an image deletes only its row; the asset waits for the unused-image sweep, which sees the `asset_id` column like any other uuid column. The universe purge deletes the rows. The export appends a "Gallery" section of image links, captions and descriptions to the entry's file.
 
 ---
 

@@ -14,6 +14,14 @@ Lore entries are grouped into categories you define, such as "Factions" or "Magi
 
 Every entry has a badge: the small coloured square with its first letter, shown beside its name everywhere. By default it takes its colour from the entry's category. To change one entry on its own, open it and click its large badge at the top. The menu lets you pick a colour from the palette, or, when image storage is set up, upload an image to use instead. Pick "Default" to drop a custom colour and go back to the category's. When an image is set, the menu offers to remove or download it.
 
+## The gallery
+
+When image storage is set up, every character, place and lore entry has a Gallery section near the bottom of its page, for pictures of it: a reference sheet of how someone looks, an item they carry, a map of a place. Select "+ Add images" and pick one or more pictures. Large pictures are made smaller before they are uploaded. A gallery holds up to 50 images, and each counts towards your account's storage.
+
+Give each image a caption, and if you like a longer description of what it shows. Both save when you leave the box. Select a picture to see it full size. Use "Move earlier" and "Move later" to change the order, and "Remove" to take an image out of the gallery.
+
+The gallery is only for you: it does not appear on published pages. The Assistant can look through the galleries when you ask it about an entry, and so can an app you have connected. A model that can read images is shown the picture itself; any other model reads the caption and description instead, so a good description helps there. To let the Assistant see the pictures, tick "Can read images" for the model in your account's Assistant settings. Galleries are included when you export your work: the images go in the zip, and each entry's file lists them under "Gallery" with their captions and descriptions.
+
 ## Renaming
 
 Renaming an entry does not rewrite your prose by itself: the old name simply stops being recognised as a mention. After a rename, the entry's page offers to replace the old name across your scenes, telling you how many places it would touch. The replacement matches the exact name as a whole word, leaves aliases alone, and records a checkpoint in each changed scene's History so you can undo it.

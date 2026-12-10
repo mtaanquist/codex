@@ -11,7 +11,8 @@ import {
 	type AssistantRole,
 	type EffortLevel,
 	type ResolvedConfig,
-	type RoleTuning
+	type RoleTuning,
+	modelReadsImages
 } from './config.ts';
 import { loadStoryScope, loadUniverseScope } from './context/sources.ts';
 import { adapterKind, type ProviderId } from './providers/presets.ts';
@@ -34,6 +35,7 @@ import {
 import { MINIMAL_TOOL_NAMES, toolSpecs } from './tools/registry.ts';
 import { PASSAGE_SEARCH_TOOL, passageSearchReady } from './tools/passages.ts';
 import type { EmbedDeps } from './embeddings/embed.ts';
+import type { AssetObjectStore } from '../assets.ts';
 import {
 	type ChatMessage,
 	type CompletionRequest,
@@ -150,11 +152,17 @@ const CONTEXT_NUDGE =
 // provider blocks (raw) is resent as those blocks instead, and they hold the
 // text, the calls, and any thinking or earlier search results, so they are what
 // is counted.
+// What one image costs in prompt tokens, counted high: Claude bills an image
+// at about width times height over 750, which tops out near 1,600 for the
+// sizes it keeps; other providers land in the same range.
+const IMAGE_TOKENS = 1_600;
+
 function messageTokens(message: ChatMessage, count = estimateTokens): number {
 	if (message.raw !== undefined) {
 		return count(JSON.stringify(message.raw)) + MESSAGE_OVERHEAD_TOKENS;
 	}
-	let tokens = count(message.content) + MESSAGE_OVERHEAD_TOKENS;
+	let tokens =
+		count(message.content) + MESSAGE_OVERHEAD_TOKENS + (message.images?.length ?? 0) * IMAGE_TOKENS;
 	for (const call of message.toolCalls ?? []) {
 		tokens += count(call.name) + count(call.arguments);
 	}
@@ -289,6 +297,8 @@ export type GatewayDeps = {
 	embeddings?: EmbedDeps;
 	// How long a review's related-passage embed may take; tests pass a short one.
 	embedTimeoutMs?: number;
+	// Where get_entity_image reads images; tests pass an in-memory store.
+	assetStore?: AssetObjectStore;
 };
 
 // The retry rule is shared with the embeddings requests (see ./retry).
@@ -654,9 +664,11 @@ async function prepare(db: Database, req: GatewayRequest, deps: GatewayDeps): Pr
 				scope: req.toolScope,
 				allowedTools: tools.map((tool) => tool.name),
 				contextWindow,
+				vision: modelReadsImages(resolved.config, model),
 				meter: req.meter,
 				signal: req.signal,
-				embedDeps: deps.embeddings
+				embedDeps: deps.embeddings,
+				assetStore: deps.assetStore
 			};
 		}
 	}
@@ -935,7 +947,12 @@ async function agentLoop(
 				tool: call.name,
 				staged: outcome.staged
 			});
-			push({ role: 'tool', content: outcome.result, toolCallId: call.id });
+			push({
+				role: 'tool',
+				content: outcome.result,
+				toolCallId: call.id,
+				...(outcome.image ? { images: [outcome.image] } : {})
+			});
 		}
 	}
 }

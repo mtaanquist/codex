@@ -1316,6 +1316,14 @@
 														: 'Price out'}
 												/>
 											</div>
+											<label class="check-row">
+												<input
+													type="checkbox"
+													name="vision-{model}"
+													checked={data.assistant.modelVision?.[model] === true}
+												/>
+												Can read images
+											</label>
 										</div>
 									</div>
 								{/each}
@@ -1334,6 +1342,12 @@
 								them. What you type is kept when you discover models again; leave both boxes empty
 								to use what your endpoint reports. If you switch provider or move a custom endpoint
 								to another server, the prices you typed are cleared, so enter them again.
+							</p>
+							<p class="field-hint">
+								Tick Can read images for a model that accepts pictures, and the assistant is shown
+								the images in your entries' galleries when it looks at them. Leave it off for a
+								model that only reads text: the assistant then reads each image's caption and
+								description instead.
 							</p>
 						{/if}
 					{/key}
