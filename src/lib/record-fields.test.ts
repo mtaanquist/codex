@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	entityFields,
 	entityFieldsText,
+	halfFilledDetails,
 	holdEdits,
 	keptFields,
 	noteFields,
@@ -170,5 +171,19 @@ describe('savedCategory', () => {
 	it('leaves out an empty lore category, which the server does not take', () => {
 		expect(savedCategory('lore', null)).toBeUndefined();
 		expect(savedCategory('lore', 'cat-1')).toBe('cat-1');
+	});
+});
+
+describe('halfFilledDetails', () => {
+	// No save holds these, so the editor asks before the tab closes.
+	it('finds rows with only a label or only a value', () => {
+		const rows = [
+			{ label: 'Age', value: '32' },
+			{ label: '', value: 'Tall' },
+			{ label: 'Status', value: '  ' },
+			{ label: ' ', value: '' }
+		];
+		expect(halfFilledDetails(rows)).toEqual([rows[1], rows[2]]);
+		expect(halfFilledDetails([{ label: 'Age', value: '32' }])).toEqual([]);
 	});
 });

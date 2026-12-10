@@ -94,7 +94,7 @@
 			{:else if notSent === 'refused'}
 				<div class="revision-banner-sub">
 					Your latest edits could not be saved as they are, for example because a text is too long.
-					Change them, then select "Load newer version" again, or select "Keep mine".
+					Change them first, then select "Load newer version" or "Keep mine" again.
 				</div>
 			{:else if notSent === 'retry'}
 				<div class="revision-banner-sub">

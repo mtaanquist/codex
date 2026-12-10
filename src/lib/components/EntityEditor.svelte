@@ -23,6 +23,7 @@
 		entityFieldsText,
 		holdEdits,
 		keptFields,
+		halfFilledDetails,
 		savedCategory,
 		shownDetails,
 		type EntityFields,
@@ -667,6 +668,12 @@
 	// The fields as stored, before hydration binds anything typed early.
 	const storedPayload = JSON.stringify(savePayload(''));
 
+	// A half-filled detail row is in no save, so closing the tab asks first.
+	function warnBeforeUnload(event: BeforeUnloadEvent) {
+		if (halfFilledDetails(details).length > 0) event.preventDefault();
+		else autosave.warnBeforeUnload(event);
+	}
+
 	onMount(() => {
 		view = new EditorView({
 			parent: editorEl,
@@ -697,7 +704,7 @@
 	});
 </script>
 
-<svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={autosave.warnBeforeUnload} />
+<svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={warnBeforeUnload} />
 
 <div class="detail">
 	{#if conflict}

@@ -490,7 +490,8 @@ export type LeaveState = { unsaved: boolean; saving: boolean };
 // query or hash changes) keeps the edits and does not ask, unless the page
 // says otherwise (an editor whose item changes with the query). question
 // replaces the default wording; prepare runs first and picks the wording from
-// its outcome (sending what can still be sent).
+// its outcome (sending what can still be sent), or answers null when that
+// left nothing to lose, and the navigation goes ahead without asking.
 export type LeaveQuestion = { title: string; body: string; confirmLabel: string };
 
 export function leaveGuard(
@@ -498,7 +499,7 @@ export function leaveGuard(
 	options: {
 		askOnSamePath?: boolean;
 		question?: LeaveQuestion;
-		prepare?: () => Promise<LeaveQuestion>;
+		prepare?: () => Promise<LeaveQuestion | null>;
 	} = {}
 ) {
 	let confirmed = false;
@@ -529,16 +530,18 @@ export function leaveGuard(
 		// After the navigation's other handlers, which answer any open question.
 		setTimeout(async () => {
 			const prepared = await options.prepare?.();
-			const go = await askConfirm(
-				prepared ??
-					options.question ?? {
-						title: 'Leave without saving?',
-						body: saving
-							? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
-							: 'Some changes on this page are not saved. They are lost if you leave.',
-						confirmLabel: 'Leave without saving'
-					}
-			);
+			const go =
+				prepared === null ||
+				(await askConfirm(
+					prepared ??
+						options.question ?? {
+							title: 'Leave without saving?',
+							body: saving
+								? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
+								: 'Some changes on this page are not saved. They are lost if you leave.',
+							confirmLabel: 'Leave without saving'
+						}
+				));
 			if (!go) return;
 			confirmed = true;
 			if (delta) history.go(delta);

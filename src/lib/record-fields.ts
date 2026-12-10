@@ -86,8 +86,13 @@ export function shownDetails<D extends EntityDetail>(
 	next: EntityDetail[]
 ): (D | EntityDetail)[] | null {
 	if (fieldText('details', cleanDetails(onScreen)) === fieldText('details', next)) return null;
-	const halfFilled = onScreen.filter((row) => !row.label.trim() !== !row.value.trim());
-	return [...next.map((detail) => ({ ...detail })), ...halfFilled];
+	return [...next.map((detail) => ({ ...detail })), ...halfFilledDetails(onScreen)];
+}
+
+// Detail rows with a label but no value, or the other way round: no save
+// holds them, so they exist only on screen.
+export function halfFilledDetails<D extends EntityDetail>(rows: D[]): D[] {
+	return rows.filter((row) => !row.label.trim() !== !row.value.trim());
 }
 
 // One field as the conflict check compares it (details by label and value,

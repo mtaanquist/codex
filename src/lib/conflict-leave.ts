@@ -59,7 +59,9 @@ export function guardConflictLeaving(
 		askOnSamePath: true,
 		prepare: async () => {
 			const sent = (await autosave.settle()) || autosave.notSentReason();
-			return conflictLeaveQuestion(noun, holding() ?? 'kept', sent);
+			// The send was taken and the editor holds nothing of its own now.
+			const held = holding();
+			return held ? conflictLeaveQuestion(noun, held, sent) : null;
 		}
 	});
 	beforeNavigate((navigation) => {

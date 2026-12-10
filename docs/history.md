@@ -24,6 +24,12 @@ saves compared; it now always carries it, through `savedCategory`, which
 the leave question. `guardConflictLeaving` takes the holding state
 (`'conflict'` or `'kept'`) and the autosave: the kept-only case has its own
 question, and closing the tab then asks only while edits are unsaved.
+Review follow-ups (#2501, #2502, #2503): when sending the edits before the
+leave question settles the conflict, `leaveGuard`'s `prepare` answers null
+and the navigation goes ahead without asking; the refused wording says to
+change the edits before choosing again; and the entity editor's
+beforeunload counts half-filled detail rows (`halfFilledDetails`), which no
+save holds, as unsaved.
 
 Save order for notes and entries (2026-12-10,
 `fix/v4-3-x-record-save-order`, #2477). Since a record save is aborted on

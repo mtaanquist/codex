@@ -4,13 +4,13 @@ import type { LeaveQuestion } from './saved-form.svelte';
 const hooks = vi.hoisted(() => ({
 	navigate: null as ((navigation: { type: string }) => void) | null,
 	holdsLeaving: null as ReturnType<typeof vi.fn> | null,
-	prepare: null as (() => Promise<LeaveQuestion>) | null
+	prepare: null as (() => Promise<LeaveQuestion | null>) | null
 }));
 vi.mock('$app/navigation', () => ({
 	beforeNavigate: (handler: (navigation: { type: string }) => void) => (hooks.navigate = handler)
 }));
 vi.mock('./saved-form.svelte', () => ({
-	leaveGuard: (_state: unknown, options: { prepare: () => Promise<LeaveQuestion> }) => {
+	leaveGuard: (_state: unknown, options: { prepare: () => Promise<LeaveQuestion | null> }) => {
 		hooks.prepare = options.prepare;
 		hooks.holdsLeaving = vi.fn(() => true);
 		return hooks.holdsLeaving;
@@ -25,10 +25,10 @@ import {
 import type { NotSentReason } from './autosave';
 
 function guard(
-	holding: ConflictHolding,
+	holding: ConflictHolding | (() => ConflictHolding),
 	opts: { sent?: boolean; reason?: NotSentReason; unsaved?: boolean } = {}
 ) {
-	guardConflictLeaving('note', () => holding, {
+	guardConflictLeaving('note', typeof holding === 'function' ? holding : () => holding, {
 		settle: async () => opts.sent ?? true,
 		notSentReason: () => opts.reason ?? 'offline',
 		hasUnsaved: () => opts.unsaved ?? false
@@ -97,6 +97,13 @@ describe('guardConflictLeaving', () => {
 
 	it('picks the question from why the edits were not sent', async () => {
 		guard('conflict', { sent: false, reason: 'refused' });
-		expect((await hooks.prepare!()).body).toContain('too long');
+		expect((await hooks.prepare!())?.body).toContain('too long');
+	});
+
+	it('asks nothing once sending the edits settled the conflict', async () => {
+		let holding: ConflictHolding = 'conflict';
+		guard(() => holding);
+		holding = null;
+		expect(await hooks.prepare!()).toBeNull();
 	});
 });
