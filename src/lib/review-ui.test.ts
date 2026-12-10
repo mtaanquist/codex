@@ -26,6 +26,7 @@ import {
 	patternEdits,
 	patternQueue,
 	pendingPatternCounts,
+	stagedInDiscussions,
 	closedFollowUpNote,
 	reconcilePassDone,
 	type MarkSuggestion,
@@ -342,6 +343,47 @@ describe('isWholeSceneNote', () => {
 
 	it('is false when no note matches the id', () => {
 		expect(isWholeSceneNote('x', [thread('t1', null)], [suggestion('s1', null)])).toBe(false);
+	});
+});
+
+describe('stagedInDiscussions (#2437)', () => {
+	const edit = (id: string, askedIn?: string, createdAt = '2026-12-10T10:00:00Z') => ({
+		id,
+		createdAt,
+		...(askedIn ? { askedIn } : {})
+	});
+	const thread = (...ids: string[]) => ({ comments: ids.map((id) => ({ id })) });
+
+	it('groups edits under the edit whose discussion asked for them, oldest first', () => {
+		const staged = stagedInDiscussions(
+			[
+				edit('parent'),
+				edit('later', 'q2', '2026-12-10T10:05:00Z'),
+				edit('first', 'q1', '2026-12-10T10:01:00Z'),
+				edit('elsewhere', 'note-comment'),
+				edit('plain')
+			],
+			new Map([['parent', thread('q1', 'answer', 'q2')]])
+		);
+		expect([...staged.keys()]).toEqual(['parent']);
+		expect(staged.get('parent')!.map((s) => s.id)).toEqual(['first', 'later']);
+	});
+
+	it('leaves an edit alone when the discussed edit is not in the list', () => {
+		const staged = stagedInDiscussions([edit('child', 'q1')], new Map([['parent', thread('q1')]]));
+		expect(staged.size).toBe(0);
+	});
+
+	it('nests a chain: an edit staged from a staged edit discussion', () => {
+		const staged = stagedInDiscussions(
+			[edit('a'), edit('b', 'qa'), edit('c', 'qb')],
+			new Map([
+				['a', thread('qa')],
+				['b', thread('qb')]
+			])
+		);
+		expect(staged.get('a')!.map((s) => s.id)).toEqual(['b']);
+		expect(staged.get('b')!.map((s) => s.id)).toEqual(['c']);
 	});
 });
 

@@ -29,6 +29,7 @@ import type {
 } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { reanchorRange } from '../../src/lib/review-anchor';
+import { stagedInDiscussions } from '../../src/lib/review-ui';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-reply-test-secret';
 
@@ -1787,6 +1788,16 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		// A standalone edit has no note for the new one to join.
 		expect(staged[0].patternThreadId).toBeNull();
 		expect((await edits()).map((e) => e.replacement).sort()).toEqual(['idle', 'swift']);
+
+		// The review page's data puts the new edit in that discussion (#2437).
+		const listed = await listSuggestions(db, storyId, { userId: authorId });
+		const threads = await listThreads(db, storyId, reanchorRange, { userId: authorId });
+		const discussions = new Map(
+			threads.filter((t) => t.suggestionId).map((t) => [t.suggestionId!, t])
+		);
+		const nested = stagedInDiscussions(listed, discussions);
+		expect([...nested.keys()]).toEqual([suggestionId]);
+		expect(nested.get(suggestionId)!.map((s) => s.replacement)).toEqual(['idle']);
 	});
 
 	// A provider that stages one edit in its first round, then fails as given.

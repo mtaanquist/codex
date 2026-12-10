@@ -5,6 +5,7 @@
 	import ReviewSuggestionCard from './ReviewSuggestionCard.svelte';
 	import {
 		anchorPos,
+		stagedInDiscussions,
 		suggestionInFilter,
 		threadInFilter,
 		type ReviewFilter,
@@ -91,6 +92,12 @@
 		{ id: 'resolved' as const, label: 'Done', n: nResolved }
 	]);
 
+	// Edits staged from another edit's discussion show in that discussion,
+	// when that edit is listed too, rather than in the list.
+	const listedSuggestions = $derived(suggestions.filter((s) => suggestionInFilter(s, filter)));
+	const staged = $derived(stagedInDiscussions(listedSuggestions, discussions));
+	const nested = $derived(new Set([...staged.values()].flat().map((s) => s.id)));
+
 	// Threads and suggestions for this scene that pass the filter, in document
 	// order. Each carries a sort position and, for threads, the live excerpt.
 	const cards = $derived(
@@ -105,8 +112,8 @@
 					excerpt:
 						t.anchor && !t.anchorLost ? scene.bodyMd.slice(t.anchor.start, t.anchor.end) : null
 				})),
-			...suggestions
-				.filter((s) => suggestionInFilter(s, filter))
+			...listedSuggestions
+				.filter((s) => !nested.has(s.id))
 				.map((s) => ({
 					type: 'suggestion' as const,
 					id: s.id,
@@ -140,6 +147,22 @@
 			: composerBody.trim().length > 0
 	);
 </script>
+
+{#snippet suggestionCard(suggestion: ReviewSuggestion)}
+	<ReviewSuggestionCard
+		{suggestion}
+		discussion={discussions.get(suggestion.id) ?? null}
+		{role}
+		focused={focusedId === suggestion.id}
+		onFocus={setFocused}
+		{onAccepted}
+		{beforeAccept}
+		{assistant}
+		{onAssistantReply}
+		staged={staged.get(suggestion.id) ?? []}
+		stagedCard={suggestionCard}
+	/>
+{/snippet}
 
 <div class="review-panel">
 	{#if composer && composer.sceneId === scene.id}
@@ -298,17 +321,7 @@
 						{onWorkThrough}
 					/>
 				{:else}
-					<ReviewSuggestionCard
-						suggestion={card.suggestion}
-						discussion={discussions.get(card.suggestion.id) ?? null}
-						{role}
-						focused={focusedId === card.id}
-						onFocus={setFocused}
-						{onAccepted}
-						{beforeAccept}
-						{assistant}
-						{onAssistantReply}
-					/>
+					{@render suggestionCard(card.suggestion)}
 				{/if}
 			{/each}
 			{#if onClearReviews}

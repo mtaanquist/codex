@@ -10,6 +10,24 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Edits staged in a standalone edit's discussion, and ordered gallery saves
+(2026-12-10, `fix/v4-3-x-staged-cards-gallery-order`, #2437, #2478). Mads
+decided edits the Assistant stages from the discussion under a standalone
+edit show in that discussion as cards the writer can decide there. Pattern
+notes show their edits through Work through this and the pass, which has no
+place under a suggestion card, so the discussion reuses the suggestion card
+itself: the panel renders each card through one snippet that also draws the
+card's staged edits inside it (so a chain nests), found by the writer comment
+the answer replied to (`askedIn`, from `staged_for_comment_id`), and leaves
+those edits out of the list so each shows once. No migration. Gallery
+caption saves now carry a saver name and number like scene saves, and the
+PATCH runs them through `inSaveOrder` keyed per image, so a resend and the
+save it repeats cannot land the older text last. That reuses the in-memory
+guard of autosaved forms rather than adding columns; it holds within one
+server process, as it does for forms. A refused older request is covered on
+the client by the newer one for the same image, so a page back from the
+back-forward cache does not show a save error.
+
 Staging review round 2, Assistant fixes (2026-12-10,
 `fix/v4-3-x-r2-assistant`, #2459 to #2461). A review-thread reply found the
 questions it answers by position (the writer's comments after the newest

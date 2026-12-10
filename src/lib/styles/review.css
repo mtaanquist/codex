@@ -873,3 +873,11 @@
 	font-size: 13px;
 	box-shadow: var(--shadow);
 }
+
+/* Edits a thread answer staged from an edit's discussion, under its replies. */
+.rv-staged {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0 0 11px;
+}
