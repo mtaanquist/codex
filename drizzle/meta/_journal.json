@@ -1051,13 +1051,6 @@
 			"when": 1796895207215,
 			"tag": "0149_review-reply-edits",
 			"breakpoints": true
-		},
-		{
-			"idx": 150,
-			"version": "7",
-			"when": 1796898666161,
-			"tag": "0150_entity-gallery",
-			"breakpoints": true
 		}
 	]
 }
