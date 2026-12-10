@@ -5,6 +5,7 @@ import { verifyCredentials } from '#lib/server/auth';
 import {
 	ACCOUNT_GATE_MESSAGES,
 	continueSignIn,
+	LOGIN_ACCOUNT_LIMIT,
 	LOGIN_IP_LIMIT,
 	LOGIN_WINDOW_MS
 } from '#lib/server/sign-in';
@@ -18,10 +19,6 @@ import {
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
-
-// Keyed by the targeted account, so brute force against one login is slowed
-// without locking the whole instance out; ample for a human retyping.
-const LOGIN_LIMIT = 15;
 
 // The mode, not a boolean: what the page says about getting an account depends
 // on whether a visitor without an invite code can finish a sign-up.
@@ -57,7 +54,7 @@ export const actions: Actions = {
 		if (!rateLimit(`login:ip:${getClientAddress()}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed) {
 			return tooMany();
 		}
-		if (!rateLimit(`login:${email}`, LOGIN_LIMIT, LOGIN_WINDOW_MS).allowed) {
+		if (!rateLimit(`login:${email}`, LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS).allowed) {
 			return tooMany();
 		}
 

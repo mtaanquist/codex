@@ -186,7 +186,8 @@ Authentik, Keycloak, Authelia and similar.
    too; without it the button stays hidden. The
    minimal compose file above does not pass these on; add them to the app
    service's `environment` the way `ORIGIN` is, along with
-   `OIDC_VERIFY_ID_TOKEN_SIGNATURE` and `OIDC_LINK_BY_EMAIL` if you set them.
+   `OIDC_VERIFY_ID_TOKEN_SIGNATURE`, `OIDC_LINK_BY_EMAIL` and
+   `OIDC_PROVIDER_LOGOUT` if you set them.
    The repository's `compose.yaml` already does.
 
    Codex checks the signature of the provider's ID tokens. A provider that

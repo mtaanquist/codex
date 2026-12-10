@@ -31,7 +31,13 @@ import {
 	oidcRedirectUri,
 	openOidcChallenge,
 	linkByVerifiedEmail,
+	linkConfirmFactor,
 	linkIdentity,
+	OIDC_PENDING_LINK_COOKIE,
+	OIDC_PENDING_LINK_COOKIE_OPTIONS,
+	OIDC_PENDING_LINK_PATH,
+	providerEmail,
+	sealPendingLink,
 	oidcSettings,
 	provisionIdentity,
 	signedInDuringFlow,
@@ -234,6 +240,9 @@ async function linkByEmail(event: RequestEvent, claims: OidcClaims): Promise<boo
 				issuer: claims.issuer,
 				ip
 			});
+			if (result.reason === 'admin' || result.reason === 'two_factor') {
+				await askToConfirmLink(event, claims, result.userId);
+			}
 		}
 		return result.reason === 'taken' || result.reason === 'already_linked';
 	}
@@ -257,6 +266,33 @@ async function linkByEmail(event: RequestEvent, claims: OidcClaims): Promise<boo
 		});
 	}
 	return true;
+}
+
+// An account kept out of automatic linking (an admin, or two-factor on) is
+// asked for its Codex two-factor code, or its password, before the identity
+// is connected (see /login/oidc/link). Returns, so the sign-in goes on as if
+// the setting were off, only for an account with neither to ask for.
+async function askToConfirmLink(
+	event: RequestEvent,
+	claims: OidcClaims,
+	userId: string
+): Promise<void> {
+	const factor = await linkConfirmFactor(db, userId);
+	if (!factor) return;
+	// linkByVerifiedEmail matched it, so the claim is a usable address.
+	const email = providerEmail(claims.email)!;
+	event.cookies.set(
+		OIDC_PENDING_LINK_COOKIE,
+		sealPendingLink({ userId, issuer: claims.issuer, subject: claims.subject, email, factor }),
+		OIDC_PENDING_LINK_COOKIE_OPTIONS
+	);
+	logEvent('info', 'oidc.link_confirm_asked', {
+		userId,
+		factor,
+		issuer: claims.issuer,
+		ip: event.getClientAddress()
+	});
+	redirect(303, OIDC_PENDING_LINK_PATH);
 }
 
 // An identity no account is connected to: a new account, if the signup mode

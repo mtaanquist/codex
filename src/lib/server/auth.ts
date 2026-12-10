@@ -65,7 +65,7 @@ export function gateAccount(user: typeof users.$inferSelect): CredentialResult {
 export async function createSession(
 	db: Pick<Database, 'insert' | 'update'>,
 	userId: string,
-	meta: { userAgent?: string | null; ip?: string | null } = {}
+	meta: { userAgent?: string | null; ip?: string | null; providerIssuer?: string | null } = {}
 ) {
 	// The raw token goes in the cookie; the row keeps only its hash. The returned
 	// token is the only time the raw value exists, so the caller must set it now.
@@ -77,7 +77,8 @@ export async function createSession(
 			tokenHash: hashToken(token),
 			expiresAt: new Date(Date.now() + SESSION_DURATION_MS),
 			userAgent: meta.userAgent ?? null,
-			ip: meta.ip ?? null
+			ip: meta.ip ?? null,
+			providerIssuer: meta.providerIssuer ?? null
 		})
 		.returning();
 	await db
@@ -143,9 +144,13 @@ export async function purgeSessions(db: Database): Promise<number> {
 	return deleted.length;
 }
 
-export async function revokeSession(db: Database, sessionId: string) {
-	await db
+// Returns the issuer of the provider the session signed in through (null for
+// any other sign-in, or a session already revoked), for signing out there too.
+export async function revokeSession(db: Database, sessionId: string): Promise<string | null> {
+	const [row] = await db
 		.update(sessions)
 		.set({ revokedAt: sql`now()` })
-		.where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
+		.where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)))
+		.returning({ providerIssuer: sessions.providerIssuer });
+	return row?.providerIssuer ?? null;
 }

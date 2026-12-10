@@ -98,6 +98,9 @@ export type FakeProvider = {
 	// The jwks_uri discovery names: undefined for this provider's own, null to
 	// leave it out.
 	jwksUri: string | null | undefined;
+	// The end_session_endpoint discovery names: undefined for this provider's
+	// own, null to leave it out.
+	endSessionEndpoint: string | null | undefined;
 	// Hold the userinfo answer back this long (0 for at once).
 	userinfoDelayMs: number;
 	// Every id_token and code issued, so a test can check none were logged.
@@ -217,6 +220,7 @@ export async function startFakeProvider(
 		jwksStatus: 0,
 		jwksHold: null,
 		jwksUri: undefined,
+		endSessionEndpoint: undefined,
 		userinfoDelayMs: 0,
 		issued: [],
 		authorize: (authorizationUrl, claims, userinfo) =>
@@ -288,6 +292,11 @@ export async function startFakeProvider(
 				...(provider.jwksUri === null
 					? {}
 					: { jwks_uri: provider.jwksUri ?? `${provider.issuer}/jwks` }),
+				...(provider.endSessionEndpoint === null
+					? {}
+					: {
+							end_session_endpoint: provider.endSessionEndpoint ?? `${provider.issuer}/end-session`
+						}),
 				response_types_supported: ['code'],
 				subject_types_supported: ['public'],
 				...(provider.signingAlgs?.length === 0

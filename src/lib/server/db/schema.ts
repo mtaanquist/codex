@@ -189,7 +189,11 @@ export const sessions = pgTable(
 		// Set on sign-out or 'log out everywhere'.
 		revokedAt: timestamp('revoked_at', { withTimezone: true }),
 		userAgent: text('user_agent'),
-		ip: inet('ip')
+		ip: inet('ip'),
+		// The issuer of the OpenID Connect provider this session signed in
+		// through, or null for any other sign-in. Signing out sends only these
+		// sessions to the provider's sign-out page (OIDC_PROVIDER_LOGOUT).
+		providerIssuer: text('provider_issuer')
 	},
 	(table) => [index('sessions_user_idx').on(table.userId)]
 );
