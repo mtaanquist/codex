@@ -2883,10 +2883,16 @@ calls the gateway, which proxies through the egress guard.
   for a model the writer marked "Can read images" (`modelVision` in the account
   config, per model id) and always on MCP (as MCP image content); any other
   model gets the caption and description with a note saying why. Only PNG,
-  JPEG, WebP and GIF up to 3.75 MB are sent. The Anthropic adapter puts the
-  image inside the `tool_result`; the OpenAI-compatible adapter follows the run
-  of tool messages with one user message of `image_url` parts. Each image
-  counts about 1,600 tokens in the context guard. Not in the `minimal` profile.
+  JPEG, WebP and GIF up to 3.75 MB and 8000 px a side (read from the file
+  header) are sent. The Anthropic adapter puts the image inside the
+  `tool_result`; the OpenAI-compatible adapter follows the run of tool messages
+  with one user message of `image_url` parts. The context guard counts each
+  image as width x height / 750 tokens, capped at 4,800 (4,800 when the size is
+  unknown). One turn attaches at most 20 images (past 20, Claude takes none
+  over 2000 px); later ones go as text. An OpenAI-compatible endpoint that
+  answers 400 or 422 to a round carrying images (some Mistral-style templates
+  refuse a user message after tool messages) gets the round once more without
+  them, and the rest of the turn sends none. Not in the `minimal` profile.
 - [built] The account `toolProfile` shapes the default set: `minimal` offers only
   `get_scene`, `suggest_edit`, and `leave_comment` and halves the budget, for
   endpoints running a smaller local model. A surface that names its own tools

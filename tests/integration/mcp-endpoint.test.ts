@@ -1094,7 +1094,10 @@ async function galleryImage(who: World, caption: string): Promise<string> {
 	return asset.id;
 }
 
-const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('pixels')]);
+const PNG = Buffer.concat([
+	Buffer.from('89504e470d0a1a0a0000000d49484452000000400000003000', 'hex'),
+	Buffer.from('pixels')
+]);
 
 describe('get_entity_image', () => {
 	it('gives one not-found for any universe that is not the writers own live one', async () => {

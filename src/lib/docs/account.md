@@ -212,7 +212,9 @@ contacts a model on its own.
   recent Claude, GPT and Gemini models do; many models you run yourself do
   not). The Assistant is then shown the images in your entries' galleries when
   it looks at one. With the box clear, it reads each image's caption and
-  description instead.
+  description instead. Some servers that run models themselves (Mistral
+  models, for example) turn down a picture in the middle of a conversation; if
+  that happens, the Assistant goes on with the caption and description.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
   text it was sent a short while ago, such as your story notes going out again
   with each message. Normally it remembers that text for 5 minutes. Choose 1

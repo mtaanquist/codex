@@ -12,6 +12,9 @@ export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 export type ImagePart = {
 	mediaType: string;
 	data: string;
+	// Pixel size, for the token estimate; the adapters do not send it.
+	width?: number;
+	height?: number;
 };
 
 // The image types every vision endpoint Codex talks to accepts.

@@ -30,13 +30,25 @@ off the tool result says why and carries the caption and description, which is
 what a local text-only model gets. MCP results always carry the image as MCP
 image content. Only PNG, JPEG, WebP and GIF up to 3.75 MB are sent (what both
 Claude and OpenAI-style endpoints take); AVIF and anything larger fall back to
-text. The OpenAI-compatible adapter sends images as one user message of image
-parts after the run of tool messages, since a tool message holds text only;
-the Anthropic adapter puts them inside the tool_result. The export lists each
+text, as does an image over 8000 px a side or one whose size cannot be read
+from its header. The OpenAI-compatible adapter sends images as one user message
+of image parts after the run of tool messages, since a tool message holds text
+only; the Anthropic adapter puts them inside the tool_result. Some endpoints
+(Mistral-style templates) refuse that user message, so a 400 or 422 on a round
+with images retries it once without them. The context guard estimates an
+image from its pixel size (up to 4,800 tokens, Claude's cost at a 2560 px long
+edge), and a turn attaches at most 20 images rather than shrinking past
+Claude's 2000 px rule for larger requests. Removed images keep counting
+against storage until the sweep deletes them; crediting them at once would
+need a reference scan on every remove, so the planning help says so instead.
+Gallery captions and descriptions autosave through the same queue as the
+entry body, with the page-hide flush and the leave-page warning. The export lists each
 entry's gallery under a "Gallery" heading as markdown image links, so the zip
-bundles the files; importing such a zip brings them back as images in the
-description, not as a gallery (deferred). Deferred too: a chat chip for an
-image, galleries on public pages, and picking a gallery image as the badge.
+bundles the files. Codex imports only story archives, which never carry
+universe-level entity files, so an exported gallery is not imported at all
+(neither as a gallery nor as inline images); restoring galleries belongs with a
+universe import, if one is built. Deferred too: a chat chip for an image,
+galleries on public pages, and picking a gallery image as the badge.
 
 OpenID Connect follow-ups (2026-12-10, `feat/oidc-follow-ups`, #2167, #2155).
 RP-initiated logout behind `OIDC_PROVIDER_LOGOUT` (off by default): sessions

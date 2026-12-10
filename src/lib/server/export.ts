@@ -999,11 +999,17 @@ export function galleryMarkdown(
 	for (const image of images) {
 		const alt = image.caption.replace(/[[\]\n]/g, ' ');
 		const lines = [`![${alt}](/assets/${image.id})`];
-		if (image.caption) lines.push(`*${image.caption}*`);
+		if (image.caption) lines.push(`*${escapeEmphasis(image.caption)}*`);
 		if (image.descriptionMd) lines.push(image.descriptionMd);
 		parts.push(lines.join('\n\n'));
 	}
 	return parts.join('\n\n');
+}
+
+// A caption inside *...* with the characters that would end or nest the
+// emphasis escaped.
+function escapeEmphasis(text: string): string {
+	return text.replace(/[\\*_`]/g, (char) => `\\${char}`);
 }
 
 function joinBody(summaryMd: string | null, bodyMd: string): string {

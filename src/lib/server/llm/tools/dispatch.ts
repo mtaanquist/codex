@@ -68,6 +68,7 @@ import {
 	s3AssetStore,
 	type AssetObjectStore
 } from '../../assets.ts';
+import { imageSize } from '../../media-types.ts';
 import {
 	galleryImageInUniverse,
 	galleryImagesFor,
@@ -812,6 +813,9 @@ const ENTITY_KIND = { character: 'character', place: 'place', lore_entry: 'lore'
 // Claude takes at most 5 MB an image. Uploads are shrunk well below this in
 // the browser, so only an image that could not be shrunk is held back.
 export const MAX_TOOL_IMAGE_BYTES = 3_750_000;
+// The longest side in pixels an image handed to a model may have: Claude takes
+// none longer than 8000 px. Uploads are shrunk to 2560 px in the browser.
+export const MAX_TOOL_IMAGE_EDGE = 8000;
 
 // One gallery image: what is known of it as text, and the image itself where
 // the model can view it and the endpoints take its type and size. The image
@@ -836,7 +840,15 @@ async function getEntityImage(ctx: ToolContext, imageId: string): Promise<ToolOu
 		if (body) {
 			const chunks: Buffer[] = [];
 			for await (const chunk of body) chunks.push(Buffer.from(chunk));
-			attached = { mediaType: image.contentType, data: Buffer.concat(chunks).toString('base64') };
+			const bytes = Buffer.concat(chunks);
+			const size = imageSize(bytes);
+			if (!size || Math.max(size.width, size.height) > MAX_TOOL_IMAGE_EDGE) {
+				notShown = size
+					? 'The image is too large to send; go by the caption and description.'
+					: 'The size of the image could not be read; go by the caption and description.';
+			} else {
+				attached = { mediaType: image.contentType, data: bytes.toString('base64'), ...size };
+			}
 		} else {
 			notShown = 'The image file could not be read; go by the caption and description.';
 		}

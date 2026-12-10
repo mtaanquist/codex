@@ -28,7 +28,11 @@ import { dispatchToolCall, type ToolContext } from '../../src/lib/server/llm/too
 import { scanAssetUse, tablesWithoutMarkTrigger } from '../../src/lib/server/unused-assets';
 import { purgeUniverse, trashUniverse } from '../../src/lib/server/universe-lifecycle';
 import { purgeAccount } from '../../src/lib/server/account-deletion';
-import { bucketAssetLoader, buildUniverseExport } from '../../src/lib/server/export';
+import {
+	bucketAssetLoader,
+	buildUniverseExport,
+	galleryMarkdown
+} from '../../src/lib/server/export';
 import { zipBytes } from '../../src/lib/server/zip-stream';
 import { complete } from '../../src/lib/server/llm/gateway';
 import { saveAccountLlmConfig } from '../../src/lib/server/llm/config';
@@ -84,7 +88,18 @@ function memoryStore() {
 	return { store, objects };
 }
 
-const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('pixels')]);
+// A PNG header the size reader can parse; the pixel data is never decoded.
+function png(width: number, height: number) {
+	const size = Buffer.alloc(8);
+	size.writeUInt32BE(width, 0);
+	size.writeUInt32BE(height, 4);
+	return Buffer.concat([
+		Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'),
+		size,
+		Buffer.from('pixels')
+	]);
+}
+const PNG = png(640, 480);
 const AVIF = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypavif'), Buffer.alloc(8)]);
 
 let store: AssetObjectStore;
@@ -234,6 +249,38 @@ describe('the gallery', () => {
 		expect((await add(placeId)).ok).toBe(true);
 	});
 
+	it('lets only one of several uploads at the same time take the last slot', async () => {
+		await pool.query(
+			`insert into assets (owner_id, universe_id, kind, filename, content_type, byte_size, storage_key)
+			 select $1, $2, 'gallery', 'x.png', 'image/png', 1, 'k' || g from generate_series(1, $3) g`,
+			[ownerId, universeId, MAX_GALLERY_IMAGES - 1]
+		);
+		const ids = (await db.select({ id: assets.id }).from(assets)).map((row) => row.id);
+		await db.insert(entityGalleryImages).values(
+			ids.map((assetId, position) => ({
+				assetId,
+				ownerId,
+				universeId,
+				entityType: 'character' as const,
+				entityId: characterId,
+				position
+			}))
+		);
+		const results = await Promise.all(Array.from({ length: 5 }, () => add()));
+		expect(results.filter((result) => result.ok)).toHaveLength(1);
+		expect(results.filter((result) => !result.ok)).toHaveLength(4);
+		for (const result of results.filter((result) => !result.ok)) {
+			expect(result).toMatchObject({ code: 'over_limit' });
+		}
+		const [{ count }] = (
+			await pool.query(
+				'select count(*)::int as count from entity_gallery_images where entity_id = $1',
+				[characterId]
+			)
+		).rows;
+		expect(count).toBe(MAX_GALLERY_IMAGES);
+	});
+
 	it("does nothing to another writer's entry or image", async () => {
 		const mine = await addOk();
 		expect(await listGallery(db, strangerId, characterId)).toBeNull();
@@ -316,7 +363,12 @@ describe('the gallery tools', () => {
 		expect(text.image).toMatch(/^not attached: This model is not set to view images/);
 
 		const seeing = await call(ctx({ vision: true }), 'get_entity_image', { imageId: id });
-		expect(seeing.image).toEqual({ mediaType: 'image/png', data: PNG.toString('base64') });
+		expect(seeing.image).toEqual({
+			mediaType: 'image/png',
+			data: PNG.toString('base64'),
+			width: 640,
+			height: 480
+		});
 		expect(JSON.parse(seeing.result).image).toBe('attached');
 
 		// An outside app always gets the image.
@@ -329,6 +381,20 @@ describe('the gallery tools', () => {
 		const outcome = await call(ctx({ vision: true }), 'get_entity_image', { imageId: id });
 		expect(outcome.image).toBeUndefined();
 		expect(JSON.parse(outcome.result).image).toMatch(/format that cannot be sent/);
+	});
+
+	it('get_entity_image holds back an image too large for the endpoints', async () => {
+		const id = await addOk(characterId, { bytes: png(9000, 100) });
+		const outcome = await call(ctx({ vision: true }), 'get_entity_image', { imageId: id });
+		expect(outcome.image).toBeUndefined();
+		expect(JSON.parse(outcome.result).image).toMatch(/^not attached: .*too large/);
+	});
+
+	it('get_entity_image holds back an image whose size cannot be read', async () => {
+		const id = await addOk(characterId, { bytes: Buffer.from('89504e470d0a1a0a', 'hex') });
+		const outcome = await call(ctx({ vision: true }), 'get_entity_image', { imageId: id });
+		expect(outcome.image).toBeUndefined();
+		expect(JSON.parse(outcome.result).image).toMatch(/^not attached: /);
 	});
 
 	it("get_entity_image reaches only the writer's own images in this universe", async () => {
@@ -410,8 +476,13 @@ describe('the Assistant and the vision setting', () => {
 		expect(saved.ok).toBe(true);
 	}
 
-	async function run(imageId: string): Promise<ChatMessage | undefined> {
+	async function run(
+		imageId: string,
+		refuseImages = false
+	): Promise<{ tool: ChatMessage | undefined; calls: number; refused: number }> {
 		const seen: ChatMessage[][] = [];
+		let calls = 0;
+		let refused = 0;
 		const turns: { content: string; toolCalls?: ProviderToolCall[] }[] = [
 			{
 				content: '',
@@ -424,6 +495,11 @@ describe('the Assistant and the vision setting', () => {
 				yield { type: 'done' };
 			},
 			async respond(req) {
+				calls += 1;
+				if (refuseImages && req.messages.some((message) => message.images?.length)) {
+					refused += 1;
+					throw new Error('Endpoint returned 400: user message after tool message');
+				}
 				seen.push(req.messages);
 				const turn = turns.shift() ?? { content: '' };
 				return { content: turn.content, toolCalls: turn.toolCalls ?? [] };
@@ -449,23 +525,36 @@ describe('the Assistant and the vision setting', () => {
 				assetStore: store
 			}
 		);
-		return seen[1]?.find((message) => message.role === 'tool');
+		return { tool: seen[1]?.find((message) => message.role === 'tool'), calls, refused };
 	}
 
 	it('sends the image to a model marked as able to read images', async () => {
 		await configure(true);
 		const id = await addOk(characterId, { caption: 'Red coat' });
-		const tool = await run(id);
-		expect(tool?.images).toEqual([{ mediaType: 'image/png', data: PNG.toString('base64') }]);
+		const { tool } = await run(id);
+		expect(tool?.images).toEqual([
+			{ mediaType: 'image/png', data: PNG.toString('base64'), width: 640, height: 480 }
+		]);
 	});
 
 	it('sends the caption and description alone to any other model', async () => {
 		await configure(false);
 		const id = await addOk(characterId, { caption: 'Red coat', descriptionMd: 'Long, wool.' });
-		const tool = await run(id);
+		const { tool } = await run(id);
 		expect(tool?.images).toBeUndefined();
 		expect(tool?.content).toContain('Red coat');
 		expect(tool?.content).toContain('Long, wool.');
+	});
+
+	it('asks once more without the image when the endpoint turns it down', async () => {
+		await configure(true);
+		const id = await addOk(characterId, { caption: 'Red coat' });
+		const { tool, calls, refused } = await run(id, true);
+		expect(refused).toBe(1);
+		expect(calls).toBe(3);
+		expect(tool?.images).toBeUndefined();
+		expect(tool?.content).toContain('Red coat');
+		expect(tool?.content).toContain('did not accept the image');
 	});
 });
 
@@ -481,5 +570,10 @@ describe('the export', () => {
 		expect(text).toContain(`![Armour](../assets/${id}.png)`);
 		expect(text).toContain('Dented plate.');
 		expect(Buffer.from(files[`assets/${id}.png`]).equals(PNG)).toBe(true);
+	});
+
+	it('escapes emphasis characters in the caption line', () => {
+		const text = galleryMarkdown([{ id: 'x', caption: 'a *bold* _move_', descriptionMd: '' }]);
+		expect(text).toContain('*a \\*bold\\* \\_move\\_*');
 	});
 });

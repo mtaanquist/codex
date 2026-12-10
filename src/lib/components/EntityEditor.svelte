@@ -739,7 +739,7 @@
 	{/if}
 
 	{#if assetsConfigured}
-		<EntityGallery entityId={entity.id} />
+		<EntityGallery entityId={entity.id} {onStatus} />
 	{/if}
 
 	{#if kind === 'character' && (assistantEnabled || arc?.summaryMd)}

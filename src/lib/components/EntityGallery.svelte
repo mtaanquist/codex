@@ -1,7 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { del, patch, put, upload } from '#lib/api';
+	import { del, put, upload } from '#lib/api';
+	import {
+		createAutosave,
+		keepaliveFits,
+		saveFailure,
+		UnretryableSaveError,
+		type SaveStatus
+	} from '#lib/autosave';
 	import { apiErrorMessage } from '#lib/format';
 	import { shrinkImage } from '#lib/image-shrink';
 	import { askConfirm } from '#lib/confirm.svelte';
@@ -10,10 +17,12 @@
 	import FormStatus from './FormStatus.svelte';
 
 	// An entity's gallery: reference images with a caption and an optional
-	// longer description each. Every change posts straight to the gallery
-	// endpoint; the list is loaded here rather than with the page, since only
-	// the entity page shows it.
-	let { entityId }: { entityId: string } = $props();
+	// longer description each. Uploads, order and removal post straight to the
+	// gallery endpoint; captions and descriptions go through the shared
+	// autosave queue, like the rest of the entry. The list is loaded here
+	// rather than with the page, since only the entity page shows it.
+	let { entityId, onStatus }: { entityId: string; onStatus?: (status: SaveStatus) => void } =
+		$props();
 
 	type Image = { id: string; caption: string; descriptionMd: string };
 
@@ -31,7 +40,57 @@
 
 	const base = $derived(`/api/entities/${entityId}/gallery`);
 
-	onMount(load);
+	// The images whose caption or description changed since the last save (not
+	// rendered, so a plain Set).
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const edited = new Set<string>();
+	let saveProblem = '';
+	const autosave = createAutosave({
+		debounceMs: 800,
+		onStatus: (status) => {
+			onStatus?.(status);
+			if (status === 'error') error = saveProblem;
+			else if (status === 'saved' && error === saveProblem) error = null;
+		},
+		save: async ({ keepalive }) => {
+			const ids = [...edited];
+			edited.clear();
+			try {
+				for (const id of ids) {
+					const image = images.find((other) => other.id === id);
+					if (!image) continue;
+					const body = JSON.stringify({
+						caption: image.caption,
+						description: image.descriptionMd
+					});
+					const response = await fetch(`${base}/${id}`, {
+						method: 'PATCH',
+						headers: { 'content-type': 'application/json' },
+						keepalive: keepalive && keepaliveFits(body),
+						body
+					});
+					if (!response.ok) throw saveFailure(response.status);
+				}
+			} catch (err) {
+				for (const id of ids) edited.add(id);
+				saveProblem =
+					err instanceof UnretryableSaveError
+						? 'Your change to a caption or description could not be saved. Edit it again to retry, or reload the page.'
+						: 'Your change to a caption or description is not saved yet. Keep this page open; it is tried again shortly.';
+				throw err;
+			}
+		}
+	});
+
+	function edit(image: Image) {
+		edited.add(image.id);
+		autosave.schedule();
+	}
+
+	onMount(() => {
+		void load();
+		return () => void autosave.teardown();
+	});
 
 	async function load() {
 		const response = await fetch(base);
@@ -70,16 +129,6 @@
 		}
 	}
 
-	async function saveText(image: Image, field: 'caption' | 'description', value: string) {
-		error = null;
-		const result = await patch(
-			`${base}/${image.id}`,
-			{ [field]: value },
-			'Could not save the change. Try again.'
-		);
-		if (!result.ok) error = result.message;
-	}
-
 	async function move(index: number, by: -1 | 1) {
 		const next = [...images];
 		const [moved] = next.splice(index, 1);
@@ -112,12 +161,15 @@
 			error = result.message;
 			return;
 		}
+		edited.delete(image.id);
 		images = images.filter((other) => other.id !== image.id);
 	}
 
 	const src = (image: Image) => resolve('/assets/[id=uuid]', { id: image.id });
 	const label = (image: Image, index: number) => image.caption || `Image ${index + 1}`;
 </script>
+
+<svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={autosave.warnBeforeUnload} />
 
 <div class="section-label">Gallery</div>
 <p class="field-hint">
@@ -146,7 +198,8 @@
 						placeholder="Caption"
 						aria-label="Caption for image {index + 1}"
 						bind:value={image.caption}
-						onchange={() => saveText(image, 'caption', image.caption)}
+						oninput={() => edit(image)}
+						onblur={autosave.flushSoon}
 					/>
 					<textarea
 						class="textarea"
@@ -155,7 +208,8 @@
 						placeholder="What the picture shows (optional)"
 						aria-label="Description for image {index + 1}"
 						bind:value={image.descriptionMd}
-						onchange={() => saveText(image, 'description', image.descriptionMd)}></textarea>
+						oninput={() => edit(image)}
+						onblur={autosave.flushSoon}></textarea>
 					<div class="gallery-actions">
 						<button
 							type="button"

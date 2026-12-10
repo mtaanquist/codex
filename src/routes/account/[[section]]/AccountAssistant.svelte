@@ -1347,7 +1347,8 @@
 								Tick Can read images for a model that accepts pictures, and the assistant is shown
 								the images in your entries' galleries when it looks at them. Leave it off for a
 								model that only reads text: the assistant then reads each image's caption and
-								description instead.
+								description instead. If your server turns pictures down, the assistant goes on with
+								the caption and description.
 							</p>
 						{/if}
 					{/key}
