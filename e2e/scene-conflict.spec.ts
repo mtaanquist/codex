@@ -143,3 +143,58 @@ test('edits that cannot be sent keep the newer version from loading', async ({ p
 	await expect(editor).toContainText('Rain. The ferry left at dawn.');
 	await expect(page.getByRole('button', { name: 'Put my edits back' })).toBeVisible();
 });
+
+test('leaving during a conflict asks once, and the edits wait in History', async ({ page }) => {
+	test.slow();
+	await newStory(page, `Pier ${Date.now()}`);
+	const firstUrl = page.url();
+	await page.getByRole('button', { name: 'New scene' }).click();
+	await expect(page.locator('.scene-row')).toHaveCount(2);
+	await expect(page).not.toHaveURL(firstUrl);
+	const secondUrl = page.url();
+	await gotoReady(page, firstUrl);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	let landed = saved(page);
+	await editor.click();
+	await page.keyboard.type('The ferry left at dawn.');
+	await landed;
+
+	const other = await page.context().newPage();
+	await gotoReady(other, firstUrl);
+	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
+	await expect(otherEditor).toContainText('The ferry left at dawn.');
+	landed = saved(other);
+	await otherEditor.click();
+	await other.keyboard.press('ControlOrMeta+Home');
+	await other.keyboard.type('Rain. ');
+	await landed;
+	await other.close();
+
+	const refused = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await editor.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' It was late.');
+	await refused;
+	await page.keyboard.type(' The gulls followed.');
+
+	// Only the app's own question, not the browser's "lose them" one.
+	const dialogs: string[] = [];
+	page.on('dialog', (dialog) => {
+		dialogs.push(dialog.message());
+		void dialog.dismiss();
+	});
+	await page.locator('.scene-row').nth(1).click();
+	const prompt = page.getByRole('alertdialog');
+	await expect(prompt).toContainText('Leave your edits in History?');
+	expect(dialogs).toEqual([]);
+	const sentOnLeave = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await prompt.getByRole('button', { name: 'Leave', exact: true }).click();
+	await expect(page).toHaveURL(secondUrl);
+	await sentOnLeave;
+	expect(dialogs).toEqual([]);
+	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+});

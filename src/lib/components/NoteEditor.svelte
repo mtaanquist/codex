@@ -89,6 +89,9 @@
 	function keepMine() {
 		if (!conflict) return;
 		notSent = false;
+		// A title not changed here is not the writer's to keep: the other
+		// window's stands, so a rename made there is not undone.
+		if (noteFields(title, '').title === saver.saved().title) title = conflict.title ?? '';
 		saver.keepMine(conflict);
 		scheduleSave();
 		void autosave.flush();

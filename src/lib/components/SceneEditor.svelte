@@ -508,6 +508,12 @@
 		return autosave.hasUnsaved();
 	}
 
+	// Whether a save was refused as a conflict and the edits wait for the
+	// writer's choice (the conflict guard asks before leaving).
+	export function holdsConflict(): boolean {
+		return conflict !== null;
+	}
+
 	export function isUploading(): boolean {
 		return view ? hasPendingUploads(view.state) : false;
 	}

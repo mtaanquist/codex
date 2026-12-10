@@ -20,7 +20,8 @@ export type RecordSaver<F> = {
 	// The server changed the record by this editor's own hand, outside a save
 	// (an accepted Assistant suggestion), from before to after. When before is
 	// a version this editor saved or may have saved, after becomes its base,
-	// so the next save is not taken for a change made elsewhere.
+	// so the next save is not taken for a change made elsewhere, and a
+	// conflict notice the accept caused goes.
 	rebase: (before: F, after: F) => void;
 	// The fields the server last confirmed it holds for this editor.
 	saved: () => F;
@@ -57,11 +58,15 @@ export function createRecordSaver<F>(options: {
 			if (response.status === 409) {
 				const answer = (await response.json().catch(() => null)) as
 					(F & { conflict?: boolean }) | null;
-				if (answer?.conflict && started === generation) {
-					const stored = { ...answer };
-					delete stored.conflict;
-					onConflict(stored as F);
-				}
+				// Without the stored version there is nothing to show the writer,
+				// so the save is tried again rather than held without a notice.
+				if (!answer?.conflict) throw new Error('save failed: 409 without the stored version');
+				// The editor moved to a new base while this save was out (an
+				// accept landed, or the writer chose): the next try builds on it.
+				if (started !== generation) throw new Error('save refused before the base moved');
+				const stored = { ...answer };
+				delete stored.conflict;
+				onConflict(stored as F);
 				throw new ConflictSaveError('changed somewhere else');
 			}
 			if (!response.ok) throw saveFailure(response.status);
@@ -94,6 +99,9 @@ export function createRecordSaver<F>(options: {
 			generation++;
 			bases.landed(textHash(text(after)));
 			saved = after;
+			// A refusal caused by the accept itself (a save that reached the
+			// server just after it) is settled too.
+			onConflict(null);
 		},
 		saved: () => saved
 	};

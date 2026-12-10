@@ -318,6 +318,9 @@
 				fieldsOf({ ...answer.before, storyNotesMd: notesMd }),
 				fieldsOf({ ...answer.after, storyNotesMd: notesMd })
 			);
+			// A save the accept got ahead of was refused; send it again on the
+			// new base.
+			if (autosave.isDirty()) scheduleSave();
 		}
 		suggestions = suggestions.filter((p) => p.id !== s.id);
 	}
@@ -579,6 +582,8 @@
 	function keepMine() {
 		if (!conflict) return;
 		notSent = false;
+		// A name not changed here is not the writer's to keep (see NoteEditor).
+		if (name.trim() === saver.saved().name) name = conflict.name;
 		saver.keepMine(conflict);
 		scheduleSave();
 		void autosave.flush();

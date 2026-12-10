@@ -67,6 +67,16 @@ describe('createRecordSaver', () => {
 		expect(onConflict).toHaveBeenCalledWith(stored);
 	});
 
+	it('retries a refusal that does not say what is stored', async () => {
+		mockFetch([() => new Response('<html>proxy error</html>', { status: 409 })]);
+		const onConflict = vi.fn();
+		const saver = noteSaver(onConflict);
+		const err = await saver.save(save('Plan', 'Typed here.')).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(Error);
+		expect(err).not.toBeInstanceOf(UnretryableSaveError);
+		expect(onConflict).not.toHaveBeenCalled();
+	});
+
 	it('keeps the typed text in the editor until the writer chooses', async () => {
 		// The editor's own state is what the autosave reads; a refused save
 		// leaves it dirty and untouched.
@@ -150,6 +160,42 @@ describe('createRecordSaver', () => {
 		const sent = mockFetch([ok]);
 		await saver.save(save('Plan', 'More.'));
 		expect(sent[0].baseHashes).toEqual([hashOf(accepted)]);
+	});
+
+	it('settles a refusal caused by an accept that reached the server first', async () => {
+		// A save leaves with the typing while the accept, made on the text
+		// saved before it, lands first: the server refuses the save.
+		const accepted = noteFields('Plan', 'Old. Added.');
+		mockFetch([changed(accepted)]);
+		let conflict: NoteFields | null = null;
+		const saver = noteSaver((stored) => (conflict = stored));
+		await saver.save(save('Plan', 'Old. Typed.')).catch(() => {});
+		expect(conflict).toEqual(accepted);
+		saver.rebase(noteFields('Plan', 'Old.'), accepted);
+		expect(conflict).toBeNull();
+		const sent = mockFetch([ok]);
+		await saver.save(save('Plan', 'Old. Typed. Added.'));
+		expect(sent[0].baseHashes).toEqual([hashOf(accepted)]);
+		expect(sent[0].overwrite).toBeUndefined();
+	});
+
+	it('tries again when an accept moved the base while the refused save was out', async () => {
+		const onConflict = vi.fn();
+		const saver = noteSaver(onConflict);
+		let answer!: (response: Response) => void;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)))
+		);
+		const pending = saver.save(save('Plan', 'Old. Typed.')).catch((e: unknown) => e);
+		const accepted = noteFields('Plan', 'Old. Added.');
+		saver.rebase(noteFields('Plan', 'Old.'), accepted);
+		onConflict.mockClear();
+		answer(changed(accepted)());
+		const err = await pending;
+		expect(err).toBeInstanceOf(Error);
+		expect(err).not.toBeInstanceOf(UnretryableSaveError);
+		expect(onConflict).not.toHaveBeenCalled();
 	});
 
 	it('still sends the latest typed text when the editor is left with a conflict showing', async () => {

@@ -31,9 +31,10 @@ export type Autosave = {
 	schedule: () => void;
 	// Commits a pending edit now and resolves when every queued save landed.
 	flush: () => Promise<void>;
-	// flush, held or not. True when nothing is left unsaved, or the last save
-	// was refused as a conflict (the server keeps refused edits); false when
-	// it failed some other way, such as the network.
+	// flush, held or not, and again for edits made while it was saving. True
+	// when nothing is left unsaved, or the last save was refused as a conflict
+	// (the server keeps refused edits); false when it failed some other way,
+	// such as the network.
 	settle: () => Promise<boolean>;
 	// Commits a pending edit now without waiting (a title field blur).
 	flushSoon: () => void;
@@ -93,6 +94,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let stopped = false;
 	let forcing = false;
 	let lastError: unknown = null;
+	// Counts edits, so settle can tell one was typed while its save was out.
+	let edits = 0;
 	let chain: Promise<void> = Promise.resolve();
 
 	function retryLater(err: unknown) {
@@ -135,6 +138,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 
 	return {
 		schedule() {
+			edits++;
 			dirty = true;
 			clearTimeout(timer);
 			timer = setTimeout(enqueue, options.debounceMs);
@@ -148,12 +152,19 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			clearTimeout(timer);
 			forcing = true;
 			try {
-				if (dirty) enqueue();
-				await chain;
+				// An edit typed while the save was out goes too, so what the
+				// caller does next (load the newer version) does not drop it.
+				for (;;) {
+					const seen = edits;
+					clearTimeout(timer);
+					if (dirty) enqueue();
+					await chain;
+					const delivered = !dirty || lastError instanceof ConflictSaveError;
+					if (!delivered || edits === seen) return delivered;
+				}
 			} finally {
 				forcing = false;
 			}
-			return !dirty || lastError instanceof ConflictSaveError;
 		},
 		flushSoon() {
 			if (!dirty) return;
