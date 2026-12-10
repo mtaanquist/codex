@@ -2902,7 +2902,8 @@ calls the gateway, which proxies through the egress guard.
   universe-scoped like the other reads; the same tools on MCP. The image itself
   rides with the tool result (`ToolOutcome.image`, `ChatMessage.images`) only
   for a model the writer marked "Can read images" (`modelVision` in the account
-  config, per model id) and always on MCP (as MCP image content); any other
+  config, per model id, cleared like typed prices when the provider or the
+  endpoint's host changes) and always on MCP (as MCP image content); any other
   model gets the caption and description with a note saying why. Only PNG,
   JPEG, WebP and GIF up to 3.75 MB and 8000 px a side (read from the file
   header) are sent; the browser shrinks gallery uploads to 3.75 MB
@@ -2922,8 +2923,9 @@ calls the gateway, which proxies through the egress guard.
   base64 image data (`MAX_IMAGE_BYTES_PER_TURN`: every round resends every
   image, so this is what the largest request carries, under Claude's 32 MB
   request limit); later ones go as text. A round carrying images that any
-  endpoint answers with 413, or an OpenAI-compatible one with 400 or 422
+  endpoint answers with 413, an OpenAI-compatible one with 400 or 422
   (some Mistral-style templates refuse a user message after tool messages),
+  or Claude with a 400 whose error names an image ("Could not process image"),
   is sent once more without them, and the rest of the turn sends none. Not in the `minimal` profile.
 - [built] The account `toolProfile` shapes the default set: `minimal` offers only
   `get_scene`, `suggest_edit`, and `leave_comment` and halves the budget, for
