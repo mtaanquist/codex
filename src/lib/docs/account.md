@@ -101,7 +101,8 @@ contacts a model on its own.
   create one. The base URL fills in by itself for these. Leave the key blank to
   keep the one already saved. Changing the provider clears the saved key, the
   models picked for each role, the models chosen for your universes and
-  stories, any prices you typed, and any extra request settings (including
+  stories, any prices you typed, the models you marked as able to read
+  images, and any extra request settings (including
   those in a role's Tune window), and asks first when there is something to
   clear. Save or discard your other changes on Endpoint and Models per role
   first; the page asks you to. The rest of the section, and Models per role,
@@ -112,7 +113,8 @@ contacts a model on its own.
   address and the message shows the one you typed, so you can copy it and
   enter it again once you have saved or discarded. Any change of address clears
   its key, even only a new port or a switch between http and https; the prices
-  you typed are cleared only when the server's name changes. Either change
+  you typed and the "Can read images" ticks are cleared only when the server's
+  name changes. Either change
   asks first when there is something to clear. If you switch from a custom
   endpoint to a provider and back without leaving the page, the custom base
   URL you had is filled in again.
@@ -215,7 +217,9 @@ contacts a model on its own.
   it looks at one. With the box clear, it reads each image's caption and
   description instead. Some servers that run models themselves (Mistral
   models, for example) turn down a picture in the middle of a conversation; if
-  that happens, the Assistant goes on with the caption and description.
+  that happens, the Assistant goes on with the caption and description. If you
+  switch provider, or move a custom endpoint to another server, these ticks
+  are cleared, so tick them again for the new models.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
   text it was sent a short while ago, such as your story notes going out again
   with each message. Normally it remembers that text for 5 minutes. Choose 1

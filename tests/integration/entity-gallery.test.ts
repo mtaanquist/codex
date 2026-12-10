@@ -616,6 +616,45 @@ describe('the Assistant and the vision setting', () => {
 		}
 	});
 
+	it('asks Claude once more without the image when it cannot process the image', async () => {
+		await configure(true, 'anthropic');
+		const id = await addOk(characterId, { caption: 'Red coat' });
+		const { tool, calls, refused } = await run(
+			id,
+			'Endpoint returned 400: {"type":"error","error":{"type":"invalid_request_error","message":"Could not process image"}}'
+		);
+		expect(refused).toBe(1);
+		expect(calls).toBe(3);
+		expect(tool?.images).toBeUndefined();
+		expect(tool?.content).toContain('did not accept the image');
+	});
+
+	it('asks Claude once more without the image when the image is too large', async () => {
+		await configure(true, 'anthropic');
+		const id = await addOk(characterId, { caption: 'Red coat' });
+		const { refused, calls } = await run(
+			id,
+			'Endpoint returned 400: messages.1.content.0.image.source.base64: image exceeds 5 MB maximum'
+		);
+		expect(refused).toBe(1);
+		expect(calls).toBe(3);
+	});
+
+	it('fails the turn on a Claude 400 that is not about an image', async () => {
+		await configure(true, 'anthropic');
+		const id = await addOk(characterId, { caption: 'Red coat' });
+		await expect(run(id, 'Endpoint returned 400: max_tokens is too large')).rejects.toThrow(
+			'max_tokens'
+		);
+		// A request error that only lists image among the accepted content types.
+		await expect(
+			run(
+				id,
+				"Endpoint returned 400: messages.2.content.0.type: Input tag 'foo' found using 'type' does not match any of the expected tags: 'text', 'image', 'tool_use', 'tool_result', 'document'"
+			)
+		).rejects.toThrow('expected tags');
+	});
+
 	it('stops attaching images once the turn holds as much image data as one request can carry', async () => {
 		await configure(true);
 		// Each just under the largest image a tool attaches, so about 4.9 MB once
