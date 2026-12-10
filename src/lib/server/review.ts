@@ -443,11 +443,14 @@ export async function createThread(
 		anchor: { start: number; end: number } | null;
 		author: ThreadAuthor;
 		body: string;
+		// Characters the caller added to the body on top of what it was given
+		// (a label), which do not count towards the limit.
+		added?: number;
 	}
 ): Promise<{ ok: true; threadId: string } | { ok: false; reason: string }> {
 	const body = input.body.trim();
 	if (!body) return { ok: false, reason: 'Write a comment first.' };
-	if (body.length > MAX_COMMENT_LENGTH) {
+	if (body.length > MAX_COMMENT_LENGTH + (input.added ?? 0)) {
 		return { ok: false, reason: 'That comment is too long.' };
 	}
 	const [scene] = await db
@@ -1272,10 +1275,11 @@ export async function listSuggestions(
 	storyId: string,
 	viewer?: ReviewViewer,
 	mapper: AnchorMapper = createAnchorMapper(WRITER_DIFF_BUDGET),
-	// Only this suggestion, or only the edits of this pattern note. Placing a
-	// suggestion in the scene as it now reads is the costly part, so a caller
-	// that wants a few should not pay for the whole story's.
-	only?: { id: string } | { patternThreadId: string }
+	// Only this suggestion, only the edits of this pattern note, or only the
+	// edits staged for these writer comments. Placing a suggestion in the
+	// scene as it now reads is the costly part, so a caller that wants a few
+	// should not pay for the whole story's.
+	only?: { id: string } | { patternThreadId: string } | { stagedForCommentIds: string[] }
 ): Promise<SuggestionView[]> {
 	const applied = alias(revisions, 'applied_revision');
 	const followed = alias(reviewSuggestions, 'followed_suggestion');
@@ -1309,7 +1313,9 @@ export async function listSuggestions(
 				only &&
 					('id' in only
 						? eq(reviewSuggestions.id, only.id)
-						: eq(reviewSuggestions.patternThreadId, only.patternThreadId))
+						: 'patternThreadId' in only
+							? eq(reviewSuggestions.patternThreadId, only.patternThreadId)
+							: inArray(reviewSuggestions.stagedForCommentId, only.stagedForCommentIds))
 			)
 		)
 		.orderBy(asc(reviewSuggestions.createdAt));

@@ -372,6 +372,7 @@
 			['key', data.assistant.hasKey],
 			['picks', Object.values(savedModels).some(Boolean)],
 			['scopeModels', data.scopeModels.length > 0],
+			['chatModels', data.chatModels.length > 0],
 			[
 				'extraParams',
 				hasParams(data.assistant.extraParams) ||

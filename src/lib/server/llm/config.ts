@@ -1,4 +1,4 @@
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { assistantChats, stories, universes, users } from '../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../crypto.ts';
@@ -558,15 +558,32 @@ export async function scopeChosenModels(db: Database, userId: string): Promise<s
 }
 
 // Every model the user picked for a chat of their own from the composer's
-// model chip, so the account page can offer the same settings for each.
+// model chip, in a story or universe that is not in the trash, so the account
+// page can offer the same settings for each. Bounded, as every chat may pick
+// its own.
+const MAX_CHAT_MODELS = 50;
+
 export async function chatChosenModels(db: Database, userId: string): Promise<string[]> {
+	const model = sql<string>`${assistantChats.settings} ->> 'model'`;
 	const rows = await db
-		.selectDistinct({ model: sql<string>`${assistantChats.settings} ->> 'model'` })
+		.selectDistinct({ model })
 		.from(assistantChats)
+		.leftJoin(stories, eq(stories.id, assistantChats.storyId))
+		.innerJoin(
+			universes,
+			eq(universes.id, sql`coalesce(${assistantChats.universeId}, ${stories.universeId})`)
+		)
 		.where(
-			and(eq(assistantChats.userId, userId), sql`${assistantChats.settings} ->> 'model' <> ''`)
-		);
-	return rows.map((row) => row.model).sort();
+			and(
+				eq(assistantChats.userId, userId),
+				sql`${model} <> ''`,
+				isNull(stories.deletedAt),
+				isNull(universes.deletedAt)
+			)
+		)
+		.orderBy(model)
+		.limit(MAX_CHAT_MODELS);
+	return rows.map((row) => row.model);
 }
 
 // The most specific choice wins, role by role: the story's, then the
@@ -1067,6 +1084,7 @@ async function writeAccountLlmConfig(
 	// Counted as the page counts them, so an empty choice is not something to
 	// ask about.
 	const scopeModelsCleared = providerChanged && (await scopeChosenModels(tx, userId)).length > 0;
+	const chatModelsCleared = providerChanged && (await chatChosenModels(tx, userId)).length > 0;
 	const cleared = (
 		[
 			['key', connectionChanged && !!existing.apiKeyEnc && !apiKey],
@@ -1077,6 +1095,7 @@ async function writeAccountLlmConfig(
 					Object.values(existing.models).some(Boolean)
 			],
 			['scopeModels', scopeModelsCleared],
+			['chatModels', chatModelsCleared],
 			[
 				'extraParams',
 				providerChanged &&
@@ -1183,6 +1202,11 @@ async function writeAccountLlmConfig(
 				updatedAt: sql`${stories.updatedAt}`
 			})
 			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
+		// So do the models picked for single chats.
+		await tx
+			.update(assistantChats)
+			.set({ settings: sql`${assistantChats.settings} - 'model'` })
+			.where(and(eq(assistantChats.userId, userId), sql`${assistantChats.settings} ? 'model'`));
 	}
 	return {
 		ok: true,

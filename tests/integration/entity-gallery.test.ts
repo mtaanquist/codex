@@ -39,7 +39,11 @@ import {
 	galleryMarkdown
 } from '../../src/lib/server/export';
 import { zipBytes } from '../../src/lib/server/zip-stream';
-import { complete, MAX_IMAGE_BYTES_PER_TURN } from '../../src/lib/server/llm/gateway';
+import {
+	complete,
+	completeDetailed,
+	MAX_IMAGE_BYTES_PER_TURN
+} from '../../src/lib/server/llm/gateway';
 import { saveAccountLlmConfig, saveModelContext } from '../../src/lib/server/llm/config';
 import type {
 	ChatMessage,
@@ -717,6 +721,64 @@ describe('the Assistant and the vision setting', () => {
 		expect(content).toBe('She wears red.');
 		// The round after the retry still offers the tools: no context stop.
 		expect(choices).toEqual([undefined, undefined, undefined]);
+	});
+
+	it('goes on with the tools when only the refused image tipped the round over the window', async () => {
+		await configure(true);
+		// The image fits nowhere in this window, the rest of the turn easily.
+		await saveModelContext(db, ownerId, { 'chat-model': 12_000 });
+		const id = await addOk(characterId, { caption: 'Red coat', bytes: png(2500, 2500) });
+		const seen: { choice: string | undefined; nudged: boolean }[] = [];
+		let round = 0;
+		const provider: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				if (req.messages.some((message) => message.images?.length)) {
+					throw new Error('Endpoint returned 400: user message after tool message');
+				}
+				seen.push({
+					choice: req.toolChoice,
+					nudged: req.messages.some((m) => m.content.includes('context window is nearly full'))
+				});
+				round += 1;
+				return round === 1
+					? {
+							content: '',
+							toolCalls: [
+								{ id: 'c1', name: 'get_entity_image', arguments: JSON.stringify({ imageId: id }) }
+							]
+						}
+					: { content: 'She wears red.', toolCalls: [] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const result = await completeDetailed(
+			db,
+			{
+				userId: ownerId,
+				universeId,
+				role: 'chat',
+				enableTools: true,
+				messages: [{ role: 'user', content: 'what does Aria wear?' }]
+			},
+			{
+				provider,
+				http: async () => {
+					throw new Error('no transport');
+				},
+				assetStore: store
+			}
+		);
+		expect(result.content).toBe('She wears red.');
+		expect(result.stopped).toBeUndefined();
+		expect(seen).toEqual([
+			{ choice: undefined, nudged: false },
+			{ choice: undefined, nudged: false }
+		]);
 	});
 
 	it('stops attaching images once the turn holds as much image data as one request can carry', async () => {

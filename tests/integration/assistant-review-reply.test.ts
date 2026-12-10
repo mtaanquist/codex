@@ -1896,6 +1896,41 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		expect(staged[1].stagedForCommentId).toBe(secondRow.id);
 	});
 
+	it("refuses a newer question's edit over the words of an earlier question's pending edit", async () => {
+		await configure();
+		// The discussion under a standalone edit: there is no note to check.
+		const suggestionId = await assistantSuggestion();
+		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId });
+		if (!ensured.ok) throw new Error(ensured.reason);
+		const threadId = ensured.threadId;
+		await addComment(db, {
+			storyId,
+			threadId,
+			author: { userId: authorId },
+			body: 'File "lazy" as "idle".'
+		});
+		await expect(
+			answer(threadId, stagesThenFails('lazy', 'idle', new Error('connection reset')))
+		).rejects.toThrow();
+		await addComment(db, {
+			storyId,
+			threadId,
+			author: { userId: authorId },
+			body: 'Actually, file "lazy" as "sleepy".'
+		});
+		const { provider, toolResults } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [call('suggest_edit', { sceneId, original: 'lazy', replacement: 'sleepy' })]
+			},
+			{ content: '', toolCalls: [call('reply_in_thread', { comment: 'Left it.' })] },
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		expect(toolResults().join('\n')).toContain('you staged earlier in this thread');
+		expect((await edits()).map((e) => e.replacement).sort()).toEqual(['idle', 'swift']);
+	});
+
 	it('keeps a retry to the edits staged for a question asked while the last answer was written', async () => {
 		await configure();
 		const { threadId, askedId } = await noteWithRequest('What do you think of the opening?');

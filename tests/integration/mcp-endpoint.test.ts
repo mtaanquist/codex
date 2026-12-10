@@ -2221,6 +2221,15 @@ describe('leave_pattern_note', () => {
 		expect(await listSuggestions(db, alice.storyId)).toHaveLength(2);
 	});
 
+	it('takes a comment at the length limit, the label on top', async () => {
+		const full = 'x'.repeat(5000);
+		const result = await note(alice, { comment: full });
+		expect(result.text).toContain('Staged the pattern note with 1 linked edit');
+		const [thread] = await listThreads(db, alice.storyId, mapRange);
+		expect(thread.comments[0].body).toBe(`Pattern note: ${full}`);
+		expect((await note(bob, { comment: `${full}x` })).text).toBe('That comment is too long.');
+	});
+
 	it('does not extend a note the Assistant or another app left', async () => {
 		await createThread(db, {
 			storyId: alice.storyId,

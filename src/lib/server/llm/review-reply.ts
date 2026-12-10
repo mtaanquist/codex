@@ -236,7 +236,10 @@ export async function prepareReviewReply(
 				? {
 						editWindow: { sceneId: thread.sceneId, start: 0, end: Number.MAX_SAFE_INTEGER },
 						maxEdits: REPLY_MAX_EDITS,
-						...(noteId ? { patternThreadId: noteId } : {})
+						...(noteId ? { patternThreadId: noteId } : {}),
+						...(staged.length
+							? { stagedForCommentIds: [...new Set(staged.map((e) => e.forCommentId))] }
+							: {})
 					}
 				: {})
 		},

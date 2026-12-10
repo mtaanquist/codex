@@ -950,7 +950,10 @@ async function agentLoop(
 		// and tool_result turns is only valid alongside the definitions that
 		// produced them, and dropping them would also break the cached prefix -
 		// and tool_choice none is what actually forbids another call.
-		const concluding = Boolean(p.tools) && (overBudget || outOfContext);
+		let concluding = Boolean(p.tools) && (overBudget || outOfContext);
+		// Whether this round added the context nudge, so a round that fits once
+		// refused images are dropped can take it back.
+		let nudged = false;
 		if (concluding && !stopped) {
 			stopped = outOfContext ? 'context' : 'budget';
 			if (outOfContext) {
@@ -961,6 +964,7 @@ async function agentLoop(
 					window: p.contextWindow
 				});
 				push({ role: 'user', content: CONTEXT_NUDGE });
+				nudged = true;
 			}
 		}
 		const round = async (maxTokens: number) => {
@@ -986,7 +990,7 @@ async function agentLoop(
 		// Where the window is known, the extra room is capped at what is actually
 		// left in it, so the retry cannot ask for a reply the model has no room to
 		// write.
-		const retryTokens =
+		const retryTokens = () =>
 			usableWindow !== undefined
 				? Math.max(roundTokens, Math.min(roundTokens * 2, usableWindow - estimated))
 				: roundTokens * 2;
@@ -1001,17 +1005,30 @@ async function agentLoop(
 				logEvent('info', 'assistant.images_refused', { userId: req.userId, model: p.model });
 				withoutImages(messages);
 				// The images are gone from every later request, so the context
-				// guard stops counting them.
-				estimated = conversationTokens(messages, estimateTokens, uncappedImages(p.providerId));
+				// guard stops counting them. A round that concluded only because
+				// they did not fit goes on with its tools.
+				const count = () =>
+					conversationTokens(messages, estimateTokens, uncappedImages(p.providerId));
+				if (nudged) {
+					messages.pop();
+					if (count() + roundTokens <= usableWindow!) {
+						stopped = overBudget ? 'budget' : undefined;
+						concluding = overBudget;
+					} else {
+						messages.push({ role: 'user', content: CONTEXT_NUDGE });
+					}
+				}
+				estimated = count();
 				return await round(roundTokens);
 			}
 		};
 		let response = await firstRound();
 		if (response.finishReason === 'length') {
-			response = await round(retryTokens);
+			const tokens = retryTokens();
+			response = await round(tokens);
 			if (response.finishReason === 'length') {
 				throw new Error(
-					`The model's reply was cut off at the ${retryTokens} token limit, twice in a row. Nothing was applied. Raise the role's Longest reply in its Tune window under Account, Assistant.`
+					`The model's reply was cut off at the ${tokens} token limit, twice in a row. Nothing was applied. Raise the role's Longest reply in its Tune window under Account, Assistant.`
 				);
 			}
 		}

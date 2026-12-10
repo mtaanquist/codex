@@ -227,7 +227,11 @@ this. They exist now and are inert (`{}`) in v1.
   role's tuning, the endpoint, the key, prices and context windows stay the
   account's. Both levels are set from an Assistant section on the universe's
   and the story's settings (`ScopeModels.svelte`), shown once the Assistant
-  is set up; the mute stays per story.
+  is set up; the mute stays per story. A provider switch clears these picks
+  and the model each chat picked with the composer's model chip
+  (`assistant_chats.settings.model`), since they name the old provider's
+  models; the account page lists the chat picks of live stories and
+  universes (`chatChosenModels`) beside the scope picks.
 
 Configuration lives in the account settings (a new Assistant section) and,
 for the per-story pieces, in story settings next to the existing editor
@@ -3024,9 +3028,13 @@ calls the gateway, which proxies through the egress guard.
   (waiting, accepted, rejected) so the answer can name them. It is not
   offered `suggest_edit` when any of them were staged for the comment it
   answers (a retry cannot stage them twice). Edits staged for an earlier
-  comment, by a run that then failed for good, do not hold back a newer
-  question: the run may stage new edits for it and is told not to stage the
-  listed ones again. When the run posts no answer of its
+  comment (whether that run failed for good or is still to be retried) do
+  not hold back a newer question: the run may stage new edits for it and is
+  told not to stage the listed ones again. A new edit may not cover the
+  words of one of those that is still pending (`ToolScope.stagedForCommentIds`,
+  checked in `overlapsPendingEdit` like the discussed edit and the note's
+  own), so two pending edits never fight over the same words, also under a
+  standalone edit or a resolved note. When the run posts no answer of its
   own (no reply and no prose, prose too long to post, or the spend cap held
   the next request back), that list is posted as the answer, so staged
   edits are always announced. Accepting one of these edits never starts the

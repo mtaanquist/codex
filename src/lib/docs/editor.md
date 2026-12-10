@@ -216,7 +216,7 @@ To send a message that itself starts with "/", put a space in front of it.
 
 On the universe Plan page the chat works across all the stories, so it offers the commands that fit there: `/context`, `/continuity-review`, `/enrich`, `/who`, `/find`, `/new`, `/history`, `/delete`, `/model`, and `/help`. Its chats are separate from the chats in each story.
 
-To choose which model answers your messages in this chat, select the model name at the bottom of the chat box. Pick one from the list your endpoint offers, or "Default" to use the model set for the story or on your account page. On Claude models you can also set the effort: higher effort gives more considered answers but takes longer and costs more. The choice belongs to this chat only; a new chat starts on the default again. Catch me up, `/write` and `/rewrite` keep using the models set for them on your account page.
+To choose which model answers your messages in this chat, select the model name at the bottom of the chat box. Pick one from the list your endpoint offers, or "Default" to use the model set for the story or on your account page. On Claude models you can also set the effort: higher effort gives more considered answers but takes longer and costs more. The choice belongs to this chat only; a new chat starts on the default again. If you switch your Assistant to another provider, every chat goes back to the default. Catch me up, `/write` and `/rewrite` keep using the models set for them on your account page.
 
 When you come back to a story after time away, choose "Catch me up" from the command menu. The Assistant writes a short recap of what has happened up to the scene you have open, drawn from your scenes and their summaries, and adds it to the conversation.
 

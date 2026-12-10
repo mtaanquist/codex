@@ -27,6 +27,14 @@ earlier run staged edits for an older one and then failed; only a retry of
 the same question is held back, and the earlier edits are still listed to be
 named. The per-model table on Account, Assistant also lists models picked
 only for one chat, and each "Can read images" box names its model.
+Review follow-ups: a newer question's edit may not cover the words of an
+edit still pending from an earlier question (`stagedForCommentIds` in the
+tool scope), so two pending edits never fight over the same words. A round
+that concluded only because a refused image did not fit drops the context
+nudge and keeps its tools once the image is gone. The added label does not
+count towards an app note's length limit. The chat picks listed are those
+of live stories and universes, at most 50, and a provider switch now clears
+them with the universe and story picks.
 
 Save order for notes and entries (2026-12-10,
 `fix/v4-3-x-record-save-order`, #2477). Since a record save is aborted on
