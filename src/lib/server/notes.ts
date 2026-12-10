@@ -5,6 +5,8 @@ import { notes, revisions } from './db/schema';
 import { recordRevision } from './revisions';
 import { noteIsLive } from './universe-scope';
 import type { ActionFailure } from './action-result';
+import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
+import { textHash } from '#lib/text-hash';
 
 // Freeform writer notes, scoped to a universe or a story. Universe notes have
 // story_id null; story notes carry both the story and its universe. The list
@@ -135,21 +137,61 @@ export async function createSceneNote(
 	return row.id;
 }
 
+export type NoteSave = {
+	title: string | null;
+	bodyMd: string;
+	// Fingerprints of the note texts the editor saved or may have saved (see
+	// save-bases and record-fields). When the stored note is none of them it
+	// was changed elsewhere, and the save is refused; null skips the check.
+	baseHashes?: string[] | null;
+	// The writer chose to keep this version over a newer one: the stored text
+	// is kept in History first.
+	overwrite?: boolean;
+};
+
+export type NoteSaveResult = { ok: true } | { ok: false; conflict: NoteFields } | ActionFailure;
+
 /** Saves a note's title and body, recording a body-only revision. */
 export async function saveNote(
 	db: Database,
 	noteId: string,
 	userId: string,
-	save: { title: string | null; bodyMd: string }
-): Promise<{ ok: true } | ActionFailure> {
+	save: NoteSave
+): Promise<NoteSaveResult> {
 	const note = await getNote(db, noteId, userId);
 	if (!note) return { ok: false, code: 'not_found', reason: 'That note does not exist.' };
-	const title = save.title?.trim() || null;
-	await db.transaction(async (tx) => {
-		await tx.update(notes).set({ title, bodyMd: save.bodyMd }).where(eq(notes.id, noteId));
-		await recordRevision(tx, 'note', noteId, save.bodyMd);
+	const next = noteFields(save.title, save.bodyMd);
+	return await db.transaction(async (tx) => {
+		// Read under the row lock, so two tabs cannot both pass the check.
+		const [current] = await tx
+			.select({ title: notes.title, bodyMd: notes.bodyMd })
+			.from(notes)
+			.where(eq(notes.id, noteId))
+			.for('update');
+		if (!current)
+			return {
+				ok: false as const,
+				code: 'not_found' as const,
+				reason: 'That note does not exist.'
+			};
+		const stored = noteFields(current.title, current.bodyMd);
+		const storedText = noteFieldsText(stored);
+		if (
+			save.baseHashes &&
+			storedText !== noteFieldsText(next) &&
+			!save.baseHashes.includes(textHash(storedText))
+		) {
+			return { ok: false as const, conflict: stored };
+		}
+		if (save.overwrite) {
+			await recordRevision(tx, 'note', noteId, current.bodyMd, 'checkpoint', {
+				label: 'Replaced from another window'
+			});
+		}
+		await tx.update(notes).set(next).where(eq(notes.id, noteId));
+		await recordRevision(tx, 'note', noteId, next.bodyMd);
+		return { ok: true as const };
 	});
-	return { ok: true };
 }
 
 /** Pins or unpins a note. */

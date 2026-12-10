@@ -963,7 +963,8 @@ inline ad-hoc SVG in components.
 - Tooltips: native `title` attributes plus `aria-label` for icon-only
   controls. There is no custom tooltip primitive; do not build one ad hoc.
 - Banners: `.revision-banner` for the past-revision state is the reference
-  pattern for a centre-column banner. `SceneConflictBanner.svelte` is
+  pattern for a centre-column banner. `ConflictBanner.svelte` (a save
+  refused because the scene, note or entry changed in another window) is
   built on it. In the admin area a form result is a `.status-banner`:
   `.error` with `role="alert"` for a refusal, `.ok` (with a `.dot` and a
   `.v` line) with `role="status"` for a success, and `.warn` for a standing

@@ -1,0 +1,66 @@
+import { cleanDetails, type EntityDetail } from './entity-snapshot';
+
+// The fields a note or entity autosave writes, normalized the way the server
+// stores them, and a canonical text of them for the conflict check. The
+// editor and the server build the same text from the same fields, so its
+// fingerprint (see save-bases) tells the server whether the stored record is
+// one the editor saved or may have saved. A save from a copy that fell behind
+// another tab or device is refused instead of replacing the newer words.
+
+export type NoteFields = { title: string | null; bodyMd: string };
+
+export function noteFields(title: string | null | undefined, bodyMd: string): NoteFields {
+	return { title: title?.trim() || null, bodyMd };
+}
+
+export function noteFieldsText(fields: NoteFields): string {
+	return JSON.stringify([fields.title, fields.bodyMd]);
+}
+
+// An entity's fields. The optional ones are present only when the save
+// carries them (the details and category when the editor shows them, the
+// "In this book" notes at story scope), so a field the save leaves alone is
+// not checked either.
+export type EntityFields = {
+	name: string;
+	tags: string[];
+	summaryMd: string | null;
+	bodyMd: string;
+	details?: EntityDetail[];
+	categoryId?: string | null;
+	storyNotesMd?: string;
+};
+
+export function entityFields(input: {
+	name: string;
+	tags: string[];
+	summaryMd: string | null;
+	bodyMd: string;
+	details?: unknown;
+	categoryId?: string | null;
+	storyNotesMd?: string;
+}): EntityFields {
+	const fields: EntityFields = {
+		name: input.name.trim(),
+		tags: input.tags.map((tag) => tag.trim()).filter((tag) => tag !== ''),
+		summaryMd: input.summaryMd?.trim() || null,
+		bodyMd: input.bodyMd
+	};
+	if (input.details !== undefined) fields.details = cleanDetails(input.details);
+	if (input.categoryId !== undefined) fields.categoryId = input.categoryId;
+	if (input.storyNotesMd !== undefined) fields.storyNotesMd = input.storyNotesMd;
+	return fields;
+}
+
+export function entityFieldsText(fields: EntityFields): string {
+	return JSON.stringify({
+		n: fields.name,
+		t: fields.tags,
+		s: fields.summaryMd,
+		b: fields.bodyMd,
+		// Stored details come back from jsonb with their keys reordered.
+		d: fields.details?.map((detail) => [detail.label, detail.value]),
+		c: fields.categoryId,
+		sn: fields.storyNotesMd
+	});
+}

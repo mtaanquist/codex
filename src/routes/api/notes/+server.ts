@@ -51,6 +51,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		title: typeof payload.title === 'string' ? payload.title : null,
 		bodyMd: payload.bodyMd
 	});
-	if (!result.ok) throwActionError(result);
+	// A new note has no other copy to conflict with.
+	if (!result.ok && 'code' in result) throwActionError(result);
 	return Response.json({ id: noteId, href: `/stories/${story.slug}/notes?note=${noteId}` });
 };

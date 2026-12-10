@@ -9,7 +9,8 @@ import { textHash } from '#lib/text-hash';
 import { wordCount } from '#lib/word-count';
 
 export type SceneSave = {
-	title: string | null;
+	// Undefined leaves the stored title as it is.
+	title?: string | null;
 	bodyMd: string;
 	// Marker anchors as the editor mapped them; null maps the stored ones
 	// through the change.
@@ -17,6 +18,10 @@ export type SceneSave = {
 	// Fingerprints of the text the editor last saw. The save goes through only
 	// when the stored text matches one of them; null skips the check.
 	baseHashes: string[] | null;
+	// The same for the title (the fingerprint of the title, '' for none), so a
+	// copy that fell behind a rename elsewhere does not put the old title back.
+	// Null or absent skips the check.
+	titleHashes?: string[] | null;
 	// The writer chose to keep this version over a newer one. The stored text
 	// is kept in History first.
 	overwrite: boolean;
@@ -67,7 +72,14 @@ export async function saveSceneBody(
 		}
 		const order = save.order;
 		const bodyChanged = current.bodyMd !== save.bodyMd;
-		if (save.baseHashes && bodyChanged && !save.baseHashes.includes(textHash(current.bodyMd))) {
+		const title = save.title === undefined ? current.title : save.title;
+		const titleChanged = current.title !== title;
+		if (
+			(save.baseHashes && bodyChanged && !save.baseHashes.includes(textHash(current.bodyMd))) ||
+			(save.titleHashes &&
+				titleChanged &&
+				!save.titleHashes.includes(textHash(current.title ?? '')))
+		) {
 			return {
 				ok: false as const,
 				conflict: { bodyMd: current.bodyMd, title: current.title }
@@ -81,20 +93,20 @@ export async function saveSceneBody(
 			// The order is kept even so: this save may be the one that put the
 			// text back, with an older one still on its way. Not through the
 			// query builder, which would stamp updated_at, the prose clock.
-			if (order && current.title === save.title) {
+			if (order && !titleChanged) {
 				await tx.execute(sql`
 					update scenes set save_source = ${order.source}, save_seq = ${order.seq}
 					where id = ${sceneId}
 				`);
 			}
-			if (current.title !== save.title) {
+			if (titleChanged) {
 				// Mentions read only the body, so an index that was current stays
 				// current; one already behind keeps its pending rebuild. One
 				// database-clock reading for every stamp, as $onUpdate uses for
 				// every other save (see db-clock.ts).
 				await tx.execute(sql`
 					update scenes set
-						title = ${save.title},
+						title = ${title},
 						save_source = coalesce(${order?.source ?? null}, scenes.save_source),
 						save_seq = coalesce(${order?.seq ?? null}::integer, scenes.save_seq),
 						updated_at = t.at,
@@ -116,7 +128,7 @@ export async function saveSceneBody(
 		await tx
 			.update(scenes)
 			.set({
-				title: save.title,
+				title,
 				bodyMd: save.bodyMd,
 				wordCount: count,
 				...(order ? { saveSource: order.source, saveSeq: order.seq } : {})

@@ -4,7 +4,7 @@ import { throwActionError } from './action-result';
 import { saveEntity, type EntitySaveKind } from './entity-save.ts';
 import { queueUniverseMentions } from './jobs';
 import { rateLimitWrites } from './write-guard';
-import { checkProseLength, readJson } from './validation';
+import { checkProseLength, readBaseHashes, readJson } from './validation';
 import { cleanDetails } from '#lib/entity-snapshot';
 
 // The shared body of the character/place/lore PUT autosave endpoints: parse
@@ -27,6 +27,8 @@ export async function handleEntityPut(
 		categoryId?: unknown;
 		storyId?: unknown;
 		storyNotesMd?: unknown;
+		baseHashes?: unknown;
+		overwrite?: unknown;
 	}>(request);
 	if (typeof payload.name !== 'string' || typeof payload.bodyMd !== 'string') {
 		error(400, 'name and bodyMd must be strings');
@@ -52,11 +54,16 @@ export async function handleEntityPut(
 					? payload.categoryId
 					: undefined,
 		storyId: typeof payload.storyId === 'string' ? payload.storyId : undefined,
-		storyNotesMd: typeof payload.storyNotesMd === 'string' ? payload.storyNotesMd : undefined
+		storyNotesMd: typeof payload.storyNotesMd === 'string' ? payload.storyNotesMd : undefined,
+		baseHashes: readBaseHashes(payload.baseHashes),
+		overwrite: payload.overwrite === true
 	});
-	if (!result.ok) {
-		throwActionError(result);
+	if (!result.ok && 'conflict' in result) {
+		// Changed in another tab or device since this editor last saw it; the
+		// editor offers the stored version or keeping its own.
+		return Response.json({ conflict: true, ...result.conflict }, { status: 409 });
 	}
+	if (!result.ok) throwActionError(result);
 	if (result.mentionsAffected) {
 		await queueUniverseMentions(result.universeId);
 	}

@@ -133,6 +133,37 @@ describe('saveSceneBody', () => {
 		expect(bodies.at(-1)).toBe('Laptop text.');
 	});
 
+	it('refuses a stale title from an editor that has not seen a rename elsewhere', async () => {
+		// Another tab renamed the scene; this one still has the old title.
+		await saveSceneBody(db, sceneId, save({ title: 'Iron Gate', titleHashes: [textHash('Gate')] }));
+		const stale = await saveSceneBody(
+			db,
+			sceneId,
+			save({ title: 'Gate', bodyMd: 'The gate opened!', titleHashes: [textHash('Gate')] })
+		);
+		expect(stale).toEqual({ ok: false, conflict: { bodyMd: START, title: 'Iron Gate' } });
+		expect(await stored()).toMatchObject({ title: 'Iron Gate', bodyMd: START });
+		// The same rename typed here goes through, and so does a save that knows it.
+		expect(
+			await saveSceneBody(
+				db,
+				sceneId,
+				save({ title: 'Wooden Gate', titleHashes: [textHash('Iron Gate')] })
+			)
+		).toMatchObject({ ok: true });
+		expect((await stored()).title).toBe('Wooden Gate');
+	});
+
+	it('leaves the title alone when the save names none', async () => {
+		const result = await saveSceneBody(
+			db,
+			sceneId,
+			save({ title: undefined, bodyMd: 'The gate opened wide.' })
+		);
+		expect(result).toMatchObject({ ok: true, bodyChanged: true });
+		expect(await stored()).toMatchObject({ title: 'Gate', bodyMd: 'The gate opened wide.' });
+	});
+
 	it('lets a save through when the text already matches, whatever the fingerprint', async () => {
 		const result = await saveSceneBody(db, sceneId, save({ baseHashes: ['stale'] }));
 		expect(result).toMatchObject({ ok: true });

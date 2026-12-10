@@ -15,7 +15,11 @@
 		type RelationTypeOption,
 		type RelationshipRow
 	} from './EntityRelationships.svelte';
-	import { createAutosave, keepaliveFits, saveFailure } from '#lib/autosave';
+	import { createAutosave } from '#lib/autosave';
+	import { createRecordSaver } from '#lib/record-saver';
+	import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
+	import { MAX_DETAILS } from '#lib/entity-snapshot';
+	import ConflictBanner from './ConflictBanner.svelte';
 	import type { SaveStatus } from '#lib/autosave';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
@@ -104,6 +108,8 @@
 	// entity id.
 	// svelte-ignore state_referenced_locally
 	const ENDPOINT = kind === 'character' ? 'characters' : kind === 'place' ? 'places' : 'lore';
+	// svelte-ignore state_referenced_locally
+	const noun = kind === 'lore' ? 'lore entry' : kind;
 	// svelte-ignore state_referenced_locally
 	const BODY_PLACEHOLDER =
 		kind === 'character'
@@ -237,6 +243,24 @@
 		}
 	}
 
+	// The server's copy after it took a suggestion (see applyToEntity).
+	function withSuggestion(fields: EntityFields, s: AssistantSuggestion): EntityFields {
+		const next = { ...fields };
+		if (s.field === 'summary') {
+			if (!next.summaryMd) next.summaryMd = s.value;
+		} else if (s.field === 'detail') {
+			if (next.details) {
+				next.details = [...next.details, { label: s.label ?? '', value: s.value }].slice(
+					0,
+					MAX_DETAILS
+				);
+			}
+		} else if (!next.tags.includes(s.value)) {
+			next.tags = [...next.tags, s.value];
+		}
+		return entityFields(next);
+	}
+
 	// Apply an accepted suggestion to the open editor's state so it shows at once;
 	// the server already persisted it, so this does not trigger a save.
 	function applyLocally(s: AssistantSuggestion) {
@@ -252,6 +276,10 @@
 	}
 
 	async function decideSuggestion(s: AssistantSuggestion, decision: 'accept' | 'reject') {
+		// Accepting changes the stored entry. With this editor's saves landed
+		// first, the stored fields are known afterwards: the last saved ones
+		// with the suggestion applied, as the server applies it.
+		if (decision === 'accept') await autosave.flush();
 		const response = await fetch(`/api/assistant/entity-suggestions/${s.id}`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
@@ -261,7 +289,10 @@
 			enrichNote = 'Could not update that suggestion.';
 			return;
 		}
-		if (decision === 'accept') applyLocally(s);
+		if (decision === 'accept') {
+			applyLocally(s);
+			if (!conflict && !autosave.hasUnsaved()) saver.landed(withSuggestion(saver.saved(), s));
+		}
 		suggestions = suggestions.filter((p) => p.id !== s.id);
 	}
 
@@ -291,19 +322,33 @@
 	// The category's colour tints the badge when no override is set.
 	const categoryColor = $derived(categories.find((c) => c.id === categoryValue)?.color ?? null);
 
+	// The stored entry, when a save was refused because it changed elsewhere.
+	let conflict = $state<EntityFields | null>(null);
+	// The writer's own version, held after they loaded the newer one.
+	let kept = $state<EntityFields | null>(null);
+	// svelte-ignore state_referenced_locally
+	const saver = createRecordSaver<EntityFields>({
+		url: `/api/${ENDPOINT}/${entity.id}`,
+		initial: fieldsOf({
+			name: entity.name,
+			tags: entity.aliases ?? entity.keywords ?? [],
+			summaryMd: entity.summaryMd,
+			bodyMd: entity.bodyMd,
+			details: entity.details ?? [],
+			categoryId: entity.categoryId ?? null,
+			storyNotesMd: storyNotesMd ?? ''
+		}),
+		text: entityFieldsText,
+		onConflict: (stored) => (conflict = stored)
+	});
+
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
 			if (!view) return;
-			const body = JSON.stringify(savePayload(view.state.doc.toString()));
-			const response = await fetch(`/api/${ENDPOINT}/${entity.id}`, {
-				method: 'PUT',
-				headers: { 'content-type': 'application/json' },
-				keepalive: keepalive && keepaliveFits(body),
-				body
-			});
-			if (!response.ok) throw saveFailure(response.status);
+			const bodyMd = view.state.doc.toString();
+			await saver.save({ keepalive, fields: editorFields(bodyMd), body: savePayload(bodyMd) });
 		},
 		// Only a settled rename makes the offer; mid-typing saves skip it.
 		onSettled: () => void checkRename()
@@ -428,6 +473,76 @@
 		}, 0);
 	}
 
+	// The fields a save carries, as record-fields compares them: the category
+	// only when the editor offers one, the story notes only at story scope.
+	function fieldsOf(input: {
+		name: string;
+		tags: string[];
+		summaryMd: string | null;
+		bodyMd: string;
+		details: { label: string; value: string }[];
+		categoryId: string | null;
+		storyNotesMd: string;
+	}): EntityFields {
+		return entityFields({
+			...input,
+			categoryId: categories.length > 0 ? input.categoryId : undefined,
+			storyNotesMd: storyId ? input.storyNotesMd : undefined
+		});
+	}
+
+	function editorFields(bodyMd: string): EntityFields {
+		return fieldsOf({
+			name,
+			tags: kind === 'lore' ? keywords : aliases,
+			summaryMd: summary,
+			bodyMd,
+			details,
+			categoryId: categoryValue || null,
+			storyNotesMd: notes
+		});
+	}
+
+	function show(fields: EntityFields) {
+		name = fields.name;
+		if (kind === 'lore') keywords = [...fields.tags];
+		else aliases = [...fields.tags];
+		summary = fields.summaryMd ?? '';
+		if (fields.details) {
+			editingDetail = null;
+			details = fields.details.map((detail) => ({ ...detail }));
+		}
+		if (fields.categoryId !== undefined) categoryValue = fields.categoryId ?? '';
+		if (fields.storyNotesMd !== undefined) notes = fields.storyNotesMd;
+		view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
+	}
+
+	function loadNewer() {
+		if (!view || !conflict) return;
+		kept = editorFields(view.state.doc.toString());
+		const stored = conflict;
+		saver.adopt(stored);
+		show(stored);
+		void autosave.flush();
+	}
+
+	function keepMine() {
+		if (!conflict) return;
+		saver.keepMine(conflict);
+		scheduleSave();
+		void autosave.flush();
+	}
+
+	// The held version replaces the newer one, which stays in History.
+	function putBack() {
+		if (!kept) return;
+		show(kept);
+		kept = null;
+		saver.keepMine();
+		scheduleSave();
+		void autosave.flush();
+	}
+
 	// The full set of editable fields, shared by the debounced save and the
 	// page-hide flush so both write the same shape.
 	function savePayload(bodyMd: string): Record<string, unknown> {
@@ -488,6 +603,11 @@
 <svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={autosave.warnBeforeUnload} />
 
 <div class="detail">
+	{#if conflict}
+		<ConflictBanner {noun} onLoadNewer={loadNewer} onKeepMine={keepMine} />
+	{:else if kept}
+		<ConflictBanner {noun} onPutBack={putBack} onDismiss={() => (kept = null)} />
+	{/if}
 	<div class="detail-head">
 		<EntityBadgePicker
 			entityId={entity.id}

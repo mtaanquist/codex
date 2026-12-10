@@ -15,6 +15,8 @@ import {
 } from '../../src/lib/server/db/schema';
 import { saveEntity, type EntitySaveKind } from '../../src/lib/server/entity-save';
 import type { Database } from '../../src/lib/server/auth';
+import { entityFields, entityFieldsText, type EntityFields } from '../../src/lib/record-fields';
+import { textHash } from '../../src/lib/text-hash';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 // The three kinds share one save flow; these assert the behaviours that must
@@ -24,6 +26,7 @@ let pool: pg.Pool;
 let db: Database;
 let ownerId: string;
 let categoryId: string;
+let storyId: string;
 const ids: Record<EntitySaveKind, string> = { character: '', place: '', lore: '' };
 
 const BASE = { summaryMd: null, bodyMd: 'A body.' };
@@ -45,7 +48,11 @@ beforeEach(async () => {
 		.returning();
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	await db.insert(stories).values({ universeId: universe.id, ownerId, title: 'S' });
+	const [story] = await db
+		.insert(stories)
+		.values({ universeId: universe.id, ownerId, title: 'S' })
+		.returning();
+	storyId = story.id;
 	const [category] = await db
 		.insert(entityCategories)
 		.values({ universeId: universe.id, ownerId, name: 'Cat', sortOrder: 0 })
@@ -176,5 +183,125 @@ describe('saveEntity across kinds', () => {
 			});
 			expect(result).toMatchObject({ ok: false });
 		}
+	});
+});
+
+describe('saveEntity conflict check', () => {
+	const hashOf = (fields: Parameters<typeof entityFields>[0]) =>
+		textHash(entityFieldsText(entityFields(fields)));
+	// What an editor at story scope opened with: no summary, a body, no details.
+	const opened = (kind: EntitySaveKind) => ({
+		name: NAMES[kind],
+		tags: [],
+		summaryMd: null,
+		bodyMd: '',
+		details: [],
+		storyNotesMd: ''
+	});
+
+	it('refuses a save from a tab that has not seen a newer edit, for every kind', async () => {
+		for (const kind of KINDS) {
+			// Another tab wrote a description.
+			expect(
+				await saveEntity(db, kind, ids[kind], ownerId, {
+					...opened(kind),
+					bodyMd: 'Newer, from the desktop.',
+					baseHashes: [hashOf(opened(kind))],
+					storyId
+				})
+			).toMatchObject({ ok: true });
+			const stale = await saveEntity(db, kind, ids[kind], ownerId, {
+				...opened(kind),
+				name: `${NAMES[kind]} the Elder`,
+				baseHashes: [hashOf(opened(kind))],
+				storyId
+			});
+			expect(stale).toEqual({
+				ok: false,
+				conflict: {
+					...opened(kind),
+					bodyMd: 'Newer, from the desktop.'
+				} satisfies EntityFields
+			});
+		}
+		const [character] = await db.select().from(characters).where(eq(characters.id, ids.character));
+		expect(character).toMatchObject({ name: 'Alice', bodyMd: 'Newer, from the desktop.' });
+	});
+
+	it('counts a change to the story notes, details or category as a newer edit', async () => {
+		const kind = 'character';
+		const start = { ...opened(kind), categoryId: null };
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			...start,
+			storyId,
+			storyNotesMd: 'Elsewhere.'
+		});
+		expect(
+			await saveEntity(db, kind, ids[kind], ownerId, {
+				...start,
+				bodyMd: 'Typed here.',
+				baseHashes: [hashOf(start)],
+				storyId
+			})
+		).toMatchObject({ ok: false, conflict: { storyNotesMd: 'Elsewhere.' } });
+		const seen = { ...start, storyNotesMd: 'Elsewhere.' };
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			...seen,
+			details: [{ label: 'Age', value: '40' }],
+			categoryId,
+			storyId
+		});
+		expect(
+			await saveEntity(db, kind, ids[kind], ownerId, {
+				...seen,
+				bodyMd: 'Typed here.',
+				baseHashes: [hashOf(seen)],
+				storyId
+			})
+		).toMatchObject({
+			ok: false,
+			conflict: { details: [{ label: 'Age', value: '40' }], categoryId }
+		});
+	});
+
+	it('takes a save that matches the stored fields however they were typed', async () => {
+		const kind = 'place';
+		await saveEntity(db, kind, ids[kind], ownerId, { ...opened(kind), bodyMd: 'Stored.', storyId });
+		expect(
+			await saveEntity(db, kind, ids[kind], ownerId, {
+				...opened(kind),
+				name: ` ${NAMES[kind]} `,
+				tags: [' ', ''],
+				summaryMd: '  ',
+				bodyMd: 'Stored.',
+				details: [{ label: ' ', value: '' }],
+				baseHashes: ['abc'],
+				storyId
+			})
+		).toMatchObject({ ok: true });
+	});
+
+	it('keeps the replaced version in History when the writer keeps their own', async () => {
+		const kind = 'lore';
+		const first = { ...opened(kind), bodyMd: 'Desktop text.' };
+		await saveEntity(db, kind, ids[kind], ownerId, { ...first, storyId });
+		const result = await saveEntity(db, kind, ids[kind], ownerId, {
+			...first,
+			bodyMd: 'Laptop text.',
+			baseHashes: [hashOf(first)],
+			overwrite: true,
+			storyId
+		});
+		expect(result).toMatchObject({ ok: true });
+		const rows = await pool.query(
+			'select body_md, reason from revisions where entity_id = $1 order by created_at',
+			[ids.lore]
+		);
+		expect(rows.rows.map((row) => [row.body_md, row.reason])).toEqual(
+			expect.arrayContaining([
+				['Desktop text.', 'checkpoint'],
+				['Laptop text.', 'autosave']
+			])
+		);
 	});
 });

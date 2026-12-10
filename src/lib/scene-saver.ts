@@ -13,15 +13,16 @@ export type SceneConflict = { bodyMd: string; title: string | null };
 export type SceneSaver = {
 	save: (opts: {
 		keepalive: boolean;
-		title: string | null;
+		// Absent leaves the stored title as it is.
+		title?: string | null;
 		bodyMd: string;
 		markers?: { id: string; anchorStart: number; anchorEnd: number }[];
 	}) => Promise<void>;
 	// The editor now shows this server text (loaded after a conflict, or synced
 	// in from outside), so the next save builds on it.
-	adopt: (bodyMd: string) => void;
+	adopt: (bodyMd: string, title?: string | null) => void;
 	// Keep the editor's text over the newer server version on the next save.
-	keepMine: (serverBodyMd: string) => void;
+	keepMine: (serverBodyMd: string, serverTitle?: string | null) => void;
 	// The server's text changed by this editor's own hand (an accepted
 	// suggestion applied to fromHash), and the editor applied the same change
 	// locally. Ignored when fromHash is not a text this editor saved, so a
@@ -47,10 +48,14 @@ export { MAX_BASE_HASHES };
 export function createSceneSaver(
 	sceneId: string,
 	initialBodyMd: string,
-	onConflict: (conflict: SceneConflict | null) => void
+	onConflict: (conflict: SceneConflict | null) => void,
+	// For an editor that saves the title: the title it opened with.
+	initialTitle?: string | null
 ): SceneSaver {
 	// The fingerprints of the texts the server may hold (see save-bases).
 	const bases = createSaveBases(initialBodyMd);
+	// The same for the title, so a rename made elsewhere is not undone.
+	const titleBases = initialTitle === undefined ? null : createSaveBases(storedTitle(initialTitle));
 	let overwrite = false;
 	// Bumped whenever the editor settles a conflict or rebases, so a refusal
 	// for an older save does not bring the notice back.
@@ -64,6 +69,8 @@ export function createSceneSaver(
 		async save({ keepalive, title, bodyMd, markers }) {
 			// A network error leaves the hash unsettled: the server may have saved it.
 			const { hash, baseHashes } = bases.begin(bodyMd);
+			const titleSave =
+				title !== undefined && titleBases ? titleBases.begin(storedTitle(title)) : null;
 			const sendOverwrite = overwrite;
 			const started = generation;
 			const body = JSON.stringify({
@@ -71,6 +78,7 @@ export function createSceneSaver(
 				bodyMd,
 				markers,
 				baseHashes,
+				titleHashes: titleSave?.baseHashes,
 				overwrite: sendOverwrite || undefined,
 				order: { source, seq: ++seq }
 			});
@@ -87,6 +95,7 @@ export function createSceneSaver(
 					signal: keepalive ? undefined : controller.signal
 				});
 				bases.answered(hash);
+				if (titleSave) titleBases?.answered(titleSave.hash);
 				if (response.status === 409) {
 					const conflict = (await response.json()) as SceneConflict;
 					if (started === generation)
@@ -103,18 +112,21 @@ export function createSceneSaver(
 			}
 			if (started === generation) {
 				bases.landed(hash);
+				if (titleSave) titleBases?.landed(titleSave.hash);
 				overwrite = false;
 			}
 		},
-		adopt(bodyMd) {
+		adopt(bodyMd, title) {
 			generation++;
 			bases.reset(bodyMd);
+			if (title !== undefined) titleBases?.reset(storedTitle(title));
 			overwrite = false;
 			onConflict(null);
 		},
-		keepMine(serverBodyMd) {
+		keepMine(serverBodyMd, serverTitle) {
 			generation++;
 			bases.reset(serverBodyMd);
+			if (serverTitle !== undefined) titleBases?.reset(storedTitle(serverTitle));
 			overwrite = true;
 			onConflict(null);
 		},
@@ -127,4 +139,9 @@ export function createSceneSaver(
 		},
 		knows: bases.knows
 	};
+}
+
+// A title as the server stores it, '' for none.
+function storedTitle(title: string | null): string {
+	return title?.trim() ?? '';
 }

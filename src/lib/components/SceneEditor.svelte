@@ -44,7 +44,7 @@
 	import ScenePlayer from './ScenePlayer.svelte';
 	import { deviceSpeechAvailable } from '#lib/speech-device';
 	import { loadPlayerVoice } from '#lib/speech-server';
-	import SceneConflictBanner from './SceneConflictBanner.svelte';
+	import ConflictBanner from './ConflictBanner.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
 	import type { ViewItem } from './ViewMenu.svelte';
@@ -219,7 +219,7 @@
 	let conflict = $state<SceneConflict | null>(null);
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
-	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next));
+	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Once this editor is torn down the pill belongs to the next scene, so a
@@ -263,7 +263,7 @@
 	// The bases take the text as stored, \r\n and all, since the server
 	// checks its fingerprint; the editor shows it with plain newlines.
 	function showServerText(view: EditorView, newer: SceneConflict) {
-		saver.adopt(newer.bodyMd);
+		saver.adopt(newer.bodyMd, newer.title);
 		titleValue = newer.title ?? '';
 		showNewerText(view, newer.bodyMd, historyCompartment);
 		lostImages = lostImages.map(withoutUndoAdvice);
@@ -274,7 +274,7 @@
 
 	function keepMine() {
 		if (!conflict || leaving) return;
-		saver.keepMine(conflict.bodyMd);
+		saver.keepMine(conflict.bodyMd, conflict.title);
 		markError = null;
 		void autosave.flush();
 	}
@@ -797,7 +797,7 @@
 		oncontextmenu={onPaneContextMenu}
 	>
 		{#if conflict}
-			<SceneConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} paused={leaving} />
+			<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} paused={leaving} />
 		{/if}
 		<FormStatus error={markError} live />
 		{@render lostImagesNotice()}
@@ -852,7 +852,7 @@
 		>
 			<div class="editor" class:is-leaving={leaving} style={editorStyle}>
 				{#if conflict}
-					<SceneConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} paused={leaving} />
+					<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} paused={leaving} />
 				{/if}
 				<input
 					class="editor-title-input"

@@ -19,6 +19,8 @@ import { createCheckpoint, listRevisions, restoreRevision } from '../../src/lib/
 import { deleteStoryWithin } from '../../src/lib/server/story-delete';
 import { purgeUniverseWithin } from '../../src/lib/server/universe-lifecycle';
 import type { Database } from '../../src/lib/server/auth';
+import { noteFields, noteFieldsText } from '../../src/lib/record-fields';
+import { textHash } from '../../src/lib/text-hash';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 let pool: pg.Pool;
@@ -112,6 +114,86 @@ describe('saveNote', () => {
 		expect(await saveNote(db, id, strangerId, { title: 'x', bodyMd: 'y' })).toMatchObject({
 			ok: false
 		});
+	});
+});
+
+describe('saveNote conflict check', () => {
+	const base = (title: string | null, bodyMd: string) =>
+		textHash(noteFieldsText(noteFields(title, bodyMd)));
+
+	it('saves when the editor saw the stored note', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		const result = await saveNote(db, id, ownerId, {
+			title: 'Plan',
+			bodyMd: 'First.',
+			baseHashes: [base(null, '')]
+		});
+		expect(result).toEqual({ ok: true });
+		expect(await getNote(db, id, ownerId)).toMatchObject({ title: 'Plan', bodyMd: 'First.' });
+	});
+
+	it('refuses a save from a tab that has not seen a newer edit, and returns the stored note', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: 'Plan', bodyMd: 'Newer, from the desktop.' });
+		const stale = await saveNote(db, id, ownerId, {
+			title: 'Old plan',
+			bodyMd: 'Older, from the laptop.',
+			baseHashes: [base(null, '')]
+		});
+		expect(stale).toEqual({
+			ok: false,
+			conflict: { title: 'Plan', bodyMd: 'Newer, from the desktop.' }
+		});
+		expect(await getNote(db, id, ownerId)).toMatchObject({
+			title: 'Plan',
+			bodyMd: 'Newer, from the desktop.'
+		});
+		// A title change alone counts as a newer edit too.
+		await saveNote(db, id, ownerId, { title: 'Renamed', bodyMd: 'Newer, from the desktop.' });
+		expect(
+			await saveNote(db, id, ownerId, {
+				title: 'Plan',
+				bodyMd: 'Typed here.',
+				baseHashes: [base('Plan', 'Newer, from the desktop.')]
+			})
+		).toMatchObject({ ok: false, conflict: { title: 'Renamed' } });
+	});
+
+	it('takes a save that already matches, or that knows the stored note', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: 'Plan', bodyMd: 'Same.' });
+		expect(
+			await saveNote(db, id, ownerId, { title: ' Plan ', bodyMd: 'Same.', baseHashes: ['abc'] })
+		).toEqual({ ok: true });
+		expect(
+			await saveNote(db, id, ownerId, {
+				title: 'Plan',
+				bodyMd: 'More.',
+				baseHashes: [base(null, ''), base('Plan', 'Same.')]
+			})
+		).toEqual({ ok: true });
+	});
+
+	it('keeps the replaced text in History when the writer keeps their own version', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: null, bodyMd: 'Desktop text.' });
+		const result = await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'Laptop text.',
+			baseHashes: [base(null, 'Desktop text.')],
+			overwrite: true
+		});
+		expect(result).toEqual({ ok: true });
+		const rows = await db
+			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason })
+			.from(revisions)
+			.where(eq(revisions.entityId, id));
+		expect(rows).toEqual(
+			expect.arrayContaining([
+				{ bodyMd: 'Desktop text.', reason: 'checkpoint' },
+				{ bodyMd: 'Laptop text.', reason: 'autosave' }
+			])
+		);
 	});
 });
 

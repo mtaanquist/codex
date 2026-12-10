@@ -146,6 +146,19 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 		listDrafts(db, story.id)
 	]);
 
+	// A well-formed ?scene= naming no live scene of this story (trashed,
+	// deleted, or another story's) opens where a bare open would. Checked
+	// after the wave since it is rare; the resumed scene is always live, so
+	// this cannot loop.
+	if (view === 'scene' && openId && !selectedScene && request.method === 'GET') {
+		const scene = await resumeScene(db, story);
+		if (scene && scene.id !== openId) {
+			const to = new URL(url);
+			to.searchParams.set('scene', scene.id);
+			redirect(302, to.pathname + to.search + to.hash);
+		}
+	}
+
 	const { storySiblings, scenes: sceneList, storyTodos } = live;
 	const {
 		entities: mentionEntities,

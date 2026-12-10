@@ -1,0 +1,134 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { createAutosave, UnretryableSaveError } from './autosave';
+import { createRecordSaver } from './record-saver';
+import { noteFields, noteFieldsText, type NoteFields } from './record-fields';
+import { textHash } from './text-hash';
+
+type Sent = { title: string; bodyMd: string; baseHashes: string[]; overwrite?: boolean };
+
+function mockFetch(responders: (() => Response)[]) {
+	const sent: Sent[] = [];
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (_url: string, init: RequestInit) => {
+			sent.push(JSON.parse(String(init.body)));
+			const next = responders.shift();
+			if (!next) throw new Error('no response queued');
+			return next();
+		})
+	);
+	return sent;
+}
+
+const ok = () => new Response('{}', { status: 200 });
+const changed = (stored: NoteFields) => () =>
+	new Response(JSON.stringify({ conflict: true, ...stored }), { status: 409 });
+const hashOf = (fields: NoteFields) => textHash(noteFieldsText(fields));
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+function noteSaver(onConflict: (stored: NoteFields | null) => void = () => {}) {
+	return createRecordSaver<NoteFields>({
+		url: '/api/notes/n',
+		initial: noteFields('Plan', 'Old.'),
+		text: noteFieldsText,
+		onConflict
+	});
+}
+
+const save = (title: string, bodyMd: string) => ({
+	keepalive: false,
+	fields: noteFields(title, bodyMd),
+	body: { title, bodyMd }
+});
+
+describe('createRecordSaver', () => {
+	it('sends the fingerprint of the fields it last saved', async () => {
+		const sent = mockFetch([ok, ok]);
+		const saver = noteSaver();
+		await saver.save(save('Plan ', 'New.'));
+		await saver.save(save('Plan', 'Newer.'));
+		expect(sent[0]).toMatchObject({ title: 'Plan ', bodyMd: 'New.' });
+		expect(sent[0].baseHashes).toEqual([hashOf(noteFields('Plan', 'Old.'))]);
+		expect(sent[1].baseHashes).toEqual([hashOf(noteFields('Plan', 'New.'))]);
+		expect(saver.saved()).toEqual(noteFields('Plan', 'Newer.'));
+	});
+
+	it('reports the stored fields on a conflict and does not retry', async () => {
+		const stored = noteFields('Plan', 'From the desktop.');
+		mockFetch([changed(stored)]);
+		const onConflict = vi.fn();
+		const saver = noteSaver(onConflict);
+		await expect(saver.save(save('Plan', 'Typed here.'))).rejects.toBeInstanceOf(
+			UnretryableSaveError
+		);
+		expect(onConflict).toHaveBeenCalledWith(stored);
+	});
+
+	it('keeps the typed text in the editor until the writer chooses', async () => {
+		// The editor's own state is what the autosave reads; a refused save
+		// leaves it dirty and untouched.
+		mockFetch([changed(noteFields('Plan', 'From the desktop.'))]);
+		const text = 'Typed here.';
+		let conflict: NoteFields | null = null;
+		const saver = noteSaver((stored) => (conflict = stored));
+		const autosave = createAutosave({
+			debounceMs: 0,
+			save: ({ keepalive }) =>
+				saver.save({ keepalive, fields: noteFields('Plan', text), body: { bodyMd: text } })
+		});
+		autosave.schedule();
+		await autosave.flush();
+		expect(conflict).not.toBeNull();
+		expect(text).toBe('Typed here.');
+		expect(autosave.isDirty()).toBe(true);
+		// Keep mine: the next save builds on the stored version and overwrites it.
+		const sent = mockFetch([ok]);
+		saver.keepMine(conflict!);
+		expect(conflict).toBeNull();
+		await autosave.flush();
+		expect(sent[0]).toMatchObject({ bodyMd: 'Typed here.', overwrite: true });
+		expect(sent[0].baseHashes).toEqual([hashOf(noteFields('Plan', 'From the desktop.'))]);
+		expect(autosave.isDirty()).toBe(false);
+	});
+
+	it('builds on the stored fields once the writer loads them', async () => {
+		const stored = noteFields('Plan', 'From the desktop.');
+		mockFetch([changed(stored)]);
+		const saver = noteSaver();
+		await expect(saver.save(save('Plan', 'Typed here.'))).rejects.toThrow();
+		saver.adopt(stored);
+		const sent = mockFetch([ok]);
+		await saver.save(save('Plan', 'From the desktop, and more.'));
+		expect(sent[0].baseHashes).toEqual([hashOf(stored)]);
+		expect(sent[0].overwrite).toBeUndefined();
+	});
+
+	it('ignores a refusal for a save sent before the writer settled the conflict', async () => {
+		const stored = noteFields('Plan', 'From the desktop.');
+		const onConflict = vi.fn();
+		const saver = noteSaver(onConflict);
+		let answer!: (response: Response) => void;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)))
+		);
+		const pending = saver.save(save('Plan', 'Typed here.'));
+		saver.adopt(stored);
+		answer(changed(stored)());
+		await expect(pending).rejects.toThrow();
+		expect(onConflict).toHaveBeenCalledTimes(1);
+		expect(onConflict).toHaveBeenCalledWith(null);
+	});
+
+	it("takes fields the server changed by this editor's hand as its base", async () => {
+		const sent = mockFetch([ok]);
+		const saver = noteSaver();
+		const accepted = noteFields('Plan', 'Old. Added.');
+		saver.landed(accepted);
+		await saver.save(save('Plan', 'Old. Added. Typed.'));
+		expect(sent[0].baseHashes).toEqual([hashOf(accepted)]);
+	});
+});

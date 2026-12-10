@@ -6,7 +6,7 @@
 	import ReviewMarginRail from './ReviewMarginRail.svelte';
 	import ReviewSelectionToolbar from './ReviewSelectionToolbar.svelte';
 	import EditorToolbar from './EditorToolbar.svelte';
-	import SceneConflictBanner from './SceneConflictBanner.svelte';
+	import ConflictBanner from './ConflictBanner.svelte';
 	import type { ViewItem } from './ViewMenu.svelte';
 	import {
 		commandMarkerExtensions,
@@ -158,7 +158,9 @@
 			// and the endpoint leaves the stored anchors untouched when it is
 			// absent.
 			sent(body);
-			await saver.save({ keepalive, title: scene.title, bodyMd: body });
+			// No title: the review centre does not edit it, and the stored one
+			// may have been renamed since this page loaded.
+			await saver.save({ keepalive, bodyMd: body });
 			// What we just persisted is now the server's truth, so the external
 			// sync below does not mistake it for someone else's change.
 			settle(body);
@@ -609,7 +611,7 @@
 	<div class="editor-scroll review-scroll">
 		<div class="review-doc" bind:this={docEl}>
 			{#if conflict}
-				<SceneConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} />
+				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} />
 			{/if}
 			<ReviewSceneHead
 				{chapterTitle}

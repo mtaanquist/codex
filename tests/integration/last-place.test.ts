@@ -228,6 +228,20 @@ describe('reopening a story where the writer left off', () => {
 		expect(data.resumeAt).toBeNull();
 	});
 
+	it('opens the resumed scene for a link to a trashed, deleted or other-story scene', async () => {
+		await put({ sceneId: lastId, offset: 2 });
+		expect(await trashScene(db, ownerId, firstId)).toBe(true);
+		const trashed = await openBare(`?scene=${firstId}&draftChapter=abc`);
+		expect(trashed.selectedScene?.id).toBe(lastId);
+		expect(new URLSearchParams(trashed.redirectedTo).get('draftChapter')).toBe('abc');
+		expect((await openBare(`?scene=${otherSceneId}`)).selectedScene?.id).toBe(lastId);
+		// A well-formed id no scene has (deleted for good).
+		const gone = '00000000-0000-4000-8000-000000000000';
+		expect((await openBare(`?scene=${gone}`)).selectedScene?.id).toBe(lastId);
+		// A form post renders the page as asked, with no redirect.
+		expect((await loadPage(`?scene=${gone}`, 'POST')).selectedScene).toBeNull();
+	});
+
 	it('refuses a scene from another story, a trashed scene, and bad input', async () => {
 		expect(await status(put({ sceneId: otherSceneId, offset: 0 }))).toBe(404);
 		expect(await trashScene(db, ownerId, firstId)).toBe(true);

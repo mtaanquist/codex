@@ -10,6 +10,28 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Stale note, entity and scene title saves refused (2026-12-10,
+`fix/stale-saves`, #2264, #2260). Notes, characters, places and lore entries
+now send fingerprints with each autosave, as scene bodies do (save-bases), and
+the server refuses with 409 and the stored fields when the stored record is
+none of them. The fingerprint is of a canonical text of the fields the save
+writes (`record-fields.ts`), tidied the way the server stores them, so no
+column or migration was needed and nothing else that stamps `updated_at` (pins,
+badges, mention indexing) causes a false conflict. An entity's details,
+category and story notes are in it only when the save carries them. Accepting
+an Assistant suggestion changes the stored entry outside a save, so the editor
+flushes first and then takes "last saved plus the suggestion" as its base.
+The note and entity editors share `record-saver.ts` and a renamed
+`ConflictBanner.svelte`: "Keep mine" overwrites with the stored version kept in
+History (a checkpoint), and "Load newer version" holds the writer's fields in
+the banner with "Put my edits back", so nothing typed is lost. Scene titles get
+their own fingerprint list (`titleHashes`) beside the body's, and a save with
+no title now leaves the stored one alone: the review centre stopped sending
+the title it loaded, which could undo a rename. Separately, a well-formed
+`?scene=` naming a trashed, deleted or other-story scene now redirects to the
+resumed scene like a bare open. Scene bodies keep dropping the writer's edits
+on "Load newer version", as before.
+
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
 `staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,

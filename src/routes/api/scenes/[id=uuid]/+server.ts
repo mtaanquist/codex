@@ -4,11 +4,10 @@ import { db } from '#lib/server/db';
 import { ownedScene } from '#lib/server/scene-access';
 import { queueSceneMentions, queueStoryEmbeddings } from '#lib/server/jobs';
 import { rateLimitWrites } from '#lib/server/write-guard';
-import { checkNoNull, checkProseLength, readJson } from '#lib/server/validation';
+import { checkNoNull, checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
 import { saveSceneBody } from '#lib/server/scene-save';
 import { setSceneStatus } from '#lib/server/scene-status';
 import { isSceneStatus } from '#lib/scene-status';
-import { isBaseHashList } from '#lib/save-bases';
 import { parseSaveOrder } from '#lib/save-order';
 
 // Debounced autosave target for the scene editor.
@@ -22,6 +21,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		bodyMd?: unknown;
 		markers?: unknown;
 		baseHashes?: unknown;
+		titleHashes?: unknown;
 		overwrite?: unknown;
 		order?: unknown;
 	}>(request);
@@ -48,25 +48,24 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 							typeof (marker as Record<string, unknown>).anchorEnd === 'number'
 					)
 				: [];
-	// A tab opened before the conflict check shipped sends no fingerprints;
-	// its saves still go through until it reloads.
-	let baseHashes: string[] | null = null;
-	if (payload.baseHashes !== undefined) {
-		if (!isBaseHashList(payload.baseHashes)) {
-			error(400, 'baseHashes must be a short list of fingerprints');
-		}
-		baseHashes = payload.baseHashes;
-	}
+	const baseHashes = readBaseHashes(payload.baseHashes);
+	const titleHashes = readBaseHashes(payload.titleHashes, 'titleHashes');
 	const order = parseSaveOrder(payload.order);
 	if (order === 'invalid') error(400, 'order must name the copy saving and number the save');
+	// No title leaves the stored one as it is (the review centre does not edit it).
 	const title =
-		typeof payload.title === 'string' && payload.title.trim() !== '' ? payload.title.trim() : null;
+		payload.title === undefined
+			? undefined
+			: typeof payload.title === 'string' && payload.title.trim() !== ''
+				? payload.title.trim()
+				: null;
 
 	const result = await saveSceneBody(db, row.id, {
 		title,
 		bodyMd: payload.bodyMd,
 		anchors,
 		baseHashes,
+		titleHashes,
 		overwrite: payload.overwrite === true,
 		order
 	});

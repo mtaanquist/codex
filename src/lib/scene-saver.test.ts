@@ -5,6 +5,8 @@ import { textHash } from './text-hash';
 
 type Sent = {
 	baseHashes: string[];
+	titleHashes?: string[];
+	title?: string | null;
 	overwrite?: boolean;
 	bodyMd: string;
 	keepalive?: boolean;
@@ -41,6 +43,28 @@ afterEach(() => {
 const save = (bodyMd: string, keepalive = false) => ({ keepalive, title: null, bodyMd });
 
 describe('createSceneSaver', () => {
+	it('sends the fingerprint of the title it last saved, for an editor that saves the title', async () => {
+		const sent = mockFetch([ok, ok]);
+		const saver = createSceneSaver('s', 'a', () => {}, 'Gate');
+		await saver.save({ keepalive: false, title: ' Iron Gate ', bodyMd: 'a' });
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'a' });
+		expect(sent[0].titleHashes).toEqual([textHash('Gate')]);
+		expect(sent[1].titleHashes).toEqual([textHash('Iron Gate')]);
+		// A conflict's title becomes the base once the writer settles it.
+		saver.keepMine('a', 'Wooden Gate');
+		const after = mockFetch([ok]);
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'a' });
+		expect(after[0].titleHashes).toEqual([textHash('Wooden Gate')]);
+		expect(after[0].overwrite).toBe(true);
+	});
+
+	it('sends no title for an editor that does not edit it', async () => {
+		const sent = mockFetch([ok]);
+		await createSceneSaver('s', 'a', () => {}).save({ keepalive: false, bodyMd: 'ab' });
+		expect('title' in sent[0]).toBe(false);
+		expect(sent[0].titleHashes).toBeUndefined();
+	});
+
 	it('sends the last saved text as the base', async () => {
 		const sent = mockFetch([ok, ok]);
 		const saver = createSceneSaver('s', 'a', () => {});
