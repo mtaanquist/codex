@@ -6,6 +6,7 @@ export const CONNECTION_CLEARS = [
 	'key',
 	'picks',
 	'scopeModels',
+	'chatModels',
 	'extraParams',
 	'prices',
 	'vision'
@@ -16,6 +17,7 @@ export const CONNECTION_CLEAR_PHRASE: Record<ConnectionClear, string> = {
 	key: 'your API key',
 	picks: 'the models picked for each role',
 	scopeModels: 'the models chosen for your universes and stories',
+	chatModels: 'the models picked for your chats',
 	extraParams: 'your extra request settings',
 	prices: 'the prices you typed',
 	vision: 'the models you marked as able to read images'

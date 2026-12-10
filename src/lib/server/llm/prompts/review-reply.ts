@@ -188,7 +188,9 @@ export function buildReviewReplyMessage(input: ReviewReplyInput): string {
 	}
 	if (input.staged?.length) {
 		parts.push(
-			"For the author's comments since your last answer you already staged these suggested edits. Do not stage them or any others again; name them in your reply, saying what the author has done with each:",
+			input.newEdits
+				? "For the author's earlier comments since your last answer you already staged these suggested edits. Do not stage them again; name them in your reply, saying what the author has done with each:"
+				: "For the author's comments since your last answer you already staged these suggested edits. Do not stage them or any others again; name them in your reply, saying what the author has done with each:",
 			...stagedEditLines(input.staged),
 			''
 		);

@@ -37,6 +37,7 @@ import { saveLibraryView, savePreferences, userPreferences } from '#lib/server/p
 import { createUserInvite, deleteUserInviteCode, listUserInviteCodes } from '#lib/server/invites';
 import {
 	accountLlmView,
+	chatChosenModels,
 	scopeChosenModels,
 	ASSISTANT_ROLES,
 	type ExtraParams,
@@ -312,6 +313,9 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		// Models chosen only on a universe or a story, which need a context
 		// window and a price like the account's own.
 		scopeModels: await scopeChosenModels(db, user.id),
+		// Models picked only for one chat, which can be marked as able to read
+		// images like any other.
+		chatModels: await chatChosenModels(db, user.id),
 		toolCallLimitMax: MAX_TOOL_BUDGET,
 		// Only the Activity page reads it; it pages through ?page=N.
 		activity:
@@ -1015,7 +1019,8 @@ export const actions: Actions = {
 			...ASSISTANT_ROLES.map((role) =>
 				resolveRoleModel(models, role, suggestedModel(provider, role))
 			),
-			...(await scopeChosenModels(db, locals.user!.id))
+			...(await scopeChosenModels(db, locals.user!.id)),
+			...(await chatChosenModels(db, locals.user!.id))
 		]);
 		const unfinished = unpriced.filter((model) => onForm.has(model));
 		if (unfinished.length > 0) {

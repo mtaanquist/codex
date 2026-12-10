@@ -39,6 +39,40 @@ another, keep that hand-off when pausing disabled the focused button, and the
 review editor's banner gets `paused`. A `.btn-sm.btn-tight` variant replaces
 the guided pass's padding override.
 
+Staging review round 3, Assistant fixes (2026-12-10,
+`fix/v4-3-x-r3-assistant`, #2484 to #2488, #2508 to #2512). After an endpoint refuses a
+round's images, the context guard now counts the conversation without them,
+so a retried turn is no longer cut short for images it no longer sends. The
+4,800-token image cap is now described as an upper bound on Claude only: a
+preset model that prices images high (gpt-4o-mini, about 25,000 tokens for a
+large image) is undercounted by the spend check. Counting every preset that
+high would stop the context guard early on the models that bill less, and a
+per-model table would go stale, so only the comment and the design doc
+changed. An app's leave_pattern_note adds "Pattern note: " to a note that
+does not open with the label, so the re-read after an accept and a retry
+both find it. Recording how a note was opened would have needed a column and
+a migration. A thread answer may stage edits for a newer question when an
+earlier run staged edits for an older one and then failed; only a retry of
+the same question is held back, and the earlier edits are still listed to be
+named. The per-model table on Account, Assistant also lists models picked
+only for one chat, and each "Can read images" box names its model.
+Review follow-ups: a newer question's edit may not cover the words of an
+edit still pending from an earlier question (`stagedForCommentIds` in the
+tool scope), so two pending edits never fight over the same words. A round
+that concluded only because a refused image did not fit drops the context
+nudge and keeps its tools once the image is gone. The added label does not
+count towards an app note's length limit. The chat picks listed are those
+of live stories and universes, at most 50, and a provider switch now clears
+them with the universe and story picks. A retried leave_pattern_note whose
+label the Assistant wrote in the story's language now adds to the note it
+opened, which must already hold linked edits, instead of opening a second
+one (#2508). A retry in the same turn also extends a note whose first call
+staged no edit (#2509). The refusal of an edit over an earlier question's
+pending edit tells the model to have the writer decide that edit first
+(#2510). The chip's effort row saves only the effort, so a stale tab no longer
+puts back an old model (#2511). A provider switch still clears chat picks in
+the trash too, and the help says so (#2512).
+
 Staging review round 3, editor (2026-12-10, `fix/v4-3-x-r3-writer`,
 #2481, #2482, #2483). A conflict choice in the entity editor replaced the
 detail rows whenever the cleaned list differed from the rows on screen,

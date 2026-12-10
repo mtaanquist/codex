@@ -101,7 +101,7 @@ contacts a model on its own.
   create one. The base URL fills in by itself for these. Leave the key blank to
   keep the one already saved. Changing the provider clears the saved key, the
   models picked for each role, the models chosen for your universes and
-  stories, any prices you typed, the models you marked as able to read
+  stories, the models picked for single chats (also in the trash), any prices you typed, the models you marked as able to read
   images, and any extra request settings (including
   those in a role's Tune window), and asks first when there is something to
   clear. Save or discard your other changes on Endpoint and Models per role
@@ -217,7 +217,9 @@ contacts a model on its own.
   it looks at one. With the box clear, it reads each image's caption and
   description instead. Some servers that run models themselves (Mistral
   models, for example) turn down a picture in the middle of a conversation; if
-  that happens, the Assistant goes on with the caption and description. If you
+  that happens, the Assistant goes on with the caption and description. The
+  list holds every model you use, also one picked only for a universe, a
+  story or a single chat. If you
   switch provider, or move a custom endpoint to another server, these ticks
   are cleared, so tick them again for the new models.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
@@ -366,8 +368,9 @@ The other settings for a kind of work (reply length, temperature, thinking),
 prices and context windows stay the ones on this page. A model you choose for a
 universe or story gets its own "Context window" and "Prices" boxes above, so you
 can fill them in when your endpoint does not report them. If you switch provider,
-the choices on your universes and stories are cleared along with your account's,
-since they name the old provider's models.
+the choices on your universes and stories, and the models picked for single
+chats, are cleared along with your account's, since they name the old provider's
+models.
 
 ### Embeddings
 

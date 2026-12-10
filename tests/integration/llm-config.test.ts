@@ -24,7 +24,8 @@ const {
 	saveModelPricing,
 	saveStoryLlmOverride,
 	saveUniverseModels,
-	scopeChosenModels
+	scopeChosenModels,
+	chatChosenModels
 } = await import('../../src/lib/server/llm/config');
 const { modelsFromForm, scopeModelSettings } =
 	await import('../../src/lib/server/llm/scope-models');
@@ -824,6 +825,71 @@ describe('models per universe and story', () => {
 		await saveUniverseModels(db, universeId, { utility: 'big-local', chat: 'small-local' });
 		await saveStoryLlmOverride(db, storyId, { enabled: false, models: { chat: 'big-local' } });
 		expect(await scopeChosenModels(db, userId)).toEqual(['big-local', 'small-local']);
+	});
+
+	it('lists every model picked for a chat, for the account page', async () => {
+		expect(await chatChosenModels(db, userId)).toEqual([]);
+		await db.insert(schema.assistantChats).values([
+			{ userId, storyId, settings: { model: 'vision-local' } },
+			{ userId, universeId, settings: { model: 'vision-local', effort: 'high' } },
+			{ userId, storyId, settings: { effort: 'low' } },
+			{ userId, storyId, settings: { model: 'another-local' } },
+			{ userId, storyId }
+		]);
+		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
+		// A chat in a story in the trash does not count.
+		const [trashed] = await db
+			.insert(stories)
+			.values({ ownerId: userId, universeId, title: 'Gone', slug: 'gone', deletedAt: new Date() })
+			.returning({ id: stories.id });
+		await db
+			.insert(schema.assistantChats)
+			.values({ userId, storyId: trashed.id, settings: { model: 'trashed-local' } });
+		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
+		// Nor does a chat in a universe in the trash.
+		const [gone] = await db
+			.insert(universes)
+			.values({ ownerId: userId, name: 'Gone', slug: 'gone-universe', deletedAt: new Date() })
+			.returning({ id: universes.id });
+		await db
+			.insert(schema.assistantChats)
+			.values({ userId, universeId: gone.id, settings: { model: 'trashed-universe-local' } });
+		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
+
+		// A provider switch clears them, and says so; the effort stays.
+		const account = {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced' as const,
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { chat: 'account-chat' }
+		};
+		await saveAccountLlmConfig(db, userId, account);
+		const switched = await saveAccountLlmConfig(db, userId, {
+			...account,
+			provider: 'anthropic',
+			models: {}
+		});
+		expect(switched.ok && switched.cleared).toContain('chatModels');
+		expect(await chatChosenModels(db, userId)).toEqual([]);
+		const settings = (await db.select().from(schema.assistantChats)).map((c) => c.settings);
+		expect(settings).toContainEqual({ effort: 'high' });
+		expect(settings.some((value) => value && 'model' in value)).toBe(false);
+	});
+
+	it('lists at most 50 chat models, in order', async () => {
+		await db.insert(schema.assistantChats).values(
+			Array.from({ length: 60 }, (_, i) => ({
+				userId,
+				storyId,
+				settings: { model: `model-${String(i).padStart(2, '0')}` }
+			}))
+		);
+		const listed = await chatChosenModels(db, userId);
+		expect(listed).toHaveLength(50);
+		expect(listed[0]).toBe('model-00');
+		expect(listed.at(-1)).toBe('model-49');
 	});
 
 	it('a provider switch clears the choices on universes and stories, keeping a mute', async () => {
