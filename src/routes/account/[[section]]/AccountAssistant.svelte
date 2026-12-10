@@ -361,6 +361,7 @@
 		}
 	}
 	const typedPrices = () => Object.keys(manualPricing).length > 0;
+	const visionMarks = () => Object.values(data.assistant.modelVision ?? {}).some(Boolean);
 	// What a switch of provider clears on the server, from the page data: the
 	// forms hold no unsaved changes by then. The switch posts this list, and
 	// the server refuses it if it would clear anything else (saved in another
@@ -375,7 +376,8 @@
 				hasParams(data.assistant.extraParams) ||
 					ROLE_META.some((role) => hasParams(savedTuning[role.id]?.extraParams))
 			],
-			['prices', typedPrices()]
+			['prices', typedPrices()],
+			['vision', visionMarks()]
 		];
 		return clears.filter(([, clears]) => clears).map(([kind]) => kind);
 	}
@@ -409,7 +411,8 @@
 		await changeAssistantConnection(provider, endpoint, shown, cleared);
 	}
 	// A new custom base URL applies when the box loses focus. Another server
-	// clears the saved key and the typed prices, so it asks first.
+	// clears the saved key, the typed prices and the image marks, so it asks
+	// first.
 	function changeEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
 		onRealChange(box, async () => {
@@ -426,9 +429,11 @@
 			// The key goes on any change of address (a port or http and https
 			// included), the typed prices only on another host.
 			const keyGoes = !!stored && !!from && !!to && from.origin !== to.origin;
+			const hostChanged = !!stored && !!from && !!to && from.host !== to.host;
 			const clears: [ConnectionClear, boolean][] = [
 				['key', keyGoes && data.assistant.hasKey],
-				['prices', !!stored && !!from && !!to && from.host !== to.host && typedPrices()]
+				['prices', hostChanged && typedPrices()],
+				['vision', hostChanged && visionMarks()]
 			];
 			const cleared = clears.filter(([, clears]) => clears).map(([kind]) => kind);
 			const go =

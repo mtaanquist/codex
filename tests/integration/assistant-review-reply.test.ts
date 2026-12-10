@@ -1849,6 +1849,54 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		);
 	});
 
+	it('keeps a retry to the edits staged for a question asked while the last answer was written', async () => {
+		await configure();
+		const { threadId, askedId } = await noteWithRequest('What do you think of the opening?');
+		// The writer asks again while the first answer is being written, and
+		// that answer (to the first question) lands after the second.
+		const second = 'File "quick" as "swift".';
+		await addComment(db, { storyId, threadId, author: { userId: authorId }, body: second });
+		await addComment(db, {
+			storyId,
+			threadId,
+			author: { assistant: true },
+			body: 'It reads well.',
+			answersCommentId: askedId
+		});
+		// The run for the second question stages an edit, then fails.
+		await expect(
+			answer(threadId, stagesThenFails('quick', 'swift', new Error('connection reset')))
+		).rejects.toThrow();
+		expect(await edits()).toHaveLength(1);
+
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolNames).not.toContain('suggest_edit');
+		expect(turn.toolScope?.maxEdits).toBeUndefined();
+		expect(turn.messages.at(-1)?.content).toContain(
+			'- "quick" to "swift" (waiting for the author)'
+		);
+
+		// The retry ends with no reply: the staged edit is the answer.
+		const { provider } = recordingProvider([{ content: '' }]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		const [secondRow] = await db
+			.select({ id: reviewComments.id })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, second));
+		const [reply] = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.answersCommentId, secondRow.id));
+		expect(reply.body).toBe(
+			'I staged a suggested edit for you:\n- "quick" to "swift" (waiting for the author)'
+		);
+	});
+
 	it("offers no edits when a guest wrote after the writer's question", async () => {
 		const { threadId } = await noteWithRequest();
 		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });

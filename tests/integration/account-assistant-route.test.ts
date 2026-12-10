@@ -390,6 +390,43 @@ describe('typed prices when the endpoint changes (#1274)', () => {
 	});
 });
 
+describe('"Can read images" marks when the endpoint changes', () => {
+	const marks = { 'big-model': true };
+	const vision = async () => (await stored()).modelVision ?? {};
+
+	it('drops them, and says so, when the endpoint moves to another host', async () => {
+		await storeConfig({ modelVision: marks });
+		const moved = await switchConnection({ endpoint: 'http://elsewhere/v1', mayClear: 'vision' });
+		expect(moved).toMatchObject({
+			saved: true,
+			message: expect.stringContaining('models you marked as able to read images were cleared')
+		});
+		expect(await vision()).toEqual({});
+	});
+
+	it('drops them when the provider changes', async () => {
+		await storeConfig({ modelVision: marks });
+		await switchConnection({ provider: 'anthropic' });
+		expect(await vision()).toEqual({});
+	});
+
+	it('refuses a change that did not ask about them', async () => {
+		await storeConfig({ modelVision: marks });
+		const result = (await switchConnection({
+			endpoint: 'http://elsewhere/v1',
+			mayClear: ''
+		})) as Refusal;
+		expect(result.status).toBe(409);
+		expect(await vision()).toEqual(marks);
+	});
+
+	it('keeps them when only the port or the scheme changes', async () => {
+		await storeConfig({ modelVision: marks });
+		await switchConnection({ endpoint: 'https://local:8443/v1', mayClear: '' });
+		expect(await vision()).toEqual(marks);
+	});
+});
+
 describe('saveAssistantEndpoint cache lifetime', () => {
 	it('stores the choice, and a save without the field keeps it', async () => {
 		await saveEndpoint({ cacheTtl: '1h' });

@@ -186,14 +186,15 @@ const MAX_IMAGES_PER_TURN = 20;
 export const MAX_IMAGE_BYTES_PER_TURN = 20_000_000;
 
 // A request the endpoint turned away because of the images it carried: a 413
-// (too large) from any endpoint, or a 400 or 422 from an OpenAI-compatible one,
+// (too large) from any endpoint, a 400 or 422 from an OpenAI-compatible one,
 // since some (Mistral-style templates) refuse a user message after tool
-// messages, or any image at all.
+// messages, or any image at all, and a 400 from Claude whose error names an
+// image (one it could not process).
 function refusedImages(err: unknown, claude: boolean): boolean {
 	if (!(err instanceof Error)) return false;
-	return (claude ? /^Endpoint returned 413\b/ : /^Endpoint returned (400|413|422)\b/).test(
-		err.message
-	);
+	if (/^Endpoint returned 413\b/.test(err.message)) return true;
+	if (claude) return /^Endpoint returned 400\b.*\bimage/is.test(err.message);
+	return /^Endpoint returned (400|422)\b/.test(err.message);
 }
 
 const IMAGES_REFUSED_NOTE =

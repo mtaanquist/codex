@@ -616,6 +616,27 @@ describe('the Assistant and the vision setting', () => {
 		}
 	});
 
+	it('asks Claude once more without the image when it cannot process the image', async () => {
+		await configure(true, 'anthropic');
+		const id = await addOk(characterId, { caption: 'Red coat' });
+		const { tool, calls, refused } = await run(
+			id,
+			'Endpoint returned 400: {"type":"error","error":{"type":"invalid_request_error","message":"Could not process image"}}'
+		);
+		expect(refused).toBe(1);
+		expect(calls).toBe(3);
+		expect(tool?.images).toBeUndefined();
+		expect(tool?.content).toContain('did not accept the image');
+	});
+
+	it('fails the turn on a Claude 400 that is not about an image', async () => {
+		await configure(true, 'anthropic');
+		const id = await addOk(characterId, { caption: 'Red coat' });
+		await expect(run(id, 'Endpoint returned 400: max_tokens is too large')).rejects.toThrow(
+			'max_tokens'
+		);
+	});
+
 	it('stops attaching images once the turn holds as much image data as one request can carry', async () => {
 		await configure(true);
 		// Each just under the largest image a tool attaches, so about 4.9 MB once

@@ -10,6 +10,18 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Staging review round 2, Assistant fixes (2026-12-10,
+`fix/v4-3-x-r2-assistant`, #2459 to #2461). A review-thread reply found the
+questions it answers by position (the writer's comments after the newest
+Assistant comment), but an answer can land after a question asked while it
+was being written. The questions are now the writer's comments no answer
+covers, where an answer covers the comment it records (`answers_comment_id`)
+and everything before it, so a retry after a failed run still sees the edits
+that run staged. A Claude 400 whose error names an image now counts as a
+refused image, so the turn goes on without the picture. The "Can read images"
+marks are cleared with the typed prices when the provider or the endpoint's
+host changes (a new `vision` kind in `CONNECTION_CLEARS`, asked about first).
+
 Staging review round 1, UI fixes (2026-12-10, `fix/v4-3-x-r1-ui`, #2419 to
 #2429, #2452). The entity page's indicator now takes the worse of the entry's
 and the gallery's save states (`worstSaveStatus`), so a caption saved after a

@@ -1041,6 +1041,12 @@ async function writeAccountLlmConfig(
 			: serverChanged
 				? {}
 				: undefined;
+	// So do the "Can read images" marks: another server can serve the same
+	// model id without image input, and every request with an image would fail.
+	const visionCleared =
+		input.modelVision === undefined &&
+		serverChanged &&
+		Object.values(existing.modelVision ?? {}).some(Boolean);
 	const clearedPrices =
 		input.modelPricingManual === undefined && serverChanged
 			? Object.keys(existing.modelPricingManual ?? {})
@@ -1066,7 +1072,8 @@ async function writeAccountLlmConfig(
 						(input.tuning === undefined &&
 							ASSISTANT_ROLES.some((role) => hasParams(existing.tuning[role]?.extraParams))))
 			],
-			['prices', clearedPrices.length > 0]
+			['prices', clearedPrices.length > 0],
+			['vision', visionCleared]
 		] as [ConnectionClear, boolean][]
 	)
 		.filter(([, clears]) => clears)
@@ -1106,9 +1113,11 @@ async function writeAccountLlmConfig(
 		...(input.modelContextManual === undefined
 			? {}
 			: { modelContextManual: normaliseContext(input.modelContextManual) ?? {} }),
-		...(input.modelVision === undefined
-			? {}
-			: { modelVision: normaliseVision(input.modelVision) ?? {} }),
+		...(input.modelVision !== undefined
+			? { modelVision: normaliseVision(input.modelVision) ?? {} }
+			: serverChanged
+				? { modelVision: {} }
+				: {}),
 		// A typed price belongs to the server it was looked up for: another one
 		// can serve the same model id at another price, and the spend cap would
 		// meter at the old one. The cap then reports the model as unpriced until
