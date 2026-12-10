@@ -32,6 +32,19 @@ editors already gate accepts on a flush that fails during a conflict.
 `holdsConflict` also counts edits held after Load newer version, matching the
 conflict guard, so an unsent edit there asks once rather than twice.
 
+The review of that branch found the edited test could be fooled by Load
+newer version itself: it sends the edits first, and when they land (the
+writer had undone the change that clashed, such as a title edit) the saved
+base became the writer's own text, so the editor then showed the older text
+the notice had reported and dropped theirs from the screen. Both savers now
+settle the conflict when a save lands while it shows (nothing is loaded),
+and tell edits against what was saved when the conflict came in
+(`bodyEdited`, `titleEdited`, `RecordSaver.base`). An image still uploading
+counts as a text edit for Keep mine (#2475). A second Load newer version
+holds a field changed since that the held version left alone (`holdEdits`,
+#2476). Save order for notes and entries (#2477) needs columns like the
+scenes' `save_source` and `save_seq`, so it was filed rather than fixed here.
+
 Staging review round 1, UI fixes (2026-12-10, `fix/v4-3-x-r1-ui`, #2419 to
 #2429, #2452). The entity page's indicator now takes the worse of the entry's
 and the gallery's save states (`worstSaveStatus`), so a caption saved after a

@@ -21,8 +21,10 @@
 	import {
 		entityFields,
 		entityFieldsText,
+		holdEdits,
 		keptFields,
-		type EntityFields
+		type EntityFields,
+		type HeldEdits
 	} from '#lib/record-fields';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
@@ -368,9 +370,9 @@
 	let conflict = $state<EntityFields | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
-	// The writer's own version, held after they loaded the newer one, with
-	// what this window had saved then, to tell which fields were changed here.
-	let kept = $state<{ mine: EntityFields; base: EntityFields } | null>(null);
+	// The writer's own version, held after they loaded the newer one (see
+	// holdEdits).
+	let kept = $state<HeldEdits<EntityFields> | null>(null);
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<EntityFields>({
 		url: `/api/${ENDPOINT}/${entity.id}`,
@@ -588,12 +590,16 @@
 			// keeps them with this window's other refused versions (shown in
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
-			if (!view || !conflict) return;
+			// No conflict left: those edits were taken, so nothing loads.
+			if (!view || !conflict) {
+				notSent = false;
+				return;
+			}
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
-			// A second conflict must not replace the writer's own version with
-			// the newer one shown since.
-			kept ??= { mine: editorFields(view.state.doc.toString()), base: saver.saved() };
+			// A second load keeps the writer's own version, not the newer one
+			// shown since.
+			kept = holdEdits(kept, editorFields(view.state.doc.toString()), saver.base());
 			const stored = conflict;
 			saver.adopt(stored);
 			// A rename made elsewhere is not the writer's to spread.
@@ -612,7 +618,7 @@
 		// A field not changed here is not the writer's to keep: the other
 		// window's stands, so a change made there is not undone.
 		if (view) {
-			const fields = keptFields(editorFields(view.state.doc.toString()), saver.saved(), conflict);
+			const fields = keptFields(editorFields(view.state.doc.toString()), saver.base(), conflict);
 			// A rename made elsewhere is not the writer's to spread.
 			if (fields.name !== name.trim()) renameFrom = fields.name;
 			show(fields);

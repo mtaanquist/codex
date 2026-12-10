@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
+import {
+	createAutosave,
+	RetryConflictError,
+	SAVE_TIMEOUT_MS,
+	UnretryableSaveError
+} from './autosave';
 import { createRecordSaver } from './record-saver';
-import { SAVE_TIMEOUT_MS } from './autosave';
 import { noteFields, noteFieldsText, type NoteFields } from './record-fields';
 import { textHash } from './text-hash';
 
@@ -219,6 +223,32 @@ describe('createRecordSaver', () => {
 		await saver.save(save('Plan', 'Old. Typed.')).catch(() => {});
 		saver.rebase(noteFields('Plan', 'Old.'), noteFields('Plan', 'Old. Added.'));
 		expect(conflict).toEqual(elsewhere);
+	});
+
+	it('settles the conflict when an edit sent while it showed is taken', async () => {
+		// The writer undid the change that clashed; Load newer version sends
+		// the edits first, and they land.
+		mockFetch([changed(noteFields('Plan', 'Old.')), ok]);
+		const seen: (NoteFields | null)[] = [];
+		const saver = noteSaver((stored) => seen.push(stored));
+		await expect(saver.save(save('Plan 2', 'Old. Mine.'))).rejects.toThrow();
+		await saver.save(save('Plan', 'Old. Mine.'));
+		expect(seen).toEqual([noteFields('Plan', 'Old.'), null]);
+		expect(saver.saved()).toEqual(noteFields('Plan', 'Old. Mine.'));
+	});
+
+	it('tells edits made here against what was saved when the conflict came in', async () => {
+		const sent = mockFetch([changed(noteFields('Plan', 'Elsewhere.'))]);
+		const saver = noteSaver();
+		await expect(saver.save(save('Plan', 'Old. Mine.'))).rejects.toThrow();
+		expect(sent).toHaveLength(1);
+		// The base moved by this editor's own hand (an accept) without settling
+		// the conflict: edits are still told against the version from before.
+		saver.rebase(noteFields('Plan', 'Old.'), noteFields('Plan', 'Old. Accepted.'));
+		expect(saver.saved()).toEqual(noteFields('Plan', 'Old. Accepted.'));
+		expect(saver.base()).toEqual(noteFields('Plan', 'Old.'));
+		saver.keepMine(noteFields('Plan', 'Elsewhere.'));
+		expect(saver.base()).toEqual(noteFields('Plan', 'Elsewhere.'));
 	});
 
 	it('gives up on a save with no answer, so a page waiting on it is not held', async () => {

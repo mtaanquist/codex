@@ -38,10 +38,12 @@ export type SceneSaver = {
 	// change from another window still reports as a conflict.
 	rebase: (bodyMd: string, fromHash: string) => void;
 	// Whether the writer changed the title in this window: it differs from the
-	// one this editor opened with or last saved.
+	// one this editor opened with or last saved. While a conflict is reported,
+	// against what it had saved when the conflict was reported, so a save
+	// forced out since (Load newer version sends the edits first) does not
+	// make the writer's own edits look unchanged.
 	titleEdited: (title: string | null) => boolean;
-	// Whether the writer changed the text in this window: it differs from the
-	// one this editor opened with or last saved, the same test as titleEdited.
+	// The same test for the text.
 	bodyEdited: (bodyMd: string) => boolean;
 	// Whether hash is a text this editor saved or may have saved, the same
 	// test rebase applies.
@@ -69,6 +71,13 @@ export function createSceneSaver(
 	// another window does not hold up saving the text.
 	let savedTitle = storedTitle(initialTitle ?? null);
 	let overwrite = false;
+	// What this editor had saved when the reported conflict came in.
+	let conflictSaved: { body: string; title: string } | null = null;
+	function report(conflict: SceneConflict | null) {
+		if (!conflict) conflictSaved = null;
+		else conflictSaved ??= { body: savedBody, title: savedTitle };
+		onConflict(conflict);
+	}
 	// Bumped whenever the editor settles a conflict or rebases, so a refusal
 	// for an older save does not bring the notice back.
 	let generation = 0;
@@ -121,7 +130,7 @@ export function createSceneSaver(
 					// writer chose, or an accept landed): the next try builds on it.
 					if (started !== generation)
 						throw new RetryConflictError('save refused before the base moved');
-					onConflict({ bodyMd: answer.bodyMd, title: answer.title ?? null });
+					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
 					throw new ConflictSaveError('the scene changed somewhere else');
 				}
 				if (!response.ok) throw saveFailure(response.status);
@@ -140,6 +149,10 @@ export function createSceneSaver(
 					savedTitle = storedTitle(title ?? null);
 				}
 				overwrite = false;
+				// A save sent while a conflict showed (the edits sent before
+				// loading the newer version) was taken: the server holds this
+				// editor's text, so nothing is in conflict any more.
+				if (conflictSaved) report(null);
 			}
 		},
 		adopt(bodyMd, title) {
@@ -151,7 +164,7 @@ export function createSceneSaver(
 				savedTitle = storedTitle(title);
 			}
 			overwrite = false;
-			onConflict(null);
+			report(null);
 		},
 		keepMine(serverBodyMd, serverTitle) {
 			generation++;
@@ -164,7 +177,7 @@ export function createSceneSaver(
 				savedTitle = storedTitle(serverTitle);
 			}
 			overwrite = true;
-			onConflict(null);
+			report(null);
 		},
 		rebase(bodyMd, fromHash) {
 			if (!bases.knows(fromHash)) return;
@@ -172,11 +185,11 @@ export function createSceneSaver(
 			bases.reset(bodyMd);
 			savedBody = bodyMd;
 			// A refusal caused by the accept itself is settled too.
-			onConflict(null);
+			report(null);
 		},
-		titleEdited: (title) => storedTitle(title) !== savedTitle,
+		titleEdited: (title) => storedTitle(title) !== (conflictSaved?.title ?? savedTitle),
 		// Line breaks compared as the editor shows them: a stored \r\n is one.
-		bodyEdited: (bodyMd) => toLf(bodyMd) !== toLf(savedBody),
+		bodyEdited: (bodyMd) => toLf(bodyMd) !== toLf(conflictSaved?.body ?? savedBody),
 		knows: bases.knows
 	};
 }

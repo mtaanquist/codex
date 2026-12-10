@@ -342,6 +342,21 @@ describe('createSceneSaver', () => {
 		await autosave.teardown().catch(() => {});
 	});
 
+	it('settles the conflict when an edit sent while it showed is taken', async () => {
+		// The writer reverted the title that clashed with a rename made
+		// elsewhere; Load newer version sends the text first, and it lands.
+		const sent = mockFetch([conflict('Old.'), ok]);
+		const seen: (string | null)[] = [];
+		const saver = createSceneSaver('s', 'Old.', (c) => seen.push(c?.bodyMd ?? null), 'Gate');
+		await expect(
+			saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'Old. Mine.' })
+		).rejects.toThrow();
+		await saver.save({ keepalive: false, title: 'Gate', bodyMd: 'Old. Mine.' });
+		expect('title' in sent[1]).toBe(false);
+		expect(seen).toEqual(['Old.', null]);
+		expect(saver.bodyEdited('Old. Mine.')).toBe(false);
+	});
+
 	it('tells text changed in this window from the text it opened with or saved', async () => {
 		mockFetch([ok]);
 		const saver = createSceneSaver('s', 'Old.', () => {});

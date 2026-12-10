@@ -31,6 +31,11 @@ export type RecordSaver<F> = {
 	rebase: (before: F, after: F) => void;
 	// The fields the server last confirmed it holds for this editor.
 	saved: () => F;
+	// What tells the fields the writer changed in this window: saved, or while
+	// a conflict is reported, what was saved when it was reported, so a save
+	// forced out since (Load newer version sends the edits first) does not
+	// make the writer's own edits look unchanged.
+	base: () => F;
 };
 
 export function createRecordSaver<F>(options: {
@@ -49,8 +54,12 @@ export function createRecordSaver<F>(options: {
 	let generation = 0;
 	// The fingerprint of the stored version the notice shows, if one does.
 	let conflictHash: string | null = null;
+	// What this editor had saved when the reported conflict came in.
+	let conflictSaved: F | null = null;
 	function report(stored: F | null) {
 		conflictHash = stored ? textHash(text(stored)) : null;
+		if (!stored) conflictSaved = null;
+		else conflictSaved ??= saved;
 		onConflict(stored);
 	}
 
@@ -98,6 +107,10 @@ export function createRecordSaver<F>(options: {
 				bases.landed(hash);
 				saved = fields;
 				overwrite = false;
+				// A save sent while a conflict showed (the edits sent before
+				// loading the newer version) was taken: the server holds this
+				// editor's fields, so nothing is in conflict any more.
+				if (conflictSaved) report(null);
 			}
 		},
 		adopt(stored) {
@@ -128,6 +141,7 @@ export function createRecordSaver<F>(options: {
 			// settled too; one that reported anything else is a real conflict.
 			if (conflictHash === textHash(text(after))) report(null);
 		},
-		saved: () => saved
+		saved: () => saved,
+		base: () => conflictSaved ?? saved
 	};
 }

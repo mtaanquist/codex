@@ -277,19 +277,28 @@
 			// keeps them with this window's other refused versions (shown in
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
-			if (!view || !conflict || leaving) return;
+			if (!view || leaving) return;
+			if (!conflict) {
+				// They were taken (the writer undid the change that clashed, such
+				// as a title edit): the scene holds this text, so the older text
+				// the notice reported must not replace it.
+				notSent = false;
+				return;
+			}
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			markError = null;
-			// A second conflict must not replace the writer's own version with
-			// the newer one shown since.
-			const mine = storedText(view.state).text;
-			kept ??= {
-				bodyMd: mine,
-				title: titleValue,
-				bodyEdited: saver.bodyEdited(mine),
-				titleEdited: saver.titleEdited(titleValue)
-			};
+			// On a second load, the held version keeps what it held; a part it
+			// did not change but the writer has changed since is held now.
+			const now = editedHere();
+			kept = !kept
+				? now
+				: {
+						bodyMd: kept.bodyEdited ? kept.bodyMd : now.bodyMd,
+						bodyEdited: kept.bodyEdited || now.bodyEdited,
+						title: kept.titleEdited ? kept.title : now.title,
+						titleEdited: kept.titleEdited || now.titleEdited
+					};
 			showServerText(view, conflict);
 		} finally {
 			settling = false;
@@ -331,8 +340,7 @@
 		// other window's stands, so new words or a rename made there are not
 		// undone (the same rule as notes and entries, see keptFields).
 		const newer = conflict;
-		const titleEdited = saver.titleEdited(titleValue);
-		const bodyEdited = saver.bodyEdited(storedText(view.state).text);
+		const { titleEdited, bodyEdited } = editedHere();
 		saver.keepMine(newer.bodyMd, newer.title);
 		if (!titleEdited) titleValue = newer.title ?? '';
 		if (!bodyEdited) {
@@ -344,6 +352,19 @@
 		markError = null;
 		void autosave.flush();
 	}
+	// The writer's text and title, and which of them were changed in this
+	// window. An image still uploading counts as a change to the text, so
+	// taking the other window's text does not drop it.
+	function editedHere() {
+		const bodyMd = view ? storedText(view.state).text : '';
+		return {
+			bodyMd,
+			title: titleValue,
+			bodyEdited: saver.bodyEdited(bodyMd) || (view ? hasPendingUploads(view.state) : false),
+			titleEdited: saver.titleEdited(titleValue)
+		};
+	}
+
 	const scheduleSave = autosave.schedule;
 	// The writer's own version waits for their choice, or is held to put back.
 	const holdsOwnVersion = () => conflict !== null || kept !== null;

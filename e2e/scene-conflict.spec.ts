@@ -301,3 +301,54 @@ test('leaving with edits held after loading the newer version asks once', async 
 	await expect(page).toHaveURL(secondUrl);
 	expect(dialogs).toEqual([]);
 });
+
+test('edits sent by Load newer version that are taken stay on screen', async ({ page }) => {
+	test.slow();
+	await newStory(page, `Quayside ${Date.now()}`);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	const titleInput = page.locator('.editor-title-input');
+	const original = await titleInput.inputValue();
+	let landed = saved(page);
+	await editor.click();
+	await page.keyboard.type('The ferry left at dawn.');
+	await landed;
+
+	// Another window renames the scene.
+	const other = await page.context().newPage();
+	await gotoReady(other, page.url());
+	await expect(other.getByRole('textbox', { name: 'Scene text' })).toContainText(
+		'The ferry left at dawn.'
+	);
+	landed = saved(other);
+	await other.locator('.editor-title-input').fill('Renamed elsewhere');
+	await landed;
+	await other.close();
+
+	// This window writes and renames too, and the rename clashes.
+	const refused = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await editor.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Mine.');
+	await titleInput.fill('Renamed here');
+	await refused;
+
+	// The writer takes the rename back, so the text alone goes out and lands.
+	await titleInput.fill(original);
+	landed = saved(page);
+	await page.getByRole('button', { name: 'Load newer version' }).click();
+	await landed;
+	await expect(editor).toContainText('The ferry left at dawn. Mine.');
+	await expect(page.getByRole('button', { name: 'Put my edits back' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Load newer version' })).toHaveCount(0);
+
+	// Later edits save without a conflict.
+	landed = saved(page);
+	await editor.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Later.');
+	await landed;
+	await page.reload();
+	await expect(editor).toContainText('The ferry left at dawn. Mine. Later.');
+});
