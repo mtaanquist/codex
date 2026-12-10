@@ -44,6 +44,7 @@ import {
 	CACHE_TTLS,
 	type CacheTtl,
 	type ModelContextMap,
+	type ModelVisionMap,
 	type ModelPricing,
 	type ModelMap,
 	MAX_TOOL_BUDGET,
@@ -979,7 +980,16 @@ export const actions: Actions = {
 					else if (prompt == null || completion == null) unpriced.push(model);
 					else modelPricingManual[model] = { prompt, completion };
 				}
-				return { models, tuning, modelContextManual, modelPricingManual };
+				// Whether a model can read images (vision-<model id>), a checkbox
+				// posted only when edited: on marks it, empty unmarks it.
+				const modelVision: ModelVisionMap = { ...stored.modelVision };
+				for (const field of data.keys()) {
+					if (!field.startsWith('vision-')) continue;
+					const model = field.slice('vision-'.length);
+					if (checkboxField(data, field)) modelVision[model] = true;
+					else delete modelVision[model];
+				}
+				return { models, tuning, modelContextManual, modelPricingManual, modelVision };
 			},
 			// A provider switch that landed after the form was shown cleared the
 			// picks, prices and context windows; this save would put the old

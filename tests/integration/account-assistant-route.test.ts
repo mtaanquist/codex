@@ -233,6 +233,22 @@ describe('saveAssistantModels context windows', () => {
 	});
 });
 
+describe('saveAssistantModels image reading', () => {
+	it('marks a model whose box was ticked, and unmarks one whose box was cleared', async () => {
+		await storeConfig({ modelVision: { 'small-model': true } });
+		await saveModels({ reviewer: 'big-model', 'vision-big-model': 'on' });
+		expect((await stored()).modelVision).toEqual({ 'big-model': true, 'small-model': true });
+		await saveModels({ reviewer: 'big-model', 'vision-small-model': '' });
+		expect((await stored()).modelVision).toEqual({ 'big-model': true });
+	});
+
+	it('leaves the marks alone when no box was edited', async () => {
+		await storeConfig({ modelVision: { 'big-model': true } });
+		await saveModels({ reviewer: 'big-model' });
+		expect((await stored()).modelVision).toEqual({ 'big-model': true });
+	});
+});
+
 describe('saveAssistantModels prices', () => {
 	it('stores prices typed per million tokens as per-token prices', async () => {
 		await saveModels({

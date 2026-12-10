@@ -11,6 +11,7 @@
 	import { proseExtensions } from '#lib/editor';
 	import TagInput from './TagInput.svelte';
 	import EntityBadgePicker from './EntityBadgePicker.svelte';
+	import EntityGallery from './EntityGallery.svelte';
 	import EntityRelationships, {
 		type RelationTypeOption,
 		type RelationshipRow
@@ -735,6 +736,10 @@
 		<button type="button" class="chip dashed detail-add-chip" onclick={addDetail}>
 			+ Add detail
 		</button>
+	{/if}
+
+	{#if assetsConfigured}
+		<EntityGallery entityId={entity.id} {onStatus} />
 	{/if}
 
 	{#if kind === 'character' && (assistantEnabled || arc?.summaryMd)}

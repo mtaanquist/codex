@@ -43,3 +43,55 @@ export function sniffImageType(bytes: Buffer): string | null {
 	}
 	return null;
 }
+
+export type ImageSize = { width: number; height: number };
+
+// An image's pixel size from its header, for the types a model is sent (PNG,
+// JPEG, GIF, WebP). Null when the header cannot be read, so the caller treats
+// the size as unknown rather than guessing.
+export function imageSize(bytes: Buffer): ImageSize | null {
+	const size = (width: number, height: number) =>
+		width > 0 && height > 0 ? { width, height } : null;
+	const type = sniffImageType(bytes);
+	try {
+		if (type === 'image/png' && bytes.toString('ascii', 12, 16) === 'IHDR') {
+			return size(bytes.readUInt32BE(16), bytes.readUInt32BE(20));
+		}
+		if (type === 'image/gif' && bytes.length >= 10) {
+			return size(bytes.readUInt16LE(6), bytes.readUInt16LE(8));
+		}
+		if (type === 'image/webp') {
+			const chunk = bytes.toString('ascii', 12, 16);
+			if (chunk === 'VP8X') {
+				return size(bytes.readUIntLE(24, 3) + 1, bytes.readUIntLE(27, 3) + 1);
+			}
+			if (chunk === 'VP8L' && bytes[20] === 0x2f) {
+				const bits = bytes.readUInt32LE(21);
+				return size((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1);
+			}
+			if (chunk === 'VP8 ') {
+				return size(bytes.readUInt16LE(26) & 0x3fff, bytes.readUInt16LE(28) & 0x3fff);
+			}
+			return null;
+		}
+		if (type === 'image/jpeg') {
+			// Walk the segments to the first start-of-frame marker.
+			let at = 2;
+			while (at + 9 < bytes.length) {
+				if (bytes[at] !== 0xff) return null;
+				const marker = bytes[at + 1];
+				if (marker === 0xff) {
+					at += 1;
+					continue;
+				}
+				const isFrame =
+					marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+				if (isFrame) return size(bytes.readUInt16BE(at + 7), bytes.readUInt16BE(at + 5));
+				at += 2 + bytes.readUInt16BE(at + 2);
+			}
+		}
+	} catch {
+		// A header cut short: the size is unknown.
+	}
+	return null;
+}
