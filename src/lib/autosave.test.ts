@@ -397,6 +397,12 @@ describe('held saves (a conflict showing)', () => {
 		calls[1].reject(new RetryConflictError('no stored version'));
 		expect(await settling).toBe(false);
 		expect(autosave.notSentReason()).toBe('retry');
+		// Too long to store: sending it again would fail the same way.
+		settling = autosave.settle();
+		await tick();
+		calls[2].reject(saveFailure(413));
+		expect(await settling).toBe(false);
+		expect(autosave.notSentReason()).toBe('refused');
 	});
 
 	it('settle also sends an edit made while its save was out', async () => {
