@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import type { ActionFailure } from './action-result';
-import type { Database } from './auth';
-import { chapters, scenes } from './db/schema';
+import type { ActionFailure } from './action-result.ts';
+import type { Database } from './auth.ts';
+import { chapters, scenes } from './db/schema.ts';
 import { lockStoryScenes } from './row-locks.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { chapterShown } from './chapter-sql.ts';
