@@ -257,6 +257,10 @@
 	width: 12px;
 	height: 12px;
 }
+/* Narrow side padding for a small text button in a crowded action row. */
+.btn-sm.btn-tight {
+	padding: 0 8px;
+}
 .btn:focus-visible,
 .btn.is-focus {
 	outline: 2px solid var(--accent);

@@ -53,6 +53,15 @@ describe('eventSentence', () => {
 		);
 	});
 
+	it('counts a run of accepted edits shown as one row', () => {
+		expect(
+			eventSentence({ ...base, action: 'edited', actor: 'reviewer', actorName: 'Robin', count: 40 })
+		).toBe('Changed by Robin (reviewer) 40 times. You accepted the changes.');
+		expect(eventSentence({ ...base, action: 'edited', actor: 'assistant', count: 1 })).toBe(
+			'Changed by the Assistant. You accepted the change.'
+		);
+	});
+
 	it('gives the old name of a rename and where a move went', () => {
 		expect(
 			eventSentence({ ...base, action: 'renamed', actor: 'writer', previousTitle: 'Old' })

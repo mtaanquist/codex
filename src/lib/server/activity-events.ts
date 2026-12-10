@@ -47,6 +47,10 @@ const RENAME_RUN_MINUTES = 10;
 // takes in only saves this close together: the rest of the same typing. A
 // later change is a real rename, from the title the item had by then.
 const FIRST_TITLE_GAP_SECONDS = 60;
+// Accepted edits by one source to one item, each this close to the last (a
+// pass through a reviewer's suggestions), show as one row with a count. They
+// are stored one by one, so the accept and its event still commit together.
+const EDIT_RUN_MINUTES = 10;
 
 type ItemRow = { ownerId: string; title: string | null; context: string | null };
 
@@ -224,6 +228,8 @@ export type ActivityEventRow = {
 	destination: string | null;
 	context: string | null;
 	createdAt: Date;
+	// How many accepted edits the row stands for (1 for any other action).
+	count: number;
 	// Where the item can be opened, while it is still there.
 	storySlug: string | null;
 	universeSlug: string | null;
@@ -248,9 +254,51 @@ export async function accountEvents(
 ): Promise<ActivityEventPage> {
 	const index = pageIndex(page);
 	const result = await db.execute(sql`
+		with shown as (
+			select * from activity_events e
+			where e.owner_id = ${ownerId}
+				and e.created_at >= now() - make_interval(days => ${ACTIVITY_EVENT_DAYS})
+				-- A first title on an untitled item is not a rename. Its run is still
+				-- stored, so the rest of the typing joins it rather than starting a
+				-- rename from a half-typed title.
+				and not (e.action = 'renamed' and coalesce(e.previous_title, '') = '')
+		),
+		-- An accepted edit continues a run when the event before it on the same
+		-- item is an accepted edit by the same source, at most EDIT_RUN_MINUTES
+		-- earlier. Any other event on the item ends the run, and every other
+		-- event is a run of its own.
+		previous as (
+			select s.*,
+				lag(s.action) over item as prev_action,
+				lag(s.actor) over item as prev_actor,
+				lag(s.actor_name) over item as prev_actor_name,
+				lag(s.created_at) over item as prev_created_at
+			from shown s
+			window item as (partition by s.item_id order by s.created_at, s.id)
+		),
+		runs as (
+			select p.*,
+				sum(
+					case when p.action = 'edited' and p.prev_action = 'edited'
+						and p.prev_actor = p.actor
+						and p.prev_actor_name is not distinct from p.actor_name
+						and p.prev_created_at >= p.created_at - make_interval(mins => ${EDIT_RUN_MINUTES})
+					then 0 else 1 end
+				) over (partition by p.item_id order by p.created_at, p.id) as run
+			from previous p
+		),
+		-- A run shows as its newest event.
+		ranked as (
+			select r.*,
+				count(*) over run_of as run_count,
+				row_number() over (run_of order by r.created_at desc, r.id desc) as newest
+			from runs r
+			window run_of as (partition by r.item_id, r.run)
+		)
 		select e.id, e.actor, e.actor_name, e.action, e.item_kind, e.item_id, e.title,
-			e.previous_title, e.destination, e.context, e.created_at, l.story_slug, l.universe_slug
-		from activity_events e
+			e.previous_title, e.destination, e.context, e.created_at, e.run_count,
+			l.story_slug, l.universe_slug
+		from ranked e
 		left join lateral (
 			select st.slug as story_slug, u.slug as universe_slug
 			from scenes s join stories st on st.id = s.story_id join universes u on u.id = st.universe_id
@@ -290,12 +338,7 @@ export async function accountEvents(
 			where e.item_kind = 'series' and x.id = e.item_id and u.deleted_at is null
 			limit 1
 		) l on true
-		where e.owner_id = ${ownerId}
-			and e.created_at >= now() - make_interval(days => ${ACTIVITY_EVENT_DAYS})
-			-- A first title on an untitled item is not a rename. Its run is still
-			-- stored, so the rest of the typing joins it rather than starting a
-			-- rename from a half-typed title.
-			and not (e.action = 'renamed' and coalesce(e.previous_title, '') = '')
+		where e.newest = 1
 		order by e.created_at desc, e.id desc
 		limit ${ACTIVITY_PAGE_SIZE + 1} offset ${index * ACTIVITY_PAGE_SIZE}
 	`);
@@ -311,6 +354,7 @@ export async function accountEvents(
 		destination: string | null;
 		context: string | null;
 		created_at: Date | string;
+		run_count: number | string;
 		story_slug: string | null;
 		universe_slug: string | null;
 	};
@@ -328,6 +372,7 @@ export async function accountEvents(
 			destination: row.destination,
 			context: row.context,
 			createdAt: new Date(row.created_at),
+			count: Number(row.run_count),
 			storySlug: row.story_slug,
 			universeSlug: row.universe_slug,
 			live: row.story_slug !== null || row.universe_slug !== null

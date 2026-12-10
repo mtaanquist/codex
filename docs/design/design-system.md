@@ -453,6 +453,9 @@ primitive's own class too, but do not copy the pattern.
 - `.btn` with `.btn-primary`, `.btn-secondary`, `.btn-ghost`, `.btn-danger`,
   `.btn-accept`, size modifier `.btn-sm`. Defined in `pages.css`. This is
   the only general button system.
+- `.btn-sm.btn-tight` narrows a small text button's side padding, for an
+  action row that must fit in a narrow pane (the guided pass's step
+  buttons). Use it instead of overriding `.btn` padding in a component.
 - `.btn-ghost.danger` is a quiet destructive action in a row of ghost
   buttons (Delete, Take down). Use it instead of inlining `--danger-ink`.
 - `.btn-accept` is the affirmative decision (accept a suggestion, approve a
@@ -983,8 +986,10 @@ inline ad-hoc SVG in components.
   `autosave.ts`); "Load newer version" sends the waiting edits with
   `settle()` and loads only if they were saved or refused, otherwise the
   banner's `notSent` line asks the writer to try again. Focus in a banner
-  whose choice takes it away moves to the banner that replaces it, or to the
-  editor text. In the admin area a form result is a `.status-banner`:
+  whose choice takes it away moves to the banner that replaces it (its
+  `.btn-primary` first), or to the editor text. An editor that pauses its
+  text (the scene and review editors) passes `paused` to each banner it
+  shows, so the buttons are disabled while they cannot act. In the admin area a form result is a `.status-banner`:
   `.error` with `role="alert"` for a refusal, `.ok` (with a `.dot` and a
   `.v` line) with `role="status"` for a success, and `.warn` for a standing
   notice (a setting missing, files waiting to be copied). Do not inline

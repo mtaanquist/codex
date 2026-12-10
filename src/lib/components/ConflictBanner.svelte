@@ -34,9 +34,14 @@
 	let hadFocus = false;
 	function focusOut(event: FocusEvent) {
 		if (event.relatedTarget instanceof Node && root?.contains(event.relatedTarget)) return;
-		// Focus leaving because the banner is being taken away keeps the mark.
+		// Focus leaving because the banner is being taken away keeps the mark, and
+		// so does focus dropped to the page because pausing disabled the button.
+		const left = event.target;
 		queueMicrotask(() => {
-			if (root?.isConnected && !root.contains(document.activeElement)) hadFocus = false;
+			const active = document.activeElement;
+			const dropped = !active || active === document.body;
+			if (dropped && left instanceof HTMLButtonElement && left.disabled) return;
+			if (root?.isConnected && !root.contains(active)) hadFocus = false;
 		});
 	}
 	onMount(() => {
@@ -47,6 +52,7 @@
 				const active = document.activeElement;
 				if (active && active !== document.body) return;
 				const next =
+					container.querySelector<HTMLElement>('.revision-banner .btn-primary:not(:disabled)') ??
 					container.querySelector<HTMLElement>('.revision-banner button:not(:disabled)') ??
 					container.querySelector<HTMLElement>('.cm-content');
 				next?.focus();

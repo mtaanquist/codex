@@ -266,11 +266,14 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		.where(eq(notes.universeId, universeId));
 	if (noteRows.length > 0) {
 		const noteIds = noteRows.map((row) => row.id);
+		await tx.delete(notes).where(eq(notes.universeId, universeId));
+		// History after the rows: the notes are not locked first, so a save that
+		// held one when the delete reached it may have written a revision or kept
+		// a refused edit as it committed, and only a later statement sees those.
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, noteIds)));
 		await deleteRefusedEdits(tx, noteIds);
-		await tx.delete(notes).where(eq(notes.universeId, universeId));
 	}
 
 	// Entity history is polymorphic (no FK), so it goes by the entity ids.
@@ -283,11 +286,6 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 			.where(eq(table.universeId, universeId));
 		entityIds.push(...rows.map((row) => row.id));
 	}
-	if (entityIds.length > 0) {
-		await tx.delete(revisions).where(inArray(revisions.entityId, entityIds));
-		await deleteRefusedEdits(tx, entityIds);
-	}
-
 	// Gallery rows point at the entities and their images; the images
 	// themselves are detached and marked below like the rest.
 	await tx.delete(entityGalleryImages).where(eq(entityGalleryImages.universeId, universeId));
@@ -298,6 +296,11 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		const table = entityTable(type);
 		await tx.delete(table).where(eq(table.universeId, universeId));
 	}
+	// History after the rows, as for notes above.
+	if (entityIds.length > 0) {
+		await tx.delete(revisions).where(inArray(revisions.entityId, entityIds));
+	}
+	await deleteRefusedEdits(tx, entityIds);
 	await tx.delete(entityCategories).where(eq(entityCategories.universeId, universeId));
 	// The 30 days start now, even over an earlier mark: that mark may be stale
 	// (a run that saw the image in use again would only clear it later).

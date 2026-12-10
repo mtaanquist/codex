@@ -652,6 +652,54 @@ describe('the log', () => {
 		expect(await events(ownerId)).toHaveLength(1);
 	});
 
+	it('shows a run of accepted edits by one source on one item as one row', async () => {
+		const minute = 60 * 1000;
+		const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * minute);
+		const edit = {
+			ownerId,
+			action: 'edited' as const,
+			itemKind: 'scene' as const,
+			title: 'Dockside'
+		};
+		const robin = { ...edit, itemId: sceneId, actor: 'reviewer' as const, actorName: 'Robin' };
+		await db.insert(activityEvents).values([
+			// An earlier pass, more than 10 minutes before the next.
+			{ ...robin, createdAt: at(60) },
+			{ ...robin, createdAt: at(58) },
+			// A pass of three, each within minutes of the last. An edit on another
+			// item meanwhile does not break it.
+			{ ...robin, createdAt: at(30) },
+			{ ...robin, createdAt: at(22) },
+			{ ...robin, itemId: secondSceneId, createdAt: at(19) },
+			{ ...robin, createdAt: at(15) },
+			// Another reviewer's edit, and a rename, on the same item end a run.
+			{ ...robin, actorName: 'Sam', createdAt: at(12) },
+			{ ...robin, createdAt: at(10) },
+			{
+				...edit,
+				itemId: sceneId,
+				actor: 'writer',
+				action: 'renamed',
+				previousTitle: 'A',
+				createdAt: at(8)
+			},
+			{ ...robin, createdAt: at(5) }
+		]);
+		const rows = await events();
+		expect(
+			rows.map((row) => [row.action, row.actorName, row.itemId === sceneId, row.count])
+		).toEqual([
+			['edited', 'Robin', true, 1],
+			['renamed', null, true, 1],
+			['edited', 'Robin', true, 1],
+			['edited', 'Sam', true, 1],
+			['edited', 'Robin', true, 3],
+			['edited', 'Robin', false, 1],
+			['edited', 'Robin', true, 2]
+		]);
+		expect(rows[4].createdAt.getTime()).toBeGreaterThan(at(16).getTime());
+	});
+
 	it('sweeps events older than 90 days and does not show them meanwhile', async () => {
 		const base = {
 			actor: 'writer' as const,

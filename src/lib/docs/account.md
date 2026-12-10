@@ -821,6 +821,8 @@ last 90 days besides your own typing:
   kept; an entry you added from a suggestion; a scene split you confirmed; or a
   suggestion from the Assistant you added to a character, place, or lore entry.
   The row names who made the change: the Assistant, the app, or the reviewer.
+  Several edits from the same source to the same item, each within 10 minutes
+  of the last, share one row that says how many you accepted.
 - What you deleted, moved to the trash, restored from the trash, deleted for
   good, merged, renamed, or moved: scenes, chapters, notes, stories, series, and
   universes, and renames of characters, places, and lore entries. A rename shows
@@ -979,9 +981,9 @@ holds the older text with the image in it.
 
 After you delete a story for good, the next daily check starts those 30 days
 for the images only that story used, including its cover. An image another
-story still shows is kept. Deleting a universe for good starts those 30 days at once for
-every image in it. The daily check then deletes each one that is still unused
-30 days later and was added more than 30 days ago. An image a story in another
+story still shows is kept. Deleting a universe for good starts those 30 days at
+once for every image in it. The daily check then deletes each one that is still
+unused 30 days later and was added more than 30 days ago. An image a story in another
 universe still shows is kept. Moving a story or universe to the trash is not
 enough; its images are kept until the trash is emptied.
 
@@ -989,10 +991,11 @@ enough; its images are kept until the trash is emptied.
 
 The Security section has two ways to take your work with you. Export prepares a
 single zip of everything you own: every universe, story, scene, entity, note,
-and uploaded image, gallery images included, all as markdown. It is built in the background and appears
-ready to download a moment later (a bell notification tells you when). Review
-comments are in the zip. Suggested edits that are still waiting are not, nor
-are suggested entries, proposed scene splits, drafts you have not kept, or saved
-audio from listening with a voice service. Delete
-removes your account and everything in it. See
-[keeping your account secure](/docs/security) for both.
+and uploaded image, gallery images included, all as markdown. It is built in
+the background and appears ready to download a moment later (a bell
+notification tells you when). Review comments are in the zip. Suggested edits
+that are still waiting are not, nor are suggested entries, proposed scene
+splits, drafts you have not kept, versions kept in History because they changed
+in another window and were not saved, your activity log, or saved audio from
+listening with a voice service. Delete removes your account and everything in
+it. See [keeping your account secure](/docs/security) for both.

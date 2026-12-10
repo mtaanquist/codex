@@ -77,9 +77,7 @@
 			return row.storySlug ? resolve('/stories/[id]', { id: row.storySlug }) : null;
 		}
 		if (row.itemKind === 'universe' || row.itemKind === 'series') {
-			return row.universeSlug
-				? resolve('/universes/[id]/[[section]]', { id: row.universeSlug })
-				: null;
+			return row.universeSlug ? resolve('/universes/[id]/plan', { id: row.universeSlug }) : null;
 		}
 		return itemHref({
 			kind: row.itemKind,

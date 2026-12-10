@@ -878,7 +878,7 @@
    under that edit's card and indented one step for each level. */
 .rv-staged-label {
 	margin: -2px 0 -4px calc(var(--depth) * 18px);
-	font-size: 12px;
+	font-size: var(--text-sm);
 	color: var(--text-muted);
 }
 .rv-card.rv-staged-card {

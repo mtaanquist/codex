@@ -57,7 +57,18 @@ test('an entry gallery uploads, saves a caption, reorders and removes', async ({
 	await page.getByRole('button', { name: 'Remove Sword' }).click();
 	await confirmPrompt(page, 'Remove image');
 	await expect(items).toHaveCount(1);
+	// Focus moves to the image before it, and the removal is read out.
+	await expect(page.getByRole('button', { name: 'Remove Image 1' })).toBeFocused();
+	await expect(page.getByRole('status').filter({ hasText: 'Sword removed' })).toHaveText(
+		'Sword removed. 1 image left.'
+	);
 	await gotoReady(page, entryUrl);
 	await expect(items).toHaveCount(1);
 	await expect(page.getByLabel('Caption for image 1')).toHaveValue('');
+
+	// With the last one gone, focus moves to the add button.
+	await page.getByRole('button', { name: 'Remove Image 1' }).click();
+	await confirmPrompt(page, 'Remove image');
+	await expect(items).toHaveCount(0);
+	await expect(page.getByRole('button', { name: '+ Add images' })).toBeFocused();
 });
