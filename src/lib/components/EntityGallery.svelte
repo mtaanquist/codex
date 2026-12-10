@@ -6,13 +6,8 @@
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { del, put, upload } from '#lib/api';
-	import {
-		createAutosave,
-		keepaliveFits,
-		saveFailure,
-		UnretryableSaveError,
-		type SaveStatus
-	} from '#lib/autosave';
+	import { createAutosave, UnretryableSaveError, type SaveStatus } from '#lib/autosave';
+	import { createGalleryTextSave } from '#lib/gallery-text-save';
 	import { GALLERY_IMAGE_BYTES, shrinkImage } from '#lib/image-shrink';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { modal } from '#lib/modal';
@@ -62,10 +57,10 @@
 
 	const base = $derived(`/api/entities/${entityId}/gallery`);
 
-	// The images whose caption or description changed since the last save (not
-	// rendered, so a plain Set).
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	const edited = new Set<string>();
+	const texts = createGalleryTextSave({
+		url: (id) => `${base}/${id}`,
+		current: (id) => images.find((image) => image.id === id)
+	});
 	let saveProblem = '';
 	const autosave = createAutosave({
 		debounceMs: 800,
@@ -74,30 +69,10 @@
 			if (status === 'error') error = saveProblem;
 			else if (status === 'saved' && error === saveProblem) error = null;
 		},
-		save: async ({ keepalive }) => {
-			const ids = [...edited];
-			edited.clear();
+		save: async (opts) => {
 			try {
-				for (const id of ids) {
-					const image = images.find((other) => other.id === id);
-					if (!image) continue;
-					const body = JSON.stringify({
-						caption: image.caption,
-						description: image.descriptionMd
-					});
-					const response = await fetch(`${base}/${id}`, {
-						method: 'PATCH',
-						headers: { 'content-type': 'application/json' },
-						keepalive: keepalive && keepaliveFits(body),
-						body
-					});
-					if (!response.ok) throw saveFailure(response.status);
-				}
+				await texts.save(opts);
 			} catch (err) {
-				// An image removed meanwhile has nothing left to save.
-				const retry = ids.filter((id) => images.some((image) => image.id === id));
-				if (retry.length === 0) return;
-				for (const id of retry) edited.add(id);
 				saveProblem =
 					err instanceof UnretryableSaveError
 						? 'Your change to a caption or description could not be saved. Edit it again to retry, or reload the page.'
@@ -108,7 +83,7 @@
 	});
 
 	function edit(image: Image) {
-		edited.add(image.id);
+		texts.mark(image.id);
 		autosave.schedule();
 	}
 
@@ -194,10 +169,10 @@
 		} finally {
 			removing = false;
 		}
-		edited.delete(image.id);
+		texts.forget(image.id);
 		images = images.filter((other) => other.id !== image.id);
 		// A failed save of this image's caption has nothing left to retry.
-		if (edited.size === 0) autosave.discard();
+		if (!texts.waiting()) autosave.discard();
 	}
 
 	const src = (image: Image) => resolve('/assets/[id=uuid]', { id: image.id });
@@ -250,7 +225,7 @@
 							type="button"
 							class="btn btn-ghost btn-sm"
 							data-move={image.id}
-							aria-label="Move {label(image, index)} earlier"
+							aria-label="Move earlier: {label(image, index)}"
 							disabled={index === 0 || busy}
 							onclick={() => move(index, -1)}
 						>
@@ -260,7 +235,7 @@
 							type="button"
 							class="btn btn-ghost btn-sm"
 							data-move={image.id}
-							aria-label="Move {label(image, index)} later"
+							aria-label="Move later: {label(image, index)}"
 							disabled={index === images.length - 1 || busy}
 							onclick={() => move(index, 1)}
 						>

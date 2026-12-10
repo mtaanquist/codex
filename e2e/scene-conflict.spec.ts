@@ -85,12 +85,17 @@ test('a conflict holds saves, and putting edits back keeps a rename made elsewhe
 	await expect(editor).toContainText('Rain. The ferry left at dawn.');
 	await expect(editor).not.toContainText('The gulls followed.');
 	await expect(page.locator('.editor-title-input')).toHaveValue('Renamed elsewhere');
+	// Focus moves to the new notice, not off the page with the button.
+	await expect(
+		page.locator('.revision-banner').getByRole('button', { name: 'Close' })
+	).toBeFocused();
 
 	// Putting the edits back brings the text back, but not the old title.
 	landed = saved(page);
 	await page.getByRole('button', { name: 'Put my edits back' }).click();
 	await landed;
 	await expect(editor).toContainText('It was late. The gulls followed.');
+	await expect(page.locator('.cm-content')).toBeFocused();
 	await expect(page.locator('.editor-title-input')).toHaveValue('Renamed elsewhere');
 	await expect(async () => {
 		await page.reload();

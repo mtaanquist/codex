@@ -93,7 +93,7 @@ export const autosaveSubmit: SubmitFunction = ({
 	// #lib/server/autosave-order).
 	formData.set(SAVE_ORDER_FIELD, `${formId(formElement)}.${save.seq}${plain ? '' : '.press'}`);
 	sending.add(formElement);
-	startSaving(formElement, save.seq);
+	if (plain) startSaving(formElement, save.seq);
 	if (controller) limitTime(controller, plain ? SAVE_TIME_LIMIT_MS : PRESS_TIME_LIMIT_MS);
 	const startedAt = browser ? window.location.href : null;
 	if (plain) {
@@ -414,7 +414,8 @@ export function ownAction(name: string): string {
 	return `${page.url.pathname}?/${name}`;
 }
 
-// Forms whose newest save has not been answered and applied yet. FormStatus
+// Forms whose newest plain save has not been answered and applied yet (a
+// press shows its own answer, which may take minutes). FormStatus
 // says "Saving..." for them in place of the last save's message, which would
 // otherwise read as if this save had landed, or show an old error until the
 // answer is applied. A newer save takes over, so an older save's slow

@@ -70,7 +70,7 @@ Sign-in succeeds only when **both** `email_verified_at` and `approved_at` are no
 
 ### Sessions and credentials
 
-Authentication is session-cookie based, with the session row stored server-side so it can be listed and revoked. A daily worker job deletes sessions once they expire, and revoked ones 30 days after revocation. Email verification and password reset use single-use tokens, stored only as hashes. Two extra factors are modelled from the start: time-based one-time passwords (TOTP) and passkeys (WebAuthn).
+Authentication is session-cookie based, with the session row stored server-side so it can be listed and revoked. A daily worker job deletes sessions once they expire, and revoked ones 30 days after revocation. Email verification, password reset and the other emailed links use single-use tokens, stored only as hashes; the same daily job deletes a token 30 days after it was used or expired. Two extra factors are modelled from the start: time-based one-time passwords (TOTP) and passkeys (WebAuthn).
 
 ```sql
 sessions (
@@ -81,14 +81,16 @@ sessions (
   expires_at    timestamptz not null,
   revoked_at    timestamptz,             -- set on sign-out or 'log out everywhere'
   user_agent    text,
-  ip            inet
+  ip            inet,
+  provider_issuer text                   -- the OpenID Connect provider this session signed in through; null otherwise (only these go to the provider's sign-out page)
 )
 
 auth_tokens (
   id            uuid primary key,
   user_id       uuid references users(id) not null,
-  kind          text not null,           -- 'email_verify' | 'password_reset'
+  kind          text not null,           -- 'email_verify' | 'password_reset' | 'deletion_cancel' | 'email_change' | 'sign_in' | 'oidc_link' (a provider sign-in waiting for the account's password, and code, to connect it)
   token_hash    text not null,           -- only the hash is stored; the row is reserved with a throwaway hash and armed with the emailed token by the worker at send time
+  failed_attempts integer not null default 0, -- answers claimed against an oidc_link token; the token is spent when the answer at the cap is wrong
   expires_at    timestamptz not null,
   consumed_at   timestamptz,
   created_at    timestamptz not null

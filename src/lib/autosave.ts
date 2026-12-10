@@ -95,13 +95,23 @@ export function saveFailure(status: number): Error {
 	return retryable ? new Error(message) : new UnretryableSaveError(message);
 }
 
-// Browsers refuse a keepalive request whose body is over 64 KiB (the budget is
-// shared by every keepalive request in flight), so a bigger page-hide save has
-// to go out as a regular request. Leaves headroom for the other fields.
+// Browsers refuse a keepalive request once the bodies of every keepalive
+// request in flight pass 64 KiB, so a page-hide save that does not fit has to
+// go out as a regular request. Leaves headroom for the other fields.
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
+let keepaliveClaimed = 0;
+let keepaliveReset: ReturnType<typeof setTimeout> | undefined;
 
+// Whether the body may go as a keepalive request, and if so counts it against
+// the page's budget. Every save queue's page-hide save runs in the same task,
+// so they share one budget, which frees up once that task is over.
 export function keepaliveFits(body: string): boolean {
-	return new TextEncoder().encode(body).length <= KEEPALIVE_MAX_BYTES;
+	const bytes = new TextEncoder().encode(body).length;
+	if (keepaliveClaimed + bytes > KEEPALIVE_MAX_BYTES) return false;
+	keepaliveClaimed += bytes;
+	clearTimeout(keepaliveReset);
+	keepaliveReset = setTimeout(() => (keepaliveClaimed = 0));
+	return true;
 }
 
 // A save that gets no answer in this time counts as a network error, so the

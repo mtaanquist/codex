@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import pg from 'pg';
+import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
 import { violations } from './axe';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
@@ -69,6 +71,18 @@ test.beforeAll(async ({ browser }) => {
 	await page.keyboard.type('The lamps were lit along the harbour wall.');
 	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
 	storyPath = new URL(page.url()).pathname;
+	// A row on the account's Activity page, so it is checked with its list.
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
+	try {
+		await pool.query(
+			`insert into activity_events (owner_id, actor, action, item_kind, item_id, title, previous_title, context)
+			 select id, 'writer', 'renamed', 'scene', $1, 'Harbour wall', 'Lamps', 'Axe story'
+			 from users where email = 'e2e@example.com'`,
+			[new URL(page.url()).searchParams.get('scene')]
+		);
+	} finally {
+		await pool.end();
+	}
 
 	// A comment and a suggested edit, so the review page is checked with its
 	// cards and margin markers showing.
@@ -135,6 +149,7 @@ const signedIn = () => [
 	['saved draft', draftPath],
 	['saved draft compare', `${draftPath}?tab=compare`],
 	['account', '/account'],
+	['account activity', '/account/activity'],
 	['connected apps', '/account/apps'],
 	['universe suggestions', suggestionsPath],
 	['connect an app', consentPath],
