@@ -93,7 +93,7 @@ export const autosaveSubmit: SubmitFunction = ({
 	// #lib/server/autosave-order).
 	formData.set(SAVE_ORDER_FIELD, `${formId(formElement)}.${save.seq}${plain ? '' : '.press'}`);
 	sending.add(formElement);
-	savingForms.add(formElement);
+	startSaving(formElement, save.seq);
 	if (controller) limitTime(controller, plain ? SAVE_TIME_LIMIT_MS : PRESS_TIME_LIMIT_MS);
 	const startedAt = browser ? window.location.href : null;
 	if (plain) {
@@ -104,7 +104,14 @@ export const autosaveSubmit: SubmitFunction = ({
 	if (renaming) renamesInFlight += 1;
 	savesInFlight += 1;
 
-	const answer = async ({ result, update }: { result: ActionResult; update: Update }) => {
+	const answer = async (opts: { result: ActionResult; update: Update }) => {
+		try {
+			await applyAnswer(opts);
+		} finally {
+			endSaving(formElement, save.seq);
+		}
+	};
+	const applyAnswer = async ({ result, update }: { result: ActionResult; update: Update }) => {
 		if (renaming) renamesInFlight -= 1;
 		savesInFlight -= 1;
 		const queued = queues.get(formElement) ?? [];
@@ -282,7 +289,6 @@ export function saveHeld(form: HTMLFormElement): boolean {
 
 function sendNext(form: HTMLFormElement) {
 	sending.delete(form);
-	savingForms.delete(form);
 	const queued = queues.get(form);
 	const next = queued?.shift();
 	if (!queued || !next) return;
@@ -408,10 +414,22 @@ export function ownAction(name: string): string {
 	return `${page.url.pathname}?/${name}`;
 }
 
-// Forms with a save the server has not answered yet. FormStatus says
-// "Saving..." for them in place of the last save's message, which would
-// otherwise read as if this save had landed.
+// Forms whose newest save has not been answered and applied yet. FormStatus
+// says "Saving..." for them in place of the last save's message, which would
+// otherwise read as if this save had landed, or show an old error until the
+// answer is applied. A newer save takes over, so an older save's slow
+// refresh does not hide the newer one's answer.
 export const savingForms = new SvelteSet<HTMLFormElement>();
+const newestSave = new Map<HTMLFormElement, number>();
+function startSaving(form: HTMLFormElement, seq: number) {
+	newestSave.set(form, seq);
+	savingForms.add(form);
+}
+function endSaving(form: HTMLFormElement, seq: number) {
+	if (newestSave.get(form) !== seq) return;
+	newestSave.delete(form);
+	savingForms.delete(form);
+}
 
 // Forms whose last save errored; FormStatus shows the failure.
 export const failedSaves = new SvelteSet<HTMLFormElement>();

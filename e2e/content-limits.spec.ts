@@ -357,9 +357,14 @@ test('a limit whose save fails while the list changes is not sent again', async 
 		).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		// A reload before this save answers would cut it off.
-		const tenseSaved = page.waitForResponse(/\?\/saveAssistantPreferences$/);
+		const tenseSent = page.waitForRequest(
+			(request) =>
+				request.url().includes('saveAssistantPreferences') &&
+				(request.postData() ?? '').includes('present')
+		);
 		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
-		expect((await (await tenseSaved).json()).type).toBe('success');
+		const tenseSaved = await (await tenseSent).response();
+		expect((await tenseSaved!.json()).type).toBe('success');
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');

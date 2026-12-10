@@ -17,12 +17,12 @@ reloaded. After the failed limit save, the next save cleared the failure as
 soon as it was sent, so the form's earlier "Saved." showed again before that
 save answered; the reload then cut it off. The save itself always landed when
 let finish, but a writer reading that "Saved." and reloading would lose it. So
-an autosave form now shows "Saving..." from the moment a save is sent until the
-server answers (`savingForms`, read by the first FormStatus in the form). It is
-cleared at the answer, not after the refresh: the refresh of an older save can
-land after a newer one's answer, and holding "Saving..." through it hid the
-newer save's notice. The admin page now runs `flushBeforeNavigate` too, so its
-autosave forms hold a link and ask before a reload or tab close while a save is
+an autosave form now shows "Saving..." from the moment a save is sent until
+its answer is applied (`savingForms`, read by the first FormStatus in the
+form), so neither an old "Saved." nor an old error shows meanwhile. A newer
+save takes the mark over: an older save's refresh can land after a newer one's
+answer, and holding "Saving..." through it hid the newer save's notice. The
+admin page now runs `flushBeforeNavigate` too, so its autosave forms hold a link and ask before a reload or tab close while a save is
 in flight; the other autosave pages already did. The tests now wait for the
 save's own answer before reloading, and match "Saved." exactly, since a
 'Saved.' text filter ignores case and matched "not saved.". Running

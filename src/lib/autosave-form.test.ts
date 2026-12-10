@@ -596,12 +596,42 @@ describe('autosaveSubmit with a save in flight', () => {
 
 	// The last save's "Saved." must not stand for a save still on its way: a
 	// writer who reloads then would lose it (#2392).
-	it('marks the form as saving from send until the server answers', async () => {
+	// Until the answer is applied the page still holds the last save's
+	// message, which may be an old error.
+	it('marks the form as saving from send until its answer is applied', async () => {
 		const el = form();
 		el.requestSubmit();
 		await settle();
 		expect(savingForms.has(el)).toBe(true);
-		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		let applied!: () => void;
+		const slow = vi.fn(() => new Promise<void>((resolve) => (applied = resolve)));
+		const landing = sent[0].callback({ result: { type: 'success' }, update: slow });
+		await settle();
+		expect(savingForms.has(el)).toBe(true);
+		applied();
+		await landing;
+		expect(savingForms.has(el)).toBe(false);
+	});
+
+	it("leaves the saving mark to a newer save while an older one's answer applies", async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		let applied!: () => void;
+		const slow = vi.fn(() => new Promise<void>((resolve) => (applied = resolve)));
+		const landing = sent[0].callback({ result: { type: 'success' }, update: slow });
+		el.requestSubmit();
+		await settle();
+		expect(sent).toHaveLength(2);
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+		expect(savingForms.has(el)).toBe(false);
+		el.requestSubmit();
+		await settle();
+		applied();
+		await landing;
+		// The third save is still in flight.
+		expect(savingForms.has(el)).toBe(true);
+		await sent[2].callback({ result: { type: 'success' }, update: update() });
 		expect(savingForms.has(el)).toBe(false);
 	});
 
