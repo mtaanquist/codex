@@ -13,7 +13,7 @@ version, date, branch or PR where it had one.
 Entity galleries (2026-12-10, `feat/entity-gallery`, #2401). Every
 character, place and lore entry gets an ordered gallery of images, each with a
 caption and an optional markdown description. One join table,
-`entity_gallery_images` (migration 0150), keyed by the asset id, with the
+`entity_gallery_images` (migration 0151), keyed by the asset id, with the
 entity polymorphic like revisions; the asset kind is `gallery`. Uploads go
 through `createAsset`, which gained a `link` hook run in its transaction so the
 gallery row lands with the asset row and the 50-image cap is checked under the
@@ -37,6 +37,33 @@ entry's gallery under a "Gallery" heading as markdown image links, so the zip
 bundles the files; importing such a zip brings them back as images in the
 description, not as a gallery (deferred). Deferred too: a chat chip for an
 image, galleries on public pages, and picking a gallery image as the badge.
+
+OpenID Connect follow-ups (2026-12-10, `feat/oidc-follow-ups`, #2167, #2155).
+RP-initiated logout behind `OIDC_PROVIDER_LOGOUT` (off by default): sessions
+record the issuer they signed in through (`sessions.provider_issuer`,
+migration 0150, nullable, so older sessions sign out at Codex only), and only
+those go on to the provider's `end_session_endpoint` with `client_id` and
+`post_logout_redirect_uri`. No `id_token_hint`: the callback drops the tokens,
+and keeping ID tokens only for this was not worth a new stored secret; some
+providers then ask the person to confirm. The sign-out form posts, and the
+page policy's `form-action 'self'` stops some browsers following an off-site
+redirect after a post, so `/logout` hands over to `/logout/provider`, a page
+that navigates there, through a one-minute cookie holding the issuer, which
+the page checks against the configured provider again. Back-channel logout is
+unchanged. With `OIDC_LINK_BY_EMAIL` on, an admin or two-factor account that
+matches now gets a confirm step (`/login/oidc/link`) instead of "sign in
+another way, then connect". After review it asks for the password, and the
+code as well with two-factor on, since the code alone plus a provider
+account that vouches for the email was too little; accounts with no password
+keep the old message. The pending link is a single-use `oidc_link` row in
+`auth_tokens` named by a sealed cookie, with a lifetime cap of five wrong
+answers counted in the row (so a replayed cookie cannot reset it, unlike the
+in-memory rate limits), an email to the owner at the cap, and the factor
+derived from the account on each request and again under the row lock. A
+confirmed link emails the owner, with wording that says nothing else was
+signed out. The identity checks now run before the exclusion, so a link that
+cannot be made is never asked for. Recovery codes are not taken on this
+step.
 
 Thread answers stage the edits the writer asks for (2026-12-10,
 `feat/review-reply-suggest-edit`, #2402). The review-reply run is offered

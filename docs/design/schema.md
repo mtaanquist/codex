@@ -857,7 +857,7 @@ assets (
 - **Covers.** `stories.cover_asset_id` points at a cover image. When it is null, the app renders a default cover from the title, tinted in `stories.cover_color` (a category palette token picked at random when the story is made and changeable in story settings; older rows without one get a stable pick from the story id), so every book on a shelf has one.
 - **Inline images.** The markdown editor inserts an uploaded image as a normal markdown image whose URL is an app-served asset path (for example `/assets/{id}`). Pasting an external image URL is also allowed, but only uploaded assets are stored, exported, and guaranteed not to rot.
 - **Export.** A markdown export writes referenced assets into an `assets/` folder in the zip and rewrites the links, keeping the archive self-contained and Obsidian-friendly.
-- **Entity galleries** (#2401, migration 0150). An ordered set of images per character, place or lore entry, private to the writer:
+- **Entity galleries** (#2401, migration 0151). An ordered set of images per character, place or lore entry, private to the writer:
 
 ```sql
 entity_gallery_images (
