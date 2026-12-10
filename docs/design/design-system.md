@@ -522,7 +522,8 @@ primitive's own class too, but do not copy the pattern.
   away): the status region then stays in the page, so each new message is read
   out. In an autosaving form (`#lib/autosave-form`) whose last save errored,
   the form's first `FormStatus` shows the not-saved message in place of its
-  own, so every autosaving form needs one. An autosaving form's action is
+  own, and "Saving..." until a save's answer is applied, so every
+  autosaving form needs one. An autosaving form's action is
   `ownAction('name')` (or an id-based address for a form that renames its
   page), never a relative `?/name`. A page with autosaving forms that reloads
   its data itself runs the reload through `reloadKeepingTyped(invalidateAll)`,

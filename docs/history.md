@@ -85,6 +85,25 @@ universe, and with the account (cascade). A scene's row keeps a title only
 when the save changed it, so restoring one does not undo a rename. Entity
 saves sent as the page hides no longer wait for a suggestion accept on its way.
 
+Flaky content-limit e2e, and "Saving..." on autosave forms (2026-12-10,
+`fix/flaky-content-limit-e2e`, #2392). "A limit whose save fails during a
+refresh with a new list is not sent again" waited for a "Saved." status, then
+reloaded. After the failed limit save, the next save cleared the failure as
+soon as it was sent, so the form's earlier "Saved." showed again before that
+save answered; the reload then cut it off. The save itself always landed when
+let finish, but a writer reading that "Saved." and reloading would lose it. So
+an autosave form now shows "Saving..." from the moment a save is sent until
+its answer is applied (`savingForms`, read by the first FormStatus in the
+form), so neither an old "Saved." nor an old error shows meanwhile. A newer
+save takes the mark over: an older save's refresh can land after a newer one's
+answer, and holding "Saving..." through it hid the newer save's notice. The
+admin page now runs `flushBeforeNavigate` too, so its autosave forms hold a link and ask before a reload or tab close while a save is
+in flight; the other autosave pages already did. The tests now wait for the
+save's own answer before reloading, and match "Saved." exactly, since a
+'Saved.' text filter ignores case and matched "not saved.". Running
+content-limits.spec.ts with --repeat-each across workers can still fail, since
+parallel copies change the shared warning list; CI runs a file in one worker.
+
 Changes and moves on the Activity page (2026-12-10,
 `feat/activity-log-by-others`, #2227). Mads' decision: log changes made to the
 writer's work by others (the Assistant, connected apps, reviewers whose
@@ -114,6 +133,7 @@ writer's own save and is not attributed. The sweep rides the daily
 `purge-review-runs` job. The page shows the events as their own list with its
 own paging (`?events=N`) above the 30-day writing list, as Usage does per
 source.
+
 
 v4.3.x UI polish (2026-12-10, `feat/v4-3-x-ui-polish`, #2403, #2400, #2396,
 #2404). Review cards: the words (comment, reply, quote, reason, diff) take a
@@ -229,6 +249,7 @@ question asked during the backoff no longer hides them); staged edits are
 announced when the cap or an overlong answer ends the run; no edits when a
 guest wrote last; the overlap refusal covers the note's other pending edits;
 and accepting an asked-for edit skips the pattern re-read.
+
 
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into

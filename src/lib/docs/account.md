@@ -8,7 +8,8 @@ Connected apps is missing when the person who runs your Codex has turned it off.
 If you run the site, an Administration group links to Site admin.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
-text field saves when you leave it. A "Saved." note confirms each save. If a
+text field saves when you leave it. The note says "Saving..." while a change
+is on its way and "Saved." once it is stored. If a
 save fails, for example because you lost your connection, a note says your
 change was not saved; what you typed stays in the field, and leaving a field
 again tries the save once more. If you follow a link while a change is still
