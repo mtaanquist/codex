@@ -265,28 +265,31 @@ describe('History written while the item is deleted for good', () => {
 		const id = await liveNote();
 		// Holds the checkpoint's insert (only this test's, by its label) so the
 		// checkpoint has read the note and waits there while the delete runs.
-		await pool.query(`
-			create or replace function hold_race_insert() returns trigger as $$
-			begin
-				if new.label = 'race-hold' then perform pg_advisory_xact_lock(424242); end if;
-				return new;
-			end $$ language plpgsql`);
-		await pool.query(`
-			create or replace trigger hold_race_insert before insert on revisions
-			for each row execute function hold_race_insert()`);
-		const holder = await pool.connect();
-		const deleter = await pool.connect();
+		let holder: pg.PoolClient | undefined;
+		let deleter: pg.PoolClient | undefined;
 		try {
+			await pool.query(`
+				create or replace function hold_race_insert() returns trigger as $$
+				begin
+					if new.label = 'race-hold' then perform pg_advisory_xact_lock(424242); end if;
+					return new;
+				end $$ language plpgsql`);
+			await pool.query(`
+				create or replace trigger hold_race_insert before insert on revisions
+				for each row execute function hold_race_insert()`);
+			holder = await pool.connect();
+			deleter = await pool.connect();
+			const del = deleter;
 			await holder.query('begin');
 			await holder.query('select pg_advisory_xact_lock(424242)');
 			const checkpoint = createCheckpoint(db, ownerId, 'note', id, 'race-hold');
 			await waiting(1);
-			await deleter.query('begin');
+			await del.query('begin');
 			let done = false;
 			const deleted = (async () => {
-				await deleter.query('delete from notes where id = $1', [id]);
-				await deleter.query('delete from revisions where entity_id = $1', [id]);
-				await deleter.query('commit');
+				await del.query('delete from notes where id = $1', [id]);
+				await del.query('delete from revisions where entity_id = $1', [id]);
+				await del.query('commit');
 				done = true;
 			})();
 			// The delete either finished or waits on the note the checkpoint holds.
@@ -294,8 +297,8 @@ describe('History written while the item is deleted for good', () => {
 			await holder.query('commit');
 			await Promise.all([checkpoint, deleted]);
 		} finally {
-			holder.release();
-			deleter.release();
+			holder?.release();
+			deleter?.release();
 			await pool.query('drop trigger if exists hold_race_insert on revisions');
 			await pool.query('drop function if exists hold_race_insert()');
 		}
