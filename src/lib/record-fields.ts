@@ -52,6 +52,17 @@ export function entityFields(input: {
 	return fields;
 }
 
+// The category an entity save carries, client and server alike: lore's
+// category cannot be empty, so an empty one is left out there. The editor
+// sends it even while the universe has no categories, so its saves compare
+// the same fields before and after the first category is made elsewhere.
+export function savedCategory(
+	kind: 'character' | 'place' | 'lore',
+	categoryId: string | null | undefined
+): string | null | undefined {
+	return kind === 'lore' && categoryId === null ? undefined : categoryId;
+}
+
 export function entityFieldsText(fields: EntityFields): string {
 	return JSON.stringify({
 		n: fields.name,
@@ -63,6 +74,20 @@ export function entityFieldsText(fields: EntityFields): string {
 		c: fields.categoryId,
 		sn: fields.storyNotesMd
 	});
+}
+
+// The detail rows an editor shows when loading fields (a conflict choice):
+// null when the rows on screen already save as next, so nothing moves. Else
+// next, followed by the rows on screen that are only half filled in (a value
+// with no label yet, or the other way round): saves leave those out, so no
+// version holds them, and replacing the rows would erase the typing.
+export function shownDetails<D extends EntityDetail>(
+	onScreen: D[],
+	next: EntityDetail[]
+): (D | EntityDetail)[] | null {
+	if (fieldText('details', cleanDetails(onScreen)) === fieldText('details', next)) return null;
+	const halfFilled = onScreen.filter((row) => !row.label.trim() !== !row.value.trim());
+	return [...next.map((detail) => ({ ...detail })), ...halfFilled];
 }
 
 // One field as the conflict check compares it (details by label and value,

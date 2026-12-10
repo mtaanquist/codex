@@ -45,7 +45,7 @@
 	import { deviceSpeechAvailable } from '#lib/speech-device';
 	import { loadPlayerVoice } from '#lib/speech-server';
 	import ConflictBanner from './ConflictBanner.svelte';
-	import { guardConflictLeaving } from '#lib/conflict-leave';
+	import { guardConflictLeaving, type ConflictHolding } from '#lib/conflict-leave';
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
 	import type { ViewItem } from './ViewMenu.svelte';
@@ -367,8 +367,9 @@
 
 	const scheduleSave = autosave.schedule;
 	// The writer's own version waits for their choice, or is held to put back.
-	const holdsOwnVersion = () => conflict !== null || kept !== null;
-	guardConflictLeaving('scene', holdsOwnVersion, autosave.settle);
+	const holding = (): ConflictHolding => (conflict ? 'conflict' : kept ? 'kept' : null);
+	const holdsOwnVersion = () => holding() !== null;
+	guardConflictLeaving('scene', holding, autosave);
 
 	// Why the last Ctrl/Cmd+Alt+M made no marker; cleared by the next edit.
 	let markError = $state<string | null>(null);

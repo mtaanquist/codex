@@ -10,6 +10,21 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Staging review round 3, editor (2026-12-10, `fix/v4-3-x-r3-writer`,
+#2481, #2482, #2483). A conflict choice in the entity editor replaced the
+detail rows whenever the cleaned list differed from the rows on screen,
+which a half-filled row always makes it do; `shownDetails` now leaves the
+rows alone when they already save as the loaded ones, and keeps half-filled
+rows after them otherwise. The editor carried the category only while the
+universe had one, so the first category made elsewhere changed what its
+saves compared; it now always carries it, through `savedCategory`, which
+`entity-put` shares so client and server leave out lore's empty one alike.
+`notSentReason` gained `'refused'` for an unretryable non-conflict error (a
+400, or 413 over a length limit), with its own wording in the notice and
+the leave question. `guardConflictLeaving` takes the holding state
+(`'conflict'` or `'kept'`) and the autosave: the kept-only case has its own
+question, and closing the tab then asks only while edits are unsaved.
+
 Save order for notes and entries (2026-12-10,
 `fix/v4-3-x-record-save-order`, #2477). Since a record save is aborted on
 the timeout and retried, the aborted request can still reach the server after

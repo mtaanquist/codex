@@ -23,6 +23,8 @@
 		entityFieldsText,
 		holdEdits,
 		keptFields,
+		savedCategory,
+		shownDetails,
 		type EntityFields,
 		type HeldEdits
 	} from '#lib/record-fields';
@@ -413,7 +415,7 @@
 		onSettled: () => void checkRename()
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving(noun, () => conflict !== null || kept !== null, autosave.settle);
+	guardConflictLeaving(noun, () => (conflict ? 'conflict' : kept ? 'kept' : null), autosave);
 
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {
@@ -534,7 +536,7 @@
 	}
 
 	// The fields a save carries, as record-fields compares them: the category
-	// only when the editor offers one, the story notes only at story scope.
+	// as the server takes it, the story notes only at story scope.
 	function fieldsOf(input: {
 		name: string;
 		tags: string[];
@@ -546,7 +548,7 @@
 	}): EntityFields {
 		return entityFields({
 			...input,
-			categoryId: categories.length > 0 ? input.categoryId : undefined,
+			categoryId: savedCategory(kind, input.categoryId),
 			storyNotesMd: storyId ? input.storyNotesMd : undefined
 		});
 	}
@@ -568,18 +570,19 @@
 		if (kind === 'lore') keywords = [...fields.tags];
 		else aliases = [...fields.tags];
 		summary = fields.summaryMd ?? '';
-		if (fields.details && detailsChanged(fields.details)) {
-			editingDetail = null;
-			details = fields.details.map((detail) => ({ ...detail }));
+		const nextDetails = fields.details && shownDetails(details, fields.details);
+		if (nextDetails) {
+			// A half-filled row stays, so the one being edited stays open.
+			const editing = editingDetail === null ? null : details[editingDetail];
+			details = nextDetails;
+			const index = editing ? details.indexOf(editing) : -1;
+			editingDetail = index >= 0 ? index : null;
 		}
 		if (fields.categoryId !== undefined) categoryValue = fields.categoryId ?? '';
 		if (fields.storyNotesMd !== undefined) notes = fields.storyNotesMd;
 		if (view && view.state.doc.toString() !== fields.bodyMd)
 			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
 	}
-	const detailsChanged = (next: { label: string; value: string }[]) =>
-		JSON.stringify(next.map((d) => [d.label, d.value])) !==
-		JSON.stringify(details.map((d) => [d.label, d.value]));
 
 	let settling = false;
 	async function loadNewer() {
@@ -658,9 +661,7 @@
 		if (kind === 'lore') {
 			payload.keywords = keywords;
 		}
-		if (categories.length > 0) {
-			payload.categoryId = categoryValue || null;
-		}
+		payload.categoryId = categoryValue || null;
 		return payload;
 	}
 	// The fields as stored, before hydration binds anything typed early.
