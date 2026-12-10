@@ -70,7 +70,7 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'get_entity',
 		description:
-			"Fetch a character, place, or lore entry by its id: name, summary, description, quick details, aliases, related entities, and its gallery of images (each with its id, caption and description, in the writer's order; read one with get_entity_image). A character also has arc: what happens to them across the stories, as the Assistant last wrote it (null when there is none), with outOfDate (the scenes have changed since it was written: where they differ, the scenes are right) and upToBook. When you work on a book of a series, pass its storyId: the arc is then the one written only from the books up to it (upToBook is true), or null when there is none, and never one that tells what happens in a later book.",
+			"Fetch a character, place, or lore entry by its id: name, summary, description, quick details, aliases, related entities, and its gallery of images (each with its id, caption and the start of its description, in the writer's order; read one with get_entity_image for the whole description). A character also has arc: what happens to them across the stories, as the Assistant last wrote it (null when there is none), with outOfDate (the scenes have changed since it was written: where they differ, the scenes are right) and upToBook. When you work on a book of a series, pass its storyId: the arc is then the one written only from the books up to it (upToBook is true), or null when there is none, and never one that tells what happens in a later book.",
 		parameters: obj(
 			{
 				entityId: str('The entity id.'),

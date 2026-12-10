@@ -11,6 +11,7 @@ import {
 	suggestionStamp
 } from '../review';
 import { paragraphWindow } from '#lib/paragraphs';
+import { isPatternNote } from '#lib/review-shape';
 import { assembleReviewReplyContext, buildSystemMessage } from './context/assemble';
 import { buildRereadMessage } from './prompts/review';
 import { resolveLlmConfig } from './config';
@@ -86,6 +87,11 @@ export async function rereadPatternEdit(
 	if (!note || !(note.assistant || note.clientHost !== null)) return { skipped: 'gone' };
 	// A resolved note takes no more edits, so there is nothing to ask for.
 	if (note.resolvedAt) return { skipped: 'done' };
+	// An app may link an edit to any note of its own; only a pattern note has
+	// other instances a follow-up could fix. The Assistant links edits only to
+	// its pattern notes (a thread answer's are asked for, see above), whose
+	// label may be in the story's language, so its notes are not checked.
+	if (note.clientHost !== null && !isPatternNote(note.body)) return { skipped: 'done' };
 
 	const window = paragraphWindow(edit.bodyMd, spot.start, spot.end, FOLLOW_UP_NEIGHBOURS);
 	const task: ChatMessage = {

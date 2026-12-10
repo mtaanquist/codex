@@ -1135,6 +1135,9 @@ export type SuggestionView = {
 	patternThreadId: string | null;
 	// The edit whose re-read after an accept staged this one, if any.
 	followsId: string | null;
+	// Staged by a thread answer because the writer asked for it, so it joins
+	// a guided pass late, like a follow-up.
+	askedFor?: true;
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
 	// The writer can change their mind: an accepted edit whose landing was
@@ -1436,6 +1439,7 @@ export async function listSuggestions(
 				: {}),
 			patternThreadId: row.suggestion.patternThreadId,
 			followsId: row.suggestion.followsSuggestionId,
+			...(row.suggestion.stagedForCommentId !== null ? { askedFor: true as const } : {}),
 			reason: row.suggestion.reason,
 			reopenable:
 				row.suggestion.status === 'accepted'

@@ -54,6 +54,30 @@ account whose email or factor changed while it was open gets its own message
 used or expired over 30 days ago (`purgeAuthTokens`), the same grace as
 revoked sessions; until now they were never deleted.
 
+Staging review round 1, Assistant fixes (2026-12-10,
+`fix/v4-3-x-r1-assistant`, #2430 to #2436). A turn now caps the base64 image
+data it attaches at 20 MB as well as 20 images: every round resends every
+image, so the running total is what the largest request carries, which keeps
+it under Claude's 32 MB request limit. A 413 now retries the round without
+images on every provider, Claude included. The image token estimate drops the 4,800
+cap only on the custom provider, since a local vision model may not scale an
+image down; the hosted presets keep it, as uncapped counting overstated their
+images several times over. get_entity clips gallery descriptions to 200 characters and puts the
+arc first, so an app's length cut cannot drop it. The pattern re-read is
+skipped under an app's note that does not open with "Pattern note" (an app may
+link edits to any note of its own); the Assistant's own notes are not checked,
+as their label may be translated. The label is read in one place
+(`isPatternNote`, `patternNoteName`) by the re-read, leave_pattern_note, the
+pattern pass and the review page. A thread answer retry that starts at the spend cap announces
+the edits an earlier attempt staged. Edits a thread answer staged at the
+writer's request are flagged `askedFor` on the listed suggestion and queue with
+the follow-ups, so the guided pass only moves forward. Dropped from the lane
+notes: suggested-entry links use the universe id on purpose (routes accept it,
+and an id link survives a rename), and countProposals is already scoped to the
+universe on the Plan pages. Left for a decision: showing the edits a standalone
+edit's discussion staged (#2437).
+
+
 Stale note, entity and scene title saves refused (2026-12-10,
 `fix/stale-saves`, #2264, #2260). Notes, characters, places and lore entries
 now send fingerprints with each autosave, as scene bodies do (save-bases), and

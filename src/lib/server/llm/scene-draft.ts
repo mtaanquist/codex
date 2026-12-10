@@ -396,7 +396,12 @@ type DraftRequest = NonNullable<Awaited<ReturnType<typeof sceneDraftRequest>>>;
 // Counted high, the way the gateway counts a request for the spend cap, with
 // the persona message it puts in front.
 function requestTokens(request: DraftRequest): number {
-	return ceilingPromptTokens([personaMessage(request.config), ...request.messages]);
+	// A draft request carries no images, so how they count does not matter.
+	return ceilingPromptTokens(
+		[personaMessage(request.config), ...request.messages],
+		undefined,
+		false
+	);
 }
 
 // The estimate for `scenes` requests of one length that send estTokens between
