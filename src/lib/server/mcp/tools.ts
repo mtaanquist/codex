@@ -90,7 +90,7 @@ const EXTRA_ARGUMENTS: Record<string, ExtraArgument[]> = {
 		{
 			name: 'patternNoteId',
 			description:
-				'Optional: the id of a pattern note of yours to add this edit to, so the writer meets it when working through that note.',
+				'Optional: the id of a note of yours to add this edit to, so the writer meets it when working through that note: a pattern note, or a note whose discussion asked for this edit (for an edit asked for in the discussion of one of your pattern-note edits, that pattern note).',
 			required: false
 		},
 		{

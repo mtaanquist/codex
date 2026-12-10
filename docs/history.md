@@ -13,7 +13,7 @@ version, date, branch or PR where it had one.
 OpenID Connect follow-ups (2026-12-10, `feat/oidc-follow-ups`, #2167, #2155).
 RP-initiated logout behind `OIDC_PROVIDER_LOGOUT` (off by default): sessions
 record the issuer they signed in through (`sessions.provider_issuer`,
-migration 0149, nullable, so older sessions sign out at Codex only), and only
+migration 0150, nullable, so older sessions sign out at Codex only), and only
 those go on to the provider's `end_session_endpoint` with `client_id` and
 `post_logout_redirect_uri`. No `id_token_hint`: the callback drops the tokens,
 and keeping ID tokens only for this was not worth a new stored secret; some
@@ -36,6 +36,29 @@ confirmed link emails the owner, with wording that says nothing else was
 signed out. The identity checks now run before the exclusion, so a link that
 cannot be made is never asked for. Recovery codes are not taken on this
 step.
+
+Thread answers stage the edits the writer asks for (2026-12-10,
+`feat/review-reply-suggest-edit`, #2402). The review-reply run is offered
+`suggest_edit` held by the existing `ToolScope` fields (the thread's whole
+scene, at most 3 edits), so no new tool or machinery. The issue's suggested
+answers to its eight design questions were taken as the defaults, since Mads
+had not overridden them. The link to the thread reuses `pattern_thread_id`
+rather than a new column: a note with linked edits already gets Work through
+this, a pass edit's discussion links to the pass's note so its new edits join
+the pass, and MCP's `patternNoteId` already takes any note of the app's own,
+so parity needed only a wording change. The retry tie is a new column,
+`staged_for_comment_id` (migration 0149), because the answered check only
+covers a retry after a posted reply, not one after edits were staged and the
+request then failed. The overlap rule against the pending edit under
+discussion is checked at call time against the scene as it reads then, since a
+slow model can run for minutes while the writer types. Deferred: the
+discussion under a standalone edit has no note, so edits staged there are not
+shown in that thread beyond the answer naming them. Review fixes: a retry
+gathers edits staged for every writer comment since the last answer (a
+question asked during the backoff no longer hides them); staged edits are
+announced when the cap or an overlong answer ends the run; no edits when a
+guest wrote last; the overlap refusal covers the note's other pending edits;
+and accepting an asked-for edit skips the pattern re-read.
 
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into

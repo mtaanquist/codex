@@ -1,5 +1,5 @@
 {
-	"id": "8620db69-fa78-4ec3-8cc0-320047f6ed77",
+	"id": "243fdfb8-b238-4398-a434-fa3bb11ac964",
 	"prevId": "fea8ec76-a300-480e-b1ba-38a65cde68df",
 	"version": "7",
 	"dialect": "postgresql",
@@ -1353,13 +1353,6 @@
 					"type": "text",
 					"primaryKey": false,
 					"notNull": true
-				},
-				"failed_attempts": {
-					"name": "failed_attempts",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": true,
-					"default": 0
 				},
 				"expires_at": {
 					"name": "expires_at",
@@ -5567,6 +5560,12 @@
 					"primaryKey": false,
 					"notNull": false
 				},
+				"staged_for_comment_id": {
+					"name": "staged_for_comment_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": false
+				},
 				"applied_revision_id": {
 					"name": "applied_revision_id",
 					"type": "uuid",
@@ -7194,12 +7193,6 @@
 				"ip": {
 					"name": "ip",
 					"type": "inet",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"provider_issuer": {
-					"name": "provider_issuer",
-					"type": "text",
 					"primaryKey": false,
 					"notNull": false
 				}

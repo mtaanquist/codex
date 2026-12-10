@@ -1779,6 +1779,10 @@ export const reviewSuggestions = pgTable(
 		// revised the replacement: one revision per question. No foreign key, so
 		// clearing the comment leaves a stale id that matches nothing.
 		revisedForCommentId: uuid('revised_for_comment_id'),
+		// The writer comment the Assistant's thread answer was replying to when
+		// it staged this edit, so a retry of that answer stages no more. No
+		// foreign key, like revised_for_comment_id.
+		stagedForCommentId: uuid('staged_for_comment_id'),
 		// Where an accept landed: the revision it recorded, and the offset in
 		// that revision's text where the replacement starts. Together they find
 		// the accepted text again, so the writer can put back the original or
