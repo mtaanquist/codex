@@ -21,7 +21,6 @@ import {
 	openPendingLink,
 	OIDC_PENDING_LINK_TTL_MS,
 	sealOidcChallenge,
-	sealPendingLink,
 	type OidcChallenge,
 	userinfoTimeoutFetch
 } from './oidc';
@@ -435,21 +434,28 @@ describe('idTokenHint', () => {
 
 describe('the pending link cookie', () => {
 	const pending = {
+		token: 't-1',
 		userId: 'u-1',
 		issuer: 'https://id.example',
 		subject: 'sub-1',
-		email: 'writer@example.com',
-		factor: 'totp' as const
+		email: 'writer@example.com'
 	};
+	const seal = (extra: Record<string, unknown> = {}) =>
+		encryptSecret(
+			JSON.stringify({
+				k: 'oidc-pending-link',
+				...pending,
+				expiresAt: NOW + OIDC_PENDING_LINK_TTL_MS,
+				...extra
+			})
+		);
 
-	it('opens what it sealed until it runs out', () => {
-		const sealed = sealPendingLink(pending, NOW);
-		expect(openPendingLink(sealed, NOW)).toEqual({
+	it('opens a pending link until it runs out', () => {
+		expect(openPendingLink(seal(), NOW)).toEqual({
 			...pending,
 			expiresAt: NOW + OIDC_PENDING_LINK_TTL_MS
 		});
-		expect(openPendingLink(sealed, NOW + OIDC_PENDING_LINK_TTL_MS)).not.toBeNull();
-		expect(openPendingLink(sealed, NOW + OIDC_PENDING_LINK_TTL_MS + 1)).toBeNull();
+		expect(openPendingLink(seal(), NOW + OIDC_PENDING_LINK_TTL_MS + 1)).toBeNull();
 	});
 
 	it('refuses anything else sealed with the same key', () => {
@@ -464,9 +470,6 @@ describe('the pending link cookie', () => {
 			expiresAt: NOW + 1000
 		});
 		expect(openPendingLink(challenge, NOW)).toBeNull();
-		const otherFactor = encryptSecret(
-			JSON.stringify({ k: 'oidc-pending-link', ...pending, factor: 'passkey', expiresAt: NOW + 1 })
-		);
-		expect(openPendingLink(otherFactor, NOW)).toBeNull();
+		expect(openPendingLink(seal({ token: '' }), NOW)).toBeNull();
 	});
 });

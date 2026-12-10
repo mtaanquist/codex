@@ -1482,9 +1482,20 @@ export const authTokens = pgTable('auth_tokens', {
 		.references(() => users.id)
 		.notNull(),
 	kind: text('kind', {
-		enum: ['email_verify', 'password_reset', 'deletion_cancel', 'email_change', 'sign_in']
+		enum: [
+			'email_verify',
+			'password_reset',
+			'deletion_cancel',
+			'email_change',
+			'sign_in',
+			// A provider sign-in waiting for the account's password (and code) to
+			// connect it (see confirmPendingLink).
+			'oidc_link'
+		]
 	}).notNull(),
 	tokenHash: text('token_hash').notNull(),
+	// Wrong answers given for an oidc_link token; it is spent at the cap.
+	failedAttempts: integer('failed_attempts').notNull().default(0),
 	expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 	consumedAt: timestamp('consumed_at', { withTimezone: true }),
 	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()

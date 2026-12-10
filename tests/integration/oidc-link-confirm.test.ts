@@ -12,9 +12,9 @@ import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 
 // The confirm step of a first provider sign-in with OIDC_LINK_BY_EMAIL on
 // (#2155): an account kept out of automatic linking (two-factor on, or an
-// admin) is asked for its Codex two-factor code, or its password, and only a
-// right answer posted with the sealed pending link connects the identity and
-// signs in.
+// admin) is asked for its Codex password, and its code when two-factor is on,
+// and only right answers posted with a live pending link connect the identity
+// and sign in.
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'oidc-link-confirm-test-secret';
 const ORIGIN = 'https://codex.test';
@@ -44,7 +44,10 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
-const { beginEnrollment, confirmEnrollment } = await import('../../src/lib/server/two-factor');
+const { beginEnrollment, confirmEnrollment, verifyUserTotp } =
+	await import('../../src/lib/server/two-factor');
+const { rateLimit } = await import('#lib/server/rate-limit');
+const { LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS } = await import('#lib/server/sign-in');
 const { SESSION_COOKIE } = await import('#lib/server/auth');
 const startRoute = await import('../../src/routes/login/oidc/+server');
 const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
@@ -56,7 +59,8 @@ const ENV_KEYS = [
 	'OIDC_CLIENT_ID',
 	'OIDC_CLIENT_SECRET',
 	'OIDC_NAME',
-	'OIDC_LINK_BY_EMAIL'
+	'OIDC_LINK_BY_EMAIL',
+	'SMTP_HOST'
 ] as const;
 
 function configure(p: FakeProvider | null) {
@@ -164,6 +168,21 @@ async function withTwoFactor(userId: string) {
 	return begin.secret;
 }
 
+const PASSWORD = 'a password here';
+
+// A six-digit code that is not the current one.
+function wrongCode(secret: string) {
+	return totpCode(secret) === '000000' ? '111111' : '000000';
+}
+
+async function sessionCount(userId: string) {
+	return (await liveSessions(userId)).length;
+}
+
+function emailsTo(subject: RegExp) {
+	return queueEmail.mock.calls.map(([m]) => m).filter((m) => subject.test(m.subject));
+}
+
 async function identities() {
 	return await db.select().from(userIdentities);
 }
@@ -203,7 +222,8 @@ afterEach(() => {
 });
 
 describe('a two-factor account', () => {
-	it('links and signs in with the right code', async () => {
+	it('links and signs in with the password and the code, and emails the owner', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
 		const userId = await makeUser();
 		const secret = await withTwoFactor(userId);
 		const { location, jar } = await signIn();
@@ -211,10 +231,10 @@ describe('a two-factor account', () => {
 
 		// Viewing the step links nothing.
 		const page = await linkPage.load(event('/login/oidc/link', jar) as never);
-		expect(page).toMatchObject({ factor: 'totp', email: 'writer@example.com' });
+		expect(page).toMatchObject({ factor: 'password_totp', email: 'writer@example.com' });
 		expect(await identities()).toHaveLength(0);
 
-		const result = await submit(jar, { code: totpCode(secret) });
+		const result = await submit(jar, { password: PASSWORD, code: totpCode(secret) });
 		expect(result).toEqual({ location: '/' });
 		const rows = await identities();
 		expect(rows).toHaveLength(1);
@@ -226,42 +246,49 @@ describe('a two-factor account', () => {
 		// Signed in through the provider, so a sign-out can end it there too.
 		expect(live[0].providerIssuer).toBe(provider.issuer);
 		expect(logs.some((l) => l.includes('oidc.linked') && l.includes('confirm'))).toBe(true);
-		// As a connect from Account > Security: no email.
-		expect(queueEmail).not.toHaveBeenCalled();
+		const [message] = emailsTo(/was connected to your account/);
+		expect(message.to).toBe('writer@example.com');
+		expect(message.text).toContain('entered your Codex password');
+		expect(message.text).not.toContain('signed it out on your other devices');
 
 		// The next provider sign-in goes straight in.
 		expect((await signIn()).location).toBe('/');
 	});
 
-	it('refuses a wrong code, links nothing, and lets the person try again', async () => {
+	it('does not link with the code alone', async () => {
 		const userId = await makeUser();
 		const secret = await withTwoFactor(userId);
 		const { jar } = await signIn();
-		const wrong = await submit(jar, { code: '000000' === totpCode(secret) ? '111111' : '000000' });
-		expect(wrong).toMatchObject({ status: 400 });
+		expect(await submit(jar, { code: totpCode(secret) })).toMatchObject({ status: 400 });
+		expect(await submit(jar, { password: 'not it', code: totpCode(secret) })).toMatchObject({
+			status: 400
+		});
 		expect(await identities()).toHaveLength(0);
-		expect(await liveSessions(userId)).toHaveLength(0);
-		expect(jar.get(oidc.OIDC_PENDING_LINK_COOKIE)).toBeTruthy();
-		expect(await submit(jar, { code: totpCode(secret) })).toEqual({ location: '/' });
+		expect(await sessionCount(userId)).toBe(0);
 	});
 
-	it('does not take the password in place of the code', async () => {
-		const userId = await makeUser();
-		await withTwoFactor(userId);
-		const { jar } = await signIn();
-		expect(await submit(jar, { password: 'a password here' })).toMatchObject({ status: 400 });
-		expect(await identities()).toHaveLength(0);
-	});
-
-	it('stops after too many attempts, as the two-factor step does', async () => {
+	it('does not link with the password alone, or a wrong code', async () => {
 		const userId = await makeUser();
 		const secret = await withTwoFactor(userId);
 		const { jar } = await signIn();
-		const wrong = totpCode(secret) === '000000' ? '111111' : '000000';
-		for (let i = 0; i < 10; i++) {
-			expect(await submit(jar, { code: wrong })).toMatchObject({ status: 400 });
-		}
-		expect(await submit(jar, { code: totpCode(secret) })).toMatchObject({ status: 429 });
+		expect(await submit(jar, { password: PASSWORD })).toMatchObject({ status: 400 });
+		expect(await submit(jar, { password: PASSWORD, code: wrongCode(secret) })).toMatchObject({
+			status: 400
+		});
+		expect(await identities()).toHaveLength(0);
+		// A wrong password spent no code, so the right answers still work.
+		expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toEqual({
+			location: '/'
+		});
+	});
+
+	it('refuses a code already used', async () => {
+		const userId = await makeUser();
+		const secret = await withTwoFactor(userId);
+		const { jar } = await signIn();
+		const code = totpCode(secret);
+		expect(await verifyUserTotp(db, userId, code)).toBe(true);
+		expect(await submit(jar, { password: PASSWORD, code })).toMatchObject({ status: 400 });
 		expect(await identities()).toHaveLength(0);
 	});
 });
@@ -271,45 +298,85 @@ describe('an admin account without two-factor', () => {
 		const userId = await makeUser({ role: 'admin' });
 		const { location, jar } = await signIn();
 		expect(location).toBe('/login/oidc/link');
+		const page = await linkPage.load(event('/login/oidc/link', jar) as never);
+		expect(page).toMatchObject({ factor: 'password' });
 		expect(await submit(jar, { password: 'not it' })).toMatchObject({ status: 400 });
-		expect(await submit(jar, { password: 'a password here' })).toEqual({ location: '/' });
+		expect(await submit(jar, { password: PASSWORD })).toEqual({ location: '/' });
 		expect((await identities())[0].userId).toBe(userId);
-		expect(await liveSessions(userId)).toHaveLength(1);
+		expect(await sessionCount(userId)).toBe(1);
+	});
+
+	it('asks for the code too once two-factor is turned on after the provider sign-in', async () => {
+		const userId = await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		const secret = await withTwoFactor(userId);
+		expect(await submit(jar, { password: PASSWORD })).toMatchObject({ status: 400 });
+		expect(await identities()).toHaveLength(0);
+		expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toEqual({
+			location: '/'
+		});
 	});
 
 	it('shares the sign-in form budget for the account', async () => {
 		await makeUser({ role: 'admin' });
 		const { jar } = await signIn();
-		for (let i = 0; i < 15; i++) {
-			expect(await submit(jar, { password: 'not it' })).toMatchObject({ status: 400 });
+		for (let i = 0; i < LOGIN_ACCOUNT_LIMIT; i++) {
+			rateLimit('login:writer@example.com', LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS);
 		}
-		expect(await submit(jar, { password: 'a password here' })).toMatchObject({ status: 429 });
+		expect(await submit(jar, { password: PASSWORD })).toMatchObject({ status: 429 });
 		expect(await identities()).toHaveLength(0);
 	});
 });
 
-describe('the pending link', () => {
-	it('expires', async () => {
+describe('wrong answers', () => {
+	it('void the pending link at the cap, for good, and email the owner', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
 		const userId = await makeUser({ role: 'admin' });
-		const jar = cookieJar();
-		jar.set(
-			oidc.OIDC_PENDING_LINK_COOKIE,
-			oidc.sealPendingLink(
-				{
-					userId,
-					issuer: provider.issuer,
-					subject: 'sub-1',
-					email: 'writer@example.com',
-					factor: 'password'
-				},
-				Date.now() - oidc.OIDC_PENDING_LINK_TTL_MS - 1000
-			)
-		);
-		expect(await submit(jar, { password: 'a password here' })).toEqual({
+		const { jar } = await signIn();
+		const saved = jar.get(oidc.OIDC_PENDING_LINK_COOKIE)!;
+		for (let i = 1; i < oidc.OIDC_LINK_ATTEMPT_LIMIT; i++) {
+			expect(await submit(jar, { password: 'not it' })).toMatchObject({ status: 400 });
+		}
+		expect(emailsTo(/could not connect/)).toHaveLength(0);
+		expect(await submit(jar, { password: 'not it' })).toEqual({
+			location: '/login?oidc_error=link_locked'
+		});
+		const [message] = emailsTo(/could not connect/);
+		expect(message.to).toBe('writer@example.com');
+		// The same cookie again does not start over, even with the password.
+		jar.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
+		expect(await submit(jar, { password: PASSWORD })).toEqual({
 			location: '/login?oidc_error=expired'
 		});
 		expect(await identities()).toHaveLength(0);
-		expect(await liveSessions(userId)).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
+	});
+});
+
+describe('the pending link', () => {
+	it('is used once: replaying it after a link does nothing', async () => {
+		const userId = await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		const saved = jar.get(oidc.OIDC_PENDING_LINK_COOKIE)!;
+		expect(await submit(jar, { password: PASSWORD })).toEqual({ location: '/' });
+		const replay = cookieJar();
+		replay.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
+		expect(await submit(replay, { password: PASSWORD })).toEqual({
+			location: '/login?oidc_error=expired'
+		});
+		expect(await identities()).toHaveLength(1);
+		expect(await sessionCount(userId)).toBe(1);
+	});
+
+	it('expires', async () => {
+		const userId = await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		await pool.query(`update auth_tokens set expires_at = now() - interval '1 second'`);
+		expect(await submit(jar, { password: PASSWORD })).toEqual({
+			location: '/login?oidc_error=expired'
+		});
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
 	});
 
 	it('is needed: without it the step goes back to the sign-in page', async () => {
@@ -318,7 +385,7 @@ describe('the pending link', () => {
 		await expect(run(linkPage.load, event('/login/oidc/link', jar))).resolves.toBe(
 			'/login?oidc_error=expired'
 		);
-		expect(await submit(jar, { password: 'a password here' })).toEqual({
+		expect(await submit(jar, { password: PASSWORD })).toEqual({
 			location: '/login?oidc_error=expired'
 		});
 		expect(await identities()).toHaveLength(0);
@@ -329,7 +396,17 @@ describe('the pending link', () => {
 		const { jar } = await signIn();
 		const sealed = jar.get(oidc.OIDC_PENDING_LINK_COOKIE)!;
 		jar.set(oidc.OIDC_PENDING_LINK_COOKIE, sealed.slice(0, -4) + 'AAAA');
-		expect(await submit(jar, { password: 'a password here' })).toEqual({
+		expect(await submit(jar, { password: PASSWORD })).toEqual({
+			location: '/login?oidc_error=expired'
+		});
+		expect(await identities()).toHaveLength(0);
+	});
+
+	it('is replaced by a newer provider sign-in', async () => {
+		await makeUser({ role: 'admin' });
+		const first = await signIn();
+		await signIn();
+		expect(await submit(first.jar, { password: PASSWORD })).toEqual({
 			location: '/login?oidc_error=expired'
 		});
 		expect(await identities()).toHaveLength(0);
@@ -339,9 +416,23 @@ describe('the pending link', () => {
 		const userId = await makeUser({ role: 'admin' });
 		const { jar } = await signIn();
 		await db.update(users).set({ email: 'moved@example.com' }).where(eq(users.id, userId));
-		expect(await submit(jar, { password: 'a password here' })).toEqual({
+		expect(await submit(jar, { password: PASSWORD })).toEqual({
 			location: '/login?oidc_error=unknown'
 		});
 		expect(await identities()).toHaveLength(0);
+	});
+
+	it.each([
+		['suspended', { suspendedAt: new Date() }, 'suspended'],
+		['unapproved', { approvedAt: null }, 'unapproved']
+	])('links nothing once the account is %s', async (_label, change, code) => {
+		const userId = await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		await db.update(users).set(change).where(eq(users.id, userId));
+		expect(await submit(jar, { password: PASSWORD })).toEqual({
+			location: `/login?oidc_error=${code}`
+		});
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
 	});
 });

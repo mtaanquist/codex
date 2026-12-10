@@ -1,7 +1,7 @@
 import { redirect, type Cookies } from '@sveltejs/kit';
 import type { RequestEvent, RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { errorFields, logEvent } from '#lib/server/log';
+import { logEvent } from '#lib/server/log';
 import { notifyAdmins } from '#lib/server/notify';
 import { publicOrigin } from '#lib/server/origin';
 import { rateLimit } from '#lib/server/rate-limit';
@@ -14,8 +14,8 @@ import {
 	type ReauthErrorCode
 } from '#lib/server/reauth';
 import { providerConnectedEmail } from '#lib/server/email';
-import { queueEmail } from '#lib/server/jobs';
-import { effectiveSmtp, signupMode } from '#lib/server/settings';
+import { emailAccountOwner } from '#lib/server/oidc-email';
+import { signupMode } from '#lib/server/settings';
 import { continueSignIn, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from '#lib/server/sign-in';
 import { signupAllowed, signupNotification } from '#lib/server/signup';
 import {
@@ -37,7 +37,7 @@ import {
 	OIDC_PENDING_LINK_COOKIE_OPTIONS,
 	OIDC_PENDING_LINK_PATH,
 	providerEmail,
-	sealPendingLink,
+	startPendingLink,
 	oidcSettings,
 	provisionIdentity,
 	signedInDuringFlow,
@@ -253,25 +253,15 @@ async function linkByEmail(event: RequestEvent, claims: OidcClaims): Promise<boo
 		issuer: claims.issuer,
 		ip
 	});
-	// Tell the account's owner, when mail is set up. A failure here is logged
-	// as oidc.link_email_failed and never stops the sign-in.
-	try {
-		if (await effectiveSmtp(db)) {
-			await queueEmail(providerConnectedEmail(result.email, settings.name));
-		}
-	} catch (err) {
-		logEvent('error', 'oidc.link_email_failed', {
-			userId: result.userId,
-			...errorFields(err)
-		});
-	}
+	// Tell the account's owner, when mail is set up.
+	await emailAccountOwner(result.userId, providerConnectedEmail(result.email, settings.name));
 	return true;
 }
 
 // An account kept out of automatic linking (an admin, or two-factor on) is
-// asked for its Codex two-factor code, or its password, before the identity
-// is connected (see /login/oidc/link). Returns, so the sign-in goes on as if
-// the setting were off, only for an account with neither to ask for.
+// asked for its Codex password, and its code when two-factor is on, before
+// the identity is connected (see /login/oidc/link). Returns, so the sign-in
+// goes on as if the setting were off, only for an account with no password.
 async function askToConfirmLink(
 	event: RequestEvent,
 	claims: OidcClaims,
@@ -283,7 +273,7 @@ async function askToConfirmLink(
 	const email = providerEmail(claims.email)!;
 	event.cookies.set(
 		OIDC_PENDING_LINK_COOKIE,
-		sealPendingLink({ userId, issuer: claims.issuer, subject: claims.subject, email, factor }),
+		await startPendingLink(db, { userId, issuer: claims.issuer, subject: claims.subject, email }),
 		OIDC_PENDING_LINK_COOKIE_OPTIONS
 	);
 	logEvent('info', 'oidc.link_confirm_asked', {

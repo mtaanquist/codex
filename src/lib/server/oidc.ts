@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import {
 	createLocalJWKSet,
 	createRemoteJWKSet,
@@ -15,13 +15,13 @@ import { endOtherAccess } from './account.ts';
 import { gateAccount, type CredentialResult, type Database } from './auth.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
 import { isUniqueViolation } from './db-errors.ts';
-import { userIdentities, users } from './db/schema.ts';
+import { authTokens, userIdentities, users } from './db/schema.ts';
 import { identityRemoval, isConfiguredIssuer, lockSignInMethods } from './sign-in-methods.ts';
 import { logEvent } from './log.ts';
 import { DUMMY_HASH, verifyPassword } from './password.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
 import { EMAIL_RE } from './signup.ts';
-import { revokeTokens } from './tokens.ts';
+import { hashToken, issueToken, revokeTokens } from './tokens.ts';
 import { isTotpEnabled, verifyUserTotp } from './two-factor.ts';
 import { MAX_DISPLAY_NAME } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
@@ -1191,6 +1191,25 @@ export async function hasIdentityFor(db: Database, userId: string, issuer: strin
 	return Boolean(row);
 }
 
+// Why this identity cannot be connected to this account, or null when it
+// can: it belongs to an account already, or the account has one from this
+// issuer.
+async function identityClash(
+	db: Database,
+	userId: string,
+	claims: Pick<OidcClaims, 'issuer' | 'subject'>
+): Promise<'taken' | 'already_linked' | null> {
+	const [owner] = await db
+		.select({ userId: userIdentities.userId })
+		.from(userIdentities)
+		.where(
+			and(eq(userIdentities.issuer, claims.issuer), eq(userIdentities.subject, claims.subject))
+		);
+	if (owner) return owner.userId === userId ? 'already_linked' : 'taken';
+	if (await hasIdentityFor(db, userId, claims.issuer)) return 'already_linked';
+	return null;
+}
+
 // Stores the identity for the account. The two unique indexes settle a race;
 // the checks before the insert only pick the reason. Never says which account
 // holds a taken identity.
@@ -1199,15 +1218,8 @@ export async function linkIdentity(
 	userId: string,
 	claims: Pick<OidcClaims, 'issuer' | 'subject' | 'email'>
 ): Promise<LinkResult> {
-	const [owner] = await db
-		.select({ userId: userIdentities.userId })
-		.from(userIdentities)
-		.where(
-			and(eq(userIdentities.issuer, claims.issuer), eq(userIdentities.subject, claims.subject))
-		);
-	if (owner) return { ok: false, reason: owner.userId === userId ? 'already_linked' : 'taken' };
-	if (await hasIdentityFor(db, userId, claims.issuer))
-		return { ok: false, reason: 'already_linked' };
+	const clash = await identityClash(db, userId, claims);
+	if (clash) return { ok: false, reason: clash };
 	try {
 		const [row] = await db
 			.insert(userIdentities)
@@ -1292,6 +1304,10 @@ export async function linkByVerifiedEmail(
 			if (!user) return { status: 'skipped', reason: 'no_account' };
 			const gate = gateAccount(user);
 			if (gate.status !== 'ok') return { status: 'skipped', userId: user.id, reason: gate.status };
+			// Before the exclusion, so an admin or two-factor account is never asked
+			// to confirm a link that cannot be made.
+			const clash = await identityClash(tx, user.id, claims);
+			if (clash) return { status: 'skipped', userId: user.id, reason: clash };
 			const excluded = await emailLinkExclusion(tx, user);
 			if (excluded) return { status: 'skipped', userId: user.id, reason: excluded };
 			const result = await linkIdentity(tx, user.id, claims);
@@ -1324,14 +1340,17 @@ class EmailLinkRefused extends Error {
 
 // With OIDC_LINK_BY_EMAIL on, an account emailLinkExclusion keeps out of
 // automatic linking can still be connected at its first provider sign-in:
-// the callback leaves a sealed pending link in a cookie and asks for the
-// account's Codex two-factor code (or, for an admin without two-factor, its
-// password). Only a POST with the right answer links, as connecting by hand
-// from Account > Security would, and signs in.
+// the callback leaves a pending link and asks for the account's Codex
+// password, and its authenticator code too when two-factor is on. Only a POST
+// with the right answers links, and signs in. The pending link is a sealed
+// cookie naming a single-use oidc_link token in the database, which holds the
+// count of wrong answers, so a replayed cookie cannot reset it.
 
 export const OIDC_PENDING_LINK_COOKIE = 'oidc_pending_link';
 export const OIDC_PENDING_LINK_PATH = '/login/oidc/link';
 export const OIDC_PENDING_LINK_TTL_MS = 10 * 60 * 1000;
+// Wrong answers one pending link takes before it is spent.
+export const OIDC_LINK_ATTEMPT_LIMIT = 5;
 const PENDING_LINK_KIND = 'oidc-pending-link';
 
 export const OIDC_PENDING_LINK_COOKIE_OPTIONS = {
@@ -1341,39 +1360,55 @@ export const OIDC_PENDING_LINK_COOKIE_OPTIONS = {
 	maxAge: OIDC_PENDING_LINK_TTL_MS / 1000
 } as const;
 
-// What the confirm step asks for.
-export type LinkFactor = 'totp' | 'password';
+// What the confirm step asks for: the password, and with two-factor on the
+// code as well.
+export type LinkFactor = 'password' | 'password_totp';
 
 export type PendingLink = {
+	// The raw oidc_link token; only its hash is stored.
+	token: string;
 	userId: string;
 	issuer: string;
 	subject: string;
 	// The account's email, as the provider's verified claim matched it.
 	email: string;
-	factor: LinkFactor;
 	expiresAt: number;
 };
 
-// What an excluded account can confirm a link with: its two-factor code when
-// that is on, else its password. Null for an account with neither (passkeys
-// only), which connects by hand from Account > Security.
+// What an excluded account confirms a link with, or null for an account with
+// no password (passkeys only, or made through a provider), which connects by
+// hand from Account > Security.
 export async function linkConfirmFactor(db: Database, userId: string): Promise<LinkFactor | null> {
-	if (await isTotpEnabled(db, userId)) return 'totp';
 	const [user] = await db
 		.select({ passwordHash: users.passwordHash })
 		.from(users)
 		.where(eq(users.id, userId));
-	return user?.passwordHash ? 'password' : null;
+	if (!user?.passwordHash) return null;
+	return (await isTotpEnabled(db, userId)) ? 'password_totp' : 'password';
 }
 
-export function sealPendingLink(pending: Omit<PendingLink, 'expiresAt'>, now = Date.now()): string {
+// A new pending link for the account, replacing any earlier one, as the
+// sealed cookie value.
+export async function startPendingLink(
+	db: Database,
+	link: Omit<PendingLink, 'token' | 'expiresAt'>,
+	now = Date.now()
+): Promise<string> {
+	await revokeTokens(db, link.userId, 'oidc_link');
+	const token = await issueToken(db, link.userId, 'oidc_link', OIDC_PENDING_LINK_TTL_MS / 60_000);
 	return encryptSecret(
-		JSON.stringify({ k: PENDING_LINK_KIND, ...pending, expiresAt: now + OIDC_PENDING_LINK_TTL_MS })
+		JSON.stringify({
+			k: PENDING_LINK_KIND,
+			...link,
+			token,
+			expiresAt: now + OIDC_PENDING_LINK_TTL_MS
+		})
 	);
 }
 
 // The pending link in a cookie, or null when it is missing, tampered with,
-// malformed, or past its ten minutes.
+// malformed, or past its ten minutes. Whether its token is still live is
+// pendingLinkLive's question.
 export function openPendingLink(sealed: string | undefined, now = Date.now()): PendingLink | null {
 	if (!sealed) return null;
 	let value: unknown;
@@ -1385,52 +1420,100 @@ export function openPendingLink(sealed: string | undefined, now = Date.now()): P
 	if (typeof value !== 'object' || value === null) return null;
 	const v = value as Record<string, unknown>;
 	if (v.k !== PENDING_LINK_KIND) return null;
-	for (const key of ['userId', 'issuer', 'subject', 'email'] as const) {
+	for (const key of ['token', 'userId', 'issuer', 'subject', 'email'] as const) {
 		if (typeof v[key] !== 'string' || !v[key]) return null;
 	}
-	if (v.factor !== 'totp' && v.factor !== 'password') return null;
 	if (typeof v.expiresAt !== 'number' || !(now <= v.expiresAt)) return null;
 	return {
+		token: v.token as string,
 		userId: v.userId as string,
 		issuer: v.issuer as string,
 		subject: v.subject as string,
 		email: v.email as string,
-		factor: v.factor,
 		expiresAt: v.expiresAt
 	};
 }
 
-// Whether the answer on the confirm step is right: a two-factor code (single
-// use, as at sign-in) or the account's password.
-export async function checkLinkFactor(
+function pendingTokenIs(pending: Pick<PendingLink, 'token' | 'userId'>) {
+	return and(
+		eq(authTokens.tokenHash, hashToken(pending.token)),
+		eq(authTokens.kind, 'oidc_link'),
+		eq(authTokens.userId, pending.userId),
+		isNull(authTokens.consumedAt),
+		gt(authTokens.expiresAt, sql`now()`)
+	);
+}
+
+// Whether the pending link's token is unused, unexpired and not spent by
+// wrong answers or a newer pending link.
+export async function pendingLinkLive(
 	db: Database,
-	pending: Pick<PendingLink, 'userId' | 'factor'>,
-	answer: string
+	pending: Pick<PendingLink, 'token' | 'userId'>
 ): Promise<boolean> {
-	if (pending.factor === 'totp') return await verifyUserTotp(db, pending.userId, answer);
+	const [row] = await db
+		.select({ id: authTokens.id })
+		.from(authTokens)
+		.where(pendingTokenIs(pending));
+	return Boolean(row);
+}
+
+// Whether the answers on the confirm step are right. The code is only tried
+// once the password is right, so a wrong password spends no code.
+export async function checkLinkAnswer(
+	db: Database,
+	userId: string,
+	factor: LinkFactor,
+	answer: { password: string; code: string }
+): Promise<boolean> {
 	const [user] = await db
 		.select({ passwordHash: users.passwordHash })
 		.from(users)
-		.where(eq(users.id, pending.userId));
+		.where(eq(users.id, userId));
 	if (!user?.passwordHash) {
-		await verifyPassword(DUMMY_HASH, answer);
+		await verifyPassword(DUMMY_HASH, answer.password);
 		return false;
 	}
-	return await verifyPassword(user.passwordHash, answer);
+	if (!(await verifyPassword(user.passwordHash, answer.password))) return false;
+	if (factor === 'password') return true;
+	return await verifyUserTotp(db, userId, answer.code);
+}
+
+// Counts a wrong answer against the pending link. Returns how many it now
+// has, and spent: true once it has reached OIDC_LINK_ATTEMPT_LIMIT (or was
+// already spent), when it no longer links.
+export async function recordFailedLinkAttempt(
+	db: Database,
+	pending: Pick<PendingLink, 'token' | 'userId'>
+): Promise<{ attempts: number; spent: boolean }> {
+	const [row] = await db
+		.update(authTokens)
+		.set({
+			failedAttempts: sql`${authTokens.failedAttempts} + 1`,
+			consumedAt: sql`case when ${authTokens.failedAttempts} + 1 >= ${OIDC_LINK_ATTEMPT_LIMIT} then now() else null end`
+		})
+		.where(pendingTokenIs(pending))
+		.returning({ attempts: authTokens.failedAttempts });
+	if (!row) return { attempts: OIDC_LINK_ATTEMPT_LIMIT, spent: true };
+	return { attempts: row.attempts, spent: row.attempts >= OIDC_LINK_ATTEMPT_LIMIT };
 }
 
 export type ConfirmLinkResult =
 	| LinkResult
-	// The account's email changed since the provider sign-in.
+	// The pending link was used, spent or replaced in the meantime.
+	| { ok: false; reason: 'expired' }
+	// The account's email, or what it confirms with, changed since the
+	// provider sign-in or the answer was checked.
 	| { ok: false; reason: 'changed' }
 	| { ok: false; reason: Exclude<CredentialResult['status'], 'ok'> };
 
-// Links the pending identity once its answer checked out, with the account's
-// row locked: only while the account still has the email the provider
-// matched and could sign in now.
+// Links the pending identity once the answers for `factor` checked out, with
+// the account's row locked: only while the account still has the email the
+// provider matched, could sign in now, and still confirms with `factor`. The
+// token is spent in the same transaction, so a link is made once.
 export async function confirmPendingLink(
 	db: Database,
-	pending: PendingLink
+	pending: PendingLink,
+	factor: LinkFactor
 ): Promise<ConfirmLinkResult> {
 	try {
 		return await db.transaction(async (tx): Promise<ConfirmLinkResult> => {
@@ -1442,6 +1525,15 @@ export async function confirmPendingLink(
 			if (!user || user.email !== pending.email) return { ok: false, reason: 'changed' };
 			const gate = gateAccount(user);
 			if (gate.status !== 'ok') return { ok: false, reason: gate.status };
+			if ((await linkConfirmFactor(tx, user.id)) !== factor) {
+				return { ok: false, reason: 'changed' };
+			}
+			const [spent] = await tx
+				.update(authTokens)
+				.set({ consumedAt: sql`now()` })
+				.where(pendingTokenIs(pending))
+				.returning({ id: authTokens.id });
+			if (!spent) return { ok: false, reason: 'expired' };
 			const result = await linkIdentity(tx, user.id, pending);
 			if (!result.ok) throw new EmailLinkRefused(user.id, result.reason);
 			return result;
@@ -1664,6 +1756,7 @@ export type OidcErrorCode =
 	| 'invite_only'
 	| 'no_email'
 	| 'email_unverified'
+	| 'link_locked'
 	| keyof typeof ACCOUNT_GATE_MESSAGES;
 
 export function oidcErrorMessage(code: string | null, providerName: string): string | null {
@@ -1686,6 +1779,8 @@ export function oidcErrorMessage(code: string | null, providerName: string): str
 			return `No account here is connected to that ${providerName} account, and new accounts need an invite code. Sign up with your invite code first, then connect ${providerName} from Account > Security. If you already have an account, sign in another way and connect it there.`;
 		case 'email_unverified':
 			return `${providerName} has not confirmed your email address, so no account could be made. Confirm your email address at ${providerName} and try again, or create an account with a password and connect ${providerName} from Account > Security afterwards.`;
+		case 'link_locked':
+			return `Too many wrong answers, so ${providerName} was not connected. Sign in another way, then connect ${providerName} from Account > Security.`;
 		case 'no_email':
 			return `${providerName} did not share an email address, so no account could be made. Allow it to share your email address and try again.`;
 		case 'unverified':

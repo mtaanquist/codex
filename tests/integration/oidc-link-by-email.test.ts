@@ -260,7 +260,7 @@ describe('with the setting on', () => {
 		expect(await sessionCount(userId)).toBe(0);
 	});
 
-	it('does not link an account with two-factor on, and asks for its code (#2155)', async () => {
+	it('does not link an account with two-factor on, and asks for its password and code (#2155)', async () => {
 		const userId = await makeUser('writer@example.com');
 		const begin = await beginEnrollment(db, userId, 'writer@example.com');
 		if (!begin.ok) throw new Error('enrolment refused');
@@ -286,6 +286,25 @@ describe('with the setting on', () => {
 	it('leaves an admin account with no password or two-factor to connect by hand', async () => {
 		const userId = await makeUser('writer@example.com', { role: 'admin', passwordHash: null });
 		await expectNotLinked(await signIn(verified()), userId);
+	});
+
+	it('leaves a two-factor account with no password to connect by hand', async () => {
+		const userId = await makeUser('writer@example.com', { passwordHash: null });
+		const begin = await beginEnrollment(db, userId, 'writer@example.com');
+		if (!begin.ok) throw new Error('enrolment refused');
+		await confirmEnrollment(db, userId, totpCode(begin.secret));
+		await expectNotLinked(await signIn(verified()), userId);
+	});
+
+	it('does not ask an admin to confirm a link it cannot make', async () => {
+		const userId = await makeUser('writer@example.com', { role: 'admin' });
+		await db.insert(userIdentities).values({ userId, issuer: provider.issuer, subject: 'old-sub' });
+		const result = await signIn(verified('writer@example.com', 'new-sub'));
+		expect(result.location).toBe('/login?oidc_error=unknown');
+		expect(result.jar.get(oidc.OIDC_PENDING_LINK_COOKIE)).toBeUndefined();
+		expect(
+			logs.some((l) => l.includes('oidc.email_link_skipped') && l.includes('already_linked'))
+		).toBe(true);
 	});
 
 	it('does not link a second identity from the same provider', async () => {

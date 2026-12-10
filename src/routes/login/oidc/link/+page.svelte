@@ -14,9 +14,9 @@
 	<form method="POST">
 		<p class="auth-lede">
 			An account here already uses {data.email}.
-			{#if data.factor === 'totp'}
-				To connect {data.providerName} to it and sign in, enter the 6-digit code from your authenticator
-				app.
+			{#if data.factor === 'password_totp'}
+				To connect {data.providerName} to it and sign in, enter the password for that account and the
+				6-digit code from your authenticator app.
 			{:else}
 				To connect {data.providerName} to it and sign in, enter the password for that account.
 			{/if}
@@ -24,7 +24,18 @@
 		{#if form?.message}
 			<p class="form-error" role="alert">{form.message}</p>
 		{/if}
-		{#if data.factor === 'totp'}
+		<div class="field">
+			<label for="link-password">Password</label>
+			<input
+				id="link-password"
+				class="input"
+				type="password"
+				name="password"
+				autocomplete="current-password"
+				required
+			/>
+		</div>
+		{#if data.factor === 'password_totp'}
 			<div class="field">
 				<label for="link-code">Authentication code</label>
 				<input
@@ -36,18 +47,6 @@
 					pattern="[0-9]*"
 					maxlength="6"
 					autocomplete="one-time-code"
-					required
-				/>
-			</div>
-		{:else}
-			<div class="field">
-				<label for="link-password">Password</label>
-				<input
-					id="link-password"
-					class="input"
-					type="password"
-					name="password"
-					autocomplete="current-password"
 					required
 				/>
 			</div>

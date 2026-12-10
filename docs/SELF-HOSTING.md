@@ -549,17 +549,20 @@ Signing out of Codex signs the person out of the provider only with
   not apply, since no account is made.
 - **Admin accounts and accounts with two-factor on are asked to confirm.**
   Their first sign-in through the provider stops at a page that asks for the
-  account's Codex authenticator code (when two-factor is on) or, for an admin
-  without two-factor, the account's password. The right answer connects the
-  provider and signs the person in, the same as connecting it from Account >
-  Security: nothing else is signed out and no email is sent. The app logs
+  account's Codex password, and its authenticator code as well when
+  two-factor is on. The right answers connect the provider and sign the
+  person in, as connecting it from Account > Security does: nothing else is
+  signed out. When mail is set up, the owner gets an email saying the provider
+  was connected. Five wrong answers end the attempt for good: the person has
+  to sign in another way, and the owner gets an email saying someone tried.
+  Attempts also count against the sign-in form's limits, and the page works
+  for ten minutes after the provider sign-in. The app logs
   `oidc.link_confirm_asked`, then `oidc.linked` with `"via":"confirm"`, or
-  `oidc.link_confirm_failed` with a reason. Attempts count against the same
-  limits as the sign-in form and the authenticator code step, and the page
-  works for ten minutes after the provider sign-in. An admin account with
-  neither two-factor nor a password (passkeys only) still connects by hand.
-  Only the admin role and two-factor make an account confirm: passkeys and
-  the moderator role do not.
+  `oidc.link_confirm_failed` with a reason (`oidc.link_confirm_locked` at the
+  fifth wrong answer). An account with no password (passkeys only, or made
+  through a provider) still connects by hand, as does one that already has an
+  identity at this provider. Only the admin role and two-factor make an
+  account confirm: passkeys and the moderator role do not.
 - **Turn `OIDC_LINK_BY_EMAIL` on only with a provider where people cannot set a
   verified address they do not own**, such as a directory you run yourself.
   Connecting this way skips the account's Codex password and two-factor, so

@@ -24,14 +24,18 @@ that navigates there, through a one-minute cookie holding the issuer, which
 the page checks against the configured provider again. Back-channel logout is
 unchanged. With `OIDC_LINK_BY_EMAIL` on, an admin or two-factor account that
 matches now gets a confirm step (`/login/oidc/link`) instead of "sign in
-another way, then connect": a sealed ten-minute pending link, the
-authenticator code (or an admin's password), the existing `totp:<user>` and
-`login:<email>` budgets (their limits moved next to the code they guard so
-the step shares them), then a link under the account row lock and a sign-in.
-It counts as a manual connect, so nothing else is signed out and no email is
-sent, unlike the automatic link. Recovery codes are not taken on this step;
-someone without their app signs in another way and connects later.
-Passkey-only admins keep the old message.
+another way, then connect". After review it asks for the password, and the
+code as well with two-factor on, since the code alone plus a provider
+account that vouches for the email was too little; accounts with no password
+keep the old message. The pending link is a single-use `oidc_link` row in
+`auth_tokens` named by a sealed cookie, with a lifetime cap of five wrong
+answers counted in the row (so a replayed cookie cannot reset it, unlike the
+in-memory rate limits), an email to the owner at the cap, and the factor
+derived from the account on each request and again under the row lock. A
+confirmed link emails the owner, with wording that says nothing else was
+signed out. The identity checks now run before the exclusion, so a link that
+cannot be made is never asked for. Recovery codes are not taken on this
+step.
 
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into

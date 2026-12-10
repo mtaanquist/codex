@@ -56,12 +56,15 @@ afterwards.
 
 On those sites, an administrator account or an account with two-factor
 authentication turned on is not connected straight away. After you sign in
-at the provider, a page asks for the 6-digit code from your authenticator app
-(or, for an administrator account without two-factor authentication, your
-password). Enter it and select "Connect and sign in": the provider is
-connected and you are signed in, and nothing else is signed out. If you cannot
-use your app, select "Sign in another way" and connect the provider from the
-Security page later. If the sign-in page says no account is connected, connect
+at the provider, a page asks for your Codex password, and the 6-digit code
+from your authenticator app if you use two-factor authentication. Enter them
+and select "Connect and sign in": the provider is connected, you are signed
+in, nothing else is signed out, and if this site sends email you get one
+saying the provider was connected. After five wrong tries the page stops
+working and you get an email about it; sign in another way and connect the
+provider from the Security page. If you have no password or cannot use your
+app, select "Sign in another way" and connect the provider from the Security
+page later. If the sign-in page says no account is connected, connect
 from the Security page too.
 
 ## Disconnect the provider
