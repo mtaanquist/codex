@@ -650,7 +650,7 @@
 	<div class="editor-scroll review-scroll">
 		<div class="review-doc" bind:this={docEl}>
 			{#if conflict}
-				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} />
+				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} {paused} />
 			{:else if kept !== null}
 				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
 			{/if}

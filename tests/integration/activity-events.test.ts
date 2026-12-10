@@ -652,6 +652,57 @@ describe('the log', () => {
 		expect(await events(ownerId)).toHaveLength(1);
 	});
 
+	it('shows a run of accepted edits by one source on one item as one row', async () => {
+		const minute = 60 * 1000;
+		const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * minute);
+		const edit = {
+			ownerId,
+			action: 'edited' as const,
+			itemKind: 'scene' as const,
+			title: 'Dockside'
+		};
+		await db.insert(activityEvents).values([
+			// An earlier pass, more than 10 minutes before the next.
+			{ ...edit, itemId: sceneId, actor: 'reviewer', actorName: 'Robin', createdAt: at(60) },
+			{ ...edit, itemId: sceneId, actor: 'reviewer', actorName: 'Robin', createdAt: at(58) },
+			// A pass of three, each within minutes of the last.
+			{ ...edit, itemId: sceneId, actor: 'reviewer', actorName: 'Robin', createdAt: at(30) },
+			{ ...edit, itemId: sceneId, actor: 'reviewer', actorName: 'Robin', createdAt: at(22) },
+			{ ...edit, itemId: sceneId, actor: 'reviewer', actorName: 'Robin', createdAt: at(15) },
+			// Another reviewer, another item, and another action stay apart.
+			{ ...edit, itemId: sceneId, actor: 'reviewer', actorName: 'Sam', createdAt: at(20) },
+			{ ...edit, itemId: secondSceneId, actor: 'reviewer', actorName: 'Robin', createdAt: at(19) },
+			{
+				...edit,
+				itemId: sceneId,
+				actor: 'writer',
+				action: 'renamed',
+				previousTitle: 'A',
+				createdAt: at(18)
+			},
+			{
+				...edit,
+				itemId: sceneId,
+				actor: 'writer',
+				action: 'renamed',
+				previousTitle: 'B',
+				createdAt: at(17)
+			}
+		]);
+		const rows = await events();
+		expect(
+			rows.map((row) => [row.action, row.actorName, row.itemId === sceneId, row.count])
+		).toEqual([
+			['edited', 'Robin', true, 3],
+			['renamed', null, true, 1],
+			['renamed', null, true, 1],
+			['edited', 'Robin', false, 1],
+			['edited', 'Sam', true, 1],
+			['edited', 'Robin', true, 2]
+		]);
+		expect(rows[0].createdAt.getTime()).toBeGreaterThan(at(16).getTime());
+	});
+
 	it('sweeps events older than 90 days and does not show them meanwhile', async () => {
 		const base = {
 			actor: 'writer' as const,

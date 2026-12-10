@@ -137,11 +137,14 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 				)
 			)
 		);
+		await tx.delete(notes).where(eq(notes.storyId, storyId));
+		// After the rows: the notes are not locked above, so a save that held
+		// one when the delete reached it may have kept a refused edit as it
+		// committed. (The scenes are locked, so theirs are all in place.)
 		await deleteRefusedEdits(
 			tx,
 			noteRows.map((row) => row.id)
 		);
-		await tx.delete(notes).where(eq(notes.storyId, storyId));
 	}
 
 	// Saved speech audio is queued for the object sweep before its scenes go.

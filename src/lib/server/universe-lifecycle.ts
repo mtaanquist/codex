@@ -269,8 +269,10 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, noteIds)));
-		await deleteRefusedEdits(tx, noteIds);
 		await tx.delete(notes).where(eq(notes.universeId, universeId));
+		// After the rows: a save that held a note when the delete reached it
+		// may have kept a refused edit as it committed.
+		await deleteRefusedEdits(tx, noteIds);
 	}
 
 	// Entity history is polymorphic (no FK), so it goes by the entity ids.
@@ -285,7 +287,6 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 	}
 	if (entityIds.length > 0) {
 		await tx.delete(revisions).where(inArray(revisions.entityId, entityIds));
-		await deleteRefusedEdits(tx, entityIds);
 	}
 
 	// Gallery rows point at the entities and their images; the images
@@ -298,6 +299,8 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		const table = entityTable(type);
 		await tx.delete(table).where(eq(table.universeId, universeId));
 	}
+	// After the rows, as for notes above.
+	await deleteRefusedEdits(tx, entityIds);
 	await tx.delete(entityCategories).where(eq(entityCategories.universeId, universeId));
 	// The 30 days start now, even over an earlier mark: that mark may be stale
 	// (a run that saw the image in use again would only clear it later).

@@ -125,6 +125,8 @@ export type ActivityEventText = {
 	actorName: string | null;
 	previousTitle: string | null;
 	destination: string | null;
+	// Accepted edits shown as one row.
+	count?: number;
 };
 
 // What happened to the item, as a sentence that follows its name.
@@ -132,7 +134,9 @@ export function eventSentence(event: ActivityEventText): string {
 	const by = actorLabel(event.actor, event.actorName);
 	switch (event.action) {
 		case 'edited':
-			return `Changed by ${by}. You accepted the change.`;
+			return event.count && event.count > 1
+				? `Changed by ${by} ${event.count} times. You accepted the changes.`
+				: `Changed by ${by}. You accepted the change.`;
 		case 'drafted':
 			return `Drafted by ${by}. You kept the draft.`;
 		case 'created':

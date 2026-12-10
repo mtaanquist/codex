@@ -51,7 +51,13 @@
 	const busy = $derived(uploading || reordering || removing);
 	let announcement = $state('');
 	let list = $state<HTMLUListElement>();
-	let error = $state<string | null>(null);
+	// A refused upload, move or removal, and a caption or description save
+	// that failed, are kept apart: a list change must not hide a save that is
+	// still failing. Both show when both apply.
+	let actionError = $state<string | null>(null);
+	let saveError = $state<string | null>(null);
+	const error = $derived([actionError, saveError].filter(Boolean).join(' ') || null);
+	let addButton = $state<HTMLButtonElement>();
 	let viewing = $state<Image | null>(null);
 	let fileInput = $state<HTMLInputElement>();
 
@@ -66,8 +72,8 @@
 		debounceMs: 800,
 		onStatus: (status) => {
 			onStatus?.(status);
-			if (status === 'error') error = saveProblem;
-			else if (status === 'saved' && error === saveProblem) error = null;
+			if (status === 'error') saveError = saveProblem;
+			else if (status === 'saved') saveError = null;
 		},
 		save: async (opts) => {
 			try {
@@ -94,7 +100,7 @@
 		const files = [...(input.files ?? [])];
 		input.value = '';
 		if (files.length === 0) return;
-		error = null;
+		actionError = null;
 		uploading = true;
 		try {
 			for (const file of files) {
@@ -106,7 +112,7 @@
 					'Could not upload the image. Try again.'
 				);
 				if (!result.ok) {
-					error = result.message;
+					actionError = result.message;
 					break;
 				}
 				images.push({ id: result.id, caption: '', descriptionMd: '' });
@@ -124,7 +130,7 @@
 		const previous = images;
 		const name = label(moved, index);
 		images = next;
-		error = null;
+		actionError = null;
 		announcement = '';
 		reordering = true;
 		try {
@@ -137,7 +143,7 @@
 				announcement = `${name} moved to place ${index + by + 1} of ${next.length}.`;
 			} else {
 				images = previous;
-				error = result.message;
+				actionError = result.message;
 			}
 		} finally {
 			reordering = false;
@@ -158,12 +164,15 @@
 			danger: true
 		});
 		if (!ok) return;
-		error = null;
+		actionError = null;
+		announcement = '';
 		removing = true;
+		const index = images.findIndex((other) => other.id === image.id);
+		const name = label(image, index);
 		try {
 			const result = await del(`${base}/${image.id}`, 'Could not remove the image. Try again.');
 			if (!result.ok) {
-				error = result.message;
+				actionError = result.message;
 				return;
 			}
 		} finally {
@@ -172,7 +181,16 @@
 		texts.forget(image.id);
 		images = images.filter((other) => other.id !== image.id);
 		// A failed save of this image's caption has nothing left to retry.
-		if (!texts.waiting()) autosave.discard();
+		if (!texts.waiting()) {
+			autosave.discard();
+			saveError = null;
+		}
+		announcement = `${name} removed. ${images.length} ${images.length === 1 ? 'image' : 'images'} left.`;
+		// Focus goes to the Remove button of the image that took its place, or
+		// the one before it, or the add button when the gallery is now empty.
+		await tick();
+		const buttons = list?.querySelectorAll<HTMLButtonElement>('[data-remove]');
+		(buttons?.[Math.min(index, buttons.length - 1)] ?? addButton)?.focus();
 	}
 
 	const src = (image: Image) => resolve('/assets/[id=uuid]', { id: image.id });
@@ -244,6 +262,7 @@
 						<button
 							type="button"
 							class="btn btn-ghost btn-sm danger"
+							data-remove
 							aria-label="Remove {label(image, index)}"
 							disabled={busy}
 							onclick={() => remove(image)}
@@ -272,6 +291,7 @@
 		onchange={addImages}
 	/>
 	<button
+		bind:this={addButton}
 		type="button"
 		class="chip dashed"
 		disabled={busy}

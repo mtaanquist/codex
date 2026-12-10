@@ -47,6 +47,7 @@
 				const active = document.activeElement;
 				if (active && active !== document.body) return;
 				const next =
+					container.querySelector<HTMLElement>('.revision-banner .btn-primary:not(:disabled)') ??
 					container.querySelector<HTMLElement>('.revision-banner button:not(:disabled)') ??
 					container.querySelector<HTMLElement>('.cm-content');
 				next?.focus();

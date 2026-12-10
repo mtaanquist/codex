@@ -261,8 +261,9 @@ export async function deleteNote(db: Database, noteId: string, userId: string): 
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), eq(revisions.entityId, noteId)));
-		await deleteRefusedEdits(tx, [noteId]);
 		await tx.delete(notes).where(eq(notes.id, noteId));
+		// After the row, so a refused edit kept by a save that held it is caught.
+		await deleteRefusedEdits(tx, [noteId]);
 	});
 	return true;
 }

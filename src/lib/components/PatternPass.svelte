@@ -281,8 +281,13 @@
 			{/if}
 		{/snippet}
 
-		{#snippet discussButton(edit: ReviewSuggestion)}
-			<button class="btn btn-sm btn-ghost" type="button" onclick={() => discuss(edit.id)}>
+		{#snippet discussButton(edit: ReviewSuggestion, tight = false)}
+			<button
+				class="btn btn-sm btn-ghost"
+				class:btn-tight={tight}
+				type="button"
+				onclick={() => discuss(edit.id)}
+			>
 				Discuss
 			</button>
 		{/snippet}
@@ -449,9 +454,9 @@
 									</button>
 								{/if}
 							{/if}
-							{#if canDiscuss(step) && !hasTalk(step)}{@render discussButton(step)}{/if}
+							{#if canDiscuss(step) && !hasTalk(step)}{@render discussButton(step, true)}{/if}
 							<button
-								class="btn btn-sm btn-ghost pp-skip"
+								class="btn btn-sm btn-ghost btn-tight pp-skip"
 								type="button"
 								disabled={busy}
 								onclick={() => onSkip(step!.id)}
@@ -524,9 +529,6 @@
 	/* Skip sits apart from the buttons that apply the change. */
 	.pp-skip {
 		margin-left: auto;
-	}
-	.pp-step-actions :global(.btn-ghost) {
-		padding: 0 8px;
 	}
 	/* Stop and the count take equal side columns so the title sits centred
 	   between them, clear of both. */
