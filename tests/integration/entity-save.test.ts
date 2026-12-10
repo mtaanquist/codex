@@ -9,6 +9,7 @@ import {
 	characterStoryNotes,
 	entityCategories,
 	loreEntries,
+	loreStoryNotes,
 	places,
 	revisions,
 	stories,
@@ -329,7 +330,7 @@ describe('saveEntity conflict check', () => {
 			.from(revisions)
 			.where(eq(revisions.entityId, ids[kind]))
 			.orderBy(asc(revisions.createdAt));
-		const kept = rows.at(-2)!;
+		const kept = rows.at(-1)!;
 		expect(kept).toMatchObject({
 			bodyMd: 'Typed here.',
 			reason: 'checkpoint',
@@ -339,8 +340,8 @@ describe('saveEntity conflict check', () => {
 			name: 'Alys',
 			storyNotes: { storyId, storyTitle: 'S', notesMd: 'Notes typed here.' }
 		});
-		// History still ends on the stored entry, which is unchanged.
-		expect(rows.at(-1)).toMatchObject({ bodyMd: 'Newer.', reason: 'autosave' });
+		// The stored entry is in History too, and unchanged.
+		expect(rows.at(-2)).toMatchObject({ bodyMd: 'Newer.', reason: 'autosave' });
 		const [character] = await db.select().from(characters).where(eq(characters.id, ids[kind]));
 		expect(character).toMatchObject({ name: 'Alice', bodyMd: 'Newer.' });
 
@@ -354,6 +355,63 @@ describe('saveEntity conflict check', () => {
 			.from(characterStoryNotes)
 			.where(eq(characterStoryNotes.characterId, ids[kind]));
 		expect(notes.notesMd).toBe('Notes typed here.');
+		// The notes the restore replaced (none here) were kept first.
+		const [before] = await db
+			.select()
+			.from(revisions)
+			.where(and(eq(revisions.entityId, ids[kind]), eq(revisions.label, 'Before restore')));
+		expect(before.snapshot?.storyNotes).toEqual({ storyId, storyTitle: 'S', notesMd: '' });
+	});
+
+	it('keeps the story notes a restore replaces, unless they already match', async () => {
+		const kind = 'lore';
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			...opened(kind),
+			storyNotesMd: 'First notes.',
+			storyId
+		});
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			...opened(kind),
+			bodyMd: 'Typed here.',
+			storyNotesMd: 'Refused notes.',
+			baseHashes: [hashOf(opened(kind))],
+			storyId
+		});
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			...opened(kind),
+			storyNotesMd: 'Notes written since.',
+			storyId
+		});
+		const [kept] = await db
+			.select()
+			.from(revisions)
+			.where(
+				and(
+					eq(revisions.entityId, ids[kind]),
+					eq(revisions.label, 'Not saved: changed in another window')
+				)
+			);
+		await restoreRevision(db, ownerId, kept.id, 'lore_entry', ids[kind]);
+		const [before] = await db
+			.select()
+			.from(revisions)
+			.where(and(eq(revisions.entityId, ids[kind]), eq(revisions.label, 'Before restore')));
+		expect(before.snapshot?.storyNotes?.notesMd).toBe('Notes written since.');
+		// Restoring that entry brings them back, and keeps the refused ones.
+		await restoreRevision(db, ownerId, before.id, 'lore_entry', ids[kind]);
+		const [notes] = await db
+			.select()
+			.from(loreStoryNotes)
+			.where(eq(loreStoryNotes.loreEntryId, ids[kind]));
+		expect(notes.notesMd).toBe('Notes written since.');
+		const befores = await db
+			.select()
+			.from(revisions)
+			.where(and(eq(revisions.entityId, ids[kind]), eq(revisions.label, 'Before restore')));
+		expect(befores.map((row) => row.snapshot?.storyNotes?.notesMd).sort()).toEqual([
+			'Notes written since.',
+			'Refused notes.'
+		]);
 	});
 
 	it('keeps the replaced story notes in History when the writer keeps their own', async () => {

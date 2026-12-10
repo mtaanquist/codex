@@ -30,7 +30,7 @@ import {
 	type EntityType
 } from './entity-lookups.ts';
 import { remapMarkerAnchors } from './markers.ts';
-import { upsertStoryNotes } from './entity-story-notes.ts';
+import { readStoryNotes, upsertStoryNotes } from './entity-story-notes.ts';
 import { noteIsLive, storyIsLive } from './universe-scope.ts';
 import type { ActionFailure } from './action-result.ts';
 
@@ -228,6 +228,17 @@ async function categoryNameById(db: Database, categoryId: string | null): Promis
 // of its History, so a differing title rides in the label.
 export const REFUSED_LABEL = 'Not saved: changed in another window';
 export const REPLACED_LABEL = 'Replaced from another window';
+// Kept before a restore replaces an entity's "In this book" notes.
+export const BEFORE_RESTORE_LABEL = 'Before restore';
+
+// A where-clause condition, for a revisions alias, that leaves out the refused
+// versions recordRefusedEdit keeps: they never were the item's text, so word
+// counts and activity read past them.
+export function notRefusedRevision(alias: string): SQL {
+	return sql.raw(
+		`not (${alias}.reason = 'checkpoint' and coalesce(${alias}.label, '') like '${REFUSED_LABEL}%')`
+	);
+}
 
 export function labelWithTitle(label: string, title: string | null): string {
 	return `${label} (${title ? `title "${title}"` : 'no title'})`;
@@ -236,11 +247,11 @@ export function labelWithTitle(label: string, title: string | null): string {
 /**
  * Keeps a version a save refused (the item changed in another window) in
  * History, without changing the item, so nothing the writer typed is lost
- * even if they leave the page. The entry sorts just before the newest one,
- * which is the stored text (recorded first if History does not end on it):
- * word counts read each day's last revision as the item's text. Saves refused
- * one after another update that same entry, and one already kept is not
- * kept again.
+ * even if they leave the page. The stored text is recorded first if History
+ * does not hold it yet, so the other window's version can be restored too.
+ * Word counts and the activity log skip these entries (notRefusedRevision).
+ * Every refused version gets its own entry, so one window's never replaces
+ * another's, but one already kept is not kept again: a retry adds nothing.
  */
 export async function recordRefusedEdit(
 	db: Database,
@@ -266,31 +277,37 @@ export async function recordRefusedEdit(
 				)
 			);
 		if (kept.some((row) => snapshotsEqual(row.snapshot ?? null, snapshot))) return;
-		await recordRevision(tx, entityType, entityId, stored.bodyMd, 'autosave', {
-			snapshot: stored.snapshot ?? null
-		});
-		const [newest, previous] = await tx
-			.select({ id: revisions.id, reason: revisions.reason, label: revisions.label })
+		// The stored text, unless History already ends on it (refused entries
+		// aside).
+		const [latest] = await tx
+			.select({
+				sameBody: sql<boolean>`${revisions.bodyMd} = ${stored.bodyMd}`,
+				snapshot: revisions.snapshot
+			})
 			.from(revisions)
-			.where(and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId)))
+			.where(
+				and(
+					eq(revisions.entityType, entityType),
+					eq(revisions.entityId, entityId),
+					notRefusedRevision('revisions')
+				)
+			)
 			.orderBy(desc(revisions.createdAt), desc(revisions.id))
-			.limit(2);
-		const values = {
-			bodyMd: refused.bodyMd,
-			wordCount: wordCount(refused.bodyMd),
-			snapshot,
-			label
-		};
-		if (previous?.reason === 'checkpoint' && previous.label?.startsWith(REFUSED_LABEL)) {
-			await tx.update(revisions).set(values).where(eq(revisions.id, previous.id));
-			return;
+			.limit(1);
+		if (!latest?.sameBody || !snapshotsEqual(latest.snapshot ?? null, stored.snapshot ?? null)) {
+			await recordRevision(tx, entityType, entityId, stored.bodyMd, 'autosave', {
+				snapshot: stored.snapshot ?? null
+			});
 		}
 		await tx.insert(revisions).values({
 			entityType,
 			entityId,
-			...values,
+			bodyMd: refused.bodyMd,
+			wordCount: wordCount(refused.bodyMd),
+			snapshot,
+			label,
 			reason: 'checkpoint',
-			createdAt: sql`(select created_at - interval '1 millisecond' from ${revisions} where id = ${newest.id})`
+			createdAt: sql`clock_timestamp()`
 		});
 	});
 }
@@ -671,6 +688,15 @@ export async function restoreRevision(
 				: null;
 		if (notesStory) {
 			await tx.execute(sql`select id from stories where id = ${notesStory.storyId} for key share`);
+			// The notes being replaced are not in the entity's usual History, so
+			// they are kept in an entry of their own first.
+			const current = await readStoryNotes(tx, entityType, entityId, notesStory.storyId);
+			if (current !== notesStory.notesMd) {
+				await recordRevision(tx, entityType, entityId, before.bodyMd, 'checkpoint', {
+					label: BEFORE_RESTORE_LABEL,
+					snapshot: { ...before.snapshot, storyNotes: { ...notesStory, notesMd: current } }
+				});
+			}
 		}
 		const table = entityTable(entityType);
 		await tx

@@ -174,7 +174,14 @@ describe('saveNote conflict check', () => {
 		).toEqual({ ok: true });
 	});
 
-	it('keeps a refused version in History, once, before the stored text', async () => {
+	const history = async (id: string) =>
+		await db
+			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason, label: revisions.label })
+			.from(revisions)
+			.where(eq(revisions.entityId, id))
+			.orderBy(asc(revisions.createdAt));
+
+	it('keeps each refused version in History, a retry once', async () => {
 		const id = await createStoryNote(db, ownerId, universeId, storyId);
 		await saveNote(db, id, ownerId, { title: 'Plan', bodyMd: 'Newer.' });
 		const refuse = (bodyMd: string) =>
@@ -184,24 +191,39 @@ describe('saveNote conflict check', () => {
 				baseHashes: [base(null, '')]
 			});
 		expect(await refuse('Typed here.')).toMatchObject({ ok: false });
-		// A retry, then more typing in the same window: one entry, kept current.
 		await refuse('Typed here.');
 		await refuse('Typed here, and more.');
-		const rows = await db
-			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason, label: revisions.label })
-			.from(revisions)
-			.where(eq(revisions.entityId, id))
-			.orderBy(asc(revisions.createdAt));
-		expect(rows).toEqual([
-			{
-				bodyMd: 'Typed here, and more.',
-				reason: 'checkpoint',
-				label: 'Not saved: changed in another window (title "Old plan")'
-			},
-			{ bodyMd: 'Newer.', reason: 'autosave', label: null }
+		const label = 'Not saved: changed in another window (title "Old plan")';
+		expect(await history(id)).toEqual([
+			{ bodyMd: 'Newer.', reason: 'autosave', label: null },
+			{ bodyMd: 'Typed here.', reason: 'checkpoint', label },
+			{ bodyMd: 'Typed here, and more.', reason: 'checkpoint', label }
 		]);
 		// The note itself is untouched.
 		expect(await getNote(db, id, ownerId)).toMatchObject({ title: 'Plan', bodyMd: 'Newer.' });
+	});
+
+	it("never lets one window's refused version replace another's", async () => {
+		// B saves S2; A, still on the blank note, is refused with X.
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'S2',
+			baseHashes: [base(null, '')]
+		});
+		await saveNote(db, id, ownerId, { title: null, bodyMd: 'X', baseHashes: [base(null, '')] });
+		// A loads the newer version and carries on from it.
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'S2 then Y',
+			baseHashes: [base(null, 'S2')]
+		});
+		// B, still on S2, is refused with Z.
+		await saveNote(db, id, ownerId, { title: null, bodyMd: 'Z', baseHashes: [base(null, 'S2')] });
+		const refused = (await history(id))
+			.filter((row) => row.reason === 'checkpoint')
+			.map((row) => row.bodyMd);
+		expect(refused).toEqual(['X', 'Z']);
 	});
 
 	it('keeps the replaced text in History when the writer keeps their own version', async () => {

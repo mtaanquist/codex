@@ -454,12 +454,11 @@ describe('restoreDraftScene', () => {
 			.from(revisions)
 			.where(eq(revisions.entityId, sceneId))
 			.orderBy(asc(revisions.createdAt));
-		// The refused text is kept just before the stored one, which History
-		// still ends on.
+		// The refused text is kept in History too.
 		expect(history.map((row) => row.bodyMd)).toEqual([
 			'Halden left at dusk.',
-			'Halden left at dusk, late.',
-			'Halden left at dawn.'
+			'Halden left at dawn.',
+			'Halden left at dusk, late.'
 		]);
 	});
 

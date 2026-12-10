@@ -30,6 +30,9 @@ export type SceneSaver = {
 	// locally. Ignored when fromHash is not a text this editor saved, so a
 	// change from another window still reports as a conflict.
 	rebase: (bodyMd: string, fromHash: string) => void;
+	// Whether the writer changed the title in this window: it differs from the
+	// one this editor opened with or last saved.
+	titleEdited: (title: string | null) => boolean;
 	// Whether hash is a text this editor saved or may have saved, the same
 	// test rebase applies.
 	knows: (hash: string) => boolean;
@@ -154,6 +157,7 @@ export function createSceneSaver(
 			// A refusal caused by the accept itself is settled too.
 			onConflict(null);
 		},
+		titleEdited: (title) => storedTitle(title) !== savedTitle,
 		knows: bases.knows
 	};
 }

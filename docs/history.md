@@ -54,6 +54,18 @@ editor rebases on it only when it had saved the "before". An accepted detail
 suggestion with no label (only rows from before staging refused those) gets
 "Detail", so the editor's next save keeps it.
 
+Review round 2 of that branch: refused versions are now inserted, each its own
+History entry at the time of the refusal, never updated in place, since a
+refusal from another window could replace one that the banner said was kept
+(an identical one is still not added twice). Insights and the activity log
+skip them (`notRefusedRevision`), so they no longer need to sort before the
+stored text. Restoring an entity entry with story notes first keeps the notes
+it replaces as "Before restore". The review centre editor flushes before
+loading the newer version, guards leaving, and can put the edits back. Scene
+"Keep mine" takes the other window's title when this window did not change
+it. Entity saves wait while a suggestion accept is on its way, so the editor
+has rebased first.
+
 Entity galleries (2026-12-10, `feat/entity-gallery`, #2401). Every
 character, place and lore entry gets an ordered gallery of images, each with a
 caption and an optional markdown description. One join table,

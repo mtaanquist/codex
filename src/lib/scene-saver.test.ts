@@ -74,6 +74,22 @@ describe('createSceneSaver', () => {
 		expect(sent[0]).toMatchObject({ baseHashes: [textHash('newer')], overwrite: true });
 	});
 
+	it('tells a title changed in this window from the one it opened with or saved', async () => {
+		mockFetch([ok]);
+		const saver = createSceneSaver('s', 'a', () => {}, 'Gate');
+		expect(saver.titleEdited(' Gate ')).toBe(false);
+		expect(saver.titleEdited('Iron Gate')).toBe(true);
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'a' });
+		expect(saver.titleEdited('Iron Gate')).toBe(false);
+		// After Keep mine the other window's title is the one held, so an
+		// editor that takes it on sends no title and does not undo the rename.
+		saver.keepMine('b', 'Wooden Gate');
+		expect(saver.titleEdited('Wooden Gate')).toBe(false);
+		const sent = mockFetch([ok]);
+		await saver.save({ keepalive: false, title: 'Wooden Gate', bodyMd: 'a' });
+		expect('title' in sent[0]).toBe(false);
+	});
+
 	it('sends no title for an editor that does not edit it', async () => {
 		const sent = mockFetch([ok]);
 		await createSceneSaver('s', 'a', () => {}).save({ keepalive: false, bodyMd: 'ab' });

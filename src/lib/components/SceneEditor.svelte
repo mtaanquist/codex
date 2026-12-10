@@ -305,7 +305,12 @@
 
 	function keepMine() {
 		if (!conflict || leaving) return;
-		saver.keepMine(conflict.bodyMd, conflict.title);
+		// A title not changed here is not the writer's to keep: the other
+		// window's stands, so a rename made there is not undone.
+		const newer = conflict;
+		const titleEdited = saver.titleEdited(titleValue);
+		saver.keepMine(newer.bodyMd, newer.title);
+		if (!titleEdited) titleValue = newer.title ?? '';
 		markError = null;
 		void autosave.flush();
 	}

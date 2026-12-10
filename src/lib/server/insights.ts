@@ -8,6 +8,7 @@ import { dailyNetWords, dayAxis, streaks, type DailyWords } from '../insights';
 import type { WebLink } from '../relationship-web';
 import { WHITE_SPACE_CLASS } from './white-space';
 import { storyReadingOrder } from './series.ts';
+import { notRefusedRevision } from './revisions.ts';
 
 export type StoryProgress = {
 	id: string;
@@ -185,7 +186,7 @@ export async function writingActivity(
 				from scenes s
 				join stories st on st.id = s.story_id
 				join revisions r on r.entity_type = 'scene' and r.entity_id = s.id
-					and r.created_at >= ${bound}
+					and r.created_at >= ${bound} and ${notRefusedRevision('r')}
 				where s.deleted_at is null
 					and st.universe_id = ${universeId} and st.deleted_at is null${storyFilter}
 			) x
@@ -203,6 +204,7 @@ export async function writingActivity(
 			select rv.word_count, rv.body_md
 			from revisions rv
 			where rv.entity_type = 'scene' and rv.entity_id = s.id and rv.created_at < ${bound}
+				and ${notRefusedRevision('rv')}
 			order by rv.created_at desc
 			limit 1
 		) r
@@ -215,6 +217,7 @@ export async function writingActivity(
 		join scenes s on s.id = r.entity_id and s.deleted_at is null
 		join stories st on st.id = s.story_id
 		where r.entity_type = 'scene'
+			and ${notRefusedRevision('r')}
 			and st.universe_id = ${universeId}
 			and st.deleted_at is null
 			and r.created_at >= now() - interval '366 days'${storyFilter}

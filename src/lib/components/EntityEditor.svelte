@@ -268,33 +268,56 @@
 		}
 	}
 
+	// An accept on its way: saves wait for it, so the editor has rebased on the
+	// entry it leaves before saving over it, and its own accept never shows
+	// as a change made elsewhere.
+	let accepting: Promise<void> | null = null;
+
 	async function decideSuggestion(s: AssistantSuggestion, decision: 'accept' | 'reject') {
-		// Accepting changes the stored entry; this editor's saves land first.
-		if (decision === 'accept') await autosave.flush();
-		const response = await fetch(`/api/assistant/entity-suggestions/${s.id}`, {
+		if (decision === 'reject') {
+			const response = await postDecision(s, decision);
+			if (response.ok) suggestions = suggestions.filter((p) => p.id !== s.id);
+			else enrichNote = 'Could not update that suggestion.';
+			return;
+		}
+		// This editor's saves land first, then wait until the accept is done.
+		await autosave.flush();
+		const done = acceptSuggestion(s);
+		accepting = done;
+		try {
+			await done;
+		} finally {
+			if (accepting === done) accepting = null;
+		}
+	}
+
+	async function postDecision(s: AssistantSuggestion, decision: 'accept' | 'reject') {
+		return await fetch(`/api/assistant/entity-suggestions/${s.id}`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ decision })
 		});
-		if (!response.ok) {
+	}
+
+	async function acceptSuggestion(s: AssistantSuggestion) {
+		const response = await postDecision(s, 'accept').catch(() => null);
+		if (!response?.ok) {
 			enrichNote = 'Could not update that suggestion.';
 			return;
 		}
-		if (decision === 'accept') {
-			applyLocally(s);
-			// The entry as stored just before and after the accept. When this
-			// editor had saved the before, it builds on the after.
-			const answer = (await response.json().catch(() => null)) as {
-				before?: StoredFields;
-				after?: StoredFields;
-			} | null;
-			if (answer?.before && answer.after) {
-				const notesMd = saver.saved().storyNotesMd ?? '';
-				saver.rebase(
-					fieldsOf({ ...answer.before, storyNotesMd: notesMd }),
-					fieldsOf({ ...answer.after, storyNotesMd: notesMd })
-				);
-			}
+		applyLocally(s);
+		// The entry as stored just before and after the accept. When this
+		// editor had saved the before, it builds on the after.
+		const answer = (await response.json().catch(() => null)) as {
+			before?: StoredFields;
+			after?: StoredFields;
+		} | null;
+		if (answer?.before && answer.after) {
+			const notesMd = saver.saved().storyNotesMd ?? '';
+			saver.rebase(
+				fieldsOf({ ...answer.before, storyNotesMd: notesMd }),
+				fieldsOf({ ...answer.after, storyNotesMd: notesMd })
+			);
 		}
 		suggestions = suggestions.filter((p) => p.id !== s.id);
 	}
@@ -349,6 +372,7 @@
 		debounceMs: SAVE_DEBOUNCE_MS,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
+			if (accepting) await accepting;
 			if (!view) return;
 			const bodyMd = view.state.doc.toString();
 			await saver.save({ keepalive, fields: editorFields(bodyMd), body: savePayload(bodyMd) });

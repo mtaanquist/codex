@@ -100,12 +100,15 @@ describe('saveSceneBody', () => {
 			conflict: { bodyMd: 'Newer words from the desktop.', title: null }
 		});
 		expect((await stored()).bodyMd).toBe('Newer words from the desktop.');
-		// The newer text is still the latest revision.
+		// The newer text is in History, and the refused one is kept after it.
 		const rows = await history();
-		expect(rows.at(-1)?.bodyMd).toBe('Newer words from the desktop.');
+		expect(rows.slice(-2).map((row) => row.bodyMd)).toEqual([
+			'Newer words from the desktop.',
+			'The gate opened!'
+		]);
 	});
 
-	it('keeps a refused version in History before the stored text, once', async () => {
+	it('keeps a refused version in History, once, and the stored text with it', async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'Newer words from the desktop.' }));
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened!' }));
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened!' }));
@@ -115,17 +118,29 @@ describe('saveSceneBody', () => {
 			.where(eq(revisions.entityId, sceneId))
 			.orderBy(asc(revisions.createdAt));
 		expect(rows.slice(-2)).toEqual([
+			{ bodyMd: 'Newer words from the desktop.', reason: 'autosave', label: null },
 			{
 				bodyMd: 'The gate opened!',
 				reason: 'checkpoint',
 				label: 'Not saved: changed in another window'
-			},
-			{ bodyMd: 'Newer words from the desktop.', reason: 'autosave', label: null }
+			}
 		]);
 		expect(rows.filter((row) => row.reason === 'checkpoint')).toHaveLength(1);
 	});
 
-	it('records the stored text first when History does not end on it', async () => {
+	it("never lets one window's refused version replace another's", async () => {
+		const s2 = 'S2';
+		await saveSceneBody(db, sceneId, save({ bodyMd: s2 }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'X' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'S2 then Y', baseHashes: [textHash(s2)] }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Z', baseHashes: [textHash(s2)] }));
+		const refused = (await history())
+			.filter((row) => row.reason === 'checkpoint')
+			.map((row) => row.bodyMd);
+		expect(refused).toEqual(['X', 'Z']);
+	});
+
+	it('records the stored text too when History does not hold it', async () => {
 		// A scene made with text and never saved through the editor.
 		await saveSceneBody(
 			db,
@@ -133,8 +148,8 @@ describe('saveSceneBody', () => {
 			save({ bodyMd: 'Mine.', baseHashes: [textHash('something else')] })
 		);
 		expect(await history()).toEqual([
-			{ bodyMd: 'Mine.', reason: 'checkpoint' },
-			{ bodyMd: START, reason: 'autosave' }
+			{ bodyMd: START, reason: 'autosave' },
+			{ bodyMd: 'Mine.', reason: 'checkpoint' }
 		]);
 	});
 
