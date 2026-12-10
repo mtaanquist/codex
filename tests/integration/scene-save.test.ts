@@ -5,6 +5,7 @@ import { asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
+	refusedEdits,
 	revisions,
 	sceneMarkers,
 	scenes,
@@ -13,6 +14,7 @@ import {
 	users
 } from '../../src/lib/server/db/schema';
 import { saveSceneBody, type SceneSave } from '../../src/lib/server/scene-save';
+import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -39,6 +41,14 @@ function save(overrides: Partial<SceneSave>): SceneSave {
 async function stored() {
 	const [row] = await db.select().from(scenes).where(eq(scenes.id, sceneId));
 	return row;
+}
+
+async function kept() {
+	return await db
+		.select({ bodyMd: refusedEdits.bodyMd, title: refusedEdits.title })
+		.from(refusedEdits)
+		.where(eq(refusedEdits.entityId, sceneId))
+		.orderBy(asc(refusedEdits.createdAt));
 }
 
 async function history() {
@@ -71,7 +81,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-	await pool.query('truncate table revisions, scene_markers, scenes cascade');
+	await pool.query('truncate table revisions, refused_edits, scene_markers, scenes cascade');
 	const [scene] = await db
 		.insert(scenes)
 		.values({ storyId, globalPosition: 1, title: 'Gate', bodyMd: START })
@@ -100,9 +110,60 @@ describe('saveSceneBody', () => {
 			conflict: { bodyMd: 'Newer words from the desktop.', title: null }
 		});
 		expect((await stored()).bodyMd).toBe('Newer words from the desktop.');
-		// The newer text is still the latest revision.
-		const rows = await history();
-		expect(rows.at(-1)?.bodyMd).toBe('Newer words from the desktop.');
+		// History holds only the stored text; the refused one is kept apart.
+		expect((await history()).map((row) => row.bodyMd)).toEqual(['Newer words from the desktop.']);
+		expect(await kept()).toEqual([{ bodyMd: 'The gate opened!', title: '' }]);
+	});
+
+	it('keeps a refused version once however often it is retried', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Newer words from the desktop.' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened!' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened!' }));
+		expect(await kept()).toHaveLength(1);
+	});
+
+	it("never lets one window's refused version replace another's", async () => {
+		const s2 = 'S2';
+		await saveSceneBody(db, sceneId, save({ bodyMd: s2 }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'X' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'S2 then Y', baseHashes: [textHash(s2)] }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Z', baseHashes: [textHash(s2)] }));
+		expect((await kept()).map((row) => row.bodyMd)).toEqual(['X', 'Z']);
+	});
+
+	it('records an accepted save that matches a refused version', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Elsewhere.' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Mine.' }));
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Mine.', baseHashes: [textHash('Elsewhere.')] })
+		);
+		// History ends on it, though a refused copy of the same text is kept.
+		expect((await history()).at(-1)).toEqual({ bodyMd: 'Mine.', reason: 'autosave' });
+		expect(await kept()).toHaveLength(1);
+	});
+
+	it('restores a refused version, keeping the text it replaces', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Elsewhere.' }));
+		await saveSceneBody(db, sceneId, save({ title: 'Mine', bodyMd: 'Mine.' }));
+		const [row] = await db.select({ id: refusedEdits.id }).from(refusedEdits);
+		expect(await getHistoryEntry(db, ownerId, row.id, 'scene', sceneId)).toMatchObject({
+			bodyMd: 'Mine.',
+			label: 'title "Mine"',
+			refused: true
+		});
+		expect(await restoreRefusedEdit(db, ownerId, row.id)).toMatchObject({
+			ok: true,
+			sceneChanged: { storyId }
+		});
+		expect(await stored()).toMatchObject({ title: 'Mine', bodyMd: 'Mine.' });
+		expect(await history()).toEqual([
+			{ bodyMd: 'Elsewhere.', reason: 'autosave' },
+			{ bodyMd: 'Elsewhere.', reason: 'checkpoint' },
+			{ bodyMd: 'Mine.', reason: 'autosave' }
+		]);
+		expect(await kept()).toEqual([]);
 	});
 
 	it('accepts either fingerprint while an earlier save is still in flight', async () => {
@@ -131,6 +192,81 @@ describe('saveSceneBody', () => {
 		const bodies = (await history()).map((row) => row.bodyMd);
 		expect(bodies).toContain('Desktop text.');
 		expect(bodies.at(-1)).toBe('Laptop text.');
+	});
+
+	it('refuses a stale title from an editor that has not seen a rename elsewhere', async () => {
+		// Another tab renamed the scene; this one still has the old title.
+		await saveSceneBody(db, sceneId, save({ title: 'Iron Gate', titleHashes: [textHash('Gate')] }));
+		const stale = await saveSceneBody(
+			db,
+			sceneId,
+			save({ title: 'Gate', bodyMd: 'The gate opened!', titleHashes: [textHash('Gate')] })
+		);
+		expect(stale).toEqual({ ok: false, conflict: { bodyMd: START, title: 'Iron Gate' } });
+		expect(await stored()).toMatchObject({ title: 'Iron Gate', bodyMd: START });
+		// The same rename typed here goes through, and so does a save that knows it.
+		expect(
+			await saveSceneBody(
+				db,
+				sceneId,
+				save({ title: 'Wooden Gate', titleHashes: [textHash('Iron Gate')] })
+			)
+		).toMatchObject({ ok: true });
+		expect((await stored()).title).toBe('Wooden Gate');
+	});
+
+	it('keeps the refused title only when the save changed it', async () => {
+		await saveSceneBody(db, sceneId, save({ title: 'Iron Gate', titleHashes: [textHash('Gate')] }));
+		await saveSceneBody(db, sceneId, save({ title: 'Old Gate', titleHashes: [textHash('Gate')] }));
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ title: undefined, bodyMd: 'X', baseHashes: ['stale'] })
+		);
+		expect(await kept()).toEqual([
+			{ bodyMd: START, title: 'Old Gate' },
+			{ bodyMd: 'X', title: null }
+		]);
+	});
+
+	it('tells a cleared title from one the save left alone, and restores each', async () => {
+		await saveSceneBody(db, sceneId, save({ title: undefined, bodyMd: 'Elsewhere.' }));
+		await saveSceneBody(db, sceneId, save({ title: null, bodyMd: 'Cleared.' }));
+		await saveSceneBody(db, sceneId, save({ title: undefined, bodyMd: 'Untouched.' }));
+		expect(await kept()).toEqual([
+			{ bodyMd: 'Cleared.', title: '' },
+			{ bodyMd: 'Untouched.', title: null }
+		]);
+		const rows = await db.select().from(refusedEdits).orderBy(asc(refusedEdits.createdAt));
+		expect(await restoreRefusedEdit(db, ownerId, rows[1].id)).toMatchObject({ ok: true });
+		expect(await stored()).toMatchObject({ title: 'Gate', bodyMd: 'Untouched.' });
+		expect(await getHistoryEntry(db, ownerId, rows[0].id, 'scene', sceneId)).toMatchObject({
+			label: 'title cleared'
+		});
+		expect(await restoreRefusedEdit(db, ownerId, rows[0].id)).toMatchObject({ ok: true });
+		expect(await stored()).toMatchObject({ title: null, bodyMd: 'Cleared.' });
+	});
+
+	it('says so when the scene of a refused version is in the trash', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Elsewhere.' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Mine.' }));
+		const [row] = await db.select().from(refusedEdits);
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		expect(await restoreRefusedEdit(db, ownerId, row.id)).toMatchObject({
+			ok: false,
+			reason: expect.stringContaining('in the trash')
+		});
+		expect(await kept()).toHaveLength(1);
+	});
+
+	it('leaves the title alone when the save names none', async () => {
+		const result = await saveSceneBody(
+			db,
+			sceneId,
+			save({ title: undefined, bodyMd: 'The gate opened wide.' })
+		);
+		expect(result).toMatchObject({ ok: true, bodyChanged: true });
+		expect(await stored()).toMatchObject({ title: 'Gate', bodyMd: 'The gate opened wide.' });
 	});
 
 	it('lets a save through when the text already matches, whatever the fingerprint', async () => {

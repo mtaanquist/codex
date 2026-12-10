@@ -20,7 +20,7 @@ import {
 	uuid
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
-import type { EntityDetail, EntitySnapshot } from '../../entity-snapshot.ts';
+import type { EntityDetail, EntitySnapshot, RefusedEntityFields } from '../../entity-snapshot.ts';
 import type { DraftContent } from '../../drafts.ts';
 import type { ChatAttachment, ChatModelSettings } from '../../assistant-chat.ts';
 import type { TokenPrice } from '../../assistant-cost.ts';
@@ -1142,6 +1142,39 @@ export const activityEvents = pgTable(
 			.default(sql`clock_timestamp()`)
 	},
 	(table) => [index('activity_events_owner_idx').on(table.ownerId, table.createdAt.desc())]
+);
+
+// Edits a save refused because the item changed in another window or on
+// another device (see refused-edits.ts). Kept apart from revisions, which
+// hold only text the item really had, so the writer can still read and
+// restore what they typed. Pruned after REFUSED_EDIT_DAYS.
+export const refusedEdits = pgTable(
+	'refused_edits',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		entityType: text('entity_type', {
+			enum: ['scene', 'character', 'place', 'lore_entry', 'note']
+		}).notNull(),
+		entityId: uuid('entity_id').notNull(),
+		bodyMd: text('body_md').notNull(),
+		// A note's title as typed (null for none). A scene's when the save sent
+		// one: null when it sent none, '' when it cleared the title. Null for
+		// entities.
+		title: text('title'),
+		// An entity's other fields as typed (see RefusedEntityFields).
+		fields: jsonb('fields').$type<RefusedEntityFields>(),
+		createdAt: timestamp('created_at', { withTimezone: true })
+			.notNull()
+			.default(sql`clock_timestamp()`)
+	},
+	(table) => [
+		index('refused_edits_item_idx').on(table.entityType, table.entityId, table.createdAt.desc()),
+		index('refused_edits_owner_idx').on(table.ownerId),
+		index('refused_edits_created_idx').on(table.createdAt)
+	]
 );
 
 // Freeform writer notes, scoped by whichever foreign key is populated: a

@@ -23,12 +23,13 @@ import {
 	storyEntityLists,
 	type MembershipStatus
 } from '#lib/server/membership';
+import { listRevisions, type RevisionRow } from '#lib/server/revisions';
 import {
-	getRevision,
-	listRevisions,
-	type RevisionEntityType,
-	type RevisionRow
-} from '#lib/server/revisions';
+	listRefusedEdits,
+	type RefusedEditRow,
+	type RefusedEntityType
+} from '#lib/server/refused-edits';
+import { getHistoryEntry } from '#lib/server/refused-edit-restore';
 import {
 	entityAppearances,
 	entityMentionCount,
@@ -200,17 +201,29 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
 	// The open item's timeline, and the previewed revision if the URL
 	// names one. Selection above already enforced ownership.
-	const revisionTarget: { type: RevisionEntityType; id: string } | null = selected
+	const revisionTarget: { type: RefusedEntityType; id: string } | null = selected
 		? { type: selectedKind === 'lore' ? 'lore_entry' : selectedKind, id: selected.id }
 		: null;
 	let revisionRows: RevisionRow[] = [];
+	let refusedRows: RefusedEditRow[] = [];
 	let revisionPreview = null;
 	if (revisionTarget) {
 		revisionRows = await listRevisions(db, revisionTarget.type, revisionTarget.id);
+		refusedRows = await listRefusedEdits(
+			db,
+			locals.user!.id,
+			revisionTarget.type,
+			revisionTarget.id
+		);
 		const revisionId = url.searchParams.get('revision');
 		if (revisionId && isUuid(revisionId)) {
-			revisionPreview =
-				(await getRevision(db, revisionId, revisionTarget.type, revisionTarget.id)) ?? null;
+			revisionPreview = await getHistoryEntry(
+				db,
+				locals.user!.id,
+				revisionId,
+				revisionTarget.type,
+				revisionTarget.id
+			);
 		}
 	}
 
@@ -239,6 +252,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		todoCounts,
 		revisionTarget,
 		revisionRows,
+		refusedRows,
 		revisionPreview,
 		assistantEnabled: assistant.surfacesEnabled,
 		assistant,

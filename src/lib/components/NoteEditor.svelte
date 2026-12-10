@@ -3,7 +3,11 @@
 	import { EditorView } from '@codemirror/view';
 	import { EditorState } from '@codemirror/state';
 	import { proseExtensions } from '#lib/editor';
-	import { createAutosave, keepaliveFits, saveFailure, type SaveStatus } from '#lib/autosave';
+	import { createAutosave, type SaveStatus } from '#lib/autosave';
+	import { createRecordSaver } from '#lib/record-saver';
+	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
+	import ConflictBanner from './ConflictBanner.svelte';
+	import { guardConflictLeaving } from '#lib/conflict-leave';
 
 	let {
 		note,
@@ -21,22 +25,84 @@
 	// note id, so a different note means a fresh instance.
 	// svelte-ignore state_referenced_locally
 	let title = $state(note.title ?? '');
+	// The stored note, when a save was refused because it changed elsewhere.
+	let conflict = $state<NoteFields | null>(null);
+	// Set when edits typed since a refusal could not be sent (offline).
+	let notSent = $state(false);
+	// The writer's own version, held after they loaded the newer one.
+	let kept = $state<NoteFields | null>(null);
+	// svelte-ignore state_referenced_locally
+	const saver = createRecordSaver<NoteFields>({
+		url: `/api/notes/${note.id}`,
+		initial: noteFields(note.title, note.bodyMd),
+		text: noteFieldsText,
+		onConflict: (stored) => (conflict = stored)
+	});
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
+		// Each save would only be refused again until the writer chooses.
+		held: () => conflict !== null,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
 			if (!view) return;
-			const body = JSON.stringify({ title, bodyMd: view.state.doc.toString() });
-			const response = await fetch(`/api/notes/${note.id}`, {
-				method: 'PUT',
-				headers: { 'content-type': 'application/json' },
-				keepalive: keepalive && keepaliveFits(body),
-				body
+			const bodyMd = view.state.doc.toString();
+			await saver.save({
+				keepalive,
+				fields: noteFields(title, bodyMd),
+				body: { title, bodyMd }
 			});
-			if (!response.ok) throw saveFailure(response.status);
 		}
 	});
 	const scheduleSave = autosave.schedule;
+	guardConflictLeaving('note', () => conflict !== null || kept !== null);
+
+	function show(fields: NoteFields) {
+		title = fields.title ?? '';
+		view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
+	}
+
+	let settling = false;
+	async function loadNewer() {
+		if (!view || !conflict || settling) return;
+		settling = true;
+		try {
+			// Edits typed since the refusal go out first: refused, the server
+			// keeps them with this window's other refused versions (shown in
+			// History). If they could not be sent, nothing is loaded.
+			const delivered = await autosave.settle();
+			if (!view || !conflict) return;
+			notSent = !delivered;
+			if (!delivered) return;
+			// A second conflict must not replace the writer's own version with
+			// the newer one shown since.
+			kept ??= noteFields(title, view.state.doc.toString());
+			const stored = conflict;
+			saver.adopt(stored);
+			show(stored);
+			// What is shown now is what the server holds: nothing to save.
+			autosave.discard();
+		} finally {
+			settling = false;
+		}
+	}
+
+	function keepMine() {
+		if (!conflict) return;
+		notSent = false;
+		saver.keepMine(conflict);
+		scheduleSave();
+		void autosave.flush();
+	}
+
+	// The held version replaces the newer one, which stays in History.
+	function putBack() {
+		if (!kept) return;
+		show(kept);
+		kept = null;
+		saver.keepMine();
+		scheduleSave();
+		void autosave.flush();
+	}
 
 	onMount(() => {
 		view = new EditorView({
@@ -68,6 +134,11 @@
 <svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={autosave.warnBeforeUnload} />
 
 <div class="detail">
+	{#if conflict}
+		<ConflictBanner noun="note" onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} />
+	{:else if kept}
+		<ConflictBanner noun="note" onPutBack={putBack} onDismiss={() => (kept = null)} />
+	{/if}
 	<div class="detail-head">
 		<input
 			class="detail-title-input"

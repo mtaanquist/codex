@@ -5,6 +5,8 @@ import { textHash } from './text-hash';
 
 type Sent = {
 	baseHashes: string[];
+	titleHashes?: string[];
+	title?: string | null;
 	overwrite?: boolean;
 	bodyMd: string;
 	keepalive?: boolean;
@@ -41,6 +43,60 @@ afterEach(() => {
 const save = (bodyMd: string, keepalive = false) => ({ keepalive, title: null, bodyMd });
 
 describe('createSceneSaver', () => {
+	it('sends the title only when the writer changed it, with the fingerprint of the last saved one', async () => {
+		const sent = mockFetch([ok, ok, ok]);
+		const saver = createSceneSaver('s', 'a', () => {}, 'Gate');
+		// Unchanged: a rename made in another window does not hold up the text.
+		await saver.save({ keepalive: false, title: 'Gate', bodyMd: 'ab' });
+		expect('title' in sent[0]).toBe(false);
+		expect(sent[0].titleHashes).toBeUndefined();
+		await saver.save({ keepalive: false, title: ' Iron Gate ', bodyMd: 'ab' });
+		expect(sent[1]).toMatchObject({ title: ' Iron Gate ', titleHashes: [textHash('Gate')] });
+		// Saved: the same title is not sent again.
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'abc' });
+		expect('title' in sent[2]).toBe(false);
+		// A conflict's title becomes the base once the writer settles it.
+		saver.keepMine('abc', 'Wooden Gate');
+		const after = mockFetch([ok]);
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'abc' });
+		expect(after[0]).toMatchObject({
+			title: 'Iron Gate',
+			titleHashes: [textHash('Wooden Gate')],
+			overwrite: true
+		});
+	});
+
+	it("puts the writer's own text back over what it last saved", async () => {
+		const sent = mockFetch([ok]);
+		const saver = createSceneSaver('s', 'newer', () => {}, 'Gate');
+		saver.keepMine();
+		await saver.save({ keepalive: false, title: 'Gate', bodyMd: 'mine' });
+		expect(sent[0]).toMatchObject({ baseHashes: [textHash('newer')], overwrite: true });
+	});
+
+	it('tells a title changed in this window from the one it opened with or saved', async () => {
+		mockFetch([ok]);
+		const saver = createSceneSaver('s', 'a', () => {}, 'Gate');
+		expect(saver.titleEdited(' Gate ')).toBe(false);
+		expect(saver.titleEdited('Iron Gate')).toBe(true);
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'a' });
+		expect(saver.titleEdited('Iron Gate')).toBe(false);
+		// After Keep mine the other window's title is the one held, so an
+		// editor that takes it on sends no title and does not undo the rename.
+		saver.keepMine('b', 'Wooden Gate');
+		expect(saver.titleEdited('Wooden Gate')).toBe(false);
+		const sent = mockFetch([ok]);
+		await saver.save({ keepalive: false, title: 'Wooden Gate', bodyMd: 'a' });
+		expect('title' in sent[0]).toBe(false);
+	});
+
+	it('sends no title for an editor that does not edit it', async () => {
+		const sent = mockFetch([ok]);
+		await createSceneSaver('s', 'a', () => {}).save({ keepalive: false, bodyMd: 'ab' });
+		expect('title' in sent[0]).toBe(false);
+		expect(sent[0].titleHashes).toBeUndefined();
+	});
+
 	it('sends the last saved text as the base', async () => {
 		const sent = mockFetch([ok, ok]);
 		const saver = createSceneSaver('s', 'a', () => {});

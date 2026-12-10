@@ -10,7 +10,9 @@ import {
 	listUniverseNotes,
 	setNotePinned
 } from '#lib/server/notes';
-import { getRevision, listRevisions, type RevisionRow } from '#lib/server/revisions';
+import { listRevisions, type RevisionRow } from '#lib/server/revisions';
+import { listRefusedEdits, type RefusedEditRow } from '#lib/server/refused-edits';
+import { getHistoryEntry } from '#lib/server/refused-edit-restore';
 import { readingPageRef } from '#lib/server/publish';
 import { isUuid } from '#lib/slug';
 import { formText } from '#lib/server/validation';
@@ -34,12 +36,14 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	}
 
 	let revisionRows: RevisionRow[] = [];
+	let refusedRows: RefusedEditRow[] = [];
 	let revisionPreview = null;
 	if (selected) {
 		revisionRows = await listRevisions(db, 'note', selected.id);
+		refusedRows = await listRefusedEdits(db, locals.user!.id, 'note', selected.id);
 		const revisionId = url.searchParams.get('revision');
 		if (revisionId && isUuid(revisionId)) {
-			revisionPreview = (await getRevision(db, revisionId, 'note', selected.id)) ?? null;
+			revisionPreview = await getHistoryEntry(db, locals.user!.id, revisionId, 'note', selected.id);
 		}
 	}
 
@@ -50,6 +54,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		universeNotes,
 		selected,
 		revisionRows,
+		refusedRows,
 		revisionPreview,
 		reading: await readingPageRef(db, story.id)
 	};

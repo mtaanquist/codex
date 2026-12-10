@@ -7,20 +7,24 @@
 	import { revisionNote, revisionTitle } from '#lib/revision-title';
 
 	type Row = { id: string; reason: string | null; label: string | null; createdAt: Date };
+	type RefusedRow = { id: string; title: string | null; createdAt: Date };
 
 	// The History tab: the open item's timeline, newest first, with a
-	// checkpoint form on top. Previewing happens in the centre column; the
-	// rows only link there.
+	// checkpoint form on top. Versions a save could not store because the item
+	// changed in another window come first, under their own heading.
+	// Previewing happens in the centre column; the rows only link there.
 	let {
 		entityType,
 		entityId,
 		revisions = [],
+		refused = [],
 		previewId,
 		previewHref
 	}: {
 		entityType: string;
 		entityId: string;
 		revisions?: Row[];
+		refused?: RefusedRow[];
 		previewId?: string;
 		// Builds the link that opens a revision in the centre column.
 		previewHref: (revisionId: string) => ResolvedPathname;
@@ -76,6 +80,34 @@
 		/>
 		<button class="btn btn-sm btn-secondary" type="submit" disabled={saving}>Checkpoint now</button>
 	</form>
+	{#if refused.length > 0}
+		<div class="r-sub hist-sub">Not saved: changed in another window</div>
+		<div class="hist-list">
+			{#each refused as row (row.id)}
+				<div class="hist-row" class:previewing={row.id === previewId}>
+					<span class="revision-dot revision-dot-refused"></span>
+					<div class="hist-main">
+						<div class="hist-label">
+							{row.title === ''
+								? 'Your edit (title cleared)'
+								: row.title
+									? `Your edit (title "${row.title}")`
+									: 'Your edit'}
+						</div>
+						<div class="hist-meta">
+							<span>{relativeShort(row.createdAt, page.data.timeZone, now())}</span>
+						</div>
+						{#if row.id !== previewId}
+							<div class="hist-actions">
+								<a class="btn btn-sm btn-secondary" href={previewHref(row.id)}>Preview</a>
+							</div>
+						{/if}
+					</div>
+				</div>
+			{/each}
+		</div>
+		<div class="r-sub hist-sub">Saved versions</div>
+	{/if}
 	<div class="hist-list">
 		{#each shownRevisions as row (row.id)}
 			<div class="hist-row" class:previewing={row.id === previewId}>
@@ -135,6 +167,12 @@
 	}
 	.cp-form input::placeholder {
 		color: var(--text-faint);
+	}
+	.hist-sub {
+		margin-top: 8px;
+	}
+	.revision-dot-refused {
+		background: var(--status-draft);
 	}
 	.show-all {
 		width: 100%;

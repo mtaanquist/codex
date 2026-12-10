@@ -1,4 +1,4 @@
-import { keepaliveFits, saveFailure, UnretryableSaveError } from './autosave';
+import { ConflictSaveError, keepaliveFits, saveFailure } from './autosave';
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
 
@@ -13,20 +13,26 @@ export type SceneConflict = { bodyMd: string; title: string | null };
 export type SceneSaver = {
 	save: (opts: {
 		keepalive: boolean;
-		title: string | null;
+		// Absent leaves the stored title as it is.
+		title?: string | null;
 		bodyMd: string;
 		markers?: { id: string; anchorStart: number; anchorEnd: number }[];
 	}) => Promise<void>;
 	// The editor now shows this server text (loaded after a conflict, or synced
 	// in from outside), so the next save builds on it.
-	adopt: (bodyMd: string) => void;
+	adopt: (bodyMd: string, title?: string | null) => void;
 	// Keep the editor's text over the newer server version on the next save.
-	keepMine: (serverBodyMd: string) => void;
+	// Without the server's text, the save builds on what this editor last saved
+	// (its own edits put back after loading the newer version).
+	keepMine: (serverBodyMd?: string, serverTitle?: string | null) => void;
 	// The server's text changed by this editor's own hand (an accepted
 	// suggestion applied to fromHash), and the editor applied the same change
 	// locally. Ignored when fromHash is not a text this editor saved, so a
 	// change from another window still reports as a conflict.
 	rebase: (bodyMd: string, fromHash: string) => void;
+	// Whether the writer changed the title in this window: it differs from the
+	// one this editor opened with or last saved.
+	titleEdited: (title: string | null) => boolean;
 	// Whether hash is a text this editor saved or may have saved, the same
 	// test rebase applies.
 	knows: (hash: string) => boolean;
@@ -47,10 +53,18 @@ export { MAX_BASE_HASHES };
 export function createSceneSaver(
 	sceneId: string,
 	initialBodyMd: string,
-	onConflict: (conflict: SceneConflict | null) => void
+	onConflict: (conflict: SceneConflict | null) => void,
+	// For an editor that saves the title: the title it opened with.
+	initialTitle?: string | null
 ): SceneSaver {
 	// The fingerprints of the texts the server may hold (see save-bases).
 	const bases = createSaveBases(initialBodyMd);
+	// The same for the title, so a rename made elsewhere is not undone.
+	const titleBases = initialTitle === undefined ? null : createSaveBases(storedTitle(initialTitle));
+	// The title the server holds as far as this editor knows. A save sends the
+	// title only when the writer changed it from this, so a rename made in
+	// another window does not hold up saving the text.
+	let savedTitle = storedTitle(initialTitle ?? null);
 	let overwrite = false;
 	// Bumped whenever the editor settles a conflict or rebases, so a refusal
 	// for an older save does not bring the notice back.
@@ -64,13 +78,18 @@ export function createSceneSaver(
 		async save({ keepalive, title, bodyMd, markers }) {
 			// A network error leaves the hash unsettled: the server may have saved it.
 			const { hash, baseHashes } = bases.begin(bodyMd);
+			const sendTitle =
+				title !== undefined &&
+				(!titleBases || storedTitle(title) !== savedTitle || titleBases.unsettled());
+			const titleSave = sendTitle && titleBases ? titleBases.begin(storedTitle(title)) : null;
 			const sendOverwrite = overwrite;
 			const started = generation;
 			const body = JSON.stringify({
-				title,
+				title: sendTitle ? title : undefined,
 				bodyMd,
 				markers,
 				baseHashes,
+				titleHashes: titleSave?.baseHashes,
 				overwrite: sendOverwrite || undefined,
 				order: { source, seq: ++seq }
 			});
@@ -87,11 +106,12 @@ export function createSceneSaver(
 					signal: keepalive ? undefined : controller.signal
 				});
 				bases.answered(hash);
+				if (titleSave) titleBases?.answered(titleSave.hash);
 				if (response.status === 409) {
 					const conflict = (await response.json()) as SceneConflict;
 					if (started === generation)
 						onConflict({ bodyMd: conflict.bodyMd, title: conflict.title });
-					throw new UnretryableSaveError('the scene changed somewhere else');
+					throw new ConflictSaveError('the scene changed somewhere else');
 				}
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed
@@ -103,18 +123,30 @@ export function createSceneSaver(
 			}
 			if (started === generation) {
 				bases.landed(hash);
+				if (titleSave) {
+					titleBases?.landed(titleSave.hash);
+					savedTitle = storedTitle(title ?? null);
+				}
 				overwrite = false;
 			}
 		},
-		adopt(bodyMd) {
+		adopt(bodyMd, title) {
 			generation++;
 			bases.reset(bodyMd);
+			if (title !== undefined) {
+				titleBases?.reset(storedTitle(title));
+				savedTitle = storedTitle(title);
+			}
 			overwrite = false;
 			onConflict(null);
 		},
-		keepMine(serverBodyMd) {
+		keepMine(serverBodyMd, serverTitle) {
 			generation++;
-			bases.reset(serverBodyMd);
+			if (serverBodyMd !== undefined) bases.reset(serverBodyMd);
+			if (serverTitle !== undefined) {
+				titleBases?.reset(storedTitle(serverTitle));
+				savedTitle = storedTitle(serverTitle);
+			}
 			overwrite = true;
 			onConflict(null);
 		},
@@ -125,6 +157,12 @@ export function createSceneSaver(
 			// A refusal caused by the accept itself is settled too.
 			onConflict(null);
 		},
+		titleEdited: (title) => storedTitle(title) !== savedTitle,
 		knows: bases.knows
 	};
+}
+
+// A title as the server stores it, '' for none.
+function storedTitle(title: string | null): string {
+	return title?.trim() ?? '';
 }

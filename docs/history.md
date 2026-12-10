@@ -10,6 +10,95 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Stale note, entity and scene title saves refused (2026-12-10,
+`fix/stale-saves`, #2264, #2260). Notes, characters, places and lore entries
+now send fingerprints with each autosave, as scene bodies do (save-bases), and
+the server refuses with 409 and the stored fields when the stored record is
+none of them. The fingerprint is of a canonical text of the fields the save
+writes (`record-fields.ts`), tidied the way the server stores them, so no
+column or migration was needed and nothing else that stamps `updated_at` (pins,
+badges, mention indexing) causes a false conflict. An entity's details,
+category and story notes are in it only when the save carries them. Accepting
+an Assistant suggestion changes the stored entry outside a save, so the editor
+flushes first and then takes "last saved plus the suggestion" as its base.
+The note and entity editors share `record-saver.ts` and a renamed
+`ConflictBanner.svelte`: "Keep mine" overwrites with the stored version kept in
+History (a checkpoint), and "Load newer version" holds the writer's fields in
+the banner with "Put my edits back", so nothing typed is lost. Scene titles get
+their own fingerprint list (`titleHashes`) beside the body's, and a save with
+no title now leaves the stored one alone: the review centre stopped sending
+the title it loaded, which could undo a rename. Separately, a well-formed
+`?scene=` naming a trashed, deleted or other-story scene now redirects to the
+resumed scene like a bare open.
+
+Review round 1 of that branch: a refused save could still lose words (an
+editor left with the notice showing sent its last save, which was refused and
+dropped; a second "Load newer version" replaced the held edits with the newer
+text). Now every refused save (notes, entities, scene bodies and titles) is
+kept in History as a checkpoint, "Not saved: changed in another window", by
+`recordRefusedEdit`, without touching the item. It sorts just before the newest
+revision, recording the stored text first when History does not end on it,
+since the word-count insights read each day's last revision as the item's
+text. Refusals in a row update that one entry, and an identical one is not
+added again. A note's or scene's title is not part of History, so a differing
+title rides in the label. Entity snapshots gained optional `storyNotes`, kept
+by these checkpoints and by the "Keep mine" one, and restored with them. The
+editors ask before leaving (the open item switching included) while a
+conflict or held edits show, send what was typed since before loading the
+newer version, keep the first held version (`kept ??=`), and drop the waiting
+edit instead of saving the loaded text (`autosave.discard`). The scene editor
+got the same "Put my edits back". A scene save sends its title only when the
+writer changed it, so a rename in another window does not block body saves.
+The suggestion endpoint returns the entry before and after an accept, and the
+editor rebases on it only when it had saved the "before". An accepted detail
+suggestion with no label (only rows from before staging refused those) gets
+"Detail", so the editor's next save keeps it.
+
+Review round 2 of that branch: refused versions are now inserted, each its own
+History entry at the time of the refusal, never updated in place, since a
+refusal from another window could replace one that the banner said was kept
+(an identical one is still not added twice). Insights and the activity log
+skip them (`notRefusedRevision`), so they no longer need to sort before the
+stored text. Restoring an entity entry with story notes first keeps the notes
+it replaces as "Before restore". The review centre editor flushes before
+loading the newer version, guards leaving, and can put the edits back. Scene
+"Keep mine" takes the other window's title when this window did not change
+it. Entity saves wait while a suggestion accept is on its way, so the editor
+has rebased first.
+
+Review round 3 of that branch: refused versions moved out of `revisions` into
+their own table, `refused_edits` (migration 0153, with the `clear_asset_marks`
+trigger), written in the refused save's transaction. In `revisions` they had
+to be filtered out of insights and the activity log, and the skip-identical
+check read them as the newest row, so a save that stored the same text as a
+refused version was never recorded. Revisions now hold only stored text again
+(the "Replaced from another window" and "Before restore" checkpoints stay);
+the refused-checkpoint inserts, the "record the stored text first" step and
+`notRefusedRevision` are gone. The History panel lists refused edits first
+under "Not saved: changed in another window"; preview uses the same
+`?revision=` link (`getHistoryEntry` falls back to the refused table), and
+restore goes through the normal save with `overwrite`, so what it replaces is
+kept as "Replaced from another window", then deletes the row. A repeated
+refusal adds no row but moves the existing one's time to now. Rows go after
+90 days in the daily `purgeReviewRuns` sweep, with their note, scene, story or
+universe, and with the account (cascade). A scene's row keeps a title only
+when the save changed it, so restoring one does not undo a rename. Entity
+saves sent as the page hides no longer wait for a suggestion accept on its way.
+
+Review round 4 of that branch: restoring a refused entity edit whose book is
+in the trash is refused with a message and keeps the row (notes for a book
+deleted for good are left out). Scene "Put my edits back" restores the title
+only if it was edited in this window. While the conflict notice shows,
+autosave is held (`held`), since each save would add another refused row;
+"Load newer version" sends the waiting edits with `settle()`, which reports
+whether they were saved or refused as a conflict, and on a network failure
+keeps them waiting and says so instead of loading. Rows per item are capped at
+20. A scene save that cleared the title is kept as '' (null means it sent
+none). A trashed scene's restore says the scene is in the trash. The refused
+entity preview fills in the stored details, category and relationships the
+save did not carry. `saveEntity` returns not found if the row went before the
+lock.
+
 Flaky content-limit e2e, and "Saving..." on autosave forms (2026-12-10,
 `fix/flaky-content-limit-e2e`, #2392). "A limit whose save fails during a
 refresh with a new list is not sent again" waited for a "Saved." status, then

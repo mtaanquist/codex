@@ -26,9 +26,11 @@ import {
 	entityTable,
 	namesByType,
 	ownedLiveEntity,
+	ownsStoryInUniverse,
 	type EntityType
 } from './entity-lookups.ts';
 import { remapMarkerAnchors } from './markers.ts';
+import { readStoryNotes, upsertStoryNotes } from './entity-story-notes.ts';
 import { noteIsLive, storyIsLive } from './universe-scope.ts';
 import type { ActionFailure } from './action-result.ts';
 
@@ -218,6 +220,17 @@ async function categoryNameById(db: Database, categoryId: string | null): Promis
 		.from(entityCategories)
 		.where(eq(entityCategories.id, categoryId));
 	return row?.name ?? null;
+}
+
+// Labels for checkpoints of stored text a save replaced: the version kept
+// when a writer keeps their own over another window's, and the "In this book"
+// notes a restore replaces. A note's or scene's title is not part of its
+// History, so a differing title rides in the label.
+export const REPLACED_LABEL = 'Replaced from another window';
+export const BEFORE_RESTORE_LABEL = 'Before restore';
+
+export function labelWithTitle(label: string, title: string | null): string {
+	return `${label} (${title ? `title "${title}"` : 'no title'})`;
 }
 
 // The entity's current state, snapshot-shaped, plus the context callers
@@ -586,6 +599,26 @@ export async function restoreRevision(
 				: 'categoryId' in category && category.categoryId !== null
 					? { categoryId: category.categoryId }
 					: {};
+		// Notes for a story the entity can still be in: one in its universe
+		// that is not in the trash. The story is locked before the entity, the
+		// order row-locks.ts sets (see saveEntity).
+		const notesStory =
+			snapshot?.storyNotes &&
+			(await ownsStoryInUniverse(tx, snapshot.storyNotes.storyId, userId, before.universeId))
+				? snapshot.storyNotes
+				: null;
+		if (notesStory) {
+			await tx.execute(sql`select id from stories where id = ${notesStory.storyId} for key share`);
+			// The notes being replaced are not in the entity's usual History, so
+			// they are kept in an entry of their own first.
+			const current = await readStoryNotes(tx, entityType, entityId, notesStory.storyId);
+			if (current !== notesStory.notesMd) {
+				await recordRevision(tx, entityType, entityId, before.bodyMd, 'checkpoint', {
+					label: BEFORE_RESTORE_LABEL,
+					snapshot: { ...before.snapshot, storyNotes: { ...notesStory, notesMd: current } }
+				});
+			}
+		}
 		const table = entityTable(entityType);
 		await tx
 			.update(table)
@@ -605,6 +638,10 @@ export async function restoreRevision(
 					: {})
 			})
 			.where(eq(table.id, entityId));
+
+		if (notesStory) {
+			await upsertStoryNotes(tx, entityType, entityId, notesStory.storyId, notesStory.notesMd);
+		}
 
 		if (snapshot) {
 			const touched = await reconcileRelationships(

@@ -2,7 +2,12 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { entitySuggestions } from './db/schema.ts';
-import { entityAliasColumn, entityTable, ownedLiveEntity } from './entity-lookups.ts';
+import {
+	entityAliasColumn,
+	entityNameColumn,
+	entityTable,
+	ownedLiveEntity
+} from './entity-lookups.ts';
 import { recordEntityRevision } from './revisions.ts';
 import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
 import { MAX_DETAILS, type EntityDetail } from '#lib/entity-snapshot';
@@ -68,17 +73,23 @@ async function loadEntity(
 	options: { lock?: boolean } = {}
 ): Promise<{
 	universeId: string;
+	name: string;
 	aliases: string[];
 	details: EntityDetail[];
 	summaryMd: string | null;
+	bodyMd: string;
+	categoryId: string | null;
 } | null> {
 	const table = entityTable(REVISION_TYPE[kind]);
 	const query = db
 		.select({
 			universeId: table.universeId,
+			name: entityNameColumn(table),
 			aliases: entityAliasColumn(table),
 			details: table.details,
-			summaryMd: table.summaryMd
+			summaryMd: table.summaryMd,
+			bodyMd: table.bodyMd,
+			categoryId: table.categoryId
 		})
 		.from(table)
 		.where(ownedLiveEntity(table, entityId, ownerId));
@@ -214,7 +225,7 @@ export async function decideEntitySuggestion(
 	ownerId: string,
 	id: string,
 	decision: 'accept' | 'reject'
-): Promise<{ ok: true; reindexUniverseId?: string } | ActionFailure> {
+): Promise<{ ok: true; reindexUniverseId?: string; stored?: AcceptedFields } | ActionFailure> {
 	const gone: ActionFailure = {
 		ok: false,
 		code: 'not_found',
@@ -247,6 +258,7 @@ export async function decideEntitySuggestion(
 
 	const kind = s.entityKind as EntityKind;
 	let universeId: string | null = null;
+	let stored: AcceptedFields | undefined;
 	try {
 		await db.transaction(async (tx) => {
 			const claimed = await tx
@@ -255,11 +267,11 @@ export async function decideEntitySuggestion(
 				.where(stillPending)
 				.returning({ id: entitySuggestions.id });
 			if (!claimed.length) throw new AlreadyDecided();
-			universeId = await applyToEntity(tx, ownerId, kind, s.entityId, {
+			({ universeId, stored } = await applyToEntity(tx, ownerId, kind, s.entityId, {
 				field: s.field as SuggestionField,
 				label: s.label,
 				value: s.value
-			});
+			}));
 			await recordEntityRevision(tx, REVISION_TYPE[kind], s.entityId, 'suggestion');
 			await recordActivityEvent(tx, {
 				...BY_ASSISTANT,
@@ -280,8 +292,10 @@ export async function decideEntitySuggestion(
 		return { ok: false, code: 'conflict', reason: 'That suggestion could not be applied.' };
 	}
 
-	if (s.field === 'alias' && universeId) return { ok: true, reindexUniverseId: universeId };
-	return { ok: true };
+	if (s.field === 'alias' && universeId) {
+		return { ok: true, reindexUniverseId: universeId, stored };
+	}
+	return { ok: true, stored };
 }
 
 // A summary suggestion can sit pending for days; the writer may have written
@@ -297,7 +311,7 @@ async function applyToEntity(
 	kind: EntityKind,
 	entityId: string,
 	s: { field: SuggestionField; label: string | null; value: string }
-): Promise<string> {
+): Promise<{ universeId: string; stored: AcceptedFields }> {
 	// Locked, so a save that lands meanwhile is read before the arrays are
 	// rewritten rather than overwritten by them.
 	const entity = await loadEntity(tx, ownerId, kind, entityId, { lock: true });
@@ -313,7 +327,8 @@ async function applyToEntity(
 		if (entity.summaryMd?.trim()) throw new SummaryTaken();
 		set.summaryMd = s.value;
 	} else if (s.field === 'detail') {
-		set.details = [...entity.details, { label: s.label ?? '', value: s.value }].slice(
+		// A detail with no label would be dropped by the editor's next save.
+		set.details = [...entity.details, { label: s.label?.trim() || 'Detail', value: s.value }].slice(
 			0,
 			MAX_DETAILS
 		);
@@ -338,5 +353,34 @@ async function applyToEntity(
 		)
 		.returning({ id: table.id });
 	if (updated.length === 0) throw new SummaryTaken();
-	return entity.universeId;
+	const before = {
+		name: entity.name,
+		tags: entity.aliases,
+		summaryMd: entity.summaryMd,
+		bodyMd: entity.bodyMd,
+		details: entity.details,
+		categoryId: entity.categoryId
+	};
+	const after = {
+		...before,
+		tags: set.aliases ?? set.keywords ?? before.tags,
+		summaryMd: set.summaryMd ?? before.summaryMd,
+		details: set.details ?? before.details
+	};
+	return { universeId: entity.universeId, stored: { before, after } };
 }
+
+// The entity's fields just before and after an accepted suggestion, so an
+// open editor that had saved the "before" can build on the "after".
+export type AcceptedFields = {
+	before: StoredEntityFields;
+	after: StoredEntityFields;
+};
+type StoredEntityFields = {
+	name: string;
+	tags: string[];
+	summaryMd: string | null;
+	bodyMd: string;
+	details: EntityDetail[];
+	categoryId: string | null;
+};

@@ -20,5 +20,6 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
 	const result = await decideEntitySuggestion(db, userId, id, decision);
 	if (!result.ok) throwActionError(result);
 	if (result.reindexUniverseId) await queueUniverseMentions(result.reindexUniverseId);
-	return Response.json({ ok: true });
+	// An accept returns the entry's fields before and after it (see AcceptedFields).
+	return Response.json({ ok: true, ...result.stored });
 };

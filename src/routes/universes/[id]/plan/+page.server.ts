@@ -22,12 +22,13 @@ import {
 	listRelationTypes,
 	type RelationshipView
 } from '#lib/server/relationships';
+import { listRevisions, type RevisionRow } from '#lib/server/revisions';
 import {
-	getRevision,
-	listRevisions,
-	type RevisionEntityType,
-	type RevisionRow
-} from '#lib/server/revisions';
+	listRefusedEdits,
+	type RefusedEditRow,
+	type RefusedEntityType
+} from '#lib/server/refused-edits';
+import { getHistoryEntry } from '#lib/server/refused-edit-restore';
 import { assistantLayout } from '#lib/server/llm/config';
 import { listPendingForEntity, type EntitySuggestion } from '#lib/server/entity-suggestions';
 import { planArc } from '#lib/server/llm/arc-summary';
@@ -120,7 +121,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
 	// The open entity's timeline target, if any. Selection above already
 	// enforced ownership.
-	const revisionTarget: { type: RevisionEntityType; id: string } | null = selected
+	const revisionTarget: { type: RefusedEntityType; id: string } | null = selected
 		? { type: selectedKind === 'lore' ? 'lore_entry' : selectedKind, id: selected.id }
 		: null;
 	const revisionId = url.searchParams.get('revision');
@@ -134,6 +135,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		mentionTotal,
 		relationships,
 		revisionRows,
+		refusedRows,
 		revisionPreview,
 		storyBoard,
 		entitySuggestions,
@@ -152,8 +154,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		revisionTarget
 			? listRevisions(db, revisionTarget.type, revisionTarget.id)
 			: Promise.resolve([] as RevisionRow[]),
+		revisionTarget
+			? listRefusedEdits(db, locals.user!.id, revisionTarget.type, revisionTarget.id)
+			: Promise.resolve([] as RefusedEditRow[]),
 		revisionTarget && revisionId && isUuid(revisionId)
-			? getRevision(db, revisionId, revisionTarget.type, revisionTarget.id).then((r) => r ?? null)
+			? getHistoryEntry(db, locals.user!.id, revisionId, revisionTarget.type, revisionTarget.id)
 			: Promise.resolve(null),
 		selected ? Promise.resolve([] as StoryBoardRow[]) : loadStoryBoard(universe.id),
 		// Pending Assistant suggestions for the selected entity.
@@ -180,6 +185,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		relationships,
 		revisionTarget,
 		revisionRows,
+		refusedRows,
 		revisionPreview,
 		entitySuggestions,
 		arc,

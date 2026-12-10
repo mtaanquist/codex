@@ -5,7 +5,9 @@ import { db } from '#lib/server/db';
 import { chapters, entityCategories, scenes } from '#lib/server/db/schema';
 import { storyPreferences } from '#lib/server/preferences';
 import { storyPageSetup } from '#lib/server/page-setup';
-import { getRevision, type RevisionRow } from '#lib/server/revisions';
+import { type RevisionRow } from '#lib/server/revisions';
+import { type RefusedEditRow } from '#lib/server/refused-edits';
+import { getHistoryEntry } from '#lib/server/refused-edit-restore';
 import { readSceneMarkers, readStoryMarkers } from '#lib/server/markers';
 import { loadSceneLive, loadStoryLive, type InSceneEntity } from '#lib/server/story-live';
 import { reviewMentionData } from '#lib/server/mention-entities';
@@ -87,7 +89,12 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 	] = await Promise.all([
 		// Sibling stories, the scene list and the to-do list (sceneless here;
 		// the open scene's part follows once it is known).
-		loadStoryLive(db, { storyId: story.id, universeId: universe.id, sceneId: null }),
+		loadStoryLive(db, {
+			storyId: story.id,
+			universeId: universe.id,
+			sceneId: null,
+			ownerId: locals.user!.id
+		}),
 		db
 			.select()
 			.from(chapters)
@@ -146,6 +153,19 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 		listDrafts(db, story.id)
 	]);
 
+	// A well-formed ?scene= naming no live scene of this story (trashed,
+	// deleted, or another story's) opens where a bare open would. Checked
+	// after the wave since it is rare; the resumed scene is always live, so
+	// this cannot loop.
+	if (view === 'scene' && openId && !selectedScene && request.method === 'GET') {
+		const scene = await resumeScene(db, story);
+		if (scene && scene.id !== openId) {
+			const to = new URL(url);
+			to.searchParams.set('scene', scene.id);
+			redirect(302, to.pathname + to.search + to.hash);
+		}
+	}
+
 	const { storySiblings, scenes: sceneList, storyTodos } = live;
 	const {
 		entities: mentionEntities,
@@ -157,6 +177,7 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 	// in the open scene (read from the worker-built index).
 	let sceneNotes: Awaited<ReturnType<typeof listSceneNotes>> = [];
 	let sceneRevisions: RevisionRow[] = [];
+	let sceneRefused: RefusedEditRow[] = [];
 	let revisionPreview = null;
 	let sceneMarkers: Awaited<ReturnType<typeof readSceneMarkers>>['markers'] = [];
 	// The fingerprint of the text the marker anchors count into.
@@ -167,13 +188,16 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 		// Guard the uuid cast, the same as ?scene above.
 		const revisionId = revisionParam && isUuid(revisionParam) ? revisionParam : null;
 		const [sceneLive, markers, preview, notesOnScene] = await Promise.all([
-			loadSceneLive(db, selectedScene.id),
+			loadSceneLive(db, selectedScene.id, locals.user!.id),
 			readSceneMarkers(db, selectedScene.id),
-			revisionId ? getRevision(db, revisionId, 'scene', selectedScene.id) : Promise.resolve(null),
+			revisionId
+				? getHistoryEntry(db, locals.user!.id, revisionId, 'scene', selectedScene.id)
+				: Promise.resolve(null),
 			// The Notes panel: what is written about this scene, not the story.
 			listSceneNotes(db, selectedScene.id, locals.user!.id)
 		]);
 		sceneRevisions = sceneLive.revisions;
+		sceneRefused = sceneLive.refused;
 		inScene = sceneLive.inScene;
 		sceneMarkers = markers.markers;
 		sceneMarkersVersion = markers.version;
@@ -226,6 +250,7 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 		storyNotes,
 		drafts: drafts.map((draft) => ({ id: draft.id, label: draft.label })),
 		sceneRevisions,
+		sceneRefused,
 		revisionPreview,
 		sceneMarkers,
 		sceneMarkersVersion,

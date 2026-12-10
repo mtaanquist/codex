@@ -5,6 +5,7 @@ import { entityNameColumn, entityTable, type EntityType } from './entity-lookups
 import { numberedChapterCount } from './chapter-sql';
 import { listStoryTodos } from './markers';
 import { listRevisions, type RevisionRow } from './revisions';
+import { listRefusedEdits, type RefusedEditRow } from './refused-edits.ts';
 import { storyReadingOrder } from './series.ts';
 
 export type InSceneEntity = {
@@ -23,7 +24,7 @@ export type InSceneEntity = {
 // (see the story route's +page.ts), so typing does not reload the whole story.
 export async function loadStoryLive(
 	db: Database,
-	ids: { storyId: string; universeId: string; sceneId: string | null }
+	ids: { storyId: string; universeId: string; sceneId: string | null; ownerId: string }
 ) {
 	const [siblingResult, sceneList, storyTodos, sceneLive] = await Promise.all([
 		// The sidebar's book switcher: every story in the universe, with the
@@ -54,7 +55,7 @@ export async function loadStoryLive(
 			.orderBy(asc(scenes.globalPosition)),
 		// Everything still to do across the story, for the right panel.
 		listStoryTodos(db, ids.storyId),
-		ids.sceneId ? loadSceneLive(db, ids.sceneId) : Promise.resolve(null)
+		ids.sceneId ? loadSceneLive(db, ids.sceneId, ids.ownerId) : Promise.resolve(null)
 	]);
 	const storySiblings = siblingResult.rows.map((row) => {
 		const r = row as { id: string; slug: string; title: string; chapters: number; words: number };
@@ -65,13 +66,14 @@ export async function loadStoryLive(
 		scenes: sceneList,
 		storyTodos,
 		sceneRevisions: sceneLive?.revisions ?? ([] as RevisionRow[]),
+		sceneRefused: sceneLive?.refused ?? ([] as RefusedEditRow[]),
 		inScene: sceneLive?.inScene ?? ([] as InSceneEntity[])
 	};
 }
 
 // The open scene's timeline and who is mentioned in it (read from the
 // worker-built index).
-export async function loadSceneLive(db: Database, sceneId: string) {
+export async function loadSceneLive(db: Database, sceneId: string, ownerId: string) {
 	const mentionCounts = (targetType: EntityType) => {
 		const table = entityTable(targetType);
 		const nameColumn = entityNameColumn(table);
@@ -96,19 +98,21 @@ export async function loadSceneLive(db: Database, sceneId: string) {
 			)
 			.groupBy(table.id, nameColumn, entityCategories.color, table.badgeColor, table.badgeAssetId);
 	};
-	const [revisions, mentionedCharacters, mentionedPlaces, mentionedLore] = await Promise.all([
-		listRevisions(db, 'scene', sceneId),
-		mentionCounts('character'),
-		mentionCounts('place'),
-		mentionCounts('lore_entry')
-	]);
+	const [revisions, refused, mentionedCharacters, mentionedPlaces, mentionedLore] =
+		await Promise.all([
+			listRevisions(db, 'scene', sceneId),
+			listRefusedEdits(db, ownerId, 'scene', sceneId),
+			mentionCounts('character'),
+			mentionCounts('place'),
+			mentionCounts('lore_entry')
+		]);
 	// Tagged with the kind so the panel can group them by entity type.
 	const inScene: InSceneEntity[] = [
 		...mentionedCharacters.map((row) => ({ ...row, kind: 'character' as const })),
 		...mentionedPlaces.map((row) => ({ ...row, kind: 'place' as const })),
 		...mentionedLore.map((row) => ({ ...row, kind: 'lore' as const }))
 	].sort((a, b) => a.name.localeCompare(b.name));
-	return { revisions, inScene };
+	return { revisions, refused, inScene };
 }
 
 // The open scene's own fields a save changes. The editor already holds the

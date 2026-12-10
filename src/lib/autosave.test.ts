@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+	ConflictSaveError,
 	createAutosave,
 	keepaliveFits,
 	saveFailure,
@@ -308,6 +309,76 @@ describe('createAutosave', () => {
 		calls[0].resolve();
 		await draining;
 		expect(done).toBe(true);
+	});
+});
+
+describe('held saves (a conflict showing)', () => {
+	it('waits while held, still counting the edit as unsaved', async () => {
+		const { calls, save } = manualSave();
+		let held = true;
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => held });
+		for (let i = 0; i < 3; i++) {
+			autosave.schedule();
+			vi.advanceTimersByTime(100);
+			await tick();
+		}
+		expect(calls).toHaveLength(0);
+		expect(autosave.isDirty()).toBe(true);
+		// A plain flush waits too; once the hold ends, one save carries it all.
+		await autosave.flush();
+		expect(calls).toHaveLength(0);
+		held = false;
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		expect(calls).toHaveLength(1);
+	});
+
+	it('settle, teardown and the page-hide save send while held', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => true });
+		autosave.schedule();
+		const settling = autosave.settle();
+		await tick();
+		expect(calls).toHaveLength(1);
+		calls[0].resolve();
+		expect(await settling).toBe(true);
+
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		expect(calls).toHaveLength(2);
+		expect(calls[1].keepalive).toBe(true);
+		calls[1].resolve();
+		await tick();
+
+		autosave.schedule();
+		const draining = autosave.teardown();
+		await tick();
+		expect(calls).toHaveLength(3);
+		calls[2].resolve();
+		await draining;
+	});
+
+	it('settle says whether the edit reached the server', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => true });
+		// Refused as a conflict: the server keeps it.
+		autosave.schedule();
+		let settling = autosave.settle();
+		await tick();
+		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		expect(await settling).toBe(true);
+		// Lost on the network: neither saved nor kept.
+		settling = autosave.settle();
+		await tick();
+		calls[1].reject(new Error('offline'));
+		expect(await settling).toBe(false);
+		expect(autosave.isDirty()).toBe(true);
+		// Another refusal of the same text: kept again.
+		settling = autosave.settle();
+		await tick();
+		calls[2].reject(new ConflictSaveError('changed elsewhere'));
+		expect(await settling).toBe(true);
 	});
 });
 

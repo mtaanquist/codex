@@ -14,7 +14,8 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const live = await loadStoryLive(db, {
 		storyId: story.id,
 		universeId: universe.id,
-		sceneId: sceneMeta ? sceneParam : null
+		sceneId: sceneMeta ? sceneParam : null,
+		ownerId: locals.user!.id
 	});
 	return Response.json({ ...live, sceneMeta } satisfies StoryLiveResponse);
 };

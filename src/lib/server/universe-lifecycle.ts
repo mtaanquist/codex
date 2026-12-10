@@ -20,6 +20,7 @@ import {
 	stories,
 	universes
 } from './db/schema.ts';
+import { deleteRefusedEdits } from './refused-edits.ts';
 import { scheduleObjectDeletions } from './assets.ts';
 import { untrash } from './slugs.ts';
 import { holdCountQuota, lockStorageOwners } from './quotas.ts';
@@ -268,6 +269,7 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, noteIds)));
+		await deleteRefusedEdits(tx, noteIds);
 		await tx.delete(notes).where(eq(notes.universeId, universeId));
 	}
 
@@ -283,6 +285,7 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 	}
 	if (entityIds.length > 0) {
 		await tx.delete(revisions).where(inArray(revisions.entityId, entityIds));
+		await deleteRefusedEdits(tx, entityIds);
 	}
 
 	// Gallery rows point at the entities and their images; the images

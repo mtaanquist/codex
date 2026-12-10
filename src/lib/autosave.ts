@@ -20,6 +20,10 @@ export type AutosaveOptions = {
 	// Runs after a save that succeeded and was not re-dirtied mid-flight; for
 	// follow-ups that want settled text (an entity rename offer).
 	onSettled?: () => void;
+	// While true, edits wait instead of saving (a conflict the writer must
+	// settle first: each save would only be refused again). Edits still count
+	// as unsaved. settle, teardown and the page-hide save send regardless.
+	held?: () => boolean;
 };
 
 export type Autosave = {
@@ -27,6 +31,10 @@ export type Autosave = {
 	schedule: () => void;
 	// Commits a pending edit now and resolves when every queued save landed.
 	flush: () => Promise<void>;
+	// flush, held or not. True when nothing is left unsaved, or the last save
+	// was refused as a conflict (the server keeps refused edits); false when
+	// it failed some other way, such as the network.
+	settle: () => Promise<boolean>;
 	// Commits a pending edit now without waiting (a title field blur).
 	flushSoon: () => void;
 	// The browser is unloading: fire a keepalive save, since component
@@ -41,12 +49,19 @@ export type Autosave = {
 	hasUnsaved: () => boolean;
 	// Teardown flush for onMount cleanup; resolves when the chain drains.
 	teardown: () => Promise<void>;
+	// The editor now shows what the server holds (the newer version loaded
+	// after a conflict), so the edit waiting to be saved is dropped.
+	discard: () => void;
 };
 
 // A save the timer must not repeat, because sending the same text again would
 // only fail the same way (a conflict the writer must settle, a refused 4xx).
 // The editor still shows the failure, and the next edit tries again.
 export class UnretryableSaveError extends Error {}
+
+// A save refused because what it edits changed somewhere else (409). The
+// server keeps the refused text (refused-edits), so it is not lost.
+export class ConflictSaveError extends UnretryableSaveError {}
 
 // The error a save throws for a refused response. A 4xx means this request
 // will keep failing (bad input, no access, too large), except 401 (the writer
@@ -76,6 +91,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let inFlight = false;
 	let failures = 0;
 	let stopped = false;
+	let forcing = false;
+	let lastError: unknown = null;
 	let chain: Promise<void> = Promise.resolve();
 
 	function retryLater(err: unknown) {
@@ -90,18 +107,21 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		// An earlier run in the chain already saved the latest text (a retry
 		// timer that fired after a queued flush landed).
 		if (!dirty) return;
+		if (!stopped && !forcing && options.held?.()) return;
 		dirty = false;
 		inFlight = true;
 		onStatus('saving');
 		try {
 			await options.save({ keepalive: false });
 			failures = 0;
+			lastError = null;
 			// A keystroke during the await re-dirtied the doc; another save is
 			// already scheduled, so keep showing "saving".
 			onStatus(dirty ? 'saving' : 'saved');
 			if (!dirty) options.onSettled?.();
 		} catch (err) {
 			dirty = true;
+			lastError = err;
 			onStatus('error');
 			retryLater(err);
 		} finally {
@@ -123,6 +143,17 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			clearTimeout(timer);
 			if (dirty) enqueue();
 			await chain;
+		},
+		async settle() {
+			clearTimeout(timer);
+			forcing = true;
+			try {
+				if (dirty) enqueue();
+				await chain;
+			} finally {
+				forcing = false;
+			}
+			return !dirty || lastError instanceof ConflictSaveError;
 		},
 		flushSoon() {
 			if (!dirty) return;
@@ -156,6 +187,12 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		},
 		hasUnsaved() {
 			return dirty || inFlight;
+		},
+		discard() {
+			clearTimeout(timer);
+			dirty = false;
+			failures = 0;
+			if (!inFlight) onStatus('saved');
 		},
 		teardown() {
 			stopped = true;

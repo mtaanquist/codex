@@ -35,6 +35,7 @@ export const load: PageLoad = async ({ data, depends, fetch }) => {
 		...data,
 		...rest,
 		sceneRevisions: rest.sceneRevisions.map((r) => ({ ...r, createdAt: new Date(r.createdAt) })),
+		sceneRefused: rest.sceneRefused.map((r) => ({ ...r, createdAt: new Date(r.createdAt) })),
 		selectedScene:
 			scene && sceneMeta
 				? {

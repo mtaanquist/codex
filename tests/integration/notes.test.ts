@@ -1,10 +1,17 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { notes, revisions, stories, universes, users } from '../../src/lib/server/db/schema';
+import {
+	notes,
+	refusedEdits,
+	revisions,
+	stories,
+	universes,
+	users
+} from '../../src/lib/server/db/schema';
 import {
 	createStoryNote,
 	createUniverseNote,
@@ -16,9 +23,12 @@ import {
 	setNotePinned
 } from '../../src/lib/server/notes';
 import { createCheckpoint, listRevisions, restoreRevision } from '../../src/lib/server/revisions';
+import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
 import { deleteStoryWithin } from '../../src/lib/server/story-delete';
 import { purgeUniverseWithin } from '../../src/lib/server/universe-lifecycle';
 import type { Database } from '../../src/lib/server/auth';
+import { noteFields, noteFieldsText } from '../../src/lib/record-fields';
+import { textHash } from '../../src/lib/text-hash';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 let pool: pg.Pool;
@@ -52,7 +62,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-	await pool.query('truncate table notes, revisions cascade');
+	await pool.query('truncate table notes, revisions, refused_edits cascade');
 });
 
 afterAll(async () => {
@@ -115,6 +125,189 @@ describe('saveNote', () => {
 	});
 });
 
+describe('saveNote conflict check', () => {
+	const base = (title: string | null, bodyMd: string) =>
+		textHash(noteFieldsText(noteFields(title, bodyMd)));
+
+	it('saves when the editor saw the stored note', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		const result = await saveNote(db, id, ownerId, {
+			title: 'Plan',
+			bodyMd: 'First.',
+			baseHashes: [base(null, '')]
+		});
+		expect(result).toEqual({ ok: true });
+		expect(await getNote(db, id, ownerId)).toMatchObject({ title: 'Plan', bodyMd: 'First.' });
+	});
+
+	it('refuses a save from a tab that has not seen a newer edit, and returns the stored note', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: 'Plan', bodyMd: 'Newer, from the desktop.' });
+		const stale = await saveNote(db, id, ownerId, {
+			title: 'Old plan',
+			bodyMd: 'Older, from the laptop.',
+			baseHashes: [base(null, '')]
+		});
+		expect(stale).toEqual({
+			ok: false,
+			conflict: { title: 'Plan', bodyMd: 'Newer, from the desktop.' }
+		});
+		expect(await getNote(db, id, ownerId)).toMatchObject({
+			title: 'Plan',
+			bodyMd: 'Newer, from the desktop.'
+		});
+		// A title change alone counts as a newer edit too.
+		await saveNote(db, id, ownerId, { title: 'Renamed', bodyMd: 'Newer, from the desktop.' });
+		expect(
+			await saveNote(db, id, ownerId, {
+				title: 'Plan',
+				bodyMd: 'Typed here.',
+				baseHashes: [base('Plan', 'Newer, from the desktop.')]
+			})
+		).toMatchObject({ ok: false, conflict: { title: 'Renamed' } });
+	});
+
+	it('takes a save that already matches, or that knows the stored note', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: 'Plan', bodyMd: 'Same.' });
+		expect(
+			await saveNote(db, id, ownerId, { title: ' Plan ', bodyMd: 'Same.', baseHashes: ['abc'] })
+		).toEqual({ ok: true });
+		expect(
+			await saveNote(db, id, ownerId, {
+				title: 'Plan',
+				bodyMd: 'More.',
+				baseHashes: [base(null, ''), base('Plan', 'Same.')]
+			})
+		).toEqual({ ok: true });
+	});
+
+	const history = async (id: string) =>
+		await db
+			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason, label: revisions.label })
+			.from(revisions)
+			.where(eq(revisions.entityId, id))
+			.orderBy(asc(revisions.createdAt));
+
+	const kept = async (id: string) =>
+		await db
+			.select({ bodyMd: refusedEdits.bodyMd, title: refusedEdits.title })
+			.from(refusedEdits)
+			.where(eq(refusedEdits.entityId, id))
+			.orderBy(asc(refusedEdits.createdAt));
+
+	it('keeps each refused version apart from History, a retry once', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: 'Plan', bodyMd: 'Newer.' });
+		const refuse = (bodyMd: string) =>
+			saveNote(db, id, ownerId, {
+				title: 'Old plan',
+				bodyMd,
+				baseHashes: [base(null, '')]
+			});
+		expect(await refuse('Typed here.')).toMatchObject({ ok: false });
+		await refuse('Typed here.');
+		await refuse('Typed here, and more.');
+		expect(await kept(id)).toEqual([
+			{ bodyMd: 'Typed here.', title: 'Old plan' },
+			{ bodyMd: 'Typed here, and more.', title: 'Old plan' }
+		]);
+		// History holds only text the note really had.
+		expect(await history(id)).toEqual([{ bodyMd: 'Newer.', reason: 'autosave', label: null }]);
+		expect(await getNote(db, id, ownerId)).toMatchObject({ title: 'Plan', bodyMd: 'Newer.' });
+	});
+
+	it("never lets one window's refused version replace another's", async () => {
+		// B saves S2; A, still on the blank note, is refused with X.
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'S2',
+			baseHashes: [base(null, '')]
+		});
+		await saveNote(db, id, ownerId, { title: null, bodyMd: 'X', baseHashes: [base(null, '')] });
+		// A loads the newer version and carries on from it.
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'S2 then Y',
+			baseHashes: [base(null, 'S2')]
+		});
+		// B, still on S2, is refused with Z.
+		await saveNote(db, id, ownerId, { title: null, bodyMd: 'Z', baseHashes: [base(null, 'S2')] });
+		expect((await kept(id)).map((row) => row.bodyMd)).toEqual(['X', 'Z']);
+	});
+
+	it('records an accepted save that matches a refused version', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: null, bodyMd: 'Elsewhere.' });
+		await saveNote(db, id, ownerId, { title: null, bodyMd: 'Mine.', baseHashes: [base(null, '')] });
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'Mine.',
+			baseHashes: [base(null, 'Elsewhere.')]
+		});
+		// History ends on it, though a refused copy of the same text is kept.
+		expect((await history(id)).at(-1)).toMatchObject({ bodyMd: 'Mine.', reason: 'autosave' });
+	});
+
+	it('restores a refused version over the note, keeping what it replaces', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: 'Theirs', bodyMd: 'Elsewhere.' });
+		await saveNote(db, id, ownerId, {
+			title: 'Mine',
+			bodyMd: 'Mine.',
+			baseHashes: [base(null, '')]
+		});
+		const [row] = await db
+			.select({ id: refusedEdits.id })
+			.from(refusedEdits)
+			.where(eq(refusedEdits.entityId, id));
+		const preview = await getHistoryEntry(db, ownerId, row.id, 'note', id);
+		expect(preview).toMatchObject({ bodyMd: 'Mine.', refused: true });
+		expect(await getHistoryEntry(db, strangerId, row.id, 'note', id)).toBeNull();
+		expect(await restoreRefusedEdit(db, strangerId, row.id)).toMatchObject({ ok: false });
+		expect(await restoreRefusedEdit(db, ownerId, row.id)).toMatchObject({ ok: true });
+		expect(await getNote(db, id, ownerId)).toMatchObject({ title: 'Mine', bodyMd: 'Mine.' });
+		expect(await history(id)).toEqual([
+			{ bodyMd: 'Elsewhere.', reason: 'autosave', label: null },
+			{
+				bodyMd: 'Elsewhere.',
+				reason: 'checkpoint',
+				label: 'Replaced from another window (title "Theirs")'
+			},
+			{ bodyMd: 'Mine.', reason: 'autosave', label: null }
+		]);
+		expect(await kept(id)).toEqual([]);
+	});
+
+	it('keeps the replaced text in History when the writer keeps their own version', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: null, bodyMd: 'Desktop text.' });
+		const result = await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'Laptop text.',
+			baseHashes: [base(null, 'Desktop text.')],
+			overwrite: true
+		});
+		expect(result).toEqual({ ok: true });
+		const rows = await db
+			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason })
+			.from(revisions)
+			.where(eq(revisions.entityId, id));
+		expect(rows).toEqual(
+			expect.arrayContaining([
+				{ bodyMd: 'Desktop text.', reason: 'checkpoint' },
+				{ bodyMd: 'Laptop text.', reason: 'autosave' }
+			])
+		);
+		const [checkpoint] = await db
+			.select({ label: revisions.label })
+			.from(revisions)
+			.where(and(eq(revisions.entityId, id), eq(revisions.reason, 'checkpoint')));
+		expect(checkpoint.label).toBe('Replaced from another window (no title)');
+	});
+});
+
 describe('getNote and setNotePinned', () => {
 	it('guards by owner', async () => {
 		const id = await createUniverseNote(db, ownerId, universeId);
@@ -126,13 +319,22 @@ describe('getNote and setNotePinned', () => {
 });
 
 describe('deleteNote', () => {
-	it('removes the note and its revisions, owner-guarded', async () => {
+	it('removes the note, its revisions and refused edits, owner-guarded', async () => {
 		const id = await createUniverseNote(db, ownerId, universeId);
 		await saveNote(db, id, ownerId, { title: 'Gone', bodyMd: 'soon' });
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'refused',
+			baseHashes: [textHash(noteFieldsText(noteFields(null, '')))]
+		});
+		expect(await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, id))).toHaveLength(
+			1
+		);
 		expect(await deleteNote(db, id, strangerId)).toBe(false);
 		expect(await deleteNote(db, id, ownerId)).toBe(true);
 		expect(await getNote(db, id, ownerId)).toBeNull();
 		expect(await listRevisions(db, 'note', id)).toHaveLength(0);
+		expect(await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, id))).toEqual([]);
 	});
 });
 
@@ -155,23 +357,28 @@ describe('note revisions', () => {
 });
 
 describe('cascade cleanup', () => {
-	it('story delete removes the story notes and their revisions', async () => {
+	it('story delete removes the story notes, their revisions and refused edits', async () => {
 		const [extraStory] = await db
 			.insert(stories)
 			.values({ universeId, ownerId, title: 'Doomed' })
 			.returning();
 		const noteId = await createStoryNote(db, ownerId, universeId, extraStory.id);
 		await saveNote(db, noteId, ownerId, { title: 'x', bodyMd: 'y' });
+		await saveNote(db, noteId, ownerId, { title: null, bodyMd: 'z', baseHashes: ['stale'] });
 
 		await db.transaction((tx) => deleteStoryWithin(tx, extraStory.id));
 		expect(await getNote(db, noteId, ownerId)).toBeNull();
 		expect(await listRevisions(db, 'note', noteId)).toHaveLength(0);
+		expect(await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, noteId))).toEqual(
+			[]
+		);
 	});
 
-	it('universe purge removes universe notes and their revisions', async () => {
+	it('universe purge removes universe notes, their revisions and refused edits', async () => {
 		const [doomed] = await db.insert(universes).values({ ownerId, name: 'Doomed' }).returning();
 		const noteId = await createUniverseNote(db, ownerId, doomed.id);
 		await saveNote(db, noteId, ownerId, { title: 'x', bodyMd: 'y' });
+		await saveNote(db, noteId, ownerId, { title: null, bodyMd: 'z', baseHashes: ['stale'] });
 
 		await db.transaction((tx) => purgeUniverseWithin(tx, doomed.id));
 		expect(await db.select().from(notes).where(eq(notes.id, noteId))).toHaveLength(0);
@@ -181,5 +388,8 @@ describe('cascade cleanup', () => {
 				.from(revisions)
 				.where(and(eq(revisions.entityType, 'note'), eq(revisions.entityId, noteId)))
 		).toHaveLength(0);
+		expect(await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, noteId))).toEqual(
+			[]
+		);
 	});
 });

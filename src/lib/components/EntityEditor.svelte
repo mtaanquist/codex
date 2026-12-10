@@ -16,7 +16,11 @@
 		type RelationTypeOption,
 		type RelationshipRow
 	} from './EntityRelationships.svelte';
-	import { createAutosave, keepaliveFits, saveFailure } from '#lib/autosave';
+	import { createAutosave } from '#lib/autosave';
+	import { createRecordSaver } from '#lib/record-saver';
+	import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
+	import ConflictBanner from './ConflictBanner.svelte';
+	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { SaveStatus } from '#lib/autosave';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
@@ -93,6 +97,16 @@
 		return `Some scene summaries in ${where} are out of date. Choose Update summaries from the command menu in ${those} before you refresh the arc, or it will be out of date again once they are updated.`;
 	});
 
+	// An entry's fields as the suggestion endpoint returns them.
+	type StoredFields = {
+		name: string;
+		tags: string[];
+		summaryMd: string | null;
+		bodyMd: string;
+		details: { label: string; value: string }[];
+		categoryId: string | null;
+	};
+
 	type AssistantSuggestion = {
 		id: string;
 		field: 'alias' | 'detail' | 'summary';
@@ -105,6 +119,8 @@
 	// entity id.
 	// svelte-ignore state_referenced_locally
 	const ENDPOINT = kind === 'character' ? 'characters' : kind === 'place' ? 'places' : 'lore';
+	// svelte-ignore state_referenced_locally
+	const noun = kind === 'lore' ? 'lore entry' : kind;
 	// svelte-ignore state_referenced_locally
 	const BODY_PLACEHOLDER =
 		kind === 'character'
@@ -244,7 +260,7 @@
 		if (s.field === 'summary') {
 			if (!summary.trim()) summary = s.value;
 		} else if (s.field === 'detail') {
-			details = [...details, { label: s.label ?? '', value: s.value }];
+			details = [...details, { label: s.label?.trim() || 'Detail', value: s.value }];
 		} else if (kind === 'lore') {
 			if (!keywords.includes(s.value)) keywords = [...keywords, s.value];
 		} else {
@@ -252,17 +268,57 @@
 		}
 	}
 
+	// An accept on its way: saves wait for it (except one sent as the page
+	// hides), so the editor has rebased on the entry it leaves before saving
+	// over it, and its own accept never shows as a change made elsewhere.
+	let accepting: Promise<void> | null = null;
+
 	async function decideSuggestion(s: AssistantSuggestion, decision: 'accept' | 'reject') {
-		const response = await fetch(`/api/assistant/entity-suggestions/${s.id}`, {
+		if (decision === 'reject') {
+			const response = await postDecision(s, decision);
+			if (response.ok) suggestions = suggestions.filter((p) => p.id !== s.id);
+			else enrichNote = 'Could not update that suggestion.';
+			return;
+		}
+		// This editor's saves land first, then wait until the accept is done.
+		await autosave.flush();
+		const done = acceptSuggestion(s);
+		accepting = done;
+		try {
+			await done;
+		} finally {
+			if (accepting === done) accepting = null;
+		}
+	}
+
+	async function postDecision(s: AssistantSuggestion, decision: 'accept' | 'reject') {
+		return await fetch(`/api/assistant/entity-suggestions/${s.id}`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ decision })
 		});
-		if (!response.ok) {
+	}
+
+	async function acceptSuggestion(s: AssistantSuggestion) {
+		const response = await postDecision(s, 'accept').catch(() => null);
+		if (!response?.ok) {
 			enrichNote = 'Could not update that suggestion.';
 			return;
 		}
-		if (decision === 'accept') applyLocally(s);
+		applyLocally(s);
+		// The entry as stored just before and after the accept. When this
+		// editor had saved the before, it builds on the after.
+		const answer = (await response.json().catch(() => null)) as {
+			before?: StoredFields;
+			after?: StoredFields;
+		} | null;
+		if (answer?.before && answer.after) {
+			const notesMd = saver.saved().storyNotesMd ?? '';
+			saver.rebase(
+				fieldsOf({ ...answer.before, storyNotesMd: notesMd }),
+				fieldsOf({ ...answer.after, storyNotesMd: notesMd })
+			);
+		}
 		suggestions = suggestions.filter((p) => p.id !== s.id);
 	}
 
@@ -292,24 +348,46 @@
 	// The category's colour tints the badge when no override is set.
 	const categoryColor = $derived(categories.find((c) => c.id === categoryValue)?.color ?? null);
 
+	// The stored entry, when a save was refused because it changed elsewhere.
+	let conflict = $state<EntityFields | null>(null);
+	// Set when edits typed since a refusal could not be sent (offline).
+	let notSent = $state(false);
+	// The writer's own version, held after they loaded the newer one.
+	let kept = $state<EntityFields | null>(null);
+	// svelte-ignore state_referenced_locally
+	const saver = createRecordSaver<EntityFields>({
+		url: `/api/${ENDPOINT}/${entity.id}`,
+		initial: fieldsOf({
+			name: entity.name,
+			tags: entity.aliases ?? entity.keywords ?? [],
+			summaryMd: entity.summaryMd,
+			bodyMd: entity.bodyMd,
+			details: entity.details ?? [],
+			categoryId: entity.categoryId ?? null,
+			storyNotesMd: storyNotesMd ?? ''
+		}),
+		text: entityFieldsText,
+		onConflict: (stored) => (conflict = stored)
+	});
+
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
+		// Each save would only be refused again until the writer chooses.
+		held: () => conflict !== null,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
+			// A page being hidden has no time to wait: that save goes at once. If
+			// the accept landed first it is refused and kept in History.
+			if (accepting && !keepalive) await accepting;
 			if (!view) return;
-			const body = JSON.stringify(savePayload(view.state.doc.toString()));
-			const response = await fetch(`/api/${ENDPOINT}/${entity.id}`, {
-				method: 'PUT',
-				headers: { 'content-type': 'application/json' },
-				keepalive: keepalive && keepaliveFits(body),
-				body
-			});
-			if (!response.ok) throw saveFailure(response.status);
+			const bodyMd = view.state.doc.toString();
+			await saver.save({ keepalive, fields: editorFields(bodyMd), body: savePayload(bodyMd) });
 		},
 		// Only a settled rename makes the offer; mid-typing saves skip it.
 		onSettled: () => void checkRename()
 	});
 	const scheduleSave = autosave.schedule;
+	guardConflictLeaving(noun, () => conflict !== null || kept !== null);
 
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {
@@ -429,6 +507,93 @@
 		}, 0);
 	}
 
+	// The fields a save carries, as record-fields compares them: the category
+	// only when the editor offers one, the story notes only at story scope.
+	function fieldsOf(input: {
+		name: string;
+		tags: string[];
+		summaryMd: string | null;
+		bodyMd: string;
+		details: { label: string; value: string }[];
+		categoryId: string | null;
+		storyNotesMd: string;
+	}): EntityFields {
+		return entityFields({
+			...input,
+			categoryId: categories.length > 0 ? input.categoryId : undefined,
+			storyNotesMd: storyId ? input.storyNotesMd : undefined
+		});
+	}
+
+	function editorFields(bodyMd: string): EntityFields {
+		return fieldsOf({
+			name,
+			tags: kind === 'lore' ? keywords : aliases,
+			summaryMd: summary,
+			bodyMd,
+			details,
+			categoryId: categoryValue || null,
+			storyNotesMd: notes
+		});
+	}
+
+	function show(fields: EntityFields) {
+		name = fields.name;
+		if (kind === 'lore') keywords = [...fields.tags];
+		else aliases = [...fields.tags];
+		summary = fields.summaryMd ?? '';
+		if (fields.details) {
+			editingDetail = null;
+			details = fields.details.map((detail) => ({ ...detail }));
+		}
+		if (fields.categoryId !== undefined) categoryValue = fields.categoryId ?? '';
+		if (fields.storyNotesMd !== undefined) notes = fields.storyNotesMd;
+		view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
+	}
+
+	let settling = false;
+	async function loadNewer() {
+		if (!view || !conflict || settling) return;
+		settling = true;
+		try {
+			// Edits typed since the refusal go out first: refused, the server
+			// keeps them with this window's other refused versions (shown in
+			// History). If they could not be sent, nothing is loaded.
+			const delivered = await autosave.settle();
+			if (!view || !conflict) return;
+			notSent = !delivered;
+			if (!delivered) return;
+			// A second conflict must not replace the writer's own version with
+			// the newer one shown since.
+			kept ??= editorFields(view.state.doc.toString());
+			const stored = conflict;
+			saver.adopt(stored);
+			show(stored);
+			// What is shown now is what the server holds: nothing to save.
+			autosave.discard();
+		} finally {
+			settling = false;
+		}
+	}
+
+	function keepMine() {
+		if (!conflict) return;
+		notSent = false;
+		saver.keepMine(conflict);
+		scheduleSave();
+		void autosave.flush();
+	}
+
+	// The held version replaces the newer one, which stays in History.
+	function putBack() {
+		if (!kept) return;
+		show(kept);
+		kept = null;
+		saver.keepMine();
+		scheduleSave();
+		void autosave.flush();
+	}
+
 	// The full set of editable fields, shared by the debounced save and the
 	// page-hide flush so both write the same shape.
 	function savePayload(bodyMd: string): Record<string, unknown> {
@@ -489,6 +654,11 @@
 <svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={autosave.warnBeforeUnload} />
 
 <div class="detail">
+	{#if conflict}
+		<ConflictBanner {noun} onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} />
+	{:else if kept}
+		<ConflictBanner {noun} onPutBack={putBack} onDismiss={() => (kept = null)} />
+	{/if}
 	<div class="detail-head">
 		<EntityBadgePicker
 			entityId={entity.id}

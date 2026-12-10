@@ -1,6 +1,13 @@
 import { eq, sql } from 'drizzle-orm';
 import type { Database } from './auth';
-import { recordEntityRevision } from './revisions';
+import {
+	buildEntitySnapshot,
+	recordEntityRevision,
+	recordRevision,
+	REPLACED_LABEL
+} from './revisions';
+import { recordRefusedEdit } from './refused-edits.ts';
+import type { EntitySnapshot, RefusedEntityFields } from '#lib/entity-snapshot';
 import {
 	categoryInUniverse,
 	entityAliasColumn,
@@ -10,8 +17,11 @@ import {
 	ownedLiveEntity,
 	ownsStoryInUniverse
 } from './entity-lookups';
-import { characterStoryNotes, loreStoryNotes, placeStoryNotes } from './db/schema';
+import { entityCategories, stories } from './db/schema';
+import { readStoryNotes, upsertStoryNotes } from './entity-story-notes';
 import type { EntityDetail } from '#lib/entity-snapshot';
+import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
+import { textHash } from '#lib/text-hash';
 import type { ActionFailure } from './action-result.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
@@ -40,10 +50,20 @@ export type EntitySave = {
 	// When present, the per-story "In this book" notes are upserted too.
 	storyId?: string;
 	storyNotesMd?: string;
+	// Fingerprints of the fields the editor saved or may have saved (see
+	// save-bases and record-fields). When the stored entity is none of them it
+	// was changed elsewhere, and the save is refused; absent skips the check.
+	baseHashes?: string[] | null;
+	// The writer chose to keep this version over a newer one: the stored
+	// version is kept in History first.
+	overwrite?: boolean;
 };
 
 export type EntitySaveResult =
-	{ ok: true; universeId: string; mentionsAffected: boolean } | ActionFailure;
+	| { ok: true; universeId: string; mentionsAffected: boolean }
+	// The stored fields, the same ones the save carries.
+	| { ok: false; conflict: EntityFields }
+	| ActionFailure;
 
 const NOUN: Record<EntitySaveKind, { label: string; nameNoun: string }> = {
 	character: { label: 'character', nameNoun: 'name' },
@@ -52,36 +72,6 @@ const NOUN: Record<EntitySaveKind, { label: string; nameNoun: string }> = {
 };
 
 const ENTITY_TYPE = { character: 'character', place: 'place', lore: 'lore_entry' } as const;
-
-// The per-story "In this book" notes live in one table per kind.
-async function upsertStoryNotes(
-	tx: Database,
-	kind: EntitySaveKind,
-	id: string,
-	storyId: string,
-	notesMd: string
-) {
-	const set = { notesMd, updatedAt: sql`now()` };
-	if (kind === 'character') {
-		await tx
-			.insert(characterStoryNotes)
-			.values({ characterId: id, storyId, notesMd })
-			.onConflictDoUpdate({
-				target: [characterStoryNotes.characterId, characterStoryNotes.storyId],
-				set
-			});
-	} else if (kind === 'place') {
-		await tx
-			.insert(placeStoryNotes)
-			.values({ placeId: id, storyId, notesMd })
-			.onConflictDoUpdate({ target: [placeStoryNotes.placeId, placeStoryNotes.storyId], set });
-	} else {
-		await tx
-			.insert(loreStoryNotes)
-			.values({ loreEntryId: id, storyId, notesMd })
-			.onConflictDoUpdate({ target: [loreStoryNotes.loreEntryId, loreStoryNotes.storyId], set });
-	}
-}
 
 function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: string) {
 	const type = ENTITY_TYPE[kind];
@@ -99,14 +89,35 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 				.where(ownedLiveEntity(table, entityId, userId));
 			return row ?? null;
 		},
-		// The name as it stands, with the row locked for the update that follows.
-		async lockedName(tx: Database, id: string): Promise<string | null> {
+		// The fields as stored, read under the row lock, with the optional ones
+		// the save carries. Null when the row went since it was loaded (a
+		// universe purge).
+		async stored(tx: Database, id: string, save: EntitySave): Promise<EntityFields | null> {
 			const [row] = await tx
-				.select({ name: entityNameColumn(table) })
+				.select({
+					name: entityNameColumn(table),
+					tags: entityAliasColumn(table),
+					summaryMd: table.summaryMd,
+					bodyMd: table.bodyMd,
+					details: table.details,
+					categoryId: table.categoryId
+				})
 				.from(table)
 				.where(eq(table.id, id))
 				.for('update');
-			return row?.name ?? null;
+			if (!row) return null;
+			const fields: EntityFields = {
+				name: row.name,
+				tags: row.tags,
+				summaryMd: row.summaryMd,
+				bodyMd: row.bodyMd
+			};
+			if (save.details !== undefined) fields.details = row.details;
+			if (save.categoryId !== undefined) fields.categoryId = row.categoryId;
+			if (save.storyId !== undefined) {
+				fields.storyNotesMd = await readStoryNotes(tx, type, id, save.storyId);
+			}
+			return fields;
 		},
 		async update(tx: Database, id: string, fields: Record<string, unknown>) {
 			const { name, tags, ...rest } = fields;
@@ -117,7 +128,7 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 			await recordEntityRevision(tx, type, id);
 		},
 		upsertNotes: (tx: Database, id: string, storyId: string, notesMd: string) =>
-			upsertStoryNotes(tx, kind, id, storyId, notesMd)
+			upsertStoryNotes(tx, type, id, storyId, notesMd)
 	};
 }
 
@@ -129,13 +140,18 @@ export async function saveEntity(
 	save: EntitySave
 ): Promise<EntitySaveResult> {
 	const { label, nameNoun } = NOUN[kind];
+	const type = ENTITY_TYPE[kind];
 	const rows = adapter(db, kind, entityId, userId);
 	const entity = await rows.load();
 	if (!entity) return { ok: false, code: 'not_found', reason: `That ${label} does not exist.` };
 
-	const name = save.name.trim();
+	const next = entityFields({
+		...save,
+		// The notes are written whenever a story is named, blank when none came.
+		storyNotesMd: save.storyId !== undefined ? (save.storyNotesMd ?? '') : undefined
+	});
+	const { name, tags } = next;
 	if (!name) return { ok: false, code: 'invalid', reason: `Give the ${label} a ${nameNoun}.` };
-	const tags = save.tags.map((tag) => tag.trim()).filter((tag) => tag !== '');
 
 	// Only a changed name or tag set can add or remove mentions; body and
 	// summary edits should not trigger a universe-wide reindex.
@@ -167,26 +183,64 @@ export async function saveEntity(
 	// One transaction so the entity update, its History snapshot (a full
 	// snapshot, so tag, summary, category, and detail changes register even
 	// when the body is untouched), and the story-note upsert commit together.
-	await db.transaction(async (tx) => {
+	return await db.transaction(async (tx) => {
 		// The story before the entity, the order row-locks.ts sets: the note
 		// insert below takes this same lock for its foreign key, and taking it
 		// after the entity row would cross a universe purge.
 		if (save.storyId !== undefined) {
 			await tx.execute(sql`select id from stories where id = ${save.storyId} for key share`);
 		}
-		const previousName = await rows.lockedName(tx, entity.id);
+		// Tidied as a save would be, so a stored value the editor shows tidied
+		// (a summary with trailing space) is not taken for a change elsewhere.
+		const raw = await rows.stored(tx, entity.id, save);
+		if (!raw) {
+			return {
+				ok: false as const,
+				code: 'not_found' as const,
+				reason: `That ${label} does not exist.`
+			};
+		}
+		const previousName = raw.name;
+		const stored = entityFields(raw);
+		const storedText = entityFieldsText(stored);
+		if (
+			save.baseHashes &&
+			storedText !== entityFieldsText(next) &&
+			!save.baseHashes.includes(textHash(storedText))
+		) {
+			// Kept so nothing typed in that window is lost (see refused-edits).
+			await recordRefusedEdit(tx, {
+				ownerId: userId,
+				entityType: type,
+				entityId: entity.id,
+				bodyMd: next.bodyMd,
+				fields: await refusedFieldsOf(tx, next, save.storyId)
+			});
+			return { ok: false as const, conflict: stored };
+		}
+		if (save.overwrite) {
+			// The version being replaced, with its story notes when the save
+			// writes them.
+			const current = await buildEntitySnapshot(tx, type, entity.id);
+			if (current) {
+				await recordRevision(tx, type, entity.id, current.bodyMd, 'checkpoint', {
+					label: REPLACED_LABEL,
+					snapshot: await snapshotOf(tx, current.snapshot, stored, save.storyId)
+				});
+			}
+		}
 		await rows.update(tx, entity.id, {
 			name,
 			tags,
-			summaryMd: save.summaryMd?.trim() || null,
-			bodyMd: save.bodyMd,
-			...(save.details !== undefined ? { details: save.details } : {}),
+			summaryMd: next.summaryMd,
+			bodyMd: next.bodyMd,
+			...(next.details !== undefined ? { details: next.details } : {}),
 			...(save.categoryId !== undefined ? { categoryId: save.categoryId } : {})
 		});
 		if (save.storyId !== undefined) {
 			await rows.upsertNotes(tx, entity.id, save.storyId, save.storyNotesMd ?? '');
 		}
-		if (previousName !== null && name !== previousName) {
+		if (name !== previousName) {
 			await recordActivityEvent(tx, {
 				...BY_WRITER,
 				action: 'renamed',
@@ -195,6 +249,75 @@ export async function saveEntity(
 				previousTitle: previousName
 			});
 		}
+		return { ok: true as const, universeId: entity.universeId, mentionsAffected };
 	});
-	return { ok: true, universeId: entity.universeId, mentionsAffected };
+}
+
+// A History snapshot of these fields over the stored entity's (relationships
+// and anything the save does not carry stay as stored), with the story notes
+// when the save writes them.
+async function snapshotOf(
+	tx: Database,
+	base: EntitySnapshot,
+	fields: EntityFields,
+	storyId: string | undefined
+): Promise<EntitySnapshot> {
+	const snapshot: EntitySnapshot = {
+		...base,
+		name: fields.name,
+		...(base.keywords ? { keywords: fields.tags } : { aliases: fields.tags }),
+		summaryMd: fields.summaryMd
+	};
+	if (fields.details) snapshot.details = fields.details;
+	if (fields.categoryId !== undefined && fields.categoryId !== base.categoryId) {
+		snapshot.categoryId = fields.categoryId;
+		snapshot.categoryName = fields.categoryId
+			? ((
+					await tx
+						.select({ name: entityCategories.name })
+						.from(entityCategories)
+						.where(eq(entityCategories.id, fields.categoryId))
+				)[0]?.name ?? null)
+			: null;
+	}
+	if (storyId !== undefined && fields.storyNotesMd !== undefined) {
+		snapshot.storyNotes = {
+			storyId,
+			storyTitle: await storyTitle(tx, storyId),
+			notesMd: fields.storyNotesMd
+		};
+	}
+	return snapshot;
+}
+
+// What a refused save carried besides the body, with the story's title for
+// the "In this book" notes.
+async function refusedFieldsOf(
+	tx: Database,
+	fields: EntityFields,
+	storyId: string | undefined
+): Promise<RefusedEntityFields> {
+	const refused: RefusedEntityFields = {
+		name: fields.name,
+		tags: fields.tags,
+		summaryMd: fields.summaryMd
+	};
+	if (fields.details !== undefined) refused.details = fields.details;
+	if (fields.categoryId !== undefined) refused.categoryId = fields.categoryId;
+	if (storyId !== undefined && fields.storyNotesMd !== undefined) {
+		refused.storyNotes = {
+			storyId,
+			storyTitle: await storyTitle(tx, storyId),
+			notesMd: fields.storyNotesMd
+		};
+	}
+	return refused;
+}
+
+async function storyTitle(tx: Database, storyId: string): Promise<string> {
+	const [story] = await tx
+		.select({ title: stories.title })
+		.from(stories)
+		.where(eq(stories.id, storyId));
+	return story?.title ?? '';
 }

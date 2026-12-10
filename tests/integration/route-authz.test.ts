@@ -15,6 +15,7 @@ import {
 	notes,
 	places,
 	relationTypes,
+	refusedEdits,
 	revisions,
 	sceneMarkers,
 	scenes,
@@ -72,6 +73,8 @@ const sceneMarkersRoute = await import('../../src/routes/api/scenes/[id=uuid]/ma
 const sceneSplitRoute = await import('../../src/routes/api/scenes/[id=uuid]/split/+server');
 const revisionsRoute = await import('../../src/routes/api/revisions/+server');
 const restoreRoute = await import('../../src/routes/api/revisions/[id=uuid]/restore/+server');
+const refusedRestoreRoute =
+	await import('../../src/routes/api/refused-edits/[id=uuid]/restore/+server');
 const notesRoute = await import('../../src/routes/api/notes/+server');
 const noteRoute = await import('../../src/routes/api/notes/[id=uuid]/+server');
 const characterRoute = await import('../../src/routes/api/characters/[id=uuid]/+server');
@@ -504,6 +507,20 @@ describe('revision routes refuse another user', () => {
 				body: { entityType: 'scene', entityId: s.sceneA1.id }
 			})
 		);
+	});
+
+	it('POST /api/refused-edits/[id]/restore', async () => {
+		const [kept, planted] = await db
+			.insert(refusedEdits)
+			.values([
+				{ ownerId: A.id, entityType: 'scene', entityId: s.sceneA1.id, bodyMd: 'Typed in A.' },
+				// A row naming B as owner over A's scene restores nothing either.
+				{ ownerId: B.id, entityType: 'scene', entityId: s.sceneA1.id, bodyMd: 'Planted.' }
+			])
+			.returning();
+		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: kept.id } }));
+		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: planted.id } }));
+		await expectAllowed(refusedRestoreRoute.POST, event(A, { params: { id: kept.id } }));
 	});
 });
 

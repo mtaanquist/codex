@@ -240,6 +240,7 @@
 									entityType={data.revisionTarget.type}
 									entityId={data.revisionTarget.id}
 									revisions={data.revisionRows}
+									refused={data.refusedRows}
 									previewId={data.revisionPreview?.id}
 									previewHref={(revisionId) => withQuery(itemHref, { revision: revisionId })}
 								/>
