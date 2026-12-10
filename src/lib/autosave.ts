@@ -42,9 +42,10 @@ export type Autosave = {
 	schedule: () => void;
 	// Commits a pending edit now and resolves when every queued save landed.
 	flush: () => Promise<void>;
-	// flush, held or not. True when nothing is left unsaved, or the last save
-	// was refused as a conflict (the server keeps refused edits); false when
-	// it failed some other way, such as the network.
+	// flush, held or not, and again for edits made while it was saving. True
+	// when nothing is left unsaved, or the last save was refused as a conflict
+	// (the server keeps refused edits); false when it failed some other way,
+	// such as the network.
 	settle: () => Promise<boolean>;
 	// Commits a pending edit now without waiting (a title field blur).
 	flushSoon: () => void;
@@ -58,6 +59,9 @@ export type Autosave = {
 	isDirty: () => boolean;
 	// isDirty, or a save is still on its way and may yet fail.
 	hasUnsaved: () => boolean;
+	// After settle answered false: whether the last save failed on the way
+	// ('offline') or was refused in a way worth sending again ('retry').
+	notSentReason: () => 'offline' | 'retry';
 	// Teardown flush for onMount cleanup; resolves when the chain drains.
 	teardown: () => Promise<void>;
 	// The editor now shows what the server holds (the newer version loaded
@@ -73,6 +77,14 @@ export class UnretryableSaveError extends Error {}
 // A save refused because what it edits changed somewhere else (409). The
 // server keeps the refused text (refused-edits), so it is not lost.
 export class ConflictSaveError extends UnretryableSaveError {}
+
+// A 409 the editor cannot act on: no stored version came back, or the editor
+// moved to a new base while the save was out. Retried, and the next save
+// builds on the editor's current base.
+export class RetryConflictError extends Error {}
+
+// Why settle could not deliver the edits, for the conflict notice.
+export type NotSent = false | 'offline' | 'retry';
 
 // The error a save throws for a refused response. A 4xx means this request
 // will keep failing (bad input, no access, too large), except 401 (the writer
@@ -104,6 +116,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let stopped = false;
 	let forcing = false;
 	let lastError: unknown = null;
+	// Counts edits, so settle can tell one was typed while its save was out.
+	let edits = 0;
 	let chain: Promise<void> = Promise.resolve();
 
 	function retryLater(err: unknown) {
@@ -146,6 +160,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 
 	return {
 		schedule() {
+			edits++;
 			dirty = true;
 			clearTimeout(timer);
 			timer = setTimeout(enqueue, options.debounceMs);
@@ -159,12 +174,19 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			clearTimeout(timer);
 			forcing = true;
 			try {
-				if (dirty) enqueue();
-				await chain;
+				// An edit typed while the save was out goes too, so what the
+				// caller does next (load the newer version) does not drop it.
+				for (;;) {
+					const seen = edits;
+					clearTimeout(timer);
+					if (dirty) enqueue();
+					await chain;
+					const delivered = !dirty || lastError instanceof ConflictSaveError;
+					if (!delivered || edits === seen) return delivered;
+				}
 			} finally {
 				forcing = false;
 			}
-			return !dirty || lastError instanceof ConflictSaveError;
 		},
 		flushSoon() {
 			if (!dirty) return;
@@ -198,6 +220,9 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		},
 		hasUnsaved() {
 			return dirty || inFlight;
+		},
+		notSentReason() {
+			return lastError instanceof RetryConflictError ? 'retry' : 'offline';
 		},
 		discard() {
 			clearTimeout(timer);

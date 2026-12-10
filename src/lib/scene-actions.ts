@@ -7,8 +7,14 @@ import { post } from '#lib/api';
 export const SAVE_FAILED =
 	'The scene could not be saved, so nothing was changed. If the scene says it was changed in another window, choose Load newer version or Keep mine first. Otherwise, try again in a moment.';
 
-// An open editor that may hold words not yet stored.
-export type FlushableEditor = { flushSave: () => Promise<void>; isDirty: () => boolean };
+// An open editor that may hold words not yet stored. holdsConflict: its save
+// was refused because the scene changed in another window, so its edits wait
+// for the writer's choice.
+export type FlushableEditor = {
+	flushSave: () => Promise<void>;
+	isDirty: () => boolean;
+	holdsConflict?: () => boolean;
+};
 
 // Lands every pending save before an action that reads the stored text (a
 // split, merge or duplicate); false when one failed and its words are still
@@ -20,6 +26,13 @@ export async function flushEditors(editors: FlushableEditor[]): Promise<boolean>
 	const dirty = editors.filter((editor) => editor.isDirty());
 	await Promise.all(dirty.map((editor) => editor.flushSave()));
 	return !editors.some((editor) => editor.isDirty());
+}
+
+// Whether leaving the page would lose words. An editor held on a conflict is
+// left out: its own guard asks the writer (see conflict-leave), and its edits
+// are sent as it closes, where the server keeps them in History.
+export function unsavedOnLeave(editors: FlushableEditor[]): boolean {
+	return editors.some((editor) => editor.isDirty() && !editor.holdsConflict?.());
 }
 
 // Merges the picked scenes into the earliest of them (story order).
