@@ -1031,10 +1031,17 @@ async function suggestEdit(
 			staged: false
 		};
 	}
-	if (!ctx.external && (await overlapsDiscussedEdit(ctx, scene, found))) {
+	const overlap = ctx.external ? null : await overlapsPendingEdit(ctx, scene, found);
+	if (overlap === 'discussed') {
 		return {
 			result:
 				'Those words are in the suggestion under discussion; change it with update_suggestion instead.',
+			staged: false
+		};
+	}
+	if (overlap === 'note') {
+		return {
+			result: 'Those words are already in a pending suggested edit of this note; leave them.',
 			staged: false
 		};
 	}
@@ -1063,25 +1070,42 @@ async function suggestEdit(
 	};
 }
 
-// Whether a new edit at this range would cover words of the pending edit the
-// thread discusses (ToolScope.suggestionId), placed in the scene as it reads
-// now. Two pending edits over the same words would undo each other.
-async function overlapsDiscussedEdit(
+// What a thread answer's new edit at this range would cover, placed in the
+// scene as it reads now: words of the pending edit the thread discusses
+// (ToolScope.suggestionId), or of another pending edit of the note the new
+// edits join (ToolScope.patternThreadId). Two pending edits over the same
+// words would undo each other. Only the thread answer (answersCommentId) is
+// held to this; the pattern pass and the re-read keep their own rules.
+async function overlapsPendingEdit(
 	ctx: ToolContext,
 	scene: { id: string; storyId: string },
 	range: { start: number; end: number }
-): Promise<boolean> {
-	const id = ctx.scope?.suggestionId;
-	if (!id) return false;
-	const [edit] = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, { id });
-	if (!edit || edit.sceneId !== scene.id || edit.status !== 'pending' || !edit.anchor) {
-		return false;
+): Promise<'discussed' | 'note' | null> {
+	const scope = ctx.scope;
+	if (!scope?.answersCommentId) return null;
+	const covers = (anchor: { start: number; end: number } | null) => {
+		if (!anchor) return false;
+		const { start, end } = anchor;
+		if (start === end || range.start === range.end) {
+			return range.start <= end && start <= range.end;
+		}
+		return range.start < end && start < range.end;
+	};
+	const live = (edit: { sceneId: string; status: string }) =>
+		edit.sceneId === scene.id && edit.status === 'pending';
+	if (scope.suggestionId) {
+		const [edit] = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, {
+			id: scope.suggestionId
+		});
+		if (edit && live(edit) && covers(edit.anchor)) return 'discussed';
 	}
-	const { start, end } = edit.anchor;
-	if (start === end || range.start === range.end) {
-		return range.start <= end && start <= range.end;
+	if (scope.patternThreadId) {
+		const edits = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, {
+			patternThreadId: scope.patternThreadId
+		});
+		if (edits.some((edit) => live(edit) && covers(edit.anchor))) return 'note';
 	}
-	return range.start < end && start < range.end;
+	return null;
 }
 
 // Stages nothing in the database: the proposal lives in the transcript as a

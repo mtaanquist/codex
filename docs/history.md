@@ -26,7 +26,12 @@ request then failed. The overlap rule against the pending edit under
 discussion is checked at call time against the scene as it reads then, since a
 slow model can run for minutes while the writer types. Deferred: the
 discussion under a standalone edit has no note, so edits staged there are not
-shown in that thread beyond the answer naming them.
+shown in that thread beyond the answer naming them. Review fixes: a retry
+gathers edits staged for every writer comment since the last answer (a
+question asked during the backoff no longer hides them); staged edits are
+announced when the cap or an overlong answer ends the run; no edits when a
+guest wrote last; the overlap refusal covers the note's other pending edits;
+and accepting an asked-for edit skips the pattern re-read.
 
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into

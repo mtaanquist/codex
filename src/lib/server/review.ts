@@ -1472,6 +1472,9 @@ export type AcceptedPatternEdit = {
 	// The revision the accept (or the latest new wording) recorded, which
 	// tells one accept from the next after an undo and a reopen.
 	appliedRevisionId: string | null;
+	// Staged by the Assistant's thread answer at the writer's request, not by
+	// a pattern pass.
+	askedFor: boolean;
 };
 export async function acceptedPatternEdit(
 	db: Database,
@@ -1509,7 +1512,8 @@ export async function acceptedPatternEdit(
 			row.appliedBody !== null && suggestion.appliedStart !== null
 				? { body: row.appliedBody, start: suggestion.appliedStart }
 				: null,
-		appliedRevisionId: suggestion.appliedRevisionId
+		appliedRevisionId: suggestion.appliedRevisionId,
+		askedFor: suggestion.stagedForCommentId !== null
 	};
 }
 

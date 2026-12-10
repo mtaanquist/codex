@@ -329,13 +329,16 @@ describe('staging new edits from a thread reply (#2402)', () => {
 		const message = buildReviewReplyMessage({
 			...base,
 			staged: [
-				{ original: 'quick', replacement: 'swift' },
-				{ original: 'lazy ', replacement: '' }
+				{ original: 'quick', replacement: 'swift', status: 'pending' },
+				{ original: 'lazy ', replacement: '', status: 'accepted' },
+				{ original: 'dog', replacement: 'hound', status: 'rejected' }
 			]
 		});
 		expect(message).toContain('you already staged these suggested edits');
-		expect(message).toContain('- "quick" to "swift"');
-		expect(message).toContain('- remove "lazy"');
+		expect(message).toContain('saying what the author has done with each');
+		expect(message).toContain('- "quick" to "swift" (waiting for the author)');
+		expect(message).toContain('- remove "lazy" (the author accepted it)');
+		expect(message).toContain('- "dog" to "hound" (the author rejected it)');
 		expect(message).not.toContain('suggest_edit');
 	});
 });

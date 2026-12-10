@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import {
 	reviewComments,
@@ -147,10 +147,17 @@ export async function prepareReviewReply(
 
 	// The run may stage new edits in the thread's scene when the writer's
 	// comment asks for them (the prompt says so; a guest's request does not
-	// count). An earlier attempt that already staged edits for this comment
-	// leaves the retry none to stage, so a retry cannot stage them twice.
-	const staged = asked ? await editsStagedFor(db, thread.sceneId, asked.id) : [];
-	const newEdits = asked !== undefined && staged.length === 0;
+	// count). Not when someone other than the writer and the Assistant wrote
+	// after it, so the newest words in the prompt are never a guest's. Nor
+	// when an earlier attempt already staged edits for any question since the
+	// last answer (also one the writer asked before a newer one): a retry
+	// cannot stage them twice, and its prompt lists them to be named.
+	const staged = await editsStagedSinceAnswer(db, threadId);
+	const askedAt = asked ? thread.comments.indexOf(asked) : -1;
+	const guestAfter = thread.comments
+		.slice(askedAt + 1)
+		.some((comment) => !comment.isOwner && !comment.isAssistant);
+	const newEdits = asked !== undefined && !guestAfter && staged.length === 0;
 	// Staged edits join the note they came from: the note itself, or, for the
 	// discussion under an edit of a pattern note, that note (so they join its
 	// guided pass). The discussion under a standalone edit has no note, and a
@@ -287,6 +294,22 @@ export async function answerReviewThread(
 	}
 	const answers = turn.toolScope?.answersCommentId;
 	if (!answers) return { outcome: 'answered' };
+	// Edits staged for the questions since the last answer (this run's or an
+	// earlier attempt's) are announced even when the run could not write its
+	// own answer: as the answer, in place of nothing, of prose too long to
+	// post, or of what the spend cap held back.
+	const announceStaged = async () => {
+		const edits = await editsStagedSinceAnswer(db, threadId);
+		if (edits.length === 0) return null;
+		const posted = await addComment(db, {
+			storyId,
+			threadId,
+			author: { assistant: true },
+			body: stagedEditsAnswer(edits),
+			answersCommentId: answers
+		});
+		return { outcome: posted.ok ? ('replied' as const) : ('missing' as const) };
+	};
 	// Whether this run's question has an answer: the run's own reply_in_thread
 	// call records it.
 	const answered = async () => {
@@ -322,7 +345,7 @@ export async function answerReviewThread(
 		if (err instanceof SpendCapError) {
 			// An answer posted before the cap held the next request back stands.
 			if (await answered()) return { outcome: 'replied' };
-			return capped(await revised());
+			return (await announceStaged()) ?? capped(await revised());
 		}
 		throw err;
 	} finally {
@@ -333,12 +356,11 @@ export async function answerReviewThread(
 		(await revised()) ? { outcome, revised: true } : { outcome };
 	// The writer asked a question and must hear back in the thread: if the turn
 	// ended in prose without a reply_in_thread call, that prose is the reply.
-	// A turn that staged edits for this question (also an earlier attempt)
-	// but wrote nothing says which, so the writer still hears back.
-	const stagedNow = content.trim() ? [] : await editsStagedIn(db, threadId, answers);
-	const body = stagedNow.length ? stagedEditsAnswer(stagedNow) : content.trim();
-	if (!body) return await unanswered('nothing');
-	if (body.length > MAX_COMMENT_LENGTH) return await unanswered('too_long');
+	const body = content.trim();
+	if (!body) return (await announceStaged()) ?? (await unanswered('nothing'));
+	if (body.length > MAX_COMMENT_LENGTH) {
+		return (await announceStaged()) ?? (await unanswered('too_long'));
+	}
 	const staged = await addComment(db, {
 		storyId,
 		threadId,
@@ -349,49 +371,63 @@ export async function answerReviewThread(
 	return { outcome: staged.ok ? 'replied' : 'missing' };
 }
 
-// The edits the Assistant staged for one writer comment, oldest first, with
-// the words each replaces as they were when it was staged.
-async function editsStagedFor(
-	db: Database,
-	sceneId: string,
-	commentId: string
-): Promise<{ original: string; replacement: string }[]> {
+export type StagedEdit = {
+	original: string;
+	replacement: string;
+	status: 'pending' | 'accepted' | 'rejected';
+};
+
+// The edits the Assistant staged for the writer's comments since its last
+// answer in the thread (the questions a run answers), oldest first, with the
+// words each replaces as they were when it was staged and what the writer
+// has done with it since.
+async function editsStagedSinceAnswer(db: Database, threadId: string): Promise<StagedEdit[]> {
+	const comments = await db
+		.select({
+			id: reviewComments.id,
+			assistant: reviewComments.assistant,
+			authorUserId: reviewComments.authorUserId
+		})
+		.from(reviewComments)
+		.where(eq(reviewComments.threadId, threadId))
+		.orderBy(asc(reviewComments.createdAt), asc(reviewComments.id));
+	const lastAnswer = comments.findLastIndex((comment) => comment.assistant);
+	const questions = comments
+		.slice(lastAnswer + 1)
+		.filter((comment) => comment.authorUserId !== null)
+		.map((comment) => comment.id);
+	if (questions.length === 0) return [];
 	const rows = await db
 		.select({
 			bodyMd: revisions.bodyMd,
 			start: reviewSuggestions.rangeStart,
 			end: reviewSuggestions.rangeEnd,
-			replacement: reviewSuggestions.replacement
+			replacement: reviewSuggestions.replacement,
+			status: reviewSuggestions.status
 		})
 		.from(reviewSuggestions)
+		.innerJoin(reviewThreads, eq(reviewThreads.id, threadId))
 		.innerJoin(revisions, eq(revisions.id, reviewSuggestions.baseRevisionId))
 		.where(
 			and(
-				eq(reviewSuggestions.sceneId, sceneId),
-				eq(reviewSuggestions.stagedForCommentId, commentId),
+				eq(reviewSuggestions.sceneId, reviewThreads.sceneId),
+				inArray(reviewSuggestions.stagedForCommentId, questions),
 				eq(reviewSuggestions.assistant, true)
 			)
 		)
-		.orderBy(asc(reviewSuggestions.createdAt));
+		.orderBy(asc(reviewSuggestions.createdAt), asc(reviewSuggestions.id));
 	return rows.map((row) => ({
 		original: row.bodyMd.slice(row.start, row.end),
-		replacement: row.replacement
+		replacement: row.replacement,
+		status: row.status
 	}));
 }
 
-async function editsStagedIn(db: Database, threadId: string, commentId: string) {
-	const [thread] = await db
-		.select({ sceneId: reviewThreads.sceneId })
-		.from(reviewThreads)
-		.where(eq(reviewThreads.id, threadId));
-	return thread ? await editsStagedFor(db, thread.sceneId, commentId) : [];
-}
-
-function stagedEditsAnswer(edits: { original: string; replacement: string }[]): string {
+function stagedEditsAnswer(edits: StagedEdit[]): string {
 	const heading =
 		edits.length === 1
-			? 'I staged a suggested edit for you to accept or reject:'
-			: `I staged ${edits.length} suggested edits for you to accept or reject:`;
+			? 'I staged a suggested edit for you:'
+			: `I staged ${edits.length} suggested edits for you:`;
 	return [heading, ...stagedEditLines(edits)].join('\n');
 }
 

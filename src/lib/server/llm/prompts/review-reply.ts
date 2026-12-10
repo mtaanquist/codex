@@ -103,9 +103,9 @@ export type ReviewReplyInput = {
 	answering?: string;
 	// Set when the reply may stage new edits with suggest_edit, in this scene.
 	newEdits?: { sceneId: string; max: number };
-	// Edits an earlier attempt already staged for the comment answered: the
-	// reply names them and stages no more.
-	staged?: { original: string; replacement: string }[];
+	// Edits an earlier attempt already staged for the author's comments since
+	// the last answer: the reply names them and stages no more.
+	staged?: StagedEditLine[];
 };
 
 // The longest original or replacement quoted back in a list of staged edits.
@@ -116,14 +116,27 @@ function clip(text: string): string {
 	return flat.length > STAGED_QUOTE ? `${flat.slice(0, STAGED_QUOTE)}...` : flat;
 }
 
-// One line per staged edit, for the prompt and for the answer posted when the
-// turn staged edits but wrote no reply.
-export function stagedEditLines(edits: { original: string; replacement: string }[]): string[] {
-	return edits.map((edit) =>
-		edit.replacement
-			? `- "${clip(edit.original)}" to "${clip(edit.replacement)}"`
-			: `- remove "${clip(edit.original)}"`
-	);
+export type StagedEditLine = {
+	original: string;
+	replacement: string;
+	status?: 'pending' | 'accepted' | 'rejected';
+};
+
+const STATUS_NOTE = {
+	pending: ' (waiting for the author)',
+	accepted: ' (the author accepted it)',
+	rejected: ' (the author rejected it)'
+};
+
+// One line per staged edit, with what the author has done with it, for the
+// prompt and for the answer posted when the turn wrote none of its own.
+export function stagedEditLines(edits: StagedEditLine[]): string[] {
+	return edits.map((edit) => {
+		const change = edit.replacement
+			? `"${clip(edit.original)}" to "${clip(edit.replacement)}"`
+			: `remove "${clip(edit.original)}"`;
+		return `- ${change}${edit.status ? STATUS_NOTE[edit.status] : ''}`;
+	});
 }
 
 export function buildReviewReplyMessage(input: ReviewReplyInput): string {
@@ -175,7 +188,7 @@ export function buildReviewReplyMessage(input: ReviewReplyInput): string {
 	}
 	if (input.staged?.length) {
 		parts.push(
-			'For that comment you already staged these suggested edits. Do not stage them or any others again; say in your reply that they are waiting for the author:',
+			"For the author's comments since your last answer you already staged these suggested edits. Do not stage them or any others again; name them in your reply, saying what the author has done with each:",
 			...stagedEditLines(input.staged),
 			''
 		);

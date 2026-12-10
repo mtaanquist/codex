@@ -49,6 +49,9 @@ export async function rereadPatternEdit(
 ): Promise<RereadResult> {
 	const edit = await acceptedPatternEdit(db, input.userId, input.suggestionId);
 	if (!edit) return { skipped: 'gone' };
+	// An edit the writer asked for in a thread is theirs already: no follow-up
+	// is looked for (its note may not be a pattern note at all).
+	if (edit.askedFor) return { skipped: 'done' };
 	// A follow-up is staged through suggest_edit; without tools there is none.
 	const { config } = await resolveLlmConfig(db, input.userId, edit.storyId);
 	if (config.supportsTools === false) return { skipped: 'done' };

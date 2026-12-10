@@ -2940,16 +2940,25 @@ calls the gateway, which proxies through the egress guard.
   `maxEdits` is 3 (`REPLY_MAX_EDITS`), and each call still counts towards
   Lookups per reply. The prompt offers it only for a request in the author's
   newest comment, which it repeats apart from the transcript so a reviewer
-  cannot pass for the author, and otherwise the run answers as before. Guest
-  comments are still in the prompt (#580): the reads stay story-scoped, a
-  run with no writer comment to answer asks the model nothing, and staged
-  edits change nothing until the writer accepts them. Each edit records the
-  writer comment it answers (`review_suggestions.staged_for_comment_id`,
-  migration 0149, no foreign key, like `revised_for_comment_id`), so a
-  retried job whose earlier attempt staged edits is not offered
-  `suggest_edit` again; its prompt lists the edits already staged so the
-  answer can name them. A turn that staged edits but wrote no reply and no
-  prose posts a list of them as its answer, so the writer still hears back.
+  cannot pass for the author, and otherwise the run answers as before.
+  `suggest_edit` is not offered when a guest (or an app) wrote after the
+  writer's newest comment. Guest comments are still in the prompt (#580), so
+  the bound on an injected request is: the prompt rule, the reads stay
+  story-scoped, a run with no writer comment to answer asks the model
+  nothing, at most 3 edits in the thread's scene, and staged edits change
+  nothing until the writer accepts them. Each edit records the writer
+  comment it answers (`review_suggestions.staged_for_comment_id`, migration
+  0149, no foreign key, like `revised_for_comment_id`). A run gathers the
+  edits staged for every writer comment since the Assistant's last answer in
+  the thread (a retry may answer a newer question than the attempt that
+  staged them); if there are any it is not offered `suggest_edit`, and its
+  prompt lists them with what the writer did with each (waiting, accepted,
+  rejected) so the answer can name them. When the run posts no answer of its
+  own (no reply and no prose, prose too long to post, or the spend cap held
+  the next request back), that list is posted as the answer, so staged
+  edits are always announced. Accepting one of these edits never starts the
+  pattern re-read (`acceptedPatternEdit().askedFor`): the writer asked for
+  it, and its note may not be a pattern note.
   Edits link to the note they came from through `pattern_thread_id`, no new
   column: in a note the Assistant opened, that note (its card then offers
   Work through this); in the discussion of an edit of a pattern note, that
@@ -2960,8 +2969,9 @@ calls the gateway, which proxies through the egress guard.
   treats any note's edits: each is cleared by its own status, and clearing
   the note leaves its pending edits standing on their own. While the thread
   discusses a pending edit, a revision stays `update_suggestion`, and a new
-  edit over any of that edit's words (placed in the scene as it reads at the
-  call) is refused. The answer names the edits it staged; each shows its
+  edit over any of that edit's words, or over another pending edit of the
+  note the new edits join (placed in the scene as it reads at the call), is
+  refused. The answer names the edits it staged; each shows its
   usual card.
 - [built] Discussing one edit of a pattern note (#2275): each edit has its
   own discussion thread, the same `review_threads.suggestion_id` thread a
