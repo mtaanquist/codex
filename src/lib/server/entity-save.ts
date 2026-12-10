@@ -22,6 +22,7 @@ import { readStoryNotes, upsertStoryNotes } from './entity-story-notes';
 import type { EntityDetail } from '#lib/entity-snapshot';
 import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
+import { supersededSave, type SaveOrder } from '#lib/save-order';
 import type { ActionFailure } from './action-result.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
@@ -57,10 +58,15 @@ export type EntitySave = {
 	// The writer chose to keep this version over a newer one: the stored
 	// version is kept in History first.
 	overwrite?: boolean;
+	// Which editor copy is saving, and which of its saves this is (see
+	// save-order). Null or absent for a save that is not an editor's autosave.
+	order?: SaveOrder | null;
 };
 
 export type EntitySaveResult =
-	| { ok: true; universeId: string; mentionsAffected: boolean }
+	// superseded: a later save from the same editor copy landed first, so this
+	// older one changed nothing.
+	| { ok: true; universeId: string; mentionsAffected: boolean; superseded?: true }
 	// The stored fields, the same ones the save carries.
 	| { ok: false; conflict: EntityFields }
 	| ActionFailure;
@@ -90,11 +96,17 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 			return row ?? null;
 		},
 		// The fields as stored, read under the row lock, with the optional ones
-		// the save carries. Null when the row went since it was loaded (a
-		// universe purge).
-		async stored(tx: Database, id: string, save: EntitySave): Promise<EntityFields | null> {
+		// the save carries, and the save order. Null when the row went since it
+		// was loaded (a universe purge).
+		async stored(
+			tx: Database,
+			id: string,
+			save: EntitySave
+		): Promise<{ fields: EntityFields; order: Parameters<typeof supersededSave>[0] } | null> {
 			const [row] = await tx
 				.select({
+					saveSource: table.saveSource,
+					saveSeq: table.saveSeq,
 					name: entityNameColumn(table),
 					tags: entityAliasColumn(table),
 					summaryMd: table.summaryMd,
@@ -117,7 +129,7 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 			if (save.storyId !== undefined) {
 				fields.storyNotesMd = await readStoryNotes(tx, type, id, save.storyId);
 			}
-			return fields;
+			return { fields, order: row };
 		},
 		async update(tx: Database, id: string, fields: Record<string, unknown>) {
 			const { name, tags, ...rest } = fields;
@@ -192,14 +204,23 @@ export async function saveEntity(
 		}
 		// Tidied as a save would be, so a stored value the editor shows tidied
 		// (a summary with trailing space) is not taken for a change elsewhere.
-		const raw = await rows.stored(tx, entity.id, save);
-		if (!raw) {
+		const locked = await rows.stored(tx, entity.id, save);
+		if (!locked) {
 			return {
 				ok: false as const,
 				code: 'not_found' as const,
 				reason: `That ${label} does not exist.`
 			};
 		}
+		if (supersededSave(locked.order, save.order)) {
+			return {
+				ok: true as const,
+				universeId: entity.universeId,
+				mentionsAffected: false,
+				superseded: true as const
+			};
+		}
+		const raw = locked.fields;
 		const previousName = raw.name;
 		const stored = entityFields(raw);
 		const storedText = entityFieldsText(stored);
@@ -235,7 +256,8 @@ export async function saveEntity(
 			summaryMd: next.summaryMd,
 			bodyMd: next.bodyMd,
 			...(next.details !== undefined ? { details: next.details } : {}),
-			...(save.categoryId !== undefined ? { categoryId: save.categoryId } : {})
+			...(save.categoryId !== undefined ? { categoryId: save.categoryId } : {}),
+			...(save.order ? { saveSource: save.order.source, saveSeq: save.order.seq } : {})
 		});
 		if (save.storyId !== undefined) {
 			await rows.upsertNotes(tx, entity.id, save.storyId, save.storyNotesMd ?? '');

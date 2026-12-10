@@ -501,4 +501,50 @@ describe('saveEntity conflict check', () => {
 		expect(checkpoint.label).toBe('Replaced from another window');
 		expect(checkpoint.snapshot?.storyNotes?.notesMd).toBe('Desktop notes.');
 	});
+
+	it('drops a late save that a newer one from the same editor landed before, for every kind', async () => {
+		const TABLE = { character: 'characters', place: 'places', lore: 'lore_entries' } as const;
+		const editor = 'entity-copy-aaaa';
+		for (const kind of KINDS) {
+			const typed = { ...opened(kind), bodyMd: 'Typed.' };
+			// The retry, sent while the first save was still out, lands first.
+			expect(
+				await saveEntity(db, kind, ids[kind], ownerId, {
+					...opened(kind),
+					bodyMd: 'Typed, and more.',
+					baseHashes: [hashOf(opened(kind)), hashOf(typed)],
+					storyId,
+					order: { source: editor, seq: 2 }
+				})
+			).toMatchObject({ ok: true });
+			const late = await saveEntity(db, kind, ids[kind], ownerId, {
+				...typed,
+				baseHashes: [hashOf(opened(kind))],
+				storyId,
+				order: { source: editor, seq: 1 }
+			});
+			expect(late).toMatchObject({ ok: true, superseded: true, mentionsAffected: false });
+			// A late save that matches the stored fields must not land either: the
+			// writer took the text out again after it was sent.
+			expect(
+				await saveEntity(db, kind, ids[kind], ownerId, {
+					...opened(kind),
+					baseHashes: [hashOf({ ...opened(kind), bodyMd: 'Typed, and more.' })],
+					storyId,
+					order: { source: editor, seq: 4 }
+				})
+			).toMatchObject({ ok: true });
+			await saveEntity(db, kind, ids[kind], ownerId, {
+				...typed,
+				baseHashes: [hashOf(opened(kind))],
+				storyId,
+				order: { source: editor, seq: 3 }
+			});
+			const { rows } = await pool.query(`select body_md from ${TABLE[kind]} where id = $1`, [
+				ids[kind]
+			]);
+			expect(rows[0].body_md).toBe('');
+		}
+		expect(await db.select().from(refusedEdits)).toEqual([]);
+	});
 });

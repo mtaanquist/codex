@@ -10,6 +10,18 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Save order for notes and entries (2026-12-10,
+`fix/v4-3-x-record-save-order`, #2477). Since a record save is aborted on
+the timeout and retried, the aborted request can still reach the server after
+its retry; it then failed the fingerprint check and left a stray refused
+version in History, or, when it matched (the writer had taken the text back
+out), put the older text back. Notes, characters, places and lore entries now
+carry the scenes' `save_source` and `save_seq` (migration 0154), the record
+saver numbers its saves as the scene saver does, and `saveNote` and
+`saveEntity` answer an older save from the same copy `superseded` before the
+fingerprint check, through the same `supersededSave` helper. Restores and
+other saves with no order leave the stored order alone, as on scenes.
+
 Conflict handling, staging review round 2 (2026-12-10,
 `fix/v4-3-x-r2-writer`, #2454-#2458). The scene editor now applies the
 field-by-field rule notes and entries use: "Keep mine" keeps this window's

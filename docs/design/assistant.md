@@ -2806,7 +2806,7 @@ calls the gateway, which proxies through the egress guard.
   before an older save still on its way, is told apart by order, not by
   hash: each editor copy (draft card, scene editor) names itself and numbers
   its saves (`save-order.ts`), the row keeps the copy and number that saved
-  last (`save_source`, `save_seq`, on drafts and scenes), and an older save
+  last (`save_source`, `save_seq`, on drafts, scenes, notes and entries), and an older save
   from that copy is answered `superseded` and changes nothing. The hashes
   are checked for the shape `textHash` writes. Text, a brief, a point of view or a scene line with a null
   character is refused with 400 (`checkNoNull`). A blank PATCH is refused;

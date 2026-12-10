@@ -6,6 +6,7 @@ import {
 	saveTimeoutMs
 } from './autosave';
 import { createSaveBases } from './save-bases';
+import { newSaveSource } from './save-order';
 import { textHash } from './text-hash';
 
 // The save request for a note or an entity editor, with the conflict check
@@ -62,13 +63,22 @@ export function createRecordSaver<F>(options: {
 		else conflictSaved ??= saved;
 		onConflict(stored);
 	}
+	// Numbered as the scene editor's are: a save aborted on the timeout may
+	// still reach the server after its retry (see save-order).
+	const source = newSaveSource();
+	let seq = 0;
 
 	return {
 		async save({ keepalive, fields, body }) {
 			// A network error leaves the hash unsettled: the server may have saved it.
 			const { hash, baseHashes } = bases.begin(text(fields));
 			const started = generation;
-			const json = JSON.stringify({ ...body, baseHashes, overwrite: overwrite || undefined });
+			const json = JSON.stringify({
+				...body,
+				baseHashes,
+				overwrite: overwrite || undefined,
+				order: { source, seq: ++seq }
+			});
 			const controller = new AbortController();
 			// Covers reading a refusal's body too. Without it a stalled connection
 			// holds a leave guard or Load newer version, which wait for this save.
@@ -102,6 +112,10 @@ export function createRecordSaver<F>(options: {
 					throw new ConflictSaveError('changed somewhere else');
 				}
 				if (!response.ok) throw saveFailure(response.status);
+				// A later save of this editor's landed first; this one changed
+				// nothing, so the server does not hold its fields.
+				const answer = (await response.json().catch(() => ({}))) as { superseded?: boolean };
+				if (answer.superseded) return;
 			} finally {
 				clearTimeout(timer);
 			}

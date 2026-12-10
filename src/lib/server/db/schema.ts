@@ -681,6 +681,10 @@ export const characters = pgTable(
 		arcSummaryStories: uuid('arc_summary_stories').array(),
 		// Original card data if imported (SillyTavern etc).
 		importedFrom: jsonb('imported_from'),
+		// The editor copy that saved last and its save's number (see save-order),
+		// as on scenes.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -804,6 +808,10 @@ export const loreEntries = pgTable(
 		// entity). A later pass reads the entity again only when the request it
 		// would send hashes differently.
 		assistantEnrichedInput: text('assistant_enriched_input'),
+		// The editor copy that saved last and its save's number (see save-order),
+		// as on scenes.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -877,6 +885,10 @@ export const places = pgTable(
 		// entity). A later pass reads the entity again only when the request it
 		// would send hashes differently.
 		assistantEnrichedInput: text('assistant_enriched_input'),
+		// The editor copy that saved last and its save's number (see save-order),
+		// as on scenes.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -1197,6 +1209,10 @@ export const notes = pgTable(
 		title: text('title'),
 		bodyMd: text('body_md').notNull().default(''),
 		pinned: boolean('pinned').notNull().default(false),
+		// The editor copy that saved last and its save's number (see save-order),
+		// as on scenes.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()

@@ -9,6 +9,7 @@ import { noteIsLive } from './universe-scope';
 import type { ActionFailure } from './action-result';
 import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
+import { supersededSave, type SaveOrder } from '#lib/save-order';
 
 // Freeform writer notes, scoped to a universe or a story. Universe notes have
 // story_id null; story notes carry both the story and its universe. The list
@@ -149,9 +150,15 @@ export type NoteSave = {
 	// The writer chose to keep this version over a newer one: the stored text
 	// is kept in History first.
 	overwrite?: boolean;
+	// Which editor copy is saving, and which of its saves this is (see
+	// save-order). Null or absent for a save that is not an editor's autosave.
+	order?: SaveOrder | null;
 };
 
-export type NoteSaveResult = { ok: true } | { ok: false; conflict: NoteFields } | ActionFailure;
+// superseded: a later save from the same editor copy landed first, so this
+// older one changed nothing.
+export type NoteSaveResult =
+	{ ok: true; superseded?: true } | { ok: false; conflict: NoteFields } | ActionFailure;
 
 /** Saves a note's title and body, recording a body-only revision. */
 export async function saveNote(
@@ -166,7 +173,12 @@ export async function saveNote(
 	return await db.transaction(async (tx) => {
 		// Read under the row lock, so two tabs cannot both pass the check.
 		const [current] = await tx
-			.select({ title: notes.title, bodyMd: notes.bodyMd })
+			.select({
+				title: notes.title,
+				bodyMd: notes.bodyMd,
+				saveSource: notes.saveSource,
+				saveSeq: notes.saveSeq
+			})
 			.from(notes)
 			.where(eq(notes.id, noteId))
 			.for('update');
@@ -177,6 +189,8 @@ export async function saveNote(
 				reason: 'That note does not exist.'
 			};
 		}
+		if (supersededSave(current, save.order))
+			return { ok: true as const, superseded: true as const };
 		const stored = noteFields(current.title, current.bodyMd);
 		const storedText = noteFieldsText(stored);
 		if (
@@ -199,7 +213,11 @@ export async function saveNote(
 				label: labelWithTitle(REPLACED_LABEL, stored.title)
 			});
 		}
-		await tx.update(notes).set(next).where(eq(notes.id, noteId));
+		const { order } = save;
+		await tx
+			.update(notes)
+			.set({ ...next, ...(order ? { saveSource: order.source, saveSeq: order.seq } : {}) })
+			.where(eq(notes.id, noteId));
 		await recordRevision(tx, 'note', noteId, next.bodyMd);
 		if (next.title !== current.title) {
 			await recordActivityEvent(tx, {

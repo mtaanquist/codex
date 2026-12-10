@@ -306,6 +306,67 @@ describe('saveNote conflict check', () => {
 			.where(and(eq(revisions.entityId, id), eq(revisions.reason, 'checkpoint')));
 		expect(checkpoint.label).toBe('Replaced from another window (no title)');
 	});
+
+	// An editor numbers its saves (see save-order). A save that stalled and was
+	// aborted can reach the server after its retry landed.
+	const editor = 'note-copy-aaaa';
+
+	it('drops a late save that a newer one from the same editor landed before', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'Typed, and more.',
+			baseHashes: [base(null, ''), base(null, 'Typed.')],
+			order: { source: editor, seq: 2 }
+		});
+		const late = await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'Typed.',
+			baseHashes: [base(null, '')],
+			order: { source: editor, seq: 1 }
+		});
+		expect(late).toEqual({ ok: true, superseded: true });
+		expect(await getNote(db, id, ownerId)).toMatchObject({ bodyMd: 'Typed, and more.' });
+		expect(await kept(id)).toEqual([]);
+	});
+
+	it('does not let a late save put back text the writer took out', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		// The writer typed X, then deleted it: the later save sends the blank note,
+		// which already matches, so its fingerprint check cannot tell them apart.
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: '',
+			baseHashes: [base(null, ''), base(null, 'X')],
+			order: { source: editor, seq: 2 }
+		});
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'X',
+			baseHashes: [base(null, '')],
+			order: { source: editor, seq: 1 }
+		});
+		expect(await getNote(db, id, ownerId)).toMatchObject({ bodyMd: '' });
+	});
+
+	it('still checks a save from another editor against the stored note', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, {
+			title: null,
+			bodyMd: 'Desktop.',
+			baseHashes: [base(null, '')],
+			order: { source: editor, seq: 5 }
+		});
+		expect(
+			await saveNote(db, id, ownerId, {
+				title: null,
+				bodyMd: 'Laptop.',
+				baseHashes: [base(null, '')],
+				order: { source: 'note-copy-bbbb', seq: 1 }
+			})
+		).toMatchObject({ ok: false, conflict: { bodyMd: 'Desktop.' } });
+		expect((await kept(id)).map((row) => row.bodyMd)).toEqual(['Laptop.']);
+	});
 });
 
 describe('getNote and setNotePinned', () => {
