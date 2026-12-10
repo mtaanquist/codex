@@ -89,6 +89,7 @@ import {
 } from '../lib/server/llm/scene-draft.ts';
 import { chapterDraftHref, sceneDraftHref } from '../lib/scene-draft.ts';
 import { purgeJobSpend } from '../lib/server/llm/job-spend.ts';
+import { purgeActivityEvents } from '../lib/server/activity-events.ts';
 import {
 	completeEmbeddingIndex,
 	embeddingIndexFor,
@@ -1720,6 +1721,9 @@ export function createHandlers(deps: WorkerDeps) {
 			if (deleted > 0) logEvent('info', 'purge.review_runs', { deleted });
 			const spend = await purgeJobSpend(db);
 			if (spend > 0) logEvent('info', 'purge.job_spend', { removed: spend });
+			// Activity log events past their ACTIVITY_EVENT_DAYS go in the same pass.
+			const events = await purgeActivityEvents(db);
+			if (events > 0) logEvent('info', 'purge.activity_events', { removed: events });
 		},
 
 		async remapMarkers() {

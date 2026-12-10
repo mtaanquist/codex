@@ -1,8 +1,10 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import type { ActionFailure } from './action-result';
-import type { Database } from './auth';
-import { chapters, scenes } from './db/schema';
+import type { ActionFailure } from './action-result.ts';
+import type { Database } from './auth.ts';
+import { chapters, scenes } from './db/schema.ts';
 import { lockStoryScenes } from './row-locks.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
+import { chapterShown } from './chapter-sql.ts';
 
 export type SceneOrder = {
 	chapters: { id: string; sceneIds: string[] }[];
@@ -156,6 +158,36 @@ async function applyLocked(
 			) as v
 			where scenes.id = v.id
 		`);
+		// Into the activity log, with the chapter for a scene that changed one.
+		const target = new Map(ids.map((id, i) => [id, targetChapters[i]]));
+		const rechapteredSet = new Set(rechaptered);
+		const labels = new Map(
+			(
+				await tx
+					.select({ id: chapters.id, title: chapterShown })
+					.from(chapters)
+					.where(eq(chapters.storyId, storyId))
+			).map((row) => [row.id, row.title])
+		);
+		const place = new Map(ids.map((id, i) => [id, chapterPositions[i]]));
+		for (const id of touched) {
+			const chapterId = target.get(id) ?? null;
+			const where = chapterId ? (labels.get(chapterId) ?? null) : 'Unfiled scenes';
+			// A scene put in another chapter names it; one moved within its
+			// chapter names its new place there.
+			const destination = rechapteredSet.has(id)
+				? where
+				: where && place.get(id)
+					? `place ${place.get(id)} in ${where}`
+					: null;
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'moved',
+				itemKind: 'scene',
+				itemId: id,
+				destination
+			});
+		}
 	}
 	return { ok: true };
 }

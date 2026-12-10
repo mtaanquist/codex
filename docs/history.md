@@ -10,6 +10,36 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Changes and moves on the Activity page (2026-12-10,
+`feat/activity-log-by-others`, #2227). Mads' decision: log changes made to the
+writer's work by others (the Assistant, connected apps, reviewers whose
+suggestions the writer accepts) and every delete, rename and move, keep them 90
+days, owner only. Nothing already recorded the source of every such change
+(revisions have none; suggestions and proposals do, but deletes, renames and
+moves are not recorded anywhere), so this is one additive table,
+`activity_events` (migration 0152), written by `recordActivityEvent` in the
+transaction of each change. The Assistant and apps never write authored content
+through the shared tools: every write tool only stages (a suggestion, a
+proposal, a draft), and the MCP endpoint has no other write path. So the hook is
+where a staged change is applied (`decideSuggestion`, `decideEntityProposal`,
+`splitScene` with a proposer, `fillSceneFromDraft`, `addDraftAsScene`,
+`decideEntitySuggestion`), not the dispatcher. An app's kept draft is named from
+new `assistant_drafts.client_name` and `client_host` columns, with the draft's
+note as the fallback for older rows. Chat split
+proposals are told apart from the writer's own splits by the `before` passage
+they send. Scene, note and entry titles autosave, so the writer's renames of one
+item within ten minutes update one row, and typing the old title back removes
+it. Characters, places and lore entries have no delete or move in Codex, so
+only their renames are logged. Universes, series, merges, restores, deletes for
+good (not the scheduled purge), series reorders and chapter roles that change
+the shown label are logged too; a delete for good takes the owner's row first,
+as the account purge does, since the event's insert shares it. A writer accepting their own suggestion is not
+logged. Text inserted from an Assistant panel and then autosaved is the
+writer's own save and is not attributed. The sweep rides the daily
+`purge-review-runs` job. The page shows the events as their own list with its
+own paging (`?events=N`) above the 30-day writing list, as Usage does per
+source.
+
 v4.3.x UI polish (2026-12-10, `feat/v4-3-x-ui-polish`, #2403, #2400, #2396,
 #2404). Review cards: the words (comment, reply, quote, reason, diff) take a
 text cursor and the card chrome keeps the pointer; a click that ends a text
@@ -112,7 +142,7 @@ rather than a new column: a note with linked edits already gets Work through
 this, a pass edit's discussion links to the pass's note so its new edits join
 the pass, and MCP's `patternNoteId` already takes any note of the app's own,
 so parity needed only a wording change. The retry tie is a new column,
-`staged_for_comment_id` (migration 0149), because the answered check only
+`staged_for_comment_id` (migration 0150), because the answered check only
 covers a retry after a posted reply, not one after edits were staged and the
 request then failed. The overlap rule against the pending edit under
 discussion is checked at call time against the scene as it reads then, since a

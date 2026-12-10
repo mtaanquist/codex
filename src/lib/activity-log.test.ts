@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { itemDayChanges } from './activity-log';
+import { eventSentence, itemDayChanges, OUT_OF_SERIES } from './activity-log';
 
 describe('itemDayChanges', () => {
 	it('diffs the first day in the window against the count from before it', () => {
@@ -32,5 +32,49 @@ describe('itemDayChanges', () => {
 			['note', '2026-06-05', null],
 			['scene', '2026-06-03', 300]
 		]);
+	});
+});
+
+describe('eventSentence', () => {
+	const base = { actorName: null, previousTitle: null, destination: null };
+
+	it('names who made a change the writer accepted', () => {
+		expect(eventSentence({ ...base, action: 'edited', actor: 'assistant' })).toBe(
+			'Changed by the Assistant. You accepted the change.'
+		);
+		expect(eventSentence({ ...base, action: 'drafted', actor: 'app', actorName: 'Quill' })).toBe(
+			'Drafted by Quill. You kept the draft.'
+		);
+		expect(
+			eventSentence({ ...base, action: 'edited', actor: 'reviewer', actorName: 'Robin' })
+		).toBe('Changed by Robin (reviewer). You accepted the change.');
+		expect(eventSentence({ ...base, action: 'created', actor: 'app' })).toBe(
+			'Suggested by a connected app. You added it.'
+		);
+	});
+
+	it('gives the old name of a rename and where a move went', () => {
+		expect(
+			eventSentence({ ...base, action: 'renamed', actor: 'writer', previousTitle: 'Old' })
+		).toBe('Renamed by you, from "Old".');
+		expect(
+			eventSentence({ ...base, action: 'moved', actor: 'writer', destination: 'Arrival' })
+		).toBe('Moved by you, to Arrival.');
+		expect(eventSentence({ ...base, action: 'moved', actor: 'writer' })).toBe('Moved by you.');
+		expect(
+			eventSentence({ ...base, action: 'moved', actor: 'writer', destination: OUT_OF_SERIES })
+		).toBe('Moved by you, out of its series.');
+	});
+
+	it('tells the trash, a delete for good and a merge apart', () => {
+		expect(eventSentence({ ...base, action: 'trashed', actor: 'writer' })).toBe(
+			'Moved to the trash by you.'
+		);
+		expect(eventSentence({ ...base, action: 'destroyed', actor: 'writer' })).toBe(
+			'Deleted for good by you.'
+		);
+		expect(
+			eventSentence({ ...base, action: 'merged', actor: 'writer', destination: 'Dockside' })
+		).toBe('Merged by you into "Dockside".');
 	});
 });

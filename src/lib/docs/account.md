@@ -803,17 +803,43 @@ with a "use my account setting" option.
 
 ## Activity
 
-Activity lists what you changed in the last 30 days, newest day first. Each
-row is a scene, note, character, place, or lore entry whose word count changed
-that day, with the story or universe it belongs to and how many words it gained
-or lost over the day. The first time an item is saved, such as an imported
-scene you edit for the first time, the row shows its word count instead. Select
-a name to open it; its History tab has every saved version. Scenes you moved to
-the trash, items you deleted, and items in a story or universe you moved to the
-trash are left out. Days follow your device's time zone. Saves a minute or two
-apart are kept as one version, so a save just before midnight can count toward
-the next day. Splitting a scene shows as words removed from it and a first save
-of the new scene, and merging shows as words added to the scene you keep.
+Activity has two lists.
+
+**Changes and moves** lists, newest first, what happened to your work in the
+last 90 days besides your own typing:
+
+- A change someone else made that you accepted: an edit from the Assistant, a
+  connected app, or a reviewer; a draft from the Assistant or an app that you
+  kept; an entry you added from a suggestion; a scene split you confirmed; or a
+  suggestion from the Assistant you added to a character, place, or lore entry.
+  The row names who made the change: the Assistant, the app, or the reviewer.
+- What you deleted, moved to the trash, restored from the trash, deleted for
+  good, merged, renamed, or moved: scenes, chapters, notes, stories, series, and
+  universes, and renames of characters, places, and lore entries. A rename shows
+  the old name. A move shows where the item went: another chapter, its new
+  place in a chapter, the story's list of chapters, or a series, or that a
+  story left its series. Giving an untitled chapter a role, such as Prologue,
+  shows as a rename. A merged scene names the scene it was merged into.
+  Renaming an item several times within a few minutes shows as one rename.
+
+Each row shows the item's name as it was then, the story or universe it was in,
+and when it happened. Select a name to open the item, if it is still there. The
+list never holds any of your text, and only you can see it.
+
+**Your writing** lists what you changed in the last 30 days, newest day first.
+Each row is a scene, note, character, place, or lore entry whose word count
+changed that day, with the story or universe it belongs to and how many words it
+gained or lost over the day. The first time an item is saved, such as an
+imported scene you edit for the first time, the row shows its word count
+instead. Select a name to open it; its History tab has every saved version.
+Scenes you moved to the trash, items you deleted, and items in a story or
+universe you moved to the trash are left out. Days follow your device's time
+zone. Saves a minute or two apart are kept as one version, so a save just before
+midnight can count toward the next day. Splitting a scene shows as words removed
+from it and a first save of the new scene, and merging shows as words added to
+the scene you keep.
+
+Each list has its own Newer and Older buttons.
 
 ## Usage
 
