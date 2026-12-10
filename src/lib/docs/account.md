@@ -818,8 +818,8 @@ last 90 days besides your own typing:
   kept; an entry you added from a suggestion; a scene split you confirmed; or a
   suggestion from the Assistant you added to a character, place, or lore entry.
   The row names who made the change: the Assistant, the app, or the reviewer.
-  Edits by the same one to the same item, each within 10 minutes of the last,
-  share one row that says how many you accepted.
+  Several edits from the same source to the same item, each within 10 minutes
+  of the last, share one row that says how many you accepted.
 - What you deleted, moved to the trash, restored from the trash, deleted for
   good, merged, renamed, or moved: scenes, chapters, notes, stories, series, and
   universes, and renames of characters, places, and lore entries. A rename shows

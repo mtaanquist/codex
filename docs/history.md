@@ -12,21 +12,27 @@ version, date, branch or PR where it had one.
 
 UI and lifecycle, staging review round 3 (2026-12-10, `fix/v4-3-x-r3-ui`).
 Accepted edits in Account > Activity are grouped when the log is read (a
-gaps-and-islands window over each source and item, 10 minutes apart at most)
-rather than merged on write like renames: each accept keeps its own event and
-commits with it, and no column is needed for the count. Refused edits of
-notes and entries are now deleted after the item rows in the universe and
-story purges and in a note delete: a save that holds the row when the delete
-reaches it keeps its refused edit as it commits, and only a statement after
-the delete sees it (deleting again just before the rows would still miss a
-save in flight). Scenes are locked first in the story purge, so theirs did not
-move. The review's note that the activity log's open check ignored a deleted
+gaps-and-islands window over each item's events: an edit continues a run only
+when the event before it on the item is an edit by the same source, 10
+minutes earlier at most) rather than merged on write like renames: each
+accept keeps its own event and commits with it, and no column is needed for
+the count. Events store a source's name, not its id, so two reviewers with the
+same name group together; accepted as rare. The revisions and refused edits
+of notes and entries are now deleted after the item rows in the universe and
+story purges and in a note delete. Those rows are not locked first, so a save
+that holds one when the delete reaches it writes its History as it commits,
+and only a statement after the delete sees it; deleting the revisions first
+also deadlocked with a save that coalesces into its latest autosave row.
+Locking the rows first, as scenes are, would also work; moving the deletes is
+the smaller change. Scenes are locked first in the story purge, so theirs did
+not move. The review's note that the activity log's open check ignored a deleted
 chapter or series was dropped: neither table has `deleted_at`. The gallery
 keeps a failed upload, move or removal apart from a failing caption save and
 shows both, and after a removal it moves focus to the next Remove button (or
-the add button) and reads the removal out. Conflict banners now focus their
-primary button when one replaces another, and the review editor's banner gets
-`paused`. A `.btn-sm.btn-tight` variant replaces the guided pass's padding
+the add button) and reads the removal out; a failed removal gives the button
+focus back. Conflict banners now focus their primary button when one replaces
+another, keep that hand-off when pausing disabled the focused button, and the
+review editor's banner gets `paused`. A `.btn-sm.btn-tight` variant replaces the guided pass's padding
 override.
 
 Save order for notes and entries (2026-12-10,

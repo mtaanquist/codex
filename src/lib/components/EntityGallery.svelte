@@ -169,14 +169,21 @@
 		removing = true;
 		const index = images.findIndex((other) => other.id === image.id);
 		const name = label(image, index);
+		let failed = false;
 		try {
 			const result = await del(`${base}/${image.id}`, 'Could not remove the image. Try again.');
 			if (!result.ok) {
 				actionError = result.message;
-				return;
+				failed = true;
 			}
 		} finally {
 			removing = false;
+		}
+		if (failed) {
+			// The button was disabled while the removal ran; give it focus back.
+			await tick();
+			list?.querySelector<HTMLButtonElement>(`[data-remove="${image.id}"]`)?.focus();
+			return;
 		}
 		texts.forget(image.id);
 		images = images.filter((other) => other.id !== image.id);
@@ -262,7 +269,7 @@
 						<button
 							type="button"
 							class="btn btn-ghost btn-sm danger"
-							data-remove
+							data-remove={image.id}
 							aria-label="Remove {label(image, index)}"
 							disabled={busy}
 							onclick={() => remove(image)}

@@ -128,23 +128,16 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 	// a scene, so notes go before scenes.
 	const noteRows = await tx.select({ id: notes.id }).from(notes).where(eq(notes.storyId, storyId));
 	if (noteRows.length > 0) {
-		await tx.delete(revisions).where(
-			and(
-				eq(revisions.entityType, 'note'),
-				inArray(
-					revisions.entityId,
-					noteRows.map((row) => row.id)
-				)
-			)
-		);
+		const noteIds = noteRows.map((row) => row.id);
 		await tx.delete(notes).where(eq(notes.storyId, storyId));
-		// After the rows: the notes are not locked above, so a save that held
-		// one when the delete reached it may have kept a refused edit as it
-		// committed. (The scenes are locked, so theirs are all in place.)
-		await deleteRefusedEdits(
-			tx,
-			noteRows.map((row) => row.id)
-		);
+		// History after the rows: the notes are not locked above, so a save that
+		// held one when the delete reached it may have written a revision or kept
+		// a refused edit as it committed, and only a later statement sees those.
+		// (The scenes are locked, so their history is all in place.)
+		await tx
+			.delete(revisions)
+			.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, noteIds)));
+		await deleteRefusedEdits(tx, noteIds);
 	}
 
 	// Saved speech audio is queued for the object sweep before its scenes go.

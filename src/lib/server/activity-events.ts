@@ -263,27 +263,29 @@ export async function accountEvents(
 				-- rename from a half-typed title.
 				and not (e.action = 'renamed' and coalesce(e.previous_title, '') = '')
 		),
-		-- Each accepted edit that does not follow one by the same source on the
-		-- same item within EDIT_RUN_MINUTES starts a run; every other event is a
-		-- run of its own.
-		starts as (
+		-- An accepted edit continues a run when the event before it on the same
+		-- item is an accepted edit by the same source, at most EDIT_RUN_MINUTES
+		-- earlier. Any other event on the item ends the run, and every other
+		-- event is a run of its own.
+		previous as (
 			select s.*,
-				case when s.action = 'edited' and lag(s.created_at) over source
-					>= s.created_at - make_interval(mins => ${EDIT_RUN_MINUTES})
-				then 0 else 1 end as starts
+				lag(s.action) over item as prev_action,
+				lag(s.actor) over item as prev_actor,
+				lag(s.actor_name) over item as prev_actor_name,
+				lag(s.created_at) over item as prev_created_at
 			from shown s
-			window source as (
-				partition by s.action = 'edited', s.item_id, s.actor, coalesce(s.actor_name, '')
-				order by s.created_at, s.id
-			)
+			window item as (partition by s.item_id order by s.created_at, s.id)
 		),
 		runs as (
-			select s.*,
-				sum(s.starts) over (
-					partition by s.action = 'edited', s.item_id, s.actor, coalesce(s.actor_name, '')
-					order by s.created_at, s.id
-				) as run
-			from starts s
+			select p.*,
+				sum(
+					case when p.action = 'edited' and p.prev_action = 'edited'
+						and p.prev_actor = p.actor
+						and p.prev_actor_name is not distinct from p.actor_name
+						and p.prev_created_at >= p.created_at - make_interval(mins => ${EDIT_RUN_MINUTES})
+					then 0 else 1 end
+				) over (partition by p.item_id order by p.created_at, p.id) as run
+			from previous p
 		),
 		-- A run shows as its newest event.
 		ranked as (
@@ -291,9 +293,7 @@ export async function accountEvents(
 				count(*) over run_of as run_count,
 				row_number() over (run_of order by r.created_at desc, r.id desc) as newest
 			from runs r
-			window run_of as (
-				partition by r.action = 'edited', r.item_id, r.actor, coalesce(r.actor_name, ''), r.run
-			)
+			window run_of as (partition by r.item_id, r.run)
 		)
 		select e.id, e.actor, e.actor_name, e.action, e.item_kind, e.item_id, e.title,
 			e.previous_title, e.destination, e.context, e.created_at, e.run_count,

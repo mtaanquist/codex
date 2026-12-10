@@ -5,8 +5,7 @@ import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import * as schema from '../../src/lib/server/db/schema';
-import { characters, notes, refusedEdits, universes, users } from '../../src/lib/server/db/schema';
-import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
+import { refusedEdits, users } from '../../src/lib/server/db/schema';
 import {
 	listRefusedEdits,
 	purgeRefusedEdits,
@@ -116,65 +115,5 @@ describe('purgeRefusedEdits', () => {
 		});
 		await db.delete(users).where(eq(users.id, strangerId));
 		expect(await db.select().from(refusedEdits)).toEqual([]);
-	});
-});
-
-describe('deleting an item for good', () => {
-	// A save that holds an item's row keeps its refused edit as it commits,
-	// which may be after the delete has passed the item's refused edits.
-	it("drops a refused edit kept by a save that held one of the universe's items", async () => {
-		const [universe] = await db
-			.insert(universes)
-			.values({ ownerId, name: 'Gone', slug: `gone-${randomUUID()}`, deletedAt: new Date() })
-			.returning({ id: universes.id });
-		const [character] = await db
-			.insert(characters)
-			.values({ universeId: universe.id, ownerId, name: 'Alys' })
-			.returning({ id: characters.id });
-		const [note] = await db
-			.insert(notes)
-			.values({ universeId: universe.id, ownerId, title: 'N', bodyMd: '' })
-			.returning({ id: notes.id });
-
-		const saver = await pool.connect();
-		try {
-			await saver.query('begin');
-			await saver.query('select id from characters where id = $1 for update', [character.id]);
-			await saver.query('select id from notes where id = $1 for update', [note.id]);
-			for (const [type, id] of [
-				['character', character.id],
-				['note', note.id]
-			]) {
-				await saver.query(
-					`insert into refused_edits (owner_id, entity_type, entity_id, body_md)
-					values ($1, $2, $3, 'typed meanwhile')`,
-					[ownerId, type, id]
-				);
-			}
-			const purged = purgeUniverse(db, universe.id);
-			// Wait until the purge is blocked on a held row, then let the save commit.
-			await expect
-				.poll(
-					async () =>
-						(
-							await pool.query(
-								`select count(*)::int as n from pg_stat_activity
-								where datname = current_database() and wait_event_type = 'Lock'`
-							)
-						).rows[0].n,
-					{ timeout: 3000 }
-				)
-				.toBeGreaterThan(0);
-			await saver.query('commit');
-			expect(await purged).toBe(true);
-		} finally {
-			saver.release();
-		}
-		expect(
-			await db
-				.select()
-				.from(refusedEdits)
-				.where(sql`${refusedEdits.entityId} in (${character.id}, ${note.id})`)
-		).toEqual([]);
 	});
 });

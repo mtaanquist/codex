@@ -34,9 +34,13 @@
 	let hadFocus = false;
 	function focusOut(event: FocusEvent) {
 		if (event.relatedTarget instanceof Node && root?.contains(event.relatedTarget)) return;
-		// Focus leaving because the banner is being taken away keeps the mark.
+		// Focus leaving because the banner is being taken away keeps the mark, and
+		// so does focus dropped to the page because its button was disabled
+		// (paused); only focus moved to something else outside clears it.
 		queueMicrotask(() => {
-			if (root?.isConnected && !root.contains(document.activeElement)) hadFocus = false;
+			const active = document.activeElement;
+			if (root?.isConnected && active && active !== document.body && !root.contains(active))
+				hadFocus = false;
 		});
 	}
 	onMount(() => {
