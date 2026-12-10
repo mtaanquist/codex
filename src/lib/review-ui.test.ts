@@ -374,6 +374,19 @@ describe('stagedInDiscussions (#2437)', () => {
 		expect(staged.size).toBe(0);
 	});
 
+	// Under an edit of a pattern note the new edits join the note too, and still
+	// show under the edit whose discussion asked for them.
+	it('groups edits under an edit of a pattern note the same way', () => {
+		const staged = stagedInDiscussions(
+			[
+				{ ...edit('pass-edit'), patternThreadId: 'note' },
+				{ ...edit('asked', 'q1'), patternThreadId: 'note' }
+			],
+			new Map([['pass-edit', thread('q1')]])
+		);
+		expect(staged.get('pass-edit')!.map((s) => s.id)).toEqual(['asked']);
+	});
+
 	it('nests a chain: an edit staged from a staged edit discussion', () => {
 		const staged = stagedInDiscussions(
 			[edit('a'), edit('b', 'qa'), edit('c', 'qb')],

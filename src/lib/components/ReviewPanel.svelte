@@ -92,15 +92,16 @@
 		{ id: 'resolved' as const, label: 'Done', n: nResolved }
 	]);
 
-	// Edits staged from another edit's discussion show in that discussion,
-	// when that edit is listed too, rather than in the list.
+	// Edits staged from another edit's discussion (a standalone edit or one of
+	// a pattern note) show under that edit, when it is listed too, rather than
+	// in their own place in the list.
 	const listedSuggestions = $derived(suggestions.filter((s) => suggestionInFilter(s, filter)));
 	const staged = $derived(stagedInDiscussions(listedSuggestions, discussions));
 	const nested = $derived(new Set([...staged.values()].flat().map((s) => s.id)));
 
 	// Threads and suggestions for this scene that pass the filter, in document
 	// order. Each carries a sort position and, for threads, the live excerpt.
-	const cards = $derived(
+	const listed = $derived(
 		[
 			...threads
 				.filter((t) => threadInFilter(t, filter))
@@ -118,10 +119,38 @@
 					type: 'suggestion' as const,
 					id: s.id,
 					pos: anchorPos(s.anchor),
-					suggestion: s
+					suggestion: s,
+					depth: 0
 				}))
 		].sort((a, b) => a.pos - b.pos)
 	);
+	// The list with each edit's staged edits right after it, indented, under a
+	// line that says where they came from. One flat keyed list, so a card
+	// that moves in or out of a discussion keeps what was typed in it.
+	type Card = (typeof listed)[number] | { type: 'staged-label'; id: string; depth: number };
+	const cards = $derived.by(() => {
+		const out: Card[] = [];
+		const addStaged = (parentId: string, depth: number) => {
+			const edits = staged.get(parentId);
+			if (!edits) return;
+			out.push({ type: 'staged-label', id: `staged-${parentId}`, depth });
+			for (const s of edits) {
+				out.push({
+					type: 'suggestion',
+					id: s.id,
+					pos: anchorPos(s.anchor),
+					suggestion: s,
+					depth
+				});
+				addStaged(s.id, depth + 1);
+			}
+		};
+		for (const card of listed) {
+			out.push(card);
+			if (card.type === 'suggestion') addStaged(card.id, 1);
+		}
+		return out;
+	});
 
 	let scrollEl: HTMLElement | undefined = $state();
 	// Bring the focused card into view when focus arrives from the centre or nav.
@@ -147,22 +176,6 @@
 			: composerBody.trim().length > 0
 	);
 </script>
-
-{#snippet suggestionCard(suggestion: ReviewSuggestion)}
-	<ReviewSuggestionCard
-		{suggestion}
-		discussion={discussions.get(suggestion.id) ?? null}
-		{role}
-		focused={focusedId === suggestion.id}
-		onFocus={setFocused}
-		{onAccepted}
-		{beforeAccept}
-		{assistant}
-		{onAssistantReply}
-		staged={staged.get(suggestion.id) ?? []}
-		stagedCard={suggestionCard}
-	/>
-{/snippet}
 
 <div class="review-panel">
 	{#if composer && composer.sceneId === scene.id}
@@ -320,8 +333,23 @@
 						patternCount={patternCounts.get(card.thread.id) ?? 0}
 						{onWorkThrough}
 					/>
+				{:else if card.type === 'staged-label'}
+					<p class="rv-staged-label" style="--depth: {card.depth};">
+						Asked for in the discussion above
+					</p>
 				{:else}
-					{@render suggestionCard(card.suggestion)}
+					<ReviewSuggestionCard
+						suggestion={card.suggestion}
+						discussion={discussions.get(card.suggestion.id) ?? null}
+						{role}
+						focused={focusedId === card.id}
+						onFocus={setFocused}
+						{onAccepted}
+						{beforeAccept}
+						{assistant}
+						{onAssistantReply}
+						depth={card.depth}
+					/>
 				{/if}
 			{/each}
 			{#if onClearReviews}

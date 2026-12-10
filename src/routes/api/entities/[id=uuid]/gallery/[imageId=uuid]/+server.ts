@@ -5,7 +5,7 @@ import { removeGalleryImage, updateGalleryImage } from '#lib/server/entity-galle
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { throwActionError } from '#lib/server/action-result';
 import { readJson } from '#lib/server/validation';
-import { inSaveOrder } from '#lib/server/autosave-order';
+import { saveInOrder } from '#lib/server/autosave-order';
 import { parseSaveOrder } from '#lib/save-order';
 
 // One gallery image: PATCH changes its caption and/or description, DELETE
@@ -15,7 +15,10 @@ import { parseSaveOrder } from '#lib/save-order';
 // and the two can arrive in either order. Each save carries its saver's name
 // and number, and runs after an earlier one for the same image; one older
 // than a save already seen is refused (409), so the older text never lands
-// last (see inSaveOrder).
+// last. One held too long behind an earlier save gets 503, so the browser
+// sends it again (see saveInOrder). Gallery saves keep their order apart from
+// autosaved forms ('gallery:' bucket), so a page with many images does not
+// push out the order of the writer's forms, or the other way round.
 
 export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	rateLimitWrites(locals.user!.id);
@@ -41,13 +44,14 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		return Response.json({ ok: true });
 	};
 	if (!saveOrder) return save();
-	const response = await inSaveOrder(
-		locals.user!.id,
-		{ form: `gallery-${params.imageId}-${saveOrder.source}`, seq: saveOrder.seq, press: false },
+	const outcome = await saveInOrder(
+		`gallery:${locals.user!.id}`,
+		{ form: `${params.imageId}-${saveOrder.source}`, seq: saveOrder.seq, press: false },
 		save,
 		{ signal: request.signal }
 	);
-	return response ?? new Response(null, { status: 409 });
+	if (outcome.ran) return outcome.value;
+	return new Response(null, { status: outcome.why === 'older' ? 409 : 503 });
 };
 
 export const DELETE: RequestHandler = async ({ params, locals }) => {

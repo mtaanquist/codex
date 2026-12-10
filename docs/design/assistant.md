@@ -1963,8 +1963,8 @@ Exceptions to "one toolbox for both", each with its reason:
   background job, so it has no answer to tie a retry to (a repeat of the
   same edit is refused as for any staging), and a call has no single edit
   under discussion. The same split as `revised_for_comment_id` (#2347).
-  So edits an app stages after a question under a standalone edit show as
-  cards of their own in the list, not in that edit's discussion (#2437).
+  So edits an app stages after a question under an edit show in their own
+  place in the list, not under that edit (#2437).
 - A queries-only review offers no edit or proposal tools in the app
   (`withoutTools`: `suggest_edit`, `leave_pattern_note`,
   `propose_scene_split`, `suggest_entity`). Over MCP the tool set is the
@@ -3020,13 +3020,17 @@ calls the gateway, which proxies through the egress guard.
   note, so the edits join its guided pass (#2275) with no separate
   machinery; in the discussion of a standalone edit there is no note, so
   they stand on their own and the answered comment is the only link. The
-  review page shows them in that discussion (#2437): the listed suggestion
-  carries the answered comment (`askedIn`, from `staged_for_comment_id`),
+  review page shows edits asked for under any edit (standalone or of a
+  pattern note) with that edit (#2437): the listed suggestion carries the
+  answered comment (`askedIn`, from `staged_for_comment_id`),
   `stagedInDiscussions` finds the discussed edit whose thread holds that
-  comment, and the panel draws each one there with the usual suggestion card
-  (accept, reject, its own discussion) and leaves it out of the list. Only
-  when the discussed edit is listed under the same filter; otherwise it shows
-  in the list as before. A
+  comment, and the Comments panel lists each one right after that edit's
+  card, indented under a line "Asked for in the discussion above", with the
+  usual suggestion card (accept, reject, its own discussion). They are
+  siblings of that card in one keyed list, not inside it (the card is a
+  button), so a card moving in or out keeps a half-typed reply. Only when
+  the discussed edit is listed under the same filter; otherwise it shows in
+  its own place as before. The guided pass is unchanged. A
   resolved note is not linked to. Clear review notes treats them as it
   treats any note's edits: each is cleared by its own status, and clearing
   the note leaves its pending edits standing on their own. While the thread

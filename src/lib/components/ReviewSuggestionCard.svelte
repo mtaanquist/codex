@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { enhance } from '#lib/enhance';
@@ -31,8 +30,7 @@
 		beforeAccept = null,
 		assistant = null,
 		onAssistantReply = null,
-		staged = [],
-		stagedCard = null
+		depth = 0
 	}: {
 		suggestion: ReviewSuggestion;
 		// The suggestion's discussion thread, once someone has replied on it.
@@ -52,10 +50,9 @@
 		// page, Assistant live); carries its display name for the waiting note.
 		assistant?: { name: string } | null;
 		onAssistantReply?: ((threadId: string) => Promise<void>) | null;
-		// Edits an answer in this discussion staged because the writer asked
-		// for them, each drawn as its own card by stagedCard.
-		staged?: ReviewSuggestion[];
-		stagedCard?: Snippet<[ReviewSuggestion]> | null;
+		// How deep it sits under edits whose discussion asked for it, for the
+		// indent; 0 for an edit in the list itself.
+		depth?: number;
 	} = $props();
 
 	const author = $derived(suggestionAuthor(suggestion));
@@ -106,7 +103,8 @@
 	id="rv-card-{suggestion.id}"
 	class="rv-card sugg"
 	class:is-focused={focused}
-	style="--auth: {color};"
+	class:rv-staged-card={depth > 0}
+	style="--auth: {color}; --depth: {depth};"
 	role="button"
 	tabindex="0"
 	aria-label="Go to this suggestion in the manuscript"
@@ -241,21 +239,6 @@
 		<div class="rv-replies">
 			{#each replies as reply (reply.id)}
 				<ReviewReplyRow {reply} />
-			{/each}
-		</div>
-	{/if}
-
-	{#if staged.length > 0 && stagedCard}
-		<!-- A click on a staged edit's card is that card's own, not this one's. -->
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-		<div
-			class="rv-staged"
-			role="group"
-			aria-label="Edits staged in this discussion"
-			onclick={(e) => e.stopPropagation()}
-		>
-			{#each staged as edit (edit.id)}
-				{@render stagedCard(edit)}
 			{/each}
 		</div>
 	{/if}

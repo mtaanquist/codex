@@ -229,6 +229,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 		: await resolve(event);
 	if (!response) {
 		// An autosave out of order, or one that waited too long (see inSaveOrder).
+		// Either way the form's page reads this empty answer as an error and
+		// keeps its change as not saved, to send again with the next save, so
+		// one status serves both.
 		const headers = new Headers();
 		setSecurityHeaders(headers, event.url);
 		return new Response(null, { status: 409, headers });

@@ -71,6 +71,18 @@ describe('gallery text save', () => {
 		expect(saver.waiting()).toBe(false);
 	});
 
+	// The server answers 503 for a save it held too long behind an earlier one.
+	it('retries a save the server held too long', async () => {
+		const { saver, calls } = setup({ a: text('A') });
+		saver.mark('a');
+		const saving = saver.save({ keepalive: false });
+		calls[0].answer(503);
+		const err = await saving.catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(Error);
+		expect(err).not.toBeInstanceOf(UnretryableSaveError);
+		expect(saver.waiting()).toBe(true);
+	});
+
 	it('keeps an image owed until its save succeeds', async () => {
 		const { saver, calls } = setup({ a: text('A'), b: text('B') });
 		saver.mark('a');

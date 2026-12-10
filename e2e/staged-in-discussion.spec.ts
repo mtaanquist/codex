@@ -3,10 +3,11 @@ import pg from 'pg';
 import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { violations } from './axe';
 
 // #2437: an edit the Assistant staged because the writer asked for it in the
-// discussion under a standalone edit shows in that discussion, as a card the
-// writer can accept there. The writer's question goes through the page; the
+// discussion under a standalone edit is listed right under that edit, as a
+// card the writer can accept there. The writer's question goes through the page; the
 // answer and the staged edit are seeded straight into the database, so no
 // model is needed.
 
@@ -81,15 +82,23 @@ test('an edit asked for under a standalone edit shows in its discussion', async 
 	}
 
 	await page.reload();
-	const parent = page.locator('.rv-card.sugg').filter({ hasText: 'swift' }).first();
-	const staged = parent.getByRole('group', { name: 'Edits staged in this discussion' });
-	await expect(staged.locator('.rv-card.sugg')).toHaveCount(1);
-	await expect(staged).toContainText('idle');
-	// Shown once, in the discussion, not again in the list.
+	const cards = page.locator('.rv-panel-scroll > *');
+	const parentAt = await cards.evaluateAll((els) =>
+		els.findIndex((el) => el.querySelector('.rv-diff-ins')?.textContent === 'swift')
+	);
+	expect(parentAt).toBeGreaterThanOrEqual(0);
+	await expect(cards.nth(parentAt + 1)).toHaveText('Asked for in the discussion above');
+	const staged = cards.nth(parentAt + 2);
+	await expect(staged).toHaveClass(/rv-staged-card/);
+	await expect(staged.locator('.rv-diff-ins')).toHaveText('idle');
+	// Shown once, and not inside the parent card, which is itself a button.
 	await expect(page.locator('.rv-diff-ins', { hasText: 'idle' })).toHaveCount(1);
+	await expect(cards.nth(parentAt).locator('.rv-staged-card')).toHaveCount(0);
+	expect(await violations(page)).toEqual([]);
 
 	await staged.getByRole('button', { name: 'Accept suggestion' }).click();
 	// Once accepted it leaves the open list with the discussion still pending.
 	await expect(page.locator('.rv-diff-ins', { hasText: 'idle' })).toHaveCount(0);
+	await expect(page.getByText('Asked for in the discussion above')).toHaveCount(0);
 	await expect(page.locator('.review-edit .cm-content')).toContainText('the idle dog');
 });
