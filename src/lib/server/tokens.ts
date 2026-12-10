@@ -4,7 +4,7 @@ import type { Database } from './auth.ts';
 import { authTokens } from './db/schema.ts';
 
 export type TokenKind =
-	'email_verify' | 'password_reset' | 'deletion_cancel' | 'email_change' | 'sign_in';
+	'email_verify' | 'password_reset' | 'deletion_cancel' | 'email_change' | 'sign_in' | 'oidc_link';
 
 // A uuid that matches no account, used to run the same query for an unknown
 // address as for a known one.

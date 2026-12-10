@@ -14,6 +14,10 @@ const CHALLENGE_MAX_AGE_SECONDS = 10 * 60;
 // for the address to be the real client rather than the proxy.
 export const LOGIN_IP_LIMIT = 50;
 export const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+// Password attempts per account (keyed login:<email>), so brute force against
+// one login is slowed without locking the whole instance out; ample for a
+// human retyping.
+export const LOGIN_ACCOUNT_LIMIT = 15;
 
 // What a refused sign-in says, the same whichever first factor was used.
 export const ACCOUNT_GATE_MESSAGES = {
@@ -36,7 +40,9 @@ export async function createSessionIfMethodRemains(
 ) {
 	return await db.transaction(async (tx) => {
 		if (!(await lockedMethodRemains(tx, userId, method))) return null;
-		return await createSession(tx, userId, meta);
+		// Recorded so signing out can end the provider session too.
+		const providerIssuer = 'identity' in method ? method.identity.issuer : null;
+		return await createSession(tx, userId, { ...meta, providerIssuer });
 	});
 }
 
