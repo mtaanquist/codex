@@ -40,7 +40,7 @@ import {
 } from '../../src/lib/server/export';
 import { zipBytes } from '../../src/lib/server/zip-stream';
 import { complete, MAX_IMAGE_BYTES_PER_TURN } from '../../src/lib/server/llm/gateway';
-import { saveAccountLlmConfig } from '../../src/lib/server/llm/config';
+import { saveAccountLlmConfig, saveModelContext } from '../../src/lib/server/llm/config';
 import type {
 	ChatMessage,
 	Provider,
@@ -653,6 +653,70 @@ describe('the Assistant and the vision setting', () => {
 				"Endpoint returned 400: messages.2.content.0.type: Input tag 'foo' found using 'type' does not match any of the expected tags: 'text', 'image', 'tool_use', 'tool_result', 'document'"
 			)
 		).rejects.toThrow('expected tags');
+	});
+
+	it('stops counting refused images towards the context window', async () => {
+		await configure(true);
+		// About 8,300 tokens of image on the custom provider: the window has room
+		// for it, but not for it and the long second round together.
+		await saveModelContext(db, ownerId, { 'chat-model': 16_000 });
+		const id = await addOk(characterId, { caption: 'Red coat', bytes: png(2500, 2500) });
+		const choices: (string | undefined)[] = [];
+		let round = 0;
+		const provider: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				if (req.messages.some((message) => message.images?.length)) {
+					throw new Error('Endpoint returned 400: user message after tool message');
+				}
+				choices.push(req.toolChoice);
+				round += 1;
+				if (round === 1) {
+					return {
+						content: '',
+						toolCalls: [
+							{ id: 'c1', name: 'get_entity_image', arguments: JSON.stringify({ imageId: id }) }
+						]
+					};
+				}
+				if (round === 2) {
+					// Long enough that the image, had it stayed counted, would
+					// tip the next round over the window.
+					return {
+						content: 'x'.repeat(24_000),
+						toolCalls: [
+							{ id: 'c2', name: 'get_entity', arguments: JSON.stringify({ entityId: characterId }) }
+						]
+					};
+				}
+				return { content: 'She wears red.', toolCalls: [] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const content = await complete(
+			db,
+			{
+				userId: ownerId,
+				universeId,
+				role: 'chat',
+				enableTools: true,
+				messages: [{ role: 'user', content: 'what does Aria wear?' }]
+			},
+			{
+				provider,
+				http: async () => {
+					throw new Error('no transport');
+				},
+				assetStore: store
+			}
+		);
+		expect(content).toBe('She wears red.');
+		// The round after the retry still offers the tools: no context stop.
+		expect(choices).toEqual([undefined, undefined, undefined]);
 	});
 
 	it('stops attaching images once the turn holds as much image data as one request can carry', async () => {

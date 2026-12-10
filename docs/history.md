@@ -10,6 +10,24 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Staging review round 3, Assistant fixes (2026-12-10,
+`fix/v4-3-x-r3-assistant`, #2484 to #2488). After an endpoint refuses a
+round's images, the context guard now counts the conversation without them,
+so a retried turn is no longer cut short for images it no longer sends. The
+4,800-token image cap is now described as an upper bound on Claude only: a
+preset model that prices images high (gpt-4o-mini, about 25,000 tokens for a
+large image) is undercounted by the spend check. Counting every preset that
+high would stop the context guard early on the models that bill less, and a
+per-model table would go stale, so only the comment and the design doc
+changed. An app's leave_pattern_note adds "Pattern note: " to a note that
+does not open with the label, so the re-read after an accept and a retry
+both find it. Recording how a note was opened would have needed a column and
+a migration. A thread answer may stage edits for a newer question when an
+earlier run staged edits for an older one and then failed; only a retry of
+the same question is held back, and the earlier edits are still listed to be
+named. The per-model table on Account, Assistant also lists models picked
+only for one chat, and each "Can read images" box names its model.
+
 Save order for notes and entries (2026-12-10,
 `fix/v4-3-x-record-save-order`, #2477). Since a record save is aborted on
 the timeout and retried, the aborted request can still reach the server after

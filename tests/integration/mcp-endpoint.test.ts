@@ -2209,6 +2209,18 @@ describe('leave_pattern_note', () => {
 		expect(await listSuggestions(db, alice.storyId)).toHaveLength(2);
 	});
 
+	it('labels a note that does not open with the pattern note label', async () => {
+		const plain = 'The lantern carries every sentence.';
+		await note(alice, { comment: plain });
+		const [thread] = await listThreads(db, alice.storyId, mapRange);
+		// The label is what marks the note for the re-read after an accept.
+		expect(thread.comments[0].body).toBe(`Pattern note: ${plain}`);
+		// And a retry with the same comment still finds it.
+		await note(alice, { comment: plain, edits: [{ original: 'lantern', replacement: 'lamp' }] });
+		expect(await listThreads(db, alice.storyId, mapRange)).toHaveLength(1);
+		expect(await listSuggestions(db, alice.storyId)).toHaveLength(2);
+	});
+
 	it('does not extend a note the Assistant or another app left', async () => {
 		await createThread(db, {
 			storyId: alice.storyId,

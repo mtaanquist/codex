@@ -153,10 +153,16 @@ const CONTEXT_NUDGE =
 // provider blocks (raw) is resent as those blocks instead, and they hold the
 // text, the calls, and any thinking or earlier search results, so they are what
 // is counted.
-// What one image costs in prompt tokens, counted high. Claude bills about
-// width times height over 750, and current models keep up to about 4,800
-// tokens' worth of a large image (a 2560 px long edge); the hosted presets
-// scale a large image down to the same or less. An endpoint the writer set up
+// What one image costs in prompt tokens. Claude bills about width times
+// height over 750, and current models keep up to about 4,800 tokens' worth of
+// a large image (a 2560 px long edge), so on Claude this is an upper bound.
+// The other hosted presets bill images by their own schemes, and the same cap
+// is only an estimate there: most bill less, but a model that prices images
+// high (gpt-4o-mini bills a large image at about 25,000 tokens) bills far
+// more, so the spend check before a request undercounts it. The meter still
+// records what the endpoint reports. Counting every preset as high as the
+// worst would stop the context guard early on the models that bill less, and
+// per-model tables go stale. An endpoint the writer set up
 // themselves (the custom provider, often a local model) may not scale it down
 // at all: a Qwen-VL style model spends about one token per 28 x 28 pixel
 // patch, some 8,400 for a 2560 x 2560 image, so it gets the same rate with no
@@ -246,8 +252,9 @@ function conversationTokens(
 }
 
 // What a request's prompt could be billed as at most, for the spend cap: the
-// messages and tool specs counted high (ceilingTokens). The one count every
-// cap check uses, drafting's own included.
+// messages and tool specs counted high (ceilingTokens), and images as
+// imageTokens counts them (not an upper bound on every preset, see there).
+// The one count every cap check uses, drafting's own included.
 export function ceilingPromptTokens(
 	messages: ChatMessage[],
 	tools: CompletionRequest['tools'] | undefined,
@@ -993,6 +1000,9 @@ async function agentLoop(
 				imagesRefused = true;
 				logEvent('info', 'assistant.images_refused', { userId: req.userId, model: p.model });
 				withoutImages(messages);
+				// The images are gone from every later request, so the context
+				// guard stops counting them.
+				estimated = conversationTokens(messages, estimateTokens, uncappedImages(p.providerId));
 				return await round(roundTokens);
 			}
 		};

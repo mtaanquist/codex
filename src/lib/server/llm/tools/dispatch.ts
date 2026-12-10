@@ -1588,8 +1588,12 @@ async function leavePatternNote(
 	if (ctx.scope?.patternThreadId || ctx.scope?.editWindow || ctx.scope?.maxEdits !== undefined) {
 		return { result: 'Use suggest_edit for this task.', staged: false };
 	}
-	const comment = input.comment.trim();
+	let comment = input.comment.trim();
 	if (!comment) return { result: 'Provide the note text.', staged: false };
+	// An app's note is marked a pattern note by its label: the re-read after an
+	// accept and the retry below both go by it. The Assistant's label may be in
+	// the story's language, so its notes are left as written.
+	if (ctx.external && !isPatternNote(comment)) comment = `Pattern note: ${comment}`;
 	if (!input.edits.length) {
 		return {
 			result: 'Give at least one edit. For an observation with no line edits, use leave_comment.',

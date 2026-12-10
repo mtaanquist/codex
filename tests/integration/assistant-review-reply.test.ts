@@ -1836,17 +1836,12 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 			threadId,
 			assistantName: 'Muse'
 		});
-		expect(turn.toolNames).not.toContain('suggest_edit');
+		// The newer question may ask for edits of its own.
+		expect(turn.toolNames).toContain('suggest_edit');
 		expect(turn.messages.at(-1)?.content).toContain(
 			'- "quick" to "swift" (the author rejected it)'
 		);
-		const { provider } = recordingProvider([
-			{
-				content: '',
-				toolCalls: [call('suggest_edit', { sceneId, original: 'quick', replacement: 'swift' })]
-			},
-			{ content: '' }
-		]);
+		const { provider } = recordingProvider([{ content: '' }]);
 		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
 		expect(await edits()).toHaveLength(1);
 		const [reply] = await db
@@ -1858,6 +1853,47 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		expect(reply.body).toBe(
 			'I staged a suggested edit for you:\n- "quick" to "swift" (the author rejected it)'
 		);
+	});
+
+	it('offers new edits for a newer question after a run staged edits and failed', async () => {
+		await configure();
+		const { threadId } = await noteWithRequest('File "quick" as "swift".');
+		await expect(
+			answer(threadId, stagesThenFails('quick', 'swift', new Error('connection reset')))
+		).rejects.toThrow();
+		// The job gives up; the writer asks for another edit.
+		const second = 'Also file "lazy" as "idle".';
+		await addComment(db, { storyId, threadId, author: { userId: authorId }, body: second });
+		const [secondRow] = await db
+			.select({ id: reviewComments.id })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, second));
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolNames).toContain('suggest_edit');
+		expect(turn.toolScope?.maxEdits).toBeDefined();
+		const prompt = String(turn.messages.at(-1)?.content);
+		expect(prompt).toContain('- "quick" to "swift" (waiting for the author)');
+		expect(prompt).toContain('Do not stage them again;');
+
+		const { provider } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('suggest_edit', { sceneId, original: 'lazy', replacement: 'idle' }),
+					call('reply_in_thread', { comment: 'Staged both.' })
+				]
+			},
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		const staged = await edits();
+		expect(staged.map((e) => e.replacement)).toEqual(['swift', 'idle']);
+		expect(staged[1].stagedForCommentId).toBe(secondRow.id);
 	});
 
 	it('keeps a retry to the edits staged for a question asked while the last answer was written', async () => {

@@ -24,7 +24,8 @@ const {
 	saveModelPricing,
 	saveStoryLlmOverride,
 	saveUniverseModels,
-	scopeChosenModels
+	scopeChosenModels,
+	chatChosenModels
 } = await import('../../src/lib/server/llm/config');
 const { modelsFromForm, scopeModelSettings } =
 	await import('../../src/lib/server/llm/scope-models');
@@ -824,6 +825,18 @@ describe('models per universe and story', () => {
 		await saveUniverseModels(db, universeId, { utility: 'big-local', chat: 'small-local' });
 		await saveStoryLlmOverride(db, storyId, { enabled: false, models: { chat: 'big-local' } });
 		expect(await scopeChosenModels(db, userId)).toEqual(['big-local', 'small-local']);
+	});
+
+	it('lists every model picked for a chat, for the account page', async () => {
+		expect(await chatChosenModels(db, userId)).toEqual([]);
+		await db.insert(schema.assistantChats).values([
+			{ userId, storyId, settings: { model: 'vision-local' } },
+			{ userId, universeId, settings: { model: 'vision-local', effort: 'high' } },
+			{ userId, storyId, settings: { effort: 'low' } },
+			{ userId, storyId, settings: { model: 'another-local' } },
+			{ userId, storyId }
+		]);
+		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
 	});
 
 	it('a provider switch clears the choices on universes and stories, keeping a mute', async () => {

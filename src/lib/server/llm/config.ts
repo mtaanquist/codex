@@ -1,6 +1,6 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { stories, universes, users } from '../db/schema.ts';
+import { assistantChats, stories, universes, users } from '../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../crypto.ts';
 import { normaliseAssistantName, normalisePersona, type Persona } from './prompts/persona.ts';
 import {
@@ -555,6 +555,18 @@ export async function scopeChosenModels(db: Database, userId: string): Promise<s
 		Object.values(normaliseModels(row.models))
 	);
 	return [...new Set(ids)].sort();
+}
+
+// Every model the user picked for a chat of their own from the composer's
+// model chip, so the account page can offer the same settings for each.
+export async function chatChosenModels(db: Database, userId: string): Promise<string[]> {
+	const rows = await db
+		.selectDistinct({ model: sql<string>`${assistantChats.settings} ->> 'model'` })
+		.from(assistantChats)
+		.where(
+			and(eq(assistantChats.userId, userId), sql`${assistantChats.settings} ->> 'model' <> ''`)
+		);
+	return rows.map((row) => row.model).sort();
 }
 
 // The most specific choice wins, role by role: the story's, then the

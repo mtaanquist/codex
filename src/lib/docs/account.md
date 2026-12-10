@@ -217,7 +217,9 @@ contacts a model on its own.
   it looks at one. With the box clear, it reads each image's caption and
   description instead. Some servers that run models themselves (Mistral
   models, for example) turn down a picture in the middle of a conversation; if
-  that happens, the Assistant goes on with the caption and description. If you
+  that happens, the Assistant goes on with the caption and description. The
+  list holds every model you use, also one picked only for a universe, a
+  story or a single chat. If you
   switch provider, or move a custom endpoint to another server, these ticks
   are cleared, so tick them again for the new models.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for

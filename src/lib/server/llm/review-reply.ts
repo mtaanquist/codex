@@ -149,15 +149,17 @@ export async function prepareReviewReply(
 	// comment asks for them (the prompt says so; a guest's request does not
 	// count). Not when someone other than the writer and the Assistant wrote
 	// after it, so the newest words in the prompt are never a guest's. Nor
-	// when an earlier attempt already staged edits for any question since the
-	// last answer (also one the writer asked before a newer one): a retry
-	// cannot stage them twice, and its prompt lists them to be named.
+	// when an earlier attempt already staged edits for this same question: a
+	// retry cannot stage them twice. Edits staged for an earlier question
+	// whose run then failed do not hold back a newer one; either way the
+	// prompt lists them to be named.
 	const staged = await editsStagedSinceAnswer(db, threadId);
 	const askedAt = asked ? thread.comments.indexOf(asked) : -1;
 	const guestAfter = thread.comments
 		.slice(askedAt + 1)
 		.some((comment) => !comment.isOwner && !comment.isAssistant);
-	const newEdits = asked !== undefined && !guestAfter && staged.length === 0;
+	const newEdits =
+		asked !== undefined && !guestAfter && !staged.some((e) => e.forCommentId === asked.id);
 	// Staged edits join the note they came from: the note itself, or, for the
 	// discussion under an edit of a pattern note, that note (so they join its
 	// guided pass). The discussion under a standalone edit has no note, and a
@@ -377,6 +379,8 @@ export type StagedEdit = {
 	original: string;
 	replacement: string;
 	status: 'pending' | 'accepted' | 'rejected';
+	// The writer comment the edit was staged for.
+	forCommentId: string;
 };
 
 // The edits the Assistant staged for the writer's comments it has not yet
@@ -420,7 +424,8 @@ async function editsStagedSinceAnswer(db: Database, threadId: string): Promise<S
 			start: reviewSuggestions.rangeStart,
 			end: reviewSuggestions.rangeEnd,
 			replacement: reviewSuggestions.replacement,
-			status: reviewSuggestions.status
+			status: reviewSuggestions.status,
+			forCommentId: reviewSuggestions.stagedForCommentId
 		})
 		.from(reviewSuggestions)
 		.innerJoin(reviewThreads, eq(reviewThreads.id, threadId))
@@ -436,7 +441,9 @@ async function editsStagedSinceAnswer(db: Database, threadId: string): Promise<S
 	return rows.map((row) => ({
 		original: row.bodyMd.slice(row.start, row.end),
 		replacement: row.replacement,
-		status: row.status
+		status: row.status,
+		// Never null: the query matches on it.
+		forCommentId: row.forCommentId!
 	}));
 }
 

@@ -230,7 +230,8 @@
 	const chosenModels = $derived([
 		...new Set([
 			...ROLE_META.map((role) => runningModel(role.id)).filter(Boolean),
-			...data.scopeModels
+			...data.scopeModels,
+			...data.chatModels
 		])
 	]);
 	function modelLabel(id: string): string {
@@ -1325,6 +1326,7 @@
 												<input
 													type="checkbox"
 													name="vision-{model}"
+													aria-label="{model} can read images"
 													checked={data.assistant.modelVision?.[model] === true}
 												/>
 												Can read images
