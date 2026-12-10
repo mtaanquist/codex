@@ -2575,10 +2575,13 @@ calls the gateway, which proxies through the egress guard.
   deleted). A follow-up joins the back of the queue, after the note's own
   edits, oldest first (#1296), so the pass only moves forward; so does an
   edit a thread answer staged because the writer asked for it (`askedFor` on
-  the listed suggestion, from `staged_for_comment_id`). The re-read runs only
-  under a note that opens with "Pattern note" (`isPatternNote`): an app may
-  link an edit to any note of its own, and a plain note has no other
-  instances for a follow-up to fix. The pass shows every edit of
+  the listed suggestion, from `staged_for_comment_id`). Under an app's note the
+  re-read runs only when the note opens with "Pattern note" (`isPatternNote`):
+  an app may link an edit to any note of its own, and a plain note has no
+  other instances for a follow-up to fix. The Assistant's own notes are not
+  checked, since a model writing in the story's language may translate the
+  label, and the only plain notes it links edits to hold asked-for edits,
+  which are never re-read. The pass shows every edit of
   the note as one list (#1297): the current one full with its buttons, the rest
   faded with their outcome, and a follow-up links back to its original. The
   re-read's status shows as a corner activity card (#1295). An earlier card
@@ -2905,10 +2908,14 @@ calls the gateway, which proxies through the egress guard.
   header) are sent. The Anthropic adapter puts the image inside the
   `tool_result`; the OpenAI-compatible adapter follows the run of tool messages
   with one user message of `image_url` parts. The context guard counts each
-  image as width x height / 750 tokens, on Claude capped at 4,800; other
-  endpoints get no cap, since a local vision model may not scale an image down
-  (a Qwen-VL style model spends some 8,400 tokens on 2560 x 2560). An image of
-  unknown size counts as a 2560 px square. One turn attaches at most 20
+  image as width x height / 750 tokens, capped at 4,800 on Claude and the
+  other hosted presets, which scale a large image down. On the custom provider
+  (an endpoint the writer set up, often a local model; `uncappedImages`) there
+  is no cap, since such a model may not scale an image down (a Qwen-VL style
+  model spends some 8,400 tokens on 2560 x 2560). The trade-off: a hosted
+  model reached through a custom URL is overcounted, up to about twice for a
+  full-size upload, so its context guard and spend check err early rather than
+  late. An image of unknown size counts as a 2560 px square. One turn attaches at most 20
   images (past 20, Claude takes none over 2000 px) and at most 20 MB of
   base64 image data (`MAX_IMAGE_BYTES_PER_TURN`: every round resends every
   image, so this is what the largest request carries, under Claude's 32 MB

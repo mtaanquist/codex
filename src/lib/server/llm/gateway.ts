@@ -155,16 +155,24 @@ const CONTEXT_NUDGE =
 // is counted.
 // What one image costs in prompt tokens, counted high. Claude bills about
 // width times height over 750, and current models keep up to about 4,800
-// tokens' worth of a large image (a 2560 px long edge). Other endpoints may
-// not scale an image down at all: a Qwen-VL style local model spends about
-// one token per 28 x 28 pixel patch, some 8,400 for a 2560 x 2560 image, so
-// they get the same rate with no ceiling. An image of unknown size counts as a
-// 2560 px square, the size uploads are shrunk to.
+// tokens' worth of a large image (a 2560 px long edge); the hosted presets
+// scale a large image down to the same or less. An endpoint the writer set up
+// themselves (the custom provider, often a local model) may not scale it down
+// at all: a Qwen-VL style model spends about one token per 28 x 28 pixel
+// patch, some 8,400 for a 2560 x 2560 image, so it gets the same rate with no
+// ceiling. That overcounts a hosted model reached through a custom URL, which
+// errs on the side of the context guard and the spend cap. An image of unknown
+// size counts as a 2560 px square, the size uploads are shrunk to.
 const MAX_IMAGE_TOKENS = 4_800;
 
-export function imageTokens(image: ImagePart, claude: boolean): number {
+export function imageTokens(image: ImagePart, uncapped: boolean): number {
 	const tokens = Math.ceil(((image.width || 2560) * (image.height || 2560)) / 750);
-	return claude ? Math.min(MAX_IMAGE_TOKENS, tokens) : tokens;
+	return uncapped ? tokens : Math.min(MAX_IMAGE_TOKENS, tokens);
+}
+
+// Whether images count uncapped for this provider (see imageTokens).
+export function uncappedImages(providerId: ProviderId): boolean {
+	return providerId === 'custom';
 }
 
 // The most images one turn hands the model. Past 20 images in a request Claude
@@ -203,14 +211,18 @@ function withoutImages(messages: ChatMessage[]): void {
 	}
 }
 
-function messageTokens(message: ChatMessage, count = estimateTokens, claude = false): number {
+function messageTokens(
+	message: ChatMessage,
+	count: (text: string) => number,
+	uncapped: boolean
+): number {
 	if (message.raw !== undefined) {
 		return count(JSON.stringify(message.raw)) + MESSAGE_OVERHEAD_TOKENS;
 	}
 	let tokens =
 		count(message.content) +
 		MESSAGE_OVERHEAD_TOKENS +
-		(message.images ?? []).reduce((sum, image) => sum + imageTokens(image, claude), 0);
+		(message.images ?? []).reduce((sum, image) => sum + imageTokens(image, uncapped), 0);
 	for (const call of message.toolCalls ?? []) {
 		tokens += count(call.name) + count(call.arguments);
 	}
@@ -219,10 +231,10 @@ function messageTokens(message: ChatMessage, count = estimateTokens, claude = fa
 
 function conversationTokens(
 	messages: ChatMessage[],
-	count = estimateTokens,
-	claude = false
+	count: (text: string) => number,
+	uncapped: boolean
 ): number {
-	return messages.reduce((sum, message) => sum + messageTokens(message, count, claude), 0);
+	return messages.reduce((sum, message) => sum + messageTokens(message, count, uncapped), 0);
 }
 
 // What a request's prompt could be billed as at most, for the spend cap: the
@@ -230,11 +242,12 @@ function conversationTokens(
 // cap check uses, drafting's own included.
 export function ceilingPromptTokens(
 	messages: ChatMessage[],
-	tools?: CompletionRequest['tools'],
-	claude = false
+	tools: CompletionRequest['tools'] | undefined,
+	// Whether images count uncapped (uncappedImages).
+	uncapped: boolean
 ): number {
 	return (
-		conversationTokens(messages, ceilingTokens, claude) +
+		conversationTokens(messages, ceilingTokens, uncapped) +
 		(tools ? ceilingTokens(JSON.stringify(tools)) : 0)
 	);
 }
@@ -411,7 +424,7 @@ type CappedRequest = Pick<CompletionRequest, 'messages' | 'maxTokens' | 'tools'>
 
 function ceilingUsage(p: Prepared, request: CappedRequest): TokenUsage {
 	return capCeilingUsage(
-		ceilingPromptTokens(request.messages, request.tools, p.claude),
+		ceilingPromptTokens(request.messages, request.tools, uncappedImages(p.providerId)),
 		request.maxTokens,
 		p
 	);
@@ -793,7 +806,11 @@ function recordUsage(
 	req.meter?.record(p.model, usage, p.price, p.providerId);
 	const search =
 		p.webSearch && usage?.webSearchRequests
-			? searchAllowanceFields(ceilingPromptTokens(messages, p.tools, p.claude), maxTokens, usage)
+			? searchAllowanceFields(
+					ceilingPromptTokens(messages, p.tools, uncappedImages(p.providerId)),
+					maxTokens,
+					usage
+				)
 			: undefined;
 	if (search) {
 		logEvent(search.overAllowance ? 'warn' : 'info', 'assistant.usage.search', {
@@ -812,7 +829,7 @@ function recordUsage(
 		// Only worth the pass over the messages when there is a reported count to
 		// compare it against (see ./usage).
 		estimatedPromptTokens: usage?.promptTokens
-			? conversationTokens(messages, estimateTokens, p.claude)
+			? conversationTokens(messages, estimateTokens, uncappedImages(p.providerId))
 			: undefined
 	});
 }
@@ -887,7 +904,7 @@ async function agentLoop(
 	const usableWindow = p.contextWindow
 		? Math.floor(p.contextWindow * (1 - CONTEXT_SAFETY_MARGIN))
 		: undefined;
-	let estimated = conversationTokens(messages, estimateTokens, p.claude);
+	let estimated = conversationTokens(messages, estimateTokens, uncappedImages(p.providerId));
 	let calls = 0;
 	// Set once the model asked for a call past the budget. Reaching the budget
 	// exactly is not enough: the next round still offers the tools, so a model
@@ -909,7 +926,7 @@ async function agentLoop(
 	let imagesRefused = false;
 	const push = (message: ChatMessage) => {
 		messages.push(message);
-		estimated += messageTokens(message, estimateTokens, p.claude);
+		estimated += messageTokens(message, estimateTokens, uncappedImages(p.providerId));
 	};
 	for (;;) {
 		const outOfContext = usableWindow !== undefined && estimated + roundTokens > usableWindow;

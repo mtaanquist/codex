@@ -580,6 +580,28 @@ describe('rereadPatternEdit', () => {
 		expect(seen).toHaveLength(0);
 	});
 
+	it("re-reads under the Assistant's own note whose label is in the story's language", async () => {
+		const { threadId, suggestionId } = await acceptedEdit();
+		await pool.query(`update review_comments set body_md = $2 where thread_id = $1`, [
+			threadId,
+			'Mønsternote (alfen): Kara kaldes ofte alfen.'
+		]);
+		const call: ProviderToolCall = {
+			id: 't1',
+			name: 'suggest_edit',
+			arguments: JSON.stringify({
+				sceneId,
+				original: 'Mira followed her',
+				replacement: 'Mira followed Kara'
+			})
+		};
+		const { provider, seen } = scripted([{ content: '', toolCalls: [call] }, { content: 'done' }]);
+		expect(await rereadPatternEdit(db, { userId, suggestionId }, { provider })).toMatchObject({
+			staged: 1
+		});
+		expect(seen.length).toBeGreaterThan(0);
+	});
+
 	it('does not re-read under a note a person opened', async () => {
 		const { threadId, suggestionId } = await acceptedEdit();
 		await pool.query(

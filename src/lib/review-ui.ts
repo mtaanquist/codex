@@ -6,6 +6,7 @@
 // the same palette the plan sidebar uses.
 import type { ActionResult } from '$app/forms';
 import { entityColor } from './entity-color';
+import { patternNoteName } from './review-shape';
 
 export type ReviewFilter = 'all' | 'comments' | 'suggestions' | 'resolved';
 
@@ -610,8 +611,8 @@ export function reconcilePassDone(
 // The note's name for the pass header: the label in its opening
 // "Pattern note (...):", or the start of its first line.
 export function patternName(body: string): string {
-	const labelled = /^\s*pattern note\s*\(([^)]+)\)/i.exec(body);
-	if (labelled) return labelled[1].trim();
+	const labelled = patternNoteName(body);
+	if (labelled) return labelled;
 	const line = body.trim().split('\n')[0] ?? '';
 	return line.length > 60 ? `${line.slice(0, 60).trimEnd()}...` : line;
 }

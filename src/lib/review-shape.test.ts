@@ -3,6 +3,7 @@ import {
 	COPYEDIT_CATEGORIES,
 	isFullReview,
 	isPatternNote,
+	patternNoteName,
 	parseCategories,
 	REVIEW_CATEGORIES,
 	splitQuery
@@ -103,5 +104,13 @@ describe('isPatternNote', () => {
 		expect(isPatternNote('pattern note: x')).toBe(true);
 		expect(isPatternNote('Could the ford scene be tighter?')).toBe(false);
 		expect(isPatternNote('A pattern note (epithets): not at the start')).toBe(false);
+		expect(isPatternNote('## Pattern note (epithets)\nx')).toBe(true);
+		expect(isPatternNote('> Pattern note (epithets): x')).toBe(true);
+	});
+
+	it('reads the pattern a note names', () => {
+		expect(patternNoteName('**Pattern note (POV epithets):** x')).toBe('POV epithets');
+		expect(patternNoteName('Pattern note: no name')).toBeNull();
+		expect(patternNoteName('The pacing drags.')).toBeNull();
 	});
 });
