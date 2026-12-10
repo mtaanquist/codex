@@ -294,7 +294,7 @@ export async function answerReviewThread(
 	}
 	const answers = turn.toolScope?.answersCommentId;
 	if (!answers) return { outcome: 'answered' };
-	// Edits staged for the questions since the last answer (this run's or an
+	// Edits staged for the questions not yet answered (this run's or an
 	// earlier attempt's) are announced even when the run could not write its
 	// own answer: as the answer, in place of nothing, of prose too long to
 	// post, or of what the spend cap held back.
@@ -379,23 +379,38 @@ export type StagedEdit = {
 	status: 'pending' | 'accepted' | 'rejected';
 };
 
-// The edits the Assistant staged for the writer's comments since its last
-// answer in the thread (the questions a run answers), oldest first, with the
-// words each replaces as they were when it was staged and what the writer
-// has done with it since.
+// The edits the Assistant staged for the writer's comments it has not yet
+// answered (the questions a run answers), oldest first, with the words each
+// replaces as they were when it was staged and what the writer has done with
+// it since. An answer covers the comment it records and every comment before
+// that one, so a question asked while an earlier answer was being written
+// stays open even though that answer lands after it.
 async function editsStagedSinceAnswer(db: Database, threadId: string): Promise<StagedEdit[]> {
 	const comments = await db
 		.select({
 			id: reviewComments.id,
 			assistant: reviewComments.assistant,
-			authorUserId: reviewComments.authorUserId
+			authorUserId: reviewComments.authorUserId,
+			answersCommentId: reviewComments.answersCommentId
 		})
 		.from(reviewComments)
 		.where(eq(reviewComments.threadId, threadId))
 		.orderBy(asc(reviewComments.createdAt), asc(reviewComments.id));
-	const lastAnswer = comments.findLastIndex((comment) => comment.assistant);
+	const position = new Map(comments.map((comment, index) => [comment.id, index]));
+	// An Assistant comment that records no question (the opening of a note)
+	// covers what came before it.
+	const answeredUpTo = Math.max(
+		-1,
+		...comments.map((comment, index) =>
+			!comment.assistant
+				? -1
+				: comment.answersCommentId
+					? (position.get(comment.answersCommentId) ?? index)
+					: index
+		)
+	);
 	const questions = comments
-		.slice(lastAnswer + 1)
+		.slice(answeredUpTo + 1)
 		.filter((comment) => comment.authorUserId !== null)
 		.map((comment) => comment.id);
 	if (questions.length === 0) return [];
