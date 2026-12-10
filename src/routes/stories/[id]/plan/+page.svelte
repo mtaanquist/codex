@@ -213,13 +213,13 @@
 									heading="In this story"
 									notes={data.storyNotes}
 									notesPath={storyNotesPath}
-									emptyText="No notes in this story yet."
+									emptyText="No notes in this story yet. Select New note to add one."
 								/>
 								<NoteListCard
 									heading="In this universe"
 									notes={data.universeNotes}
 									notesPath={universeNotesPath}
-									emptyText="No notes for the whole universe yet."
+									emptyText="No notes for the whole universe yet. Select New note to add one."
 								/>
 							</div>
 						{:else}

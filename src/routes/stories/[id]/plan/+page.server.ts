@@ -224,7 +224,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		storyNotes: await listStoryNotes(db, story.id, locals.user!.id),
 		universeNotes: await listUniverseNotes(db, universe.id, locals.user!.id),
 		// What waits in the universe's Suggestions, shown in the sidebar.
-		waiting: (await countProposals(db, locals.user!.id)).get(universe.id) ?? 0,
+		waiting: (await countProposals(db, locals.user!.id, universe.id)).get(universe.id) ?? 0,
 		selected,
 		selectedKind,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,

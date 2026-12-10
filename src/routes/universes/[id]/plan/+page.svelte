@@ -256,7 +256,7 @@
 									heading="In this universe"
 									notes={data.universeNotes}
 									notesPath={universeNotesPath}
-									emptyText="No notes in this universe yet."
+									emptyText="No notes in this universe yet. Select New note to add one."
 								/>
 							</div>
 						{:else}

@@ -380,7 +380,10 @@ in separate `NoteListCard`s with their own New note and All notes: "In this
 story" and "In this universe" on a story's Plan, "In this universe" on the
 universe's. A note's scope is the card it sits in, never a guess. Notes do not
 attach to a plan entry; an entry's own "story notes" field in `EntityEditor`
-is a different thing and stays where it is. The strip's accessible name says
+is a different thing and stays where it is. Write's Notes panel does not use
+`NoteListCard`: it is about the open scene first ("On this scene", with "New
+note on this scene"), and its story card has no New note of its own, so with
+a scene open a note made there lands on the scene. The strip's accessible name says
 what the panels are about: "Panels about this entry" with an entry open,
 "Panels about this story" (or "this universe") on the board, and the single
 panel's `.panel-head-sub` says the same.

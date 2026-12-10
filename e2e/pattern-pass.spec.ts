@@ -581,15 +581,20 @@ test('selecting words on a review card does not jump to the passage', async ({ p
 	expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).not.toBe('');
 	await expect(card).not.toHaveClass(/is-focused/);
 
+	// A double-click selects a word without the first click jumping. The card
+	// waits a moment before it jumps, so give it longer than that.
+	await body.dblclick({ position: { x: 30, y: 8 } });
+	expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).not.toBe('');
+	await page.waitForTimeout(600);
+	await expect(card).not.toHaveClass(/is-focused/);
+
 	await card.locator('.rv-card-top').click();
 	await expect(card).toHaveClass(/is-focused/);
 });
 
 // #2400: Discuss sits on the action row, and Skip stands apart at its far end.
 test('the current change keeps its actions on one row with Skip at the end', async ({ page }) => {
-	// A desktop window, where the review pane has room for the whole row; a
-	// narrower pane wraps Skip onto a line of its own, still at the far end.
-	await page.setViewportSize({ width: 1920, height: 1080 });
+	// The default window, where the right pane is at its narrowest.
 	await openNote(page);
 	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
 	await note.getByRole('button', { name: 'Work through this (2)' }).click();

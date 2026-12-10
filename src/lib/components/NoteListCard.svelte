@@ -17,10 +17,12 @@
 		notesPath: ResolvedPathname;
 		emptyText: string;
 	} = $props();
+
+	const headingId = $props.id();
 </script>
 
-<section class="r-card" aria-label={heading}>
-	<h5>{heading}</h5>
+<section class="r-card" aria-labelledby={headingId}>
+	<h5 id={headingId}>{heading}</h5>
 	{#each notes as note (note.id)}
 		<a class="r-line" href={withQuery(notesPath, { note: note.id })}>
 			<span class="r-line-left">
@@ -28,7 +30,9 @@
 			</span>
 		</a>
 	{:else}
-		<p class="note-list-empty">{emptyText}</p>
+		<div class="empty-state tight">
+			<p class="empty-state-text">{emptyText}</p>
+		</div>
 	{/each}
 	<div class="note-list-actions">
 		<form method="POST" action="{notesPath}?/createNote">
@@ -41,11 +45,6 @@
 <style>
 	.r-line {
 		text-decoration: none;
-	}
-	.note-list-empty {
-		margin: 0;
-		font-size: var(--text-sm);
-		color: var(--text-muted);
 	}
 	.note-list-actions {
 		display: flex;

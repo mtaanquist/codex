@@ -283,7 +283,7 @@
 
 		{#snippet discussButton(edit: ReviewSuggestion)}
 			<button class="btn btn-sm btn-ghost" type="button" onclick={() => discuss(edit.id)}>
-				<Icon name="comment" size={13} /> Discuss
+				Discuss
 			</button>
 		{/snippet}
 		<!-- inRow: the card's action row already carries the Discuss button. -->
@@ -431,7 +431,9 @@
 						<!-- Once the passage is gone the notice above says so, and
 						     there is no Accept left for this line to be about. -->
 						{#if failure && context}<p class="pp-failure" role="alert">{failure}</p>{/if}
-						<div class="rv-actions">
+						<!-- Text-only buttons with tight ghost padding, so the four fit one
+						     row in the default right pane. -->
+						<div class="rv-actions pp-step-actions">
 							{#if context}
 								<button
 									class="btn btn-sm btn-primary"
@@ -439,12 +441,11 @@
 									disabled={busy ||
 										(draft !== undefined && !draft.text.trim() && step.replacement !== '')}
 								>
-									<Icon name="check" size={13} />
 									{editing ? 'Accept my wording' : 'Accept'}
 								</button>
 								{#if !editing}
 									<button class="btn btn-sm btn-secondary" type="button" onclick={startEdit}>
-										<Icon name="pencil" size={13} /> Edit
+										Edit
 									</button>
 								{/if}
 							{/if}
@@ -523,6 +524,9 @@
 	/* Skip sits apart from the buttons that apply the change. */
 	.pp-skip {
 		margin-left: auto;
+	}
+	.pp-step-actions :global(.btn-ghost) {
+		padding: 0 8px;
 	}
 	/* Stop and the count take equal side columns so the title sits centred
 	   between them, clear of both. */
