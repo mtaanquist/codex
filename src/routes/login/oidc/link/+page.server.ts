@@ -14,15 +14,19 @@ import {
 import { formText } from '#lib/server/validation';
 import {
 	checkLinkAnswer,
+	claimLinkAttempt,
 	confirmPendingLink,
+	isConfiguredIssuer,
 	linkConfirmFactor,
+	OIDC_LINK_ATTEMPT_LIMIT,
 	OIDC_PENDING_LINK_COOKIE,
 	OIDC_PENDING_LINK_PATH,
 	oidcSettings,
 	openPendingLink,
 	pendingLinkLive,
-	recordFailedLinkAttempt,
+	refundLinkAttempt,
 	signInWithIdentity,
+	spendPendingLink,
 	type OidcErrorCode,
 	type PendingLink
 } from '#lib/server/oidc';
@@ -39,13 +43,18 @@ function backToLogin(cookies: RequestEvent['cookies'], code: OidcErrorCode): nev
 
 const providerName = () => oidcSettings()?.name ?? 'your sign-in provider';
 
-// The pending link in the cookie while its token is live, and what the
-// account confirms with now; otherwise back to the sign-in page.
+// The pending link in the cookie while its token is live and linking by
+// email is still on for the provider it came from, and what the account
+// confirms with now; otherwise back to the sign-in page.
 async function current(
 	cookies: RequestEvent['cookies']
 ): Promise<{ pending: PendingLink; factor: 'password' | 'password_totp' }> {
 	const pending = openPendingLink(cookies.get(OIDC_PENDING_LINK_COOKIE));
 	if (!pending || !(await pendingLinkLive(db, pending))) backToLogin(cookies, 'expired');
+	const settings = oidcSettings();
+	if (!settings?.linkByEmail || !isConfiguredIssuer(pending.issuer, settings)) {
+		backToLogin(cookies, 'unavailable');
+	}
 	const factor = await linkConfirmFactor(db, pending.userId);
 	// The password was removed since the provider sign-in.
 	if (!factor) backToLogin(cookies, 'unknown');
@@ -83,8 +92,30 @@ export const actions: Actions = {
 			return fail(429, { message: 'Too many attempts. Wait a few minutes and try again.' });
 		}
 
-		if (!(await checkLinkAnswer(db, userId, factor, { password, code }))) {
-			const { attempts, spent } = await recordFailedLinkAttempt(db, pending);
+		// Counted before the answer is checked, so parallel posts share the cap.
+		const attempts = await claimLinkAttempt(db, pending);
+		if (attempts === null) {
+			// Used by a right answer, spent, or expired since current() looked.
+			if (!(await pendingLinkLive(db, pending))) backToLogin(cookies, 'expired');
+			// Live but at the cap: other answers are still being checked, and one
+			// may yet be given back.
+			logEvent('info', 'oidc.link_confirm_failed', { reason: 'answers_in_flight', userId, ip });
+			return fail(429, { message: 'Too many attempts at once. Wait a moment and try again.' });
+		}
+
+		let answer: Awaited<ReturnType<typeof checkLinkAnswer>>;
+		try {
+			answer = await checkLinkAnswer(db, userId, factor, { password, code });
+		} catch (err) {
+			await refundLinkAttempt(db, pending);
+			throw err;
+		}
+		if (answer === 'code_limited') {
+			await refundLinkAttempt(db, pending);
+			logEvent('warn', 'totp.rate_limited', { userId, via: 'oidc_link' });
+			return fail(429, { message: 'Too many attempts. Wait a few minutes and try again.' });
+		}
+		if (answer === 'wrong') {
 			logEvent('info', 'oidc.link_confirm_failed', {
 				reason: 'wrong_answer',
 				userId,
@@ -92,7 +123,9 @@ export const actions: Actions = {
 				attempts,
 				ip
 			});
-			if (spent) {
+			if (attempts >= OIDC_LINK_ATTEMPT_LIMIT) {
+				// Already used by a right answer posted alongside this one.
+				if (!(await spendPendingLink(db, pending))) backToLogin(cookies, 'expired');
 				logEvent('warn', 'oidc.link_confirm_locked', { userId, ip });
 				await emailAccountOwner(userId, providerLinkFailedEmail(pending.email, providerName()));
 				backToLogin(cookies, 'link_locked');
@@ -115,7 +148,9 @@ export const actions: Actions = {
 					? reason
 					: reason === 'expired'
 						? 'expired'
-						: 'unknown'
+						: reason === 'changed'
+							? 'link_changed'
+							: 'unknown'
 			);
 		}
 		cookies.delete(OIDC_PENDING_LINK_COOKIE, { path: OIDC_PENDING_LINK_PATH });
