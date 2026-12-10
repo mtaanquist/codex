@@ -4,6 +4,7 @@ import {
 	USERS_KEPT,
 	inSaveOrder as inOrder,
 	readSaveOrder,
+	saveInOrder,
 	savedOrderCounts,
 	type SaveOrder
 } from './autosave-order';
@@ -225,5 +226,29 @@ describe('inSaveOrder', () => {
 		expect(await inSaveOrder('u:b', 1, async () => 'b')).toBe('b');
 		const later = Date.now() + 60 * 60_000;
 		expect(await inSaveOrder('u:a', 1, async () => 'again', { now: later })).toBe('again');
+	});
+});
+
+describe('saveInOrder', () => {
+	// A gallery save tells a save that must not go again (older) from one the
+	// browser should send again (held too long behind an earlier one).
+	it('says why a save did not run', async () => {
+		const order = (seq: number) => ({ form: 'img', seq, press: false });
+		expect(await saveInOrder('why', order(2), async () => 'new')).toEqual({
+			ran: true,
+			value: 'new'
+		});
+		expect(await saveInOrder('why', order(1), async () => 'old')).toEqual({
+			ran: false,
+			why: 'older'
+		});
+		let finish!: () => void;
+		const slow = saveInOrder('why', order(3), () => new Promise<void>((r) => (finish = r)));
+		expect(await saveInOrder('why', order(4), async () => 'held', { waitMs: 5 })).toEqual({
+			ran: false,
+			why: 'waited'
+		});
+		finish();
+		await slow;
 	});
 });

@@ -29,7 +29,8 @@
 		onAccepted = null,
 		beforeAccept = null,
 		assistant = null,
-		onAssistantReply = null
+		onAssistantReply = null,
+		depth = 0
 	}: {
 		suggestion: ReviewSuggestion;
 		// The suggestion's discussion thread, once someone has replied on it.
@@ -49,6 +50,9 @@
 		// page, Assistant live); carries its display name for the waiting note.
 		assistant?: { name: string } | null;
 		onAssistantReply?: ((threadId: string) => Promise<void>) | null;
+		// How deep it sits under edits whose discussion asked for it, for the
+		// indent; 0 for an edit in the list itself.
+		depth?: number;
 	} = $props();
 
 	const author = $derived(suggestionAuthor(suggestion));
@@ -99,7 +103,8 @@
 	id="rv-card-{suggestion.id}"
 	class="rv-card sugg"
 	class:is-focused={focused}
-	style="--auth: {color};"
+	class:rv-staged-card={depth > 0}
+	style="--auth: {color}; --depth: {depth};"
 	role="button"
 	tabindex="0"
 	aria-label="Go to this suggestion in the manuscript"

@@ -873,3 +873,14 @@
 	font-size: 13px;
 	box-shadow: var(--shadow);
 }
+
+/* Edits a thread answer staged from an edit's discussion, listed right
+   under that edit's card and indented one step for each level. */
+.rv-staged-label {
+	margin: -2px 0 -4px calc(var(--depth) * 18px);
+	font-size: 12px;
+	color: var(--text-muted);
+}
+.rv-card.rv-staged-card {
+	margin-left: calc(var(--depth) * 18px);
+}

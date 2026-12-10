@@ -48,6 +48,41 @@ describe('gallery text save', () => {
 		expect(saver.waiting()).toBe(false);
 	});
 
+	// The server refuses whichever of an image's saves is older when it
+	// arrives second, so the resend must be numbered after the save it repeats.
+	it('numbers the page-hide resend after the save still in flight', () => {
+		const { saver, calls } = setup({ a: text('A') });
+		saver.mark('a');
+		void saver.save({ keepalive: false });
+		void saver.save({ keepalive: true });
+		const orders = calls.map((call) => JSON.parse(String(call.init.body)).order);
+		expect(orders[0].source).toBe(orders[1].source);
+		expect(orders[1].seq).toBeGreaterThan(orders[0].seq);
+	});
+
+	it('lets a later save of an image cover an older one that was refused', async () => {
+		const { saver, calls } = setup({ a: text('A') });
+		saver.mark('a');
+		const regular = saver.save({ keepalive: false });
+		const hidden = saver.save({ keepalive: true });
+		calls[0].answer(409);
+		calls[1].answer(200);
+		await Promise.all([regular, hidden]);
+		expect(saver.waiting()).toBe(false);
+	});
+
+	// The server answers 503 for a save it held too long behind an earlier one.
+	it('retries a save the server held too long', async () => {
+		const { saver, calls } = setup({ a: text('A') });
+		saver.mark('a');
+		const saving = saver.save({ keepalive: false });
+		calls[0].answer(503);
+		const err = await saving.catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(Error);
+		expect(err).not.toBeInstanceOf(UnretryableSaveError);
+		expect(saver.waiting()).toBe(true);
+	});
+
 	it('keeps an image owed until its save succeeds', async () => {
 		const { saver, calls } = setup({ a: text('A'), b: text('B') });
 		saver.mark('a');
