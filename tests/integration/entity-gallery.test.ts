@@ -24,7 +24,11 @@ import {
 } from '../../src/lib/server/entity-gallery';
 import type { AssetConfig, AssetObjectStore } from '../../src/lib/server/assets';
 import type { Database } from '../../src/lib/server/auth';
-import { dispatchToolCall, type ToolContext } from '../../src/lib/server/llm/tools/dispatch';
+import {
+	dispatchToolCall,
+	GALLERY_DESCRIPTION_CLIP,
+	type ToolContext
+} from '../../src/lib/server/llm/tools/dispatch';
 import { scanAssetUse, tablesWithoutMarkTrigger } from '../../src/lib/server/unused-assets';
 import { purgeUniverse, trashUniverse } from '../../src/lib/server/universe-lifecycle';
 import { purgeAccount } from '../../src/lib/server/account-deletion';
@@ -34,7 +38,7 @@ import {
 	galleryMarkdown
 } from '../../src/lib/server/export';
 import { zipBytes } from '../../src/lib/server/zip-stream';
-import { complete } from '../../src/lib/server/llm/gateway';
+import { complete, MAX_IMAGE_BYTES_PER_TURN } from '../../src/lib/server/llm/gateway';
 import { saveAccountLlmConfig } from '../../src/lib/server/llm/config';
 import type {
 	ChatMessage,
@@ -349,6 +353,22 @@ describe('the gallery tools', () => {
 		]);
 	});
 
+	it('get_entity clips a long description, leaves it whole in get_entity_image, and puts the arc first', async () => {
+		const long = 'Plate. '.repeat(500).trim();
+		const id = await addOk(characterId, { caption: 'Armour', descriptionMd: long });
+		const outcome = await call(ctx(), 'get_entity', { entityId: characterId });
+		const [entry] = JSON.parse(outcome.result).gallery;
+		expect(entry.description.length).toBeLessThanOrEqual(GALLERY_DESCRIPTION_CLIP + 3);
+		expect(entry.description.endsWith('...')).toBe(true);
+		expect(long.startsWith(entry.description.slice(0, -3))).toBe(true);
+		// An outside app's result is cut at a length limit, so the arc must come
+		// before the gallery.
+		expect(outcome.result.indexOf('"arc"')).toBeGreaterThan(-1);
+		expect(outcome.result.indexOf('"arc"')).toBeLessThan(outcome.result.indexOf('"gallery"'));
+		const image = await call(ctx(), 'get_entity_image', { imageId: id });
+		expect(JSON.parse(image.result).description).toBe(long);
+	});
+
 	it('get_entity_image attaches the image only for a model that can view it', async () => {
 		const id = await addOk(characterId, { caption: 'Armour', descriptionMd: 'Dented plate.' });
 		const blind = await call(ctx(), 'get_entity_image', { imageId: id });
@@ -462,9 +482,10 @@ describe('the gallery tools', () => {
 });
 
 describe('the Assistant and the vision setting', () => {
-	async function configure(vision: boolean) {
+	async function configure(vision: boolean, provider: 'custom' | 'anthropic' = 'custom') {
 		const saved = await saveAccountLlmConfig(db, ownerId, {
 			enabled: true,
+			provider,
 			assistantName: '',
 			persona: 'balanced',
 			endpoint: 'https://api.example.com/v1',
@@ -477,16 +498,29 @@ describe('the Assistant and the vision setting', () => {
 	}
 
 	async function run(
-		imageId: string,
-		refuseImages = false
-	): Promise<{ tool: ChatMessage | undefined; calls: number; refused: number }> {
+		imageIds: string | string[],
+		refusal?: string
+	): Promise<{
+		tool: ChatMessage | undefined;
+		tools: ChatMessage[];
+		calls: number;
+		refused: number;
+		largest: number;
+	}> {
 		const seen: ChatMessage[][] = [];
 		let calls = 0;
 		let refused = 0;
+		// The most base64 image data any one request carried.
+		let largest = 0;
+		const ids = Array.isArray(imageIds) ? imageIds : [imageIds];
 		const turns: { content: string; toolCalls?: ProviderToolCall[] }[] = [
 			{
 				content: '',
-				toolCalls: [{ id: 'c1', name: 'get_entity_image', arguments: JSON.stringify({ imageId }) }]
+				toolCalls: ids.map((imageId, i) => ({
+					id: `c${i + 1}`,
+					name: 'get_entity_image',
+					arguments: JSON.stringify({ imageId })
+				}))
 			},
 			{ content: 'She wears red.' }
 		];
@@ -496,10 +530,14 @@ describe('the Assistant and the vision setting', () => {
 			},
 			async respond(req) {
 				calls += 1;
-				if (refuseImages && req.messages.some((message) => message.images?.length)) {
+				if (refusal && req.messages.some((message) => message.images?.length)) {
 					refused += 1;
-					throw new Error('Endpoint returned 400: user message after tool message');
+					throw new Error(refusal);
 				}
+				const bytes = req.messages
+					.flatMap((message) => message.images ?? [])
+					.reduce((sum, image) => sum + image.data.length, 0);
+				largest = Math.max(largest, bytes);
 				seen.push(req.messages);
 				const turn = turns.shift() ?? { content: '' };
 				return { content: turn.content, toolCalls: turn.toolCalls ?? [] };
@@ -525,7 +563,8 @@ describe('the Assistant and the vision setting', () => {
 				assetStore: store
 			}
 		);
-		return { tool: seen[1]?.find((message) => message.role === 'tool'), calls, refused };
+		const tools = (seen[1] ?? []).filter((message) => message.role === 'tool');
+		return { tool: tools[0], tools, calls, refused, largest };
 	}
 
 	it('sends the image to a model marked as able to read images', async () => {
@@ -549,12 +588,40 @@ describe('the Assistant and the vision setting', () => {
 	it('asks once more without the image when the endpoint turns it down', async () => {
 		await configure(true);
 		const id = await addOk(characterId, { caption: 'Red coat' });
-		const { tool, calls, refused } = await run(id, true);
+		const { tool, calls, refused } = await run(
+			id,
+			'Endpoint returned 400: user message after tool message'
+		);
 		expect(refused).toBe(1);
 		expect(calls).toBe(3);
 		expect(tool?.images).toBeUndefined();
 		expect(tool?.content).toContain('Red coat');
 		expect(tool?.content).toContain('did not accept the image');
+	});
+
+	it('asks once more without the images when any endpoint finds the request too large', async () => {
+		for (const provider of ['custom', 'anthropic'] as const) {
+			await configure(true, provider);
+			const id = await addOk(characterId, { caption: 'Red coat' });
+			const { tool, calls, refused } = await run(id, 'Endpoint returned 413: request too large');
+			expect(refused).toBe(1);
+			expect(calls).toBe(3);
+			expect(tool?.images).toBeUndefined();
+			expect(tool?.content).toContain('did not accept the image');
+		}
+	});
+
+	it('stops attaching images once the turn holds as much image data as one request can carry', async () => {
+		await configure(true);
+		// Each just under the largest image a tool attaches, so about 4.9 MB once
+		// encoded: four fit in the turn's budget and the fifth does not.
+		const big = Buffer.concat([png(640, 480), Buffer.alloc(3_700_000)]);
+		const ids: string[] = [];
+		for (let i = 0; i < 5; i++) ids.push(await addOk(characterId, { bytes: big }));
+		const { tools, largest } = await run(ids);
+		expect(tools.map((message) => message.images?.length ?? 0)).toEqual([1, 1, 1, 1, 0]);
+		expect(tools[4].content).toContain('as much as one request can carry');
+		expect(largest).toBeLessThanOrEqual(MAX_IMAGE_BYTES_PER_TURN);
 	});
 });
 
