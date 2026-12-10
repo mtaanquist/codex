@@ -11,7 +11,8 @@ import {
 	type AssistantRole,
 	type EffortLevel,
 	type ResolvedConfig,
-	type RoleTuning
+	type RoleTuning,
+	modelReadsImages
 } from './config.ts';
 import { loadStoryScope, loadUniverseScope } from './context/sources.ts';
 import { adapterKind, type ProviderId } from './providers/presets.ts';
@@ -34,8 +35,10 @@ import {
 import { MINIMAL_TOOL_NAMES, toolSpecs } from './tools/registry.ts';
 import { PASSAGE_SEARCH_TOOL, passageSearchReady } from './tools/passages.ts';
 import type { EmbedDeps } from './embeddings/embed.ts';
+import type { AssetObjectStore } from '../assets.ts';
 import {
 	type ChatMessage,
+	type ImagePart,
 	type CompletionRequest,
 	type Connection,
 	type HttpRequest,
@@ -150,11 +153,49 @@ const CONTEXT_NUDGE =
 // provider blocks (raw) is resent as those blocks instead, and they hold the
 // text, the calls, and any thinking or earlier search results, so they are what
 // is counted.
+// What one image costs in prompt tokens, counted high: Claude bills about
+// width times height over 750, and current models keep up to about 4,800
+// tokens' worth of a large image (a 2560 px long edge); other providers land
+// at or under that. An image of unknown size counts the most.
+const MAX_IMAGE_TOKENS = 4_800;
+
+function imageTokens(image: ImagePart): number {
+	if (!image.width || !image.height) return MAX_IMAGE_TOKENS;
+	return Math.min(MAX_IMAGE_TOKENS, Math.ceil((image.width * image.height) / 750));
+}
+
+// The most images one turn hands the model. Past 20 images in a request Claude
+// takes none over 2000 px a side, so the turn stops attaching them instead.
+const MAX_IMAGES_PER_TURN = 20;
+
+// A 400 or 422 from an OpenAI-compatible endpoint on a request that carried
+// images: some (Mistral-style templates) refuse a user message after tool
+// messages, or any image at all.
+function refusedImages(err: unknown): boolean {
+	return err instanceof Error && /^Endpoint returned (400|422)\b/.test(err.message);
+}
+
+const IMAGES_REFUSED_NOTE =
+	'(The endpoint did not accept the image, so it is not attached. Go by the caption and description.)';
+const IMAGES_CAPPED_NOTE = `(This turn already holds ${MAX_IMAGES_PER_TURN} images, so this one is not attached. Go by the caption and description.)`;
+
+// Takes the images off every message that has them, leaving a note in place.
+function withoutImages(messages: ChatMessage[]): void {
+	for (const message of messages) {
+		if (!message.images?.length) continue;
+		delete message.images;
+		message.content = `${message.content}\n${IMAGES_REFUSED_NOTE}`;
+	}
+}
+
 function messageTokens(message: ChatMessage, count = estimateTokens): number {
 	if (message.raw !== undefined) {
 		return count(JSON.stringify(message.raw)) + MESSAGE_OVERHEAD_TOKENS;
 	}
-	let tokens = count(message.content) + MESSAGE_OVERHEAD_TOKENS;
+	let tokens =
+		count(message.content) +
+		MESSAGE_OVERHEAD_TOKENS +
+		(message.images ?? []).reduce((sum, image) => sum + imageTokens(image), 0);
 	for (const call of message.toolCalls ?? []) {
 		tokens += count(call.name) + count(call.arguments);
 	}
@@ -289,6 +330,8 @@ export type GatewayDeps = {
 	embeddings?: EmbedDeps;
 	// How long a review's related-passage embed may take; tests pass a short one.
 	embedTimeoutMs?: number;
+	// Where get_entity_image reads images; tests pass an in-memory store.
+	assetStore?: AssetObjectStore;
 };
 
 // The retry rule is shared with the embeddings requests (see ./retry).
@@ -654,9 +697,11 @@ async function prepare(db: Database, req: GatewayRequest, deps: GatewayDeps): Pr
 				scope: req.toolScope,
 				allowedTools: tools.map((tool) => tool.name),
 				contextWindow,
+				vision: modelReadsImages(resolved.config, model),
 				meter: req.meter,
 				signal: req.signal,
-				embedDeps: deps.embeddings
+				embedDeps: deps.embeddings,
+				assetStore: deps.assetStore
 			};
 		}
 	}
@@ -834,6 +879,9 @@ async function agentLoop(
 	// Both start over once a round ends in tool calls.
 	let pausedText = '';
 	let pauses = 0;
+	// Images attached so far this turn, and whether the endpoint refused them.
+	let imagesSent = 0;
+	let imagesRefused = false;
 	const push = (message: ChatMessage) => {
 		messages.push(message);
 		estimated += messageTokens(message);
@@ -885,7 +933,20 @@ async function agentLoop(
 			usableWindow !== undefined
 				? Math.max(roundTokens, Math.min(roundTokens * 2, usableWindow - estimated))
 				: roundTokens * 2;
-		let response = await round(roundTokens);
+		// An OpenAI-compatible endpoint that refuses a round carrying images
+		// gets it once more without them, and no images for the rest of the turn.
+		const firstRound = async () => {
+			try {
+				return await round(roundTokens);
+			} catch (err) {
+				if (p.claude || imagesSent === 0 || imagesRefused || !refusedImages(err)) throw err;
+				imagesRefused = true;
+				logEvent('info', 'assistant.images_refused', { userId: req.userId, model: p.model });
+				withoutImages(messages);
+				return await round(roundTokens);
+			}
+		};
+		let response = await firstRound();
 		if (response.finishReason === 'length') {
 			response = await round(retryTokens);
 			if (response.finishReason === 'length') {
@@ -935,7 +996,17 @@ async function agentLoop(
 				tool: call.name,
 				staged: outcome.staged
 			});
-			push({ role: 'tool', content: outcome.result, toolCallId: call.id });
+			let content = outcome.result;
+			let images: ImagePart[] | undefined;
+			if (outcome.image) {
+				if (imagesRefused) content += `\n${IMAGES_REFUSED_NOTE}`;
+				else if (imagesSent >= MAX_IMAGES_PER_TURN) content += `\n${IMAGES_CAPPED_NOTE}`;
+				else {
+					images = [outcome.image];
+					imagesSent += 1;
+				}
+			}
+			push({ role: 'tool', content, toolCallId: call.id, ...(images ? { images } : {}) });
 		}
 	}
 }
