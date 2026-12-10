@@ -36,7 +36,6 @@ import {
 	type MachineAuthor
 } from '../../review.ts';
 import { toLf } from '#lib/line-endings';
-import { clientDisplayName } from '#lib/mcp-access';
 import { PROPOSAL_KIND_LABEL, stageEntityProposal, stageSplitProposal } from '../../proposals.ts';
 import { stageAppDraft } from '../../scene-drafts.ts';
 import {
@@ -1206,7 +1205,7 @@ async function stageSceneDraft(
 		sceneId: scene.id,
 		textMd: input.text,
 		brief: input.brief,
-		from: clientDisplayName({ clientName: client.name, host: client.host })
+		client: { name: client.name, host: client.host }
 	});
 	if (!staged.ok) return { result: staged.reason, staged: false };
 	return {

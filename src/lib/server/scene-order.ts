@@ -169,18 +169,23 @@ async function applyLocked(
 					.where(eq(chapters.storyId, storyId))
 			).map((row) => [row.id, row.title])
 		);
+		const place = new Map(ids.map((id, i) => [id, chapterPositions[i]]));
 		for (const id of touched) {
 			const chapterId = target.get(id) ?? null;
+			const where = chapterId ? (labels.get(chapterId) ?? null) : 'Unfiled scenes';
+			// A scene put in another chapter names it; one moved within its
+			// chapter names its new place there.
+			const destination = rechapteredSet.has(id)
+				? where
+				: where && place.get(id)
+					? `place ${place.get(id)} in ${where}`
+					: null;
 			await recordActivityEvent(tx, {
 				...BY_WRITER,
 				action: 'moved',
 				itemKind: 'scene',
 				itemId: id,
-				destination: rechapteredSet.has(id)
-					? chapterId
-						? (labels.get(chapterId) ?? null)
-						: 'Unfiled scenes'
-					: null
+				destination
 			});
 		}
 	}

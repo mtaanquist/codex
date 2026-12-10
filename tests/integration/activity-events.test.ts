@@ -28,20 +28,39 @@ import { recordRevision } from '../../src/lib/server/revisions';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import {
 	deleteChapter,
+	destroyScene,
 	moveChapter,
 	renameChapter,
+	restoreScene,
+	setChapterRole,
 	trashScene
 } from '../../src/lib/server/scene-lifecycle';
 import { applySceneOrder } from '../../src/lib/server/scene-order';
 import { deleteNote, saveNote } from '../../src/lib/server/notes';
-import { trashStory } from '../../src/lib/server/story-lifecycle';
+import { destroyStory, restoreStory, trashStory } from '../../src/lib/server/story-lifecycle';
+import {
+	destroyUniverse,
+	restoreUniverse,
+	trashUniverse
+} from '../../src/lib/server/universe-lifecycle';
+import { saveUniverseDetails } from '../../src/lib/server/universe-details';
+import { OUT_OF_SERIES } from '../../src/lib/activity-log';
 import { saveStoryDetails } from '../../src/lib/server/story-details';
-import { setStorySeries } from '../../src/lib/server/series';
+import {
+	deleteSeries,
+	reorderSeries,
+	setStorySeries,
+	updateSeries
+} from '../../src/lib/server/series';
 import { saveEntity } from '../../src/lib/server/entity-save';
 import { decideEntityProposal } from '../../src/lib/server/proposals';
-import { fillSceneFromDraft, addDraftAsScene } from '../../src/lib/server/scene-drafts';
+import {
+	fillSceneFromDraft,
+	addDraftAsScene,
+	stageAppDraft
+} from '../../src/lib/server/scene-drafts';
 import { decideEntitySuggestion } from '../../src/lib/server/entity-suggestions';
-import { splitScene } from '../../src/lib/server/scene-split-merge';
+import { mergeScenes, splitScene } from '../../src/lib/server/scene-split-merge';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -230,7 +249,23 @@ describe('changes made by others', () => {
 		]);
 	});
 
-	it('records a kept draft, by the Assistant or by an app', async () => {
+	it("names the app of a kept draft from the app's name and host", async () => {
+		const staged = await stageAppDraft(db, {
+			userId: ownerId,
+			storyId,
+			sceneId: secondSceneId,
+			textMd: 'Rain on the gangway.',
+			brief: 'b',
+			client: { name: 'Quill', host: 'quill.example' }
+		});
+		if (!staged.ok) throw new Error(staged.reason);
+		await fillSceneFromDraft(db, ownerId, staged.draftId);
+		expect(await events()).toMatchObject([
+			{ actor: 'app', actorName: 'Quill (quill.example)', action: 'drafted' }
+		]);
+	});
+
+	it('records a kept draft, by the Assistant or by an app named only in its note', async () => {
 		const [mine, theirs] = await db
 			.insert(assistantDrafts)
 			.values([
@@ -335,11 +370,41 @@ describe('deletes, renames and moves', () => {
 		expect(await events()).toEqual([]);
 	});
 
-	it('records a scene moved to the trash', async () => {
+	it('records a scene moved to the trash, restored, and deleted for good', async () => {
 		await trashScene(db, ownerId, sceneId);
 		expect(await events()).toMatchObject([
-			{ action: 'deleted', itemKind: 'scene', title: 'Dockside', live: false }
+			{ action: 'trashed', itemKind: 'scene', title: 'Dockside', live: false }
 		]);
+		await restoreScene(db, ownerId, sceneId);
+		await trashScene(db, ownerId, sceneId);
+		await destroyScene(db, ownerId, sceneId);
+		expect((await events()).map((row) => [row.action, row.title])).toEqual([
+			['destroyed', 'Dockside'],
+			['trashed', 'Dockside'],
+			['restored', 'Dockside'],
+			['trashed', 'Dockside']
+		]);
+	});
+
+	it('records a scene merged into another', async () => {
+		expect(await mergeScenes(db, ownerId, storyId, [sceneId, secondSceneId])).toMatchObject({
+			ok: true
+		});
+		expect(await events()).toMatchObject([
+			{ action: 'merged', itemId: secondSceneId, title: 'Gangway', destination: 'Dockside' }
+		]);
+	});
+
+	it('gives a scene moved within its chapter its new place', async () => {
+		await applySceneOrder(db, storyId, {
+			chapters: [
+				{ id: chapterOneId, sceneIds: [secondSceneId, sceneId] },
+				{ id: chapterTwoId, sceneIds: [] }
+			],
+			orphanSceneIds: []
+		});
+		const [event] = await events();
+		expect(event.destination).toMatch(/^place [12] in Arrival$/);
 	});
 
 	it('records scenes moved, with the chapter one moved into', async () => {
@@ -361,11 +426,28 @@ describe('deletes, renames and moves', () => {
 		await moveChapter(db, ownerId, chapterOneId, 'down');
 		await deleteChapter(db, ownerId, chapterTwoId);
 		const rows = await events();
-		expect(rows.map((row) => [row.action, row.title, row.previousTitle])).toEqual([
-			['deleted', 'Departure', null],
-			['moved', 'Landfall', null],
-			['renamed', 'Landfall', 'Arrival']
+		expect(rows.map((row) => [row.action, row.title, row.previousTitle, row.destination])).toEqual([
+			['deleted', 'Departure', null, null],
+			['moved', 'Landfall', null, 'place 2 of 2'],
+			['renamed', 'Landfall', 'Arrival', null]
 		]);
+	});
+
+	it('logs an untitled chapter by its number after a move, and a role that changes its label', async () => {
+		await db.update(chapters).set({ title: null });
+		// Only a chapter with scenes is numbered.
+		await db
+			.update(scenes)
+			.set({ chapterId: chapterTwoId, positionInChapter: 1 })
+			.where(eq(scenes.id, secondSceneId));
+		await moveChapter(db, ownerId, chapterTwoId, 'up');
+		expect(await events()).toMatchObject([{ action: 'moved', title: 'Chapter 1' }]);
+		await setChapterRole(db, ownerId, chapterTwoId, 'prologue');
+		expect((await events())[0]).toMatchObject({
+			action: 'renamed',
+			title: 'Prologue',
+			previousTitle: 'Chapter 1'
+		});
 	});
 
 	it('records note renames and deletes', async () => {
@@ -402,13 +484,69 @@ describe('deletes, renames and moves', () => {
 			}
 		);
 		expect(await setStorySeries(db, ownerId, storyId, saga.id)).toMatchObject({ ok: true });
+		expect(await setStorySeries(db, ownerId, storyId, null)).toMatchObject({ ok: true });
 		await trashStory(db, ownerId, storyId);
+		await restoreStory(db, ownerId, storyId);
+		await trashStory(db, ownerId, storyId);
+		await destroyStory(db, ownerId, storyId);
 		expect(
 			(await events()).map((row) => [row.action, row.title, row.previousTitle, row.destination])
 		).toEqual([
-			['deleted', 'Beta', null, null],
+			['destroyed', 'Beta', null, null],
+			['trashed', 'Beta', null, null],
+			['restored', 'Beta', null, null],
+			['trashed', 'Beta', null, null],
+			['moved', 'Beta', null, OUT_OF_SERIES],
 			['moved', 'Beta', null, 'the series Saga'],
 			['renamed', 'Beta', 'Alpha', null]
+		]);
+	});
+
+	it('records series renames, reorders and deletes', async () => {
+		const [saga] = await db
+			.insert(series)
+			.values({ universeId, ownerId, title: 'Saga' })
+			.returning({ id: series.id });
+		const [sequel] = await db
+			.insert(stories)
+			.values({ universeId, ownerId, title: 'Sequel', slug: 'sequel' })
+			.returning({ id: stories.id });
+		await setStorySeries(db, ownerId, storyId, saga.id);
+		await setStorySeries(db, ownerId, sequel.id, saga.id);
+		await db.delete(activityEvents);
+		await updateSeries(db, ownerId, saga.id, { title: 'Cycle', descriptionMd: null });
+		expect(await reorderSeries(db, ownerId, saga.id, [sequel.id, storyId])).toMatchObject({
+			ok: true
+		});
+		await deleteSeries(db, ownerId, saga.id);
+		const rows = await events();
+		expect(rows.map((row) => [row.action, row.itemKind, row.title, row.previousTitle])).toEqual([
+			['deleted', 'series', 'Cycle', null],
+			['moved', 'story', rows[1].title, null],
+			['renamed', 'series', 'Cycle', 'Saga']
+		]);
+		expect(rows[1].destination).toMatch(/^place [12] in the series Cycle$/);
+	});
+
+	it('records universe renames, trash, restore and deletes for good', async () => {
+		await saveUniverseDetails(
+			db,
+			ownerId,
+			{ id: universeId },
+			{ name: 'Port', descriptionMd: null, establishedSetting: false }
+		);
+		await trashUniverse(db, ownerId, universeId);
+		await restoreUniverse(db, ownerId, universeId);
+		await trashUniverse(db, ownerId, universeId);
+		await destroyUniverse(db, ownerId, universeId);
+		expect(
+			(await events()).map((row) => [row.action, row.itemKind, row.title, row.previousTitle])
+		).toEqual([
+			['destroyed', 'universe', 'Port', null],
+			['trashed', 'universe', 'Port', null],
+			['restored', 'universe', 'Port', null],
+			['trashed', 'universe', 'Port', null],
+			['renamed', 'universe', 'Port', 'Harbour']
 		]);
 	});
 

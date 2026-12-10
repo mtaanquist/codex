@@ -806,11 +806,14 @@ last 90 days besides your own typing:
   kept; an entry you added from a suggestion; a scene split you confirmed; or a
   suggestion from the Assistant you added to a character, place, or lore entry.
   The row names who made the change: the Assistant, the app, or the reviewer.
-- A scene, chapter, note, or story you deleted, renamed, or moved, and a
-  character, place, or lore entry you renamed. A rename shows the old name, and
-  a move shows where the item went when that changed (another chapter or a
-  series). Renaming an item several times within a few minutes shows as one
-  rename.
+- What you deleted, moved to the trash, restored from the trash, deleted for
+  good, merged, renamed, or moved: scenes, chapters, notes, stories, series, and
+  universes, and renames of characters, places, and lore entries. A rename shows
+  the old name. A move shows where the item went: another chapter, its new
+  place in a chapter, the story's list of chapters, or a series, or that a
+  story left its series. Giving an untitled chapter a role, such as Prologue,
+  shows as a rename. A merged scene names the scene it was merged into.
+  Renaming an item several times within a few minutes shows as one rename.
 
 Each row shows the item's name as it was then, the story or universe it was in,
 and when it happened. Select a name to open the item, if it is still there. The

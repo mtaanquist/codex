@@ -147,15 +147,20 @@ export async function saveNote(
 	if (!note) return { ok: false, code: 'not_found', reason: 'That note does not exist.' };
 	const title = save.title?.trim() || null;
 	await db.transaction(async (tx) => {
+		const [before] = await tx
+			.select({ title: notes.title })
+			.from(notes)
+			.where(eq(notes.id, noteId))
+			.for('update');
 		await tx.update(notes).set({ title, bodyMd: save.bodyMd }).where(eq(notes.id, noteId));
 		await recordRevision(tx, 'note', noteId, save.bodyMd);
-		if (title !== note.title) {
+		if (before && title !== before.title) {
 			await recordActivityEvent(tx, {
 				...BY_WRITER,
 				action: 'renamed',
 				itemKind: 'note',
 				itemId: noteId,
-				previousTitle: note.title
+				previousTitle: before.title
 			});
 		}
 	});

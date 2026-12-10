@@ -76,6 +76,11 @@
 		if (row.itemKind === 'story' || row.itemKind === 'chapter') {
 			return row.storySlug ? resolve('/stories/[id]', { id: row.storySlug }) : null;
 		}
+		if (row.itemKind === 'universe' || row.itemKind === 'series') {
+			return row.universeSlug
+				? resolve('/universes/[id]/[[section]]', { id: row.universeSlug })
+				: null;
+		}
 		return itemHref({
 			kind: row.itemKind,
 			id: row.itemId,
@@ -125,8 +130,8 @@
 			<h2 class="settings-group-title">Changes and moves</h2>
 			<p class="settings-group-subtitle">
 				The last {ACTIVITY_EVENT_DAYS} days: changes the Assistant, a connected app, or a reviewer made
-				that you accepted, every scene, chapter, note, or story deleted, renamed, or moved, and every
-				character, place, or lore entry renamed. Only you can see this list.
+				that you accepted, and everything deleted, restored, merged, renamed, or moved. Only you can see
+				this list.
 			</p>
 		</header>
 		{#if !data.activityEvents || data.activityEvents.rows.length === 0}

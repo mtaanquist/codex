@@ -2288,6 +2288,11 @@ export const assistantDrafts = pgTable(
 		// does.
 		jobId: text('job_id'),
 		source: text('source', { enum: ASSISTANT_DRAFT_SOURCES }).notNull().default('assistant'),
+		// The app that staged a draft with source 'app': its name and host as
+		// they were then, so the activity log can name it. Null for the
+		// Assistant's drafts and for app drafts from before the columns.
+		clientName: text('client_name'),
+		clientHost: text('client_host'),
 		// The panel copy that saved the writer's edits last, and its save's
 		// number (see save-order).
 		saveSource: text('save_source'),

@@ -48,7 +48,7 @@ export async function trashStory(db: Database, userId: string, storyId: string):
 			.where(eq(stories.id, story.id));
 		await recordActivityEvent(tx, {
 			...BY_WRITER,
-			action: 'deleted',
+			action: 'trashed',
 			itemKind: 'story',
 			itemId: story.id
 		});
@@ -85,6 +85,12 @@ export async function restoreStory(
 		if (!story) return false;
 		await holdCountQuota(tx, userId, { stories: 1 }, 'restore');
 		await untrash(tx, 'stories', story.id);
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'restored',
+			itemKind: 'story',
+			itemId: story.id
+		});
 		return true;
 	});
 }
@@ -129,7 +135,7 @@ export async function destroyStory(
 ): Promise<boolean> {
 	const story = await ownedStoryRow(db, userId, storyId, { deleted: true });
 	if (!story) return false;
-	return purgeStory(db, story.id);
+	return purgeStory(db, story.id, { byWriter: true });
 }
 
 /** Stories whose trash window has elapsed and are due for the purge. */

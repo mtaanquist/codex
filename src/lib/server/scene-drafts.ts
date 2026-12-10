@@ -8,6 +8,7 @@ import { chapterOrdinal, ordinalOf } from './chapter-sql.ts';
 import { assistantDrafts, chapters, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
 import { BY_ASSISTANT, recordActivityEvent, type EventActor } from './activity-events.ts';
+import { clientDisplayName } from '../mcp-access.ts';
 import { ownedScene } from './scene-access.ts';
 import { saveSceneBody } from './scene-save.ts';
 import { lockStoryScene, makeRoomAfter } from './scene-split-merge.ts';
@@ -314,8 +315,8 @@ export const APP_DRAFT_MAX_CHARS = 60_000;
 // place as one the Assistant wrote: one undecided draft a scene, shown on the
 // scene, and kept only by the writer (into the empty scene, or as a new scene
 // after it). The caller has checked the scene is the user's and reachable.
-// `from` is the app's label, kept in the draft's note so the card says who
-// wrote it.
+// The app's name and host are kept on the draft (and its label in the note,
+// so the card says who wrote it).
 export async function stageAppDraft(
 	db: Database,
 	input: {
@@ -324,7 +325,7 @@ export async function stageAppDraft(
 		sceneId: string;
 		textMd: string;
 		brief: string;
-		from: string;
+		client: { name: string; host: string };
 	}
 ): Promise<{ ok: true; draftId: string } | { ok: false; reason: string }> {
 	const text = input.textMd.trim();
@@ -385,7 +386,9 @@ export async function stageAppDraft(
 					textMd: text,
 					status: 'ready',
 					source: 'app',
-					note: `Drafted by ${input.from}.`
+					clientName: input.client.name,
+					clientHost: input.client.host,
+					note: `Drafted by ${clientDisplayName({ clientName: input.client.name, host: input.client.host })}.`
 				})
 				.returning({ id: assistantDrafts.id })
 		);
@@ -399,11 +402,22 @@ export async function stageAppDraft(
 	}
 }
 
-// Who wrote a draft, for the activity log. An app's draft keeps the app's
-// label only in its note (see stageAppDraft).
-const APP_DRAFT_NOTE = /^Drafted by (.+)\.$/;
-function draftAuthor(draft: { source: string; note: string | null }): EventActor {
+// Who wrote a draft, for the activity log. Drafts staged before the app's
+// name was kept on the row have it only in their note (see stageAppDraft).
+const APP_DRAFT_NOTE = /^Drafted by (.+)\.$/s;
+function draftAuthor(draft: {
+	source: string;
+	note: string | null;
+	clientName: string | null;
+	clientHost: string | null;
+}): EventActor {
 	if (draft.source !== 'app') return BY_ASSISTANT;
+	if (draft.clientHost !== null) {
+		return {
+			actor: 'app',
+			actorName: clientDisplayName({ clientName: draft.clientName ?? '', host: draft.clientHost })
+		};
+	}
 	return { actor: 'app', actorName: draft.note?.match(APP_DRAFT_NOTE)?.[1] ?? null };
 }
 

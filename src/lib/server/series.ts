@@ -8,6 +8,8 @@ import type { Database } from './auth.ts';
 import { series, stories, universes } from './db/schema.ts';
 import type { Tx } from './story-delete.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
+import { movedScenes } from './scene-order.ts';
+import { OUT_OF_SERIES } from '../activity-log.ts';
 
 export const SERIES_TITLE_MAX = 200;
 export const SERIES_DESCRIPTION_MAX = 20_000;
@@ -226,7 +228,20 @@ export async function updateSeries(
 	if (!clean.ok) return clean;
 	return db.transaction(async (tx) => {
 		if (!(await lockOwnedSeries(tx, ownerId, seriesId))) return null;
+		const [before] = await tx
+			.select({ title: series.title })
+			.from(series)
+			.where(eq(series.id, seriesId));
 		await tx.update(series).set(clean.value).where(eq(series.id, seriesId));
+		if (before && before.title !== clean.value.title) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: 'series',
+				itemId: seriesId,
+				previousTitle: before.title
+			});
+		}
 		return { ok: true } as const;
 	});
 }
@@ -240,6 +255,13 @@ export async function deleteSeries(
 	return db.transaction(async (tx) => {
 		if (!(await lockOwnedSeries(tx, ownerId, seriesId))) return false;
 		await lockSeriesStories(tx, seriesId);
+		// Before the delete, which takes the row and its title.
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'deleted',
+			itemKind: 'series',
+			itemId: seriesId
+		});
 		// Series membership is not an edit: keep updated_at (its $onUpdate would bump it).
 		await tx
 			.update(stories)
@@ -323,7 +345,7 @@ async function trySetStorySeries(
 				action: 'moved',
 				itemKind: 'story',
 				itemId: storyId,
-				destination: 'no series'
+				destination: OUT_OF_SERIES
 			});
 			return { ok: true } as const;
 		}
@@ -391,6 +413,19 @@ export async function reorderSeries(
 			)}]::uuid[]) with ordinality as o(id, n)
 			where stories.id = o.id and stories.series_id = ${seriesId}
 		`);
+		const [named] = await tx
+			.select({ title: series.title })
+			.from(series)
+			.where(eq(series.id, seriesId));
+		for (const id of movedScenes(live, storyIds)) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'moved',
+				itemKind: 'story',
+				itemId: id,
+				destination: `place ${storyIds.indexOf(id) + 1} in the series ${named?.title ?? ''}`.trim()
+			});
+		}
 		return { ok: true } as const;
 	});
 }

@@ -99,6 +99,15 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 				.where(ownedLiveEntity(table, entityId, userId));
 			return row ?? null;
 		},
+		// The name as it stands, with the row locked for the update that follows.
+		async lockedName(tx: Database, id: string): Promise<string | null> {
+			const [row] = await tx
+				.select({ name: entityNameColumn(table) })
+				.from(table)
+				.where(eq(table.id, id))
+				.for('update');
+			return row?.name ?? null;
+		},
 		async update(tx: Database, id: string, fields: Record<string, unknown>) {
 			const { name, tags, ...rest } = fields;
 			await tx
@@ -165,6 +174,7 @@ export async function saveEntity(
 		if (save.storyId !== undefined) {
 			await tx.execute(sql`select id from stories where id = ${save.storyId} for key share`);
 		}
+		const previousName = await rows.lockedName(tx, entity.id);
 		await rows.update(tx, entity.id, {
 			name,
 			tags,
@@ -176,13 +186,13 @@ export async function saveEntity(
 		if (save.storyId !== undefined) {
 			await rows.upsertNotes(tx, entity.id, save.storyId, save.storyNotesMd ?? '');
 		}
-		if (name !== entity.name) {
+		if (previousName !== null && name !== previousName) {
 			await recordActivityEvent(tx, {
 				...BY_WRITER,
 				action: 'renamed',
 				itemKind: kind === 'lore' ? 'lore_entry' : kind,
 				itemId: entity.id,
-				previousTitle: entity.name
+				previousTitle: previousName
 			});
 		}
 	});

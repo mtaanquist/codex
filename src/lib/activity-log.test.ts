@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventSentence, itemDayChanges } from './activity-log';
+import { eventSentence, itemDayChanges, OUT_OF_SERIES } from './activity-log';
 
 describe('itemDayChanges', () => {
 	it('diffs the first day in the window against the count from before it', () => {
@@ -61,5 +61,20 @@ describe('eventSentence', () => {
 			eventSentence({ ...base, action: 'moved', actor: 'writer', destination: 'Arrival' })
 		).toBe('Moved by you, to Arrival.');
 		expect(eventSentence({ ...base, action: 'moved', actor: 'writer' })).toBe('Moved by you.');
+		expect(
+			eventSentence({ ...base, action: 'moved', actor: 'writer', destination: OUT_OF_SERIES })
+		).toBe('Moved by you, out of its series.');
+	});
+
+	it('tells the trash, a delete for good and a merge apart', () => {
+		expect(eventSentence({ ...base, action: 'trashed', actor: 'writer' })).toBe(
+			'Moved to the trash by you.'
+		);
+		expect(eventSentence({ ...base, action: 'destroyed', actor: 'writer' })).toBe(
+			'Deleted for good by you.'
+		);
+		expect(
+			eventSentence({ ...base, action: 'merged', actor: 'writer', destination: 'Dockside' })
+		).toBe('Merged by you into "Dockside".');
 	});
 });

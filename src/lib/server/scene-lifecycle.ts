@@ -15,7 +15,7 @@ import {
 import { keepTimestamps, keepUpdatedAt, ownedScene } from './scene-access.ts';
 import { lockStoryChapters, lockStoryScenes } from './row-locks.ts';
 import { storyIsLive } from './universe-scope.ts';
-import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
+import { BY_WRITER, holdEventOwner, recordActivityEvent } from './activity-events.ts';
 import { chapterShown } from './chapter-sql.ts';
 import { dropSceneAudio } from './tts/saved-audio.ts';
 import type { ChapterRole } from '../chapter-role.ts';
@@ -116,7 +116,7 @@ export async function trashScene(db: Database, userId: string, sceneId: string):
 			.where(eq(scenes.id, scene.id));
 		await recordActivityEvent(tx, {
 			...BY_WRITER,
-			action: 'deleted',
+			action: 'trashed',
 			itemKind: 'scene',
 			itemId: scene.id
 		});
@@ -175,6 +175,12 @@ export async function restoreScene(
 				globalPosition: sql`(select coalesce(max(${scenes.globalPosition}), 0) + 1 from ${scenes} where ${scenes.storyId} = ${scene.storyId})`
 			})
 			.where(eq(scenes.id, scene.id));
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'restored',
+			itemKind: 'scene',
+			itemId: scene.id
+		});
 		return true;
 	});
 }
@@ -189,8 +195,18 @@ export async function destroyScene(
 	const scene = await ownedScene(db, userId, sceneId, { deleted: true });
 	if (!scene) return false;
 	await db.transaction(async (tx) => {
+		// The event's share on the owner's row first, as the account purge
+		// takes the owner before the story's rows.
+		await holdEventOwner(tx, userId);
 		// The scene row before its mentions, the order a mention rebuild takes.
 		await tx.select({ id: scenes.id }).from(scenes).where(eq(scenes.id, scene.id)).for('update');
+		// Before the delete, which takes the row and its title.
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'destroyed',
+			itemKind: 'scene',
+			itemId: scene.id
+		});
 		// The scene's suggestions before any thread, the order clearReviews
 		// takes them in. A first reply on one of them creates its discussion
 		// thread, and that insert waits on this lock, so no thread appears
@@ -252,6 +268,14 @@ export async function listTrashedScenes(db: Database, storyId: string): Promise<
 	return rows as TrashedScene[];
 }
 
+// The label a chapter shows, as the activity log names it; lock takes the row
+// for the update that follows.
+async function shownLabel(tx: Database, chapterId: string, lock = false): Promise<string | null> {
+	const query = tx.select({ title: chapterShown }).from(chapters).where(eq(chapters.id, chapterId));
+	const [row] = lock ? await query.for('no key update') : await query;
+	return row?.title ?? null;
+}
+
 /** Owner-guarded chapter rename. An empty title clears back to "Chapter N". */
 export async function renameChapter(
 	db: Database,
@@ -262,26 +286,19 @@ export async function renameChapter(
 	const chapter = await ownedChapter(db, userId, chapterId);
 	if (!chapter) return false;
 	await db.transaction(async (tx) => {
-		const [before] = await tx
-			.select({ title: chapterShown })
-			.from(chapters)
-			.where(eq(chapters.id, chapter.id))
-			.for('no key update');
+		const before = await shownLabel(tx, chapter.id, true);
 		await tx
 			.update(chapters)
 			.set({ title: title.trim() || null })
 			.where(eq(chapters.id, chapter.id));
-		const [after] = await tx
-			.select({ title: chapterShown })
-			.from(chapters)
-			.where(eq(chapters.id, chapter.id));
-		if (before && after && before.title !== after.title) {
+		const after = await shownLabel(tx, chapter.id);
+		if (before !== null && after !== null && before !== after) {
 			await recordActivityEvent(tx, {
 				...BY_WRITER,
 				action: 'renamed',
 				itemKind: 'chapter',
 				itemId: chapter.id,
-				previousTitle: before.title
+				previousTitle: before
 			});
 		}
 	});
@@ -298,7 +315,21 @@ export async function setChapterRole(
 ): Promise<boolean> {
 	const chapter = await ownedChapter(db, userId, chapterId);
 	if (!chapter) return false;
-	await db.update(chapters).set({ role }).where(eq(chapters.id, chapter.id));
+	await db.transaction(async (tx) => {
+		const before = await shownLabel(tx, chapter.id, true);
+		await tx.update(chapters).set({ role }).where(eq(chapters.id, chapter.id));
+		const after = await shownLabel(tx, chapter.id);
+		// A role shows in the label only on an untitled chapter.
+		if (before !== null && after !== null && before !== after) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: 'chapter',
+				itemId: chapter.id,
+				previousTitle: before
+			});
+		}
+	});
 	return true;
 }
 
@@ -330,12 +361,6 @@ export async function moveChapter(
 		const to = direction === 'up' ? at - 1 : at + 1;
 		if (at < 0 || to < 0 || to >= list.length) return;
 		[list[at], list[to]] = [list[to], list[at]];
-		await recordActivityEvent(tx, {
-			...BY_WRITER,
-			action: 'moved',
-			itemKind: 'chapter',
-			itemId: chapter.id
-		});
 		// Renumber the whole list; stories are small enough that this costs
 		// nothing and it keeps positions compact.
 		for (const [index, row] of list.entries()) {
@@ -344,6 +369,14 @@ export async function moveChapter(
 				.set({ position: index + 1, ...keepChapterUpdatedAt() })
 				.where(eq(chapters.id, row.id));
 		}
+		// After the renumber, so an untitled chapter is logged by its new number.
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'moved',
+			itemKind: 'chapter',
+			itemId: chapter.id,
+			destination: `place ${to + 1} of ${list.length}`
+		});
 	});
 	return true;
 }

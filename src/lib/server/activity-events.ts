@@ -8,8 +8,10 @@ import {
 	notes,
 	places,
 	scenes,
+	series,
 	stories,
-	universes
+	universes,
+	users
 } from './db/schema.ts';
 import { chapterShown } from './chapter-sql.ts';
 import {
@@ -98,6 +100,25 @@ async function itemRow(
 				.where(eq(table.id, id));
 			return row;
 		}
+		case 'universe': {
+			const [row] = await tx
+				.select({
+					ownerId: universes.ownerId,
+					title: universes.name,
+					context: sql<string | null>`null`
+				})
+				.from(universes)
+				.where(eq(universes.id, id));
+			return row;
+		}
+		case 'series': {
+			const [row] = await tx
+				.select({ ownerId: series.ownerId, title: series.title, context: universes.name })
+				.from(series)
+				.innerJoin(universes, eq(universes.id, series.universeId))
+				.where(eq(series.id, id));
+			return row;
+		}
 		case 'lore_entry': {
 			const [row] = await tx
 				.select({ ownerId: loreEntries.ownerId, title: loreEntries.title, context: universes.name })
@@ -162,6 +183,15 @@ export async function recordActivityEvent(tx: Database, event: ActivityEventInpu
 		destination: event.destination ?? null,
 		context: item.context
 	});
+}
+
+/**
+ * Takes the share on the owner's row that an event's insert needs, for a
+ * change that should take it before its other locks (the account purge
+ * locks the owner first).
+ */
+export async function holdEventOwner(tx: Database, ownerId: string): Promise<void> {
+	await tx.select({ id: users.id }).from(users).where(eq(users.id, ownerId)).for('key share');
 }
 
 /** Deletes events older than ACTIVITY_EVENT_DAYS. Run by the worker's daily sweep. */
@@ -243,6 +273,12 @@ export async function accountEvents(
 			union all
 			select null, u.slug from lore_entries x join universes u on u.id = x.universe_id
 			where e.item_kind = 'lore_entry' and x.id = e.item_id and u.deleted_at is null
+			union all
+			select null, u.slug from universes u
+			where e.item_kind = 'universe' and u.id = e.item_id and u.deleted_at is null
+			union all
+			select null, u.slug from series x join universes u on u.id = x.universe_id
+			where e.item_kind = 'series' and x.id = e.item_id and u.deleted_at is null
 			limit 1
 		) l on true
 		where e.owner_id = ${ownerId}

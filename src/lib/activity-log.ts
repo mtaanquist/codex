@@ -76,7 +76,11 @@ export const ACTIVITY_ACTIONS = [
 	'drafted',
 	'created',
 	'split',
+	'trashed',
+	'restored',
 	'deleted',
+	'destroyed',
+	'merged',
 	'renamed',
 	'moved'
 ] as const;
@@ -89,15 +93,22 @@ export const ACTIVITY_ITEM_KINDS = [
 	'place',
 	'lore_entry',
 	'note',
-	'story'
+	'story',
+	'universe',
+	'series'
 ] as const;
 export type ActivityItemKind = (typeof ACTIVITY_ITEM_KINDS)[number];
 
 export const ACTIVITY_ITEM_LABELS: Record<ActivityItemKind, string> = {
 	...ACTIVITY_KIND_LABELS,
 	chapter: 'Chapter',
-	story: 'Story'
+	story: 'Story',
+	universe: 'Universe',
+	series: 'Series'
 };
+
+// The destination of a story taken out of its series.
+export const OUT_OF_SERIES = 'out of its series';
 
 // Who made a change, as the log names them mid-sentence. The app's and the
 // reviewer's names are the ones they had at the time.
@@ -128,13 +139,24 @@ export function eventSentence(event: ActivityEventText): string {
 			return `Suggested by ${by}. You added it.`;
 		case 'split':
 			return `Split where ${by} proposed. You confirmed it.`;
+		case 'trashed':
+			return `Moved to the trash by ${by}.`;
 		case 'deleted':
 			return `Deleted by ${by}.`;
+		case 'restored':
+			return `Restored from the trash by ${by}.`;
+		case 'destroyed':
+			return `Deleted for good by ${by}.`;
+		case 'merged':
+			return event.destination
+				? `Merged by ${by} into "${event.destination}".`
+				: `Merged by ${by} into the scene before it.`;
 		case 'renamed':
 			return event.previousTitle
 				? `Renamed by ${by}, from "${event.previousTitle}".`
 				: `Renamed by ${by}.`;
 		case 'moved':
+			if (event.destination === OUT_OF_SERIES) return `Moved by ${by}, ${OUT_OF_SERIES}.`;
 			return event.destination ? `Moved by ${by}, to ${event.destination}.` : `Moved by ${by}.`;
 	}
 }
