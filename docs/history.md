@@ -10,6 +10,33 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+OpenID Connect follow-ups (2026-12-10, `feat/oidc-follow-ups`, #2167, #2155).
+RP-initiated logout behind `OIDC_PROVIDER_LOGOUT` (off by default): sessions
+record the issuer they signed in through (`sessions.provider_issuer`,
+migration 0150, nullable, so older sessions sign out at Codex only), and only
+those go on to the provider's `end_session_endpoint` with `client_id` and
+`post_logout_redirect_uri`. No `id_token_hint`: the callback drops the tokens,
+and keeping ID tokens only for this was not worth a new stored secret; some
+providers then ask the person to confirm. The sign-out form posts, and the
+page policy's `form-action 'self'` stops some browsers following an off-site
+redirect after a post, so `/logout` hands over to `/logout/provider`, a page
+that navigates there, through a one-minute cookie holding the issuer, which
+the page checks against the configured provider again. Back-channel logout is
+unchanged. With `OIDC_LINK_BY_EMAIL` on, an admin or two-factor account that
+matches now gets a confirm step (`/login/oidc/link`) instead of "sign in
+another way, then connect". After review it asks for the password, and the
+code as well with two-factor on, since the code alone plus a provider
+account that vouches for the email was too little; accounts with no password
+keep the old message. The pending link is a single-use `oidc_link` row in
+`auth_tokens` named by a sealed cookie, with a lifetime cap of five wrong
+answers counted in the row (so a replayed cookie cannot reset it, unlike the
+in-memory rate limits), an email to the owner at the cap, and the factor
+derived from the account on each request and again under the row lock. A
+confirmed link emails the owner, with wording that says nothing else was
+signed out. The identity checks now run before the exclusion, so a link that
+cannot be made is never asked for. Recovery codes are not taken on this
+step.
+
 Thread answers stage the edits the writer asks for (2026-12-10,
 `feat/review-reply-suggest-edit`, #2402). The review-reply run is offered
 `suggest_edit` held by the existing `ToolScope` fields (the thread's whole

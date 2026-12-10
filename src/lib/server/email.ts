@@ -84,17 +84,44 @@ export function accountDeletionEmail(to: string, cancelLink: string, days: numbe
 }
 
 // Sent when a provider sign-in was connected to the account because the
-// provider confirmed the same email address (OIDC_LINK_BY_EMAIL).
-export function providerConnectedEmail(to: string, providerName: string): EmailMessage {
+// provider confirmed the same email address (OIDC_LINK_BY_EMAIL): straight
+// away, which also ended the account's other access, or after the person
+// confirmed with the account's password (confirmed: true), which ended none.
+export function providerConnectedEmail(
+	to: string,
+	providerName: string,
+	options: { confirmed?: boolean } = {}
+): EmailMessage {
+	const ifNotYou = `If it was not, sign in another way ("Forgot your password?" on the sign-in page sends a link that works even if you have no password), set or change your password in Account > Security, then disconnect ${providerName} there, and tell whoever runs this site.`;
 	return {
 		to,
 		subject: `${providerName} was connected to your account`,
+		text: options.confirmed
+			? [
+					`Someone signed in to Codex with a ${providerName} account that uses this email address and entered your Codex password, and your authenticator code if you use two-factor authentication, so that ${providerName} account was connected to your Codex account. You can now sign in with ${providerName}.`,
+					'',
+					`If this was you, there is nothing to do. ${ifNotYou}`
+				].join('\n')
+			: [
+					`Someone signed in to Codex with a ${providerName} account that uses this email address, so that ${providerName} account was connected to your Codex account. You can now sign in with ${providerName}.`,
+					'',
+					'To keep your account safe, Codex also signed it out on your other devices, disconnected the apps connected to it, and ended its personal access tokens and sign-in links.',
+					'',
+					`If this was you, sign in again on your other devices and connect your apps again. ${ifNotYou}`
+				].join('\n')
+	};
+}
+
+// Sent when the step that connects a provider at its first sign-in took too
+// many wrong answers and stopped.
+export function providerLinkFailedEmail(to: string, providerName: string): EmailMessage {
+	return {
+		to,
+		subject: `Someone could not connect ${providerName} to your account`,
 		text: [
-			`Someone signed in to Codex with a ${providerName} account that uses this email address, so that ${providerName} account was connected to your Codex account. You can now sign in with ${providerName}.`,
+			`Someone signed in to Codex with a ${providerName} account that uses this email address and tried to connect it to your Codex account, but entered the wrong password or authenticator code too many times. Nothing was connected.`,
 			'',
-			'To keep your account safe, Codex also signed it out on your other devices, disconnected the apps connected to it, and ended its personal access tokens and sign-in links.',
-			'',
-			`If this was you, sign in again on your other devices and connect your apps again. If it was not, sign in another way ("Forgot your password?" on the sign-in page sends a link that works even if you have no password), set or change your password in Account > Security, then disconnect ${providerName} there, and tell whoever runs this site.`
+			`If this was you, sign in another way and connect ${providerName} from Account > Security. If it was not, change your password in Account > Security, and tell whoever runs this site, since someone may have your ${providerName} account.`
 		].join('\n')
 	};
 }
