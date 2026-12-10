@@ -8,6 +8,7 @@
 	import ReviewReplyForm from './ReviewReplyForm.svelte';
 	import {
 		appAuthorParts,
+		endsSelectionIn,
 		authorColor,
 		roleLabel,
 		threadAuthor,
@@ -91,7 +92,10 @@
 	role="button"
 	tabindex="0"
 	aria-label="Go to this comment in the manuscript"
-	onclick={() => onFocus(thread.id)}
+	onclick={(e) => {
+		// A drag that selects words in the card is not a request to jump.
+		if (!endsSelectionIn(window.getSelection(), e.currentTarget)) onFocus(thread.id);
+	}}
 	onkeydown={(e) => {
 		// Only when the card itself has focus, so typing in the reply field is
 		// untouched.

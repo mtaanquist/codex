@@ -15,6 +15,7 @@
 		appAuthorParts,
 		suggestionKind,
 		closedFollowUpNote,
+		endsSelectionIn,
 		type ReviewSuggestion,
 		type ReviewThread
 	} from '#lib/review-ui';
@@ -102,7 +103,10 @@
 	role="button"
 	tabindex="0"
 	aria-label="Go to this suggestion in the manuscript"
-	onclick={() => onFocus(suggestion.id)}
+	onclick={(e) => {
+		// A drag that selects words in the card is not a request to jump.
+		if (!endsSelectionIn(window.getSelection(), e.currentTarget)) onFocus(suggestion.id);
+	}}
 	onkeydown={(e) => {
 		if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
 			e.preventDefault();

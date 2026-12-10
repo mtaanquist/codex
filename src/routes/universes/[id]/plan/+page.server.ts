@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
+import { countProposals } from '#lib/server/proposals';
 import { isUuid } from '#lib/slug';
 import { effectiveAssetConfig } from '#lib/server/assets';
 import { storyStatus } from '#lib/dashboard';
@@ -168,6 +169,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		storyBoard,
 		// The right pane's Notes panel, the way into the universe Notes page.
 		universeNotes: await listUniverseNotes(db, universe.id, locals.user!.id),
+		// What waits in the universe's Suggestions, shown in the sidebar.
+		waiting: (await countProposals(db, locals.user!.id)).get(universe.id) ?? 0,
 		selected,
 		selectedKind,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,

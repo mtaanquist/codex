@@ -3218,7 +3218,10 @@ describe('suggest_entity', () => {
 			}
 		);
 		expect(outcome.staged).toBe(true);
-		expect(outcome.result).toContain('under Suggestions');
+		// The chat shows a card linking to the entries; the model gets the link too.
+		const href = `/universes/${alice.universeId}/suggestions`;
+		expect(outcome.result).toContain(href);
+		expect(outcome.surface).toEqual({ type: 'suggested', href });
 		expect(toolSpecs().map((tool) => tool.name)).toContain('suggest_entity');
 		const [waiting] = (await listProposals(db, alice.userId, alice.universeId)).entities;
 		expect(waiting).toMatchObject({ name: 'Saltmere', from: 'Assistant' });

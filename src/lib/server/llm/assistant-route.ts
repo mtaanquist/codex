@@ -154,6 +154,7 @@ export function assistantSseResponse(options: {
 		async start(controller) {
 			let reply = '';
 			const proposals: SplitProposal[] = [];
+			let suggested: { count: number; href: string } | undefined;
 			let stopped: 'context' | 'budget' | undefined;
 			try {
 				for await (const event of stream(db, {
@@ -171,13 +172,16 @@ export function assistantSseResponse(options: {
 					if (event.type !== 'done') controller.enqueue(frame(event));
 					if (event.type === 'token') reply += event.text;
 					else if (event.type === 'proposal') proposals.push(event.proposal);
-					else if (event.type === 'stopped') stopped = event.reason;
+					else if (event.type === 'suggested') {
+						suggested = { count: event.count, href: event.href };
+					} else if (event.type === 'stopped') stopped = event.reason;
 					if (event.type === 'done') {
 						// A reply cut short with no text is kept, empty, for its note;
 						// the panel shows a line in its place.
-						if (reply.trim() || proposals.length > 0 || stopped) {
+						if (reply.trim() || proposals.length > 0 || suggested || stopped) {
 							const meta = {
 								...(proposals.length > 0 ? { proposals } : {}),
+								...(suggested ? { suggested } : {}),
 								...(stopped ? { stopped } : {})
 							};
 							// False when the chat was deleted mid-reply; the reply goes with it.

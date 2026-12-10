@@ -10,6 +10,26 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+v4.3.x UI polish (2026-12-10, `feat/v4-3-x-ui-polish`, #2403, #2400, #2396,
+#2404). Review cards: the words (comment, reply, quote, reason, diff) take a
+text cursor and the card chrome keeps the pointer; a click that ends a text
+selection inside a card no longer jumps to its passage (`endsSelectionIn` in
+`#lib/review-ui`). Guided pass: Discuss joined the current step's action row,
+and Skip is pushed to the far end with `margin-left: auto`; the row fits on one
+line from a right pane of about 340px (a 1920px window) and wraps Skip onto its
+own line, still at the right, in the default 312px pane. Finished cards keep
+Discuss on its own row, since they have no Skip. Assistant chat:
+`suggest_entity` returns a `suggested` surface in the app, the gateway folds a
+turn's suggestions into one `{ type: 'suggested', count, href }` frame, the
+chat route stores it in the turn's meta (a type-only change to the jsonb, no
+migration), and the panel shows a card with "Review suggestions"; the in-app
+tool result now carries the link like the MCP one. Plan's left column shows a
+"Suggestions" row with the waiting count (`countProposals`). Plan with no
+entry open keeps the right pane: the Assistant and Notes stay on the board,
+Reference and History stay entry-only, and the story Plan's Notes panel shows
+story and universe notes in separate `NoteListCard`s, each with its own New
+note, so a note's scope is the card it sits in (Mads's call on #2404).
+
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
 `staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,

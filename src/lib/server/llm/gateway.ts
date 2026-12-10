@@ -753,7 +753,7 @@ function recordUsage(
 // surface should render alongside it (split proposals and the like).
 type AgentResult = {
 	content: string;
-	surfaces: Extract<StreamEvent, { type: 'proposal' }>[];
+	surfaces: Extract<StreamEvent, { type: 'proposal' | 'suggested' }>[];
 	// Review notes the run staged, counted as the tool calls resolve.
 	notes: number;
 	// The token counts of every request this turn made, summed; the rounds of an
@@ -927,8 +927,13 @@ async function agentLoop(
 					: await dispatchToolCall(p.toolContext!, call);
 			notes += outcome.noteCount ?? (outcome.note ? 1 : 0);
 			progress.notes = notes;
-			if (outcome.surface) {
+			if (outcome.surface?.type === 'proposal') {
 				surfaces.push({ type: 'proposal', proposal: outcome.surface.proposal });
+			} else if (outcome.surface?.type === 'suggested') {
+				// One card for the turn, counting every entry it suggested.
+				const suggested = surfaces.find((s) => s.type === 'suggested');
+				if (suggested) suggested.count += 1;
+				else surfaces.push({ type: 'suggested', count: 1, href: outcome.surface.href });
 			}
 			logEvent('info', 'assistant.tool', {
 				userId: req.userId,

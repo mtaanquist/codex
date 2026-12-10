@@ -12,6 +12,7 @@
 	import RevisionHistory from '#lib/components/RevisionHistory.svelte';
 	import RevisionPreview from '#lib/components/RevisionPreview.svelte';
 	import AssistantPanel from '#lib/components/AssistantPanel.svelte';
+	import NoteListCard from '#lib/components/NoteListCard.svelte';
 	import type { SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import AppBar from '#lib/components/AppBar.svelte';
 	import { storyPath, RIGHT_PANE_LABEL } from '#lib/chrome';
@@ -40,18 +41,19 @@
 		return prompts;
 	});
 
-	// The right pane's panels: every one of them is about the open entry, so
-	// with nothing selected the pane closes rather than standing empty. Notes
-	// carries the story's notes, the way into the Notes page.
+	// The right pane's panels. Reference and History are about the open entry;
+	// the Assistant and Notes are about the story, so they stay on the board.
+	// Notes lists the story's notes and the universe's own, in separate cards.
 	const panels = $derived(
 		visiblePanels({
 			reference: Boolean(data.selected),
-			assistant: data.selected ? data.assistant.tabEnabled : false,
+			assistant: data.assistant.tabEnabled,
 			history: Boolean(data.selected),
-			notes: data.selected ? data.storyNotes.length : false
+			notes: data.storyNotes.length + data.universeNotes.length
 		})
 	);
 	const storyNotesPath = $derived(resolve('/stories/[id]/notes', { id: data.story.slug }));
+	const universeNotesPath = $derived(resolve('/universes/[id]/notes', { id: data.universe.slug }));
 	let chosenPanel = $state<PanelId | null>('reference');
 	const rightTab = $derived(activePanel(panels, chosenPanel));
 	const itemHref = $derived(
@@ -88,6 +90,13 @@
 			storyId={data.story.id}
 			boardHref={planPath}
 			boardActive={!data.selected}
+			suggestions={{
+				href: resolve('/universes/[id]/[[section]]', {
+					id: data.universe.slug,
+					section: 'suggestions'
+				}),
+				count: data.waiting
+			}}
 			{form}
 			availableCharacters={data.availableCharacters}
 			availablePlaces={data.availablePlaces}
@@ -166,7 +175,8 @@
 					{panels}
 					active={rightTab}
 					onSelect={(id) => (chosenPanel = id)}
-					label="Panels about this entry"
+					label={data.selected ? 'Panels about this entry' : 'Panels about this story'}
+					sub={data.selected ? undefined : 'this story'}
 				>
 					{#snippet panel(id)}
 						{#if id === 'assistant'}
@@ -199,26 +209,18 @@
 							{/if}
 						{:else if id === 'notes'}
 							<div class="right-scroll">
-								{#if data.storyNotes.length > 0}
-									<div class="r-card">
-										<h5>In this story</h5>
-										{#each data.storyNotes as note (note.id)}
-											<a class="r-line" href={withQuery(storyNotesPath, { note: note.id })}>
-												<span class="r-line-left">
-													<span class="r-line-name">{note.title ?? 'Untitled note'}</span>
-												</span>
-											</a>
-										{/each}
-									</div>
-								{:else}
-									<div class="empty-state tight">
-										<p class="empty-state-text">No notes in this story yet.</p>
-									</div>
-								{/if}
-								<form method="POST" action="{storyNotesPath}?/createNote">
-									<button class="btn btn-sm btn-secondary" type="submit">New note</button>
-								</form>
-								<a class="btn btn-sm btn-ghost" href={storyNotesPath}>All notes</a>
+								<NoteListCard
+									heading="In this story"
+									notes={data.storyNotes}
+									notesPath={storyNotesPath}
+									emptyText="No notes in this story yet."
+								/>
+								<NoteListCard
+									heading="In this universe"
+									notes={data.universeNotes}
+									notesPath={universeNotesPath}
+									emptyText="No notes for the whole universe yet."
+								/>
 							</div>
 						{:else}
 							<div class="right-scroll">

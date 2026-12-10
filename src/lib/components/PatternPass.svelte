@@ -107,6 +107,10 @@
 		Boolean(assistant && onAssistantReply && edit.isAssistant);
 	// The edits the writer opened a reply box under.
 	const talking = new SvelteSet<string>();
+	// The edit's conversation box is open: replies on it, or Discuss pressed.
+	const hasTalk = (edit: ReviewSuggestion) =>
+		(discussions.get(edit.id)?.comments.length ?? 0) > 0 || talking.has(edit.id);
+
 	async function discuss(id: string) {
 		talking.add(id);
 		await tick();
@@ -277,7 +281,13 @@
 			{/if}
 		{/snippet}
 
-		{#snippet editTalk(edit: ReviewSuggestion)}
+		{#snippet discussButton(edit: ReviewSuggestion)}
+			<button class="btn btn-sm btn-ghost" type="button" onclick={() => discuss(edit.id)}>
+				<Icon name="comment" size={13} /> Discuss
+			</button>
+		{/snippet}
+		<!-- inRow: the card's action row already carries the Discuss button. -->
+		{#snippet editTalk(edit: ReviewSuggestion, inRow = false)}
 			{@const discussion = discussions.get(edit.id) ?? null}
 			{@const said = discussion?.comments ?? []}
 			{#if said.length > 0}
@@ -292,7 +302,7 @@
 					{/each}
 				</div>
 			{/if}
-			{#if canDiscuss(edit) && (said.length > 0 || talking.has(edit.id))}
+			{#if canDiscuss(edit) && hasTalk(edit)}
 				<ReviewReplyForm
 					action="?/replySuggestion"
 					fieldName="suggestionId"
@@ -307,12 +317,8 @@
 							: null}
 					{onAssistantReply}
 				/>
-			{:else if canDiscuss(edit)}
-				<div class="rv-actions">
-					<button class="btn btn-sm btn-ghost" type="button" onclick={() => discuss(edit.id)}>
-						<Icon name="comment" size={13} /> Discuss
-					</button>
-				</div>
+			{:else if canDiscuss(edit) && !inRow}
+				<div class="rv-actions">{@render discussButton(edit)}</div>
 			{/if}
 		{/snippet}
 
@@ -442,8 +448,9 @@
 									</button>
 								{/if}
 							{/if}
+							{#if canDiscuss(step) && !hasTalk(step)}{@render discussButton(step)}{/if}
 							<button
-								class="btn btn-sm btn-ghost"
+								class="btn btn-sm btn-ghost pp-skip"
 								type="button"
 								disabled={busy}
 								onclick={() => onSkip(step!.id)}
@@ -452,7 +459,7 @@
 							</button>
 						</div>
 					</form>
-					{@render editTalk(step)}
+					{@render editTalk(step, true)}
 				</div>
 			{:else}
 				{@const done = outcome(edit)}
@@ -513,6 +520,10 @@
 </div>
 
 <style>
+	/* Skip sits apart from the buttons that apply the change. */
+	.pp-skip {
+		margin-left: auto;
+	}
 	/* Stop and the count take equal side columns so the title sits centred
 	   between them, clear of both. */
 	.pp-head {

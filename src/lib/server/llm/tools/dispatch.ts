@@ -204,8 +204,9 @@ export type ToolOutcome = {
 	// statement and the values bound to it, which are the writer's prose.
 	errorCode?: string;
 	// A staged action the surface should show alongside the reply (a proposal
-	// card with a confirm button); the gateway forwards it on the stream.
-	surface?: { type: 'proposal'; proposal: SplitProposal };
+	// card with a confirm button, or a link to suggested entries); the gateway
+	// forwards it on the stream.
+	surface?: { type: 'proposal'; proposal: SplitProposal } | { type: 'suggested'; href: string };
 };
 
 // Bounds a get_scene result. Generous on purpose: a long novel scene runs
@@ -1122,12 +1123,11 @@ async function suggestEntity(
 		return { result, staged: false };
 	}
 	const label = PROPOSAL_KIND_LABEL[input.kind as keyof typeof PROPOSAL_KIND_LABEL];
-	return {
-		result: ctx.external
-			? `Suggested the ${label} "${input.name.trim()}" to the writer. Nothing is created until they accept it here: ${suggestionsLink(ctx)}`
-			: `Suggested the ${label} "${input.name.trim()}" to the writer. Nothing is created until they accept it under Suggestions in the universe's settings.`,
-		staged: true
-	};
+	const result = `Suggested the ${label} "${input.name.trim()}" to the writer. Nothing is created until they accept it here: ${suggestionsLink(ctx)}`;
+	// In the app the chat also shows a link under the reply, so the writer finds
+	// the entries without relying on the reply to pass the link on.
+	if (ctx.external) return { result, staged: true };
+	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
 }
 
 // A draft an app wrote for a scene (see stageAppDraft). Only on the MCP
