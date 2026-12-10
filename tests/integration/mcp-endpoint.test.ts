@@ -3331,7 +3331,10 @@ describe('suggest_entity', () => {
 			}
 		);
 		expect(outcome.staged).toBe(true);
-		expect(outcome.result).toContain('under Suggestions');
+		// The chat shows a card linking to the entries; the model gets the link too.
+		const href = `/universes/${alice.universeId}/suggestions`;
+		expect(outcome.result).toContain(href);
+		expect(outcome.surface).toEqual({ type: 'suggested', href });
 		expect(toolSpecs().map((tool) => tool.name)).toContain('suggest_entity');
 		const [waiting] = (await listProposals(db, alice.userId, alice.universeId)).entities;
 		expect(waiting).toMatchObject({ name: 'Saltmere', from: 'Assistant' });
@@ -3613,6 +3616,11 @@ describe('stage_scene_draft', () => {
 		]);
 		expect(await countProposals(db, alice.userId)).toEqual(new Map([[alice.universeId, 2]]));
 		expect(await countProposals(db, bob.userId)).toEqual(new Map());
+		// Counted for one universe (a Plan page), the others are left out.
+		expect(await countProposals(db, alice.userId, alice.universeId)).toEqual(
+			new Map([[alice.universeId, 2]])
+		);
+		expect(await countProposals(db, alice.userId, alice.otherUniverseId)).toEqual(new Map());
 		// A draft on a scene in the trash waits for no one.
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, alice.sceneId));
 		expect((await listProposals(db, alice.userId, alice.universeId)).drafts).toEqual([]);

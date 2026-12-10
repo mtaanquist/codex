@@ -1874,7 +1874,11 @@ kinds wait in the universe's settings under Suggestions
   one program may have 50 waiting per universe. Accept creates the entry with
   the description as its markdown summary (a lore entry under the first
   category) and queues the universe mention scan; the name is checked again
-  at that point.
+  at that point. Both surfaces' tool results give the link to Suggestions. In
+  the app the tool also returns a `suggested` surface: the gateway folds a
+  turn's suggestions into one `suggested` frame (how many, and the link), the
+  chat route stores it in the reply's meta, and the panel shows a card under
+  the reply with "Review suggestions".
 - `propose_scene_split` over MCP: an app has no chat to show the proposal card
   in, so the proposal is stored in `scene_split_proposals` (the opening words
   and the reason; five waiting per scene and app, a repeat dropped). "Split

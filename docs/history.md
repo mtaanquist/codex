@@ -66,6 +66,31 @@ loading the newer version, guards leaving, and can put the edits back. Scene
 it. Entity saves wait while a suggestion accept is on its way, so the editor
 has rebased first.
 
+v4.3.x UI polish (2026-12-10, `feat/v4-3-x-ui-polish`, #2403, #2400, #2396,
+#2404). Review cards: the words (comment, reply, quote, reason, diff) take a
+text cursor and the card chrome keeps the pointer; a click that ends a text
+selection inside a card no longer jumps to its passage (`endsSelectionIn` in
+`#lib/review-ui`). Guided pass: Discuss joined the current step's action row,
+and Skip is pushed to the far end with `margin-left: auto`; on a narrow pane
+the row wraps and Skip stays at the right. Finished cards keep
+Discuss on its own row, since they have no Skip. Assistant chat:
+`suggest_entity` returns a `suggested` surface in the app, the gateway folds a
+turn's suggestions into one `{ type: 'suggested', count, href }` frame, the
+chat route stores it in the turn's meta (a type-only change to the jsonb, no
+migration), and the panel shows a card with "Review suggestions"; the in-app
+tool result now carries the link like the MCP one. Plan's left column shows a
+"Suggestions" row with the waiting count (`countProposals`). Plan with no
+entry open keeps the right pane: the Assistant and Notes stay on the board,
+Reference and History stay entry-only, and the story Plan's Notes panel shows
+story and universe notes in separate `NoteListCard`s, each with its own New
+note, so a note's scope is the card it sits in (Mads's call on #2404).
+Review round: the guided pass row dropped its button icons and tightened the
+ghost buttons' padding, so `[Accept] [Edit] [Discuss] ... [Skip]` fits one
+line in the default 312px pane; a review card waits 250ms after a click before
+it jumps (`focusOnCardClick`), so a double-click that selects a word does not
+jump; Plan counts suggestions for its own universe only; Write's Notes panel
+keeps its scene-first layout rather than `NoteListCard` (see design-system.md).
+
 Entity galleries (2026-12-10, `feat/entity-gallery`, #2401). Every
 character, place and lore entry gets an ordered gallery of images, each with a
 caption and an optional markdown description. One join table,

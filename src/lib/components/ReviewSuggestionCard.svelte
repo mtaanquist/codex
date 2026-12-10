@@ -18,6 +18,7 @@
 		type ReviewSuggestion,
 		type ReviewThread
 	} from '#lib/review-ui';
+	import { focusOnCardClick } from '#lib/review-card-click';
 
 	let {
 		suggestion,
@@ -102,7 +103,7 @@
 	role="button"
 	tabindex="0"
 	aria-label="Go to this suggestion in the manuscript"
-	onclick={() => onFocus(suggestion.id)}
+	onclick={(e) => focusOnCardClick(e, () => onFocus(suggestion.id))}
 	onkeydown={(e) => {
 		if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
 			e.preventDefault();

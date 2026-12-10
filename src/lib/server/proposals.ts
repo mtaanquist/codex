@@ -395,8 +395,13 @@ export async function listProposals(
 
 // How many things wait for the writer in each of their universes: suggested
 // entries, proposed splits and drafts from apps, by the rules listProposals
-// lists them by. Universes with nothing waiting are left out.
-export async function countProposals(db: Database, ownerId: string): Promise<Map<string, number>> {
+// lists them by. Universes with nothing waiting are left out. With a
+// universeId, only that universe is counted (a Plan page's sidebar).
+export async function countProposals(
+	db: Database,
+	ownerId: string,
+	universeId?: string
+): Promise<Map<string, number>> {
 	const counts = new Map<string, number>();
 	const add = (rows: { universeId: string; n: number }[]) => {
 		for (const { universeId, n } of rows) counts.set(universeId, (counts.get(universeId) ?? 0) + n);
@@ -405,7 +410,13 @@ export async function countProposals(db: Database, ownerId: string): Promise<Map
 		await db
 			.select({ universeId: entityProposals.universeId, n: count() })
 			.from(entityProposals)
-			.where(and(eq(entityProposals.ownerId, ownerId), eq(entityProposals.status, 'pending')))
+			.where(
+				and(
+					eq(entityProposals.ownerId, ownerId),
+					eq(entityProposals.status, 'pending'),
+					universeId ? eq(entityProposals.universeId, universeId) : undefined
+				)
+			)
 			.groupBy(entityProposals.universeId)
 	);
 	add(
@@ -420,7 +431,8 @@ export async function countProposals(db: Database, ownerId: string): Promise<Map
 					eq(sceneSplitProposals.status, 'pending'),
 					eq(stories.ownerId, ownerId),
 					storyIsLive(),
-					isNull(scenes.deletedAt)
+					isNull(scenes.deletedAt),
+					universeId ? eq(stories.universeId, universeId) : undefined
 				)
 			)
 			.groupBy(stories.universeId)
@@ -431,7 +443,9 @@ export async function countProposals(db: Database, ownerId: string): Promise<Map
 			.from(assistantDrafts)
 			.innerJoin(scenes, eq(assistantDrafts.sceneId, scenes.id))
 			.innerJoin(stories, eq(scenes.storyId, stories.id))
-			.where(appDraftWaiting(ownerId))
+			.where(
+				and(appDraftWaiting(ownerId), universeId ? eq(stories.universeId, universeId) : undefined)
+			)
 			.groupBy(stories.universeId)
 	);
 	return counts;
