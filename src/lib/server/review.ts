@@ -934,6 +934,8 @@ export async function createSuggestion(
 		followsSuggestionId?: string;
 		// Why the Assistant suggests it, shown to the author.
 		reason?: string;
+		// The writer comment the Assistant's thread answer stages it for.
+		stagedForCommentId?: string;
 		// The text the range was found on, where the caller located it on its
 		// own copy of the scene: refused when the scene no longer has it there.
 		original?: string;
@@ -1070,6 +1072,7 @@ export async function createSuggestion(
 					replacement: input.replacement,
 					patternThreadId: input.patternThreadId ?? null,
 					followsSuggestionId: input.followsSuggestionId ?? null,
+					stagedForCommentId: input.stagedForCommentId ?? null,
 					reason: normaliseReason(input.reason)
 				})
 				.returning({ id: reviewSuggestions.id });
@@ -1469,6 +1472,9 @@ export type AcceptedPatternEdit = {
 	// The revision the accept (or the latest new wording) recorded, which
 	// tells one accept from the next after an undo and a reopen.
 	appliedRevisionId: string | null;
+	// Staged by the Assistant's thread answer at the writer's request, not by
+	// a pattern pass.
+	askedFor: boolean;
 };
 export async function acceptedPatternEdit(
 	db: Database,
@@ -1506,7 +1512,8 @@ export async function acceptedPatternEdit(
 			row.appliedBody !== null && suggestion.appliedStart !== null
 				? { body: row.appliedBody, start: suggestion.appliedStart }
 				: null,
-		appliedRevisionId: suggestion.appliedRevisionId
+		appliedRevisionId: suggestion.appliedRevisionId,
+		askedFor: suggestion.stagedForCommentId !== null
 	};
 }
 

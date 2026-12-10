@@ -28,6 +28,7 @@ import {
 	isOwnNote,
 	isOwnThread,
 	listOwnNotes,
+	listSuggestions,
 	MAX_COMMENT_LENGTH,
 	openAssistantNote,
 	updateAssistantSuggestion,
@@ -96,18 +97,21 @@ import { findTool } from './registry.ts';
 export type ToolScope = {
 	// Targets for the scoped tools (reply_in_thread, update_suggestion), fixed
 	// by the calling surface so the model cannot reach another thread or
-	// suggestion even by inventing ids.
+	// suggestion even by inventing ids. While that suggestion is pending, a
+	// suggest_edit over the same words is refused: it is revised instead.
 	threadId?: string;
 	suggestionId?: string;
 	// The newest writer comment of the thread this turn read, recorded
-	// on the reply so a later background run does not answer it again.
+	// on the reply (and on each edit the turn stages) so a later background
+	// run does not answer it again.
 	answersCommentId?: string;
 	// Confine the scene reads (list_scenes, get_scene) to the focus story. Set
 	// where the reply is posted somewhere a guest reviewer can read it, so an
 	// injected instruction cannot pull in stories the guest was never shown.
 	storyOnly?: boolean;
-	// Link every suggest_edit this turn stages to this pattern note (the
-	// chapter pattern pass and the re-read after an accept).
+	// Link every suggest_edit this turn stages to this note (the chapter
+	// pattern pass, the re-read after an accept, and a thread answer that
+	// stages edits the writer asked for).
 	patternThreadId?: string;
 	// Mark every suggest_edit this turn stages as a follow-up to this accepted
 	// edit (the re-read after an accept).
@@ -1104,7 +1108,7 @@ async function suggestEdit(
 	}
 	const window = link.editWindow;
 	if (window && window.sceneId !== input.sceneId) {
-		return { result: 'Only the passage under review can be edited in this turn.', staged: false };
+		return { result: 'Only the scene under review can be edited in this turn.', staged: false };
 	}
 	const scene = await loadScene(ctx, input.sceneId);
 	if (!scene) return { result: 'No scene with that id in this story.', staged: false };
@@ -1128,6 +1132,20 @@ async function suggestEdit(
 			staged: false
 		};
 	}
+	const overlap = ctx.external ? null : await overlapsPendingEdit(ctx, scene, found);
+	if (overlap === 'discussed') {
+		return {
+			result:
+				'Those words are in the suggestion under discussion; change it with update_suggestion instead.',
+			staged: false
+		};
+	}
+	if (overlap === 'note') {
+		return {
+			result: 'Those words are already in a pending suggested edit of this note; leave them.',
+			staged: false
+		};
+	}
 	const result = await createSuggestion(ctx.db, {
 		// The loaded scene's own story, so a cross-story pass attributes the
 		// suggestion to the right book, not the surface it was launched from.
@@ -1139,7 +1157,10 @@ async function suggestEdit(
 		replacement: input.replacement,
 		reason: input.reason,
 		patternThreadId: link.patternThreadId,
-		followsSuggestionId: link.followsSuggestionId
+		followsSuggestionId: link.followsSuggestionId,
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { stagedForCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) return { result: result.reason, staged: false };
 	if (limit !== undefined) stagedEdits.set(ctx, (stagedEdits.get(ctx) ?? 0) + 1);
@@ -1148,6 +1169,44 @@ async function suggestEdit(
 		staged: true,
 		note: true
 	};
+}
+
+// What a thread answer's new edit at this range would cover, placed in the
+// scene as it reads now: words of the pending edit the thread discusses
+// (ToolScope.suggestionId), or of another pending edit of the note the new
+// edits join (ToolScope.patternThreadId). Two pending edits over the same
+// words would undo each other. Only the thread answer (answersCommentId) is
+// held to this; the pattern pass and the re-read keep their own rules.
+async function overlapsPendingEdit(
+	ctx: ToolContext,
+	scene: { id: string; storyId: string },
+	range: { start: number; end: number }
+): Promise<'discussed' | 'note' | null> {
+	const scope = ctx.scope;
+	if (!scope?.answersCommentId) return null;
+	const covers = (anchor: { start: number; end: number } | null) => {
+		if (!anchor) return false;
+		const { start, end } = anchor;
+		if (start === end || range.start === range.end) {
+			return range.start <= end && start <= range.end;
+		}
+		return range.start < end && start < range.end;
+	};
+	const live = (edit: { sceneId: string; status: string }) =>
+		edit.sceneId === scene.id && edit.status === 'pending';
+	if (scope.suggestionId) {
+		const [edit] = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, {
+			id: scope.suggestionId
+		});
+		if (edit && live(edit) && covers(edit.anchor)) return 'discussed';
+	}
+	if (scope.patternThreadId) {
+		const edits = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, {
+			patternThreadId: scope.patternThreadId
+		});
+		if (edits.some((edit) => live(edit) && covers(edit.anchor))) return 'note';
+	}
+	return null;
 }
 
 // Stages nothing in the database: the proposal lives in the transcript as a
