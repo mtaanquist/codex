@@ -10,6 +10,34 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Edits staged in an edit's discussion, and ordered gallery saves
+(2026-12-10, `fix/v4-3-x-staged-cards-gallery-order`, #2437, #2478). Mads
+decided edits the Assistant stages from the discussion under a standalone
+edit show with that discussion as cards the writer can decide there. Pattern
+notes show their edits through Work through this and the pass, which has no
+place under a suggestion card, so this reuses the suggestion card: the
+Comments panel lists each asked-for edit right after the card of the edit
+whose discussion asked for it (found by the writer comment the answer
+replied to, `askedIn` from `staged_for_comment_id`), indented under "Asked
+for in the discussion above", and leaves it out of its own place, so each
+shows once. It applies under an edit of a pattern note too (those edits also
+join the note's pass), which keeps the rule simple. A first version drew the
+cards inside the parent card's discussion; review moved them out, since the
+card is a button and must not hold other buttons' cards, and one flat keyed
+list keeps a half-typed reply when a card moves in or out. No migration.
+Gallery caption saves now carry a saver name and number like scene saves,
+and the PATCH runs them through the in-memory order guard of autosaved forms
+(`saveInOrder`, in its own `gallery:` bucket so images and forms do not push
+out each other's order), keyed per image, so a resend and the save it
+repeats cannot land the older text last. It holds within one server process,
+as it does for forms. A save older than one seen gets 409; one held too long
+behind an earlier save gets 503, which the browser retries (a 409 would have
+been taken as final and could lose the newest caption). Forms keep one
+status for both: their page treats the empty answer as an error and sends
+the change again. A failed older request is covered on the client by the
+newer one for the same image, so a page back from the back-forward cache does
+not show a save error.
+
 Conflict handling, staging review round 2 (2026-12-10,
 `fix/v4-3-x-r2-writer`, #2454-#2458). The scene editor now applies the
 field-by-field rule notes and entries use: "Keep mine" keeps this window's

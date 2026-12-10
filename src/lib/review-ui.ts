@@ -217,6 +217,8 @@ export type ReviewSuggestion = {
 	patternThreadId: string | null;
 	// The edit whose re-read after an accept staged this one, if any.
 	followsId: string | null;
+	// The writer's comment whose thread answer staged this edit, if any.
+	askedIn?: string;
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
 	// The writer can change their mind about it: an accepted edit can be put
@@ -514,6 +516,34 @@ export function isWholeSceneNote(
 		threads.some((thread) => thread.id === id && !thread.anchor) ||
 		suggestions.some((suggestion) => suggestion.id === id && !suggestion.anchor)
 	);
+}
+
+// The edits a thread answer staged from each edit's own discussion, keyed by
+// the discussed edit's id, oldest first. Only edits in the given list on both
+// sides, so the caller decides which are shown.
+export function stagedInDiscussions<
+	S extends { id: string; askedIn?: string; createdAt: Date | string }
+>(suggestions: S[], discussions: Map<string, { comments: { id: string }[] }>): Map<string, S[]> {
+	const listed = new Set(suggestions.map((s) => s.id));
+	const discussedBy = new Map<string, string>();
+	for (const [suggestionId, thread] of discussions) {
+		if (!listed.has(suggestionId)) continue;
+		for (const comment of thread.comments) discussedBy.set(comment.id, suggestionId);
+	}
+	const staged = new Map<string, S[]>();
+	for (const s of suggestions) {
+		const parent = s.askedIn ? discussedBy.get(s.askedIn) : undefined;
+		if (!parent || parent === s.id) continue;
+		staged.set(parent, [...(staged.get(parent) ?? []), s]);
+	}
+	for (const list of staged.values()) {
+		list.sort(
+			(a, b) =>
+				new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+				a.id.localeCompare(b.id)
+		);
+	}
+	return staged;
 }
 
 // ---- the guided pass over a pattern note ----
