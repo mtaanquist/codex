@@ -21,8 +21,10 @@
 	import {
 		entityFields,
 		entityFieldsText,
+		holdEdits,
 		keptFields,
-		type EntityFields
+		type EntityFields,
+		type HeldEdits
 	} from '#lib/record-fields';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
@@ -288,8 +290,13 @@
 			else enrichNote = 'Could not update that suggestion.';
 			return;
 		}
+		// The server would apply it to the other window's version while the
+		// writer has not chosen yet (the button is disabled then).
+		if (conflict) return;
 		// This editor's saves land first, then wait until the accept is done.
 		await autosave.flush();
+		// That save may itself have found the entry changed elsewhere.
+		if (conflict) return;
 		const done = acceptSuggestion(s);
 		accepting = done;
 		try {
@@ -363,8 +370,9 @@
 	let conflict = $state<EntityFields | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
-	// The writer's own version, held after they loaded the newer one.
-	let kept = $state<EntityFields | null>(null);
+	// The writer's own version, held after they loaded the newer one (see
+	// holdEdits).
+	let kept = $state<HeldEdits<EntityFields> | null>(null);
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<EntityFields>({
 		url: `/api/${ENDPOINT}/${entity.id}`,
@@ -582,12 +590,16 @@
 			// keeps them with this window's other refused versions (shown in
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
-			if (!view || !conflict) return;
+			// No conflict left: those edits were taken, so nothing loads.
+			if (!view || !conflict) {
+				notSent = false;
+				return;
+			}
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
-			// A second conflict must not replace the writer's own version with
-			// the newer one shown since.
-			kept ??= editorFields(view.state.doc.toString());
+			// A second load keeps the writer's own version, not the newer one
+			// shown since.
+			kept = holdEdits(kept, editorFields(view.state.doc.toString()), saver.base());
 			const stored = conflict;
 			saver.adopt(stored);
 			// A rename made elsewhere is not the writer's to spread.
@@ -606,7 +618,7 @@
 		// A field not changed here is not the writer's to keep: the other
 		// window's stands, so a change made there is not undone.
 		if (view) {
-			const fields = keptFields(editorFields(view.state.doc.toString()), saver.saved(), conflict);
+			const fields = keptFields(editorFields(view.state.doc.toString()), saver.base(), conflict);
 			// A rename made elsewhere is not the writer's to spread.
 			if (fields.name !== name.trim()) renameFrom = fields.name;
 			show(fields);
@@ -616,10 +628,11 @@
 		void autosave.flush();
 	}
 
-	// The held version replaces the newer one, which stays in History.
+	// The held version replaces the newer one, which stays in History. Only
+	// the fields changed in this window go back; the rest stay as shown.
 	function putBack() {
-		if (!kept) return;
-		show(kept);
+		if (!kept || !view) return;
+		show(keptFields(kept.mine, kept.base, editorFields(view.state.doc.toString())));
 		kept = null;
 		saver.keepMine();
 		scheduleSave();
@@ -769,7 +782,13 @@
 	{#if shownSuggestions.length > 0}
 		<div class="assist-suggestions">
 			<div class="section-label">Assistant suggestions</div>
-			<p class="field-hint">Drawn from where this entry appears in your prose. Accept to add it.</p>
+			<p class="field-hint">
+				{#if conflict}
+					Choose a version in the notice above before you accept a suggestion.
+				{:else}
+					Drawn from where this entry appears in your prose. Accept to add it.
+				{/if}
+			</p>
 			{#each shownSuggestions as s (s.id)}
 				<div class="assist-row">
 					<span class="assist-kind">{suggestionLabel(s)}</span>
@@ -778,6 +797,7 @@
 						<button
 							class="btn btn-primary btn-sm"
 							type="button"
+							disabled={conflict !== null}
 							onclick={() => decideSuggestion(s, 'accept')}
 						>
 							Accept

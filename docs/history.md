@@ -10,6 +10,41 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Conflict handling, staging review round 2 (2026-12-10,
+`fix/v4-3-x-r2-writer`, #2454-#2458). The scene editor now applies the
+field-by-field rule notes and entries use: "Keep mine" keeps this window's
+text only when it was changed here (`bodyEdited`, against the text the saver
+last saved, line breaks compared as the editor shows them), so a stale tab
+that only renamed no longer saves its old text over another window's new
+words. "Put my edits back" on all three editors now puts back only the fields
+changed here (`keptFields` against the version saved when the newer one was
+loaded), the same rule as Keep mine, so the class of "Keep mine undoes the
+other window" bugs is closed for both choices rather than for one field at a
+time. The scene saver matches the record saver on 409s it cannot act on (no
+stored version, or a body that does not parse, or the base moved while the
+save was out): `RetryConflictError`, retried and reported as "try again"
+rather than held with no notice or reported as offline. The record saver gets
+the scene saver's timeout (`saveTimeoutMs`, moved to autosave.ts), so a
+stalled connection no longer freezes the leave guard and Load newer version.
+Entry suggestions cannot be accepted while the conflict notice shows (the
+server would apply them to the other window's version); the scene and review
+editors already gate accepts on a flush that fails during a conflict.
+`holdsConflict` also counts edits held after Load newer version, matching the
+conflict guard, so an unsent edit there asks once rather than twice.
+
+The review of that branch found the edited test could be fooled by Load
+newer version itself: it sends the edits first, and when they land (the
+writer had undone the change that clashed, such as a title edit) the saved
+base became the writer's own text, so the editor then showed the older text
+the notice had reported and dropped theirs from the screen. Both savers now
+settle the conflict when a save lands while it shows (nothing is loaded),
+and tell edits against what was saved when the conflict came in
+(`bodyEdited`, `titleEdited`, `RecordSaver.base`). An image still uploading
+counts as a text edit for Keep mine (#2475). A second Load newer version
+holds a field changed since that the held version left alone (`holdEdits`,
+#2476). Save order for notes and entries (#2477) needs columns like the
+scenes' `save_source` and `save_seq`, so it was filed rather than fixed here.
+
 Staging review round 2, Assistant fixes (2026-12-10,
 `fix/v4-3-x-r2-assistant`, #2459 to #2461). A review-thread reply found the
 questions it answers by position (the writer's comments after the newest
