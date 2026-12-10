@@ -366,6 +366,15 @@ describe('saveNote conflict check', () => {
 			})
 		).toMatchObject({ ok: false, conflict: { bodyMd: 'Desktop.' } });
 		expect((await kept(id)).map((row) => row.bodyMd)).toEqual(['Laptop.']);
+		// A restore is not an editor's autosave: the stored order stays, so the
+		// first editor's late saves are still told apart.
+		const [row] = await db.select({ id: refusedEdits.id }).from(refusedEdits);
+		expect(await restoreRefusedEdit(db, ownerId, row.id)).toMatchObject({ ok: true });
+		const [stored] = await db
+			.select({ bodyMd: notes.bodyMd, saveSource: notes.saveSource, saveSeq: notes.saveSeq })
+			.from(notes)
+			.where(eq(notes.id, id));
+		expect(stored).toEqual({ bodyMd: 'Laptop.', saveSource: editor, saveSeq: 5 });
 	});
 });
 

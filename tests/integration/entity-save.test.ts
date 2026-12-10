@@ -547,4 +547,43 @@ describe('saveEntity conflict check', () => {
 		}
 		expect(await db.select().from(refusedEdits)).toEqual([]);
 	});
+
+	it('leaves the stored order alone on a restore, for every kind', async () => {
+		const TABLE = { character: 'characters', place: 'places', lore: 'lore_entries' } as const;
+		const editor = 'entity-copy-aaaa';
+		for (const kind of KINDS) {
+			await saveEntity(db, kind, ids[kind], ownerId, {
+				...opened(kind),
+				bodyMd: 'Desktop.',
+				baseHashes: [hashOf(opened(kind))],
+				storyId,
+				order: { source: editor, seq: 5 }
+			});
+			expect(
+				await saveEntity(db, kind, ids[kind], ownerId, {
+					...opened(kind),
+					bodyMd: 'Laptop.',
+					baseHashes: [hashOf(opened(kind))],
+					storyId,
+					order: { source: 'entity-copy-bbbb', seq: 1 }
+				})
+			).toMatchObject({ ok: false });
+			const [row] = await db
+				.select({ id: refusedEdits.id })
+				.from(refusedEdits)
+				.where(eq(refusedEdits.entityId, ids[kind]));
+			expect(await restoreRefusedEdit(db, ownerId, row.id)).toMatchObject({ ok: true });
+			// A restore is not an editor's autosave: the stored order stays, so the
+			// first editor's late saves are still told apart.
+			const { rows } = await pool.query(
+				`select body_md, save_source, save_seq from ${TABLE[kind]} where id = $1`,
+				[ids[kind]]
+			);
+			expect(rows[0], kind).toEqual({
+				body_md: 'Laptop.',
+				save_source: editor,
+				save_seq: 5
+			});
+		}
+	});
 });
