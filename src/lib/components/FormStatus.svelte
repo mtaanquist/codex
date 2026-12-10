@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { failedSaves, NOT_SAVED } from '#lib/autosave-form';
+	import { failedSaves, NOT_SAVED, SAVING, savingForms } from '#lib/autosave-form';
 
 	// The inline save-feedback line that sits in a settings form's action row:
 	// an error in the danger colour, or a success note in the final-status
 	// colour. The caller passes the already-narrowed strings (which scope/action
 	// matched). In an autosaving form whose last save errored, the first
-	// FormStatus in the form says so in place of either.
+	// FormStatus in the form says so in place of either, and while a save of
+	// the form is in flight it says "Saving..." instead.
 	let {
 		error: givenError = null,
 		success: givenSuccess = null,
@@ -24,23 +25,31 @@
 
 	let marker = $state<HTMLElement>();
 	const form = $derived(marker?.closest('form'));
-	const failed = $derived(
-		!!form && failedSaves.has(form) && form.querySelector('[data-form-status]') === marker
-	);
-	const error = $derived(failed ? NOT_SAVED : givenError);
-	const success = $derived(failed ? null : givenSuccess);
+	const first = $derived(!!form && form.querySelector('[data-form-status]') === marker);
+	const failed = $derived(first && failedSaves.has(form!));
+	const saving = $derived(first && !failed && savingForms.has(form!));
+	const error = $derived(failed ? NOT_SAVED : saving ? null : givenError);
+	const success = $derived(failed || saving ? null : givenSuccess);
 </script>
 
 <span hidden data-form-status bind:this={marker}></span>
 
 {#if live}
 	<div role="status">
-		{#if error}
+		{#if saving}
+			<p class="field-hint">{SAVING}</p>
+		{:else if error}
 			<p class="field-hint fs-error">{error}</p>
 		{:else if success}
 			<p class="field-hint fs-ok">{success}</p>
 		{/if}
 	</div>
+{:else if saving}
+	{#if block}
+		<p class="field-hint" role="status">{SAVING}</p>
+	{:else}
+		<span class="field-hint" role="status">{SAVING}</span>
+	{/if}
 {:else if error}
 	{#if block}
 		<p class="field-hint fs-error" role="alert">{error}</p>

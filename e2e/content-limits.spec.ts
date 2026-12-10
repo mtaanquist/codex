@@ -7,6 +7,10 @@ import { pickFromLibraryMenu } from './library';
 // Runs as the account with the Assistant switched on, so the section shows.
 test.use({ storageState: 'e2e/.auth/assistant.json' });
 
+// Exactly "Saved.": a filter on the text 'Saved.' ignores case, so it would
+// also match a note that ends "not saved.".
+const SAVED = /^Saved\.$/;
+
 async function query(text: string, values: unknown[] = []) {
 	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
 	try {
@@ -32,19 +36,19 @@ test('a content limit is kept when another preference saves', async ({ page }) =
 
 		const limit = page.getByRole('combobox', { name });
 		await limit.selectOption('avoid');
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
-		// The first save's "Saved." is still on show, so wait for this save itself.
+		await expect(page.getByRole('status').filter({ hasText: SAVED })).toBeVisible();
+		// Wait for this save itself, not only a "Saved." on show.
 		const tenseSaved = page.waitForResponse(/\?\/saveAssistantPreferences$/);
 		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 		await tenseSaved;
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: SAVED })).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('avoid');
 		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
 
 		// Clearing it again is saved too.
 		await page.getByRole('combobox', { name }).selectOption('');
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: SAVED })).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 	} finally {
@@ -85,12 +89,12 @@ test('a limit not stored because the list changed shows what is stored', async (
 
 		// Another save says Saved and still shows the stored limit.
 		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: SAVED })).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('past');
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: SAVED })).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('past');
@@ -121,7 +125,7 @@ test('the last of two quick limit picks is the one stored', async ({ page }) => 
 		const limit = page.getByRole('combobox', { name });
 		await limit.selectOption('write');
 		await limit.selectOption('avoid');
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: SAVED })).toBeVisible();
 		await expect(limit).toHaveValue('avoid');
 		await page.unrouteAll({ behavior: 'wait' });
 		await page.reload();
@@ -203,7 +207,7 @@ test('a refused limit pick is not lost quietly when the list changes', async ({ 
 		).toBeVisible();
 		await page.getByLabel('Length of a drafted scene, in words').fill('500');
 		await page.getByLabel('Length of a drafted scene, in words').press('Tab');
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: SAVED })).toBeVisible();
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 	} finally {
@@ -300,7 +304,7 @@ test('a limit saved while the list changes under its save says nothing was lost'
 		await refreshed;
 		await expect(page.getByRole('combobox', { name: `E2E inflight added ${stamp}` })).toBeVisible();
 		release();
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' }).first()).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: SAVED }).first()).toBeVisible();
 		await page.waitForTimeout(300);
 		await expect(
 			page.getByRole('status').filter({ hasText: 'the content limits you changed were not saved' })
@@ -352,8 +356,7 @@ test('a limit whose save fails while the list changes is not sent again', async 
 			page.getByRole('status').filter({ hasText: 'the content limits you changed were not saved' })
 		).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
-		// A "Saved." from an earlier save shows again as soon as this one is sent,
-		// and a reload before it answers would cut it off, so wait for its answer.
+		// A reload before this save answers would cut it off.
 		const tenseSaved = page.waitForResponse(/\?\/saveAssistantPreferences$/);
 		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
 		expect((await (await tenseSaved).json()).type).toBe('success');
@@ -515,12 +518,10 @@ for (const failFirst of [false, true]) {
 			await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('past');
 			const sent = await next;
 			expect(sent.postData() ?? '').not.toContain('changedLimits');
-			// The first save's "Saved." shows again as soon as this one is sent, so
-			// it does not say this one landed. A reload before it answers would cut
-			// it off.
+			// A reload before this save answers would cut it off.
 			const answer = await sent.response();
 			expect((await answer!.json()).type).toBe('success');
-			await expect(page.getByRole('status').filter({ hasText: 'Saved.' }).first()).toBeVisible();
+			await expect(page.getByRole('status').filter({ hasText: SAVED }).first()).toBeVisible();
 			await page.unrouteAll({ behavior: 'wait' });
 			await page.reload();
 			await expect(page.getByRole('combobox', { name })).toHaveValue('');
@@ -560,7 +561,7 @@ test('a draft length typed while its last save lands is kept', async ({ page }) 
 	const refreshed = page.waitForResponse((response) => response.url().includes('__data.json'));
 	release();
 	await refreshed;
-	await expect(page.getByRole('status').filter({ hasText: 'Saved.' }).first()).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: SAVED }).first()).toBeVisible();
 	// Two frames after the refresh, so any write it would make has run.
 	await page.evaluate(
 		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))

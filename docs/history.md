@@ -10,16 +10,24 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
-Flaky content-limit e2e (2026-12-10, `fix/flaky-content-limit-e2e`, #2392).
-"A limit whose save fails during a refresh with a new list is not sent again"
-waited for a "Saved." status, then reloaded. After the failed limit save, the
-next save clears the failure as soon as it is sent, so the form's earlier
-"Saved." shows again before that save answers; the reload then cut it off and
-the tense stayed on the old value. Reproduced locally (about 1 in 6 runs). The
-test now waits for the save's own answer before reloading, and so does the
-earlier "save fails" test, which had the same wait. Not an app bug: the save
-lands whenever it is let finish. A save in flight still shows the last
-"Saved." meanwhile, which is how every autosave form behaves.
+Flaky content-limit e2e, and "Saving..." on autosave forms (2026-12-10,
+`fix/flaky-content-limit-e2e`, #2392). "A limit whose save fails during a
+refresh with a new list is not sent again" waited for a "Saved." status, then
+reloaded. After the failed limit save, the next save cleared the failure as
+soon as it was sent, so the form's earlier "Saved." showed again before that
+save answered; the reload then cut it off. The save itself always landed when
+let finish, but a writer reading that "Saved." and reloading would lose it. So
+an autosave form now shows "Saving..." from the moment a save is sent until the
+server answers (`savingForms`, read by the first FormStatus in the form). It is
+cleared at the answer, not after the refresh: the refresh of an older save can
+land after a newer one's answer, and holding "Saving..." through it hid the
+newer save's notice. The admin page now runs `flushBeforeNavigate` too, so its
+autosave forms hold a link and ask before a reload or tab close while a save is
+in flight; the other autosave pages already did. The tests now wait for the
+save's own answer before reloading, and match "Saved." exactly, since a
+'Saved.' text filter ignores case and matched "not saved.". Running
+content-limits.spec.ts with --repeat-each across workers can still fail, since
+parallel copies change the shared warning list; CI runs a file in one worker.
 
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
