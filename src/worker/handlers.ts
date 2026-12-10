@@ -108,6 +108,7 @@ import {
 } from '../lib/server/llm/embeddings/scene-index.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
 import { purgeSessions } from '../lib/server/auth.ts';
+import { purgeAuthTokens } from '../lib/server/tokens.ts';
 import { purgeRefusedEdits } from '../lib/server/refused-edits.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
 import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
@@ -1738,6 +1739,8 @@ export function createHandlers(deps: WorkerDeps) {
 		async purgeSessions() {
 			const deleted = await purgeSessions(db);
 			if (deleted > 0) logEvent('info', 'purge.sessions', { deleted });
+			const tokens = await purgeAuthTokens(db);
+			if (tokens > 0) logEvent('info', 'purge.auth_tokens', { deleted: tokens });
 			// External access rides the same daily sweep: expired tokens, old
 			// codes, and clients nobody connected.
 			const access = await purgeExternalAccess(db);

@@ -33,6 +33,25 @@ the new place. Activity wording: chapter moves say "of N chapters", a merge
 into an untitled scene says so, and moves among unfiled scenes give their
 place.
 
+Provider link confirm hardening (2026-12-10, `fix/v4-3-x-r1-auth`, staging
+review round 1). The confirm step's five-answer cap now holds under parallel
+posts: each answer is counted on the `oidc_link` row before it is checked
+(`claimLinkAttempt`, a conditional increment below the cap), the answer that
+reaches the cap spends the row when wrong, and a right one spends it in
+`confirmPendingLink` as before. A post that finds no answer left gets
+`expired` once the link has ended (so a double-submitted right answer is not
+told the answers ran out) and a 429 "wait a moment" while it is still live,
+since an answer in flight may yet be given back; an answer whose check
+throws is given back too. The code on that step now spends the
+account's `totp:<user id>` budget like the code prompt; an answer refused by
+that budget is given back to the row, so a locked-out budget cannot use up
+the link. The step checks on every request that `OIDC_LINK_BY_EMAIL` is
+still on and the pending link's issuer is still the configured one, and an
+account whose email or factor changed while it was open gets its own message
+(`link_changed`). The daily session sweep also deletes `auth_tokens` rows
+used or expired over 30 days ago (`purgeAuthTokens`), the same grace as
+revoked sessions; until now they were never deleted.
+
 Stale note, entity and scene title saves refused (2026-12-10,
 `fix/stale-saves`, #2264, #2260). Notes, characters, places and lore entries
 now send fingerprints with each autosave, as scene bodies do (save-bases), and

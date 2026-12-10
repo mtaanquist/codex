@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import {
 	createLocalJWKSet,
 	createRemoteJWKSet,
@@ -18,11 +18,17 @@ import { isUniqueViolation } from './db-errors.ts';
 import { authTokens, userIdentities, users } from './db/schema.ts';
 import { identityRemoval, isConfiguredIssuer, lockSignInMethods } from './sign-in-methods.ts';
 import { logEvent } from './log.ts';
+import { rateLimit } from './rate-limit.ts';
 import { DUMMY_HASH, verifyPassword } from './password.ts';
 import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
 import { EMAIL_RE } from './signup.ts';
 import { hashToken, issueToken, revokeTokens } from './tokens.ts';
-import { isTotpEnabled, verifyUserTotp } from './two-factor.ts';
+import {
+	isTotpEnabled,
+	TOTP_CODE_LIMIT,
+	TOTP_CODE_WINDOW_MS,
+	verifyUserTotp
+} from './two-factor.ts';
 import { MAX_DISPLAY_NAME } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
 
@@ -1458,43 +1464,72 @@ export async function pendingLinkLive(
 }
 
 // Whether the answers on the confirm step are right. The code is only tried
-// once the password is right, so a wrong password spends no code.
+// once the password is right, so a wrong password spends no code. A right
+// password with the account's code budget (totp:<user id>, shared with the
+// code prompt) used up is 'code_limited' and tries no code.
 export async function checkLinkAnswer(
 	db: Database,
 	userId: string,
 	factor: LinkFactor,
 	answer: { password: string; code: string }
-): Promise<boolean> {
+): Promise<'right' | 'wrong' | 'code_limited'> {
 	const [user] = await db
 		.select({ passwordHash: users.passwordHash })
 		.from(users)
 		.where(eq(users.id, userId));
 	if (!user?.passwordHash) {
 		await verifyPassword(DUMMY_HASH, answer.password);
-		return false;
+		return 'wrong';
 	}
-	if (!(await verifyPassword(user.passwordHash, answer.password))) return false;
-	if (factor === 'password') return true;
-	return await verifyUserTotp(db, userId, answer.code);
+	if (!(await verifyPassword(user.passwordHash, answer.password))) return 'wrong';
+	if (factor === 'password') return 'right';
+	if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
+		return 'code_limited';
+	}
+	return (await verifyUserTotp(db, userId, answer.code)) ? 'right' : 'wrong';
 }
 
-// Counts a wrong answer against the pending link. Returns how many it now
-// has, and spent: true once it has reached OIDC_LINK_ATTEMPT_LIMIT (or was
-// already spent), when it no longer links.
-export async function recordFailedLinkAttempt(
+// Counts an answer against the pending link before it is checked, in one
+// conditional update, so parallel posts cannot get more than
+// OIDC_LINK_ATTEMPT_LIMIT answers checked between them. Returns the answer's
+// number (1 to the limit), or null when the link is no longer live or every
+// answer it allows is taken. A right answer spends the link in
+// confirmPendingLink; the answer that reaches the limit spends it if wrong
+// (spendPendingLink).
+export async function claimLinkAttempt(
 	db: Database,
 	pending: Pick<PendingLink, 'token' | 'userId'>
-): Promise<{ attempts: number; spent: boolean }> {
+): Promise<number | null> {
 	const [row] = await db
 		.update(authTokens)
-		.set({
-			failedAttempts: sql`${authTokens.failedAttempts} + 1`,
-			consumedAt: sql`case when ${authTokens.failedAttempts} + 1 >= ${OIDC_LINK_ATTEMPT_LIMIT} then now() else null end`
-		})
-		.where(pendingTokenIs(pending))
+		.set({ failedAttempts: sql`${authTokens.failedAttempts} + 1` })
+		.where(and(pendingTokenIs(pending), lt(authTokens.failedAttempts, OIDC_LINK_ATTEMPT_LIMIT)))
 		.returning({ attempts: authTokens.failedAttempts });
-	if (!row) return { attempts: OIDC_LINK_ATTEMPT_LIMIT, spent: true };
-	return { attempts: row.attempts, spent: row.attempts >= OIDC_LINK_ATTEMPT_LIMIT };
+	return row?.attempts ?? null;
+}
+
+// Gives back an answer claimed but never checked.
+export async function refundLinkAttempt(
+	db: Database,
+	pending: Pick<PendingLink, 'token' | 'userId'>
+): Promise<void> {
+	await db
+		.update(authTokens)
+		.set({ failedAttempts: sql`greatest(${authTokens.failedAttempts} - 1, 0)` })
+		.where(pendingTokenIs(pending));
+}
+
+// Spends the pending link for good. False when it was already used or spent.
+export async function spendPendingLink(
+	db: Database,
+	pending: Pick<PendingLink, 'token' | 'userId'>
+): Promise<boolean> {
+	const [row] = await db
+		.update(authTokens)
+		.set({ consumedAt: sql`now()` })
+		.where(pendingTokenIs(pending))
+		.returning({ id: authTokens.id });
+	return Boolean(row);
 }
 
 export type ConfirmLinkResult =
@@ -1757,6 +1792,7 @@ export type OidcErrorCode =
 	| 'no_email'
 	| 'email_unverified'
 	| 'link_locked'
+	| 'link_changed'
 	| keyof typeof ACCOUNT_GATE_MESSAGES;
 
 export function oidcErrorMessage(code: string | null, providerName: string): string | null {
@@ -1779,6 +1815,8 @@ export function oidcErrorMessage(code: string | null, providerName: string): str
 			return `No account here is connected to that ${providerName} account, and new accounts need an invite code. Sign up with your invite code first, then connect ${providerName} from Account > Security. If you already have an account, sign in another way and connect it there.`;
 		case 'email_unverified':
 			return `${providerName} has not confirmed your email address, so no account could be made. Confirm your email address at ${providerName} and try again, or create an account with a password and connect ${providerName} from Account > Security afterwards.`;
+		case 'link_changed':
+			return `Your account's email address or sign-in settings changed while you were connecting ${providerName}, so it was not connected. Sign in another way, then connect ${providerName} from Account > Security.`;
 		case 'link_locked':
 			return `Too many wrong answers, so ${providerName} was not connected. Sign in another way, then connect ${providerName} from Account > Security.`;
 		case 'no_email':
