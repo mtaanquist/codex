@@ -88,7 +88,11 @@
 					<span class="revision-dot revision-dot-refused"></span>
 					<div class="hist-main">
 						<div class="hist-label">
-							{row.title ? `Your edit (title "${row.title}")` : 'Your edit'}
+							{row.title === ''
+								? 'Your edit (title cleared)'
+								: row.title
+									? `Your edit (title "${row.title}")`
+									: 'Your edit'}
 						</div>
 						<div class="hist-meta">
 							<span>{relativeShort(row.createdAt, page.data.timeZone, now())}</span>

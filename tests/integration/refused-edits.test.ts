@@ -10,7 +10,8 @@ import {
 	listRefusedEdits,
 	purgeRefusedEdits,
 	recordRefusedEdit,
-	REFUSED_EDIT_DAYS
+	REFUSED_EDIT_DAYS,
+	REFUSED_EDITS_PER_ITEM
 } from '../../src/lib/server/refused-edits';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -75,6 +76,20 @@ describe('recordRefusedEdit', () => {
 		await recordRefusedEdit(db, { ...edit, title: 'T' });
 		await recordRefusedEdit(db, { ...edit, title: null });
 		expect(await db.select().from(refusedEdits)).toHaveLength(2);
+	});
+});
+
+describe('refused edits per item', () => {
+	it('keeps only the newest ones for an item', async () => {
+		const edit = { ownerId, entityType: 'scene' as const, entityId };
+		for (let i = 0; i <= REFUSED_EDITS_PER_ITEM; i++) {
+			await recordRefusedEdit(db, { ...edit, bodyMd: `Version ${i}` });
+		}
+		await recordRefusedEdit(db, { ...edit, entityId: randomUUID(), bodyMd: 'Another item.' });
+		const rows = await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, entityId));
+		expect(rows).toHaveLength(REFUSED_EDITS_PER_ITEM);
+		expect(rows.map((row) => row.bodyMd)).not.toContain('Version 0');
+		expect(await db.select().from(refusedEdits)).toHaveLength(REFUSED_EDITS_PER_ITEM + 1);
 	});
 });
 

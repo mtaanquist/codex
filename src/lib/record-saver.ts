@@ -1,4 +1,4 @@
-import { keepaliveFits, saveFailure, UnretryableSaveError } from './autosave';
+import { ConflictSaveError, keepaliveFits, saveFailure } from './autosave';
 import { createSaveBases } from './save-bases';
 import { textHash } from './text-hash';
 
@@ -62,7 +62,7 @@ export function createRecordSaver<F>(options: {
 					delete stored.conflict;
 					onConflict(stored as F);
 				}
-				throw new UnretryableSaveError('changed somewhere else');
+				throw new ConflictSaveError('changed somewhere else');
 			}
 			if (!response.ok) throw saveFailure(response.status);
 			if (started === generation) {

@@ -1160,8 +1160,9 @@ export const refusedEdits = pgTable(
 		}).notNull(),
 		entityId: uuid('entity_id').notNull(),
 		bodyMd: text('body_md').notNull(),
-		// A note's title as typed (null for none), or a scene's when the save
-		// changed it (null when it did not). Null for entities.
+		// A note's title as typed (null for none). A scene's when the save sent
+		// one: null when it sent none, '' when it cleared the title. Null for
+		// entities.
 		title: text('title'),
 		// An entity's other fields as typed (see RefusedEntityFields).
 		fields: jsonb('fields').$type<RefusedEntityFields>(),

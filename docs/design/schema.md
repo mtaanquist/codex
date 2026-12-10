@@ -761,14 +761,14 @@ refused_edits (
   entity_type   text not null,   -- 'scene' | 'character' | 'place' | 'lore_entry' | 'note'
   entity_id     uuid not null,   -- polymorphic, no foreign key
   body_md       text not null,
-  title         text,            -- a note's title; a scene's only when the save changed it
+  title         text,            -- a note's title; a scene's when the save sent one ('' = cleared)
   fields        jsonb,           -- an entity's other fields and "In this book" notes as typed
   created_at    timestamptz not null default clock_timestamp()
 )
 -- indexes on (entity_type, entity_id, created_at desc), owner_id, created_at
 ```
 
-Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
+Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. At most 20 rows are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
 
 ### Activity events
 

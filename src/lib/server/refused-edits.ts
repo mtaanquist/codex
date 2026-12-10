@@ -15,8 +15,8 @@ export type RefusedEntityType = 'scene' | 'character' | 'place' | 'lore_entry' |
 // How long a refused edit is kept. The writer sees the conflict as it happens;
 // this is the safety net for one they left behind.
 export const REFUSED_EDIT_DAYS = 90;
-// The most shown for one item, newest first.
-const LIST_LIMIT = 20;
+// The most kept, and shown, for one item: past it the oldest go.
+export const REFUSED_EDITS_PER_ITEM = 20;
 
 export type RefusedEdit = {
 	ownerId: string;
@@ -60,6 +60,14 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 		title,
 		fields
 	});
+	await db.execute(sql`
+		delete from refused_edits where id in (
+			select id from refused_edits
+			where entity_type = ${edit.entityType} and entity_id = ${edit.entityId}
+			order by created_at desc, id desc
+			offset ${REFUSED_EDITS_PER_ITEM}
+		)
+	`);
 }
 
 export type RefusedEditRow = { id: string; title: string | null; createdAt: Date };
@@ -82,7 +90,7 @@ export async function listRefusedEdits(
 			)
 		)
 		.orderBy(desc(refusedEdits.createdAt))
-		.limit(LIST_LIMIT);
+		.limit(REFUSED_EDITS_PER_ITEM);
 }
 
 /** One refused edit of the writer's, for the given item. */

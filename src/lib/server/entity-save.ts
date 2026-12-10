@@ -90,8 +90,9 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 			return row ?? null;
 		},
 		// The fields as stored, read under the row lock, with the optional ones
-		// the save carries.
-		async stored(tx: Database, id: string, save: EntitySave): Promise<EntityFields> {
+		// the save carries. Null when the row went since it was loaded (a
+		// universe purge).
+		async stored(tx: Database, id: string, save: EntitySave): Promise<EntityFields | null> {
 			const [row] = await tx
 				.select({
 					name: entityNameColumn(table),
@@ -104,6 +105,7 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 				.from(table)
 				.where(eq(table.id, id))
 				.for('update');
+			if (!row) return null;
 			const fields: EntityFields = {
 				name: row.name,
 				tags: row.tags,
@@ -191,6 +193,13 @@ export async function saveEntity(
 		// Tidied as a save would be, so a stored value the editor shows tidied
 		// (a summary with trailing space) is not taken for a change elsewhere.
 		const raw = await rows.stored(tx, entity.id, save);
+		if (!raw) {
+			return {
+				ok: false as const,
+				code: 'not_found' as const,
+				reason: `That ${label} does not exist.`
+			};
+		}
 		const previousName = raw.name;
 		const stored = entityFields(raw);
 		const storedText = entityFieldsText(stored);

@@ -112,7 +112,7 @@ describe('saveSceneBody', () => {
 		expect((await stored()).bodyMd).toBe('Newer words from the desktop.');
 		// History holds only the stored text; the refused one is kept apart.
 		expect((await history()).map((row) => row.bodyMd)).toEqual(['Newer words from the desktop.']);
-		expect(await kept()).toEqual([{ bodyMd: 'The gate opened!', title: null }]);
+		expect(await kept()).toEqual([{ bodyMd: 'The gate opened!', title: '' }]);
 	});
 
 	it('keeps a refused version once however often it is retried', async () => {
@@ -227,6 +227,36 @@ describe('saveSceneBody', () => {
 			{ bodyMd: START, title: 'Old Gate' },
 			{ bodyMd: 'X', title: null }
 		]);
+	});
+
+	it('tells a cleared title from one the save left alone, and restores each', async () => {
+		await saveSceneBody(db, sceneId, save({ title: undefined, bodyMd: 'Elsewhere.' }));
+		await saveSceneBody(db, sceneId, save({ title: null, bodyMd: 'Cleared.' }));
+		await saveSceneBody(db, sceneId, save({ title: undefined, bodyMd: 'Untouched.' }));
+		expect(await kept()).toEqual([
+			{ bodyMd: 'Cleared.', title: '' },
+			{ bodyMd: 'Untouched.', title: null }
+		]);
+		const rows = await db.select().from(refusedEdits).orderBy(asc(refusedEdits.createdAt));
+		expect(await restoreRefusedEdit(db, ownerId, rows[1].id)).toMatchObject({ ok: true });
+		expect(await stored()).toMatchObject({ title: 'Gate', bodyMd: 'Untouched.' });
+		expect(await getHistoryEntry(db, ownerId, rows[0].id, 'scene', sceneId)).toMatchObject({
+			label: 'title cleared'
+		});
+		expect(await restoreRefusedEdit(db, ownerId, rows[0].id)).toMatchObject({ ok: true });
+		expect(await stored()).toMatchObject({ title: null, bodyMd: 'Cleared.' });
+	});
+
+	it('says so when the scene of a refused version is in the trash', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Elsewhere.' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Mine.' }));
+		const [row] = await db.select().from(refusedEdits);
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		expect(await restoreRefusedEdit(db, ownerId, row.id)).toMatchObject({
+			ok: false,
+			reason: expect.stringContaining('in the trash')
+		});
+		expect(await kept()).toHaveLength(1);
 	});
 
 	it('leaves the title alone when the save names none', async () => {

@@ -85,6 +85,20 @@ universe, and with the account (cascade). A scene's row keeps a title only
 when the save changed it, so restoring one does not undo a rename. Entity
 saves sent as the page hides no longer wait for a suggestion accept on its way.
 
+Review round 4 of that branch: restoring a refused entity edit whose book is
+in the trash is refused with a message and keeps the row (notes for a book
+deleted for good are left out). Scene "Put my edits back" restores the title
+only if it was edited in this window. While the conflict notice shows,
+autosave is held (`held`), since each save would add another refused row;
+"Load newer version" sends the waiting edits with `settle()`, which reports
+whether they were saved or refused as a conflict, and on a network failure
+keeps them waiting and says so instead of loading. Rows per item are capped at
+20. A scene save that cleared the title is kept as '' (null means it sent
+none). A trashed scene's restore says the scene is in the trash. The refused
+entity preview fills in the stored details, category and relationships the
+save did not carry. `saveEntity` returns not found if the row went before the
+lock.
+
 Flaky content-limit e2e, and "Saving..." on autosave forms (2026-12-10,
 `fix/flaky-content-limit-e2e`, #2392). "A limit whose save fails during a
 refresh with a new list is not sent again" waited for a "Saved." status, then

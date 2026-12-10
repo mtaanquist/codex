@@ -1,4 +1,4 @@
-import { keepaliveFits, saveFailure, UnretryableSaveError } from './autosave';
+import { ConflictSaveError, keepaliveFits, saveFailure } from './autosave';
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
 
@@ -111,7 +111,7 @@ export function createSceneSaver(
 					const conflict = (await response.json()) as SceneConflict;
 					if (started === generation)
 						onConflict({ bodyMd: conflict.bodyMd, title: conflict.title });
-					throw new UnretryableSaveError('the scene changed somewhere else');
+					throw new ConflictSaveError('the scene changed somewhere else');
 				}
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed

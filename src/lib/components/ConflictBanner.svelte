@@ -5,14 +5,17 @@
 	// changed somewhere else since this editor loaded it. paused: the page is
 	// saving and swapping the scene, so neither choice can apply yet.
 	// onPutBack: the writer loaded the newer version and their own edits are
-	// still held, so the banner offers to put them back instead.
+	// still held, so the banner offers to put them back instead. notSent: the
+	// edits typed since the refusal could not be sent, so the newer version
+	// was not loaded.
 	let {
 		noun = 'scene',
 		onLoadNewer,
 		onKeepMine,
 		onPutBack,
 		onDismiss,
-		paused = false
+		paused = false,
+		notSent = false
 	}: {
 		noun?: string;
 		onLoadNewer?: () => void;
@@ -20,6 +23,7 @@
 		onPutBack?: () => void;
 		onDismiss?: () => void;
 		paused?: boolean;
+		notSent?: boolean;
 	} = $props();
 </script>
 
@@ -48,6 +52,12 @@
 				Your latest edits here are not saved yet. Load the newer version, or keep yours. Keeping
 				yours puts the newer version in History.
 			</div>
+			{#if notSent}
+				<div class="revision-banner-sub">
+					Your latest edits could not be sent. Check your connection, then select "Load newer
+					version" again.
+				</div>
+			{/if}
 		</div>
 		<div class="revision-banner-actions">
 			<button

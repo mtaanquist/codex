@@ -218,13 +218,19 @@
 	let titleValue = $state(title ?? '');
 	// Set when a save was refused because the scene changed elsewhere.
 	let conflict = $state<SceneConflict | null>(null);
+	// Set when edits typed since a refusal could not be sent (offline).
+	let notSent = $state(false);
 	// The writer's own text and title, held after they loaded the newer version.
-	let kept = $state<{ bodyMd: string; title: string } | null>(null);
+	// titleEdited: the title was changed in this window, so putting the edits
+	// back puts it back too; otherwise the other window's title stands.
+	let kept = $state<{ bodyMd: string; title: string; titleEdited: boolean } | null>(null);
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
+		// Each save would only be refused again until the writer chooses.
+		held: () => conflict !== null,
 		// Once this editor is torn down the pill belongs to the next scene, so a
 		// late failure here must not show there. 'saved' still refreshes the tree.
 		onStatus: (status) => {
@@ -252,8 +258,8 @@
 		}
 	});
 
-	// Swap in the newer text. The edits made here are held, to put back, and
-	// the server kept them in History when it refused them.
+	// Swap in the newer text. The edits made here are held, to put back; the
+	// server kept them when it refused them (refused-edits, shown in History).
 	// Both wait while the page swaps the scene: the paused editor would drop
 	// the swap-in, and the save would then overwrite the newer text.
 	let settling = false;
@@ -261,14 +267,21 @@
 		if (!view || !conflict || leaving || settling) return;
 		settling = true;
 		try {
-			// Edits typed since the refusal go out first. Refused, they join the
-			// History entry the server keeps of this window's version.
-			await autosave.flush();
+			// Edits typed since the refusal go out first: refused, the server
+			// keeps them with this window's other refused versions (shown in
+			// History). If they could not be sent, nothing is loaded.
+			const delivered = await autosave.settle();
 			if (!view || !conflict || leaving) return;
+			notSent = !delivered;
+			if (!delivered) return;
 			markError = null;
 			// A second conflict must not replace the writer's own version with
 			// the newer one shown since.
-			kept ??= { bodyMd: storedText(view.state).text, title: titleValue };
+			kept ??= {
+				bodyMd: storedText(view.state).text,
+				title: titleValue,
+				titleEdited: saver.titleEdited(titleValue)
+			};
 			showServerText(view, conflict);
 		} finally {
 			settling = false;
@@ -281,7 +294,7 @@
 		const mine = kept;
 		kept = null;
 		markError = null;
-		titleValue = mine.title;
+		if (mine.titleEdited) titleValue = mine.title;
 		showNewerText(view, mine.bodyMd, historyCompartment);
 		saver.keepMine();
 		scheduleSave();
@@ -305,6 +318,7 @@
 
 	function keepMine() {
 		if (!conflict || leaving) return;
+		notSent = false;
 		// A title not changed here is not the writer's to keep: the other
 		// window's stands, so a rename made there is not undone.
 		const newer = conflict;
@@ -834,7 +848,7 @@
 		oncontextmenu={onPaneContextMenu}
 	>
 		{#if conflict}
-			<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} paused={leaving} />
+			<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} paused={leaving} />
 		{:else if kept}
 			<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
 		{/if}
@@ -891,7 +905,12 @@
 		>
 			<div class="editor" class:is-leaving={leaving} style={editorStyle}>
 				{#if conflict}
-					<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} paused={leaving} />
+					<ConflictBanner
+						onLoadNewer={loadNewer}
+						onKeepMine={keepMine}
+						{notSent}
+						paused={leaving}
+					/>
 				{:else if kept}
 					<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
 				{/if}

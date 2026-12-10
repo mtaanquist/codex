@@ -978,7 +978,11 @@ inline ad-hoc SVG in components.
   built on it. The refused versions themselves list first in
   `RevisionHistory` (its `refused` prop) under an `.r-sub` heading, "Not
   saved: changed in another window", and preview in `RevisionPreview` with
-  `refused: true`, which changes the banner title and restore endpoint. In the admin area a form result is a `.status-banner`:
+  `refused: true`, which changes the banner title and restore endpoint.
+  While the banner shows, the editor's autosave is held (`held` in
+  `autosave.ts`); "Load newer version" sends the waiting edits with
+  `settle()` and loads only if they were saved or refused, otherwise the
+  banner's `notSent` line asks the writer to try again. In the admin area a form result is a `.status-banner`:
   `.error` with `role="alert"` for a refusal, `.ok` (with a `.dot` and a
   `.v` line) with `role="status"` for a success, and `.warn` for a standing
   notice (a setting missing, files waiting to be copied). Do not inline

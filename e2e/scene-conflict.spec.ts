@@ -1,0 +1,145 @@
+import { expect, test, type Page } from '@playwright/test';
+import { gotoReady } from './navigate';
+import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+
+// A scene changed in another window while this one has edits: saves wait for
+// the writer's choice, and putting the edits back keeps the other window's
+// rename when the title was not changed here.
+
+async function newStory(page: Page, name: string) {
+	await gotoReady(page, '/');
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`${name}vale`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await expect(page).toHaveURL(/\/universes\//);
+	await gotoReady(page, '/');
+	await startStoryInUniverse(page, `${name}vale`);
+	await page.getByLabel('New story').fill(`${name} Book`);
+	await page.getByRole('button', { name: 'Create story' }).click();
+	await expect(page).toHaveURL(/\/stories\//);
+	await page.getByRole('button', { name: 'New chapter' }).click();
+	await page.getByRole('button', { name: 'New scene' }).click();
+	await expect(page).toHaveURL(/scene=/);
+}
+
+const isScenePut = (url: string, method: string) =>
+	url.includes('/api/scenes/') && method === 'PUT';
+const saved = (page: Page) =>
+	page.waitForResponse((r) => isScenePut(r.url(), r.request().method()) && r.ok());
+
+test('a conflict holds saves, and putting edits back keeps a rename made elsewhere', async ({
+	page
+}) => {
+	test.slow();
+	await newStory(page, `Quay ${Date.now()}`);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	let landed = saved(page);
+	await editor.click();
+	await page.keyboard.type('The ferry left at dawn.');
+	await landed;
+
+	// Another window renames the scene and adds a line.
+	const other = await page.context().newPage();
+	await gotoReady(other, page.url());
+	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
+	await expect(otherEditor).toContainText('The ferry left at dawn.');
+	landed = saved(other);
+	await other.locator('.editor-title-input').fill('Renamed elsewhere');
+	await otherEditor.click();
+	await other.keyboard.press('ControlOrMeta+Home');
+	await other.keyboard.type('Rain. ');
+	await landed;
+	await expect(async () => {
+		await gotoReady(other, page.url());
+		await expect(other.locator('.editor-title-input')).toHaveValue('Renamed elsewhere');
+		await expect(otherEditor).toContainText('Rain. The ferry');
+	}).toPass({ timeout: 15_000 });
+	await other.close();
+
+	const refused = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await editor.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' It was late.');
+	await refused;
+	await expect(page.getByText('This scene was changed in another window').first()).toBeVisible();
+
+	// More typing while the notice shows sends nothing: each save would only
+	// be refused again.
+	const puts: string[] = [];
+	page.on('request', (request) => {
+		if (isScenePut(request.url(), request.method())) puts.push(request.url());
+	});
+	await page.keyboard.type(' The gulls followed.');
+	await page.waitForTimeout(4000);
+	expect(puts).toEqual([]);
+
+	// Loading the newer version first sends those edits, which are refused
+	// and kept.
+	const sentFirst = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await page.getByRole('button', { name: 'Load newer version' }).click();
+	await sentFirst;
+	await expect(editor).toContainText('Rain. The ferry left at dawn.');
+	await expect(editor).not.toContainText('The gulls followed.');
+	await expect(page.locator('.editor-title-input')).toHaveValue('Renamed elsewhere');
+
+	// Putting the edits back brings the text back, but not the old title.
+	landed = saved(page);
+	await page.getByRole('button', { name: 'Put my edits back' }).click();
+	await landed;
+	await expect(editor).toContainText('It was late. The gulls followed.');
+	await expect(page.locator('.editor-title-input')).toHaveValue('Renamed elsewhere');
+	await expect(async () => {
+		await page.reload();
+		await expect(page.locator('.editor-title-input')).toHaveValue('Renamed elsewhere');
+		await expect(editor).toContainText('The gulls followed.');
+	}).toPass({ timeout: 15_000 });
+});
+
+test('edits that cannot be sent keep the newer version from loading', async ({ page }) => {
+	test.slow();
+	await newStory(page, `Wharf ${Date.now()}`);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	let landed = saved(page);
+	await editor.click();
+	await page.keyboard.type('The ferry left at dawn.');
+	await landed;
+
+	const other = await page.context().newPage();
+	await gotoReady(other, page.url());
+	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
+	await expect(otherEditor).toContainText('The ferry left at dawn.');
+	landed = saved(other);
+	await otherEditor.click();
+	await other.keyboard.press('ControlOrMeta+Home');
+	await other.keyboard.type('Rain. ');
+	await landed;
+	await other.close();
+
+	const refused = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await editor.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' It was late.');
+	await refused;
+
+	// The connection drops before the next edits can go out.
+	await page.route('**/api/scenes/**', (route) =>
+		route.request().method() === 'PUT' ? route.abort() : route.continue()
+	);
+	await page.keyboard.type(' The gulls followed.');
+	await page.getByRole('button', { name: 'Load newer version' }).click();
+	await expect(page.getByText('Your latest edits could not be sent.')).toBeVisible();
+	await expect(editor).toContainText('It was late. The gulls followed.');
+	await expect(page.getByRole('button', { name: 'Put my edits back' })).toHaveCount(0);
+
+	// Back online, the edits go out and the newer version loads.
+	await page.unroute('**/api/scenes/**');
+	await page.getByRole('button', { name: 'Load newer version' }).click();
+	await expect(editor).toContainText('Rain. The ferry left at dawn.');
+	await expect(page.getByRole('button', { name: 'Put my edits back' })).toBeVisible();
+});

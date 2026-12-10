@@ -27,6 +27,8 @@
 	let title = $state(note.title ?? '');
 	// The stored note, when a save was refused because it changed elsewhere.
 	let conflict = $state<NoteFields | null>(null);
+	// Set when edits typed since a refusal could not be sent (offline).
+	let notSent = $state(false);
 	// The writer's own version, held after they loaded the newer one.
 	let kept = $state<NoteFields | null>(null);
 	// svelte-ignore state_referenced_locally
@@ -38,6 +40,8 @@
 	});
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
+		// Each save would only be refused again until the writer chooses.
+		held: () => conflict !== null,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
 			if (!view) return;
@@ -62,10 +66,13 @@
 		if (!view || !conflict || settling) return;
 		settling = true;
 		try {
-			// Edits typed since the refusal go out first. Refused, they join the
-			// History entry the server keeps of this window's version.
-			await autosave.flush();
+			// Edits typed since the refusal go out first: refused, the server
+			// keeps them with this window's other refused versions (shown in
+			// History). If they could not be sent, nothing is loaded.
+			const delivered = await autosave.settle();
 			if (!view || !conflict) return;
+			notSent = !delivered;
+			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
 			// the newer one shown since.
 			kept ??= noteFields(title, view.state.doc.toString());
@@ -81,6 +88,7 @@
 
 	function keepMine() {
 		if (!conflict) return;
+		notSent = false;
 		saver.keepMine(conflict);
 		scheduleSave();
 		void autosave.flush();
@@ -127,7 +135,7 @@
 
 <div class="detail">
 	{#if conflict}
-		<ConflictBanner noun="note" onLoadNewer={loadNewer} onKeepMine={keepMine} />
+		<ConflictBanner noun="note" onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} />
 	{:else if kept}
 		<ConflictBanner noun="note" onPutBack={putBack} onDismiss={() => (kept = null)} />
 	{/if}

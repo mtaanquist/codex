@@ -103,8 +103,9 @@ export async function saveSceneBody(
 				entityType: 'scene',
 				entityId: sceneId,
 				bodyMd: save.bodyMd,
-				// Only a title this save changed; null leaves it out.
-				title: save.title === undefined ? null : save.title
+				// Only a title the save sent: null when it sent none, '' when it
+				// cleared the title.
+				title: save.title === undefined ? null : (save.title ?? '')
 			});
 			return {
 				ok: false as const,

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, eq } from 'drizzle-orm';
@@ -411,6 +412,75 @@ describe('saveEntity conflict check', () => {
 			.from(revisions)
 			.where(and(eq(revisions.entityId, ids[kind]), eq(revisions.label, 'Before restore')));
 		expect(befores).toHaveLength(1);
+	});
+
+	it('waits for a book in the trash before restoring its notes', async () => {
+		const kind = 'character';
+		await saveEntity(db, kind, ids[kind], ownerId, { ...opened(kind), bodyMd: 'Newer.', storyId });
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			...opened(kind),
+			bodyMd: 'Typed here.',
+			storyNotesMd: 'Notes typed here.',
+			baseHashes: [hashOf(opened(kind))],
+			storyId
+		});
+		const [kept] = await db.select().from(refusedEdits);
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		expect(await restoreRefusedEdit(db, ownerId, kept.id)).toMatchObject({
+			ok: false,
+			code: 'conflict',
+			reason: expect.stringContaining('in the trash')
+		});
+		// Nothing changed, and the version is still kept.
+		const [character] = await db.select().from(characters).where(eq(characters.id, ids[kind]));
+		expect(character.bodyMd).toBe('Newer.');
+		expect(await db.select().from(refusedEdits)).toHaveLength(1);
+
+		await db.update(stories).set({ deletedAt: null }).where(eq(stories.id, storyId));
+		expect(await restoreRefusedEdit(db, ownerId, kept.id)).toMatchObject({ ok: true });
+		const [notes] = await db
+			.select()
+			.from(characterStoryNotes)
+			.where(eq(characterStoryNotes.characterId, ids[kind]));
+		expect(notes.notesMd).toBe('Notes typed here.');
+	});
+
+	it('restores the rest when the book is gone for good', async () => {
+		const kind = 'place';
+		await saveEntity(db, kind, ids[kind], ownerId, { ...opened(kind), bodyMd: 'Newer.' });
+		await db.insert(refusedEdits).values({
+			ownerId,
+			entityType: 'place',
+			entityId: ids[kind],
+			bodyMd: 'Typed here.',
+			fields: {
+				name: 'Halden',
+				tags: [],
+				summaryMd: null,
+				storyNotes: { storyId: randomUUID(), storyTitle: 'Gone', notesMd: 'Lost book notes.' }
+			}
+		});
+		const [kept] = await db.select().from(refusedEdits);
+		expect(await restoreRefusedEdit(db, ownerId, kept.id)).toMatchObject({ ok: true });
+		const [place] = await db.select().from(places).where(eq(places.id, ids[kind]));
+		expect(place.bodyMd).toBe('Typed here.');
+	});
+
+	it('previews the stored details and relationships a refused save left alone', async () => {
+		const kind = 'character';
+		const details = [{ label: 'Age', value: '30' }];
+		await saveEntity(db, kind, ids[kind], ownerId, { ...opened(kind), details });
+		// No details in this save: the editor did not send them.
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			name: NAMES[kind],
+			tags: [],
+			summaryMd: null,
+			bodyMd: 'Typed here.',
+			baseHashes: ['stale']
+		});
+		const [kept] = await db.select().from(refusedEdits);
+		const preview = await getHistoryEntry(db, ownerId, kept.id, 'character', ids[kind]);
+		expect(preview?.snapshot).toMatchObject({ details, relationships: [] });
 	});
 
 	it('keeps the replaced story notes in History when the writer keeps their own', async () => {

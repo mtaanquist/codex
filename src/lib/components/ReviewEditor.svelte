@@ -137,6 +137,8 @@
 
 	// Set when a save was refused because the scene changed elsewhere.
 	let conflict = $state<SceneConflict | null>(null);
+	// Set when edits typed since a refusal could not be sent (offline).
+	let notSent = $state(false);
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
 	// The texts of the latest saves, by fingerprint, so a change the server made
@@ -151,6 +153,8 @@
 	}
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
+		// Each save would only be refused again until the writer chooses.
+		held: () => conflict !== null,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
 			if (!view) return;
@@ -171,17 +175,20 @@
 	// The writer's own text, held after they loaded the newer version.
 	let kept = $state<string | null>(null);
 
-	// Swap in the newer text. The edits made here are held, to put back, and
-	// the server kept them in History when it refused them.
+	// Swap in the newer text. The edits made here are held, to put back; the
+	// server kept them when it refused them (refused-edits, shown in History).
 	let settling = false;
 	async function loadNewer() {
 		if (!view || !conflict || paused || settling) return;
 		settling = true;
 		try {
-			// Edits typed since the refusal go out first. Refused, they join the
-			// History entry the server keeps of this window's version.
-			await autosave.flush();
+			// Edits typed since the refusal go out first: refused, the server
+			// keeps them with this window's other refused versions (shown in
+			// History). If they could not be sent, nothing is loaded.
+			const delivered = await autosave.settle();
 			if (!view || !conflict || paused) return;
+			notSent = !delivered;
+			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
 			// the newer one shown since.
 			kept ??= view.state.doc.toString();
@@ -209,6 +216,7 @@
 
 	function keepMine() {
 		if (!conflict || paused) return;
+		notSent = false;
 		heldBodies.add(textHash(conflict.bodyMd));
 		saver.keepMine(conflict.bodyMd);
 		void autosave.flush();
@@ -642,7 +650,7 @@
 	<div class="editor-scroll review-scroll">
 		<div class="review-doc" bind:this={docEl}>
 			{#if conflict}
-				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} />
+				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} />
 			{:else if kept !== null}
 				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
 			{/if}
