@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { entityFields, entityFieldsText, noteFields, noteFieldsText } from './record-fields';
+import {
+	entityFields,
+	entityFieldsText,
+	keptFields,
+	noteFields,
+	noteFieldsText
+} from './record-fields';
 
 describe('record fields', () => {
 	it('tidies a note as the server stores it', () => {
@@ -40,5 +46,57 @@ describe('record fields', () => {
 		expect(entityFieldsText({ ...base, details: [{ value: '1', label: 'a' } as never] })).toBe(
 			entityFieldsText({ ...base, details: [{ label: 'a', value: '1' }] })
 		);
+	});
+});
+
+describe('keptFields', () => {
+	const entry = (over: Partial<Parameters<typeof entityFields>[0]> = {}) =>
+		entityFields({
+			name: 'Alice',
+			tags: ['Al'],
+			summaryMd: 'A smith.',
+			bodyMd: 'Body.',
+			details: [{ label: 'Age', value: '40' }],
+			categoryId: 'c1',
+			storyNotesMd: 'Notes.',
+			...over
+		});
+
+	it('keeps the fields changed here and takes the rest from the stored version', () => {
+		const lastSaved = entry();
+		const mine = entry({ bodyMd: 'Body, edited here.' });
+		const stored = entry({
+			name: 'Alicia',
+			tags: ['Al', 'Ally'],
+			summaryMd: 'A smith, renamed elsewhere.',
+			details: [{ label: 'Age', value: '41' }],
+			categoryId: 'c2',
+			storyNotesMd: 'Notes from elsewhere.'
+		});
+		expect(keptFields(mine, lastSaved, stored)).toEqual({
+			...stored,
+			bodyMd: 'Body, edited here.'
+		});
+	});
+
+	it('keeps a field changed in both windows as it is here', () => {
+		const lastSaved = entry();
+		const mine = entry({ name: 'Ali', summaryMd: 'Mine.' });
+		const stored = entry({ name: 'Alicia', summaryMd: 'Theirs.' });
+		expect(keptFields(mine, lastSaved, stored)).toEqual(mine);
+	});
+
+	it('compares details by label and value, whatever their key order', () => {
+		const lastSaved = entry();
+		const mine = { ...entry(), details: [{ value: '40', label: 'Age' }] };
+		const stored = entry({ details: [{ label: 'Age', value: '41' }] });
+		expect(keptFields(mine, lastSaved, stored).details).toEqual([{ label: 'Age', value: '41' }]);
+	});
+
+	it('works on a note title and text', () => {
+		const lastSaved = noteFields('Plan', 'Old.');
+		const mine = noteFields('Plan', 'Mine.');
+		const stored = noteFields('Renamed', 'Theirs.');
+		expect(keptFields(mine, lastSaved, stored)).toEqual(noteFields('Renamed', 'Mine.'));
 	});
 });

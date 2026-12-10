@@ -3,6 +3,7 @@ import {
 	ConflictSaveError,
 	createAutosave,
 	keepaliveFits,
+	RetryConflictError,
 	saveFailure,
 	UnretryableSaveError,
 	type SaveStatus
@@ -379,6 +380,40 @@ describe('held saves (a conflict showing)', () => {
 		await tick();
 		calls[2].reject(new ConflictSaveError('changed elsewhere'));
 		expect(await settling).toBe(true);
+	});
+
+	it('says why settle could not deliver', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => true });
+		autosave.schedule();
+		let settling = autosave.settle();
+		await tick();
+		calls[0].reject(new Error('offline'));
+		expect(await settling).toBe(false);
+		expect(autosave.notSentReason()).toBe('offline');
+		settling = autosave.settle();
+		await tick();
+		calls[1].reject(new RetryConflictError('no stored version'));
+		expect(await settling).toBe(false);
+		expect(autosave.notSentReason()).toBe('retry');
+	});
+
+	it('settle also sends an edit made while its save was out', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => true });
+		autosave.schedule();
+		const settling = autosave.settle();
+		await tick();
+		expect(calls).toHaveLength(1);
+		// The writer types while the first save is on its way.
+		autosave.schedule();
+		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		await tick();
+		await tick();
+		expect(calls).toHaveLength(2);
+		calls[1].reject(new ConflictSaveError('changed elsewhere'));
+		expect(await settling).toBe(true);
+		expect(calls).toHaveLength(2);
 	});
 });
 

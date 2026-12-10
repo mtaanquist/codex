@@ -40,7 +40,8 @@
 		mergeScenes as mergeScenesAction,
 		persistProposalState,
 		SAVE_FAILED,
-		splitScene as splitSceneAction
+		splitScene as splitSceneAction,
+		unsavedOnLeave
 	} from '#lib/scene-actions';
 	import EditorToolbar from '#lib/components/EditorToolbar.svelte';
 	import EntityCard from '#lib/components/EntityCard.svelte';
@@ -224,16 +225,18 @@
 			queuedNavigation = target;
 			return;
 		}
-		if (!openEditors().some((editor) => editor.isDirty()) && !uploading()) return;
+		// An editor held on a conflict is left to its own guard, which asks
+		// whether to leave the edits in History.
+		if (!unsavedOnLeave(openEditors()) && !uploading()) return;
 		nav.cancel();
 		if (uploading() && !confirm(LEAVE_UPLOADING)) return;
 		heldNavigation = target;
 		void pauseTypingWhile(async () => {
-			const saved = await flushEditors();
+			await flushEditors();
 			const { url, delta, refresh } = heldNavigation ?? target;
 			heldNavigation = null;
 			if (destroyed) return;
-			if (!saved && !confirm(LEAVE_UNSAVED)) return;
+			if (unsavedOnLeave(openEditors()) && !confirm(LEAVE_UNSAVED)) return;
 			// Back and Forward move through history rather than adding to it.
 			// Stay paused until the move starts; if it never does (the entry
 			// is gone), stop waiting and drop the exemption.
@@ -931,6 +934,7 @@
 				getView: () => EditorView | undefined;
 				flushSave: () => Promise<void>;
 				isDirty: () => boolean;
+				holdsConflict: () => boolean;
 				isUploading: () => boolean;
 		  }
 		| undefined

@@ -3,9 +3,9 @@
 	import { EditorView } from '@codemirror/view';
 	import { EditorState } from '@codemirror/state';
 	import { proseExtensions } from '#lib/editor';
-	import { createAutosave, type SaveStatus } from '#lib/autosave';
+	import { createAutosave, type NotSent, type SaveStatus } from '#lib/autosave';
 	import { createRecordSaver } from '#lib/record-saver';
-	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
+	import { keptFields, noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
 
@@ -28,7 +28,7 @@
 	// The stored note, when a save was refused because it changed elsewhere.
 	let conflict = $state<NoteFields | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
-	let notSent = $state(false);
+	let notSent = $state<NotSent>(false);
 	// The writer's own version, held after they loaded the newer one.
 	let kept = $state<NoteFields | null>(null);
 	// svelte-ignore state_referenced_locally
@@ -54,11 +54,12 @@
 		}
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('note', () => conflict !== null || kept !== null);
+	guardConflictLeaving('note', () => conflict !== null || kept !== null, autosave.settle);
 
 	function show(fields: NoteFields) {
 		title = fields.title ?? '';
-		view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
+		if (view && view.state.doc.toString() !== fields.bodyMd)
+			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
 	}
 
 	let settling = false;
@@ -71,7 +72,7 @@
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
 			if (!view || !conflict) return;
-			notSent = !delivered;
+			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
 			// the newer one shown since.
@@ -89,6 +90,10 @@
 	function keepMine() {
 		if (!conflict) return;
 		notSent = false;
+		// A field not changed here is not the writer's to keep: the other
+		// window's stands, so a rename made there is not undone.
+		if (view)
+			show(keptFields(noteFields(title, view.state.doc.toString()), saver.saved(), conflict));
 		saver.keepMine(conflict);
 		scheduleSave();
 		void autosave.flush();

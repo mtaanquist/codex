@@ -26,7 +26,7 @@
 		setReviewMarksOn,
 		type ReviewMarksHandle
 	} from '#lib/editor-review-marks';
-	import { createAutosave, type SaveStatus } from '#lib/autosave';
+	import { createAutosave, type NotSent, type SaveStatus } from '#lib/autosave';
 	import { createSceneSaver, MAX_BASE_HASHES, type SceneConflict } from '#lib/scene-saver';
 	import { textHash } from '#lib/text-hash';
 	import { showsText, storedOffset, toLf } from '#lib/line-endings';
@@ -138,7 +138,7 @@
 	// Set when a save was refused because the scene changed elsewhere.
 	let conflict = $state<SceneConflict | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
-	let notSent = $state(false);
+	let notSent = $state<NotSent>(false);
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
 	// The texts of the latest saves, by fingerprint, so a change the server made
@@ -187,7 +187,7 @@
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
 			if (!view || !conflict || paused) return;
-			notSent = !delivered;
+			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
 			// the newer one shown since.
@@ -226,7 +226,7 @@
 	const scheduleSave = () => {
 		if (!syncingFromServer) autosave.schedule();
 	};
-	guardConflictLeaving('scene', () => conflict !== null || kept !== null);
+	guardConflictLeaving('scene', () => conflict !== null || kept !== null, autosave.settle);
 
 	// Same contract as SceneEditor's, so the page can land pending saves before
 	// an action that reads the stored text.

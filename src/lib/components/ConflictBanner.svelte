@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
+	import type { NotSent } from '#lib/autosave';
 
 	// Shown in an editor when its save was refused because what it edits
 	// changed somewhere else since this editor loaded it. paused: the page is
@@ -23,7 +24,7 @@
 		onPutBack?: () => void;
 		onDismiss?: () => void;
 		paused?: boolean;
-		notSent?: boolean;
+		notSent?: NotSent;
 	} = $props();
 </script>
 
@@ -52,10 +53,14 @@
 				Your latest edits here are not saved yet. Load the newer version, or keep yours. Keeping
 				yours puts the newer version in History.
 			</div>
-			{#if notSent}
+			{#if notSent === 'offline'}
 				<div class="revision-banner-sub">
 					Your latest edits could not be sent. Check your connection, then select "Load newer
 					version" again.
+				</div>
+			{:else if notSent === 'retry'}
+				<div class="revision-banner-sub">
+					Your latest edits were not saved yet. Select "Load newer version" again in a moment.
 				</div>
 			{/if}
 		</div>

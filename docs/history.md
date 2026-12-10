@@ -10,6 +10,31 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Conflict handling, staging review round 1 (2026-12-10,
+`fix/v4-3-x-r1-writer`, #2442-#2447, #2453). Leaving a scene held on a conflict asked
+twice (the browser's "lose them" confirm and the app's "Leave your edits in
+History?"); the story page now leaves an editor held on a conflict to its own
+guard (`unsavedOnLeave`, `holdsConflict`). That guard first sends the edits
+typed since the refusal (settle, held or not) and only says they stay in
+History when the server has them; when they could not be sent it asks
+whether to leave without them, so a failed teardown save cannot lose them
+behind a reassuring prompt (#2442, after review). `settle()` goes round again while edits keep
+arriving, so text typed while "Load newer version" sends the edits is sent
+too, rather than kept only in the held copy and dropped by `discard()`; this
+fixes all four editors in one place instead of blocking typing in each. The
+record saver now retries a 409 with no stored version, and a refusal of a
+save sent before the base moved (an accept or the writer's choice), instead
+of failing unretryably with no notice; its rebase clears a notice the accept
+itself caused, but only when the refusal reported the accepted version, so a
+real conflict (story notes changed elsewhere) stays. These retryable refusals
+get their own notice wording rather than the offline one. "Keep mine" in the
+note and entry editors works field by field (`keptFields`): each field not
+changed here keeps the stored value, so the other window's rename, aliases,
+details or notes are not undone (#2453), and a name taken from the other
+window does not offer the rename sweep. Help
+names the cap of 20 refused versions per item. Where refused versions sit on
+the History timeline is left as a question (#2448).
+
 Provider link confirm hardening (2026-12-10, `fix/v4-3-x-r1-auth`, staging
 review round 1). The confirm step's five-answer cap now holds under parallel
 posts: each answer is counted on the `oidc_link` row before it is checked
