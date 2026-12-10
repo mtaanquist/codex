@@ -352,8 +352,11 @@ test('a limit whose save fails while the list changes is not sent again', async 
 			page.getByRole('status').filter({ hasText: 'the content limits you changed were not saved' })
 		).toBeVisible();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
+		// A "Saved." from an earlier save shows again as soon as this one is sent,
+		// and a reload before it answers would cut it off, so wait for its answer.
+		const tenseSaved = page.waitForResponse(/\?\/saveAssistantPreferences$/);
 		await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('present');
-		await expect(page.getByRole('status').filter({ hasText: 'Saved.' }).first()).toBeVisible();
+		expect((await (await tenseSaved).json()).type).toBe('success');
 		await page.reload();
 		await expect(page.getByRole('combobox', { name })).toHaveValue('');
 		await expect(page.getByRole('combobox', { name: 'Tense', exact: true })).toHaveValue('present');
@@ -512,6 +515,11 @@ for (const failFirst of [false, true]) {
 			await page.getByRole('combobox', { name: 'Tense', exact: true }).selectOption('past');
 			const sent = await next;
 			expect(sent.postData() ?? '').not.toContain('changedLimits');
+			// The first save's "Saved." shows again as soon as this one is sent, so
+			// it does not say this one landed. A reload before it answers would cut
+			// it off.
+			const answer = await sent.response();
+			expect((await answer!.json()).type).toBe('success');
 			await expect(page.getByRole('status').filter({ hasText: 'Saved.' }).first()).toBeVisible();
 			await page.unrouteAll({ behavior: 'wait' });
 			await page.reload();

@@ -10,6 +10,17 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Flaky content-limit e2e (2026-12-10, `fix/flaky-content-limit-e2e`, #2392).
+"A limit whose save fails during a refresh with a new list is not sent again"
+waited for a "Saved." status, then reloaded. After the failed limit save, the
+next save clears the failure as soon as it is sent, so the form's earlier
+"Saved." shows again before that save answers; the reload then cut it off and
+the tense stayed on the old value. Reproduced locally (about 1 in 6 runs). The
+test now waits for the save's own answer before reloading, and so does the
+earlier "save fails" test, which had the same wait. Not an app bug: the save
+lands whenever it is let finish. A save in flight still shows the last
+"Saved." meanwhile, which is how every autosave form behaves.
+
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
 `staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,
