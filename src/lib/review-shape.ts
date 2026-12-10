@@ -43,6 +43,12 @@ export function parsePatternScope(value: unknown): PatternScope | undefined {
 	return value === 'chapter' || value === 'book' ? value : undefined;
 }
 
+// A pattern note opens with "Pattern note (<the pattern>):", as the pattern
+// pass and leave_pattern_note write it; emphasis around the label is allowed.
+export function isPatternNote(body: string): boolean {
+	return /^[\s*_]*pattern note\b/i.test(body);
+}
+
 // The sparing general pass, or any pass with the prose category.
 export function coversProse(categories: ReviewCategory[]): boolean {
 	return categories.length === 0 || categories.includes('prose');

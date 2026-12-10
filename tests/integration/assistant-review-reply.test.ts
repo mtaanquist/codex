@@ -40,6 +40,7 @@ const {
 	decideSuggestion,
 	ensureReviewer,
 	ensureSuggestionThread,
+	listSuggestions,
 	listThreads,
 	MAX_COMMENT_LENGTH,
 	suggestionStamp,
@@ -1599,6 +1600,9 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 				stagedForCommentId: askedId
 			}
 		]);
+		// Marked for the guided pass, which puts it after the note's own edits.
+		const [listed] = await listSuggestions(db, storyId);
+		expect(listed.askedFor).toBe(true);
 	});
 
 	it('refuses an edit outside the thread scene', async () => {
@@ -1879,6 +1883,43 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 				.orderBy(reviewComments.createdAt)
 		).map((r) => r.body);
 		expect(bodies.at(-1)).toBe(
+			'I staged a suggested edit for you:\n- "lazy" to "idle" (waiting for the author)'
+		);
+	});
+
+	it('announces edits a failed attempt staged when the retry finds the spend cap reached', async () => {
+		await configure();
+		await saveAccountLlmConfig(db, authorId, { spendCapUsd: 1 });
+		const { threadId } = await noteWithRequest();
+		const jobId = randomUUID();
+		const input = { userId: authorId, storyId, threadId, jobId };
+		await expect(
+			answerReviewThread(db, input, {
+				provider: stagesThenFails('lazy', 'idle', new Error('connection reset')),
+				http: noHttp
+			})
+		).rejects.toThrow();
+		// The retry starts with the job's spend already at the cap.
+		await db
+			.insert(assistantJobSpend)
+			.values({ jobId, userId: authorId, spentUsd: 1 })
+			.onConflictDoUpdate({ target: assistantJobSpend.jobId, set: { spentUsd: 1 } });
+		const refuse: Provider = {
+			...recordingProvider([]).provider,
+			async respond() {
+				throw new Error('should not be asked');
+			}
+		};
+		expect(await answerReviewThread(db, input, { provider: refuse, http: noHttp })).toEqual({
+			outcome: 'replied'
+		});
+		const [reply] = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.assistant, true))
+			.orderBy(desc(reviewComments.createdAt))
+			.limit(1);
+		expect(reply.body).toBe(
 			'I staged a suggested edit for you:\n- "lazy" to "idle" (waiting for the author)'
 		);
 	});

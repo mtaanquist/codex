@@ -333,11 +333,13 @@ export async function answerReviewThread(
 		...(meter.spentEstimated ? { spentEstimated: true } : {}),
 		...(revised ? { revised: true } : {})
 	});
-	if (meter.capReached) return capped();
 	// Whether the edit was reworded for this question, also by an earlier
 	// attempt of the job: a revision records the comment it answers.
 	const editId = turn.toolScope?.suggestionId;
 	const revised = async () => (editId ? (await revisedFor(db, editId)) === answers : false);
+	// A retry that starts at the cap still announces what an earlier attempt
+	// staged.
+	if (meter.capReached) return (await announceStaged()) ?? capped(await revised());
 	let content: string;
 	try {
 		content = await complete(db, { ...turn, meter, signal: input.signal }, deps);

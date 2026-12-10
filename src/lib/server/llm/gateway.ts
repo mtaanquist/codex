@@ -153,31 +153,46 @@ const CONTEXT_NUDGE =
 // provider blocks (raw) is resent as those blocks instead, and they hold the
 // text, the calls, and any thinking or earlier search results, so they are what
 // is counted.
-// What one image costs in prompt tokens, counted high: Claude bills about
+// What one image costs in prompt tokens, counted high. Claude bills about
 // width times height over 750, and current models keep up to about 4,800
-// tokens' worth of a large image (a 2560 px long edge); other providers land
-// at or under that. An image of unknown size counts the most.
+// tokens' worth of a large image (a 2560 px long edge). Other endpoints may
+// not scale an image down at all: a Qwen-VL style local model spends about
+// one token per 28 x 28 pixel patch, some 8,400 for a 2560 x 2560 image, so
+// they get the same rate with no ceiling. An image of unknown size counts as a
+// 2560 px square, the size uploads are shrunk to.
 const MAX_IMAGE_TOKENS = 4_800;
 
-function imageTokens(image: ImagePart): number {
-	if (!image.width || !image.height) return MAX_IMAGE_TOKENS;
-	return Math.min(MAX_IMAGE_TOKENS, Math.ceil((image.width * image.height) / 750));
+export function imageTokens(image: ImagePart, claude: boolean): number {
+	const tokens = Math.ceil(((image.width || 2560) * (image.height || 2560)) / 750);
+	return claude ? Math.min(MAX_IMAGE_TOKENS, tokens) : tokens;
 }
 
 // The most images one turn hands the model. Past 20 images in a request Claude
 // takes none over 2000 px a side, so the turn stops attaching them instead.
 const MAX_IMAGES_PER_TURN = 20;
+// The most base64 image data one turn attaches. Every round of the agent loop
+// resends the whole conversation, so each request carries every image attached
+// so far: this total is what the largest request holds. It stays well under the
+// request size limits hosted endpoints enforce (32 MB on Claude), leaving room
+// for the text.
+export const MAX_IMAGE_BYTES_PER_TURN = 20_000_000;
 
-// A 400 or 422 from an OpenAI-compatible endpoint on a request that carried
-// images: some (Mistral-style templates) refuse a user message after tool
+// A request the endpoint turned away because of the images it carried: a 413
+// (too large) from any endpoint, or a 400 or 422 from an OpenAI-compatible one,
+// since some (Mistral-style templates) refuse a user message after tool
 // messages, or any image at all.
-function refusedImages(err: unknown): boolean {
-	return err instanceof Error && /^Endpoint returned (400|422)\b/.test(err.message);
+function refusedImages(err: unknown, claude: boolean): boolean {
+	if (!(err instanceof Error)) return false;
+	return (claude ? /^Endpoint returned 413\b/ : /^Endpoint returned (400|413|422)\b/).test(
+		err.message
+	);
 }
 
 const IMAGES_REFUSED_NOTE =
 	'(The endpoint did not accept the image, so it is not attached. Go by the caption and description.)';
 const IMAGES_CAPPED_NOTE = `(This turn already holds ${MAX_IMAGES_PER_TURN} images, so this one is not attached. Go by the caption and description.)`;
+const IMAGES_TOO_LARGE_NOTE =
+	'(The images already attached this turn are as much as one request can carry, so this one is not attached. Go by the caption and description.)';
 
 // Takes the images off every message that has them, leaving a note in place.
 function withoutImages(messages: ChatMessage[]): void {
@@ -188,22 +203,26 @@ function withoutImages(messages: ChatMessage[]): void {
 	}
 }
 
-function messageTokens(message: ChatMessage, count = estimateTokens): number {
+function messageTokens(message: ChatMessage, count = estimateTokens, claude = false): number {
 	if (message.raw !== undefined) {
 		return count(JSON.stringify(message.raw)) + MESSAGE_OVERHEAD_TOKENS;
 	}
 	let tokens =
 		count(message.content) +
 		MESSAGE_OVERHEAD_TOKENS +
-		(message.images ?? []).reduce((sum, image) => sum + imageTokens(image), 0);
+		(message.images ?? []).reduce((sum, image) => sum + imageTokens(image, claude), 0);
 	for (const call of message.toolCalls ?? []) {
 		tokens += count(call.name) + count(call.arguments);
 	}
 	return tokens;
 }
 
-function conversationTokens(messages: ChatMessage[], count = estimateTokens): number {
-	return messages.reduce((sum, message) => sum + messageTokens(message, count), 0);
+function conversationTokens(
+	messages: ChatMessage[],
+	count = estimateTokens,
+	claude = false
+): number {
+	return messages.reduce((sum, message) => sum + messageTokens(message, count, claude), 0);
 }
 
 // What a request's prompt could be billed as at most, for the spend cap: the
@@ -211,10 +230,12 @@ function conversationTokens(messages: ChatMessage[], count = estimateTokens): nu
 // cap check uses, drafting's own included.
 export function ceilingPromptTokens(
 	messages: ChatMessage[],
-	tools?: CompletionRequest['tools']
+	tools?: CompletionRequest['tools'],
+	claude = false
 ): number {
 	return (
-		conversationTokens(messages, ceilingTokens) + (tools ? ceilingTokens(JSON.stringify(tools)) : 0)
+		conversationTokens(messages, ceilingTokens, claude) +
+		(tools ? ceilingTokens(JSON.stringify(tools)) : 0)
 	);
 }
 
@@ -390,7 +411,7 @@ type CappedRequest = Pick<CompletionRequest, 'messages' | 'maxTokens' | 'tools'>
 
 function ceilingUsage(p: Prepared, request: CappedRequest): TokenUsage {
 	return capCeilingUsage(
-		ceilingPromptTokens(request.messages, request.tools),
+		ceilingPromptTokens(request.messages, request.tools, p.claude),
 		request.maxTokens,
 		p
 	);
@@ -772,7 +793,7 @@ function recordUsage(
 	req.meter?.record(p.model, usage, p.price, p.providerId);
 	const search =
 		p.webSearch && usage?.webSearchRequests
-			? searchAllowanceFields(ceilingPromptTokens(messages, p.tools), maxTokens, usage)
+			? searchAllowanceFields(ceilingPromptTokens(messages, p.tools, p.claude), maxTokens, usage)
 			: undefined;
 	if (search) {
 		logEvent(search.overAllowance ? 'warn' : 'info', 'assistant.usage.search', {
@@ -790,7 +811,9 @@ function recordUsage(
 		usage,
 		// Only worth the pass over the messages when there is a reported count to
 		// compare it against (see ./usage).
-		estimatedPromptTokens: usage?.promptTokens ? conversationTokens(messages) : undefined
+		estimatedPromptTokens: usage?.promptTokens
+			? conversationTokens(messages, estimateTokens, p.claude)
+			: undefined
 	});
 }
 
@@ -864,7 +887,7 @@ async function agentLoop(
 	const usableWindow = p.contextWindow
 		? Math.floor(p.contextWindow * (1 - CONTEXT_SAFETY_MARGIN))
 		: undefined;
-	let estimated = conversationTokens(messages);
+	let estimated = conversationTokens(messages, estimateTokens, p.claude);
 	let calls = 0;
 	// Set once the model asked for a call past the budget. Reaching the budget
 	// exactly is not enough: the next round still offers the tools, so a model
@@ -879,12 +902,14 @@ async function agentLoop(
 	// Both start over once a round ends in tool calls.
 	let pausedText = '';
 	let pauses = 0;
-	// Images attached so far this turn, and whether the endpoint refused them.
+	// Images attached so far this turn, their base64 size, and whether the
+	// endpoint refused them.
 	let imagesSent = 0;
+	let imageBytes = 0;
 	let imagesRefused = false;
 	const push = (message: ChatMessage) => {
 		messages.push(message);
-		estimated += messageTokens(message);
+		estimated += messageTokens(message, estimateTokens, p.claude);
 	};
 	for (;;) {
 		const outOfContext = usableWindow !== undefined && estimated + roundTokens > usableWindow;
@@ -933,13 +958,13 @@ async function agentLoop(
 			usableWindow !== undefined
 				? Math.max(roundTokens, Math.min(roundTokens * 2, usableWindow - estimated))
 				: roundTokens * 2;
-		// An OpenAI-compatible endpoint that refuses a round carrying images
-		// gets it once more without them, and no images for the rest of the turn.
+		// An endpoint that refuses a round carrying images gets it once more
+		// without them, and no images for the rest of the turn.
 		const firstRound = async () => {
 			try {
 				return await round(roundTokens);
 			} catch (err) {
-				if (p.claude || imagesSent === 0 || imagesRefused || !refusedImages(err)) throw err;
+				if (imagesSent === 0 || imagesRefused || !refusedImages(err, p.claude)) throw err;
 				imagesRefused = true;
 				logEvent('info', 'assistant.images_refused', { userId: req.userId, model: p.model });
 				withoutImages(messages);
@@ -1006,9 +1031,12 @@ async function agentLoop(
 			if (outcome.image) {
 				if (imagesRefused) content += `\n${IMAGES_REFUSED_NOTE}`;
 				else if (imagesSent >= MAX_IMAGES_PER_TURN) content += `\n${IMAGES_CAPPED_NOTE}`;
-				else {
+				else if (imageBytes + outcome.image.data.length > MAX_IMAGE_BYTES_PER_TURN) {
+					content += `\n${IMAGES_TOO_LARGE_NOTE}`;
+				} else {
 					images = [outcome.image];
 					imagesSent += 1;
+					imageBytes += outcome.image.data.length;
 				}
 			}
 			push({ role: 'tool', content, toolCallId: call.id, ...(images ? { images } : {}) });

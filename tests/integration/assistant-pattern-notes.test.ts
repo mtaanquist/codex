@@ -563,6 +563,23 @@ describe('rereadPatternEdit', () => {
 		});
 	});
 
+	it('does not re-read an edit linked to a note that is not a pattern note', async () => {
+		const { threadId, suggestionId } = await acceptedEdit();
+		// A plain note an app left and linked an edit to (patternNoteId takes any
+		// note of the app's own).
+		await pool.query(
+			`update review_comments set assistant = false, client_name = 'Writing Desk',
+			 client_host = 'app.example', body_md = 'Could the ford scene be tighter?'
+			 where thread_id = $1`,
+			[threadId]
+		);
+		const { provider, seen } = scripted([{ content: 'done' }]);
+		expect(await rereadPatternEdit(db, { userId, suggestionId }, { provider })).toEqual({
+			skipped: 'done'
+		});
+		expect(seen).toHaveLength(0);
+	});
+
 	it('does not re-read under a note a person opened', async () => {
 		const { threadId, suggestionId } = await acceptedEdit();
 		await pool.query(

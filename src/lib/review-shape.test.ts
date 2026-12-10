@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	COPYEDIT_CATEGORIES,
 	isFullReview,
+	isPatternNote,
 	parseCategories,
 	REVIEW_CATEGORIES,
 	splitQuery
@@ -92,5 +93,15 @@ describe('splitQuery', () => {
 		]) {
 			expect(splitQuery(body)).toEqual({ source: null, text: body });
 		}
+	});
+});
+
+describe('isPatternNote', () => {
+	it('knows a pattern note by its label', () => {
+		expect(isPatternNote('Pattern note (epithets): x')).toBe(true);
+		expect(isPatternNote('**Pattern note (epithets):** x')).toBe(true);
+		expect(isPatternNote('pattern note: x')).toBe(true);
+		expect(isPatternNote('Could the ford scene be tighter?')).toBe(false);
+		expect(isPatternNote('A pattern note (epithets): not at the start')).toBe(false);
 	});
 });

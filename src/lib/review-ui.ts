@@ -544,6 +544,7 @@ export function patternEdits<
 		sceneId: string;
 		patternThreadId: string | null;
 		followsId: string | null;
+		askedFor?: boolean;
 		createdAt: Date | string;
 		anchor: { start: number; end: number } | null;
 		position?: number | null;
@@ -553,12 +554,16 @@ export function patternEdits<
 	const sceneRank = (s: S) => rank.get(s.sceneId) ?? sceneOrder.length;
 	const time = (s: S) => new Date(s.createdAt).getTime();
 	const at = (s: S) => s.anchor?.start ?? s.position ?? Number.MAX_SAFE_INTEGER;
+	// Follow-ups and edits the writer asked for in a discussion arrive while a
+	// pass runs, so they go after the note's own edits, oldest first: the pass
+	// only moves forward.
+	const late = (s: S) => s.followsId !== null || s.askedFor === true;
 	return suggestions
 		.filter((s) => s.patternThreadId === threadId)
 		.sort((a, b) => {
-			const followUp = Number(a.followsId !== null) - Number(b.followsId !== null);
-			if (followUp !== 0) return followUp;
-			if (a.followsId !== null) return time(a) - time(b) || a.id.localeCompare(b.id);
+			const order = Number(late(a)) - Number(late(b));
+			if (order !== 0) return order;
+			if (late(a)) return time(a) - time(b) || a.id.localeCompare(b.id);
 			return sceneRank(a) - sceneRank(b) || at(a) - at(b);
 		});
 }
@@ -570,6 +575,7 @@ export function patternQueue<
 		sceneId: string;
 		patternThreadId: string | null;
 		followsId: string | null;
+		askedFor?: boolean;
 		createdAt: Date | string;
 		status: string;
 		anchor: { start: number; end: number } | null;
