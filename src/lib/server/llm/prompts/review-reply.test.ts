@@ -340,5 +340,18 @@ describe('staging new edits from a thread reply (#2402)', () => {
 		expect(message).toContain('- remove "lazy" (the author accepted it)');
 		expect(message).toContain('- "dog" to "hound" (the author rejected it)');
 		expect(message).not.toContain('suggest_edit');
+		expect(message).toContain('Do not stage them or any others again');
+	});
+
+	it('still offers new edits beside the ones staged for an earlier question', () => {
+		const message = buildReviewReplyMessage({
+			...base,
+			newEdits: { sceneId: 's1', max: 3 },
+			staged: [{ original: 'quick', replacement: 'swift', status: 'pending' }]
+		});
+		expect(message).toContain('- "quick" to "swift" (waiting for the author)');
+		expect(message).toContain('Do not stage them again;');
+		expect(message).not.toContain('or any others');
+		expect(message).toContain('stage each with suggest_edit (scene id s1)');
 	});
 });

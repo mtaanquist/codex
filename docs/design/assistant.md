@@ -227,7 +227,15 @@ this. They exist now and are inert (`{}`) in v1.
   role's tuning, the endpoint, the key, prices and context windows stay the
   account's. Both levels are set from an Assistant section on the universe's
   and the story's settings (`ScopeModels.svelte`), shown once the Assistant
-  is set up; the mute stays per story.
+  is set up; the mute stays per story. A provider switch clears these picks
+  and the model each chat picked with the composer's model chip
+  (`assistant_chats.settings.model`, in every chat, also those in the
+  trash), since they name the old provider's models; the account page lists
+  the chat picks of live stories and universes (`chatChosenModels`, at most
+  50) beside the scope picks, and asks before a switch when it lists any.
+  The chip's effort row saves only the effort (`PATCH { effort }`, merged
+  into the stored settings), so a stale tab cannot put back an old model
+  (#2511).
 
 Configuration lives in the account settings (a new Assistant section) and,
 for the per-story pieces, in story settings next to the existing editor
@@ -1965,6 +1973,13 @@ Exceptions to "one toolbox for both", each with its reason:
   under discussion. The same split as `revised_for_comment_id` (#2347).
   So edits an app stages after a question under an edit show in their own
   place in the list, not under that edit (#2437).
+- `leave_pattern_note` over MCP adds the label "Pattern note: " to a note
+  that does not open with it; in the app the note is kept as the model wrote
+  it. The label is what marks an app's note as a pattern note, for the
+  re-read after an accept and for a retry extending the same note, and no
+  column records how a note was opened. The Assistant's label may be in the
+  story's language, so its notes are not relabelled, and the re-read does
+  not check them.
 - A queries-only review offers no edit or proposal tools in the app
   (`withoutTools`: `suggest_edit`, `leave_pattern_note`,
   `propose_scene_split`, `suggest_entity`). Over MCP the tool set is the
@@ -2563,7 +2578,11 @@ calls the gateway, which proxies through the egress guard.
   stages a whole-scene note and the edits that fix each instance in one call,
   linked through `review_suggestions.pattern_thread_id` (nullable, set null
   when the note is deleted). Edits that do not locate are reported back; a
-  retry with the same comment adds to the open note. It is left out of the
+  retry with the same comment adds to the open note. A comment that does not
+  open with "Pattern note" (the Assistant may translate the label) adds only
+  to a note that already has edits linked to it or that the same turn
+  opened (#2509), so a plain comment with the same opening is never taken
+  over (#2508). It is left out of the
   minimal tool profile, and the prompt only mentions it when it is offered.
   "Work through this" on the note walks its pending edits in reading order
   (client state in `ReviewWorkspace`, `PatternPass.svelte`): Accept, Edit (an
@@ -2580,7 +2599,9 @@ calls the gateway, which proxies through the egress guard.
   the listed suggestion, from `staged_for_comment_id`). Under an app's note the
   re-read runs only when the note opens with "Pattern note" (`isPatternNote`):
   an app may link an edit to any note of its own, and a plain note has no
-  other instances for a follow-up to fix. The Assistant's own notes are not
+  other instances for a follow-up to fix. An app's `leave_pattern_note` adds
+  the label ("Pattern note: ") to a note that does not open with it, so its
+  pattern notes are always re-read (and a retry finds the same note). The Assistant's own notes are not
   checked, since a model writing in the story's language may translate the
   label, and the only plain notes it links edits to hold asked-for edits,
   which are never re-read. The pass shows every edit of
@@ -2914,7 +2935,12 @@ calls the gateway, which proxies through the egress guard.
   `tool_result`; the OpenAI-compatible adapter follows the run of tool messages
   with one user message of `image_url` parts. The context guard counts each
   image as width x height / 750 tokens, capped at 4,800 on Claude and the
-  other hosted presets, which scale a large image down. On the custom provider
+  other hosted presets. On Claude that is an upper bound. The other presets
+  bill images by their own schemes, so there it is an estimate: most bill
+  less, but a model that prices images high (gpt-4o-mini, about 25,000
+  tokens for a large image) bills far more, and the spend check before a
+  request undercounts it; the meter records what the endpoint reports. No
+  per-model table is kept, as it would go stale. On the custom provider
   (an endpoint the writer set up, often a local model; `uncappedImages`) there
   is no cap, since such a model may not scale an image down (a Qwen-VL style
   model spends some 8,400 tokens on 2560 x 2560). The trade-off: a hosted
@@ -3006,9 +3032,17 @@ calls the gateway, which proxies through the egress guard.
   0149, no foreign key, like `revised_for_comment_id`). A run gathers the
   edits staged for every writer comment since the Assistant's last answer in
   the thread (a retry may answer a newer question than the attempt that
-  staged them); if there are any it is not offered `suggest_edit`, and its
-  prompt lists them with what the writer did with each (waiting, accepted,
-  rejected) so the answer can name them. When the run posts no answer of its
+  staged them), and its prompt lists them with what the writer did with each
+  (waiting, accepted, rejected) so the answer can name them. It is not
+  offered `suggest_edit` when any of them were staged for the comment it
+  answers (a retry cannot stage them twice). Edits staged for an earlier
+  comment (whether that run failed for good or is still to be retried) do
+  not hold back a newer question: the run may stage new edits for it and is
+  told not to stage the listed ones again. A new edit may not cover the
+  words of one of those that is still pending (`ToolScope.stagedForCommentIds`,
+  checked in `overlapsPendingEdit` like the discussed edit and the note's
+  own), so two pending edits never fight over the same words, also under a
+  standalone edit or a resolved note. When the run posts no answer of its
   own (no reply and no prose, prose too long to post, or the spend cap held
   the next request back), that list is posted as the answer, so staged
   edits are always announced. Accepting one of these edits never starts the

@@ -1234,13 +1234,15 @@
 			composer?.focus();
 		}
 	});
-	function changeSettings(next: ChatModelSettings) {
+	function changeSettings(next: ChatModelSettings, only?: 'effort') {
 		if (settingsLocked) return;
 		const previous = chatSettings;
 		chatSettings = next;
-		if (chatId) saveSettings(next, previous);
+		if (chatId) saveSettings(next, previous, only);
 	}
-	function saveSettings(next: ChatModelSettings, previous: ChatModelSettings) {
+	// only: send just that setting, so the stored model is kept even if this
+	// tab has not seen a newer pick.
+	function saveSettings(next: ChatModelSettings, previous: ChatModelSettings, only?: 'effort') {
 		const savingFor = chatId;
 		// A save queued behind one in flight starts from an unsaved pick, so the
 		// stored choice is the one from before the first of them.
@@ -1263,7 +1265,7 @@
 				fetch(`/api/assistant/chats/${savingFor}`, {
 					method: 'PATCH',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ settings: next })
+					body: JSON.stringify(only ? { effort: next.effort } : { settings: next })
 				})
 			)
 			.then((response) => {

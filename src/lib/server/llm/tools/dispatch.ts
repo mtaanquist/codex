@@ -114,6 +114,9 @@ export type ToolScope = {
 	// pattern pass, the re-read after an accept, and a thread answer that
 	// stages edits the writer asked for).
 	patternThreadId?: string;
+	// The writer comments of the thread still open whose edits an earlier run
+	// staged: a new edit may not cover the words of one still pending.
+	stagedForCommentIds?: string[];
 	// Mark every suggest_edit this turn stages as a follow-up to this accepted
 	// edit (the re-read after an accept).
 	followsSuggestionId?: string;
@@ -128,6 +131,9 @@ export type ToolScope = {
 // Edits staged so far per turn, for ToolScope.maxEdits. The gateway builds one
 // context per turn and reuses it across the rounds of the tool loop.
 const stagedEdits = new WeakMap<ToolContext, number>();
+// Pattern notes opened so far per turn, by scene and comment, so a retry in
+// the same turn extends one even before any edit is linked to it.
+const openedNotes = new WeakMap<ToolContext, Map<string, string>>();
 
 export type ToolContext = {
 	db: Database;
@@ -1170,6 +1176,13 @@ async function suggestEdit(
 			staged: false
 		};
 	}
+	if (overlap === 'staged') {
+		return {
+			result:
+				'Those words are already in a pending suggested edit you staged earlier in this thread. Leave them, and tell the author to accept or reject that edit first.',
+			staged: false
+		};
+	}
 	const result = await createSuggestion(ctx.db, {
 		// The loaded scene's own story, so a cross-story pass attributes the
 		// suggestion to the right book, not the surface it was launched from.
@@ -1198,14 +1211,16 @@ async function suggestEdit(
 // What a thread answer's new edit at this range would cover, placed in the
 // scene as it reads now: words of the pending edit the thread discusses
 // (ToolScope.suggestionId), or of another pending edit of the note the new
-// edits join (ToolScope.patternThreadId). Two pending edits over the same
+// edits join (ToolScope.patternThreadId), or of one an earlier run staged for
+// an open question of the thread (ToolScope.stagedForCommentIds). Two pending
+// edits over the same
 // words would undo each other. Only the thread answer (answersCommentId) is
 // held to this; the pattern pass and the re-read keep their own rules.
 async function overlapsPendingEdit(
 	ctx: ToolContext,
 	scene: { id: string; storyId: string },
 	range: { start: number; end: number }
-): Promise<'discussed' | 'note' | null> {
+): Promise<'discussed' | 'note' | 'staged' | null> {
 	const scope = ctx.scope;
 	if (!scope?.answersCommentId) return null;
 	const covers = (anchor: { start: number; end: number } | null) => {
@@ -1229,6 +1244,12 @@ async function overlapsPendingEdit(
 			patternThreadId: scope.patternThreadId
 		});
 		if (edits.some((edit) => live(edit) && covers(edit.anchor))) return 'note';
+	}
+	if (scope.stagedForCommentIds?.length) {
+		const edits = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, {
+			stagedForCommentIds: scope.stagedForCommentIds
+		});
+		if (edits.some((edit) => live(edit) && covers(edit.anchor))) return 'staged';
 	}
 	return null;
 }
@@ -1588,8 +1609,13 @@ async function leavePatternNote(
 	if (ctx.scope?.patternThreadId || ctx.scope?.editWindow || ctx.scope?.maxEdits !== undefined) {
 		return { result: 'Use suggest_edit for this task.', staged: false };
 	}
-	const comment = input.comment.trim();
+	let comment = input.comment.trim();
 	if (!comment) return { result: 'Provide the note text.', staged: false };
+	// An app's note is marked a pattern note by its label: the re-read after an
+	// accept and the retry below both go by it. The Assistant's label may be in
+	// the story's language, so its notes are left as written.
+	const label = ctx.external && !isPatternNote(comment) ? 'Pattern note: ' : '';
+	comment = label + comment;
 	if (!input.edits.length) {
 		return {
 			result: 'Give at least one edit. For an observation with no line edits, use leave_comment.',
@@ -1601,18 +1627,26 @@ async function leavePatternNote(
 	const full = await overCeiling(ctx, scene.id);
 	if (full) return { result: full, staged: false };
 
-	// Only a pattern note is extended by a retry; any other opening always starts
-	// a note of its own.
-	let threadId = isPatternNote(comment)
-		? await openAssistantNote(ctx.db, scene.id, comment, stagingAuthor(ctx))
-		: null;
+	// A retry extends the note it opened. A comment without the label (the
+	// Assistant may write it in the story's language) extends only a note this
+	// turn opened or one that already has pattern edits, so a plain comment is
+	// never taken over.
+	const noteKey = `${scene.id}\n${comment}`;
+	const opened = openedNotes.get(ctx)?.get(noteKey);
+	let threadId = await openAssistantNote(
+		ctx.db,
+		scene.id,
+		comment,
+		stagingAuthor(ctx),
+		isPatternNote(comment) ? {} : opened ? { threadId: opened } : { linkedEdits: true }
+	);
 	let staged = 0;
 	if (!threadId) {
 		// The kept list is cut to what the note has room for, so a long one
 		// cannot fail the whole call.
 		const heading = '\n\nLeft as is on purpose:';
 		const lines: string[] = [];
-		let length = comment.length + heading.length;
+		let length = comment.length - label.length + heading.length;
 		for (const entry of input.kept) {
 			if (!entry.quote.trim()) continue;
 			const line = `\n- "${entry.quote.trim()}": ${entry.reason.trim()}`;
@@ -1626,11 +1660,15 @@ async function leavePatternNote(
 			sceneId: scene.id,
 			anchor: null,
 			author: stagingAuthor(ctx),
-			body
+			body,
+			added: label.length
 		});
 		if (!created.ok) return { result: created.reason, staged: false };
 		threadId = created.threadId;
 		staged += 1;
+		const notes = openedNotes.get(ctx) ?? new Map<string, string>();
+		notes.set(noteKey, threadId);
+		openedNotes.set(ctx, notes);
 	}
 
 	const missed: string[] = [];

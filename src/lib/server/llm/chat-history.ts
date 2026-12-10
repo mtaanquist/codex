@@ -14,6 +14,7 @@ import {
 	type ChatModelSettings,
 	type ChatSummary
 } from '../../assistant-chat.ts';
+import type { EffortLevel } from '../../assistant-tuning.ts';
 import { chatModelInfo, resolveLlmConfig } from './config';
 import { isUuid } from '../../slug.ts';
 import { estimateTokens } from './context/assemble';
@@ -129,6 +130,22 @@ export async function setChatSettings(
 				sql`${assistantChats.settings} is distinct from ${value === null ? null : JSON.stringify(value)}::jsonb`
 			)
 		);
+}
+
+// Saves only the effort picked for a chat, keeping its model as stored, so a
+// tab that has not seen a newer model pick does not put the old one back.
+export async function setChatEffort(
+	db: Database,
+	userId: string,
+	chatId: string,
+	effort: EffortLevel
+): Promise<void> {
+	await db
+		.update(assistantChats)
+		.set({
+			settings: sql`coalesce(${assistantChats.settings}, '{}'::jsonb) || ${JSON.stringify({ effort })}::jsonb`
+		})
+		.where(and(eq(assistantChats.id, chatId), eq(assistantChats.userId, userId)));
 }
 
 function sameScope(a: ChatScope, b: ChatScope): boolean {

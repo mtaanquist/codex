@@ -245,7 +245,7 @@ export const TOOLS: ToolDef[] = [
 			{
 				sceneId: str('The scene id.'),
 				comment: str(
-					'The note, opening with "Pattern note (<the pattern>):" and saying what the pattern is and why it matters.'
+					'The note, opening with "Pattern note (<the pattern>):" and saying what the pattern is and why it matters. Over an app connection a note that does not open with "Pattern note" gets "Pattern note: " added in front.'
 				),
 				edits: {
 					type: 'array',
