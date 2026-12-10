@@ -30,6 +30,29 @@ Reference and History stay entry-only, and the story Plan's Notes panel shows
 story and universe notes in separate `NoteListCard`s, each with its own New
 note, so a note's scope is the card it sits in (Mads's call on #2404).
 
+Thread answers stage the edits the writer asks for (2026-12-10,
+`feat/review-reply-suggest-edit`, #2402). The review-reply run is offered
+`suggest_edit` held by the existing `ToolScope` fields (the thread's whole
+scene, at most 3 edits), so no new tool or machinery. The issue's suggested
+answers to its eight design questions were taken as the defaults, since Mads
+had not overridden them. The link to the thread reuses `pattern_thread_id`
+rather than a new column: a note with linked edits already gets Work through
+this, a pass edit's discussion links to the pass's note so its new edits join
+the pass, and MCP's `patternNoteId` already takes any note of the app's own,
+so parity needed only a wording change. The retry tie is a new column,
+`staged_for_comment_id` (migration 0149), because the answered check only
+covers a retry after a posted reply, not one after edits were staged and the
+request then failed. The overlap rule against the pending edit under
+discussion is checked at call time against the scene as it reads then, since a
+slow model can run for minutes while the writer types. Deferred: the
+discussion under a standalone edit has no note, so edits staged there are not
+shown in that thread beyond the answer naming them. Review fixes: a retry
+gathers edits staged for every writer comment since the last answer (a
+question asked during the backoff no longer hides them); staged edits are
+announced when the cap or an overlong answer ends the run; no edits when a
+guest wrote last; the overlap refusal covers the note's other pending edits;
+and accepting an asked-for edit skips the pattern re-read.
+
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
 `staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,
@@ -3787,8 +3810,6 @@ itself still comes from the current price list, which a provider switch
 clears, so an older row often still shows no cost; keeping per-row prices
 was left out. The MCP endpoint sends no model requests of its own, so it
 writes no usage rows.
-
-
 
 Legacy Assistant queues removed (2026-11-24,
 `chore/remove-legacy-queues-1041` on `staging/llm-issues`, #1041). The

@@ -1953,7 +1953,16 @@ Exceptions to "one toolbox for both", each with its reason:
   in `get_review_note`) and `update_suggestion` reads that thread.
 - `suggest_edit` takes `patternNoteId` and `followsSuggestionId` over MCP
   only. In the app the run that calls it fixes both (the pattern pass, the
-  re-read), so the model is never asked for them.
+  re-read, a thread answer that stages edits the writer asked for), so the
+  model is never asked for them. `patternNoteId` takes any note of the
+  app's own, so an app links edits asked for in a note's discussion the way
+  the Assistant's thread answer does (#2402).
+- A thread answer's new edits record the writer comment they answer
+  (`staged_for_comment_id`) and may not cover the words of the pending edit
+  under discussion. Neither applies over MCP: an app runs no retried
+  background job, so it has no answer to tie a retry to (a repeat of the
+  same edit is refused as for any staging), and a call has no single edit
+  under discussion. The same split as `revised_for_comment_id` (#2347).
 - A queries-only review offers no edit or proposal tools in the app
   (`withoutTools`: `suggest_edit`, `leave_pattern_note`,
   `propose_scene_split`, `suggest_entity`). Over MCP the tool set is the
@@ -2912,8 +2921,9 @@ calls the gateway, which proxies through the egress guard.
   is already answered posts nothing. Whether the run itself answered is
   judged by that column too, and `addComment` refuses a second answer to the
   same comment under the thread lock, so one run posts one answer even when
-  the model calls `reply_in_thread` twice (#2368). It can only post in the thread
-  and revise the edit under discussion while that edit is still pending
+  the model calls `reply_in_thread` twice (#2368). It can post in the thread,
+  stage new edits the writer asks for (see below), and revise the edit
+  under discussion while that edit is still pending
   (`updateAssistantSuggestion` checks under the row lock): a decision the
   writer made meanwhile stands. It revises once per question: a revision
   records the writer comment the run answers
@@ -2926,6 +2936,47 @@ calls the gateway, which proxies through the egress guard.
   the rule an app's `update_suggestion` follows. An answer that could not be written is an
   `assistant_reply` notice, its own kind so muting reviewer replies does not
   hide it; a finished one shows in the thread only.
+- [built] New edits from a thread answer (#2402). When the writer asks in the
+  thread for edits ("file those as suggestions"), the run stages them with
+  `suggest_edit`, offered by `reviewReplyToolNames` and scoped by the existing
+  `ToolScope` fields: `editWindow` is the thread's whole scene (a rewrite the
+  thread agreed on may sit in an earlier sentence than the anchor),
+  `maxEdits` is 3 (`REPLY_MAX_EDITS`), and each call still counts towards
+  Lookups per reply. The prompt offers it only for a request in the author's
+  newest comment, which it repeats apart from the transcript so a reviewer
+  cannot pass for the author, and otherwise the run answers as before.
+  `suggest_edit` is not offered when a guest (or an app) wrote after the
+  writer's newest comment. Guest comments are still in the prompt (#580), so
+  the bound on an injected request is: the prompt rule, the reads stay
+  story-scoped, a run with no writer comment to answer asks the model
+  nothing, at most 3 edits in the thread's scene, and staged edits change
+  nothing until the writer accepts them. Each edit records the writer
+  comment it answers (`review_suggestions.staged_for_comment_id`, migration
+  0149, no foreign key, like `revised_for_comment_id`). A run gathers the
+  edits staged for every writer comment since the Assistant's last answer in
+  the thread (a retry may answer a newer question than the attempt that
+  staged them); if there are any it is not offered `suggest_edit`, and its
+  prompt lists them with what the writer did with each (waiting, accepted,
+  rejected) so the answer can name them. When the run posts no answer of its
+  own (no reply and no prose, prose too long to post, or the spend cap held
+  the next request back), that list is posted as the answer, so staged
+  edits are always announced. Accepting one of these edits never starts the
+  pattern re-read (`acceptedPatternEdit().askedFor`): the writer asked for
+  it, and its note may not be a pattern note.
+  Edits link to the note they came from through `pattern_thread_id`, no new
+  column: in a note the Assistant opened, that note (its card then offers
+  Work through this); in the discussion of an edit of a pattern note, that
+  note, so the edits join its guided pass (#2275) with no separate
+  machinery; in the discussion of a standalone edit there is no note, so
+  they stand on their own and the answered comment is the only link. A
+  resolved note is not linked to. Clear review notes treats them as it
+  treats any note's edits: each is cleared by its own status, and clearing
+  the note leaves its pending edits standing on their own. While the thread
+  discusses a pending edit, a revision stays `update_suggestion`, and a new
+  edit over any of that edit's words, or over another pending edit of the
+  note the new edits join (placed in the scene as it reads at the call), is
+  refused. The answer names the edits it staged; each shows its
+  usual card.
 - [built] Discussing one edit of a pattern note (#2275): each edit has its
   own discussion thread, the same `review_threads.suggestion_id` thread a
   standalone suggestion gets (`ensureSuggestionThread`, created on the first

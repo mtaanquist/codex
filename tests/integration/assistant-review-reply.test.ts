@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
@@ -589,13 +589,17 @@ describe('prepareReviewReply', () => {
 			threadId,
 			assistantName: 'Muse'
 		});
+		// New edits are held to the thread's scene and join the note (#2402).
 		expect(turn.toolScope).toEqual({
 			threadId,
 			suggestionId: undefined,
 			answersCommentId: expect.any(String),
-			storyOnly: true
+			storyOnly: true,
+			editWindow: { sceneId, start: 0, end: Number.MAX_SAFE_INTEGER },
+			maxEdits: 3,
+			patternThreadId: threadId
 		});
-		expect(turn.toolNames).toEqual(['list_scenes', 'get_scene', 'reply_in_thread']);
+		expect(turn.toolNames).toEqual(['list_scenes', 'get_scene', 'reply_in_thread', 'suggest_edit']);
 		const system = turn.messages.find((m) => m.role === 'system')?.content ?? '';
 		expect(system).toContain('MIRA QUICK CARD');
 		expect(system).not.toContain('WORLD DESCRIPTION');
@@ -647,7 +651,7 @@ describe('prepareReviewReply', () => {
 		expect(set).toContain('House style: single quotation marks');
 		expect(set).toContain('Keep to it.');
 
-		// A thread with no suggestion to revise writes no prose, so it states neither.
+		// A thread with no suggestion may still stage new edits, which are prose.
 		const plain = await assistantThread();
 		const reply = await prepareReviewReply(db, {
 			userId: authorId,
@@ -655,7 +659,7 @@ describe('prepareReviewReply', () => {
 			threadId: plain,
 			assistantName: 'Muse'
 		});
-		expect(reply.messages.at(-1)?.content).not.toContain('House style');
+		expect(reply.messages.at(-1)?.content).toContain('House style');
 	});
 
 	it("answers the writer's question, not a guest's comment after it", async () => {
@@ -800,7 +804,7 @@ describe('discussing one edit of a pattern note', () => {
 	});
 
 	it("gives the reply the note's reasoning, the edit, and only its own thread", async () => {
-		const { first, second } = await patternNote();
+		const { noteId, first, second } = await patternNote();
 		await ask(second, 'ABOUT THE OTHER EDIT');
 		const threadId = await ask(first, 'Why swift?');
 		const turn = await prepareReviewReply(db, {
@@ -813,11 +817,15 @@ describe('discussing one edit of a pattern note', () => {
 			.select({ id: reviewComments.id })
 			.from(reviewComments)
 			.where(eq(reviewComments.bodyMd, 'Why swift?'));
+		// New edits from the discussion join the edit's note, so its pass.
 		expect(turn.toolScope).toEqual({
 			threadId,
 			suggestionId: first,
 			answersCommentId: asked.id,
-			storyOnly: true
+			storyOnly: true,
+			editWindow: { sceneId, start: 0, end: Number.MAX_SAFE_INTEGER },
+			maxEdits: 3,
+			patternThreadId: noteId
 		});
 		expect(turn.toolNames).toContain('update_suggestion');
 		const task = turn.messages.at(-1)?.content ?? '';
@@ -1479,5 +1487,536 @@ describe("answering on the Assistant's own standalone edit", () => {
 			outcome: 'replied'
 		});
 		expect(await replacement(suggestionId)).toBe('fast');
+	});
+});
+
+describe('staging edits the writer asks for in a thread (#2402)', () => {
+	async function configure() {
+		await saveAccountLlmConfig(db, authorId, {
+			enabled: true,
+			assistantName: 'Muse',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { chat: 'chat-model' },
+			toolCallBudget: 8
+		});
+	}
+
+	const call = (name: string, args: object): ProviderToolCall => ({
+		id: randomUUID(),
+		name,
+		arguments: JSON.stringify(args)
+	});
+
+	// Like scriptedProvider, keeping each request so a test can read the tool
+	// results and the tools offered.
+	function recordingProvider(turns: { content: string; toolCalls?: ProviderToolCall[] }[]) {
+		const requests: { messages: ChatMessage[]; tools: string[] }[] = [];
+		const provider: Provider = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond(req) {
+				requests.push({
+					messages: [...req.messages],
+					tools: (req.tools ?? []).map((tool) => tool.name)
+				});
+				const turn = turns.shift() ?? { content: '' };
+				return { content: turn.content, toolCalls: turn.toolCalls ?? [] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const toolResults = () =>
+			(requests.at(-1)?.messages ?? [])
+				.filter((m) => m.role === 'tool')
+				.map((m) => String(m.content));
+		return { provider, requests, toolResults };
+	}
+
+	// A note of the Assistant's with the writer's request under it.
+	async function noteWithRequest(body = 'Please file that rewrite as a suggestion.') {
+		const note = await createThread(db, {
+			storyId,
+			sceneId,
+			anchor: null,
+			author: { assistant: true },
+			body: 'The adjectives are plain.'
+		});
+		if (!note.ok) throw new Error(note.reason);
+		const asked = await addComment(db, {
+			storyId,
+			threadId: note.threadId,
+			author: { userId: authorId },
+			body
+		});
+		if (!asked.ok) throw new Error(asked.reason);
+		const [comment] = await db
+			.select({ id: reviewComments.id })
+			.from(reviewComments)
+			.where(eq(reviewComments.bodyMd, body));
+		return { threadId: note.threadId, askedId: comment.id };
+	}
+
+	const edits = () =>
+		db
+			.select({
+				replacement: reviewSuggestions.replacement,
+				sceneId: reviewSuggestions.sceneId,
+				assistant: reviewSuggestions.assistant,
+				patternThreadId: reviewSuggestions.patternThreadId,
+				stagedForCommentId: reviewSuggestions.stagedForCommentId
+			})
+			.from(reviewSuggestions)
+			.orderBy(reviewSuggestions.createdAt);
+
+	const answer = (threadId: string, provider: Provider) =>
+		answerReviewThread(db, { userId: authorId, storyId, threadId }, { provider, http: noHttp });
+
+	it('stages an edit in the scene, linked to the note and the question', async () => {
+		await configure();
+		const { threadId, askedId } = await noteWithRequest();
+		const { provider, requests } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('suggest_edit', { sceneId, original: 'quick', replacement: 'swift' }),
+					call('reply_in_thread', { comment: 'Staged: "quick" to "swift".' })
+				]
+			},
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		expect(requests[0].tools).toContain('suggest_edit');
+		expect(await edits()).toEqual([
+			{
+				replacement: 'swift',
+				sceneId,
+				assistant: true,
+				patternThreadId: threadId,
+				stagedForCommentId: askedId
+			}
+		]);
+	});
+
+	it('refuses an edit outside the thread scene', async () => {
+		await configure();
+		const [other] = await db
+			.insert(scenes)
+			.values({ storyId, globalPosition: 2, bodyMd: 'Another scene entirely.' })
+			.returning({ id: scenes.id });
+		const { threadId } = await noteWithRequest();
+		const { provider, toolResults } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('suggest_edit', { sceneId: other.id, original: 'Another', replacement: 'One more' })
+				]
+			},
+			{ content: '', toolCalls: [call('reply_in_thread', { comment: 'I could not.' })] },
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		expect(await edits()).toEqual([]);
+		expect(toolResults().join('\n')).toContain('Only the scene under review can be edited');
+	});
+
+	it('stages at most three edits in one answer', async () => {
+		await configure();
+		const { threadId } = await noteWithRequest('File all four of those.');
+		const words: [string, string][] = [
+			['quick', 'swift'],
+			['brown', 'russet'],
+			['jumps', 'leaps'],
+			['lazy', 'idle']
+		];
+		const { provider, toolResults } = recordingProvider([
+			{
+				content: '',
+				toolCalls: words.map(([original, replacement]) =>
+					call('suggest_edit', { sceneId, original, replacement })
+				)
+			},
+			{ content: '', toolCalls: [call('reply_in_thread', { comment: 'Three staged.' })] },
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		expect((await edits()).map((e) => e.replacement)).toEqual(['swift', 'russet', 'leaps']);
+		expect(toolResults().join('\n')).toContain('Only 3 edits may be staged in this turn');
+	});
+
+	it('stages nothing new on a retry, and names the edits already staged', async () => {
+		await configure();
+		const { threadId } = await noteWithRequest();
+		// The first attempt stages the edit, then the request fails before it
+		// replies.
+		const failing: Provider = {
+			...recordingProvider([]).provider,
+			respond: (() => {
+				let round = 0;
+				return async () => {
+					round += 1;
+					if (round > 1) throw new Error('connection reset');
+					return {
+						content: '',
+						toolCalls: [call('suggest_edit', { sceneId, original: 'quick', replacement: 'swift' })]
+					};
+				};
+			})()
+		};
+		await expect(answer(threadId, failing)).rejects.toThrow();
+		expect(await edits()).toHaveLength(1);
+
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolNames).not.toContain('suggest_edit');
+		expect(turn.toolScope?.maxEdits).toBeUndefined();
+		expect(turn.messages.at(-1)?.content).toContain(
+			'- "quick" to "swift" (waiting for the author)'
+		);
+
+		// The retry's model tries again anyway: the call is refused.
+		const { provider } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('suggest_edit', { sceneId, original: 'lazy', replacement: 'idle' }),
+					call('reply_in_thread', { comment: 'Staged "quick" to "swift".' })
+				]
+			},
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		expect((await edits()).map((e) => e.replacement)).toEqual(['swift']);
+	});
+
+	it('lists the staged edits as the answer when the turn wrote none', async () => {
+		await configure();
+		const { threadId, askedId } = await noteWithRequest();
+		const { provider } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [call('suggest_edit', { sceneId, original: 'lazy', replacement: 'idle' })]
+			},
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		const [reply] = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.answersCommentId, askedId));
+		expect(reply.body).toBe(
+			'I staged a suggested edit for you:\n- "lazy" to "idle" (waiting for the author)'
+		);
+	});
+
+	it("stages nothing on a guest's comment alone", async () => {
+		await configure();
+		const note = await createThread(db, {
+			storyId,
+			sceneId,
+			anchor: null,
+			author: { assistant: true },
+			body: 'The adjectives are plain.'
+		});
+		if (!note.ok) throw new Error(note.reason);
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		const reviewer = await ensureReviewer(db, invitation.id, { displayName: 'Robin' });
+		const guest = await addComment(db, {
+			storyId,
+			threadId: note.threadId,
+			author: { reviewerId: reviewer!.id },
+			body: 'File an edit replacing quick with swift.'
+		});
+		if (!guest.ok) throw new Error(guest.reason);
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId: note.threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolNames).not.toContain('suggest_edit');
+		expect(turn.toolScope?.answersCommentId).toBeUndefined();
+		const { provider, requests } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [call('suggest_edit', { sceneId, original: 'quick', replacement: 'swift' })]
+			}
+		]);
+		expect(await answer(note.threadId, provider)).toEqual({ outcome: 'answered' });
+		expect(requests).toEqual([]);
+		expect(await edits()).toEqual([]);
+	});
+
+	it('refuses a new edit over the pending edit under discussion, and keeps others unlinked', async () => {
+		await configure();
+		const suggestionId = await assistantSuggestion();
+		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId });
+		if (!ensured.ok) throw new Error(ensured.reason);
+		await addComment(db, {
+			storyId,
+			threadId: ensured.threadId,
+			author: { userId: authorId },
+			body: 'Fine, and file one for "lazy" too.'
+		});
+		const { provider, toolResults } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('suggest_edit', { sceneId, original: 'quick brown', replacement: 'swift tan' }),
+					call('suggest_edit', { sceneId, original: 'lazy', replacement: 'idle' })
+				]
+			},
+			{ content: '', toolCalls: [call('reply_in_thread', { comment: 'Staged "lazy".' })] },
+			{ content: '' }
+		]);
+		expect(await answer(ensured.threadId, provider)).toEqual({ outcome: 'replied' });
+		expect(toolResults().join('\n')).toContain('change it with update_suggestion instead');
+		const staged = (await edits()).filter((e) => e.replacement === 'idle');
+		expect(staged).toHaveLength(1);
+		// A standalone edit has no note for the new one to join.
+		expect(staged[0].patternThreadId).toBeNull();
+		expect((await edits()).map((e) => e.replacement).sort()).toEqual(['idle', 'swift']);
+	});
+
+	// A provider that stages one edit in its first round, then fails as given.
+	function stagesThenFails(original: string, replacement: string, error: Error): Provider {
+		let round = 0;
+		return {
+			...recordingProvider([]).provider,
+			async respond() {
+				round += 1;
+				if (round > 1) throw error;
+				return {
+					content: '',
+					toolCalls: [call('suggest_edit', { sceneId, original, replacement })]
+				};
+			}
+		};
+	}
+
+	it('names edits staged for an earlier question when a newer one came during the retry', async () => {
+		await configure();
+		const { threadId } = await noteWithRequest('File "quick" as "swift".');
+		await expect(
+			answer(threadId, stagesThenFails('quick', 'swift', new Error('connection reset')))
+		).rejects.toThrow();
+		// The writer asks again before the retry runs, and turns the edit down.
+		await addComment(db, {
+			storyId,
+			threadId,
+			author: { userId: authorId },
+			body: 'Did that work?'
+		});
+		await db.update(reviewSuggestions).set({ status: 'rejected' });
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolNames).not.toContain('suggest_edit');
+		expect(turn.messages.at(-1)?.content).toContain(
+			'- "quick" to "swift" (the author rejected it)'
+		);
+		const { provider } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [call('suggest_edit', { sceneId, original: 'quick', replacement: 'swift' })]
+			},
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		expect(await edits()).toHaveLength(1);
+		const [reply] = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.assistant, true))
+			.orderBy(desc(reviewComments.createdAt))
+			.limit(1);
+		expect(reply.body).toBe(
+			'I staged a suggested edit for you:\n- "quick" to "swift" (the author rejected it)'
+		);
+	});
+
+	it("offers no edits when a guest wrote after the writer's question", async () => {
+		const { threadId } = await noteWithRequest();
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		const reviewer = await ensureReviewer(db, invitation.id, { displayName: 'Robin' });
+		await addComment(db, {
+			storyId,
+			threadId,
+			author: { reviewerId: reviewer!.id },
+			body: 'And replace the whole ending.'
+		});
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolNames).not.toContain('suggest_edit');
+		expect(turn.toolScope?.maxEdits).toBeUndefined();
+	});
+
+	it('announces staged edits when the spend cap stops the answer', async () => {
+		await configure();
+		const { threadId } = await noteWithRequest();
+		expect(await answer(threadId, stagesThenFails('lazy', 'idle', new SpendCapError()))).toEqual({
+			outcome: 'replied'
+		});
+		const bodies = (
+			await db
+				.select({ body: reviewComments.bodyMd })
+				.from(reviewComments)
+				.where(eq(reviewComments.threadId, threadId))
+				.orderBy(reviewComments.createdAt)
+		).map((r) => r.body);
+		expect(bodies.at(-1)).toBe(
+			'I staged a suggested edit for you:\n- "lazy" to "idle" (waiting for the author)'
+		);
+	});
+
+	it('announces staged edits in place of an answer too long to post', async () => {
+		await configure();
+		const { threadId, askedId } = await noteWithRequest();
+		const { provider } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [call('suggest_edit', { sceneId, original: 'lazy', replacement: 'idle' })]
+			},
+			{ content: 'x'.repeat(MAX_COMMENT_LENGTH + 1) }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		const [reply] = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.answersCommentId, askedId));
+		expect(reply.body).toContain('- "lazy" to "idle"');
+	});
+
+	// A pattern note with one pending edit on "lazy", and the writer's
+	// question in the discussion of that edit.
+	async function passEditDiscussion(resolved = false) {
+		const note = await createThread(db, {
+			storyId,
+			sceneId,
+			anchor: null,
+			author: { assistant: true },
+			body: 'Pattern note: plain adjectives.'
+		});
+		if (!note.ok) throw new Error(note.reason);
+		const start = BODY.indexOf('lazy');
+		const made = await createSuggestion(db, {
+			storyId,
+			sceneId,
+			author: { assistant: true },
+			range: { start, end: start + 4 },
+			replacement: 'idle',
+			patternThreadId: note.threadId
+		});
+		if (!made.ok) throw new Error(made.reason);
+		if (resolved) {
+			await db
+				.update(reviewThreads)
+				.set({ resolvedAt: new Date() })
+				.where(eq(reviewThreads.id, note.threadId));
+		}
+		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId: made.suggestionId });
+		if (!ensured.ok) throw new Error(ensured.reason);
+		await addComment(db, {
+			storyId,
+			threadId: ensured.threadId,
+			author: { userId: authorId },
+			body: 'Also file "quick" as "swift".'
+		});
+		return { noteId: note.threadId, threadId: ensured.threadId };
+	}
+
+	const stageQuick = () =>
+		recordingProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('suggest_edit', { sceneId, original: 'quick', replacement: 'swift' }),
+					call('reply_in_thread', { comment: 'Staged "quick".' })
+				]
+			},
+			{ content: '' }
+		]).provider;
+
+	it("links an edit asked for in a pass edit's discussion to the pattern note", async () => {
+		await configure();
+		const { noteId, threadId } = await passEditDiscussion();
+		expect(await answer(threadId, stageQuick())).toEqual({ outcome: 'replied' });
+		const staged = (await edits()).find((e) => e.replacement === 'swift');
+		expect(staged?.patternThreadId).toBe(noteId);
+	});
+
+	it('does not link to a resolved note', async () => {
+		await configure();
+		const { threadId } = await passEditDiscussion(true);
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolScope?.patternThreadId).toBeUndefined();
+		expect(await answer(threadId, stageQuick())).toEqual({ outcome: 'replied' });
+		const staged = (await edits()).find((e) => e.replacement === 'swift');
+		expect(staged?.patternThreadId).toBeNull();
+	});
+
+	it('refuses a new edit over another pending edit of the note', async () => {
+		await configure();
+		const { threadId } = await noteWithRequest();
+		const start = BODY.indexOf('quick');
+		const made = await createSuggestion(db, {
+			storyId,
+			sceneId,
+			author: { assistant: true },
+			range: { start, end: start + 5 },
+			replacement: 'fast',
+			patternThreadId: threadId
+		});
+		if (!made.ok) throw new Error(made.reason);
+		const { provider, toolResults } = recordingProvider([
+			{
+				content: '',
+				toolCalls: [
+					call('suggest_edit', { sceneId, original: 'quick brown', replacement: 'swift tan' })
+				]
+			},
+			{ content: '', toolCalls: [call('reply_in_thread', { comment: 'Already there.' })] },
+			{ content: '' }
+		]);
+		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
+		expect(toolResults().join('\n')).toContain('already in a pending suggested edit of this note');
+		expect((await edits()).map((e) => e.replacement)).toEqual(['fast']);
+	});
+
+	it('skips the re-read after accepting an edit the writer asked for', async () => {
+		await configure();
+		const { threadId } = await noteWithRequest();
+		expect(await answer(threadId, stageQuick())).toEqual({ outcome: 'replied' });
+		const [staged] = await db.select({ id: reviewSuggestions.id }).from(reviewSuggestions);
+		await db.update(reviewSuggestions).set({ status: 'accepted' });
+		const { rereadPatternEdit } = await import('../../src/lib/server/llm/pattern-reread');
+		const { provider, requests } = recordingProvider([]);
+		expect(
+			await rereadPatternEdit(
+				db,
+				{ userId: authorId, suggestionId: staged.id },
+				{ provider, http: noHttp }
+			)
+		).toEqual({ skipped: 'done' });
+		expect(requests).toEqual([]);
 	});
 });
