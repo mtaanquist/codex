@@ -40,7 +40,8 @@ const characterRoute = await import('../../src/routes/api/characters/[id=uuid]/+
 const placeRoute = await import('../../src/routes/api/places/[id=uuid]/+server');
 const loreRoute = await import('../../src/routes/api/lore/[id=uuid]/+server');
 
-type Put = typeof noteRoute.PUT;
+// Each route types its own event; the tests build it by hand.
+type Put = (event: never) => Response | Promise<Response>;
 
 let userId: string;
 let noteId: string;
