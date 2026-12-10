@@ -555,8 +555,11 @@ Signing out of Codex signs the person out of the provider only with
   signed out. When mail is set up, the owner gets an email saying the provider
   was connected. Five wrong answers end the attempt for good: the person has
   to sign in another way, and the owner gets an email saying someone tried.
-  Attempts also count against the sign-in form's limits, and the page works
-  for ten minutes after the provider sign-in. The app logs
+  Attempts also count against the sign-in form's limits, and codes against
+  the same per-account code limit as the sign-in code page. The page works
+  for ten minutes after the provider sign-in, and stops working if
+  `OIDC_LINK_BY_EMAIL` is turned off or the provider is changed in the
+  meantime. The app logs
   `oidc.link_confirm_asked`, then `oidc.linked` with `"via":"confirm"`, or
   `oidc.link_confirm_failed` with a reason (`oidc.link_confirm_locked` at the
   fifth wrong answer). An account with no password (passkeys only, or made

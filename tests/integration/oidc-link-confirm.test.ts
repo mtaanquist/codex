@@ -44,7 +44,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
-const { beginEnrollment, confirmEnrollment, verifyUserTotp } =
+const { beginEnrollment, confirmEnrollment, verifyUserTotp, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS } =
 	await import('../../src/lib/server/two-factor');
 const { rateLimit } = await import('#lib/server/rate-limit');
 const { LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS } = await import('#lib/server/sign-in');
@@ -351,6 +351,68 @@ describe('wrong answers', () => {
 		expect(await identities()).toHaveLength(0);
 		expect(await sessionCount(userId)).toBe(0);
 	});
+
+	it('are capped under parallel posts, with one email', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
+		const userId = await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		const saved = jar.get(oidc.OIDC_PENDING_LINK_COOKIE)!;
+		const tries = oidc.OIDC_LINK_ATTEMPT_LIMIT * 3;
+		const results = await Promise.all(
+			Array.from({ length: tries }, () => {
+				const own = cookieJar();
+				own.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
+				return submit(own, { password: 'not it' });
+			})
+		);
+		const locked = results.filter((r) => 'location' in r);
+		expect(results.filter((r) => 'status' in r)).toHaveLength(oidc.OIDC_LINK_ATTEMPT_LIMIT - 1);
+		expect(locked.length).toBe(tries - (oidc.OIDC_LINK_ATTEMPT_LIMIT - 1));
+		expect(emailsTo(/could not connect/)).toHaveLength(1);
+		// Only as many answers were checked as the cap allows.
+		expect(logs.filter((l) => l.includes('wrong_answer'))).toHaveLength(
+			oidc.OIDC_LINK_ATTEMPT_LIMIT
+		);
+		// Spent: the right password no longer links.
+		jar.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
+		expect(await submit(jar, { password: PASSWORD })).toEqual({
+			location: '/login?oidc_error=expired'
+		});
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
+	});
+});
+
+describe('the code budget', () => {
+	it('is shared with the code prompt, and a refused code costs the pending link nothing', async () => {
+		const userId = await makeUser();
+		const secret = await withTwoFactor(userId);
+		const { jar } = await signIn();
+		for (let i = 0; i < TOTP_CODE_LIMIT; i++) {
+			rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS);
+		}
+		for (let i = 0; i < oidc.OIDC_LINK_ATTEMPT_LIMIT + 1; i++) {
+			expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toMatchObject({
+				status: 429
+			});
+		}
+		expect(await identities()).toHaveLength(0);
+		resetRateLimits();
+		expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toEqual({
+			location: '/'
+		});
+	});
+
+	it('is spent by codes tried on the confirm step', async () => {
+		const userId = await makeUser();
+		const secret = await withTwoFactor(userId);
+		const { jar } = await signIn();
+		for (let i = 0; i < oidc.OIDC_LINK_ATTEMPT_LIMIT - 1; i++) {
+			await submit(jar, { password: PASSWORD, code: wrongCode(secret) });
+		}
+		const budget = rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS);
+		expect(budget.remaining).toBe(TOTP_CODE_LIMIT - oidc.OIDC_LINK_ATTEMPT_LIMIT);
+	});
 });
 
 describe('the pending link', () => {
@@ -402,6 +464,31 @@ describe('the pending link', () => {
 		expect(await identities()).toHaveLength(0);
 	});
 
+	it.each([
+		['linking by email is turned off', () => void (process.env.OIDC_LINK_BY_EMAIL = 'false')],
+		[
+			'the provider is changed',
+			() => {
+				process.env.OIDC_ISSUER = 'https://other-provider.example';
+				oidc.resetOidcDiscovery();
+			}
+		]
+	])('links nothing once %s', async (_label, change) => {
+		const userId = await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		const saved = jar.get(oidc.OIDC_PENDING_LINK_COOKIE)!;
+		change();
+		await expect(run(linkPage.load, event('/login/oidc/link', jar))).resolves.toBe(
+			'/login?oidc_error=unavailable'
+		);
+		jar.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
+		expect(await submit(jar, { password: PASSWORD })).toEqual({
+			location: '/login?oidc_error=unavailable'
+		});
+		expect(await identities()).toHaveLength(0);
+		expect(await sessionCount(userId)).toBe(0);
+	});
+
 	it('is replaced by a newer provider sign-in', async () => {
 		await makeUser({ role: 'admin' });
 		const first = await signIn();
@@ -417,8 +504,9 @@ describe('the pending link', () => {
 		const { jar } = await signIn();
 		await db.update(users).set({ email: 'moved@example.com' }).where(eq(users.id, userId));
 		expect(await submit(jar, { password: PASSWORD })).toEqual({
-			location: '/login?oidc_error=unknown'
+			location: '/login?oidc_error=link_changed'
 		});
+		expect(oidc.oidcErrorMessage('link_changed', 'Test ID')).toContain('email address');
 		expect(await identities()).toHaveLength(0);
 	});
 
