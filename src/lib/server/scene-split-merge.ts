@@ -460,7 +460,7 @@ export async function mergeScenes(
 				action: 'merged',
 				itemKind: 'scene',
 				itemId: id,
-				destination: kept?.title ?? null
+				destination: kept?.title || null
 			});
 		}
 		return { ok: true as const, targetSceneId: target.id };

@@ -423,7 +423,9 @@ export async function reorderSeries(
 				action: 'moved',
 				itemKind: 'story',
 				itemId: id,
-				destination: `place ${storyIds.indexOf(id) + 1} in the series ${named?.title ?? ''}`.trim()
+				destination: named
+					? `place ${storyIds.indexOf(id) + 1} in the series ${named.title}`
+					: `place ${storyIds.indexOf(id) + 1} in its series`
 			});
 		}
 		return { ok: true } as const;

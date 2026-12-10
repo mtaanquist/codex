@@ -18,7 +18,7 @@
 		type ReviewSuggestion,
 		type ReviewThread
 	} from '#lib/review-ui';
-	import { focusOnCardClick } from '#lib/review-card-click';
+	import { cancelCardClick, focusOnCardClick } from '#lib/review-card-click';
 
 	let {
 		suggestion,
@@ -123,7 +123,14 @@
 		</div>
 		{#if canDecide}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="rv-quick" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+			<div
+				class="rv-quick"
+				onclick={(e) => {
+					e.stopPropagation();
+					cancelCardClick();
+				}}
+				onkeydown={() => {}}
+			>
 				{#if !suggestion.anchorLost}
 					<form
 						method="POST"
@@ -232,7 +239,14 @@
 	{/if}
 
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="rv-card-foot" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+	<div
+		class="rv-card-foot"
+		onclick={(e) => {
+			e.stopPropagation();
+			cancelCardClick();
+		}}
+		onkeydown={() => {}}
+	>
 		{#if pending}
 			<ReviewReplyForm
 				action="?/replySuggestion"

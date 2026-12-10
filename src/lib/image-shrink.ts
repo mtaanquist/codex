@@ -10,6 +10,9 @@
 import { MAX_IMAGE_BYTES } from './quota.ts';
 
 export const MAX_IMAGE_EDGE = 2560;
+// Gallery images are shrunk further, to the largest image the Assistant is
+// shown (MAX_TOOL_IMAGE_BYTES in the tool dispatch), so none is held back.
+export const GALLERY_IMAGE_BYTES = 3_750_000;
 // Enough of the file to find the markers that say whether it is animated.
 const HEAD_BYTES = 64 * 1024;
 // WebP qualities tried at each size, then the sizes tried, as shares of the

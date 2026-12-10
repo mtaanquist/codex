@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as schema from '../../src/lib/server/db/schema';
 import {
 	activityEvents,
@@ -370,6 +370,50 @@ describe('deletes, renames and moves', () => {
 		expect(await events()).toEqual([]);
 	});
 
+	it('does not log a first title on an untitled scene or note as a rename', async () => {
+		await db.update(scenes).set({ title: null }).where(eq(scenes.id, sceneId));
+		const save = (title: string) =>
+			saveSceneBody(db, sceneId, {
+				title,
+				bodyMd: BODY,
+				anchors: null,
+				baseHashes: null,
+				overwrite: false
+			});
+		// Saved mid-typing, then finished: still one first title.
+		await save('Do');
+		await save('Dockyard');
+		const [note] = await db
+			.insert(notes)
+			.values({ ownerId, storyId, universeId, title: '', bodyMd: '' })
+			.returning({ id: notes.id });
+		await saveNote(db, note.id, ownerId, { title: 'Pl', bodyMd: '' });
+		await saveNote(db, note.id, ownerId, { title: 'Plans', bodyMd: '' });
+		expect(await events()).toEqual([]);
+	});
+
+	it('logs a real rename made a few minutes after a first title', async () => {
+		await db.update(scenes).set({ title: null }).where(eq(scenes.id, sceneId));
+		const save = (title: string) =>
+			saveSceneBody(db, sceneId, {
+				title,
+				bodyMd: BODY,
+				anchors: null,
+				baseHashes: null,
+				overwrite: false
+			});
+		await save('Dockyard');
+		// The writer comes back later, still inside the ten-minute rename window.
+		await db.execute(
+			sql`update activity_events set created_at = created_at - interval '3 minutes'`
+		);
+		await save('Harb');
+		await save('Harbour');
+		expect(await events()).toMatchObject([
+			{ action: 'renamed', title: 'Harbour', previousTitle: 'Dockyard' }
+		]);
+	});
+
 	it('records a scene moved to the trash, restored, and deleted for good', async () => {
 		await trashScene(db, ownerId, sceneId);
 		expect(await events()).toMatchObject([
@@ -393,6 +437,25 @@ describe('deletes, renames and moves', () => {
 		expect(await events()).toMatchObject([
 			{ action: 'merged', itemId: secondSceneId, title: 'Gangway', destination: 'Dockside' }
 		]);
+	});
+
+	it('names no title for a merge into an untitled scene', async () => {
+		await db.update(scenes).set({ title: '' }).where(eq(scenes.id, sceneId));
+		await mergeScenes(db, ownerId, storyId, [sceneId, secondSceneId]);
+		expect(await events()).toMatchObject([{ action: 'merged', destination: null }]);
+	});
+
+	it('gives a scene moved among the unfiled scenes its new place', async () => {
+		await db.update(scenes).set({ chapterId: null, positionInChapter: null });
+		await applySceneOrder(db, storyId, {
+			chapters: [
+				{ id: chapterOneId, sceneIds: [] },
+				{ id: chapterTwoId, sceneIds: [] }
+			],
+			orphanSceneIds: [secondSceneId, sceneId]
+		});
+		const [event] = await events();
+		expect(event.destination).toMatch(/^place [12] in Unfiled scenes$/);
 	});
 
 	it('gives a scene moved within its chapter its new place', async () => {
@@ -428,7 +491,7 @@ describe('deletes, renames and moves', () => {
 		const rows = await events();
 		expect(rows.map((row) => [row.action, row.title, row.previousTitle, row.destination])).toEqual([
 			['deleted', 'Departure', null, null],
-			['moved', 'Landfall', null, 'place 2 of 2'],
+			['moved', 'Landfall', null, 'place 2 of 2 chapters'],
 			['renamed', 'Landfall', 'Arrival', null]
 		]);
 	});

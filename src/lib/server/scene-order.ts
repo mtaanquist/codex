@@ -170,6 +170,7 @@ async function applyLocked(
 			).map((row) => [row.id, row.title])
 		);
 		const place = new Map(ids.map((id, i) => [id, chapterPositions[i]]));
+		order.orphanSceneIds.forEach((id, i) => place.set(id, i + 1));
 		for (const id of touched) {
 			const chapterId = target.get(id) ?? null;
 			const where = chapterId ? (labels.get(chapterId) ?? null) : 'Unfiled scenes';

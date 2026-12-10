@@ -150,7 +150,7 @@ export function eventSentence(event: ActivityEventText): string {
 		case 'merged':
 			return event.destination
 				? `Merged by ${by} into "${event.destination}".`
-				: `Merged by ${by} into the scene before it.`;
+				: `Merged by ${by} into an earlier scene with no title.`;
 		case 'renamed':
 			return event.previousTitle
 				? `Renamed by ${by}, from "${event.previousTitle}".`

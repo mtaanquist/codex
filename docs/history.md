@@ -10,6 +10,29 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Staging review round 1, UI fixes (2026-12-10, `fix/v4-3-x-r1-ui`, #2419 to
+#2429, #2452). The entity page's indicator now takes the worse of the entry's
+and the gallery's save states (`worstSaveStatus`), so a caption saved after a
+failed entry save no longer shows "Saved". A first title on an untitled item
+is not a rename. Its run is still stored, and `accountEvents` leaves out
+renames whose previous title is empty, so the rest of the typing joins it
+rather than logging a rename from a half-typed title. Once that run has sat
+for a minute, the next title change closes it and starts a real rename from
+the title the item had by then; a read-side filter alone hid such renames for
+the whole ten-minute run. Gallery uploads shrink to 3.75 MB, the largest image
+the Assistant is shown, rather than the 10 MB upload limit; a large lossless
+PNG that no longer fits as a PNG now goes up as a WebP, and images uploaded
+before this change between 3.75 and 10 MB stay held back from the model. The
+gallery now loads with the plan page (`galleryOf`), not by a fetch after
+render. Its list changes wait for each other (a move, an upload, a removal),
+and removing an image whose caption save failed clears that failure. A review
+card's pending jump is cancelled by a click on its buttons, skipped once the
+card is gone, and not started by a click into a control such as the reply
+field. Gallery move buttons name their image, keep focus on it and announce
+the new place. Activity wording: chapter moves say "of N chapters", a merge
+into an untitled scene says so, and moves among unfiled scenes give their
+place.
+
 Conflict handling, staging review round 1 (2026-12-10,
 `fix/v4-3-x-r1-writer`, #2442-#2447, #2453). Leaving a scene held on a conflict asked
 twice (the browser's "lose them" confirm and the app's "Leave your edits in

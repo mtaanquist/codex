@@ -11,12 +11,12 @@
 	import { proseExtensions } from '#lib/editor';
 	import TagInput from './TagInput.svelte';
 	import EntityBadgePicker from './EntityBadgePicker.svelte';
-	import EntityGallery from './EntityGallery.svelte';
+	import EntityGallery, { type GalleryImage } from './EntityGallery.svelte';
 	import EntityRelationships, {
 		type RelationTypeOption,
 		type RelationshipRow
 	} from './EntityRelationships.svelte';
-	import { createAutosave } from '#lib/autosave';
+	import { createAutosave, worstSaveStatus } from '#lib/autosave';
 	import { createRecordSaver } from '#lib/record-saver';
 	import {
 		entityFields,
@@ -36,6 +36,7 @@
 		entity,
 		categories = [],
 		assetsConfigured = false,
+		gallery = [],
 		relationTypes = [],
 		relationships = [],
 		targets = {},
@@ -66,6 +67,8 @@
 		categories?: { id: string; name: string; color: string | null }[];
 		// Image uploads only appear when an asset bucket is configured.
 		assetsConfigured?: boolean;
+		// The entry's gallery images, in order, loaded with the page.
+		gallery?: GalleryImage[];
 		relationTypes?: RelationTypeOption[];
 		relationships?: RelationshipRow[];
 		// Entities a relationship can point at, keyed by entity type.
@@ -378,11 +381,18 @@
 		onConflict: (stored) => (conflict = stored)
 	});
 
+	// The entry and its gallery save on separate queues but share the page's
+	// one indicator.
+	let entryStatus: SaveStatus = 'idle';
+	let galleryStatus: SaveStatus = 'idle';
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => conflict !== null,
-		onStatus: (status) => onStatus(status),
+		onStatus: (status) => {
+			entryStatus = status;
+			onStatus(worstSaveStatus(entryStatus, galleryStatus));
+		},
 		save: async ({ keepalive }) => {
 			// A page being hidden has no time to wait: that save goes at once. If
 			// the accept landed first it is refused and kept in History.
@@ -931,7 +941,14 @@
 	{/if}
 
 	{#if assetsConfigured}
-		<EntityGallery entityId={entity.id} {onStatus} />
+		<EntityGallery
+			entityId={entity.id}
+			initial={gallery}
+			onStatus={(status) => {
+				galleryStatus = status;
+				onStatus(worstSaveStatus(entryStatus, galleryStatus));
+			}}
+		/>
 	{/if}
 
 	{#if kind === 'character' && (assistantEnabled || arc?.summaryMd)}

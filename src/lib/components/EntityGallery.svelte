@@ -1,5 +1,9 @@
+<script lang="ts" module>
+	export type GalleryImage = { id: string; caption: string; descriptionMd: string };
+</script>
+
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { del, put, upload } from '#lib/api';
 	import {
@@ -9,8 +13,7 @@
 		UnretryableSaveError,
 		type SaveStatus
 	} from '#lib/autosave';
-	import { apiErrorMessage } from '#lib/format';
-	import { shrinkImage } from '#lib/image-shrink';
+	import { GALLERY_IMAGE_BYTES, shrinkImage } from '#lib/image-shrink';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { modal } from '#lib/modal';
 	import Icon from './Icon.svelte';
@@ -19,21 +22,40 @@
 	// An entity's gallery: reference images with a caption and an optional
 	// longer description each. Uploads, order and removal post straight to the
 	// gallery endpoint; captions and descriptions go through the shared
-	// autosave queue, like the rest of the entry. The list is loaded here
-	// rather than with the page, since only the entity page shows it.
-	let { entityId, onStatus }: { entityId: string; onStatus?: (status: SaveStatus) => void } =
-		$props();
+	// autosave queue, like the rest of the entry. The list comes with the
+	// page; this component owns it from then on.
+	let {
+		entityId,
+		initial,
+		onStatus
+	}: {
+		entityId: string;
+		initial: GalleryImage[];
+		onStatus?: (status: SaveStatus) => void;
+	} = $props();
 
-	type Image = { id: string; caption: string; descriptionMd: string };
+	type Image = GalleryImage;
 
 	// Matches MAX_GALLERY_IMAGES and the text limits in the server module.
 	const MAX_IMAGES = 50;
 	const MAX_CAPTION = 200;
 	const MAX_DESCRIPTION = 4000;
 
-	let images = $state<Image[]>([]);
-	let loaded = $state(false);
+	// Copied once: the editor is keyed on the entry, and later page loads must
+	// not undo an order or caption being saved.
+	// svelte-ignore state_referenced_locally
+	let images = $state<Image[]>(
+		initial.map(({ id, caption, descriptionMd }) => ({ id, caption, descriptionMd }))
+	);
 	let uploading = $state(false);
+	let removing = $state(false);
+	// A new order is being saved; moving again waits, so two orders cannot race.
+	let reordering = $state(false);
+	// Any change to the list waits for the one in flight, so a move cannot send
+	// an order that misses an upload, or restore an image that was removed.
+	const busy = $derived(uploading || reordering || removing);
+	let announcement = $state('');
+	let list = $state<HTMLUListElement>();
 	let error = $state<string | null>(null);
 	let viewing = $state<Image | null>(null);
 	let fileInput = $state<HTMLInputElement>();
@@ -72,7 +94,10 @@
 					if (!response.ok) throw saveFailure(response.status);
 				}
 			} catch (err) {
-				for (const id of ids) edited.add(id);
+				// An image removed meanwhile has nothing left to save.
+				const retry = ids.filter((id) => images.some((image) => image.id === id));
+				if (retry.length === 0) return;
+				for (const id of retry) edited.add(id);
 				saveProblem =
 					err instanceof UnretryableSaveError
 						? 'Your change to a caption or description could not be saved. Edit it again to retry, or reload the page.'
@@ -87,20 +112,7 @@
 		autosave.schedule();
 	}
 
-	onMount(() => {
-		void load();
-		return () => void autosave.teardown();
-	});
-
-	async function load() {
-		const response = await fetch(base);
-		if (!response.ok) {
-			error = await apiErrorMessage(response, 'Could not load the gallery. Reload the page.');
-			return;
-		}
-		images = ((await response.json()) as { images: Image[] }).images;
-		loaded = true;
-	}
+	onMount(() => () => void autosave.teardown());
 
 	async function addImages(event: Event) {
 		const input = event.target as HTMLInputElement;
@@ -112,7 +124,7 @@
 		try {
 			for (const file of files) {
 				const data = new FormData();
-				data.set('file', await shrinkImage(file));
+				data.set('file', await shrinkImage(file, GALLERY_IMAGE_BYTES));
 				const result = await upload<{ id: string }>(
 					base,
 					data,
@@ -130,21 +142,37 @@
 	}
 
 	async function move(index: number, by: -1 | 1) {
+		if (busy) return;
 		const next = [...images];
 		const [moved] = next.splice(index, 1);
 		next.splice(index + by, 0, moved);
 		const previous = images;
+		const name = label(moved, index);
 		images = next;
 		error = null;
-		const result = await put(
-			base,
-			{ ids: next.map((image) => image.id) },
-			'Could not change the order. Try again.'
-		);
-		if (!result.ok) {
-			images = previous;
-			error = result.message;
+		announcement = '';
+		reordering = true;
+		try {
+			const result = await put(
+				base,
+				{ ids: next.map((image) => image.id) },
+				'Could not change the order. Try again.'
+			);
+			if (result.ok) {
+				announcement = `${name} moved to place ${index + by + 1} of ${next.length}.`;
+			} else {
+				images = previous;
+				error = result.message;
+			}
+		} finally {
+			reordering = false;
 		}
+		// Keep focus on the image that moved (the buttons were disabled while the
+		// order saved), on the other move button when this one is now at the end.
+		await tick();
+		const buttons = list?.querySelectorAll<HTMLButtonElement>(`[data-move="${moved.id}"]`);
+		const same = buttons?.[by === -1 ? 0 : 1];
+		(same && !same.disabled ? same : buttons?.[by === -1 ? 1 : 0])?.focus();
 	}
 
 	async function remove(image: Image) {
@@ -156,13 +184,20 @@
 		});
 		if (!ok) return;
 		error = null;
-		const result = await del(`${base}/${image.id}`, 'Could not remove the image. Try again.');
-		if (!result.ok) {
-			error = result.message;
-			return;
+		removing = true;
+		try {
+			const result = await del(`${base}/${image.id}`, 'Could not remove the image. Try again.');
+			if (!result.ok) {
+				error = result.message;
+				return;
+			}
+		} finally {
+			removing = false;
 		}
 		edited.delete(image.id);
 		images = images.filter((other) => other.id !== image.id);
+		// A failed save of this image's caption has nothing left to retry.
+		if (edited.size === 0) autosave.discard();
 	}
 
 	const src = (image: Image) => resolve('/assets/[id=uuid]', { id: image.id });
@@ -174,12 +209,12 @@
 <div class="section-label">Gallery</div>
 <p class="field-hint">
 	Add pictures of this entry, such as a reference sheet or an item they carry. Give each one a
-	caption, and a description of what it shows: the assistant reads these when it cannot see the
+	caption, and a description of what it shows: the Assistant reads these when it cannot see the
 	picture.
 </p>
 
 {#if images.length > 0}
-	<ul class="gallery">
+	<ul class="gallery" bind:this={list}>
 		{#each images as image, index (image.id)}
 			<li class="gallery-item">
 				<button
@@ -214,7 +249,9 @@
 						<button
 							type="button"
 							class="btn btn-ghost btn-sm"
-							disabled={index === 0}
+							data-move={image.id}
+							aria-label="Move {label(image, index)} earlier"
+							disabled={index === 0 || busy}
 							onclick={() => move(index, -1)}
 						>
 							Move earlier
@@ -222,12 +259,20 @@
 						<button
 							type="button"
 							class="btn btn-ghost btn-sm"
-							disabled={index === images.length - 1}
+							data-move={image.id}
+							aria-label="Move {label(image, index)} later"
+							disabled={index === images.length - 1 || busy}
 							onclick={() => move(index, 1)}
 						>
 							Move later
 						</button>
-						<button type="button" class="btn btn-ghost btn-sm danger" onclick={() => remove(image)}>
+						<button
+							type="button"
+							class="btn btn-ghost btn-sm danger"
+							aria-label="Remove {label(image, index)}"
+							disabled={busy}
+							onclick={() => remove(image)}
+						>
 							Remove
 						</button>
 					</div>
@@ -238,8 +283,9 @@
 {/if}
 
 <FormStatus {error} live />
+<p class="visually-hidden" role="status">{announcement}</p>
 
-{#if loaded && images.length < MAX_IMAGES}
+{#if images.length < MAX_IMAGES}
 	<input
 		bind:this={fileInput}
 		class="visually-hidden"
@@ -253,13 +299,13 @@
 	<button
 		type="button"
 		class="chip dashed"
-		disabled={uploading}
+		disabled={busy}
 		aria-busy={uploading}
 		onclick={() => fileInput?.click()}
 	>
 		{uploading ? 'Uploading...' : '+ Add images'}
 	</button>
-{:else if loaded}
+{:else}
 	<p class="field-hint">The gallery is full. Remove an image to add another.</p>
 {/if}
 

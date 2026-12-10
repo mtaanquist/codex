@@ -16,7 +16,7 @@ Every entry has a badge: the small coloured square with its first letter, shown 
 
 ## The gallery
 
-When image storage is set up, every character, place and lore entry has a Gallery section near the bottom of its page, for pictures of it: a reference sheet of how someone looks, an item they carry, a map of a place. Select "+ Add images" and pick one or more pictures. Large pictures are made smaller before they are uploaded. A gallery holds up to 50 images, and each counts towards your account's storage.
+When image storage is set up, every character, place and lore entry has a Gallery section near the bottom of its page, for pictures of it: a reference sheet of how someone looks, an item they carry, a map of a place. Select "+ Add images" and pick one or more pictures. Large pictures are made smaller before they are uploaded, small enough for the Assistant to be shown them. A gallery holds up to 50 images, and each counts towards your account's storage.
 
 Give each image a caption, and if you like a longer description of what it shows. Both save as you type. Select a picture to see it full size. Use "Move earlier" and "Move later" to change the order, and "Remove" to take an image out of the gallery. A removed image keeps counting towards your storage for a while: Codex frees images nothing uses any more in a nightly clean-up, about a month after they were last used.
 

@@ -377,7 +377,7 @@ export async function moveChapter(
 			action: 'moved',
 			itemKind: 'chapter',
 			itemId: chapter.id,
-			destination: `place ${to + 1} of ${list.length}`
+			destination: `place ${to + 1} of ${list.length} chapters`
 		});
 	});
 	return true;

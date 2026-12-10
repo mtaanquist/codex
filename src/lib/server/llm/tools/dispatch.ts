@@ -821,8 +821,9 @@ function galleryEntry(image: GalleryImage) {
 const ENTITY_KIND = { character: 'character', place: 'place', lore_entry: 'lore' } as const;
 
 // The largest image handed to a model: base64 makes it a third bigger, and
-// Claude takes at most 5 MB an image. Uploads are shrunk well below this in
-// the browser, so only an image that could not be shrunk is held back.
+// Claude takes at most 5 MB an image. Gallery uploads are shrunk to this in
+// the browser (GALLERY_IMAGE_BYTES), so only an image that could not be
+// shrunk, such as an animated one, is held back.
 export const MAX_TOOL_IMAGE_BYTES = 3_750_000;
 // The longest side in pixels an image handed to a model may have: Claude takes
 // none longer than 8000 px. Uploads are shrunk to 2560 px in the browser.

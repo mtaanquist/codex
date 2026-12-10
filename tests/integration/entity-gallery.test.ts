@@ -16,6 +16,7 @@ import {
 } from '../../src/lib/server/db/schema';
 import {
 	addGalleryImage,
+	galleryOf,
 	listGallery,
 	MAX_GALLERY_IMAGES,
 	removeGalleryImage,
@@ -193,6 +194,10 @@ describe('the gallery', () => {
 			{ id: second, caption: 'Back', descriptionMd: 'The scar.' },
 			{ id: first, caption: 'Front', descriptionMd: 'Red coat.' }
 		]);
+
+		// The plan pages load the same list with the page.
+		expect(await galleryOf(db, characterId)).toEqual(await listGallery(db, ownerId, characterId));
+		expect(await galleryOf(db, strangerCharacterId)).toEqual([]);
 
 		// An order that leaves an image out is refused whole.
 		expect((await reorderGallery(db, ownerId, characterId, [first])).ok).toBe(false);

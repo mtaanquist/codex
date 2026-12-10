@@ -795,7 +795,7 @@ activity_events (
 -- index on (owner_id, created_at desc)
 ```
 
-Each row is written by `recordActivityEvent` (`src/lib/server/activity-events.ts`) in the transaction of the change it records, so the change and its event commit together. No prose is stored. A writer's renames of one item within ten minutes (a title typed into an autosaving field) update one row; typing the old title back removes it. `assistant_drafts.client_name` and `client_host` (same migration) keep the app that staged a draft, for naming it in the log. Rows older than 90 days are deleted by the worker's daily `purge-review-runs` sweep. Only the owner's rows are read.
+Each row is written by `recordActivityEvent` (`src/lib/server/activity-events.ts`) in the transaction of the change it records, so the change and its event commit together. No prose is stored. A writer's renames of one item within ten minutes (a title typed into an autosaving field) update one row; typing the old title back removes it. A run that starts from an empty title (a first title) is stored but not listed, and takes in only saves less than a minute apart; a later change starts a new run from the title by then. `assistant_drafts.client_name` and `client_host` (same migration) keep the app that staged a draft, for naming it in the log. Rows older than 90 days are deleted by the worker's daily `purge-review-runs` sweep. Only the owner's rows are read.
 
 ---
 

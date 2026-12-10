@@ -76,5 +76,8 @@ describe('eventSentence', () => {
 		expect(
 			eventSentence({ ...base, action: 'merged', actor: 'writer', destination: 'Dockside' })
 		).toBe('Merged by you into "Dockside".');
+		expect(eventSentence({ ...base, action: 'merged', actor: 'writer' })).toBe(
+			'Merged by you into an earlier scene with no title.'
+		);
 	});
 });

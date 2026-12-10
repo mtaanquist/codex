@@ -120,6 +120,7 @@
 						entity={data.selected}
 						categories={data.categories}
 						assetsConfigured={data.assetsConfigured}
+						gallery={data.gallery}
 						relationTypes={data.relationTypes}
 						relationships={data.relationships}
 						targets={{

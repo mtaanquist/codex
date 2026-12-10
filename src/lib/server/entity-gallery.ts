@@ -114,6 +114,11 @@ export async function listGallery(
 	entityId: string
 ): Promise<GalleryImage[] | null> {
 	if (!(await ownedEntity(db, userId, entityId))) return null;
+	return galleryOf(db, entityId);
+}
+
+/** One entity's gallery, in order, for a caller that has checked ownership. */
+export async function galleryOf(db: Database, entityId: string): Promise<GalleryImage[]> {
 	return (await galleryImagesFor(db, [entityId])).get(entityId) ?? [];
 }
 

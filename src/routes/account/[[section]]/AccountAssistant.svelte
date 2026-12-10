@@ -1344,10 +1344,10 @@
 								to another server, the prices you typed are cleared, so enter them again.
 							</p>
 							<p class="field-hint">
-								Tick Can read images for a model that accepts pictures, and the assistant is shown
+								Tick Can read images for a model that accepts pictures, and the Assistant is shown
 								the images in your entries' galleries when it looks at them. Leave it off for a
-								model that only reads text: the assistant then reads each image's caption and
-								description instead. If your server turns pictures down, the assistant goes on with
+								model that only reads text: the Assistant then reads each image's caption and
+								description instead. If your server turns pictures down, the Assistant goes on with
 								the caption and description.
 							</p>
 						{/if}
