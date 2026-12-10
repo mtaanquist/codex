@@ -28,6 +28,7 @@ import { randomCoverColor } from '../../entity-color.ts';
 import { NOTIFICATION_KINDS, type NotificationPayload } from '../../notifications.ts';
 import { SCENE_STATUSES } from '../../scene-status.ts';
 import { CHAPTER_ROLES } from '../../chapter-role.ts';
+import { ACTIVITY_ACTIONS, ACTIVITY_ACTORS, ACTIVITY_ITEM_KINDS } from '../../activity-log.ts';
 
 // Case-insensitive text, used for the public handle. The citext extension is
 // created in the first migration.
@@ -1106,6 +1107,41 @@ export const revisions = pgTable(
 	(table) => [
 		index('revisions_timeline_idx').on(table.entityType, table.entityId, table.createdAt.desc())
 	]
+);
+
+// The account activity log's events (#2227): a change to the writer's work
+// made by someone else and accepted by the writer (the Assistant, a connected
+// app, a reviewer), and every delete, rename and move of an item. Each row is
+// written in the transaction of the change it records, so the two commit
+// together. No prose is kept: the item's id and kind, its titles at the time,
+// and who did it. item_id has no foreign key, as the item may be gone. Rows
+// older than ACTIVITY_EVENT_DAYS are swept daily by the worker.
+export const activityEvents = pgTable(
+	'activity_events',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		actor: text('actor', { enum: ACTIVITY_ACTORS }).notNull(),
+		// The app's or the reviewer's name at the time; null for the writer and
+		// the Assistant.
+		actorName: text('actor_name'),
+		action: text('action', { enum: ACTIVITY_ACTIONS }).notNull(),
+		itemKind: text('item_kind', { enum: ACTIVITY_ITEM_KINDS }).notNull(),
+		itemId: uuid('item_id').notNull(),
+		title: text('title'),
+		// A rename's old title.
+		previousTitle: text('previous_title'),
+		// Where a move put the item (a chapter, a series).
+		destination: text('destination'),
+		// The story or universe the item was in.
+		context: text('context'),
+		createdAt: timestamp('created_at', { withTimezone: true })
+			.notNull()
+			.default(sql`clock_timestamp()`)
+	},
+	(table) => [index('activity_events_owner_idx').on(table.ownerId, table.createdAt.desc())]
 );
 
 // Freeform writer notes, scoped by whichever foreign key is populated: a
@@ -2285,6 +2321,11 @@ export const assistantDrafts = pgTable(
 		// does.
 		jobId: text('job_id'),
 		source: text('source', { enum: ASSISTANT_DRAFT_SOURCES }).notNull().default('assistant'),
+		// The app that staged a draft with source 'app': its name and host as
+		// they were then, so the activity log can name it. Null for the
+		// Assistant's drafts and for app drafts from before the columns.
+		clientName: text('client_name'),
+		clientHost: text('client_host'),
 		// The panel copy that saved the writer's edits last, and its save's
 		// number (see save-order).
 		saveSource: text('save_source'),

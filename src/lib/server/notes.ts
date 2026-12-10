@@ -2,13 +2,9 @@ import type { NoteListItem } from '#lib/wire-types';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { Database } from './auth';
 import { notes, revisions } from './db/schema';
-import {
-	labelWithTitle,
-	recordRefusedEdit,
-	recordRevision,
-	REFUSED_LABEL,
-	REPLACED_LABEL
-} from './revisions';
+import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions';
+import { BY_WRITER, recordActivityEvent } from './activity-events';
+import { deleteRefusedEdits, recordRefusedEdit } from './refused-edits';
 import { noteIsLive } from './universe-scope';
 import type { ActionFailure } from './action-result';
 import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
@@ -174,12 +170,13 @@ export async function saveNote(
 			.from(notes)
 			.where(eq(notes.id, noteId))
 			.for('update');
-		if (!current)
+		if (!current) {
 			return {
 				ok: false as const,
 				code: 'not_found' as const,
 				reason: 'That note does not exist.'
 			};
+		}
 		const stored = noteFields(current.title, current.bodyMd);
 		const storedText = noteFieldsText(stored);
 		if (
@@ -187,14 +184,14 @@ export async function saveNote(
 			storedText !== noteFieldsText(next) &&
 			!save.baseHashes.includes(textHash(storedText))
 		) {
-			// Kept in History so nothing typed in that window is lost.
-			await recordRefusedEdit(
-				tx,
-				'note',
-				noteId,
-				{ bodyMd: current.bodyMd },
-				{ bodyMd: next.bodyMd, label: labelWithTitle(REFUSED_LABEL, next.title) }
-			);
+			// Kept so nothing typed in that window is lost (see refused-edits).
+			await recordRefusedEdit(tx, {
+				ownerId: userId,
+				entityType: 'note',
+				entityId: noteId,
+				bodyMd: next.bodyMd,
+				title: next.title
+			});
 			return { ok: false as const, conflict: stored };
 		}
 		if (save.overwrite) {
@@ -204,6 +201,15 @@ export async function saveNote(
 		}
 		await tx.update(notes).set(next).where(eq(notes.id, noteId));
 		await recordRevision(tx, 'note', noteId, next.bodyMd);
+		if (next.title !== current.title) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: 'note',
+				itemId: noteId,
+				previousTitle: current.title
+			});
+		}
 		return { ok: true as const };
 	});
 }
@@ -228,9 +234,16 @@ export async function deleteNote(db: Database, noteId: string, userId: string): 
 	const note = await getNote(db, noteId, userId);
 	if (!note) return false;
 	await db.transaction(async (tx) => {
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'deleted',
+			itemKind: 'note',
+			itemId: noteId
+		});
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), eq(revisions.entityId, noteId)));
+		await deleteRefusedEdits(tx, [noteId]);
 		await tx.delete(notes).where(eq(notes.id, noteId));
 	});
 	return true;

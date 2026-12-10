@@ -1,13 +1,8 @@
 import { eq, sql } from 'drizzle-orm';
 import type { Database } from './auth';
-import {
-	buildEntitySnapshot,
-	recordEntityRevision,
-	recordRefusedEdit,
-	recordRevision,
-	REPLACED_LABEL
-} from './revisions';
-import type { EntitySnapshot } from '#lib/entity-snapshot';
+import { buildEntitySnapshot, recordEntityRevision, recordRevision, REPLACED_LABEL } from './revisions';
+import { recordRefusedEdit } from './refused-edits.ts';
+import type { EntitySnapshot, RefusedEntityFields } from '#lib/entity-snapshot';
 import {
 	categoryInUniverse,
 	entityAliasColumn,
@@ -23,6 +18,7 @@ import type { EntityDetail } from '#lib/entity-snapshot';
 import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
 import type { ActionFailure } from './action-result.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
 // One save path for all three entity kinds. The flow carries real invariants
 // that must not drift between kinds: validate everything BEFORE anything is
@@ -189,27 +185,23 @@ export async function saveEntity(
 		}
 		// Tidied as a save would be, so a stored value the editor shows tidied
 		// (a summary with trailing space) is not taken for a change elsewhere.
-		const stored = entityFields(await rows.stored(tx, entity.id, save));
+		const raw = await rows.stored(tx, entity.id, save);
+		const previousName = raw.name;
+		const stored = entityFields(raw);
 		const storedText = entityFieldsText(stored);
 		if (
 			save.baseHashes &&
 			storedText !== entityFieldsText(next) &&
 			!save.baseHashes.includes(textHash(storedText))
 		) {
-			// Kept in History so nothing typed in that window is lost.
-			const current = await buildEntitySnapshot(tx, type, entity.id);
-			if (current) {
-				await recordRefusedEdit(
-					tx,
-					type,
-					entity.id,
-					{ bodyMd: current.bodyMd, snapshot: current.snapshot },
-					{
-						bodyMd: next.bodyMd,
-						snapshot: await snapshotOf(tx, current.snapshot, next, save.storyId)
-					}
-				);
-			}
+			// Kept so nothing typed in that window is lost (see refused-edits).
+			await recordRefusedEdit(tx, {
+				ownerId: userId,
+				entityType: type,
+				entityId: entity.id,
+				bodyMd: next.bodyMd,
+				fields: await refusedFieldsOf(tx, next, save.storyId)
+			});
 			return { ok: false as const, conflict: stored };
 		}
 		if (save.overwrite) {
@@ -233,6 +225,15 @@ export async function saveEntity(
 		});
 		if (save.storyId !== undefined) {
 			await rows.upsertNotes(tx, entity.id, save.storyId, save.storyNotesMd ?? '');
+		}
+		if (name !== previousName) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: kind === 'lore' ? 'lore_entry' : kind,
+				itemId: entity.id,
+				previousTitle: previousName
+			});
 		}
 		return { ok: true as const, universeId: entity.universeId, mentionsAffected };
 	});
@@ -266,11 +267,43 @@ async function snapshotOf(
 			: null;
 	}
 	if (storyId !== undefined && fields.storyNotesMd !== undefined) {
-		const [story] = await tx
-			.select({ title: stories.title })
-			.from(stories)
-			.where(eq(stories.id, storyId));
-		snapshot.storyNotes = { storyId, storyTitle: story?.title ?? '', notesMd: fields.storyNotesMd };
+		snapshot.storyNotes = {
+			storyId,
+			storyTitle: await storyTitle(tx, storyId),
+			notesMd: fields.storyNotesMd
+		};
 	}
 	return snapshot;
+}
+
+// What a refused save carried besides the body, with the story's title for
+// the "In this book" notes.
+async function refusedFieldsOf(
+	tx: Database,
+	fields: EntityFields,
+	storyId: string | undefined
+): Promise<RefusedEntityFields> {
+	const refused: RefusedEntityFields = {
+		name: fields.name,
+		tags: fields.tags,
+		summaryMd: fields.summaryMd
+	};
+	if (fields.details !== undefined) refused.details = fields.details;
+	if (fields.categoryId !== undefined) refused.categoryId = fields.categoryId;
+	if (storyId !== undefined && fields.storyNotesMd !== undefined) {
+		refused.storyNotes = {
+			storyId,
+			storyTitle: await storyTitle(tx, storyId),
+			notesMd: fields.storyNotesMd
+		};
+	}
+	return refused;
+}
+
+async function storyTitle(tx: Database, storyId: string): Promise<string> {
+	const [story] = await tx
+		.select({ title: stories.title })
+		.from(stories)
+		.where(eq(stories.id, storyId));
+	return story?.title ?? '';
 }

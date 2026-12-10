@@ -9,6 +9,7 @@ import {
 	ownedLiveEntity
 } from './entity-lookups.ts';
 import { recordEntityRevision } from './revisions.ts';
+import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
 import { MAX_DETAILS, type EntityDetail } from '#lib/entity-snapshot';
 import type { EntityKind } from '#lib/components/EntityEditor.svelte';
 
@@ -272,6 +273,12 @@ export async function decideEntitySuggestion(
 				value: s.value
 			}));
 			await recordEntityRevision(tx, REVISION_TYPE[kind], s.entityId, 'suggestion');
+			await recordActivityEvent(tx, {
+				...BY_ASSISTANT,
+				action: 'edited',
+				itemKind: kind === 'lore' ? 'lore_entry' : kind,
+				itemId: s.entityId
+			});
 		});
 	} catch (error) {
 		if (error instanceof AlreadyDecided) return gone;

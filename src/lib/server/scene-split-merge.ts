@@ -4,6 +4,7 @@ import type { Database } from './auth.ts';
 import { dbNow } from './db-clock.ts';
 import { entityMentions, sceneMarkers, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
+import { BY_WRITER, recordActivityEvent, type EventActor } from './activity-events.ts';
 import { keepTimestamps, keepUpdatedAt, ownedScene } from './scene-access.ts';
 import { lockStoryScenes } from './row-locks.ts';
 import { textHash } from '#lib/text-hash';
@@ -30,7 +31,10 @@ export async function splitScene(
 	userId: string,
 	sceneId: string,
 	offset: number,
-	baseHash?: string
+	baseHash?: string,
+	// Set when the split is one the Assistant or an app proposed and the
+	// writer confirmed, for the activity log.
+	proposedBy?: EventActor
 ): Promise<{ ok: true; newSceneId: string } | ActionFailure> {
 	const owned = await ownedScene(db, userId, sceneId);
 	if (!owned) return GONE;
@@ -127,6 +131,14 @@ export async function splitScene(
 		await recordRevision(tx, 'scene', created, tail, 'checkpoint', {
 			label: 'Split from the scene before'
 		});
+		if (proposedBy) {
+			await recordActivityEvent(tx, {
+				...proposedBy,
+				action: 'split',
+				itemKind: 'scene',
+				itemId: scene.id
+			});
+		}
 		return { ok: true as const, newSceneId: created };
 	});
 }
@@ -438,6 +450,19 @@ export async function mergeScenes(
 			.where(
 				and(eq(entityMentions.sourceType, 'scene'), inArray(entityMentions.sourceId, restIds))
 			);
+		const [kept] = await tx
+			.select({ title: scenes.title })
+			.from(scenes)
+			.where(eq(scenes.id, target.id));
+		for (const id of restIds) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'merged',
+				itemKind: 'scene',
+				itemId: id,
+				destination: kept?.title ?? null
+			});
+		}
 		return { ok: true as const, targetSceneId: target.id };
 	});
 }

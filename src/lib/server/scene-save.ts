@@ -1,14 +1,10 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { scenes } from './db/schema.ts';
+import { scenes, stories } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
-import {
-	labelWithTitle,
-	recordRefusedEdit,
-	recordRevision,
-	REFUSED_LABEL,
-	REPLACED_LABEL
-} from './revisions.ts';
+import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
+import { recordRefusedEdit } from './refused-edits.ts';
 import { inLiveStory } from './universe-scope.ts';
 import { supersededSave, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
@@ -44,6 +40,16 @@ export type SceneSaveResult =
 	| { ok: false; conflict: { bodyMd: string; title: string | null } }
 	| { ok: false; missing: true };
 
+function recordRename(tx: Database, sceneId: string, previousTitle: string | null) {
+	return recordActivityEvent(tx, {
+		...BY_WRITER,
+		action: 'renamed',
+		itemKind: 'scene',
+		itemId: sceneId,
+		previousTitle
+	});
+}
+
 // The autosave write for one scene. The check, the update and the revision
 // share one transaction under the scene's row lock, so two tabs cannot
 // interleave and History always ends on the stored text. The row lock comes
@@ -59,6 +65,7 @@ export async function saveSceneBody(
 			.select({
 				bodyMd: scenes.bodyMd,
 				title: scenes.title,
+				storyId: scenes.storyId,
 				saveSource: scenes.saveSource,
 				saveSeq: scenes.saveSeq
 			})
@@ -86,17 +93,18 @@ export async function saveSceneBody(
 				titleChanged &&
 				!save.titleHashes.includes(textHash(current.title ?? '')))
 		) {
-			// Kept in History so nothing typed in that window is lost.
-			await recordRefusedEdit(
-				tx,
-				'scene',
-				sceneId,
-				{ bodyMd: current.bodyMd },
-				{
-					bodyMd: save.bodyMd,
-					label: titleChanged ? labelWithTitle(REFUSED_LABEL, title) : REFUSED_LABEL
-				}
-			);
+			// Kept so nothing typed in that window is lost (see refused-edits).
+			const [story] = await tx
+				.select({ ownerId: stories.ownerId })
+				.from(stories)
+				.where(eq(stories.id, current.storyId));
+			await recordRefusedEdit(tx, {
+				ownerId: story.ownerId,
+				entityType: 'scene',
+				entityId: sceneId,
+				bodyMd: save.bodyMd,
+				title
+			});
 			return {
 				ok: false as const,
 				conflict: { bodyMd: current.bodyMd, title: current.title }
@@ -139,6 +147,7 @@ export async function saveSceneBody(
 					from (select clock_timestamp() as at) as t
 					where scenes.id = ${sceneId}
 				`);
+				await recordRename(tx, sceneId, current.title);
 			}
 			return { ok: true as const, wordCount: count, bodyChanged: false };
 		}
@@ -157,6 +166,7 @@ export async function saveSceneBody(
 			})
 			.where(eq(scenes.id, sceneId));
 		await recordRevision(tx, 'scene', sceneId, save.bodyMd);
+		if (titleChanged) await recordRename(tx, sceneId, current.title);
 		// The Write editor sends anchors only for the markers it highlights. Any
 		// other anchored marker (one the worker's sweep placed after the editor
 		// loaded it detached, one made in another tab, a resolved one) is mapped

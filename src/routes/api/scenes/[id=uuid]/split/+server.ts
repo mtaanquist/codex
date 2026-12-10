@@ -6,6 +6,7 @@ import { rateLimitWrites } from '#lib/server/write-guard';
 import { locateSplitInStory, splitScene } from '#lib/server/scene-split-merge';
 import { queueSceneMentions } from '#lib/server/jobs';
 import { readJson } from '#lib/server/validation';
+import { BY_ASSISTANT, type EventActor } from '#lib/server/activity-events';
 
 // Splits the scene either at a character offset (the editor flushes its
 // pending save first so the offset is against the stored text) or at the
@@ -24,7 +25,10 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	let targetSceneId = params.id;
 	let offset: number;
 	let baseHash: string | undefined;
+	// A split at a passage is one the Assistant proposed in chat.
+	let proposedBy: EventActor | undefined;
 	if (typeof payload.before === 'string') {
+		proposedBy = BY_ASSISTANT;
 		const location = await locateSplitInStory(db, locals.user!.id, params.id, payload.before);
 		if (!location.ok) throwActionError(location);
 		targetSceneId = location.sceneId;
@@ -42,7 +46,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		error(400, 'offset must be a number');
 	}
 
-	const result = await splitScene(db, locals.user!.id, targetSceneId, offset, baseHash);
+	const result = await splitScene(db, locals.user!.id, targetSceneId, offset, baseHash, proposedBy);
 	if (!result.ok) throwActionError(result);
 	await queueSceneMentions(targetSceneId);
 	await queueSceneMentions(result.newSceneId);
