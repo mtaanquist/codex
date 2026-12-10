@@ -2,7 +2,13 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { scenes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
-import { recordRevision } from './revisions.ts';
+import {
+	labelWithTitle,
+	recordRefusedEdit,
+	recordRevision,
+	REFUSED_LABEL,
+	REPLACED_LABEL
+} from './revisions.ts';
 import { inLiveStory } from './universe-scope.ts';
 import { supersededSave, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
@@ -80,6 +86,17 @@ export async function saveSceneBody(
 				titleChanged &&
 				!save.titleHashes.includes(textHash(current.title ?? '')))
 		) {
+			// Kept in History so nothing typed in that window is lost.
+			await recordRefusedEdit(
+				tx,
+				'scene',
+				sceneId,
+				{ bodyMd: current.bodyMd },
+				{
+					bodyMd: save.bodyMd,
+					label: titleChanged ? labelWithTitle(REFUSED_LABEL, title) : REFUSED_LABEL
+				}
+			);
 			return {
 				ok: false as const,
 				conflict: { bodyMd: current.bodyMd, title: current.title }
@@ -98,6 +115,11 @@ export async function saveSceneBody(
 					update scenes set save_source = ${order.source}, save_seq = ${order.seq}
 					where id = ${sceneId}
 				`);
+			}
+			if (titleChanged && save.overwrite) {
+				await recordRevision(tx, 'scene', sceneId, current.bodyMd, 'checkpoint', {
+					label: labelWithTitle(REPLACED_LABEL, current.title)
+				});
 			}
 			if (titleChanged) {
 				// Mentions read only the body, so an index that was current stays
@@ -122,7 +144,7 @@ export async function saveSceneBody(
 		}
 		if (save.overwrite) {
 			await recordRevision(tx, 'scene', sceneId, current.bodyMd, 'checkpoint', {
-				label: 'Replaced from another window'
+				label: titleChanged ? labelWithTitle(REPLACED_LABEL, current.title) : REPLACED_LABEL
 			});
 		}
 		await tx

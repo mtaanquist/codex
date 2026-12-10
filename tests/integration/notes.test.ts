@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import { notes, revisions, stories, universes, users } from '../../src/lib/server/db/schema';
@@ -174,6 +174,36 @@ describe('saveNote conflict check', () => {
 		).toEqual({ ok: true });
 	});
 
+	it('keeps a refused version in History, once, before the stored text', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId);
+		await saveNote(db, id, ownerId, { title: 'Plan', bodyMd: 'Newer.' });
+		const refuse = (bodyMd: string) =>
+			saveNote(db, id, ownerId, {
+				title: 'Old plan',
+				bodyMd,
+				baseHashes: [base(null, '')]
+			});
+		expect(await refuse('Typed here.')).toMatchObject({ ok: false });
+		// A retry, then more typing in the same window: one entry, kept current.
+		await refuse('Typed here.');
+		await refuse('Typed here, and more.');
+		const rows = await db
+			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason, label: revisions.label })
+			.from(revisions)
+			.where(eq(revisions.entityId, id))
+			.orderBy(asc(revisions.createdAt));
+		expect(rows).toEqual([
+			{
+				bodyMd: 'Typed here, and more.',
+				reason: 'checkpoint',
+				label: 'Not saved: changed in another window (title "Old plan")'
+			},
+			{ bodyMd: 'Newer.', reason: 'autosave', label: null }
+		]);
+		// The note itself is untouched.
+		expect(await getNote(db, id, ownerId)).toMatchObject({ title: 'Plan', bodyMd: 'Newer.' });
+	});
+
 	it('keeps the replaced text in History when the writer keeps their own version', async () => {
 		const id = await createStoryNote(db, ownerId, universeId, storyId);
 		await saveNote(db, id, ownerId, { title: null, bodyMd: 'Desktop text.' });
@@ -194,6 +224,11 @@ describe('saveNote conflict check', () => {
 				{ bodyMd: 'Laptop text.', reason: 'autosave' }
 			])
 		);
+		const [checkpoint] = await db
+			.select({ label: revisions.label })
+			.from(revisions)
+			.where(and(eq(revisions.entityId, id), eq(revisions.reason, 'checkpoint')));
+		expect(checkpoint.label).toBe('Replaced from another window (no title)');
 	});
 });
 

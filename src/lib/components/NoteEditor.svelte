@@ -7,6 +7,7 @@
 	import { createRecordSaver } from '#lib/record-saver';
 	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 	import ConflictBanner from './ConflictBanner.svelte';
+	import { guardConflictLeaving } from '#lib/conflict-leave';
 
 	let {
 		note,
@@ -49,19 +50,33 @@
 		}
 	});
 	const scheduleSave = autosave.schedule;
+	guardConflictLeaving('note', () => conflict !== null || kept !== null);
 
 	function show(fields: NoteFields) {
 		title = fields.title ?? '';
 		view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
 	}
 
-	function loadNewer() {
-		if (!view || !conflict) return;
-		kept = noteFields(title, view.state.doc.toString());
-		const stored = conflict;
-		saver.adopt(stored);
-		show(stored);
-		void autosave.flush();
+	let settling = false;
+	async function loadNewer() {
+		if (!view || !conflict || settling) return;
+		settling = true;
+		try {
+			// Edits typed since the refusal go out first. Refused, they join the
+			// History entry the server keeps of this window's version.
+			await autosave.flush();
+			if (!view || !conflict) return;
+			// A second conflict must not replace the writer's own version with
+			// the newer one shown since.
+			kept ??= noteFields(title, view.state.doc.toString());
+			const stored = conflict;
+			saver.adopt(stored);
+			show(stored);
+			// What is shown now is what the server holds: nothing to save.
+			autosave.discard();
+		} finally {
+			settling = false;
+		}
 	}
 
 	function keepMine() {

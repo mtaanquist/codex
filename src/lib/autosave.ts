@@ -41,6 +41,9 @@ export type Autosave = {
 	hasUnsaved: () => boolean;
 	// Teardown flush for onMount cleanup; resolves when the chain drains.
 	teardown: () => Promise<void>;
+	// The editor now shows what the server holds (the newer version loaded
+	// after a conflict), so the edit waiting to be saved is dropped.
+	discard: () => void;
 };
 
 // A save the timer must not repeat, because sending the same text again would
@@ -156,6 +159,12 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		},
 		hasUnsaved() {
 			return dirty || inFlight;
+		},
+		discard() {
+			clearTimeout(timer);
+			dirty = false;
+			failures = 0;
+			if (!inFlight) onStatus('saved');
 		},
 		teardown() {
 			stopped = true;

@@ -114,6 +114,12 @@
 				<span class="snap-v">{detail.value}</span>
 			</div>
 		{/each}
+		{#if snapshot.storyNotes}
+			<div class="snap-row">
+				<span class="snap-k">In this book ({snapshot.storyNotes.storyTitle})</span>
+				<span class="snap-v">{snapshot.storyNotes.notesMd}</span>
+			</div>
+		{/if}
 		{#each snapshot.relationships as relationship, index (index)}
 			<div class="snap-row">
 				<span class="snap-k">{relationship.label || 'Related'}</span>

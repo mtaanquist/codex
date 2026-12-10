@@ -22,7 +22,7 @@ Renaming an entry does not rewrite your prose by itself: the old name simply sto
 
 Give a character their nicknames and variants as aliases. Type one and press Enter to add it (an alias can contain a comma, such as "Smith, John"); click the cross on an alias to remove it. The editor uses them to detect mentions, so "the Captain" can point at the same person as her name. Lore entries take keywords the same way.
 
-Your changes save on their own as you work, so there is no save button. If the entry was changed in another tab or on another device since you opened it, the page stops saving and shows a notice at the top. Select "Keep mine" to save what you see here; the other version stays in History. Select "Load newer version" to show the other version instead. Your own edits are then kept in the notice: select "Put my edits back" to save them over the newer version, which stays in History, or "Close" when you no longer need them.
+Your changes save on their own as you work, so there is no save button. If the entry was changed in another tab or on another device since you opened it, the page stops saving and shows a notice at the top. Your edits in this window are not lost: they are kept in History as "Not saved: changed in another window", including the "In this book" notes, and you can restore them from there at any time. Select "Keep mine" to save what you see here; the other version stays in History. Select "Load newer version" to show the other version instead; the notice then offers "Put my edits back" to save yours over it (the newer version stays in History), or "Close" when you no longer need them.
 
 ## Details
 
@@ -90,7 +90,7 @@ The relationship web draws every recorded relationship as a map: entities are do
 
 The Notes view holds freeform writing notes: ideas, threads to pull, anything that does not belong to one character or place. Open it from the Notes panel on the right of the Write and Plan views: select a note there, or "All notes", to land on the full Notes page. The command palette also jumps there with "Story notes" and "Universe notes".
 
-A note in a story belongs to that story. A note in a universe belongs to the whole universe and shows in every story under it, under "From the universe" in the story's note list; open one there to jump to it and edit it in the universe view. Select "New note" to make one, give it a title, and write in the body. Notes save on their own as you type. If a note was changed in another tab or on another device since you opened it, it stops saving and offers the same choice as an entry: "Keep mine", or "Load newer version" with "Put my edits back" to undo that.
+A note in a story belongs to that story. A note in a universe belongs to the whole universe and shows in every story under it, under "From the universe" in the story's note list; open one there to jump to it and edit it in the universe view. Select "New note" to make one, give it a title, and write in the body. Notes save on their own as you type. If a note was changed in another tab or on another device since you opened it, it stops saving and offers the same choice as an entry: "Keep mine", or "Load newer version" with "Put my edits back" to undo that. Your edits are kept in the note's History either way; History keeps a note's text, and the entry's label names the title it had.
 
 Pin the notes you reach for often with the Pin button above a note; pinned notes sit at the top of the list. Delete removes a note for good. The filter field at the top of the list narrows it by title.
 

@@ -29,13 +29,15 @@
 		<div class="revision-banner-main">
 			<div class="revision-banner-title">Showing the newer version of this {noun}</div>
 			<div class="revision-banner-sub">
-				Your edits from this window are kept until you close this message. Put them back to replace
-				the newer version; it stays in History.
+				Your edits from this window are kept here until you close this message, and in History. Put
+				them back to replace the newer version; it stays in History too.
 			</div>
 		</div>
 		<div class="revision-banner-actions">
-			<button class="btn btn-sm btn-secondary" type="button" onclick={onDismiss}>Close</button>
-			<button class="btn btn-sm btn-primary" type="button" onclick={onPutBack}>
+			<button class="btn btn-sm btn-secondary" type="button" disabled={paused} onclick={onDismiss}>
+				Close
+			</button>
+			<button class="btn btn-sm btn-primary" type="button" disabled={paused} onclick={onPutBack}>
 				Put my edits back
 			</button>
 		</div>

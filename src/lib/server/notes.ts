@@ -2,7 +2,13 @@ import type { NoteListItem } from '#lib/wire-types';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { Database } from './auth';
 import { notes, revisions } from './db/schema';
-import { recordRevision } from './revisions';
+import {
+	labelWithTitle,
+	recordRefusedEdit,
+	recordRevision,
+	REFUSED_LABEL,
+	REPLACED_LABEL
+} from './revisions';
 import { noteIsLive } from './universe-scope';
 import type { ActionFailure } from './action-result';
 import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
@@ -181,11 +187,19 @@ export async function saveNote(
 			storedText !== noteFieldsText(next) &&
 			!save.baseHashes.includes(textHash(storedText))
 		) {
+			// Kept in History so nothing typed in that window is lost.
+			await recordRefusedEdit(
+				tx,
+				'note',
+				noteId,
+				{ bodyMd: current.bodyMd },
+				{ bodyMd: next.bodyMd, label: labelWithTitle(REFUSED_LABEL, next.title) }
+			);
 			return { ok: false as const, conflict: stored };
 		}
 		if (save.overwrite) {
 			await recordRevision(tx, 'note', noteId, current.bodyMd, 'checkpoint', {
-				label: 'Replaced from another window'
+				label: labelWithTitle(REPLACED_LABEL, stored.title)
 			});
 		}
 		await tx.update(notes).set(next).where(eq(notes.id, noteId));

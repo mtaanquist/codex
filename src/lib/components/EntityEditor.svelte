@@ -18,8 +18,8 @@
 	import { createAutosave } from '#lib/autosave';
 	import { createRecordSaver } from '#lib/record-saver';
 	import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
-	import { MAX_DETAILS } from '#lib/entity-snapshot';
 	import ConflictBanner from './ConflictBanner.svelte';
+	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { SaveStatus } from '#lib/autosave';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
@@ -95,6 +95,16 @@
 		const those = titles.length === 1 ? 'that story' : 'those stories';
 		return `Some scene summaries in ${where} are out of date. Choose Update summaries from the command menu in ${those} before you refresh the arc, or it will be out of date again once they are updated.`;
 	});
+
+	// An entry's fields as the suggestion endpoint returns them.
+	type StoredFields = {
+		name: string;
+		tags: string[];
+		summaryMd: string | null;
+		bodyMd: string;
+		details: { label: string; value: string }[];
+		categoryId: string | null;
+	};
 
 	type AssistantSuggestion = {
 		id: string;
@@ -243,31 +253,13 @@
 		}
 	}
 
-	// The server's copy after it took a suggestion (see applyToEntity).
-	function withSuggestion(fields: EntityFields, s: AssistantSuggestion): EntityFields {
-		const next = { ...fields };
-		if (s.field === 'summary') {
-			if (!next.summaryMd) next.summaryMd = s.value;
-		} else if (s.field === 'detail') {
-			if (next.details) {
-				next.details = [...next.details, { label: s.label ?? '', value: s.value }].slice(
-					0,
-					MAX_DETAILS
-				);
-			}
-		} else if (!next.tags.includes(s.value)) {
-			next.tags = [...next.tags, s.value];
-		}
-		return entityFields(next);
-	}
-
 	// Apply an accepted suggestion to the open editor's state so it shows at once;
 	// the server already persisted it, so this does not trigger a save.
 	function applyLocally(s: AssistantSuggestion) {
 		if (s.field === 'summary') {
 			if (!summary.trim()) summary = s.value;
 		} else if (s.field === 'detail') {
-			details = [...details, { label: s.label ?? '', value: s.value }];
+			details = [...details, { label: s.label?.trim() || 'Detail', value: s.value }];
 		} else if (kind === 'lore') {
 			if (!keywords.includes(s.value)) keywords = [...keywords, s.value];
 		} else {
@@ -276,9 +268,7 @@
 	}
 
 	async function decideSuggestion(s: AssistantSuggestion, decision: 'accept' | 'reject') {
-		// Accepting changes the stored entry. With this editor's saves landed
-		// first, the stored fields are known afterwards: the last saved ones
-		// with the suggestion applied, as the server applies it.
+		// Accepting changes the stored entry; this editor's saves land first.
 		if (decision === 'accept') await autosave.flush();
 		const response = await fetch(`/api/assistant/entity-suggestions/${s.id}`, {
 			method: 'POST',
@@ -291,7 +281,19 @@
 		}
 		if (decision === 'accept') {
 			applyLocally(s);
-			if (!conflict && !autosave.hasUnsaved()) saver.landed(withSuggestion(saver.saved(), s));
+			// The entry as stored just before and after the accept. When this
+			// editor had saved the before, it builds on the after.
+			const answer = (await response.json().catch(() => null)) as {
+				before?: StoredFields;
+				after?: StoredFields;
+			} | null;
+			if (answer?.before && answer.after) {
+				const notesMd = saver.saved().storyNotesMd ?? '';
+				saver.rebase(
+					fieldsOf({ ...answer.before, storyNotesMd: notesMd }),
+					fieldsOf({ ...answer.after, storyNotesMd: notesMd })
+				);
+			}
 		}
 		suggestions = suggestions.filter((p) => p.id !== s.id);
 	}
@@ -354,6 +356,7 @@
 		onSettled: () => void checkRename()
 	});
 	const scheduleSave = autosave.schedule;
+	guardConflictLeaving(noun, () => conflict !== null || kept !== null);
 
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {
@@ -517,13 +520,26 @@
 		view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
 	}
 
-	function loadNewer() {
-		if (!view || !conflict) return;
-		kept = editorFields(view.state.doc.toString());
-		const stored = conflict;
-		saver.adopt(stored);
-		show(stored);
-		void autosave.flush();
+	let settling = false;
+	async function loadNewer() {
+		if (!view || !conflict || settling) return;
+		settling = true;
+		try {
+			// Edits typed since the refusal go out first. Refused, they join the
+			// History entry the server keeps of this window's version.
+			await autosave.flush();
+			if (!view || !conflict) return;
+			// A second conflict must not replace the writer's own version with
+			// the newer one shown since.
+			kept ??= editorFields(view.state.doc.toString());
+			const stored = conflict;
+			saver.adopt(stored);
+			show(stored);
+			// What is shown now is what the server holds: nothing to save.
+			autosave.discard();
+		} finally {
+			settling = false;
+		}
 	}
 
 	function keepMine() {

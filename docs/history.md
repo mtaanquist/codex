@@ -29,8 +29,30 @@ their own fingerprint list (`titleHashes`) beside the body's, and a save with
 no title now leaves the stored one alone: the review centre stopped sending
 the title it loaded, which could undo a rename. Separately, a well-formed
 `?scene=` naming a trashed, deleted or other-story scene now redirects to the
-resumed scene like a bare open. Scene bodies keep dropping the writer's edits
-on "Load newer version", as before.
+resumed scene like a bare open.
+
+Review round 1 of that branch: a refused save could still lose words (an
+editor left with the notice showing sent its last save, which was refused and
+dropped; a second "Load newer version" replaced the held edits with the newer
+text). Now every refused save (notes, entities, scene bodies and titles) is
+kept in History as a checkpoint, "Not saved: changed in another window", by
+`recordRefusedEdit`, without touching the item. It sorts just before the newest
+revision, recording the stored text first when History does not end on it,
+since the word-count insights read each day's last revision as the item's
+text. Refusals in a row update that one entry, and an identical one is not
+added again. A note's or scene's title is not part of History, so a differing
+title rides in the label. Entity snapshots gained optional `storyNotes`, kept
+by these checkpoints and by the "Keep mine" one, and restored with them. The
+editors ask before leaving (the open item switching included) while a
+conflict or held edits show, send what was typed since before loading the
+newer version, keep the first held version (`kept ??=`), and drop the waiting
+edit instead of saving the loaded text (`autosave.discard`). The scene editor
+got the same "Put my edits back". A scene save sends its title only when the
+writer changed it, so a rename in another window does not block body saves.
+The suggestion endpoint returns the entry before and after an accept, and the
+editor rebases on it only when it had saved the "before". An accepted detail
+suggestion with no label (only rows from before staging refused those) gets
+"Detail", so the editor's next save keeps it.
 
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into

@@ -105,6 +105,39 @@ describe('saveSceneBody', () => {
 		expect(rows.at(-1)?.bodyMd).toBe('Newer words from the desktop.');
 	});
 
+	it('keeps a refused version in History before the stored text, once', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Newer words from the desktop.' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened!' }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened!' }));
+		const rows = await db
+			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason, label: revisions.label })
+			.from(revisions)
+			.where(eq(revisions.entityId, sceneId))
+			.orderBy(asc(revisions.createdAt));
+		expect(rows.slice(-2)).toEqual([
+			{
+				bodyMd: 'The gate opened!',
+				reason: 'checkpoint',
+				label: 'Not saved: changed in another window'
+			},
+			{ bodyMd: 'Newer words from the desktop.', reason: 'autosave', label: null }
+		]);
+		expect(rows.filter((row) => row.reason === 'checkpoint')).toHaveLength(1);
+	});
+
+	it('records the stored text first when History does not end on it', async () => {
+		// A scene made with text and never saved through the editor.
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Mine.', baseHashes: [textHash('something else')] })
+		);
+		expect(await history()).toEqual([
+			{ bodyMd: 'Mine.', reason: 'checkpoint' },
+			{ bodyMd: START, reason: 'autosave' }
+		]);
+	});
+
 	it('accepts either fingerprint while an earlier save is still in flight', async () => {
 		const inFlight = 'The gate opened, slowly.';
 		const closing = 'The gate opened, slowly, at dawn.';
@@ -152,6 +185,19 @@ describe('saveSceneBody', () => {
 			)
 		).toMatchObject({ ok: true });
 		expect((await stored()).title).toBe('Wooden Gate');
+	});
+
+	it('names the refused title in History', async () => {
+		await saveSceneBody(db, sceneId, save({ title: 'Iron Gate', titleHashes: [textHash('Gate')] }));
+		await saveSceneBody(db, sceneId, save({ title: 'Old Gate', titleHashes: [textHash('Gate')] }));
+		const [row] = await db
+			.select({ label: revisions.label, bodyMd: revisions.bodyMd })
+			.from(revisions)
+			.where(eq(revisions.reason, 'checkpoint'));
+		expect(row).toEqual({
+			label: 'Not saved: changed in another window (title "Old Gate")',
+			bodyMd: START
+		});
 	});
 
 	it('leaves the title alone when the save names none', async () => {

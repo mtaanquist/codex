@@ -17,10 +17,11 @@ export type RecordSaver<F> = {
 	// History first. With stored, the save builds on those fields (the version
 	// the conflict reported); without, on what this editor last saved.
 	keepMine: (stored?: F) => void;
-	// The server took these fields by this editor's own hand, outside a save
-	// (an accepted Assistant suggestion), so a save building on them is not
-	// taken for a change made elsewhere.
-	landed: (fields: F) => void;
+	// The server changed the record by this editor's own hand, outside a save
+	// (an accepted Assistant suggestion), from before to after. When before is
+	// a version this editor saved or may have saved, after becomes its base,
+	// so the next save is not taken for a change made elsewhere.
+	rebase: (before: F, after: F) => void;
 	// The fields the server last confirmed it holds for this editor.
 	saved: () => F;
 };
@@ -86,9 +87,13 @@ export function createRecordSaver<F>(options: {
 			overwrite = true;
 			onConflict(null);
 		},
-		landed(fields) {
-			bases.landed(textHash(text(fields)));
-			saved = fields;
+		rebase(before, after) {
+			if (!bases.knows(textHash(text(before)))) return;
+			// A save still on its way landed before the accept, so its answer
+			// must not move the base back.
+			generation++;
+			bases.landed(textHash(text(after)));
+			saved = after;
 		},
 		saved: () => saved
 	};

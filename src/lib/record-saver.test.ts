@@ -123,12 +123,62 @@ describe('createRecordSaver', () => {
 		expect(onConflict).toHaveBeenCalledWith(null);
 	});
 
-	it("takes fields the server changed by this editor's hand as its base", async () => {
-		const sent = mockFetch([ok]);
+	it("builds on a change the server made by this editor's hand, only from a version it saved", async () => {
 		const saver = noteSaver();
 		const accepted = noteFields('Plan', 'Old. Added.');
-		saver.landed(accepted);
+		// Made over a version this editor never saw: not taken.
+		saver.rebase(noteFields('Plan', 'Elsewhere.'), noteFields('Plan', 'Elsewhere. Added.'));
+		saver.rebase(noteFields('Plan', 'Old.'), accepted);
+		const sent = mockFetch([ok]);
 		await saver.save(save('Plan', 'Old. Added. Typed.'));
 		expect(sent[0].baseHashes).toEqual([hashOf(accepted)]);
+		expect(saver.saved()).toEqual(noteFields('Plan', 'Old. Added. Typed.'));
+	});
+
+	it('does not let a save answered after the change move the base back', async () => {
+		const saver = noteSaver();
+		let answer!: (response: Response) => void;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)))
+		);
+		const pending = saver.save(save('Plan', 'Old. Typed.'));
+		const accepted = noteFields('Plan', 'Old. Typed. Added.');
+		saver.rebase(noteFields('Plan', 'Old. Typed.'), accepted);
+		answer(ok());
+		await pending;
+		const sent = mockFetch([ok]);
+		await saver.save(save('Plan', 'More.'));
+		expect(sent[0].baseHashes).toEqual([hashOf(accepted)]);
+	});
+
+	it('still sends the latest typed text when the editor is left with a conflict showing', async () => {
+		// The server keeps each refused version in History, so the teardown
+		// save must carry what the writer typed last.
+		const stored = noteFields('Plan', 'From the desktop.');
+		const sent = mockFetch([changed(stored), changed(stored)]);
+		let text = 'Typed here.';
+		const saver = noteSaver();
+		const autosave = createAutosave({
+			debounceMs: 1000,
+			save: ({ keepalive }) =>
+				saver.save({ keepalive, fields: noteFields('Plan', text), body: { bodyMd: text } })
+		});
+		autosave.schedule();
+		await autosave.flush();
+		text = 'Typed here, and more.';
+		autosave.schedule();
+		await autosave.teardown();
+		expect(sent.map((body) => body.bodyMd)).toEqual(['Typed here.', 'Typed here, and more.']);
+	});
+
+	it('drops the waiting edit once the editor shows the stored version', async () => {
+		const sent = mockFetch([]);
+		const autosave = createAutosave({ debounceMs: 1000, save: async () => void fetch('/x') });
+		autosave.schedule();
+		autosave.discard();
+		await autosave.flush();
+		expect(autosave.isDirty()).toBe(false);
+		expect(sent).toEqual([]);
 	});
 });

@@ -1,6 +1,13 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Database } from './auth';
-import { recordEntityRevision } from './revisions';
+import {
+	buildEntitySnapshot,
+	recordEntityRevision,
+	recordRefusedEdit,
+	recordRevision,
+	REPLACED_LABEL
+} from './revisions';
+import type { EntitySnapshot } from '#lib/entity-snapshot';
 import {
 	categoryInUniverse,
 	entityAliasColumn,
@@ -10,7 +17,8 @@ import {
 	ownedLiveEntity,
 	ownsStoryInUniverse
 } from './entity-lookups';
-import { characterStoryNotes, loreStoryNotes, placeStoryNotes } from './db/schema';
+import { entityCategories, stories } from './db/schema';
+import { readStoryNotes, upsertStoryNotes } from './entity-story-notes';
 import type { EntityDetail } from '#lib/entity-snapshot';
 import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
@@ -64,61 +72,6 @@ const NOUN: Record<EntitySaveKind, { label: string; nameNoun: string }> = {
 
 const ENTITY_TYPE = { character: 'character', place: 'place', lore: 'lore_entry' } as const;
 
-// The per-story "In this book" notes live in one table per kind.
-async function upsertStoryNotes(
-	tx: Database,
-	kind: EntitySaveKind,
-	id: string,
-	storyId: string,
-	notesMd: string
-) {
-	const set = { notesMd, updatedAt: sql`now()` };
-	if (kind === 'character') {
-		await tx
-			.insert(characterStoryNotes)
-			.values({ characterId: id, storyId, notesMd })
-			.onConflictDoUpdate({
-				target: [characterStoryNotes.characterId, characterStoryNotes.storyId],
-				set
-			});
-	} else if (kind === 'place') {
-		await tx
-			.insert(placeStoryNotes)
-			.values({ placeId: id, storyId, notesMd })
-			.onConflictDoUpdate({ target: [placeStoryNotes.placeId, placeStoryNotes.storyId], set });
-	} else {
-		await tx
-			.insert(loreStoryNotes)
-			.values({ loreEntryId: id, storyId, notesMd })
-			.onConflictDoUpdate({ target: [loreStoryNotes.loreEntryId, loreStoryNotes.storyId], set });
-	}
-}
-
-async function storyNotes(
-	tx: Database,
-	kind: EntitySaveKind,
-	id: string,
-	storyId: string
-): Promise<string> {
-	const table =
-		kind === 'character'
-			? characterStoryNotes
-			: kind === 'place'
-				? placeStoryNotes
-				: loreStoryNotes;
-	const owner =
-		'characterId' in table
-			? table.characterId
-			: 'placeId' in table
-				? table.placeId
-				: table.loreEntryId;
-	const [row] = await tx
-		.select({ notesMd: table.notesMd })
-		.from(table)
-		.where(and(eq(owner, id), eq(table.storyId, storyId)));
-	return row?.notesMd ?? '';
-}
-
 function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: string) {
 	const type = ENTITY_TYPE[kind];
 	const table = entityTable(type);
@@ -159,7 +112,7 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 			if (save.details !== undefined) fields.details = row.details;
 			if (save.categoryId !== undefined) fields.categoryId = row.categoryId;
 			if (save.storyId !== undefined) {
-				fields.storyNotesMd = await storyNotes(tx, kind, id, save.storyId);
+				fields.storyNotesMd = await readStoryNotes(tx, type, id, save.storyId);
 			}
 			return fields;
 		},
@@ -172,7 +125,7 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 			await recordEntityRevision(tx, type, id);
 		},
 		upsertNotes: (tx: Database, id: string, storyId: string, notesMd: string) =>
-			upsertStoryNotes(tx, kind, id, storyId, notesMd)
+			upsertStoryNotes(tx, type, id, storyId, notesMd)
 	};
 }
 
@@ -184,6 +137,7 @@ export async function saveEntity(
 	save: EntitySave
 ): Promise<EntitySaveResult> {
 	const { label, nameNoun } = NOUN[kind];
+	const type = ENTITY_TYPE[kind];
 	const rows = adapter(db, kind, entityId, userId);
 	const entity = await rows.load();
 	if (!entity) return { ok: false, code: 'not_found', reason: `That ${label} does not exist.` };
@@ -242,16 +196,32 @@ export async function saveEntity(
 			storedText !== entityFieldsText(next) &&
 			!save.baseHashes.includes(textHash(storedText))
 		) {
+			// Kept in History so nothing typed in that window is lost.
+			const current = await buildEntitySnapshot(tx, type, entity.id);
+			if (current) {
+				await recordRefusedEdit(
+					tx,
+					type,
+					entity.id,
+					{ bodyMd: current.bodyMd, snapshot: current.snapshot },
+					{
+						bodyMd: next.bodyMd,
+						snapshot: await snapshotOf(tx, current.snapshot, next, save.storyId)
+					}
+				);
+			}
 			return { ok: false as const, conflict: stored };
 		}
 		if (save.overwrite) {
-			await recordEntityRevision(
-				tx,
-				ENTITY_TYPE[kind],
-				entity.id,
-				'checkpoint',
-				'Replaced from another window'
-			);
+			// The version being replaced, with its story notes when the save
+			// writes them.
+			const current = await buildEntitySnapshot(tx, type, entity.id);
+			if (current) {
+				await recordRevision(tx, type, entity.id, current.bodyMd, 'checkpoint', {
+					label: REPLACED_LABEL,
+					snapshot: await snapshotOf(tx, current.snapshot, stored, save.storyId)
+				});
+			}
 		}
 		await rows.update(tx, entity.id, {
 			name,
@@ -266,4 +236,41 @@ export async function saveEntity(
 		}
 		return { ok: true as const, universeId: entity.universeId, mentionsAffected };
 	});
+}
+
+// A History snapshot of these fields over the stored entity's (relationships
+// and anything the save does not carry stay as stored), with the story notes
+// when the save writes them.
+async function snapshotOf(
+	tx: Database,
+	base: EntitySnapshot,
+	fields: EntityFields,
+	storyId: string | undefined
+): Promise<EntitySnapshot> {
+	const snapshot: EntitySnapshot = {
+		...base,
+		name: fields.name,
+		...(base.keywords ? { keywords: fields.tags } : { aliases: fields.tags }),
+		summaryMd: fields.summaryMd
+	};
+	if (fields.details) snapshot.details = fields.details;
+	if (fields.categoryId !== undefined && fields.categoryId !== base.categoryId) {
+		snapshot.categoryId = fields.categoryId;
+		snapshot.categoryName = fields.categoryId
+			? ((
+					await tx
+						.select({ name: entityCategories.name })
+						.from(entityCategories)
+						.where(eq(entityCategories.id, fields.categoryId))
+				)[0]?.name ?? null)
+			: null;
+	}
+	if (storyId !== undefined && fields.storyNotesMd !== undefined) {
+		const [story] = await tx
+			.select({ title: stories.title })
+			.from(stories)
+			.where(eq(stories.id, storyId));
+		snapshot.storyNotes = { storyId, storyTitle: story?.title ?? '', notesMd: fields.storyNotesMd };
+	}
+	return snapshot;
 }

@@ -28,6 +28,10 @@ export type EntitySnapshot = {
 	categoryName: string | null;
 	details: EntityDetail[];
 	relationships: SnapshotRelationship[];
+	// The "In this book" notes for one story, kept only by the History entries
+	// a conflict between two windows leaves (see recordRefusedEdit). Restoring
+	// such an entry puts them back too.
+	storyNotes?: { storyId: string; storyTitle: string; notesMd: string };
 };
 
 export const MAX_DETAILS = 50;

@@ -7,6 +7,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import {
 	characters,
 	entityMentions,
+	entitySuggestions,
 	scenes,
 	stories,
 	universes,
@@ -217,6 +218,46 @@ describe('decideEntitySuggestion', () => {
 		expect(result.ok).toBe(true);
 		expect((await readChar(id)).aliases).toContain('The Grey');
 		expect(await listPendingForEntity(db, ownerId, 'character', id)).toHaveLength(0);
+	});
+
+	it('accepting returns the entry before and after, for an open editor to build on', async () => {
+		const id = await makeCharacter({ bodyMd: 'A sailor.', aliases: ['Bram'] });
+		const [s] = await stageEntitySuggestions(db, {
+			ownerId,
+			kind: 'character',
+			entityId: id,
+			proposals: [{ field: 'alias', value: 'The Grey' }]
+		});
+		const result = await decideEntitySuggestion(db, ownerId, s.id, 'accept');
+		const before = {
+			name: 'Bram',
+			tags: ['Bram'],
+			summaryMd: null,
+			bodyMd: 'A sailor.',
+			details: [],
+			categoryId: null
+		};
+		expect(result).toMatchObject({
+			ok: true,
+			stored: { before, after: { ...before, tags: ['Bram', 'The Grey'] } }
+		});
+	});
+
+	it('accepting a detail with no label gives it one, so the next save keeps it', async () => {
+		const id = await makeCharacter();
+		// Staging refuses a blank label now; a row from before may have none.
+		const [s] = await db
+			.insert(entitySuggestions)
+			.values({
+				ownerId,
+				entityKind: 'character',
+				entityId: id,
+				field: 'detail',
+				value: 'grey eyes'
+			})
+			.returning({ id: entitySuggestions.id });
+		expect((await decideEntitySuggestion(db, ownerId, s.id, 'accept')).ok).toBe(true);
+		expect((await readChar(id)).details).toEqual([{ label: 'Detail', value: 'grey eyes' }]);
 	});
 
 	it('accepting a detail keeps a detail saved while the accept waited', async () => {

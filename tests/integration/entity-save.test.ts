@@ -1,19 +1,22 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
 	characters,
+	characterStoryNotes,
 	entityCategories,
 	loreEntries,
 	places,
+	revisions,
 	stories,
 	universes,
 	users
 } from '../../src/lib/server/db/schema';
 import { saveEntity, type EntitySaveKind } from '../../src/lib/server/entity-save';
+import { restoreRevision } from '../../src/lib/server/revisions';
 import type { Database } from '../../src/lib/server/auth';
 import { entityFields, entityFieldsText, type EntityFields } from '../../src/lib/record-fields';
 import { textHash } from '../../src/lib/text-hash';
@@ -40,7 +43,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query(
-		'truncate table characters, places, lore_entries, entity_categories, stories, universes, users cascade'
+		'truncate table revisions, characters, places, lore_entries, entity_categories, stories, universes, users cascade'
 	);
 	const [owner] = await db
 		.insert(users)
@@ -303,5 +306,72 @@ describe('saveEntity conflict check', () => {
 				['Laptop text.', 'autosave']
 			])
 		);
+	});
+
+	it('keeps a refused version in History with its story notes, and restores them', async () => {
+		const kind = 'character';
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			...opened(kind),
+			bodyMd: 'Newer.',
+			storyId
+		});
+		const refused = await saveEntity(db, kind, ids[kind], ownerId, {
+			...opened(kind),
+			name: 'Alys',
+			bodyMd: 'Typed here.',
+			storyNotesMd: 'Notes typed here.',
+			baseHashes: [hashOf(opened(kind))],
+			storyId
+		});
+		expect(refused).toMatchObject({ ok: false });
+		const rows = await db
+			.select()
+			.from(revisions)
+			.where(eq(revisions.entityId, ids[kind]))
+			.orderBy(asc(revisions.createdAt));
+		const kept = rows.at(-2)!;
+		expect(kept).toMatchObject({
+			bodyMd: 'Typed here.',
+			reason: 'checkpoint',
+			label: 'Not saved: changed in another window'
+		});
+		expect(kept.snapshot).toMatchObject({
+			name: 'Alys',
+			storyNotes: { storyId, storyTitle: 'S', notesMd: 'Notes typed here.' }
+		});
+		// History still ends on the stored entry, which is unchanged.
+		expect(rows.at(-1)).toMatchObject({ bodyMd: 'Newer.', reason: 'autosave' });
+		const [character] = await db.select().from(characters).where(eq(characters.id, ids[kind]));
+		expect(character).toMatchObject({ name: 'Alice', bodyMd: 'Newer.' });
+
+		expect(await restoreRevision(db, ownerId, kept.id, kind, ids[kind])).toMatchObject({
+			ok: true
+		});
+		const [restored] = await db.select().from(characters).where(eq(characters.id, ids[kind]));
+		expect(restored).toMatchObject({ name: 'Alys', bodyMd: 'Typed here.' });
+		const [notes] = await db
+			.select()
+			.from(characterStoryNotes)
+			.where(eq(characterStoryNotes.characterId, ids[kind]));
+		expect(notes.notesMd).toBe('Notes typed here.');
+	});
+
+	it('keeps the replaced story notes in History when the writer keeps their own', async () => {
+		const kind = 'place';
+		const first = { ...opened(kind), storyNotesMd: 'Desktop notes.' };
+		await saveEntity(db, kind, ids[kind], ownerId, { ...first, storyId });
+		await saveEntity(db, kind, ids[kind], ownerId, {
+			...first,
+			storyNotesMd: 'Laptop notes.',
+			baseHashes: [hashOf(first)],
+			overwrite: true,
+			storyId
+		});
+		const [checkpoint] = await db
+			.select()
+			.from(revisions)
+			.where(and(eq(revisions.entityId, ids[kind]), eq(revisions.reason, 'checkpoint')));
+		expect(checkpoint.label).toBe('Replaced from another window');
+		expect(checkpoint.snapshot?.storyNotes?.notesMd).toBe('Desktop notes.');
 	});
 });

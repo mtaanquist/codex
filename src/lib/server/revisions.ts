@@ -26,9 +26,11 @@ import {
 	entityTable,
 	namesByType,
 	ownedLiveEntity,
+	ownsStoryInUniverse,
 	type EntityType
 } from './entity-lookups.ts';
 import { remapMarkerAnchors } from './markers.ts';
+import { upsertStoryNotes } from './entity-story-notes.ts';
 import { noteIsLive, storyIsLive } from './universe-scope.ts';
 import type { ActionFailure } from './action-result.ts';
 
@@ -218,6 +220,79 @@ async function categoryNameById(db: Database, categoryId: string | null): Promis
 		.from(entityCategories)
 		.where(eq(entityCategories.id, categoryId));
 	return row?.name ?? null;
+}
+
+// History labels for the two sides of a conflict between windows: the version
+// a save refused because the item changed elsewhere, and the stored version a
+// writer replaced by keeping their own. A note's or scene's title is not part
+// of its History, so a differing title rides in the label.
+export const REFUSED_LABEL = 'Not saved: changed in another window';
+export const REPLACED_LABEL = 'Replaced from another window';
+
+export function labelWithTitle(label: string, title: string | null): string {
+	return `${label} (${title ? `title "${title}"` : 'no title'})`;
+}
+
+/**
+ * Keeps a version a save refused (the item changed in another window) in
+ * History, without changing the item, so nothing the writer typed is lost
+ * even if they leave the page. The entry sorts just before the newest one,
+ * which is the stored text (recorded first if History does not end on it):
+ * word counts read each day's last revision as the item's text. Saves refused
+ * one after another update that same entry, and one already kept is not
+ * kept again.
+ */
+export async function recordRefusedEdit(
+	db: Database,
+	entityType: RevisionEntityType,
+	entityId: string,
+	stored: { bodyMd: string; snapshot?: EntitySnapshot | null },
+	refused: { bodyMd: string; snapshot?: EntitySnapshot | null; label?: string }
+): Promise<void> {
+	const label = refused.label ?? REFUSED_LABEL;
+	const snapshot = refused.snapshot ?? null;
+	await db.transaction(async (tx) => {
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${entityType}:${entityId}`}))`);
+		const kept = await tx
+			.select({ snapshot: revisions.snapshot })
+			.from(revisions)
+			.where(
+				and(
+					eq(revisions.entityType, entityType),
+					eq(revisions.entityId, entityId),
+					eq(revisions.reason, 'checkpoint'),
+					eq(revisions.label, label),
+					sql`${revisions.bodyMd} = ${refused.bodyMd}`
+				)
+			);
+		if (kept.some((row) => snapshotsEqual(row.snapshot ?? null, snapshot))) return;
+		await recordRevision(tx, entityType, entityId, stored.bodyMd, 'autosave', {
+			snapshot: stored.snapshot ?? null
+		});
+		const [newest, previous] = await tx
+			.select({ id: revisions.id, reason: revisions.reason, label: revisions.label })
+			.from(revisions)
+			.where(and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId)))
+			.orderBy(desc(revisions.createdAt), desc(revisions.id))
+			.limit(2);
+		const values = {
+			bodyMd: refused.bodyMd,
+			wordCount: wordCount(refused.bodyMd),
+			snapshot,
+			label
+		};
+		if (previous?.reason === 'checkpoint' && previous.label?.startsWith(REFUSED_LABEL)) {
+			await tx.update(revisions).set(values).where(eq(revisions.id, previous.id));
+			return;
+		}
+		await tx.insert(revisions).values({
+			entityType,
+			entityId,
+			...values,
+			reason: 'checkpoint',
+			createdAt: sql`(select created_at - interval '1 millisecond' from ${revisions} where id = ${newest.id})`
+		});
+	});
 }
 
 // The entity's current state, snapshot-shaped, plus the context callers
@@ -586,6 +661,17 @@ export async function restoreRevision(
 				: 'categoryId' in category && category.categoryId !== null
 					? { categoryId: category.categoryId }
 					: {};
+		// Notes for a story the entity can still be in: one in its universe
+		// that is not in the trash. The story is locked before the entity, the
+		// order row-locks.ts sets (see saveEntity).
+		const notesStory =
+			snapshot?.storyNotes &&
+			(await ownsStoryInUniverse(tx, snapshot.storyNotes.storyId, userId, before.universeId))
+				? snapshot.storyNotes
+				: null;
+		if (notesStory) {
+			await tx.execute(sql`select id from stories where id = ${notesStory.storyId} for key share`);
+		}
 		const table = entityTable(entityType);
 		await tx
 			.update(table)
@@ -605,6 +691,10 @@ export async function restoreRevision(
 					: {})
 			})
 			.where(eq(table.id, entityId));
+
+		if (notesStory) {
+			await upsertStoryNotes(tx, entityType, entityId, notesStory.storyId, notesStory.notesMd);
+		}
 
 		if (snapshot) {
 			const touched = await reconcileRelationships(

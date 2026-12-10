@@ -45,6 +45,7 @@
 	import { deviceSpeechAvailable } from '#lib/speech-device';
 	import { loadPlayerVoice } from '#lib/speech-server';
 	import ConflictBanner from './ConflictBanner.svelte';
+	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
 	import type { ViewItem } from './ViewMenu.svelte';
@@ -217,6 +218,8 @@
 	let titleValue = $state(title ?? '');
 	// Set when a save was refused because the scene changed elsewhere.
 	let conflict = $state<SceneConflict | null>(null);
+	// The writer's own text and title, held after they loaded the newer version.
+	let kept = $state<{ bodyMd: string; title: string } | null>(null);
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
@@ -249,13 +252,40 @@
 		}
 	});
 
-	// Swap in the newer text; the edits made here since are dropped.
+	// Swap in the newer text. The edits made here are held, to put back, and
+	// the server kept them in History when it refused them.
 	// Both wait while the page swaps the scene: the paused editor would drop
 	// the swap-in, and the save would then overwrite the newer text.
-	function loadNewer() {
-		if (!view || !conflict || leaving) return;
+	let settling = false;
+	async function loadNewer() {
+		if (!view || !conflict || leaving || settling) return;
+		settling = true;
+		try {
+			// Edits typed since the refusal go out first. Refused, they join the
+			// History entry the server keeps of this window's version.
+			await autosave.flush();
+			if (!view || !conflict || leaving) return;
+			markError = null;
+			// A second conflict must not replace the writer's own version with
+			// the newer one shown since.
+			kept ??= { bodyMd: storedText(view.state).text, title: titleValue };
+			showServerText(view, conflict);
+		} finally {
+			settling = false;
+		}
+	}
+
+	// The held version replaces the newer one, which stays in History.
+	function putBack() {
+		if (!view || !kept || leaving) return;
+		const mine = kept;
+		kept = null;
 		markError = null;
-		showServerText(view, conflict);
+		titleValue = mine.title;
+		showNewerText(view, mine.bodyMd, historyCompartment);
+		saver.keepMine();
+		scheduleSave();
+		void autosave.flush();
 	}
 
 	// Undo history is cleared (see showNewerText), so nothing from before can
@@ -269,7 +299,8 @@
 		lostImages = lostImages.map(withoutUndoAdvice);
 		unsaved.reset(textHash(newer.bodyMd));
 		swaps++;
-		void autosave.flush();
+		// What is shown now is what the server holds: nothing to save.
+		autosave.discard();
 	}
 
 	function keepMine() {
@@ -279,6 +310,7 @@
 		void autosave.flush();
 	}
 	const scheduleSave = autosave.schedule;
+	guardConflictLeaving('scene', () => conflict !== null || kept !== null);
 
 	// Why the last Ctrl/Cmd+Alt+M made no marker; cleared by the next edit.
 	let markError = $state<string | null>(null);
@@ -798,6 +830,8 @@
 	>
 		{#if conflict}
 			<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} paused={leaving} />
+		{:else if kept}
+			<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
 		{/if}
 		<FormStatus error={markError} live />
 		{@render lostImagesNotice()}
@@ -853,6 +887,8 @@
 			<div class="editor" class:is-leaving={leaving} style={editorStyle}>
 				{#if conflict}
 					<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} paused={leaving} />
+				{:else if kept}
+					<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
 				{/if}
 				<input
 					class="editor-title-input"
