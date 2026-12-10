@@ -226,7 +226,11 @@
 	const scheduleSave = () => {
 		if (!syncingFromServer) autosave.schedule();
 	};
-	guardConflictLeaving('scene', () => conflict !== null || kept !== null, autosave.settle);
+	guardConflictLeaving(
+		'scene',
+		() => (conflict ? 'conflict' : kept !== null ? 'kept' : null),
+		autosave
+	);
 
 	// Same contract as SceneEditor's, so the page can land pending saves before
 	// an action that reads the stored text.

@@ -62,7 +62,7 @@
 		}
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('note', () => conflict !== null || kept !== null, autosave.settle);
+	guardConflictLeaving('note', () => (conflict ? 'conflict' : kept ? 'kept' : null), autosave);
 
 	function show(fields: NoteFields) {
 		title = fields.title ?? '';
