@@ -40,6 +40,71 @@ writer's own save and is not attributed. The sweep rides the daily
 own paging (`?events=N`) above the 30-day writing list, as Usage does per
 source.
 
+v4.3.x UI polish (2026-12-10, `feat/v4-3-x-ui-polish`, #2403, #2400, #2396,
+#2404). Review cards: the words (comment, reply, quote, reason, diff) take a
+text cursor and the card chrome keeps the pointer; a click that ends a text
+selection inside a card no longer jumps to its passage (`endsSelectionIn` in
+`#lib/review-ui`). Guided pass: Discuss joined the current step's action row,
+and Skip is pushed to the far end with `margin-left: auto`; on a narrow pane
+the row wraps and Skip stays at the right. Finished cards keep
+Discuss on its own row, since they have no Skip. Assistant chat:
+`suggest_entity` returns a `suggested` surface in the app, the gateway folds a
+turn's suggestions into one `{ type: 'suggested', count, href }` frame, the
+chat route stores it in the turn's meta (a type-only change to the jsonb, no
+migration), and the panel shows a card with "Review suggestions"; the in-app
+tool result now carries the link like the MCP one. Plan's left column shows a
+"Suggestions" row with the waiting count (`countProposals`). Plan with no
+entry open keeps the right pane: the Assistant and Notes stay on the board,
+Reference and History stay entry-only, and the story Plan's Notes panel shows
+story and universe notes in separate `NoteListCard`s, each with its own New
+note, so a note's scope is the card it sits in (Mads's call on #2404).
+Review round: the guided pass row dropped its button icons and tightened the
+ghost buttons' padding, so `[Accept] [Edit] [Discuss] ... [Skip]` fits one
+line in the default 312px pane; a review card waits 250ms after a click before
+it jumps (`focusOnCardClick`), so a double-click that selects a word does not
+jump; Plan counts suggestions for its own universe only; Write's Notes panel
+keeps its scene-first layout rather than `NoteListCard` (see design-system.md).
+
+Entity galleries (2026-12-10, `feat/entity-gallery`, #2401). Every
+character, place and lore entry gets an ordered gallery of images, each with a
+caption and an optional markdown description. One join table,
+`entity_gallery_images` (migration 0151), keyed by the asset id, with the
+entity polymorphic like revisions; the asset kind is `gallery`. Uploads go
+through `createAsset`, which gained a `link` hook run in its transaction so the
+gallery row lands with the asset row and the 50-image cap is checked under the
+entity's row lock. Removing an image drops its row and leaves the image to the
+unused image sweep, like a replaced badge; the sweep counts gallery references
+on its own (it reads every uuid column), and the table has the
+`clear_asset_marks` trigger. The universe purge deletes the rows before the
+entities. The toolbox (the same for the Assistant and MCP) gained
+`get_entity_image` and `search_entity_images`, and `get_entity` lists the
+gallery. Whether the Assistant is shown the image is a per-model "Can read
+images" switch in the account's Assistant settings (`modelVision`), since the
+endpoint is the writer's own and no endpoint reports vision reliably; with it
+off the tool result says why and carries the caption and description, which is
+what a local text-only model gets. MCP results always carry the image as MCP
+image content. Only PNG, JPEG, WebP and GIF up to 3.75 MB are sent (what both
+Claude and OpenAI-style endpoints take); AVIF and anything larger fall back to
+text, as does an image over 8000 px a side or one whose size cannot be read
+from its header. The OpenAI-compatible adapter sends images as one user message
+of image parts after the run of tool messages, since a tool message holds text
+only; the Anthropic adapter puts them inside the tool_result. Some endpoints
+(Mistral-style templates) refuse that user message, so a 400 or 422 on a round
+with images retries it once without them. The context guard estimates an
+image from its pixel size (up to 4,800 tokens, Claude's cost at a 2560 px long
+edge), and a turn attaches at most 20 images rather than shrinking past
+Claude's 2000 px rule for larger requests. Removed images keep counting
+against storage until the sweep deletes them; crediting them at once would
+need a reference scan on every remove, so the planning help says so instead.
+Gallery captions and descriptions autosave through the same queue as the
+entry body, with the page-hide flush and the leave-page warning. The export lists each
+entry's gallery under a "Gallery" heading as markdown image links, so the zip
+bundles the files. Codex imports only story archives, which never carry
+universe-level entity files, so an exported gallery is not imported at all
+(neither as a gallery nor as inline images); restoring galleries belongs with a
+universe import, if one is built. Deferred too: a chat chip for an image,
+galleries on public pages, and picking a gallery image as the badge.
+
 OpenID Connect follow-ups (2026-12-10, `feat/oidc-follow-ups`, #2167, #2155).
 RP-initiated logout behind `OIDC_PROVIDER_LOGOUT` (off by default): sessions
 record the issuer they signed in through (`sessions.provider_issuer`,

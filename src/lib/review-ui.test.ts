@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	endsSelectionIn,
 	followUpWithDraft,
 	replyFailure,
 	REPLY_NOT_SENT,
@@ -623,5 +624,33 @@ describe('followUpWithDraft (#2389)', () => {
 		);
 		expect(followUpWithDraft('a', edits, new Map([['c', { text: 'x', from: 'y' }]]))).toBe(false);
 		expect(followUpWithDraft('b', edits, new Map([['b', { text: 'x', from: 'y' }]]))).toBe(false);
+	});
+});
+
+describe('endsSelectionIn', () => {
+	const inside = { id: 'inside' } as unknown as Node;
+	const outside = { id: 'outside' } as unknown as Node;
+	const card = { contains: (node: Node | null) => node === inside };
+
+	it('is false with no selection or a collapsed one', () => {
+		expect(endsSelectionIn(null, card)).toBe(false);
+		expect(
+			endsSelectionIn({ isCollapsed: true, anchorNode: inside, focusNode: inside }, card)
+		).toBe(false);
+	});
+
+	it('is true when the selected text starts or ends inside the card', () => {
+		expect(
+			endsSelectionIn({ isCollapsed: false, anchorNode: inside, focusNode: inside }, card)
+		).toBe(true);
+		expect(
+			endsSelectionIn({ isCollapsed: false, anchorNode: outside, focusNode: inside }, card)
+		).toBe(true);
+	});
+
+	it('is false for a selection elsewhere on the page', () => {
+		expect(
+			endsSelectionIn({ isCollapsed: false, anchorNode: outside, focusNode: outside }, card)
+		).toBe(false);
 	});
 });

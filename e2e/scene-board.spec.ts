@@ -75,15 +75,40 @@ test('scene board: a card moves along the status ladder and stays there', async 
 	await expect(page.getByPlaceholder('Untitled scene')).toHaveValue('The crossing');
 
 	// Opening an entity replaces the board; the pinned sidebar row brings
-	// it back. Every panel on Plan is about the open entry, so with the board
-	// showing there is no right pane at all, and opening an entry brings it back.
+	// it back. On the board the right pane keeps Notes (the Assistant is off
+	// here), with the story's notes and the universe's own in separate cards;
+	// Reference and History are about an entry, so they wait for one (#2404).
 	await gotoReady(page, `/stories/${storyId}/plan`);
-	await expect(page.locator('.pane.right')).toHaveCount(0);
+	const pane = page.locator('.pane.right');
+	await expect(pane.locator('.panel-head-title')).toHaveText('Notes');
+	await expect(pane.locator('.panel-head-sub')).toHaveText('this story');
+	await expect(pane.getByRole('region', { name: 'In this story' })).toContainText(
+		'No notes in this story yet.'
+	);
+	await expect(pane.getByRole('region', { name: 'In this universe' })).toContainText(
+		'No notes for the whole universe yet.'
+	);
+	await expect(page.getByRole('tab', { name: 'Reference' })).toHaveCount(0);
+	await expect(page.getByRole('tab', { name: 'History' })).toHaveCount(0);
+	// A note made from the universe card belongs to the universe, not the story.
+	await pane
+		.getByRole('region', { name: 'In this universe' })
+		.getByRole('button', { name: 'New note' })
+		.click();
+	await expect(page).toHaveURL(/\/universes\/[^/]+\/notes\?note=/);
+	await gotoReady(page, `/stories/${storyId}/plan`);
+	await expect(pane.getByRole('region', { name: 'In this universe' })).toContainText(
+		'Untitled note'
+	);
+	await expect(pane.getByRole('region', { name: 'In this story' })).toContainText(
+		'No notes in this story yet.'
+	);
 	await addEntity(page, 'Add character', 'Ferry');
 	await expect(page).toHaveURL(/entity=/);
 	await expect(page.locator('.board')).toHaveCount(0);
 	await expect(page.getByRole('tab', { name: 'Reference' })).toBeVisible();
 	await expect(page.getByRole('tab', { name: 'History' })).toBeVisible();
+	await expect(page.getByRole('tab', { name: 'Notes' })).toBeVisible();
 	await page.getByRole('link', { name: 'Scene board' }).click();
 	await expect(revisedLane.locator('.card', { hasText: 'The crossing' })).toBeVisible();
 

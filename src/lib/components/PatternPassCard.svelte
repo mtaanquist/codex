@@ -322,6 +322,10 @@
 	.pp-summary .rv-diff {
 		display: block;
 	}
+	/* The summary is a button: its words open the card. */
+	.pp-summary .rv-diff {
+		cursor: inherit;
+	}
 	.pp-caret {
 		display: inline-flex;
 		color: var(--text-faint);

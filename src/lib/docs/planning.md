@@ -14,6 +14,14 @@ Lore entries are grouped into categories you define, such as "Factions" or "Magi
 
 Every entry has a badge: the small coloured square with its first letter, shown beside its name everywhere. By default it takes its colour from the entry's category. To change one entry on its own, open it and click its large badge at the top. The menu lets you pick a colour from the palette, or, when image storage is set up, upload an image to use instead. Pick "Default" to drop a custom colour and go back to the category's. When an image is set, the menu offers to remove or download it.
 
+## The gallery
+
+When image storage is set up, every character, place and lore entry has a Gallery section near the bottom of its page, for pictures of it: a reference sheet of how someone looks, an item they carry, a map of a place. Select "+ Add images" and pick one or more pictures. Large pictures are made smaller before they are uploaded. A gallery holds up to 50 images, and each counts towards your account's storage.
+
+Give each image a caption, and if you like a longer description of what it shows. Both save as you type. Select a picture to see it full size. Use "Move earlier" and "Move later" to change the order, and "Remove" to take an image out of the gallery. A removed image keeps counting towards your storage for a while: Codex frees images nothing uses any more in a nightly clean-up, about a month after they were last used.
+
+The gallery is only for you: it does not appear on published pages. The Assistant can look through the galleries when you ask it about an entry, and so can an app you have connected. A model that can read images is shown the picture itself; any other model reads the caption and description instead, so a good description helps there. To let the Assistant see the pictures, tick "Can read images" for the model in your account's Assistant settings. Galleries are included when you export your work: the images go in the zip, and each entry's file lists them under "Gallery" with their captions and descriptions.
+
 ## Renaming
 
 Renaming an entry does not rewrite your prose by itself: the old name simply stops being recognised as a mention. After a rename, the entry's page offers to replace the old name across your scenes, telling you how many places it would touch. The replacement matches the exact name as a whole word, leaves aliases alone, and records a checkpoint in each changed scene's History so you can undo it.
@@ -34,7 +42,7 @@ When you have set up the Assistant on your account page, an entry's page shows "
 
 ## Suggested entries and scene splits
 
-Your Assistant, or an app you connected on your account page, can suggest a character, place or lore entry that your writing mentions but your universe does not have yet. A connected app can also propose splitting a scene in two. Both wait for you in the universe's settings: open the universe's settings and select Suggestions. When something is waiting, the link shows a number, and your library shows how many suggestions are waiting beside the universe's name; select that count to go straight to them. Drafts a connected app wrote for a scene are counted and listed there too, with a link to open each one on its scene.
+Your Assistant, or an app you connected on your account page, can suggest a character, place or lore entry that your writing mentions but your universe does not have yet. A connected app can also propose splitting a scene in two. Both wait for you in the universe's settings: open the universe's settings and select Suggestions. When something is waiting, the link shows a number, and your library shows how many suggestions are waiting beside the universe's name; select that count to go straight to them. In Plan, a "Suggestions" row under the board link in the left column shows how many are waiting; select it to open them. When the Assistant suggests entries in a chat, a card under its reply says how many it suggested; select "Review suggestions" on the card to go to them. Drafts a connected app wrote for a scene are counted and listed there too, with a link to open each one on its scene.
 
 Each suggested entry shows its name, what kind of entry it is, who suggested it, and a short description and where it was seen when those were given. Select Accept to add it to the universe, with the description as its summary; you can then open it in Plan and change anything. A lore entry is filed under your first category, so add a category first if the universe has none. Select Dismiss to drop the suggestion; a dismissed name is not suggested again.
 
@@ -48,7 +56,7 @@ A character's page has an "Arc across the stories" section. Select "Write arc" a
 
 ## The Assistant panel
 
-When you have set up the Assistant on your account page, the right column of the plan gains an Assistant panel, next to Reference and History. It is a chat grounded in your world, so you can ask questions and work through ideas while you plan.
+When you have set up the Assistant on your account page, the right column of the plan gains an Assistant panel, next to Reference, History and Notes. It is a chat grounded in your world, so you can ask questions and work through ideas while you plan. The Assistant and Notes panels stay in the right column while the board is showing; Reference and History appear once you open a character, place or lore entry.
 
 On a story's plan, the panel talks about that story, and it shares the story's chats with its Write and Review views: a chat you start in one is listed when you open another. On a universe's plan, the panel talks about the whole universe and keeps its own chats. See [the editor article](/docs/editor) for starting, switching and deleting chats.
 
@@ -88,7 +96,7 @@ The relationship web draws every recorded relationship as a map: entities are do
 
 ## Notes
 
-The Notes view holds freeform writing notes: ideas, threads to pull, anything that does not belong to one character or place. Open it from the Notes panel on the right of the Write and Plan views: select a note there, or "All notes", to land on the full Notes page. The command palette also jumps there with "Story notes" and "Universe notes".
+The Notes view holds freeform writing notes: ideas, threads to pull, anything that does not belong to one character or place. Open it from the Notes panel on the right of the Write and Plan views: select a note there, or "All notes", to land on the full Notes page. In a story's plan the Notes panel has two cards: "In this story" lists the story's own notes, and "In this universe" lists the notes that belong to the whole universe. Each card has its own "New note" button, so a note you make from a card belongs to that card's story or universe. The command palette also jumps there with "Story notes" and "Universe notes".
 
 A note in a story belongs to that story. A note in a universe belongs to the whole universe and shows in every story under it, under "From the universe" in the story's note list; open one there to jump to it and edit it in the universe view. Select "New note" to make one, give it a title, and write in the body. Notes save on their own as you type.
 

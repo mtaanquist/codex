@@ -6,6 +6,7 @@ import { and, count, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-or
 import type { Database } from './auth.ts';
 import {
 	assets,
+	entityGalleryImages,
 	assistantChatMessages,
 	assistantChatSummaries,
 	assistantChats,
@@ -284,6 +285,9 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		await tx.delete(revisions).where(inArray(revisions.entityId, entityIds));
 	}
 
+	// Gallery rows point at the entities and their images; the images
+	// themselves are detached and marked below like the rest.
+	await tx.delete(entityGalleryImages).where(eq(entityGalleryImages.universeId, universeId));
 	// Relationships before their types, entities before their categories.
 	await tx.delete(entityRelationships).where(eq(entityRelationships.universeId, universeId));
 	await tx.delete(relationTypes).where(eq(relationTypes.universeId, universeId));

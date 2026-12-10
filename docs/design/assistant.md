@@ -1874,7 +1874,11 @@ kinds wait in the universe's settings under Suggestions
   one program may have 50 waiting per universe. Accept creates the entry with
   the description as its markdown summary (a lore entry under the first
   category) and queues the universe mention scan; the name is checked again
-  at that point.
+  at that point. Both surfaces' tool results give the link to Suggestions. In
+  the app the tool also returns a `suggested` surface: the gateway folds a
+  turn's suggestions into one `suggested` frame (how many, and the link), the
+  chat route stores it in the reply's meta, and the panel shows a card under
+  the reply with "Review suggestions".
 - `propose_scene_split` over MCP: an app has no chat to show the proposal card
   in, so the proposal is stored in `scene_split_proposals` (the opening words
   and the reason; five waiting per scene and app, a repeat dropped). "Split
@@ -2874,6 +2878,25 @@ calls the gateway, which proxies through the egress guard.
   index, offered only where the universe has a current index (see "Passage
   search tool" above); under `toolScope.storyOnly` it searches the thread's
   own story only.
+- [built] Entity galleries (#2401): `get_entity` lists the entry's gallery
+  (image id, caption, description), `get_entity_image` returns one image with
+  its entity, caption and description, and `search_entity_images` searches
+  captions, descriptions and entity names in the universe. Owner-scoped and
+  universe-scoped like the other reads; the same tools on MCP. The image itself
+  rides with the tool result (`ToolOutcome.image`, `ChatMessage.images`) only
+  for a model the writer marked "Can read images" (`modelVision` in the account
+  config, per model id) and always on MCP (as MCP image content); any other
+  model gets the caption and description with a note saying why. Only PNG,
+  JPEG, WebP and GIF up to 3.75 MB and 8000 px a side (read from the file
+  header) are sent. The Anthropic adapter puts the image inside the
+  `tool_result`; the OpenAI-compatible adapter follows the run of tool messages
+  with one user message of `image_url` parts. The context guard counts each
+  image as width x height / 750 tokens, capped at 4,800 (4,800 when the size is
+  unknown). One turn attaches at most 20 images (past 20, Claude takes none
+  over 2000 px); later ones go as text. An OpenAI-compatible endpoint that
+  answers 400 or 422 to a round carrying images (some Mistral-style templates
+  refuse a user message after tool messages) gets the round once more without
+  them, and the rest of the turn sends none. Not in the `minimal` profile.
 - [built] The account `toolProfile` shapes the default set: `minimal` offers only
   `get_scene`, `suggest_edit`, and `leave_comment` and halves the budget, for
   endpoints running a smaller local model. A surface that names its own tools

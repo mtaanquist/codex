@@ -1427,6 +1427,43 @@ describe('gateway tool loop', () => {
 		expect(scene.bodyMd).toBe(body);
 	});
 
+	it('suggest_entity links the entries in its result and surfaces one card for the turn', async () => {
+		await configure(true);
+		const { storyId } = await seedStoryScene('Marta and Olek walk into the inn.');
+		const call = (id: string, name: string) => ({
+			id,
+			name: 'suggest_entity',
+			arguments: JSON.stringify({ kind: 'character', name })
+		});
+		const script = scriptedProvider([
+			{ content: '', toolCalls: [call('c1', 'Marta'), call('c2', 'Olek')] },
+			{ content: 'I suggested two characters.' }
+		]);
+		const events = await drain(
+			stream(
+				db,
+				{
+					userId,
+					storyId,
+					role: 'chat',
+					enableTools: true,
+					messages: [{ role: 'user', content: 'who is missing from the codex?' }]
+				},
+				{ provider: script.provider, http: noHttp }
+			)
+		);
+		const href = `/universes/${universeId}/suggestions`;
+		expect(events).toEqual([
+			{ type: 'token', text: 'I suggested two characters.' },
+			{ type: 'suggested', count: 2, href },
+			{ type: 'done' }
+		]);
+		// The model is told where the entries wait, as an app is.
+		const results = script.seen[1].filter((m) => m.role === 'tool');
+		expect(results).toHaveLength(2);
+		for (const result of results) expect(result.content).toContain(href);
+	});
+
 	it('a bad split point goes back to the model as a retryable tool result', async () => {
 		await configure(true);
 		const { storyId, sceneId } = await seedStoryScene('Half and half and half again.');

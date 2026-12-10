@@ -1,6 +1,6 @@
 {
-	"id": "206744d8-be28-4224-863d-97f769f27f23",
-	"prevId": "f2956264-0dc7-4ec8-b30c-b2e8319f6979",
+	"id": "7b529cf8-92dc-4b2e-8357-632630f672b1",
+	"prevId": "a8bfc768-80e2-4edb-a976-610a9f7adf07",
 	"version": "7",
 	"dialect": "postgresql",
 	"tables": {
@@ -2423,6 +2423,141 @@
 					"tableFrom": "entity_categories",
 					"tableTo": "users",
 					"columnsFrom": ["owner_id"],
+					"columnsTo": ["id"],
+					"onDelete": "no action",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {},
+			"isRLSEnabled": false
+		},
+		"public.entity_gallery_images": {
+			"name": "entity_gallery_images",
+			"schema": "",
+			"columns": {
+				"asset_id": {
+					"name": "asset_id",
+					"type": "uuid",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"owner_id": {
+					"name": "owner_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"universe_id": {
+					"name": "universe_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"entity_type": {
+					"name": "entity_type",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"entity_id": {
+					"name": "entity_id",
+					"type": "uuid",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"position": {
+					"name": "position",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"caption": {
+					"name": "caption",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "''"
+				},
+				"description_md": {
+					"name": "description_md",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "''"
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {
+				"entity_gallery_images_entity_idx": {
+					"name": "entity_gallery_images_entity_idx",
+					"columns": [
+						{
+							"expression": "entity_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "position",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
+				"entity_gallery_images_universe_idx": {
+					"name": "entity_gallery_images_universe_idx",
+					"columns": [
+						{
+							"expression": "universe_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {
+				"entity_gallery_images_asset_id_assets_id_fk": {
+					"name": "entity_gallery_images_asset_id_assets_id_fk",
+					"tableFrom": "entity_gallery_images",
+					"tableTo": "assets",
+					"columnsFrom": ["asset_id"],
+					"columnsTo": ["id"],
+					"onDelete": "no action",
+					"onUpdate": "no action"
+				},
+				"entity_gallery_images_owner_id_users_id_fk": {
+					"name": "entity_gallery_images_owner_id_users_id_fk",
+					"tableFrom": "entity_gallery_images",
+					"tableTo": "users",
+					"columnsFrom": ["owner_id"],
+					"columnsTo": ["id"],
+					"onDelete": "no action",
+					"onUpdate": "no action"
+				},
+				"entity_gallery_images_universe_id_universes_id_fk": {
+					"name": "entity_gallery_images_universe_id_universes_id_fk",
+					"tableFrom": "entity_gallery_images",
+					"tableTo": "universes",
+					"columnsFrom": ["universe_id"],
 					"columnsTo": ["id"],
 					"onDelete": "no action",
 					"onUpdate": "no action"
