@@ -12,6 +12,7 @@ import {
 	scenes,
 	stories
 } from './db/schema.ts';
+import { deleteRefusedEdits } from './refused-edits.ts';
 import { keepTimestamps, keepUpdatedAt, ownedScene } from './scene-access.ts';
 import { lockStoryChapters, lockStoryScenes } from './row-locks.ts';
 import { storyIsLive } from './universe-scope.ts';
@@ -238,6 +239,7 @@ export async function destroyScene(
 			.delete(entityMentions)
 			.where(and(eq(entityMentions.sourceType, 'scene'), eq(entityMentions.sourceId, scene.id)));
 		await tx.delete(revisions).where(eq(revisions.entityId, scene.id));
+		await deleteRefusedEdits(tx, [scene.id]);
 		// Notes on the scene are the writer's own words; keep them as story notes.
 		await tx.update(notes).set({ sceneId: null }).where(eq(notes.sceneId, scene.id));
 		await dropSceneAudio(tx, [scene.id]);

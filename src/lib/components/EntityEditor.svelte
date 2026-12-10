@@ -268,9 +268,9 @@
 		}
 	}
 
-	// An accept on its way: saves wait for it, so the editor has rebased on the
-	// entry it leaves before saving over it, and its own accept never shows
-	// as a change made elsewhere.
+	// An accept on its way: saves wait for it (except one sent as the page
+	// hides), so the editor has rebased on the entry it leaves before saving
+	// over it, and its own accept never shows as a change made elsewhere.
 	let accepting: Promise<void> | null = null;
 
 	async function decideSuggestion(s: AssistantSuggestion, decision: 'accept' | 'reject') {
@@ -372,7 +372,9 @@
 		debounceMs: SAVE_DEBOUNCE_MS,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
-			if (accepting) await accepting;
+			// A page being hidden has no time to wait: that save goes at once. If
+			// the accept landed first it is refused and kept in History.
+			if (accepting && !keepalive) await accepting;
 			if (!view) return;
 			const bodyMd = view.state.doc.toString();
 			await saver.save({ keepalive, fields: editorFields(bodyMd), body: savePayload(bodyMd) });

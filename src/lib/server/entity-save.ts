@@ -1,6 +1,11 @@
 import { eq, sql } from 'drizzle-orm';
 import type { Database } from './auth';
-import { buildEntitySnapshot, recordEntityRevision, recordRevision, REPLACED_LABEL } from './revisions';
+import {
+	buildEntitySnapshot,
+	recordEntityRevision,
+	recordRevision,
+	REPLACED_LABEL
+} from './revisions';
 import { recordRefusedEdit } from './refused-edits.ts';
 import type { EntitySnapshot, RefusedEntityFields } from '#lib/entity-snapshot';
 import {

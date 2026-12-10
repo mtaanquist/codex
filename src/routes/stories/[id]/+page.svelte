@@ -1311,6 +1311,7 @@
 								entityType="scene"
 								entityId={data.selectedScene.id}
 								revisions={data.sceneRevisions}
+								refused={data.sceneRefused}
 								previewId={data.revisionPreview?.id}
 								previewHref={(revisionId) => withQuery(sceneHref, { revision: revisionId })}
 							/>

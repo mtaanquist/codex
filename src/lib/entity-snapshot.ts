@@ -28,9 +28,21 @@ export type EntitySnapshot = {
 	categoryName: string | null;
 	details: EntityDetail[];
 	relationships: SnapshotRelationship[];
-	// The "In this book" notes for one story, kept only by the History entries
-	// a conflict between two windows leaves (see recordRefusedEdit). Restoring
-	// such an entry puts them back too.
+	// The "In this book" notes for one story, kept only by the checkpoints of
+	// a version being replaced ("Replaced from another window", "Before
+	// restore"). Restoring such an entry puts them back too.
+	storyNotes?: { storyId: string; storyTitle: string; notesMd: string };
+};
+
+// An entity's fields as typed in a save that was refused (see refused-edits):
+// what the save carried, with the story and its title for the "In this book"
+// notes.
+export type RefusedEntityFields = {
+	name: string;
+	tags: string[];
+	summaryMd: string | null;
+	details?: EntityDetail[];
+	categoryId?: string | null;
 	storyNotes?: { storyId: string; storyTitle: string; notesMd: string };
 };
 

@@ -176,7 +176,12 @@ describe('story trash', () => {
 		expect((await storyProgress(db, universeId)).map((s) => s.id)).toEqual([keptStoryId]);
 		expect((await universeContents(db, universeId)).stories).toBe(1);
 		expect((await universeSkeleton(db, universeId)).map((s) => s.storyId)).toEqual([keptStoryId]);
-		const live = await loadStoryLive(db, { storyId: keptStoryId, universeId, sceneId: null });
+		const live = await loadStoryLive(db, {
+			storyId: keptStoryId,
+			universeId,
+			sceneId: null,
+			ownerId
+		});
 		expect(JSON.stringify(live)).not.toContain(storyId);
 		expect(await searchAll(db, ownerId, 'Low Tide')).toEqual([]);
 		expect(await searchAll(db, ownerId, 'Mudflats')).toEqual([]);

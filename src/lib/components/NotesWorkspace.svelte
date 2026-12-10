@@ -34,6 +34,7 @@
 		storyId,
 		selected,
 		revisionRows,
+		refusedRows,
 		revisionPreview,
 		form
 	}: {
@@ -52,6 +53,7 @@
 		storyId?: string;
 		selected: (ComponentProps<typeof NoteEditor>['note'] & { pinned: boolean }) | null;
 		revisionRows: ComponentProps<typeof RevisionHistory>['revisions'];
+		refusedRows: ComponentProps<typeof RevisionHistory>['refused'];
 		revisionPreview: ComponentProps<typeof RevisionPreview>['revision'] | null;
 		form: SidebarProps['form'];
 	} = $props();
@@ -145,6 +147,7 @@
 							entityType="note"
 							entityId={openNote.id}
 							revisions={revisionRows}
+							refused={refusedRows}
 							previewId={revisionPreview?.id}
 							previewHref={(revisionId) => withQuery(itemHref, { revision: revisionId })}
 						/>

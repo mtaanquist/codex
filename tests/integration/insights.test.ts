@@ -187,17 +187,7 @@ beforeEach(async () => {
 		{ entityType: 'scene', entityId: scene2Id, bodyMd: prose(150), createdAt: daysAgo(1, 10) },
 		{ entityType: 'scene', entityId: scene2Id, bodyMd: prose(180), createdAt: daysAgo(1, 11) },
 		{ entityType: 'scene', entityId: scene2Id, bodyMd: prose(200), createdAt: daysAgo(0) },
-		{ entityType: 'scene', entityId: scene3Id, bodyMd: prose(50), createdAt: daysAgo(0) },
-		// Versions a save refused (changed in another window) were never the
-		// scene's text: none of them counts.
-		...[daysAgo(35), daysAgo(2), daysAgo(1, 12)].map((createdAt) => ({
-			entityType: 'scene' as const,
-			entityId: scene2Id,
-			bodyMd: prose(999),
-			reason: 'checkpoint' as const,
-			label: 'Not saved: changed in another window',
-			createdAt
-		}))
+		{ entityType: 'scene', entityId: scene3Id, bodyMd: prose(50), createdAt: daysAgo(0) }
 	]);
 });
 

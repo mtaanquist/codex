@@ -30,6 +30,7 @@ import {
 	stories,
 	storyDrafts
 } from './db/schema.ts';
+import { deleteRefusedEdits } from './refused-edits.ts';
 
 // The transaction handle drizzle passes to db.transaction's callback.
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -120,6 +121,7 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 	}
 	if (revisableIds.length > 0) {
 		await tx.delete(revisions).where(inArray(revisions.entityId, revisableIds));
+		await deleteRefusedEdits(tx, revisableIds);
 	}
 
 	// Freeform story notes and their polymorphic revisions. A note can point at
@@ -134,6 +136,10 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 					noteRows.map((row) => row.id)
 				)
 			)
+		);
+		await deleteRefusedEdits(
+			tx,
+			noteRows.map((row) => row.id)
 		);
 		await tx.delete(notes).where(eq(notes.storyId, storyId));
 	}

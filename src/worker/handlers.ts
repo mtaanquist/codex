@@ -108,6 +108,7 @@ import {
 } from '../lib/server/llm/embeddings/scene-index.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
 import { purgeSessions } from '../lib/server/auth.ts';
+import { purgeRefusedEdits } from '../lib/server/refused-edits.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
 import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
 import { insertNotifications } from '../lib/server/notify-core.ts';
@@ -1724,6 +1725,9 @@ export function createHandlers(deps: WorkerDeps) {
 			// Activity log events past their ACTIVITY_EVENT_DAYS go in the same pass.
 			const events = await purgeActivityEvents(db);
 			if (events > 0) logEvent('info', 'purge.activity_events', { removed: events });
+			// So do refused edits past their REFUSED_EDIT_DAYS.
+			const refused = await purgeRefusedEdits(db);
+			if (refused > 0) logEvent('info', 'purge.refused_edits', { removed: refused });
 		},
 
 		async remapMarkers() {

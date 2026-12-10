@@ -1,7 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { WORDS_SQL } from './insights';
-import { notRefusedRevision } from './revisions.ts';
 import {
 	ACTIVITY_DAYS,
 	ACTIVITY_PAGE_SIZE,
@@ -122,14 +121,12 @@ export async function accountActivity(
 				select true as found, rv.word_count, rv.body_md
 				from revisions rv
 				where rv.entity_type = i.kind and rv.entity_id = i.id and rv.created_at < ${bound.at}
-					and ${notRefusedRevision('rv')}
 				order by rv.created_at desc, rv.id desc
 				limit 1
 			) b on true
 			where exists (
 				select 1 from revisions w
 				where w.entity_type = i.kind and w.entity_id = i.id and w.created_at >= ${bound.at}
-					and ${notRefusedRevision('w')}
 			)
 		)
 		select t.kind, t.id, t.name, t.context, t.story_slug, t.universe_slug, t.baseline,
@@ -141,7 +138,6 @@ export async function accountActivity(
 				select ((r.created_at at time zone ${zone})::date)::text as day, r.created_at, r.id
 				from revisions r
 				where r.entity_type = t.kind and r.entity_id = t.id and r.created_at >= ${bound.at}
-					and ${notRefusedRevision('r')}
 			) x
 			order by x.day, x.created_at desc, x.id desc
 		) p

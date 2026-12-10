@@ -26,6 +26,9 @@
 			createdAt: Date;
 			bodyMd: string;
 			snapshot?: EntitySnapshot | null;
+			// A version a save could not store because the item changed in
+			// another window (see RevisionHistory).
+			refused?: true;
 		};
 		currentBody: string;
 		entityType: string;
@@ -45,11 +48,17 @@
 		restoring = true;
 		// A network-level rejection must not leave the button stuck disabled.
 		try {
-			const result = await post(
-				`/api/revisions/${revision.id}/restore`,
-				{ entityType, entityId },
-				'Could not restore this revision.'
-			);
+			const result = revision.refused
+				? await post(
+						`/api/refused-edits/${revision.id}/restore`,
+						{},
+						'Could not restore this version.'
+					)
+				: await post(
+						`/api/revisions/${revision.id}/restore`,
+						{ entityType, entityId },
+						'Could not restore this revision.'
+					);
 			if (result.ok) {
 				await goto(exitHref, { refreshAll: true });
 			} else {
@@ -66,7 +75,9 @@
 <div class="revision-banner">
 	<div class="revision-banner-icon"><Icon name="clock" size={16} /></div>
 	<div class="revision-banner-main">
-		<div class="revision-banner-title">Viewing a past revision</div>
+		<div class="revision-banner-title">
+			{revision.refused ? 'Not saved: changed in another window' : 'Viewing a past revision'}
+		</div>
 		<div class="revision-banner-sub">
 			{formatDateTime(revision.createdAt, page.data.timeZone)}{revision.label
 				? ` - ${revision.label}`

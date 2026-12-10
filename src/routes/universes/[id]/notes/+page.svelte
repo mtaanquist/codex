@@ -24,6 +24,7 @@
 	modeNote={UNIVERSE_MODE_NOTE}
 	selected={data.selected}
 	revisionRows={data.revisionRows}
+	refusedRows={data.refusedRows}
 	revisionPreview={data.revisionPreview}
 	{form}
 />

@@ -144,26 +144,6 @@ beforeEach(async () => {
 		{ entityType: 'note', entityId: noteId, bodyMd: '', wordCount: 12, createdAt: daysAgo(0) },
 		// A save that left the count alone (a rename, a relationship) is not shown.
 		{ entityType: 'character', entityId: aliceId, bodyMd: '', wordCount: 5, createdAt: daysAgo(1) },
-		// Versions a save refused (changed in another window) were never the
-		// item's text, so they neither count nor show.
-		{
-			entityType: 'scene',
-			entityId: sceneId,
-			bodyMd: '',
-			wordCount: 999,
-			reason: 'checkpoint',
-			label: 'Not saved: changed in another window',
-			createdAt: daysAgo(1, 20)
-		},
-		{
-			entityType: 'note',
-			entityId: noteId,
-			bodyMd: '',
-			wordCount: 999,
-			reason: 'checkpoint',
-			label: 'Not saved: changed in another window (no title)',
-			createdAt: daysAgo(3)
-		},
 		// Someone else's work never shows.
 		{
 			entityType: 'scene',

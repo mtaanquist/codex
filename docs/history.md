@@ -65,6 +65,26 @@ loading the newer version, guards leaving, and can put the edits back. Scene
 "Keep mine" takes the other window's title when this window did not change
 it. Entity saves wait while a suggestion accept is on its way, so the editor
 has rebased first.
+
+Review round 3 of that branch: refused versions moved out of `revisions` into
+their own table, `refused_edits` (migration 0153, with the `clear_asset_marks`
+trigger), written in the refused save's transaction. In `revisions` they had
+to be filtered out of insights and the activity log, and the skip-identical
+check read them as the newest row, so a save that stored the same text as a
+refused version was never recorded. Revisions now hold only stored text again
+(the "Replaced from another window" and "Before restore" checkpoints stay);
+the refused-checkpoint inserts, the "record the stored text first" step and
+`notRefusedRevision` are gone. The History panel lists refused edits first
+under "Not saved: changed in another window"; preview uses the same
+`?revision=` link (`getHistoryEntry` falls back to the refused table), and
+restore goes through the normal save with `overwrite`, so what it replaces is
+kept as "Replaced from another window", then deletes the row. A repeated
+refusal adds no row but moves the existing one's time to now. Rows go after
+90 days in the daily `purgeReviewRuns` sweep, with their note, scene, story or
+universe, and with the account (cascade). A scene's row keeps a title only
+when the save changed it, so restoring one does not undo a rename. Entity
+saves sent as the page hides no longer wait for a suggestion accept on its way.
+
 Changes and moves on the Activity page (2026-12-10,
 `feat/activity-log-by-others`, #2227). Mads' decision: log changes made to the
 writer's work by others (the Assistant, connected apps, reviewers whose

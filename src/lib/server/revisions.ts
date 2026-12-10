@@ -222,94 +222,15 @@ async function categoryNameById(db: Database, categoryId: string | null): Promis
 	return row?.name ?? null;
 }
 
-// History labels for the two sides of a conflict between windows: the version
-// a save refused because the item changed elsewhere, and the stored version a
-// writer replaced by keeping their own. A note's or scene's title is not part
-// of its History, so a differing title rides in the label.
-export const REFUSED_LABEL = 'Not saved: changed in another window';
+// Labels for checkpoints of stored text a save replaced: the version kept
+// when a writer keeps their own over another window's, and the "In this book"
+// notes a restore replaces. A note's or scene's title is not part of its
+// History, so a differing title rides in the label.
 export const REPLACED_LABEL = 'Replaced from another window';
-// Kept before a restore replaces an entity's "In this book" notes.
 export const BEFORE_RESTORE_LABEL = 'Before restore';
-
-// A where-clause condition, for a revisions alias, that leaves out the refused
-// versions recordRefusedEdit keeps: they never were the item's text, so word
-// counts and activity read past them.
-export function notRefusedRevision(alias: string): SQL {
-	return sql.raw(
-		`not (${alias}.reason = 'checkpoint' and coalesce(${alias}.label, '') like '${REFUSED_LABEL}%')`
-	);
-}
 
 export function labelWithTitle(label: string, title: string | null): string {
 	return `${label} (${title ? `title "${title}"` : 'no title'})`;
-}
-
-/**
- * Keeps a version a save refused (the item changed in another window) in
- * History, without changing the item, so nothing the writer typed is lost
- * even if they leave the page. The stored text is recorded first if History
- * does not hold it yet, so the other window's version can be restored too.
- * Word counts and the activity log skip these entries (notRefusedRevision).
- * Every refused version gets its own entry, so one window's never replaces
- * another's, but one already kept is not kept again: a retry adds nothing.
- */
-export async function recordRefusedEdit(
-	db: Database,
-	entityType: RevisionEntityType,
-	entityId: string,
-	stored: { bodyMd: string; snapshot?: EntitySnapshot | null },
-	refused: { bodyMd: string; snapshot?: EntitySnapshot | null; label?: string }
-): Promise<void> {
-	const label = refused.label ?? REFUSED_LABEL;
-	const snapshot = refused.snapshot ?? null;
-	await db.transaction(async (tx) => {
-		await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${entityType}:${entityId}`}))`);
-		const kept = await tx
-			.select({ snapshot: revisions.snapshot })
-			.from(revisions)
-			.where(
-				and(
-					eq(revisions.entityType, entityType),
-					eq(revisions.entityId, entityId),
-					eq(revisions.reason, 'checkpoint'),
-					eq(revisions.label, label),
-					sql`${revisions.bodyMd} = ${refused.bodyMd}`
-				)
-			);
-		if (kept.some((row) => snapshotsEqual(row.snapshot ?? null, snapshot))) return;
-		// The stored text, unless History already ends on it (refused entries
-		// aside).
-		const [latest] = await tx
-			.select({
-				sameBody: sql<boolean>`${revisions.bodyMd} = ${stored.bodyMd}`,
-				snapshot: revisions.snapshot
-			})
-			.from(revisions)
-			.where(
-				and(
-					eq(revisions.entityType, entityType),
-					eq(revisions.entityId, entityId),
-					notRefusedRevision('revisions')
-				)
-			)
-			.orderBy(desc(revisions.createdAt), desc(revisions.id))
-			.limit(1);
-		if (!latest?.sameBody || !snapshotsEqual(latest.snapshot ?? null, stored.snapshot ?? null)) {
-			await recordRevision(tx, entityType, entityId, stored.bodyMd, 'autosave', {
-				snapshot: stored.snapshot ?? null
-			});
-		}
-		await tx.insert(revisions).values({
-			entityType,
-			entityId,
-			bodyMd: refused.bodyMd,
-			wordCount: wordCount(refused.bodyMd),
-			snapshot,
-			label,
-			reason: 'checkpoint',
-			createdAt: sql`clock_timestamp()`
-		});
-	});
 }
 
 // The entity's current state, snapshot-shaped, plus the context callers

@@ -974,7 +974,10 @@ inline ad-hoc SVG in components.
 - Banners: `.revision-banner` for the past-revision state is the reference
   pattern for a centre-column banner. `ConflictBanner.svelte` (a save
   refused because the scene, note or entry changed in another window) is
-  built on it. In the admin area a form result is a `.status-banner`:
+  built on it. The refused versions themselves list first in
+  `RevisionHistory` (its `refused` prop) under an `.r-sub` heading, "Not
+  saved: changed in another window", and preview in `RevisionPreview` with
+  `refused: true`, which changes the banner title and restore endpoint. In the admin area a form result is a `.status-banner`:
   `.error` with `role="alert"` for a refusal, `.ok` (with a `.dot` and a
   `.v` line) with `role="status"` for a success, and `.warn` for a standing
   notice (a setting missing, files waiting to be copied). Do not inline
