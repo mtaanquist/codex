@@ -71,10 +71,19 @@ function serialiseMessages(messages: ChatMessage[]): {
 			continue;
 		}
 		if (message.role === 'tool') {
+			// Images ride inside the tool result, after its text.
 			const block = {
 				type: 'tool_result',
 				tool_use_id: message.toolCallId,
-				content: message.content
+				content: message.images?.length
+					? [
+							{ type: 'text', text: message.content },
+							...message.images.map((image) => ({
+								type: 'image',
+								source: { type: 'base64', media_type: image.mediaType, data: image.data }
+							}))
+						]
+					: message.content
 			};
 			const last = out[out.length - 1];
 			if (last && last.role === 'user' && Array.isArray(last.content)) {

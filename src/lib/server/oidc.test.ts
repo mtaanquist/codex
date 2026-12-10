@@ -18,6 +18,8 @@ import {
 	oidcRedirectUri,
 	oidcSettings,
 	openOidcChallenge,
+	openPendingLink,
+	OIDC_PENDING_LINK_TTL_MS,
 	sealOidcChallenge,
 	type OidcChallenge,
 	userinfoTimeoutFetch
@@ -373,6 +375,16 @@ describe('the OIDC switches', () => {
 		}
 	});
 
+	it('keeps signing out at the provider off unless turned on in so many words', () => {
+		const logout = (value?: string) => oidcSettings({ ...base, OIDC_PROVIDER_LOGOUT: value });
+		for (const value of [undefined, '', 'false', 'off', 'ture']) {
+			expect(logout(value)?.providerLogout).toBe(false);
+		}
+		for (const value of ['true', 'TRUE', 'yes', 'on', '1']) {
+			expect(logout(value)?.providerLogout).toBe(true);
+		}
+	});
+
 	it('logs a set value it does not recognise, naming the variable and the words it takes', () => {
 		const warned = vi.spyOn(console, 'log').mockImplementation(() => {});
 		const lines = () => warned.mock.calls.map((call) => JSON.parse(String(call[0])));
@@ -417,5 +429,47 @@ describe('idTokenHint', () => {
 		expect(unusable).toContain('Check the keys');
 		expect(unusable).not.toContain('reach');
 		expect(idTokenHint(new ProviderJwtError('jwks_unavailable', 'down'), true)).toContain('reach');
+	});
+});
+
+describe('the pending link cookie', () => {
+	const pending = {
+		token: 't-1',
+		userId: 'u-1',
+		issuer: 'https://id.example',
+		subject: 'sub-1',
+		email: 'writer@example.com'
+	};
+	const seal = (extra: Record<string, unknown> = {}) =>
+		encryptSecret(
+			JSON.stringify({
+				k: 'oidc-pending-link',
+				...pending,
+				expiresAt: NOW + OIDC_PENDING_LINK_TTL_MS,
+				...extra
+			})
+		);
+
+	it('opens a pending link until it runs out', () => {
+		expect(openPendingLink(seal(), NOW)).toEqual({
+			...pending,
+			expiresAt: NOW + OIDC_PENDING_LINK_TTL_MS
+		});
+		expect(openPendingLink(seal(), NOW + OIDC_PENDING_LINK_TTL_MS + 1)).toBeNull();
+	});
+
+	it('refuses anything else sealed with the same key', () => {
+		expect(openPendingLink(undefined, NOW)).toBeNull();
+		expect(openPendingLink('not sealed', NOW)).toBeNull();
+		const challenge = sealOidcChallenge({
+			purpose: 'signin',
+			userId: null,
+			state: 's',
+			nonce: 'n',
+			codeVerifier: 'v',
+			expiresAt: NOW + 1000
+		});
+		expect(openPendingLink(challenge, NOW)).toBeNull();
+		expect(openPendingLink(seal({ token: '' }), NOW)).toBeNull();
 	});
 });

@@ -277,6 +277,74 @@ describe('openaiProvider.respond', () => {
 		});
 	});
 
+	it('sends tool-result images as one user message after the run of tool turns', async () => {
+		let sentBody: Record<string, unknown> = {};
+		const http: HttpRequest = async (_url, init) => {
+			sentBody = JSON.parse(init.body ?? '{}');
+			return jsonResponse(200, { choices: [{ message: { content: 'ok' } }] });
+		};
+		await openaiProvider.respond(
+			{
+				model: 'm',
+				maxTokens: 16,
+				messages: [
+					{ role: 'user', content: 'hi' },
+					{
+						role: 'assistant',
+						content: '',
+						toolCalls: [
+							{ id: 'c1', name: 'get_entity_image', arguments: '{}' },
+							{ id: 'c2', name: 'get_scene', arguments: '{}' }
+						]
+					},
+					{
+						role: 'tool',
+						content: 'image one',
+						toolCallId: 'c1',
+						images: [{ mediaType: 'image/png', data: 'AAAA' }]
+					},
+					{ role: 'tool', content: 'scene', toolCallId: 'c2' }
+				]
+			},
+			conn,
+			http
+		);
+		const messages = sentBody.messages as Record<string, unknown>[];
+		expect(messages.map((message) => message.role)).toEqual([
+			'user',
+			'assistant',
+			'tool',
+			'tool',
+			'user'
+		]);
+		expect(messages[2]).toEqual({ role: 'tool', tool_call_id: 'c1', content: 'image one' });
+		expect(messages[4].content).toEqual([
+			{ type: 'text', text: 'The images from the tool results above, in order.' },
+			{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }
+		]);
+	});
+
+	it('sends no image message when no tool result carries one', async () => {
+		let sentBody: Record<string, unknown> = {};
+		const http: HttpRequest = async (_url, init) => {
+			sentBody = JSON.parse(init.body ?? '{}');
+			return jsonResponse(200, { choices: [{ message: { content: 'ok' } }] });
+		};
+		await openaiProvider.respond(
+			{
+				model: 'm',
+				maxTokens: 16,
+				messages: [
+					{ role: 'user', content: 'hi' },
+					{ role: 'tool', content: 'caption only', toolCallId: 'c1' }
+				]
+			},
+			conn,
+			http
+		);
+		expect((sentBody.messages as unknown[]).length).toBe(2);
+	});
+
 	it('keeps the tools and sends tool_choice none on a concluding round', async () => {
 		let sentBody: Record<string, unknown> = {};
 		const http: HttpRequest = async (_url, init) => {

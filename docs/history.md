@@ -35,6 +35,73 @@ it jumps (`focusOnCardClick`), so a double-click that selects a word does not
 jump; Plan counts suggestions for its own universe only; Write's Notes panel
 keeps its scene-first layout rather than `NoteListCard` (see design-system.md).
 
+Entity galleries (2026-12-10, `feat/entity-gallery`, #2401). Every
+character, place and lore entry gets an ordered gallery of images, each with a
+caption and an optional markdown description. One join table,
+`entity_gallery_images` (migration 0151), keyed by the asset id, with the
+entity polymorphic like revisions; the asset kind is `gallery`. Uploads go
+through `createAsset`, which gained a `link` hook run in its transaction so the
+gallery row lands with the asset row and the 50-image cap is checked under the
+entity's row lock. Removing an image drops its row and leaves the image to the
+unused image sweep, like a replaced badge; the sweep counts gallery references
+on its own (it reads every uuid column), and the table has the
+`clear_asset_marks` trigger. The universe purge deletes the rows before the
+entities. The toolbox (the same for the Assistant and MCP) gained
+`get_entity_image` and `search_entity_images`, and `get_entity` lists the
+gallery. Whether the Assistant is shown the image is a per-model "Can read
+images" switch in the account's Assistant settings (`modelVision`), since the
+endpoint is the writer's own and no endpoint reports vision reliably; with it
+off the tool result says why and carries the caption and description, which is
+what a local text-only model gets. MCP results always carry the image as MCP
+image content. Only PNG, JPEG, WebP and GIF up to 3.75 MB are sent (what both
+Claude and OpenAI-style endpoints take); AVIF and anything larger fall back to
+text, as does an image over 8000 px a side or one whose size cannot be read
+from its header. The OpenAI-compatible adapter sends images as one user message
+of image parts after the run of tool messages, since a tool message holds text
+only; the Anthropic adapter puts them inside the tool_result. Some endpoints
+(Mistral-style templates) refuse that user message, so a 400 or 422 on a round
+with images retries it once without them. The context guard estimates an
+image from its pixel size (up to 4,800 tokens, Claude's cost at a 2560 px long
+edge), and a turn attaches at most 20 images rather than shrinking past
+Claude's 2000 px rule for larger requests. Removed images keep counting
+against storage until the sweep deletes them; crediting them at once would
+need a reference scan on every remove, so the planning help says so instead.
+Gallery captions and descriptions autosave through the same queue as the
+entry body, with the page-hide flush and the leave-page warning. The export lists each
+entry's gallery under a "Gallery" heading as markdown image links, so the zip
+bundles the files. Codex imports only story archives, which never carry
+universe-level entity files, so an exported gallery is not imported at all
+(neither as a gallery nor as inline images); restoring galleries belongs with a
+universe import, if one is built. Deferred too: a chat chip for an image,
+galleries on public pages, and picking a gallery image as the badge.
+
+OpenID Connect follow-ups (2026-12-10, `feat/oidc-follow-ups`, #2167, #2155).
+RP-initiated logout behind `OIDC_PROVIDER_LOGOUT` (off by default): sessions
+record the issuer they signed in through (`sessions.provider_issuer`,
+migration 0150, nullable, so older sessions sign out at Codex only), and only
+those go on to the provider's `end_session_endpoint` with `client_id` and
+`post_logout_redirect_uri`. No `id_token_hint`: the callback drops the tokens,
+and keeping ID tokens only for this was not worth a new stored secret; some
+providers then ask the person to confirm. The sign-out form posts, and the
+page policy's `form-action 'self'` stops some browsers following an off-site
+redirect after a post, so `/logout` hands over to `/logout/provider`, a page
+that navigates there, through a one-minute cookie holding the issuer, which
+the page checks against the configured provider again. Back-channel logout is
+unchanged. With `OIDC_LINK_BY_EMAIL` on, an admin or two-factor account that
+matches now gets a confirm step (`/login/oidc/link`) instead of "sign in
+another way, then connect". After review it asks for the password, and the
+code as well with two-factor on, since the code alone plus a provider
+account that vouches for the email was too little; accounts with no password
+keep the old message. The pending link is a single-use `oidc_link` row in
+`auth_tokens` named by a sealed cookie, with a lifetime cap of five wrong
+answers counted in the row (so a replayed cookie cannot reset it, unlike the
+in-memory rate limits), an email to the owner at the cap, and the factor
+derived from the account on each request and again under the row lock. A
+confirmed link emails the owner, with wording that says nothing else was
+signed out. The identity checks now run before the exclusion, so a link that
+cannot be made is never asked for. Recovery codes are not taken on this
+step.
+
 Thread answers stage the edits the writer asks for (2026-12-10,
 `feat/review-reply-suggest-edit`, #2402). The review-reply run is offered
 `suggest_edit` held by the existing `ToolScope` fields (the thread's whole

@@ -13,8 +13,13 @@ button, this site has no provider and you can skip this article.
 3. You come back to Codex, signed in.
 
 Codex does not ask for your authenticator code after a provider sign-in, even
-if you use two-factor authentication. Signing out of Codex does not sign you
-out of the provider.
+if you use two-factor authentication.
+
+Signing out of Codex can sign you out of the provider too, if whoever runs
+this site has set that up and you signed in with the provider's button. You
+are taken to the provider's page, which may ask you to confirm, and then back
+to the Codex sign-in page. Otherwise signing out of Codex leaves you signed in
+at the provider.
 
 Signing out at the provider can sign you out of Codex too, if whoever runs
 this site has set that up. The same can happen when the provider ends your
@@ -47,10 +52,20 @@ You are signed in, and if this site sends email, you get one saying the
 provider was connected. Any other device signed in to your account is signed
 out, your connected apps and personal access tokens stop working, and sign-in
 links already emailed to you no longer work, so connect your apps again
-afterwards. This never happens for administrator accounts or for
-accounts with two-factor authentication turned on: connect those from the
-Security page. If the sign-in page says no account is connected, connect from
-the Security page too.
+afterwards.
+
+On those sites, an administrator account or an account with two-factor
+authentication turned on is not connected straight away. After you sign in
+at the provider, a page asks for your Codex password, and the 6-digit code
+from your authenticator app if you use two-factor authentication. Enter them
+and select "Connect and sign in": the provider is connected, you are signed
+in, nothing else is signed out, and if this site sends email you get one
+saying the provider was connected. After five wrong tries the page stops
+working and you get an email about it; sign in another way and connect the
+provider from the Security page. If you have no password or cannot use your
+app, select "Sign in another way" and connect the provider from the Security
+page later. If the sign-in page says no account is connected, connect
+from the Security page too.
 
 ## Disconnect the provider
 

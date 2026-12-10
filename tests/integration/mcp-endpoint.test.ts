@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -8,7 +9,9 @@ import {
 	apiTokens,
 	assistantDrafts,
 	characters,
+	assets,
 	entityCategories,
+	entityGalleryImages,
 	entityMentions,
 	loreEntries,
 	oauthClients,
@@ -65,7 +68,7 @@ const {
 	revokeGrant
 } = await import('#lib/server/mcp/oauth');
 const { saveMcpInstanceEnabled } = await import('#lib/server/mcp/settings');
-const { NO_UNIVERSE_RESULT, callMcpTool } = await import('#lib/server/mcp/tools');
+const { NO_UNIVERSE_RESULT, callMcpTool, mcpContent } = await import('#lib/server/mcp/tools');
 const {
 	addComment,
 	createSuggestion,
@@ -490,12 +493,12 @@ describe('the protocol', () => {
 
 		// Ordinary calls still work for a client of either generation.
 		const listed = await answer(await modern(alice.token, 'tools/list'));
-		expect(listed.result?.tools).toHaveLength(17);
+		expect(listed.result?.tools).toHaveLength(19);
 		const called = await answer(
 			await modern(alice.token, 'tools/call', { name: 'list_universes', arguments: {} })
 		);
 		expect(JSON.stringify(called.result?.content)).toContain('Alice Main');
-		expect((await rpc(alice.token, 'tools/list')).result?.tools).toHaveLength(17);
+		expect((await rpc(alice.token, 'tools/list')).result?.tools).toHaveLength(19);
 		expect((await call(alice, 'list_universes')).text).toContain('Alice Main');
 	});
 	it('answers the opening handshake', async () => {
@@ -520,12 +523,14 @@ describe('the protocol', () => {
 		expect(tools.map((tool) => tool.name).sort()).toEqual([
 			'find_appearances',
 			'get_entity',
+			'get_entity_image',
 			'get_review_note',
 			'get_scene',
 			'list_review_notes',
 			'list_scenes',
 			'list_stories',
 			'list_universes',
+			'search_entity_images',
 			'search_text'
 		]);
 		for (const tool of tools) {
@@ -560,7 +565,7 @@ describe('the protocol', () => {
 			'suggest_entity',
 			'update_suggestion'
 		]);
-		expect(tools).toHaveLength(17);
+		expect(tools).toHaveLength(19);
 		const required = (name: string) =>
 			tools.find((tool) => tool.name === name)!.inputSchema.required;
 		expect(required('reply_in_thread')).toEqual(['universeId', 'threadId', 'comment']);
@@ -1058,6 +1063,114 @@ describe('find_appearances', () => {
 		});
 		expect(text).toContain('Alice open lantern prose.');
 		for (const hidden of ['muted', 'trashed', 'deleted', 'Bob']) expect(text).not.toContain(hidden);
+	});
+});
+
+// A gallery image on the writer's character, as rows only: the bucket is not
+// set up here, so an app gets the text and is told the image could not be read.
+async function galleryImage(who: World, caption: string): Promise<string> {
+	const [asset] = await db
+		.insert(assets)
+		.values({
+			ownerId: who.userId,
+			universeId: who.universeId,
+			kind: 'gallery',
+			filename: 'a.png',
+			contentType: 'image/png',
+			byteSize: PNG.length,
+			storageKey: `codex-assets/${caption}`
+		})
+		.returning();
+	await db.insert(entityGalleryImages).values({
+		assetId: asset.id,
+		ownerId: who.userId,
+		universeId: who.universeId,
+		entityType: 'character',
+		entityId: who.characterId,
+		position: 0,
+		caption,
+		descriptionMd: `${caption}, described.`
+	});
+	return asset.id;
+}
+
+const PNG = Buffer.concat([
+	Buffer.from('89504e470d0a1a0a0000000d49484452000000400000003000', 'hex'),
+	Buffer.from('pixels')
+]);
+
+describe('get_entity_image', () => {
+	it('gives one not-found for any universe that is not the writers own live one', async () => {
+		await expectNoUniverse('get_entity_image', { imageId: await galleryImage(alice, 'Map') });
+	});
+
+	it('gives one not-found for an image that is another writers or missing', async () => {
+		for (const imageId of [await galleryImage(bob, 'Bob map'), MISSING, 'nope']) {
+			expect(
+				await call(alice, 'get_entity_image', { universeId: alice.universeId, imageId })
+			).toEqual({ text: 'No image with that id.', isError: false });
+		}
+	});
+
+	it('sends the image as image content after the text', async () => {
+		const imageId = await galleryImage(alice, 'Map');
+		const identity = (await resolveBearer(db, alice.token))!;
+		const objects = new Map([[`codex-assets/Map`, PNG]]);
+		const result = await callMcpTool(
+			db,
+			identity,
+			'get_entity_image',
+			{ universeId: alice.universeId, imageId },
+			ORIGIN,
+			{
+				assetStore: {
+					put: async () => {},
+					upload: async () => {},
+					remove: async () => {},
+					get: async (key) => Readable.from(objects.get(key)!)
+				}
+			}
+		);
+		expect(JSON.parse(result.text)).toMatchObject({
+			id: imageId,
+			caption: 'Map',
+			image: 'attached'
+		});
+		expect(mcpContent(result)).toEqual([
+			{ type: 'text', text: result.text },
+			{ type: 'image', data: PNG.toString('base64'), mimeType: 'image/png' }
+		]);
+	});
+
+	it('still gives the caption when the image cannot be read', async () => {
+		const imageId = await galleryImage(alice, 'Map');
+		const { text, isError } = await call(alice, 'get_entity_image', {
+			universeId: alice.universeId,
+			imageId
+		});
+		expect(isError).toBe(false);
+		expect(JSON.parse(text)).toMatchObject({
+			caption: 'Map',
+			description: 'Map, described.',
+			image: expect.stringMatching(/^not attached: The image file could not be read/)
+		});
+	});
+});
+
+describe('search_entity_images', () => {
+	it('finds the writers own images in the universe named only', async () => {
+		const mine = await galleryImage(alice, 'Lantern sketch');
+		await galleryImage(bob, 'Lantern of Bob');
+		const { text } = await call(alice, 'search_entity_images', {
+			universeId: alice.universeId,
+			query: 'lantern'
+		});
+		expect((JSON.parse(text) as { imageId: string }[]).map((row) => row.imageId)).toEqual([mine]);
+		const other = await call(alice, 'search_entity_images', {
+			universeId: alice.otherUniverseId,
+			query: 'lantern'
+		});
+		expect(JSON.parse(other.text)).toEqual([]);
 	});
 });
 
@@ -3658,6 +3771,7 @@ describe('with a personal access token', () => {
 		threadId: string;
 		suggestionId: string;
 		noteId: string;
+		imageId: string;
 	};
 	const NOTHING: Ids = {
 		storyId: MISSING,
@@ -3665,7 +3779,8 @@ describe('with a personal access token', () => {
 		entityId: MISSING,
 		threadId: MISSING,
 		suggestionId: MISSING,
-		noteId: MISSING
+		noteId: MISSING,
+		imageId: MISSING
 	};
 	// Every tool but list_universes, with arguments that name the given things.
 	// `names` says which ids the tool takes; none means it works on the
@@ -3680,6 +3795,8 @@ describe('with a personal access token', () => {
 		get_scene: { names: ['sceneId'], args: ({ sceneId }) => ({ sceneId }) },
 		get_entity: { names: ['entityId'], args: ({ entityId }) => ({ entityId }) },
 		find_appearances: { names: ['entityId'], args: ({ entityId }) => ({ entityId }) },
+		get_entity_image: { names: ['imageId'], args: ({ imageId }) => ({ imageId }) },
+		search_entity_images: { names: [], args: () => ({ query: 'lantern' }) },
 		list_review_notes: { names: ['storyId'], args: ({ storyId }) => ({ storyId }) },
 		get_review_note: { names: ['noteId'], args: ({ noteId }) => ({ noteId }) },
 		suggest_edit: {
@@ -3742,7 +3859,8 @@ describe('with a personal access token', () => {
 			entityId: bob.characterId,
 			threadId: idIn((await comment(bob)).text),
 			suggestionId: idIn((await edit(bob, { original: 'lantern', replacement: 'lamp' })).text),
-			noteId: await patternNote(bob)
+			noteId: await patternNote(bob),
+			imageId: await galleryImage(bob, 'Bob lantern sketch')
 		};
 	});
 
