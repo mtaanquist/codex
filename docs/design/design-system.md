@@ -367,17 +367,26 @@ Notes** - and nothing is ever renamed per page.
 
 | Panel | Subject | Write | Plan | Notes | Review | Insights | Guest |
 |---|---|---|---|---|---|---|---|
-| Reference | what the prose or entry mentions | yes | yes | - | - | - | - |
+| Reference | what the prose or entry mentions | yes | entry open | - | - | - | - |
 | Comments | comments and suggestions on this text | - | - | - | yes | - | yes |
 | Assistant | the text, read against story settings | yes | yes | - | yes | yes | - |
-| History | versions of what you are editing | yes | yes | yes | - | - | - |
-| Notes | notes on this scene | yes | - | - | - | - | - |
+| History | versions of what you are editing | yes | entry open | yes | - | - | - |
+| Notes | notes on this scene, story or universe | yes | yes | - | - | - | - |
 
-Notes is on Write and not on Plan: a note attaches to a scene through the
-existing `notes.scene_id`, and there is no column that attaches one to a plan
-entry. An entry's own "story notes" field in `EntityEditor` is a different
-thing and stays where it is. Giving Plan a Notes panel needs a migration, so
-it waits for one.
+On Plan, Reference and History are about the open entry and leave with it;
+the Assistant and Notes are about the story (or, on the universe's Plan, the
+universe), so they stay on the board. Plan's Notes panel lists notes by scope
+in separate `NoteListCard`s with their own New note and All notes: "In this
+story" and "In this universe" on a story's Plan, "In this universe" on the
+universe's. A note's scope is the card it sits in, never a guess. Notes do not
+attach to a plan entry; an entry's own "story notes" field in `EntityEditor`
+is a different thing and stays where it is. Write's Notes panel does not use
+`NoteListCard`: it is about the open scene first ("On this scene", with "New
+note on this scene"), and its story card has no New note of its own, so with
+a scene open a note made there lands on the scene. The strip's accessible name says
+what the panels are about: "Panels about this entry" with an entry open,
+"Panels about this story" (or "this universe") on the board, and the single
+panel's `.panel-head-sub` says the same.
 
 Rules, all of them enforced in one place (`#lib/panels.ts`):
 
@@ -388,8 +397,8 @@ Rules, all of them enforced in one place (`#lib/panels.ts`):
   returns the panels in the one order; `activePanel()` keeps the viewer's pick
   while it still has a subject and otherwise falls back to the first.
 - **No panels means no pane.** `activePanel()` returns null; the page does not
-  render the `aside` and adds `.body.no-right`. This is Plan with no entry
-  open, and Notes with no note open.
+  render the `aside` and adds `.body.no-right`. This is Notes with no note
+  open.
 - **One panel left means a title, not a strip.** The pane keeps its 12px
   header and wears `.panel-head`: the panel's name in `.panel-head-title`,
   and what it is about in `.panel-head-sub` ("History" / "this note").
@@ -1214,7 +1223,8 @@ on for story tags so a typed or pasted comma ends a chip while a picked suggesti
 Shared composites: `AppBar`, `SettingsShell`, `SettingsNavItem`, `DocsShell`, `AuthShell`,
 `ReaderFooter`, `ShelfGrid`, `StoryLabels`,
 `UserMenu`, `NotificationBell`, `BackgroundJobs`, `ActivityCenter`, `ViewMenu`,
-`EditorToolbar`, `SelectionMenu`, `NotesWorkspace`, `NotesSidebar`, `PlanSidebar`,
+`EditorToolbar`, `SelectionMenu`, `NotesWorkspace`, `NotesSidebar`, `NoteListCard` (one scope's notes in
+a Notes panel, with its own New note and All notes), `PlanSidebar`,
 `StoryOutline`, `StoryRowMenu`, `StoryDraftsMenu`, `RevisionHistory`, `EntityBadgePicker`, `EntityGallery`,
 `EntityRelationships`, `ReviewSurface`, `ReviewPanel`, `ReviewCommentCard`,
 `ReviewSuggestionCard`, `ReviewSceneHead`, `AssistantProposal`, `AssistantDraft`, `AssistantChapterDraft`, `DraftCostNote`,

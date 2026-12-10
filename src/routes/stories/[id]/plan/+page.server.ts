@@ -13,7 +13,8 @@ import {
 	scenes
 } from '#lib/server/db/schema';
 import { ownedStory } from '#lib/server/story-access';
-import { listStoryNotes } from '#lib/server/notes';
+import { listStoryNotes, listUniverseNotes } from '#lib/server/notes';
+import { countProposals } from '#lib/server/proposals';
 import { readingPageRef } from '#lib/server/publish';
 import { planActions } from '#lib/server/plan-actions';
 import {
@@ -218,8 +219,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		universe,
 		reading: await readingPageRef(db, story.id),
 		...lists,
-		// The right pane's Notes panel, the way into the Notes page.
+		// The right pane's Notes panel, the way into the Notes pages: this
+		// story's notes and the universe's own, listed apart.
 		storyNotes: await listStoryNotes(db, story.id, locals.user!.id),
+		universeNotes: await listUniverseNotes(db, universe.id, locals.user!.id),
+		// What waits in the universe's Suggestions, shown in the sidebar.
+		waiting: (await countProposals(db, locals.user!.id, universe.id)).get(universe.id) ?? 0,
 		selected,
 		selectedKind,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,

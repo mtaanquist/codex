@@ -42,7 +42,7 @@ When you have set up the Assistant on your account page, an entry's page shows "
 
 ## Suggested entries and scene splits
 
-Your Assistant, or an app you connected on your account page, can suggest a character, place or lore entry that your writing mentions but your universe does not have yet. A connected app can also propose splitting a scene in two. Both wait for you in the universe's settings: open the universe's settings and select Suggestions. When something is waiting, the link shows a number, and your library shows how many suggestions are waiting beside the universe's name; select that count to go straight to them. Drafts a connected app wrote for a scene are counted and listed there too, with a link to open each one on its scene.
+Your Assistant, or an app you connected on your account page, can suggest a character, place or lore entry that your writing mentions but your universe does not have yet. A connected app can also propose splitting a scene in two. Both wait for you in the universe's settings: open the universe's settings and select Suggestions. When something is waiting, the link shows a number, and your library shows how many suggestions are waiting beside the universe's name; select that count to go straight to them. In Plan, a "Suggestions" row under the board link in the left column shows how many are waiting; select it to open them. When the Assistant suggests entries in a chat, a card under its reply says how many it suggested; select "Review suggestions" on the card to go to them. Drafts a connected app wrote for a scene are counted and listed there too, with a link to open each one on its scene.
 
 Each suggested entry shows its name, what kind of entry it is, who suggested it, and a short description and where it was seen when those were given. Select Accept to add it to the universe, with the description as its summary; you can then open it in Plan and change anything. A lore entry is filed under your first category, so add a category first if the universe has none. Select Dismiss to drop the suggestion; a dismissed name is not suggested again.
 
@@ -56,7 +56,7 @@ A character's page has an "Arc across the stories" section. Select "Write arc" a
 
 ## The Assistant panel
 
-When you have set up the Assistant on your account page, the right column of the plan gains an Assistant panel, next to Reference and History. It is a chat grounded in your world, so you can ask questions and work through ideas while you plan.
+When you have set up the Assistant on your account page, the right column of the plan gains an Assistant panel, next to Reference, History and Notes. It is a chat grounded in your world, so you can ask questions and work through ideas while you plan. The Assistant and Notes panels stay in the right column while the board is showing; Reference and History appear once you open a character, place or lore entry.
 
 On a story's plan, the panel talks about that story, and it shares the story's chats with its Write and Review views: a chat you start in one is listed when you open another. On a universe's plan, the panel talks about the whole universe and keeps its own chats. See [the editor article](/docs/editor) for starting, switching and deleting chats.
 
@@ -96,7 +96,7 @@ The relationship web draws every recorded relationship as a map: entities are do
 
 ## Notes
 
-The Notes view holds freeform writing notes: ideas, threads to pull, anything that does not belong to one character or place. Open it from the Notes panel on the right of the Write and Plan views: select a note there, or "All notes", to land on the full Notes page. The command palette also jumps there with "Story notes" and "Universe notes".
+The Notes view holds freeform writing notes: ideas, threads to pull, anything that does not belong to one character or place. Open it from the Notes panel on the right of the Write and Plan views: select a note there, or "All notes", to land on the full Notes page. In a story's plan the Notes panel has two cards: "In this story" lists the story's own notes, and "In this universe" lists the notes that belong to the whole universe. Each card has its own "New note" button, so a note you make from a card belongs to that card's story or universe. The command palette also jumps there with "Story notes" and "Universe notes".
 
 A note in a story belongs to that story. A note in a universe belongs to the whole universe and shows in every story under it, under "From the universe" in the story's note list; open one there to jump to it and edit it in the universe view. Select "New note" to make one, give it a title, and write in the body. Notes save on their own as you type.
 

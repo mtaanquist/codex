@@ -2322,6 +2322,8 @@ export type AssistantChatMeta = {
 		rationale: string;
 		confirmed?: { splitSceneId: string; newSceneId: string };
 	}[];
+	// Entries the turn suggested for the universe, and where they wait.
+	suggested?: { count: number; href: string };
 	// The reply was cut short by the tool-call limit or the context window.
 	stopped?: 'context' | 'budget';
 };

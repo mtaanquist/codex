@@ -558,6 +558,65 @@ test('putting back an edit asks first when its follow-up has typed wording', asy
 		.toEqual(['The elf crossed the ford.', 'The elf looked back.']);
 });
 
+// #2403: the words on a review card take a text cursor and can be selected
+// without the card jumping to its passage; the rest of the card still jumps.
+test('selecting words on a review card does not jump to the passage', async ({ page }) => {
+	await openNote(page);
+	const card = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	const body = card.locator('.rv-body');
+	const cursor = (selector: string) =>
+		card
+			.locator(selector)
+			.first()
+			.evaluate((el) => getComputedStyle(el).cursor);
+	expect(await cursor('.rv-body')).toBe('text');
+	expect(await cursor('.rv-card-top')).toBe('pointer');
+	await expect(card).not.toHaveClass(/is-focused/);
+
+	const box = (await body.boundingBox())!;
+	await page.mouse.move(box.x + 2, box.y + 6);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width * 0.6, box.y + 6, { steps: 8 });
+	await page.mouse.up();
+	expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).not.toBe('');
+	await expect(card).not.toHaveClass(/is-focused/);
+
+	// A double-click selects a word without the first click jumping. The card
+	// waits a moment before it jumps, so give it longer than that.
+	await body.dblclick({ position: { x: 30, y: 8 } });
+	expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).not.toBe('');
+	await page.waitForTimeout(600);
+	await expect(card).not.toHaveClass(/is-focused/);
+
+	await card.locator('.rv-card-top').click();
+	await expect(card).toHaveClass(/is-focused/);
+});
+
+// #2400: Discuss sits on the action row, and Skip stands apart at its far end.
+test('the current change keeps its actions on one row with Skip at the end', async ({ page }) => {
+	// The default window, where the right pane is at its narrowest.
+	await openNote(page);
+	const note = page.locator('.rv-card').filter({ hasText: 'Pattern note (POV epithets)' });
+	await note.getByRole('button', { name: 'Work through this (2)' }).click();
+	const step = page.locator('.review-panel [aria-current="step"]');
+	const row = step
+		.locator('.rv-actions')
+		.filter({ has: page.getByRole('button', { name: 'Skip' }) });
+	await expect(row.getByRole('button')).toHaveText(['Accept', 'Edit', 'Discuss', 'Skip']);
+	const rowBox = (await row.boundingBox())!;
+	const discuss = (await row.getByRole('button', { name: 'Discuss' }).boundingBox())!;
+	const skip = (await row.getByRole('button', { name: 'Skip' }).boundingBox())!;
+	// Same line, with Skip pushed to the row's right edge rather than packed
+	// next to Discuss (the row's own gap is 7px).
+	expect(Math.abs(skip.y - discuss.y)).toBeLessThan(2);
+	expect(Math.abs(skip.x + skip.width - (rowBox.x + rowBox.width))).toBeLessThan(2);
+	expect(skip.x - (discuss.x + discuss.width)).toBeGreaterThan(8);
+	// Discussing opens the box under the row, and the button leaves the row.
+	await row.getByRole('button', { name: 'Discuss' }).click();
+	await expect(step.getByPlaceholder('Ask about this change...')).toBeFocused();
+	await expect(row.getByRole('button')).toHaveText(['Accept', 'Edit', 'Skip']);
+});
+
 // #2388: a question that does not go through stays in the box, with the reason.
 test('a question that could not be sent stays in the reply box', async ({ page }) => {
 	const { name } = await openNote(page);
