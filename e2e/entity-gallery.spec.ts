@@ -1,0 +1,63 @@
+import { expect, test } from '@playwright/test';
+import { gotoReady } from './navigate';
+import { pickFromLibraryMenu } from './library';
+import { addEntity } from './plan';
+import { confirmPrompt } from './confirm';
+
+const PNG = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+	'base64'
+);
+
+// The gallery needs image storage, which CI provides (RustFS).
+test('an entry gallery uploads, saves a caption, reorders and removes', async ({ page }) => {
+	test.skip(!process.env.ASSET_S3_BUCKET, 'needs image storage (ASSET_S3_BUCKET)');
+	const stamp = Date.now();
+	await gotoReady(page, '/');
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Gallery ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await expect(page).toHaveURL(`/universes/gallery-${stamp}`);
+	await gotoReady(page, `/universes/gallery-${stamp}/plan`);
+	await addEntity(page, 'Add character', 'Ines');
+	await expect(page).toHaveURL(/\?entity=/);
+	const entryUrl = page.url();
+
+	await page.locator('input[type="file"][accept*="image/avif"]').setInputFiles([
+		{ name: 'one.png', mimeType: 'image/png', buffer: PNG },
+		{ name: 'two.png', mimeType: 'image/png', buffer: PNG }
+	]);
+	const items = page.locator('.gallery-item');
+	await expect(items).toHaveCount(2);
+
+	// A caption saves on its own after a pause in typing.
+	const patched = page.waitForResponse(
+		(r) => /\/gallery\/[^/]+$/.test(r.url()) && r.request().method() === 'PATCH' && r.ok()
+	);
+	await page.getByLabel('Caption for image 1').fill('Sword');
+	await patched;
+	await gotoReady(page, entryUrl);
+	await expect(page.getByLabel('Caption for image 1')).toHaveValue('Sword');
+
+	// Moving keeps focus on the image that moved, and the order sticks.
+	const reordered = page.waitForResponse(
+		(r) => r.url().endsWith('/gallery') && r.request().method() === 'PUT' && r.ok()
+	);
+	await page.getByRole('button', { name: 'Move later: Sword' }).click();
+	await reordered;
+	await expect(page.getByLabel('Caption for image 2')).toHaveValue('Sword');
+	await expect(page.getByRole('button', { name: 'Move earlier: Sword' })).toBeFocused();
+	await expect(page.getByRole('status').filter({ hasText: 'Sword moved' })).toHaveText(
+		'Sword moved to place 2 of 2.'
+	);
+	await gotoReady(page, entryUrl);
+	await expect(page.getByLabel('Caption for image 1')).toHaveValue('');
+	await expect(page.getByLabel('Caption for image 2')).toHaveValue('Sword');
+
+	await page.getByRole('button', { name: 'Remove Sword' }).click();
+	await confirmPrompt(page, 'Remove image');
+	await expect(items).toHaveCount(1);
+	await gotoReady(page, entryUrl);
+	await expect(items).toHaveCount(1);
+	await expect(page.getByLabel('Caption for image 1')).toHaveValue('');
+});

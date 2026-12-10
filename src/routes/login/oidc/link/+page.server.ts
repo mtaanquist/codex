@@ -41,6 +41,9 @@ function backToLogin(cookies: RequestEvent['cookies'], code: OidcErrorCode): nev
 	redirect(303, `/login?oidc_error=${code}`);
 }
 
+// At most one lockout email per account in this time.
+const LOCKED_EMAIL_WINDOW_MS = 60 * 60 * 1000;
+
 const providerName = () => oidcSettings()?.name ?? 'your sign-in provider';
 
 // The pending link in the cookie while its token is live and linking by
@@ -127,7 +130,11 @@ export const actions: Actions = {
 				// Already used by a right answer posted alongside this one.
 				if (!(await spendPendingLink(db, pending))) backToLogin(cookies, 'expired');
 				logEvent('warn', 'oidc.link_confirm_locked', { userId, ip });
-				await emailAccountOwner(userId, providerLinkFailedEmail(pending.email, providerName()));
+				// Each provider sign-in starts a fresh link, so someone repeating it
+				// would otherwise send the owner one email per lockout.
+				if (rateLimit(`oidc-link-locked:${userId}`, 1, LOCKED_EMAIL_WINDOW_MS).allowed) {
+					await emailAccountOwner(userId, providerLinkFailedEmail(pending.email, providerName()));
+				}
 				backToLogin(cookies, 'link_locked');
 			}
 			return fail(400, {

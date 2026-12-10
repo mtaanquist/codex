@@ -997,7 +997,8 @@ export function galleryMarkdown(
 	if (!images?.length) return '';
 	const parts = ['## Gallery'];
 	for (const image of images) {
-		const alt = image.caption.replace(/[[\]\n]/g, ' ');
+		// A trailing backslash would escape the closing bracket.
+		const alt = image.caption.replace(/[[\]\n]/g, ' ').replace(/\\/g, '\\\\');
 		const lines = [`![${alt}](/assets/${image.id})`];
 		if (image.caption) lines.push(`*${escapeEmphasis(image.caption)}*`);
 		if (image.descriptionMd) lines.push(image.descriptionMd);

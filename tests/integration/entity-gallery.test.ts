@@ -648,4 +648,9 @@ describe('the export', () => {
 		const text = galleryMarkdown([{ id: 'x', caption: 'a *bold* _move_', descriptionMd: '' }]);
 		expect(text).toContain('*a \\*bold\\* \\_move\\_*');
 	});
+
+	it('escapes a backslash in the alt text, so the link still closes', () => {
+		const text = galleryMarkdown([{ id: 'x', caption: 'Sword \\', descriptionMd: '' }]);
+		expect(text).toContain('![Sword \\\\](/assets/x)');
+	});
 });

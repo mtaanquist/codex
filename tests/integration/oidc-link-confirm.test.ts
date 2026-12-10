@@ -329,7 +329,7 @@ describe('an admin account without two-factor', () => {
 });
 
 describe('wrong answers', () => {
-	it('void the pending link at the cap, for good, and email the owner', async () => {
+	it('void the pending link at the cap and email the owner', async () => {
 		process.env.SMTP_HOST = 'smtp.example.com';
 		const userId = await makeUser({ role: 'admin' });
 		const { jar } = await signIn();
@@ -350,6 +350,23 @@ describe('wrong answers', () => {
 		});
 		expect(await identities()).toHaveLength(0);
 		expect(await sessionCount(userId)).toBe(0);
+	});
+
+	// Each provider sign-in starts a fresh link with its own five answers.
+	it('email the owner once per hour, however many links are locked', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
+		await makeUser({ role: 'admin' });
+		for (let round = 0; round < 2; round++) {
+			const { jar } = await signIn();
+			for (let i = 1; i < oidc.OIDC_LINK_ATTEMPT_LIMIT; i++) {
+				expect(await submit(jar, { password: 'not it' })).toMatchObject({ status: 400 });
+			}
+			expect(await submit(jar, { password: 'not it' })).toEqual({
+				location: '/login?oidc_error=link_locked'
+			});
+		}
+		expect(emailsTo(/could not connect/)).toHaveLength(1);
+		expect(logs.filter((line) => line.includes('oidc.link_confirm_locked'))).toHaveLength(2);
 	});
 
 	it('are capped under parallel posts, with one email', async () => {

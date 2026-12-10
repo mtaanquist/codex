@@ -982,7 +982,9 @@ inline ad-hoc SVG in components.
   While the banner shows, the editor's autosave is held (`held` in
   `autosave.ts`); "Load newer version" sends the waiting edits with
   `settle()` and loads only if they were saved or refused, otherwise the
-  banner's `notSent` line asks the writer to try again. In the admin area a form result is a `.status-banner`:
+  banner's `notSent` line asks the writer to try again. Focus in a banner
+  whose choice takes it away moves to the banner that replaces it, or to the
+  editor text. In the admin area a form result is a `.status-banner`:
   `.error` with `role="alert"` for a refusal, `.ok` (with a `.dot` and a
   `.v` line) with `role="status"` for a success, and `.warn` for a standing
   notice (a setting missing, files waiting to be copied). Do not inline

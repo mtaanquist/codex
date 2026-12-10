@@ -157,8 +157,7 @@
 										'Untitled'}{/if}
 							</div>
 							<div class="list-sub">
-								{eventSentence(row)}{#if row.context}
-									In {row.context}.{/if}
+								{eventSentence(row)}{row.context ? ` In ${row.context}.` : ''}
 							</div>
 						</div>
 						<div class="activity-change">
