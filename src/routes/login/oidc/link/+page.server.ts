@@ -131,8 +131,10 @@ export const actions: Actions = {
 				if (!(await spendPendingLink(db, pending))) backToLogin(cookies, 'expired');
 				logEvent('warn', 'oidc.link_confirm_locked', { userId, ip });
 				// Each provider sign-in starts a fresh link, so someone repeating it
-				// would otherwise send the owner one email per lockout.
-				if (rateLimit(`oidc-link-locked:${userId}`, 1, LOCKED_EMAIL_WINDOW_MS).allowed) {
+				// would otherwise send the owner one email per lockout. Per provider
+				// account, so a second one trying still gets its own email.
+				const key = `oidc-link-locked:${userId}:${pending.subject}`;
+				if (rateLimit(key, 1, LOCKED_EMAIL_WINDOW_MS).allowed) {
 					await emailAccountOwner(userId, providerLinkFailedEmail(pending.email, providerName()));
 				}
 				backToLogin(cookies, 'link_locked');

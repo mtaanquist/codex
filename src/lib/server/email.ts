@@ -121,7 +121,7 @@ export function providerLinkFailedEmail(to: string, providerName: string): Email
 		text: [
 			`Someone signed in to Codex with a ${providerName} account that uses this email address and tried to connect it to your Codex account, but entered the wrong password or authenticator code too many times. Nothing was connected.`,
 			'',
-			`If this was you, sign in another way and connect ${providerName} from Account > Security. If it was not, change your password in Account > Security, and tell whoever runs this site, since someone may have your ${providerName} account.`
+			`If this was you, sign in with ${providerName} again to have another try, or sign in another way and connect ${providerName} from Account > Security. If it was not, change your password in Account > Security, and tell whoever runs this site, since someone may have your ${providerName} account.`
 		].join('\n')
 	};
 }

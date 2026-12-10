@@ -555,7 +555,7 @@ Signing out of Codex signs the person out of the provider only with
   signed out. When mail is set up, the owner gets an email saying the provider
   was connected. Five wrong answers end this attempt: the person goes back to
   the sign-in page, and the owner gets an email saying someone tried (at most
-  one an hour). A new provider sign-in starts a new attempt.
+  one an hour for each provider account). A new provider sign-in starts a new attempt.
   Attempts also count against the sign-in form's limits, and codes against
   the same per-account code limit as the sign-in code page. The page works
   for ten minutes after the provider sign-in, and stops working if

@@ -93,6 +93,18 @@ describe('gallery text save', () => {
 		expect(saver.waiting()).toBe(false);
 	});
 
+	it('does not fail a save whose only failure was an image removed meanwhile', async () => {
+		const texts: Record<string, GalleryText> = { a: text('A'), b: text('B') };
+		const { saver, calls } = setup(texts);
+		saver.mark('a');
+		const saving = saver.save({ keepalive: false });
+		saver.mark('b');
+		delete texts.a;
+		calls[0].answer(500);
+		await saving;
+		expect(saver.waiting()).toBe(true);
+	});
+
 	it('sends past the keepalive size limit as a regular request', () => {
 		const long = 'x'.repeat(40 * 1024);
 		const { saver, calls } = setup({

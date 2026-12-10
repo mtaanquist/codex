@@ -42,18 +42,17 @@ export function createGalleryTextSave(options: {
 			return edited.size > 0;
 		},
 		async save({ keepalive }) {
+			// An image whose save is out goes again: the page going away may cut
+			// that request off. If its text changed since, the two requests can
+			// still land in either order, and the older text may stay.
 			const ids = keepalive ? new Set([...edited, ...sending.keys()]) : new Set(edited);
 			edited.clear();
-			// Browsers cap the keepalive bodies in flight together, so past the
-			// cap a request goes out as a regular one.
-			let budget = '';
 			const requests: { id: string; answer: Promise<Response> }[] = [];
 			for (const id of ids) {
 				const text = options.current(id);
 				if (!text) continue;
 				const body = JSON.stringify({ caption: text.caption, description: text.descriptionMd });
-				const fits = keepalive && keepaliveFits(budget + body);
-				if (fits) budget += body;
+				const fits = keepalive && keepaliveFits(body);
 				sending.set(id, (sending.get(id) ?? 0) + 1);
 				const answer = send(options.url(id), {
 					method: 'PATCH',
@@ -64,6 +63,7 @@ export function createGalleryTextSave(options: {
 				requests.push({ id, answer });
 			}
 			const failures: unknown[] = [];
+			let owed = false;
 			await Promise.all(
 				requests.map(async ({ id, answer }) => {
 					try {
@@ -72,7 +72,10 @@ export function createGalleryTextSave(options: {
 					} catch (err) {
 						failures.push(err);
 						// Owed again, unless the image was removed meanwhile.
-						if (options.current(id)) edited.add(id);
+						if (options.current(id)) {
+							edited.add(id);
+							owed = true;
+						}
 					} finally {
 						const left = (sending.get(id) ?? 1) - 1;
 						if (left > 0) sending.set(id, left);
@@ -80,7 +83,7 @@ export function createGalleryTextSave(options: {
 					}
 				})
 			);
-			if (failures.length === 0 || edited.size === 0) return;
+			if (!owed) return;
 			// Retry later unless every failure would only fail the same way again.
 			throw failures.find((err) => !(err instanceof UnretryableSaveError)) ?? failures[0];
 		}

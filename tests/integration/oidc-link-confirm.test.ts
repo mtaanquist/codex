@@ -353,11 +353,11 @@ describe('wrong answers', () => {
 	});
 
 	// Each provider sign-in starts a fresh link with its own five answers.
-	it('email the owner once per hour, however many links are locked', async () => {
+	it('email the owner once an hour for each provider account, however many links are locked', async () => {
 		process.env.SMTP_HOST = 'smtp.example.com';
 		await makeUser({ role: 'admin' });
-		for (let round = 0; round < 2; round++) {
-			const { jar } = await signIn();
+		for (const sub of ['sub-1', 'sub-1', 'sub-2']) {
+			const { jar } = await signIn(sub);
 			for (let i = 1; i < oidc.OIDC_LINK_ATTEMPT_LIMIT; i++) {
 				expect(await submit(jar, { password: 'not it' })).toMatchObject({ status: 400 });
 			}
@@ -365,8 +365,8 @@ describe('wrong answers', () => {
 				location: '/login?oidc_error=link_locked'
 			});
 		}
-		expect(emailsTo(/could not connect/)).toHaveLength(1);
-		expect(logs.filter((line) => line.includes('oidc.link_confirm_locked'))).toHaveLength(2);
+		expect(emailsTo(/could not connect/)).toHaveLength(2);
+		expect(logs.filter((line) => line.includes('oidc.link_confirm_locked'))).toHaveLength(3);
 	});
 
 	it('are capped under parallel posts, with one email', async () => {
