@@ -2574,7 +2574,10 @@ calls the gateway, which proxies through the egress guard.
   stages a whole-scene note and the edits that fix each instance in one call,
   linked through `review_suggestions.pattern_thread_id` (nullable, set null
   when the note is deleted). Edits that do not locate are reported back; a
-  retry with the same comment adds to the open note. It is left out of the
+  retry with the same comment adds to the open note. A comment that does not
+  open with "Pattern note" (the Assistant may translate the label) adds only
+  to a note that already has edits linked to it, so a plain comment with the
+  same opening is never taken over (#2508). It is left out of the
   minimal tool profile, and the prompt only mentions it when it is offered.
   "Work through this" on the note walks its pending edits in reading order
   (client state in `ReviewWorkspace`, `PatternPass.svelte`): Accept, Edit (an

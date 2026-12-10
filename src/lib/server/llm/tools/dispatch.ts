@@ -1624,11 +1624,16 @@ async function leavePatternNote(
 	const full = await overCeiling(ctx, scene.id);
 	if (full) return { result: full, staged: false };
 
-	// Only a pattern note is extended by a retry; any other opening always starts
-	// a note of its own.
-	let threadId = isPatternNote(comment)
-		? await openAssistantNote(ctx.db, scene.id, comment, stagingAuthor(ctx))
-		: null;
+	// A retry extends the note it opened. A comment without the label (the
+	// Assistant may write it in the story's language) extends only a note that
+	// already has pattern edits, so a plain comment is never taken over.
+	let threadId = await openAssistantNote(
+		ctx.db,
+		scene.id,
+		comment,
+		stagingAuthor(ctx),
+		isPatternNote(comment) ? {} : { linkedEdits: true }
+	);
 	let staged = 0;
 	if (!threadId) {
 		// The kept list is cut to what the note has room for, so a long one

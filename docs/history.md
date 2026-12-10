@@ -11,7 +11,7 @@ version, date, branch or PR where it had one.
 ## Notes from the Open list
 
 Staging review round 3, Assistant fixes (2026-12-10,
-`fix/v4-3-x-r3-assistant`, #2484 to #2488). After an endpoint refuses a
+`fix/v4-3-x-r3-assistant`, #2484 to #2488, #2508). After an endpoint refuses a
 round's images, the context guard now counts the conversation without them,
 so a retried turn is no longer cut short for images it no longer sends. The
 4,800-token image cap is now described as an upper bound on Claude only: a
@@ -34,7 +34,10 @@ that concluded only because a refused image did not fit drops the context
 nudge and keeps its tools once the image is gone. The added label does not
 count towards an app note's length limit. The chat picks listed are those
 of live stories and universes, at most 50, and a provider switch now clears
-them with the universe and story picks.
+them with the universe and story picks. A retried leave_pattern_note whose
+label the Assistant wrote in the story's language now adds to the note it
+opened, which must already hold linked edits, instead of opening a second
+one (#2508).
 
 Save order for notes and entries (2026-12-10,
 `fix/v4-3-x-record-save-order`, #2477). Since a record save is aborted on

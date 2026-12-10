@@ -411,7 +411,9 @@ export async function openAssistantNote(
 	db: Database,
 	sceneId: string,
 	opening: string,
-	author: MachineAuthor = { assistant: true }
+	author: MachineAuthor = { assistant: true },
+	// Only a note that already has edits linked to it as a pattern note.
+	options: { linkedEdits?: boolean } = {}
 ): Promise<string | null> {
 	const [row] = await db
 		.select({ id: reviewThreads.id })
@@ -425,7 +427,10 @@ export async function openAssistantNote(
 				isNull(reviewThreads.anchorStart),
 				writtenBy(reviewComments, author),
 				sql`starts_with(${reviewComments.bodyMd}, ${opening})`,
-				IS_OPENING_COMMENT
+				IS_OPENING_COMMENT,
+				options.linkedEdits
+					? sql`exists (select 1 from ${reviewSuggestions} where ${reviewSuggestions.patternThreadId} = ${reviewThreads.id})`
+					: undefined
 			)
 		)
 		.orderBy(asc(reviewThreads.createdAt))

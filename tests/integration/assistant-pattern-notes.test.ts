@@ -191,6 +191,37 @@ describe('leave_pattern_note', () => {
 		expect(linked).toHaveLength(2);
 	});
 
+	it("a retry adds to the same note when the label is in the story's language (#2508)", async () => {
+		const comment = 'Monsternote (alfen): Kara kaldes ofte alfen.';
+		const first = await tool('leave_pattern_note', {
+			sceneId,
+			comment,
+			edits: [
+				{ original: 'The elf crossed', replacement: 'Kara crossed' },
+				{ original: 'not in the scene', replacement: 'x' }
+			]
+		});
+		expect(first.result).toContain('1 linked edit');
+		const retry = await tool('leave_pattern_note', {
+			sceneId,
+			comment,
+			edits: [{ original: 'the elf heard', replacement: 'she heard' }]
+		});
+		expect(retry.noteCount).toBe(1);
+		const threads = await db.select({ id: reviewThreads.id }).from(reviewThreads);
+		expect(threads).toHaveLength(1);
+	});
+
+	it('never adds pattern edits to a plain note that opens the same way', async () => {
+		await tool('leave_comment', { sceneId, comment: 'Kara kaldes ofte alfen. Det virker.' });
+		await tool('leave_pattern_note', {
+			sceneId,
+			comment: 'Kara kaldes ofte alfen.',
+			edits: [{ original: 'The elf crossed', replacement: 'Kara crossed' }]
+		});
+		expect(await db.select({ id: reviewThreads.id }).from(reviewThreads)).toHaveLength(2);
+	});
+
 	it('keeps within its limits: a long kept list is cut, and a scoped turn is refused', async () => {
 		const kept = Array.from({ length: 200 }, (_, i) => ({
 			quote: `kept instance number ${i} of the elf`,
