@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { beforeNavigate } from '$app/navigation';
+	import { flushBeforeNavigate } from '#lib/autosave-form';
 	import { leaveGuard } from '#lib/saved-form.svelte';
 	import type { Section } from './sections';
 	import type { ActionData, PageData } from './$types';
@@ -31,8 +32,11 @@
 			saving: held.some((state) => state?.saving)
 		};
 	});
+	// The autosaving forms (AI, Instance) hold a navigation, and ask before the
+	// tab is closed, while a save is in flight or has failed.
 	beforeNavigate((navigation) => {
-		holdsLeaving(navigation);
+		if (holdsLeaving(navigation)) return;
+		flushBeforeNavigate(navigation);
 	});
 </script>
 

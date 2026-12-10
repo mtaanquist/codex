@@ -21,6 +21,7 @@ const {
 	autosubmitForm,
 	failedSaves,
 	flushBeforeNavigate,
+	savingForms,
 	ownAction,
 	PRESS_TIME_LIMIT_MS,
 	SAVE_TIME_LIMIT_MS
@@ -591,6 +592,76 @@ describe('autosaveSubmit with a save in flight', () => {
 		expect(sent).toHaveLength(2);
 		expect(failedSaves.has(el)).toBe(false);
 		await sent[1].callback({ result: { type: 'success' }, update: update() });
+	});
+
+	// The last save's "Saved." must not stand for a save still on its way: a
+	// writer who reloads then would lose it (#2392).
+	// Until the answer is applied the page still holds the last save's
+	// message, which may be an old error.
+	it('marks the form as saving from send until its answer is applied', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		expect(savingForms.has(el)).toBe(true);
+		let applied!: () => void;
+		const slow = vi.fn(() => new Promise<void>((resolve) => (applied = resolve)));
+		const landing = sent[0].callback({ result: { type: 'success' }, update: slow });
+		await settle();
+		expect(savingForms.has(el)).toBe(true);
+		applied();
+		await landing;
+		expect(savingForms.has(el)).toBe(false);
+	});
+
+	it("leaves the saving mark to a newer save while an older one's answer applies", async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		let applied!: () => void;
+		const slow = vi.fn(() => new Promise<void>((resolve) => (applied = resolve)));
+		const landing = sent[0].callback({ result: { type: 'success' }, update: slow });
+		el.requestSubmit();
+		await settle();
+		expect(sent).toHaveLength(2);
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+		expect(savingForms.has(el)).toBe(false);
+		el.requestSubmit();
+		await settle();
+		applied();
+		await landing;
+		// The third save is still in flight.
+		expect(savingForms.has(el)).toBe(true);
+		await sent[2].callback({ result: { type: 'success' }, update: update() });
+		expect(savingForms.has(el)).toBe(false);
+	});
+
+	it('stays saving while a held save is sent, until it answers', async () => {
+		const el = form();
+		el.requestSubmit();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		await settle();
+		expect(sent).toHaveLength(2);
+		expect(savingForms.has(el)).toBe(true);
+		await sent[1].callback({ result: { type: 'success' }, update: update() });
+		expect(savingForms.has(el)).toBe(false);
+	});
+
+	it('shows a retry after a failed save as saving, and a failure again as failed', async () => {
+		const el = form();
+		el.requestSubmit();
+		await settle();
+		await sent[0].callback({ result: { type: 'error' }, update: vi.fn() });
+		expect(savingForms.has(el)).toBe(false);
+		expect(failedSaves.has(el)).toBe(true);
+		el.requestSubmit();
+		await settle();
+		expect(failedSaves.has(el)).toBe(false);
+		expect(savingForms.has(el)).toBe(true);
+		await sent[1].callback({ result: { type: 'error' }, update: vi.fn() });
+		expect(savingForms.has(el)).toBe(false);
+		expect(failedSaves.has(el)).toBe(true);
 	});
 
 	// #1937: kit's fetch has no time limit, and a stalled request held every
