@@ -1897,6 +1897,38 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		);
 	});
 
+	it('does not list edits staged for a question already answered, even when the answer came after a newer one', async () => {
+		await configure();
+		const { threadId, askedId } = await noteWithRequest('File "quick" as "swift".');
+		await expect(
+			answer(threadId, stagesThenFails('quick', 'swift', new Error('connection reset')))
+		).rejects.toThrow();
+		expect(await edits()).toHaveLength(1);
+		// The writer asks again, then the answer to the first question lands.
+		await addComment(db, {
+			storyId,
+			threadId,
+			author: { userId: authorId },
+			body: 'And the ending?'
+		});
+		await addComment(db, {
+			storyId,
+			threadId,
+			author: { assistant: true },
+			body: 'Staged "quick" to "swift".',
+			answersCommentId: askedId
+		});
+		const turn = await prepareReviewReply(db, {
+			userId: authorId,
+			storyId,
+			threadId,
+			assistantName: 'Muse'
+		});
+		expect(turn.toolNames).toContain('suggest_edit');
+		expect(turn.messages.at(-1)?.content).not.toContain('you already staged');
+		expect(turn.messages.at(-1)?.content).not.toContain('- "quick" to "swift"');
+	});
+
 	it("offers no edits when a guest wrote after the writer's question", async () => {
 		const { threadId } = await noteWithRequest();
 		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
