@@ -39,6 +39,7 @@
 		boardHref,
 		boardActive = false,
 		boardLabel = 'Scene board',
+		suggestions,
 		form,
 		availableCharacters = [],
 		availablePlaces = []
@@ -73,6 +74,9 @@
 		boardHref?: ResolvedPathname;
 		boardActive?: boolean;
 		boardLabel?: string;
+		// What waits in the universe's Suggestions; the row shows only when
+		// something does.
+		suggestions?: { href: ResolvedPathname; count: number };
 		form: {
 			kind?: string;
 			message?: string;
@@ -252,6 +256,13 @@
 			<a class="board-row" class:active={boardActive} href={boardHref}>
 				<Icon name="chapter" size={13} />
 				{boardLabel}
+			</a>
+		{/if}
+		{#if suggestions && suggestions.count > 0}
+			<a class="board-row" href={suggestions.href}>
+				<Icon name="sparkles" size={13} />
+				Suggestions
+				<span class="r-count board-count">{suggestions.count} waiting</span>
 			</a>
 		{/if}
 		<div class="group-label">
@@ -464,6 +475,10 @@
 		font-size: 13px;
 		font-weight: 600;
 		text-decoration: none;
+	}
+	.board-count {
+		margin-left: auto;
+		font-weight: 400;
 	}
 	.board-row:hover {
 		background: var(--bg-hover);

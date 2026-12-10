@@ -70,7 +70,7 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'get_entity',
 		description:
-			'Fetch a character, place, or lore entry by its id: name, summary, description, quick details, aliases, and related entities. A character also has arc: what happens to them across the stories, as the Assistant last wrote it (null when there is none), with outOfDate (the scenes have changed since it was written: where they differ, the scenes are right) and upToBook. When you work on a book of a series, pass its storyId: the arc is then the one written only from the books up to it (upToBook is true), or null when there is none, and never one that tells what happens in a later book.',
+			"Fetch a character, place, or lore entry by its id: name, summary, description, quick details, aliases, related entities, and its gallery of images (each with its id, caption and description, in the writer's order; read one with get_entity_image). A character also has arc: what happens to them across the stories, as the Assistant last wrote it (null when there is none), with outOfDate (the scenes have changed since it was written: where they differ, the scenes are right) and upToBook. When you work on a book of a series, pass its storyId: the arc is then the one written only from the books up to it (upToBook is true), or null when there is none, and never one that tells what happens in a later book.",
 		parameters: obj(
 			{
 				entityId: str('The entity id.'),
@@ -80,6 +80,20 @@ export const TOOLS: ToolDef[] = [
 			},
 			['entityId']
 		)
+	},
+	{
+		kind: 'read',
+		name: 'get_entity_image',
+		description:
+			"Fetch one image from an entity's gallery by its id (from get_entity or search_entity_images): the entity it belongs to, its caption and description, and the image itself when you can view images. When the image is not attached, the result says why; then go by the caption and description.",
+		parameters: obj({ imageId: str('The image id.') }, ['imageId'])
+	},
+	{
+		kind: 'read',
+		name: 'search_entity_images',
+		description:
+			"Search the images in the galleries of this universe's characters, places and lore entries by substring of their caption, description or entity name. Returns each match's image id, entity (id, kind, name), caption and description. Read an image with get_entity_image.",
+		parameters: obj({ query: str('The text to search for.') }, ['query'])
 	},
 	{
 		kind: 'read',

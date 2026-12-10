@@ -6,7 +6,7 @@ import { buildMcpPrompt, mcpPrompts, type McpPrompt } from './prompts.ts';
 import { workLanguage } from '../language.ts';
 import { workPreferences } from '../assistant-preferences.ts';
 import { workEstablished } from '../llm/context/sources.ts';
-import { callMcpTool, mcpTools } from './tools.ts';
+import { callMcpTool, mcpContent, mcpTools } from './tools.ts';
 import { passageSearchReady } from '../llm/tools/passages.ts';
 import { PASS_CARD_HTML, PASS_CARD_MIME, PASS_CARD_URI } from './pass-card.ts';
 
@@ -73,7 +73,7 @@ function buildServer(connection: ServedConnection): McpServer {
 					connection.origin
 				);
 				return {
-					content: [{ type: 'text', text: result.text }],
+					content: mcpContent(result),
 					isError: result.isError,
 					...(result.structured ? { structuredContent: result.structured } : {}),
 					...(result.meta ? { _meta: result.meta } : {})

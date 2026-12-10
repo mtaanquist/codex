@@ -20,7 +20,11 @@ export type TokenEmailJob = { tokenId: string; to: string; origin: string };
 // What the email queue carries: a finished message, or a token email to build.
 export type EmailJob = EmailMessage | TokenEmailJob;
 
-const BUILDERS: Record<TokenKind, (to: string, token: string, origin: string) => EmailMessage> = {
+// oidc_link tokens live in a cookie and are never emailed.
+const BUILDERS: Record<
+	Exclude<TokenKind, 'oidc_link'>,
+	(to: string, token: string, origin: string) => EmailMessage
+> = {
 	email_verify: (to, token, origin) =>
 		verificationEmail(to, `${origin}/verify-email?token=${token}`),
 	password_reset: (to, token, origin) =>
@@ -44,5 +48,6 @@ export async function resolveEmailJob(db: Database, job: EmailJob): Promise<Reso
 	if (!('tokenId' in job)) return { message: job };
 	const armed = await armToken(db, job.tokenId);
 	if (!armed.ok) return { skipped: armed.reason };
+	if (armed.kind === 'oidc_link') return { skipped: 'revoked' };
 	return { message: BUILDERS[armed.kind](job.to, armed.token, job.origin) };
 }

@@ -189,7 +189,11 @@ export const sessions = pgTable(
 		// Set on sign-out or 'log out everywhere'.
 		revokedAt: timestamp('revoked_at', { withTimezone: true }),
 		userAgent: text('user_agent'),
-		ip: inet('ip')
+		ip: inet('ip'),
+		// The issuer of the OpenID Connect provider this session signed in
+		// through, or null for any other sign-in. Signing out sends only these
+		// sessions to the provider's sign-out page (OIDC_PROVIDER_LOGOUT).
+		providerIssuer: text('provider_issuer')
 	},
 	(table) => [index('sessions_user_idx').on(table.userId)]
 );
@@ -1356,6 +1360,39 @@ export const assets = pgTable(
 	]
 );
 
+// An entity's gallery: ordered images of a character, place or lore entry,
+// each with a short caption and an optional longer description (markdown),
+// which the Assistant and outside apps read in place of the image when they
+// cannot see it. Private to the writer. The image id is the asset id. The
+// entity is polymorphic (no foreign key), like revisions; the universe purge
+// deletes the rows with the entities, and the images are left to the unused
+// image sweep.
+export const ENTITY_GALLERY_TYPES = ['character', 'place', 'lore_entry'] as const;
+export const entityGalleryImages = pgTable(
+	'entity_gallery_images',
+	{
+		assetId: uuid('asset_id')
+			.primaryKey()
+			.references(() => assets.id),
+		ownerId: uuid('owner_id')
+			.references(() => users.id)
+			.notNull(),
+		universeId: uuid('universe_id')
+			.references(() => universes.id)
+			.notNull(),
+		entityType: text('entity_type', { enum: ENTITY_GALLERY_TYPES }).notNull(),
+		entityId: uuid('entity_id').notNull(),
+		position: integer('position').notNull(),
+		caption: text('caption').notNull().default(''),
+		descriptionMd: text('description_md').notNull().default(''),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		index('entity_gallery_images_entity_idx').on(table.entityId, table.position),
+		index('entity_gallery_images_universe_idx').on(table.universeId)
+	]
+);
+
 // Bucket objects whose rows are gone, waiting out the backup retention window
 // before the worker removes them, so restoring an older database dump still
 // finds every image it points at. See sweepDeletedObjects in assets.ts.
@@ -1478,9 +1515,20 @@ export const authTokens = pgTable('auth_tokens', {
 		.references(() => users.id)
 		.notNull(),
 	kind: text('kind', {
-		enum: ['email_verify', 'password_reset', 'deletion_cancel', 'email_change', 'sign_in']
+		enum: [
+			'email_verify',
+			'password_reset',
+			'deletion_cancel',
+			'email_change',
+			'sign_in',
+			// A provider sign-in waiting for the account's password (and code) to
+			// connect it (see confirmPendingLink).
+			'oidc_link'
+		]
 	}).notNull(),
 	tokenHash: text('token_hash').notNull(),
+	// Wrong answers given for an oidc_link token; it is spent at the cap.
+	failedAttempts: integer('failed_attempts').notNull().default(0),
 	expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 	consumedAt: timestamp('consumed_at', { withTimezone: true }),
 	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
@@ -1764,6 +1812,10 @@ export const reviewSuggestions = pgTable(
 		// revised the replacement: one revision per question. No foreign key, so
 		// clearing the comment leaves a stale id that matches nothing.
 		revisedForCommentId: uuid('revised_for_comment_id'),
+		// The writer comment the Assistant's thread answer was replying to when
+		// it staged this edit, so a retry of that answer stages no more. No
+		// foreign key, like revised_for_comment_id.
+		stagedForCommentId: uuid('staged_for_comment_id'),
 		// Where an accept landed: the revision it recorded, and the offset in
 		// that revision's text where the replacement starts. Together they find
 		// the accepted text again, so the writer can put back the original or
@@ -2270,6 +2322,8 @@ export type AssistantChatMeta = {
 		rationale: string;
 		confirmed?: { splitSceneId: string; newSceneId: string };
 	}[];
+	// Entries the turn suggested for the universe, and where they wait.
+	suggested?: { count: number; href: string };
 	// The reply was cut short by the tool-call limit or the context window.
 	stopped?: 'context' | 'budget';
 };

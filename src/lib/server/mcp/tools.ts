@@ -6,6 +6,8 @@ import { refundSlidingRateLimit, slidingRateLimit } from '../rate-limit.ts';
 import { dispatchToolCall, ownsUniverse } from '../llm/tools/dispatch.ts';
 import { TOOLS, type ToolDef } from '../llm/tools/registry.ts';
 import type { EmbedDeps } from '../llm/embeddings/embed.ts';
+import type { ImagePart } from '../llm/providers/types.ts';
+import type { AssetObjectStore } from '../assets.ts';
 import { PASSAGE_SEARCH_TOOL, PASSAGES_BUSY } from '../llm/tools/passages.ts';
 import {
 	MAX_NOTES_WAITING_PER_SCENE,
@@ -90,7 +92,7 @@ const EXTRA_ARGUMENTS: Record<string, ExtraArgument[]> = {
 		{
 			name: 'patternNoteId',
 			description:
-				'Optional: the id of a pattern note of yours to add this edit to, so the writer meets it when working through that note.',
+				'Optional: the id of a note of yours to add this edit to, so the writer meets it when working through that note: a pattern note, or a note whose discussion asked for this edit (for an edit asked for in the discussion of one of your pattern-note edits, that pattern note).',
 			required: false
 		},
 		{
@@ -172,7 +174,19 @@ export type McpToolResult = {
 	// What the guided pass card reads (see pass-card.ts).
 	structured?: Record<string, unknown>;
 	meta?: Record<string, unknown>;
+	// An image to send after the text (get_entity_image).
+	image?: ImagePart;
 };
+
+// The MCP content of a result: its text, then the image when it carries one.
+export function mcpContent(result: McpToolResult) {
+	return [
+		{ type: 'text' as const, text: result.text },
+		...(result.image
+			? [{ type: 'image' as const, data: result.image.data, mimeType: result.image.mediaType }]
+			: [])
+	];
+}
 
 // A result that would not fit is cut with a note, so the client does not cut
 // it silently somewhere else.
@@ -191,8 +205,9 @@ export async function callMcpTool(
 	args: Record<string, unknown>,
 	// Where this Codex is reached, for links in results.
 	origin: string,
-	// Test seams for the embeddings request search_passages sends.
-	deps: { embeddings?: EmbedDeps; embedTimeoutMs?: number } = {}
+	// Test seams for the embeddings request search_passages sends, and for
+	// where get_entity_image reads images.
+	deps: { embeddings?: EmbedDeps; embedTimeoutMs?: number; assetStore?: AssetObjectStore } = {}
 ): Promise<McpToolResult> {
 	const log = (outcome: string) =>
 		logEvent('info', 'mcp.tool', {
@@ -341,6 +356,7 @@ export async function callMcpTool(
 				universeId,
 				allowedTools: [name],
 				embedDeps: deps.embeddings,
+				assetStore: deps.assetStore,
 				external: {
 					sceneBodyCap: SCENE_BODY_MAX_CHARS,
 					client: {
@@ -376,7 +392,11 @@ export async function callMcpTool(
 		}
 		if (outcome.failed) return failed(outcome.errorCode);
 		log(outcome.staged ? 'staged' : 'ok');
-		return { text: capped(outcome.result), isError: false };
+		return {
+			text: capped(outcome.result),
+			isError: false,
+			...(outcome.image ? { image: outcome.image } : {})
+		};
 	};
 
 	try {

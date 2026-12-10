@@ -1,6 +1,7 @@
 import { withoutReservedParams } from '../../../reserved-params.ts';
 import type {
 	ChatMessage,
+	ImagePart,
 	CompletionRequest,
 	Connection,
 	FinishReason,
@@ -44,25 +45,52 @@ function headers(conn: Connection): Record<string, string> {
 }
 
 // Map our neutral messages onto the OpenAI wire shape, carrying assistant
-// tool-call turns and tool-result turns through unchanged.
+// tool-call turns and tool-result turns through unchanged. A tool message
+// holds text only, so images from tool results follow the run of tool
+// messages as one user message of image parts (the tool messages must
+// directly follow the call that asked for them).
 function serialiseMessages(messages: ChatMessage[]): unknown[] {
-	return messages.map((message) => {
-		if (message.role === 'tool') {
-			return { role: 'tool', tool_call_id: message.toolCallId, content: message.content };
-		}
-		if (message.role === 'assistant' && message.toolCalls?.length) {
-			return {
-				role: 'assistant',
-				content: message.content || null,
-				tool_calls: message.toolCalls.map((call) => ({
-					id: call.id,
-					type: 'function',
-					function: { name: call.name, arguments: call.arguments }
+	const out: unknown[] = [];
+	let pending: ImagePart[] = [];
+	const flush = () => {
+		if (pending.length === 0) return;
+		out.push({
+			role: 'user',
+			content: [
+				{ type: 'text', text: 'The images from the tool results above, in order.' },
+				...pending.map((image) => ({
+					type: 'image_url',
+					image_url: { url: `data:${image.mediaType};base64,${image.data}` }
 				}))
-			};
-		}
-		return { role: message.role, content: message.content };
-	});
+			]
+		});
+		pending = [];
+	};
+	for (const message of messages) {
+		if (message.role !== 'tool') flush();
+		else pending.push(...(message.images ?? []));
+		out.push(serialiseMessage(message));
+	}
+	flush();
+	return out;
+}
+
+function serialiseMessage(message: ChatMessage): unknown {
+	if (message.role === 'tool') {
+		return { role: 'tool', tool_call_id: message.toolCallId, content: message.content };
+	}
+	if (message.role === 'assistant' && message.toolCalls?.length) {
+		return {
+			role: 'assistant',
+			content: message.content || null,
+			tool_calls: message.toolCalls.map((call) => ({
+				id: call.id,
+				type: 'function',
+				function: { name: call.name, arguments: call.arguments }
+			}))
+		};
+	}
+	return { role: message.role, content: message.content };
 }
 
 // Ask the endpoint to skip a reasoning model's thinking pass entirely, rather

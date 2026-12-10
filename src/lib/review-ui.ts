@@ -654,3 +654,13 @@ export function followUpWithDraft(
 		return draft !== undefined && draft.text !== draft.from;
 	});
 }
+
+// True when a click on a review card ends a text selection inside it: the
+// writer was selecting words in the card, not asking to jump to its passage.
+export function endsSelectionIn(
+	selection: Pick<Selection, 'isCollapsed' | 'anchorNode' | 'focusNode'> | null,
+	card: { contains(node: Node | null): boolean }
+): boolean {
+	if (!selection || selection.isCollapsed) return false;
+	return card.contains(selection.anchorNode) || card.contains(selection.focusNode);
+}
