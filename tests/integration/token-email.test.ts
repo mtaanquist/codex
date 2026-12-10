@@ -3,9 +3,15 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { users } from '../../src/lib/server/db/schema';
+import { authTokens, users } from '../../src/lib/server/db/schema';
 import { requestPasswordReset } from '../../src/lib/server/password-reset';
-import { consumeToken, peekToken, reserveToken, revokeTokens } from '../../src/lib/server/tokens';
+import {
+	consumeToken,
+	peekToken,
+	purgeAuthTokens,
+	reserveToken,
+	revokeTokens
+} from '../../src/lib/server/tokens';
 import { resolveEmailJob, type EmailJob } from '../../src/lib/server/token-email';
 import type { EmailMessage } from '../../src/lib/server/email';
 import type { Database } from '../../src/lib/server/auth';
@@ -105,5 +111,28 @@ describe('token emails', () => {
 	it('passes a finished message through unchanged', async () => {
 		const message = { to: 'mail@example.com', subject: 'Hi', text: 'Body' };
 		expect(await resolveEmailJob(db, message)).toEqual({ message });
+	});
+});
+
+describe('purgeAuthTokens', () => {
+	it('deletes tokens used or expired over 30 days ago, and keeps the rest', async () => {
+		const live = await reserveToken(db, userId, 'password_reset', 60);
+		const recentlyUsed = await reserveToken(db, userId, 'sign_in', 60);
+		const longUsed = await reserveToken(db, userId, 'oidc_link', 60);
+		const recentlyExpired = await reserveToken(db, userId, 'email_verify', -60 * 24 * 29);
+		const longExpired = await reserveToken(db, userId, 'email_change', -60 * 24 * 31);
+		await pool.query(
+			`update auth_tokens set consumed_at = now() - interval '1 day' where id = $1`,
+			[recentlyUsed]
+		);
+		await pool.query(
+			`update auth_tokens set consumed_at = now() - interval '31 days' where id = $1`,
+			[longUsed]
+		);
+
+		expect(await purgeAuthTokens(db)).toBe(2);
+		const left = await db.select({ id: authTokens.id }).from(authTokens);
+		expect(left.map((r) => r.id).sort()).toEqual([live, recentlyUsed, recentlyExpired].sort());
+		expect(left.map((r) => r.id)).not.toContain(longExpired);
 	});
 });
