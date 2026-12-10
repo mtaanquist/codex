@@ -24,7 +24,11 @@ that holds one when the delete reaches it writes its History as it commits,
 and only a statement after the delete sees it; deleting the revisions first
 also deadlocked with a save that coalesces into its latest autosave row.
 Locking the rows first, as scenes are, would also work; moving the deletes is
-the smaller change. Scenes are locked first in the story purge, so theirs did
+the smaller change. Restoring a revision and saving a checkpoint
+now lock the item row in the transaction that writes, and answer not found
+when it is gone, so neither leaves History for an item deleted meanwhile. The
+checkpoint race test stalls the insert with a test-only trigger on an
+advisory lock, since a checkpoint has no wait of its own to hold it at. Scenes are locked first in the story purge, so theirs did
 not move. The review's note that the activity log's open check ignored a deleted
 chapter or series was dropped: neither table has `deleted_at`. The gallery
 keeps a failed upload, move or removal apart from a failing caption save and

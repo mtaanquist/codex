@@ -10,6 +10,7 @@ import {
 	notes,
 	refusedEdits,
 	revisions,
+	scenes,
 	stories,
 	universes,
 	users
@@ -17,6 +18,7 @@ import {
 import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
 import { purgeStory } from '../../src/lib/server/story-delete';
 import { deleteNote } from '../../src/lib/server/notes';
+import { createCheckpoint, restoreRevision } from '../../src/lib/server/revisions';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -39,7 +41,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query(
-		'truncate table refused_edits, revisions, notes, characters, stories, universes, users cascade'
+		'truncate table refused_edits, revisions, notes, scenes, characters, stories, universes, users cascade'
 	);
 	const [owner] = await db
 		.insert(users)
@@ -142,6 +144,18 @@ describe('deleting for good while a save holds the item', () => {
 		);
 	});
 
+	it("takes the History of the universe's entries when only an entry is held", async () => {
+		const universeId = await universe(true);
+		const [character] = await db
+			.insert(characters)
+			.values({ universeId, ownerId, name: 'Alys' })
+			.returning({ id: characters.id });
+		await deleteDuringSave(
+			[{ table: 'characters', type: 'character', id: character.id }],
+			async () => expect(await purgeUniverse(db, universeId)).toBe(true)
+		);
+	});
+
 	it("takes the History of a story's notes", async () => {
 		const universeId = await universe();
 		const [story] = await db
@@ -166,5 +180,125 @@ describe('deleting for good while a save holds the item', () => {
 		await deleteDuringSave([{ table: 'notes', type: 'note', id: note.id }], async () =>
 			expect(await deleteNote(db, note.id, ownerId)).toBe(true)
 		);
+	});
+});
+
+async function lockWaits(): Promise<number> {
+	const result = await pool.query(
+		`select count(*)::int as n from pg_stat_activity
+		where datname = current_database() and wait_event_type = 'Lock'`
+	);
+	return result.rows[0].n;
+}
+
+// Polls until this many statements in this database wait on a lock.
+async function waiting(n: number) {
+	await expect.poll(lockWaits, { timeout: 3000 }).toBeGreaterThanOrEqual(n);
+}
+
+async function historyOf(id: string) {
+	return db
+		.select()
+		.from(revisions)
+		.where(inArray(revisions.entityId, [id]));
+}
+
+describe('History written while the item is deleted for good', () => {
+	async function liveNote() {
+		const universeId = await universe();
+		const [note] = await db
+			.insert(notes)
+			.values({ universeId, ownerId, title: 'N', bodyMd: 'now' })
+			.returning({ id: notes.id });
+		return note.id;
+	}
+
+	async function liveScene() {
+		const universeId = await universe();
+		const [story] = await db
+			.insert(stories)
+			.values({ universeId, ownerId, title: 'S' })
+			.returning({ id: stories.id });
+		const [scene] = await db
+			.insert(scenes)
+			.values({ storyId: story.id, positionInChapter: 1, globalPosition: 1, bodyMd: 'now' })
+			.returning({ id: scenes.id });
+		return scene.id;
+	}
+
+	// The delete holds the row while a restore waits on it, then removes the
+	// item and its History and commits.
+	async function restoreDuringDelete(
+		table: 'notes' | 'scenes',
+		type: 'note' | 'scene',
+		id: string
+	) {
+		const [old] = await db
+			.insert(revisions)
+			.values({ entityType: type, entityId: id, bodyMd: 'earlier', reason: 'checkpoint' })
+			.returning({ id: revisions.id });
+		const deleter = await pool.connect();
+		try {
+			await deleter.query('begin');
+			await deleter.query(`select id from ${table} where id = $1 for update`, [id]);
+			const restored = restoreRevision(db, ownerId, old.id, type, id);
+			await waiting(1);
+			await deleter.query(`delete from ${table} where id = $1`, [id]);
+			await deleter.query('delete from revisions where entity_id = $1', [id]);
+			await deleter.query('commit');
+			expect(await restored).toMatchObject({ ok: false, code: 'not_found' });
+		} finally {
+			deleter.release();
+		}
+		expect(await historyOf(id)).toEqual([]);
+	}
+
+	it('does not restore a note deleted meanwhile', async () => {
+		await restoreDuringDelete('notes', 'note', await liveNote());
+	});
+
+	it('does not restore a scene deleted meanwhile', async () => {
+		await restoreDuringDelete('scenes', 'scene', await liveScene());
+	});
+
+	it('keeps a checkpoint from outliving a note deleted meanwhile', async () => {
+		const id = await liveNote();
+		// Holds the checkpoint's insert (only this test's, by its label) so the
+		// checkpoint has read the note and waits there while the delete runs.
+		await pool.query(`
+			create or replace function hold_race_insert() returns trigger as $$
+			begin
+				if new.label = 'race-hold' then perform pg_advisory_xact_lock(424242); end if;
+				return new;
+			end $$ language plpgsql`);
+		await pool.query(`
+			create or replace trigger hold_race_insert before insert on revisions
+			for each row execute function hold_race_insert()`);
+		const holder = await pool.connect();
+		const deleter = await pool.connect();
+		try {
+			await holder.query('begin');
+			await holder.query('select pg_advisory_xact_lock(424242)');
+			const checkpoint = createCheckpoint(db, ownerId, 'note', id, 'race-hold');
+			await waiting(1);
+			await deleter.query('begin');
+			let done = false;
+			const deleted = (async () => {
+				await deleter.query('delete from notes where id = $1', [id]);
+				await deleter.query('delete from revisions where entity_id = $1', [id]);
+				await deleter.query('commit');
+				done = true;
+			})();
+			// The delete either finished or waits on the note the checkpoint holds.
+			await expect.poll(async () => done || (await lockWaits()) >= 2).toBe(true);
+			await holder.query('commit');
+			await Promise.all([checkpoint, deleted]);
+		} finally {
+			holder.release();
+			deleter.release();
+			await pool.query('drop trigger if exists hold_race_insert on revisions');
+			await pool.query('drop function if exists hold_race_insert()');
+		}
+		expect(await historyOf(id)).toEqual([]);
 	});
 });

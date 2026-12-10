@@ -169,22 +169,22 @@
 		removing = true;
 		const index = images.findIndex((other) => other.id === image.id);
 		const name = label(image, index);
-		let failed = false;
+		let removed = false;
 		try {
 			const result = await del(`${base}/${image.id}`, 'Could not remove the image. Try again.');
-			if (!result.ok) {
-				actionError = result.message;
-				failed = true;
-			}
+			if (result.ok) removed = true;
+			else actionError = result.message;
 		} finally {
 			removing = false;
+			// Refused or thrown: the button was disabled while the removal ran, so
+			// it gets focus back once it is enabled again.
+			if (!removed) {
+				void tick().then(() =>
+					list?.querySelector<HTMLButtonElement>(`[data-remove="${image.id}"]`)?.focus()
+				);
+			}
 		}
-		if (failed) {
-			// The button was disabled while the removal ran; give it focus back.
-			await tick();
-			list?.querySelector<HTMLButtonElement>(`[data-remove="${image.id}"]`)?.focus();
-			return;
-		}
+		if (!removed) return;
 		texts.forget(image.id);
 		images = images.filter((other) => other.id !== image.id);
 		// A failed save of this image's caption has nothing left to retry.

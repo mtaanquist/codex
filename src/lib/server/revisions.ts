@@ -388,6 +388,31 @@ const ITEM_NOT_FOUND: ActionFailure = {
 	reason: 'That item does not exist.'
 };
 
+// Locks a revisable item's row for the rest of the transaction, so a delete
+// for good either finished first (false: the item is gone) or waits, and then
+// takes the History written meanwhile with the item.
+async function lockRevisable(
+	tx: Database,
+	entityType: RevisionEntityType,
+	entityId: string
+): Promise<{ bodyMd: string } | null> {
+	const table =
+		entityType === 'scene'
+			? scenes
+			: entityType === 'note'
+				? notes
+				: isSnapshotType(entityType)
+					? entityTable(entityType)
+					: null;
+	if (!table) return null;
+	const [row] = await tx
+		.select({ bodyMd: table.bodyMd })
+		.from(table)
+		.where(eq(table.id, entityId))
+		.for('update');
+	return row ?? null;
+}
+
 // A manual checkpoint of the entity's current state, with an optional name.
 export async function createCheckpoint(
 	db: Database,
@@ -398,12 +423,16 @@ export async function createCheckpoint(
 ): Promise<{ ok: true } | ActionFailure> {
 	const entity = await ownedEntityBody(db, userId, entityType, entityId);
 	if (!entity) return ITEM_NOT_FOUND;
-	if (isSnapshotType(entityType)) {
-		await recordEntityRevision(db, entityType, entityId, 'checkpoint', label);
-	} else {
-		await recordRevision(db, entityType, entityId, entity.bodyMd, 'checkpoint', { label });
-	}
-	return { ok: true };
+	return await db.transaction(async (tx) => {
+		const current = await lockRevisable(tx, entityType, entityId);
+		if (!current) return ITEM_NOT_FOUND;
+		if (isSnapshotType(entityType)) {
+			await recordEntityRevision(tx, entityType, entityId, 'checkpoint', label);
+		} else {
+			await recordRevision(tx, entityType, entityId, current.bodyMd, 'checkpoint', { label });
+		}
+		return { ok: true as const };
+	});
 }
 
 // Returns the snapshot's category id when it can still be applied: null
@@ -551,31 +580,31 @@ export async function restoreRevision(
 
 	if (entityType === 'scene') {
 		// One transaction so the body and its 'restore' snapshot commit together.
-		await db.transaction(async (tx) => {
-			const [current] = await tx
-				.select({ bodyMd: scenes.bodyMd })
-				.from(scenes)
-				.where(eq(scenes.id, entityId))
-				.for('update');
+		return await db.transaction(async (tx) => {
+			// Gone since the check above (deleted for good): nothing to restore,
+			// and no History to leave behind.
+			const current = await lockRevisable(tx, entityType, entityId);
+			if (!current) return ITEM_NOT_FOUND;
 			// Already this text: writing it again would only mark the scene's
 			// summary out of date and pay for the same summary twice.
-			if (current?.bodyMd === revision.bodyMd) return;
+			if (current.bodyMd === revision.bodyMd) return { ok: true as const };
 			await tx
 				.update(scenes)
 				.set({ bodyMd: revision.bodyMd, wordCount: wordCount(revision.bodyMd) })
 				.where(eq(scenes.id, entityId));
-			if (current) await remapMarkerAnchors(tx, entityId, current.bodyMd, revision.bodyMd);
+			await remapMarkerAnchors(tx, entityId, current.bodyMd, revision.bodyMd);
 			await recordRevision(tx, entityType, entityId, revision.bodyMd, 'restore');
+			return { ok: true as const };
 		});
-		return { ok: true };
 	}
 	if (entityType === 'note') {
 		// Notes restore body-only, like scenes; the title is not revisioned.
-		await db.transaction(async (tx) => {
+		return await db.transaction(async (tx) => {
+			if (!(await lockRevisable(tx, entityType, entityId))) return ITEM_NOT_FOUND;
 			await tx.update(notes).set({ bodyMd: revision.bodyMd }).where(eq(notes.id, entityId));
 			await recordRevision(tx, entityType, entityId, revision.bodyMd, 'restore');
+			return { ok: true as const };
 		});
-		return { ok: true };
 	}
 	if (!isSnapshotType(entityType)) {
 		return { ok: false, code: 'invalid', reason: 'That cannot be restored.' };
@@ -590,7 +619,7 @@ export async function restoreRevision(
 	// revision snapshot commit together, so a failure part-way cannot leave the
 	// entity restored with a half-reconciled relationship set or no 'restore'
 	// entry on the timeline.
-	await db.transaction(async (tx) => {
+	const restored = await db.transaction(async (tx) => {
 		// Lore always has a category, so a cleared or deleted one keeps the
 		// current category rather than setting null.
 		const restoredCategory =
@@ -609,6 +638,9 @@ export async function restoreRevision(
 				: null;
 		if (notesStory) {
 			await tx.execute(sql`select id from stories where id = ${notesStory.storyId} for key share`);
+		}
+		if (!(await lockRevisable(tx, entityType, entityId))) return false;
+		if (notesStory) {
 			// The notes being replaced are not in the entity's usual History, so
 			// they are kept in an entry of their own first.
 			const current = await readStoryNotes(tx, entityType, entityId, notesStory.storyId);
@@ -657,7 +689,9 @@ export async function restoreRevision(
 		}
 
 		await recordEntityRevision(tx, entityType, entityId, 'restore');
+		return true;
 	});
+	if (!restored) return ITEM_NOT_FOUND;
 	const mentionsAffected = snapshot
 		? JSON.stringify([snapshot.name, snapshot.aliases ?? [], snapshot.keywords ?? []]) !==
 			JSON.stringify([
