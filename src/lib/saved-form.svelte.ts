@@ -487,8 +487,21 @@ export type LeaveState = { unsaved: boolean; saving: boolean };
 // changes): one question, and one go-ahead that lets the retried navigation
 // through. The page calls it from beforeNavigate before anything else; true
 // when it holds the navigation. A link that stays on the same path (only the
-// query or hash changes) keeps the edits and does not ask.
-export function leaveGuard(state: () => LeaveState) {
+// query or hash changes) keeps the edits and does not ask, unless the page
+// says otherwise (an editor whose item changes with the query). question
+// replaces the default wording; prepare runs first and picks the wording from
+// its outcome (sending what can still be sent), or answers null when that
+// left nothing to lose, and the navigation goes ahead without asking.
+export type LeaveQuestion = { title: string; body: string; confirmLabel: string };
+
+export function leaveGuard(
+	state: () => LeaveState,
+	options: {
+		askOnSamePath?: boolean;
+		question?: LeaveQuestion;
+		prepare?: () => Promise<LeaveQuestion | null>;
+	} = {}
+) {
 	let confirmed = false;
 	return function holdsLeaving(navigation: BeforeNavigate): boolean {
 		if (confirmed) {
@@ -504,7 +517,8 @@ export function leaveGuard(state: () => LeaveState) {
 			navigation.type !== 'leave' &&
 			!navigation.willUnload &&
 			next.origin === page.url.origin &&
-			next.pathname === page.url.pathname
+			next.pathname === page.url.pathname &&
+			(!options.askOnSamePath || next.search === page.url.search)
 		) {
 			return false;
 		}
@@ -515,13 +529,19 @@ export function leaveGuard(state: () => LeaveState) {
 		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
 		// After the navigation's other handlers, which answer any open question.
 		setTimeout(async () => {
-			const go = await askConfirm({
-				title: 'Leave without saving?',
-				body: saving
-					? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
-					: 'Some changes on this page are not saved. They are lost if you leave.',
-				confirmLabel: 'Leave without saving'
-			});
+			const prepared = await options.prepare?.();
+			const go =
+				prepared === null ||
+				(await askConfirm(
+					prepared ??
+						options.question ?? {
+							title: 'Leave without saving?',
+							body: saving
+								? 'Some changes on this page are still saving. If you leave now, they may not be saved.'
+								: 'Some changes on this page are not saved. They are lost if you leave.',
+							confirmLabel: 'Leave without saving'
+						}
+				));
 			if (!go) return;
 			confirmed = true;
 			if (delta) history.go(delta);

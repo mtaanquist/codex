@@ -1,0 +1,163 @@
+import {
+	ConflictSaveError,
+	keepaliveFits,
+	RetryConflictError,
+	saveFailure,
+	saveTimeoutMs
+} from './autosave';
+import { createSaveBases } from './save-bases';
+import { newSaveSource } from './save-order';
+import { textHash } from './text-hash';
+
+// The save request for a note or an entity editor, with the conflict check
+// the scene editors make (see scene-saver). Each save sends the fingerprints
+// of the fields this editor saved or may have saved; when the record changed
+// somewhere else (another tab or device), the server refuses with 409 and
+// sends what it holds, and onConflict hands that to the editor, which keeps
+// the writer's own fields until they choose.
+
+export type RecordSaver<F> = {
+	save: (opts: { keepalive: boolean; fields: F; body: Record<string, unknown> }) => Promise<void>;
+	// The editor now shows these stored fields, so the next save builds on them.
+	adopt: (stored: F) => void;
+	// The next save replaces what the server holds; the server keeps that in
+	// History first. With stored, the save builds on those fields (the version
+	// the conflict reported); without, on what this editor last saved.
+	keepMine: (stored?: F) => void;
+	// The server changed the record by this editor's own hand, outside a save
+	// (an accepted Assistant suggestion), from before to after. When before is
+	// a version this editor saved or may have saved, after becomes its base,
+	// so the next save is not taken for a change made elsewhere, and a
+	// conflict notice the accept caused (reporting after) goes.
+	rebase: (before: F, after: F) => void;
+	// The fields the server last confirmed it holds for this editor.
+	saved: () => F;
+	// What tells the fields the writer changed in this window: saved, or while
+	// a conflict is reported, what was saved when it was reported, so a save
+	// forced out since (Load newer version sends the edits first) does not
+	// make the writer's own edits look unchanged.
+	base: () => F;
+};
+
+export function createRecordSaver<F>(options: {
+	url: string;
+	initial: F;
+	// The canonical text of the fields (see record-fields).
+	text: (fields: F) => string;
+	onConflict: (stored: F | null) => void;
+}): RecordSaver<F> {
+	const { url, text, onConflict } = options;
+	const bases = createSaveBases(text(options.initial));
+	let saved = options.initial;
+	let overwrite = false;
+	// Bumped whenever the editor settles a conflict, so a refusal for an older
+	// save does not bring the notice back.
+	let generation = 0;
+	// The fingerprint of the stored version the notice shows, if one does.
+	let conflictHash: string | null = null;
+	// What this editor had saved when the reported conflict came in.
+	let conflictSaved: F | null = null;
+	function report(stored: F | null) {
+		conflictHash = stored ? textHash(text(stored)) : null;
+		if (!stored) conflictSaved = null;
+		else conflictSaved ??= saved;
+		onConflict(stored);
+	}
+	// Numbered as the scene editor's are: a save aborted on the timeout may
+	// still reach the server after its retry (see save-order).
+	const source = newSaveSource();
+	let seq = 0;
+
+	return {
+		async save({ keepalive, fields, body }) {
+			// A network error leaves the hash unsettled: the server may have saved it.
+			const { hash, baseHashes } = bases.begin(text(fields));
+			const started = generation;
+			const json = JSON.stringify({
+				...body,
+				baseHashes,
+				overwrite: overwrite || undefined,
+				order: { source, seq: ++seq }
+			});
+			const controller = new AbortController();
+			// Covers reading a refusal's body too. Without it a stalled connection
+			// holds a leave guard or Load newer version, which wait for this save.
+			const timer = setTimeout(() => controller.abort(), saveTimeoutMs(json));
+			const sentKeepalive = keepalive && keepaliveFits(json);
+			try {
+				const response = await fetch(url, {
+					method: 'PUT',
+					headers: { 'content-type': 'application/json' },
+					keepalive: sentKeepalive,
+					body: json,
+					// A close-tab save sent as keepalive outlives the page; nothing
+					// waits on it.
+					signal: sentKeepalive ? undefined : controller.signal
+				});
+				bases.answered(hash);
+				if (response.status === 409) {
+					const answer = (await response.json().catch(() => null)) as
+						(F & { conflict?: boolean }) | null;
+					// Without the stored version there is nothing to show the writer,
+					// so the save is tried again rather than held without a notice.
+					if (!answer?.conflict)
+						throw new RetryConflictError('save refused without the stored version');
+					// The editor moved to a new base while this save was out (an
+					// accept landed, or the writer chose): the next try builds on it.
+					if (started !== generation)
+						throw new RetryConflictError('save refused before the base moved');
+					const stored = { ...answer };
+					delete stored.conflict;
+					report(stored as F);
+					throw new ConflictSaveError('changed somewhere else');
+				}
+				if (!response.ok) throw saveFailure(response.status);
+				// A later save of this editor's landed first; this one changed
+				// nothing, so the server does not hold its fields.
+				const answer = (await response.json().catch(() => ({}))) as { superseded?: boolean };
+				if (answer.superseded) return;
+			} finally {
+				clearTimeout(timer);
+			}
+			if (started === generation) {
+				bases.landed(hash);
+				saved = fields;
+				overwrite = false;
+				// A save sent while a conflict showed (the edits sent before
+				// loading the newer version) was taken: the server holds this
+				// editor's fields, so nothing is in conflict any more.
+				if (conflictSaved) report(null);
+			}
+		},
+		adopt(stored) {
+			generation++;
+			bases.reset(text(stored));
+			saved = stored;
+			overwrite = false;
+			report(null);
+		},
+		keepMine(stored) {
+			generation++;
+			if (stored) {
+				bases.reset(text(stored));
+				saved = stored;
+			}
+			overwrite = true;
+			report(null);
+		},
+		rebase(before, after) {
+			if (!bases.knows(textHash(text(before)))) return;
+			// A save still on its way landed before the accept, so its answer
+			// must not move the base back.
+			generation++;
+			bases.landed(textHash(text(after)));
+			saved = after;
+			// A refusal caused by the accept itself (a save that reached the
+			// server just after it, which reported the accepted version) is
+			// settled too; one that reported anything else is a real conflict.
+			if (conflictHash === textHash(text(after))) report(null);
+		},
+		saved: () => saved,
+		base: () => conflictSaved ?? saved
+	};
+}

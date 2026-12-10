@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { universes } from './db/schema.ts';
 import { saveWithSlug } from './slugs.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import type { WritingLanguage } from '../writing-languages.ts';
 
 export type UniverseDetails = {
@@ -23,9 +24,22 @@ export async function saveUniverseDetails(
 	details: UniverseDetails
 ): Promise<string | null> {
 	return saveWithSlug(db, 'universes', ownerId, universe.id, details.name, async (tx, slug) => {
+		const [before] = await tx
+			.select({ name: universes.name })
+			.from(universes)
+			.where(eq(universes.id, universe.id));
 		await tx
 			.update(universes)
 			.set({ ...details, slug })
 			.where(and(eq(universes.id, universe.id), eq(universes.ownerId, ownerId)));
+		if (before && before.name !== details.name) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: 'universe',
+				itemId: universe.id,
+				previousTitle: before.name
+			});
+		}
 	});
 }

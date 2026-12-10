@@ -20,6 +20,12 @@ const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 
 export const TOTP_CHALLENGE_COOKIE = 'totp_challenge';
 
+// Code attempts per account (keyed totp:<user id>), so the six-digit space
+// cannot be brute forced: a handful of tries per window makes guessing
+// infeasible. Shared by every place a sign-in asks for the code.
+export const TOTP_CODE_LIMIT = 10;
+export const TOTP_CODE_WINDOW_MS = 5 * 60 * 1000;
+
 export type TotpStatus = 'off' | 'pending' | 'on';
 
 export async function totpStatus(

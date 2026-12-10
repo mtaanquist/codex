@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { UnretryableSaveError } from './autosave';
+import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
 import { createSceneSaver, MAX_BASE_HASHES, SAVE_TIMEOUT_MS, saveTimeoutMs } from './scene-saver';
 import { textHash } from './text-hash';
 
 type Sent = {
 	baseHashes: string[];
+	titleHashes?: string[];
+	title?: string | null;
 	overwrite?: boolean;
 	bodyMd: string;
 	keepalive?: boolean;
@@ -41,6 +43,60 @@ afterEach(() => {
 const save = (bodyMd: string, keepalive = false) => ({ keepalive, title: null, bodyMd });
 
 describe('createSceneSaver', () => {
+	it('sends the title only when the writer changed it, with the fingerprint of the last saved one', async () => {
+		const sent = mockFetch([ok, ok, ok]);
+		const saver = createSceneSaver('s', 'a', () => {}, 'Gate');
+		// Unchanged: a rename made in another window does not hold up the text.
+		await saver.save({ keepalive: false, title: 'Gate', bodyMd: 'ab' });
+		expect('title' in sent[0]).toBe(false);
+		expect(sent[0].titleHashes).toBeUndefined();
+		await saver.save({ keepalive: false, title: ' Iron Gate ', bodyMd: 'ab' });
+		expect(sent[1]).toMatchObject({ title: ' Iron Gate ', titleHashes: [textHash('Gate')] });
+		// Saved: the same title is not sent again.
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'abc' });
+		expect('title' in sent[2]).toBe(false);
+		// A conflict's title becomes the base once the writer settles it.
+		saver.keepMine('abc', 'Wooden Gate');
+		const after = mockFetch([ok]);
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'abc' });
+		expect(after[0]).toMatchObject({
+			title: 'Iron Gate',
+			titleHashes: [textHash('Wooden Gate')],
+			overwrite: true
+		});
+	});
+
+	it("puts the writer's own text back over what it last saved", async () => {
+		const sent = mockFetch([ok]);
+		const saver = createSceneSaver('s', 'newer', () => {}, 'Gate');
+		saver.keepMine();
+		await saver.save({ keepalive: false, title: 'Gate', bodyMd: 'mine' });
+		expect(sent[0]).toMatchObject({ baseHashes: [textHash('newer')], overwrite: true });
+	});
+
+	it('tells a title changed in this window from the one it opened with or saved', async () => {
+		mockFetch([ok]);
+		const saver = createSceneSaver('s', 'a', () => {}, 'Gate');
+		expect(saver.titleEdited(' Gate ')).toBe(false);
+		expect(saver.titleEdited('Iron Gate')).toBe(true);
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'a' });
+		expect(saver.titleEdited('Iron Gate')).toBe(false);
+		// After Keep mine the other window's title is the one held, so an
+		// editor that takes it on sends no title and does not undo the rename.
+		saver.keepMine('b', 'Wooden Gate');
+		expect(saver.titleEdited('Wooden Gate')).toBe(false);
+		const sent = mockFetch([ok]);
+		await saver.save({ keepalive: false, title: 'Wooden Gate', bodyMd: 'a' });
+		expect('title' in sent[0]).toBe(false);
+	});
+
+	it('sends no title for an editor that does not edit it', async () => {
+		const sent = mockFetch([ok]);
+		await createSceneSaver('s', 'a', () => {}).save({ keepalive: false, bodyMd: 'ab' });
+		expect('title' in sent[0]).toBe(false);
+		expect(sent[0].titleHashes).toBeUndefined();
+	});
+
 	it('sends the last saved text as the base', async () => {
 		const sent = mockFetch([ok, ok]);
 		const saver = createSceneSaver('s', 'a', () => {});
@@ -231,8 +287,98 @@ describe('createSceneSaver', () => {
 		const stale = saver.save(save('mine'));
 		saver.adopt('theirs');
 		answer(conflict('theirs')());
-		await expect(stale).rejects.toThrow();
+		// Tried again on the new base, not held with no notice showing.
+		await expect(stale).rejects.toBeInstanceOf(RetryConflictError);
 		expect(seen).toEqual([null]);
+	});
+
+	it('sends an edit again when its refusal came back after Keep mine', async () => {
+		vi.useFakeTimers();
+		try {
+			let answer!: (r: Response) => void;
+			const sent = mockFetch([() => new Promise<Response>((r) => (answer = r)), ok]);
+			const seen: (string | null)[] = [];
+			const saver = createSceneSaver('s', 'a', (c) => seen.push(c?.bodyMd ?? null));
+			const autosave = createAutosave({
+				debounceMs: 10,
+				save: ({ keepalive }) => saver.save(save('mine', keepalive))
+			});
+			autosave.schedule();
+			await vi.advanceTimersByTimeAsync(10);
+			saver.keepMine('theirs');
+			answer(conflict('theirs')());
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(sent).toHaveLength(2);
+			expect(sent[1]).toMatchObject({ overwrite: true, baseHashes: [textHash('theirs')] });
+			expect(autosave.isDirty()).toBe(false);
+			expect(seen).toEqual([null]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('retries a refusal whose body does not say what is stored', async () => {
+		mockFetch([
+			() => new Response('<html>proxy error</html>', { status: 409 }),
+			() => new Response('{}', { status: 409 })
+		]);
+		const onConflict = vi.fn();
+		const saver = createSceneSaver('s', 'a', onConflict);
+		await expect(saver.save(save('b'))).rejects.toBeInstanceOf(RetryConflictError);
+		await expect(saver.save(save('b'))).rejects.toBeInstanceOf(RetryConflictError);
+		expect(onConflict).not.toHaveBeenCalled();
+	});
+
+	it('reports such a refusal as one to send again, not as offline', async () => {
+		mockFetch([() => new Response('not json', { status: 409 })]);
+		const saver = createSceneSaver('s', 'a', () => {});
+		const autosave = createAutosave({
+			debounceMs: 10,
+			save: ({ keepalive }) => saver.save(save('b', keepalive))
+		});
+		autosave.schedule();
+		expect(await autosave.settle()).toBe(false);
+		expect(autosave.notSentReason()).toBe('retry');
+		await autosave.teardown().catch(() => {});
+	});
+
+	it('settles the conflict when an edit sent while it showed is taken', async () => {
+		// The writer reverted the title that clashed with a rename made
+		// elsewhere; Load newer version sends the text first, and it lands.
+		const sent = mockFetch([conflict('Old.'), ok]);
+		const seen: (string | null)[] = [];
+		const saver = createSceneSaver('s', 'Old.', (c) => seen.push(c?.bodyMd ?? null), 'Gate');
+		await expect(
+			saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'Old. Mine.' })
+		).rejects.toThrow();
+		await saver.save({ keepalive: false, title: 'Gate', bodyMd: 'Old. Mine.' });
+		expect('title' in sent[1]).toBe(false);
+		expect(seen).toEqual(['Old.', null]);
+		expect(saver.bodyEdited('Old. Mine.')).toBe(false);
+	});
+
+	it('tells text changed in this window from the text it opened with or saved', async () => {
+		mockFetch([ok]);
+		const saver = createSceneSaver('s', 'Old.', () => {});
+		expect(saver.bodyEdited('Old.')).toBe(false);
+		expect(saver.bodyEdited('Old. New.')).toBe(true);
+		await saver.save(save('Old. New.'));
+		expect(saver.bodyEdited('Old. New.')).toBe(false);
+		expect(saver.bodyEdited('Old.')).toBe(true);
+		// Keep mine on the other window's text: that is what the server holds.
+		saver.keepMine('Theirs.');
+		expect(saver.bodyEdited('Theirs.')).toBe(false);
+		// The editor shows stored Windows line breaks as plain newlines.
+		saver.adopt('One\r\nTwo');
+		expect(saver.bodyEdited('One\nTwo')).toBe(false);
+	});
+
+	it('does not count a save refused as a conflict as saved text', async () => {
+		mockFetch([conflict('Theirs.')]);
+		const saver = createSceneSaver('s', 'Old.', () => {});
+		await expect(saver.save(save('Old. Mine.'))).rejects.toThrow();
+		expect(saver.bodyEdited('Old. Mine.')).toBe(true);
+		expect(saver.bodyEdited('Old.')).toBe(false);
 	});
 
 	it('ignores the success of a save started before the conflict was settled', async () => {

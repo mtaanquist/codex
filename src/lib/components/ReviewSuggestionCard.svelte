@@ -18,6 +18,7 @@
 		type ReviewSuggestion,
 		type ReviewThread
 	} from '#lib/review-ui';
+	import { cancelCardClick, focusOnCardClick } from '#lib/review-card-click';
 
 	let {
 		suggestion,
@@ -28,7 +29,8 @@
 		onAccepted = null,
 		beforeAccept = null,
 		assistant = null,
-		onAssistantReply = null
+		onAssistantReply = null,
+		depth = 0
 	}: {
 		suggestion: ReviewSuggestion;
 		// The suggestion's discussion thread, once someone has replied on it.
@@ -48,6 +50,9 @@
 		// page, Assistant live); carries its display name for the waiting note.
 		assistant?: { name: string } | null;
 		onAssistantReply?: ((threadId: string) => Promise<void>) | null;
+		// How deep it sits under edits whose discussion asked for it, for the
+		// indent; 0 for an edit in the list itself.
+		depth?: number;
 	} = $props();
 
 	const author = $derived(suggestionAuthor(suggestion));
@@ -98,11 +103,12 @@
 	id="rv-card-{suggestion.id}"
 	class="rv-card sugg"
 	class:is-focused={focused}
-	style="--auth: {color};"
+	class:rv-staged-card={depth > 0}
+	style="--auth: {color}; --depth: {depth};"
 	role="button"
 	tabindex="0"
 	aria-label="Go to this suggestion in the manuscript"
-	onclick={() => onFocus(suggestion.id)}
+	onclick={(e) => focusOnCardClick(e, () => onFocus(suggestion.id))}
 	onkeydown={(e) => {
 		if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
 			e.preventDefault();
@@ -122,7 +128,14 @@
 		</div>
 		{#if canDecide}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="rv-quick" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+			<div
+				class="rv-quick"
+				onclick={(e) => {
+					e.stopPropagation();
+					cancelCardClick();
+				}}
+				onkeydown={() => {}}
+			>
 				{#if !suggestion.anchorLost}
 					<form
 						method="POST"
@@ -231,7 +244,14 @@
 	{/if}
 
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="rv-card-foot" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+	<div
+		class="rv-card-foot"
+		onclick={(e) => {
+			e.stopPropagation();
+			cancelCardClick();
+		}}
+		onkeydown={() => {}}
+	>
 		{#if pending}
 			<ReviewReplyForm
 				action="?/replySuggestion"

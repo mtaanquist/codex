@@ -227,7 +227,15 @@ this. They exist now and are inert (`{}`) in v1.
   role's tuning, the endpoint, the key, prices and context windows stay the
   account's. Both levels are set from an Assistant section on the universe's
   and the story's settings (`ScopeModels.svelte`), shown once the Assistant
-  is set up; the mute stays per story.
+  is set up; the mute stays per story. A provider switch clears these picks
+  and the model each chat picked with the composer's model chip
+  (`assistant_chats.settings.model`, in every chat, also those in the
+  trash), since they name the old provider's models; the account page lists
+  the chat picks of live stories and universes (`chatChosenModels`, at most
+  50) beside the scope picks, and asks before a switch when it lists any.
+  The chip's effort row saves only the effort (`PATCH { effort }`, merged
+  into the stored settings), so a stale tab cannot put back an old model
+  (#2511).
 
 Configuration lives in the account settings (a new Assistant section) and,
 for the per-story pieces, in story settings next to the existing editor
@@ -1874,7 +1882,11 @@ kinds wait in the universe's settings under Suggestions
   one program may have 50 waiting per universe. Accept creates the entry with
   the description as its markdown summary (a lore entry under the first
   category) and queues the universe mention scan; the name is checked again
-  at that point.
+  at that point. Both surfaces' tool results give the link to Suggestions. In
+  the app the tool also returns a `suggested` surface: the gateway folds a
+  turn's suggestions into one `suggested` frame (how many, and the link), the
+  chat route stores it in the reply's meta, and the panel shows a card under
+  the reply with "Review suggestions".
 - `propose_scene_split` over MCP: an app has no chat to show the proposal card
   in, so the proposal is stored in `scene_split_proposals` (the opening words
   and the reason; five waiting per scene and app, a repeat dropped). "Split
@@ -1949,7 +1961,25 @@ Exceptions to "one toolbox for both", each with its reason:
   in `get_review_note`) and `update_suggestion` reads that thread.
 - `suggest_edit` takes `patternNoteId` and `followsSuggestionId` over MCP
   only. In the app the run that calls it fixes both (the pattern pass, the
-  re-read), so the model is never asked for them.
+  re-read, a thread answer that stages edits the writer asked for), so the
+  model is never asked for them. `patternNoteId` takes any note of the
+  app's own, so an app links edits asked for in a note's discussion the way
+  the Assistant's thread answer does (#2402).
+- A thread answer's new edits record the writer comment they answer
+  (`staged_for_comment_id`) and may not cover the words of the pending edit
+  under discussion. Neither applies over MCP: an app runs no retried
+  background job, so it has no answer to tie a retry to (a repeat of the
+  same edit is refused as for any staging), and a call has no single edit
+  under discussion. The same split as `revised_for_comment_id` (#2347).
+  So edits an app stages after a question under an edit show in their own
+  place in the list, not under that edit (#2437).
+- `leave_pattern_note` over MCP adds the label "Pattern note: " to a note
+  that does not open with it; in the app the note is kept as the model wrote
+  it. The label is what marks an app's note as a pattern note, for the
+  re-read after an accept and for a retry extending the same note, and no
+  column records how a note was opened. The Assistant's label may be in the
+  story's language, so its notes are not relabelled, and the re-read does
+  not check them.
 - A queries-only review offers no edit or proposal tools in the app
   (`withoutTools`: `suggest_edit`, `leave_pattern_note`,
   `propose_scene_split`, `suggest_entity`). Over MCP the tool set is the
@@ -1960,6 +1990,13 @@ Exceptions to "one toolbox for both", each with its reason:
   writes the row; the model does not start one unasked.
 - `propose_scene_split` is one tool with two outcomes: a card in the chat in
   the app, a stored proposal over MCP, because an app has no chat in Codex.
+- `get_entity_image` attaches the image in the app only for a model the
+  writer marked "Can read images", and always over MCP, where the app's own
+  client decides what its model can read. In the app the agent loop resends
+  every attached image each round, so a turn attaches at most 20 images and
+  about 20 MB of image data, and an endpoint that refuses a round for its
+  images gets it once more without them. Over MCP each call returns one
+  image to the app, which holds its own conversation, so neither applies.
 - `open_guided_pass` and `decide_suggestion` are offered over MCP only, and
   only to a connection the writer gave `apply` (#1362). They are not in the
   Assistant's registry at all (`mcp/pass-card.ts`), so no model run inside
@@ -2541,7 +2578,11 @@ calls the gateway, which proxies through the egress guard.
   stages a whole-scene note and the edits that fix each instance in one call,
   linked through `review_suggestions.pattern_thread_id` (nullable, set null
   when the note is deleted). Edits that do not locate are reported back; a
-  retry with the same comment adds to the open note. It is left out of the
+  retry with the same comment adds to the open note. A comment that does not
+  open with "Pattern note" (the Assistant may translate the label) adds only
+  to a note that already has edits linked to it or that the same turn
+  opened (#2509), so a plain comment with the same opening is never taken
+  over (#2508). It is left out of the
   minimal tool profile, and the prompt only mentions it when it is offered.
   "Work through this" on the note walks its pending edits in reading order
   (client state in `ReviewWorkspace`, `PatternPass.svelte`): Accept, Edit (an
@@ -2553,7 +2594,17 @@ calls the gateway, which proxies through the egress guard.
   (`ToolScope.followsSuggestionId`, stored as
   `review_suggestions.follows_suggestion_id`, set null when that edit is
   deleted). A follow-up joins the back of the queue, after the note's own
-  edits, oldest first (#1296), so the pass only moves forward. The pass shows every edit of
+  edits, oldest first (#1296), so the pass only moves forward; so does an
+  edit a thread answer staged because the writer asked for it (`askedFor` on
+  the listed suggestion, from `staged_for_comment_id`). Under an app's note the
+  re-read runs only when the note opens with "Pattern note" (`isPatternNote`):
+  an app may link an edit to any note of its own, and a plain note has no
+  other instances for a follow-up to fix. An app's `leave_pattern_note` adds
+  the label ("Pattern note: ") to a note that does not open with it, so its
+  pattern notes are always re-read (and a retry finds the same note). The Assistant's own notes are not
+  checked, since a model writing in the story's language may translate the
+  label, and the only plain notes it links edits to hold asked-for edits,
+  which are never re-read. The pass shows every edit of
   the note as one list (#1297): the current one full with its buttons, the rest
   faded with their outcome, and a follow-up links back to its original. The
   re-read's status shows as a corner activity card (#1295). An earlier card
@@ -2778,7 +2829,7 @@ calls the gateway, which proxies through the egress guard.
   before an older save still on its way, is told apart by order, not by
   hash: each editor copy (draft card, scene editor) names itself and numbers
   its saves (`save-order.ts`), the row keeps the copy and number that saved
-  last (`save_source`, `save_seq`, on drafts and scenes), and an older save
+  last (`save_source`, `save_seq`, on drafts, scenes, notes and entries), and an older save
   from that copy is answered `superseded` and changes nothing. The hashes
   are checked for the shape `textHash` writes. Text, a brief, a point of view or a scene line with a null
   character is refused with 400 (`checkNoNull`). A blank PATCH is refused;
@@ -2865,6 +2916,45 @@ calls the gateway, which proxies through the egress guard.
   index, offered only where the universe has a current index (see "Passage
   search tool" above); under `toolScope.storyOnly` it searches the thread's
   own story only.
+- [built] Entity galleries (#2401): `get_entity` lists the entry's gallery
+  (image id, caption, and the first 200 characters of the description; a
+  character's arc comes before it, so an app's length cut does not drop the
+  arc), `get_entity_image` returns one image with
+  its entity, caption and description, and `search_entity_images` searches
+  captions, descriptions and entity names in the universe. Owner-scoped and
+  universe-scoped like the other reads; the same tools on MCP. The image itself
+  rides with the tool result (`ToolOutcome.image`, `ChatMessage.images`) only
+  for a model the writer marked "Can read images" (`modelVision` in the account
+  config, per model id, cleared like typed prices when the provider or the
+  endpoint's host changes) and always on MCP (as MCP image content); any other
+  model gets the caption and description with a note saying why. Only PNG,
+  JPEG, WebP and GIF up to 3.75 MB and 8000 px a side (read from the file
+  header) are sent; the browser shrinks gallery uploads to 3.75 MB
+  (`GALLERY_IMAGE_BYTES`), so only an image it cannot shrink, such as an
+  animated one, is held back. The Anthropic adapter puts the image inside the
+  `tool_result`; the OpenAI-compatible adapter follows the run of tool messages
+  with one user message of `image_url` parts. The context guard counts each
+  image as width x height / 750 tokens, capped at 4,800 on Claude and the
+  other hosted presets. On Claude that is an upper bound. The other presets
+  bill images by their own schemes, so there it is an estimate: most bill
+  less, but a model that prices images high (gpt-4o-mini, about 25,000
+  tokens for a large image) bills far more, and the spend check before a
+  request undercounts it; the meter records what the endpoint reports. No
+  per-model table is kept, as it would go stale. On the custom provider
+  (an endpoint the writer set up, often a local model; `uncappedImages`) there
+  is no cap, since such a model may not scale an image down (a Qwen-VL style
+  model spends some 8,400 tokens on 2560 x 2560). The trade-off: a hosted
+  model reached through a custom URL is overcounted, up to about twice for a
+  full-size upload, so its context guard and spend check err early rather than
+  late. An image of unknown size counts as a 2560 px square. One turn attaches at most 20
+  images (past 20, Claude takes none over 2000 px) and at most 20 MB of
+  base64 image data (`MAX_IMAGE_BYTES_PER_TURN`: every round resends every
+  image, so this is what the largest request carries, under Claude's 32 MB
+  request limit); later ones go as text. A round carrying images that any
+  endpoint answers with 413, an OpenAI-compatible one with 400 or 422
+  (some Mistral-style templates refuse a user message after tool messages),
+  or Claude with a 400 whose error names an image ("Could not process image"),
+  is sent once more without them, and the rest of the turn sends none. Not in the `minimal` profile.
 - [built] The account `toolProfile` shapes the default set: `minimal` offers only
   `get_scene`, `suggest_edit`, and `leave_comment` and halves the budget, for
   endpoints running a smaller local model. A surface that names its own tools
@@ -2908,8 +2998,9 @@ calls the gateway, which proxies through the egress guard.
   is already answered posts nothing. Whether the run itself answered is
   judged by that column too, and `addComment` refuses a second answer to the
   same comment under the thread lock, so one run posts one answer even when
-  the model calls `reply_in_thread` twice (#2368). It can only post in the thread
-  and revise the edit under discussion while that edit is still pending
+  the model calls `reply_in_thread` twice (#2368). It can post in the thread,
+  stage new edits the writer asks for (see below), and revise the edit
+  under discussion while that edit is still pending
   (`updateAssistantSuggestion` checks under the row lock): a decision the
   writer made meanwhile stands. It revises once per question: a revision
   records the writer comment the run answers
@@ -2922,6 +3013,66 @@ calls the gateway, which proxies through the egress guard.
   the rule an app's `update_suggestion` follows. An answer that could not be written is an
   `assistant_reply` notice, its own kind so muting reviewer replies does not
   hide it; a finished one shows in the thread only.
+- [built] New edits from a thread answer (#2402). When the writer asks in the
+  thread for edits ("file those as suggestions"), the run stages them with
+  `suggest_edit`, offered by `reviewReplyToolNames` and scoped by the existing
+  `ToolScope` fields: `editWindow` is the thread's whole scene (a rewrite the
+  thread agreed on may sit in an earlier sentence than the anchor),
+  `maxEdits` is 3 (`REPLY_MAX_EDITS`), and each call still counts towards
+  Lookups per reply. The prompt offers it only for a request in the author's
+  newest comment, which it repeats apart from the transcript so a reviewer
+  cannot pass for the author, and otherwise the run answers as before.
+  `suggest_edit` is not offered when a guest (or an app) wrote after the
+  writer's newest comment. Guest comments are still in the prompt (#580), so
+  the bound on an injected request is: the prompt rule, the reads stay
+  story-scoped, a run with no writer comment to answer asks the model
+  nothing, at most 3 edits in the thread's scene, and staged edits change
+  nothing until the writer accepts them. Each edit records the writer
+  comment it answers (`review_suggestions.staged_for_comment_id`, migration
+  0149, no foreign key, like `revised_for_comment_id`). A run gathers the
+  edits staged for every writer comment since the Assistant's last answer in
+  the thread (a retry may answer a newer question than the attempt that
+  staged them), and its prompt lists them with what the writer did with each
+  (waiting, accepted, rejected) so the answer can name them. It is not
+  offered `suggest_edit` when any of them were staged for the comment it
+  answers (a retry cannot stage them twice). Edits staged for an earlier
+  comment (whether that run failed for good or is still to be retried) do
+  not hold back a newer question: the run may stage new edits for it and is
+  told not to stage the listed ones again. A new edit may not cover the
+  words of one of those that is still pending (`ToolScope.stagedForCommentIds`,
+  checked in `overlapsPendingEdit` like the discussed edit and the note's
+  own), so two pending edits never fight over the same words, also under a
+  standalone edit or a resolved note. When the run posts no answer of its
+  own (no reply and no prose, prose too long to post, or the spend cap held
+  the next request back), that list is posted as the answer, so staged
+  edits are always announced. Accepting one of these edits never starts the
+  pattern re-read (`acceptedPatternEdit().askedFor`): the writer asked for
+  it, and its note may not be a pattern note.
+  Edits link to the note they came from through `pattern_thread_id`, no new
+  column: in a note the Assistant opened, that note (its card then offers
+  Work through this); in the discussion of an edit of a pattern note, that
+  note, so the edits join its guided pass (#2275) with no separate
+  machinery; in the discussion of a standalone edit there is no note, so
+  they stand on their own and the answered comment is the only link. The
+  review page shows edits asked for under any edit (standalone or of a
+  pattern note) with that edit (#2437): the listed suggestion carries the
+  answered comment (`askedIn`, from `staged_for_comment_id`),
+  `stagedInDiscussions` finds the discussed edit whose thread holds that
+  comment, and the Comments panel lists each one right after that edit's
+  card, indented under a line "Asked for in the discussion above", with the
+  usual suggestion card (accept, reject, its own discussion). They are
+  siblings of that card in one keyed list, not inside it (the card is a
+  button), so a card moving in or out keeps a half-typed reply. Only when
+  the discussed edit is listed under the same filter; otherwise it shows in
+  its own place as before. The guided pass is unchanged. A
+  resolved note is not linked to. Clear review notes treats them as it
+  treats any note's edits: each is cleared by its own status, and clearing
+  the note leaves its pending edits standing on their own. While the thread
+  discusses a pending edit, a revision stays `update_suggestion`, and a new
+  edit over any of that edit's words, or over another pending edit of the
+  note the new edits join (placed in the scene as it reads at the call), is
+  refused. The answer names the edits it staged; each shows its
+  usual card.
 - [built] Discussing one edit of a pattern note (#2275): each edit has its
   own discussion thread, the same `review_threads.suggestion_id` thread a
   standalone suggestion gets (`ensureSuggestionThread`, created on the first

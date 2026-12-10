@@ -4,8 +4,10 @@ import { throwActionError } from './action-result';
 import { saveEntity, type EntitySaveKind } from './entity-save.ts';
 import { queueUniverseMentions } from './jobs';
 import { rateLimitWrites } from './write-guard';
-import { checkProseLength, readJson } from './validation';
+import { checkProseLength, readBaseHashes, readJson } from './validation';
 import { cleanDetails } from '#lib/entity-snapshot';
+import { savedCategory } from '#lib/record-fields';
+import { parseSaveOrder } from '#lib/save-order';
 
 // The shared body of the character/place/lore PUT autosave endpoints: parse
 // and validate the payload, save through the one entity flow, and queue the
@@ -27,11 +29,16 @@ export async function handleEntityPut(
 		categoryId?: unknown;
 		storyId?: unknown;
 		storyNotesMd?: unknown;
+		baseHashes?: unknown;
+		overwrite?: unknown;
+		order?: unknown;
 	}>(request);
 	if (typeof payload.name !== 'string' || typeof payload.bodyMd !== 'string') {
 		error(400, 'name and bodyMd must be strings');
 	}
 	checkProseLength(payload.bodyMd);
+	const order = parseSaveOrder(payload.order);
+	if (order === 'invalid') error(400, 'order must name the copy saving and number the save');
 	const rawTags = kind === 'lore' ? payload.keywords : payload.aliases;
 	const tags = Array.isArray(rawTags)
 		? rawTags.filter((tag): tag is string => typeof tag === 'string')
@@ -45,20 +52,30 @@ export async function handleEntityPut(
 		details: payload.details !== undefined ? cleanDetails(payload.details) : undefined,
 		// Characters and places accept null to clear the category; lore's
 		// category is NOT NULL in the schema, so null is not accepted there.
-		categoryId:
-			payload.categoryId === null && kind !== 'lore'
-				? null
-				: typeof payload.categoryId === 'string'
-					? payload.categoryId
-					: undefined,
+		categoryId: savedCategory(
+			kind,
+			payload.categoryId === null || typeof payload.categoryId === 'string'
+				? payload.categoryId
+				: undefined
+		),
 		storyId: typeof payload.storyId === 'string' ? payload.storyId : undefined,
-		storyNotesMd: typeof payload.storyNotesMd === 'string' ? payload.storyNotesMd : undefined
+		storyNotesMd: typeof payload.storyNotesMd === 'string' ? payload.storyNotesMd : undefined,
+		baseHashes: readBaseHashes(payload.baseHashes),
+		overwrite: payload.overwrite === true,
+		order
 	});
-	if (!result.ok) {
-		throwActionError(result);
+	if (!result.ok && 'conflict' in result) {
+		// Changed in another tab or device since this editor last saw it; the
+		// editor offers the stored version or keeping its own.
+		return Response.json({ conflict: true, ...result.conflict }, { status: 409 });
 	}
+	if (!result.ok) throwActionError(result);
 	if (result.mentionsAffected) {
 		await queueUniverseMentions(result.universeId);
 	}
-	return Response.json({ savedAt: new Date().toISOString() });
+	return Response.json({
+		savedAt: new Date().toISOString(),
+		// A later save from the same editor landed first; this one changed nothing.
+		...(result.superseded ? { superseded: true } : {})
+	});
 }

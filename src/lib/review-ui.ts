@@ -6,6 +6,7 @@
 // the same palette the plan sidebar uses.
 import type { ActionResult } from '$app/forms';
 import { entityColor } from './entity-color';
+import { patternNoteName } from './review-shape';
 
 export type ReviewFilter = 'all' | 'comments' | 'suggestions' | 'resolved';
 
@@ -216,6 +217,8 @@ export type ReviewSuggestion = {
 	patternThreadId: string | null;
 	// The edit whose re-read after an accept staged this one, if any.
 	followsId: string | null;
+	// The writer's comment whose thread answer staged this edit, if any.
+	askedIn?: string;
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
 	// The writer can change their mind about it: an accepted edit can be put
@@ -515,6 +518,34 @@ export function isWholeSceneNote(
 	);
 }
 
+// The edits a thread answer staged from each edit's own discussion, keyed by
+// the discussed edit's id, oldest first. Only edits in the given list on both
+// sides, so the caller decides which are shown.
+export function stagedInDiscussions<
+	S extends { id: string; askedIn?: string; createdAt: Date | string }
+>(suggestions: S[], discussions: Map<string, { comments: { id: string }[] }>): Map<string, S[]> {
+	const listed = new Set(suggestions.map((s) => s.id));
+	const discussedBy = new Map<string, string>();
+	for (const [suggestionId, thread] of discussions) {
+		if (!listed.has(suggestionId)) continue;
+		for (const comment of thread.comments) discussedBy.set(comment.id, suggestionId);
+	}
+	const staged = new Map<string, S[]>();
+	for (const s of suggestions) {
+		const parent = s.askedIn ? discussedBy.get(s.askedIn) : undefined;
+		if (!parent || parent === s.id) continue;
+		staged.set(parent, [...(staged.get(parent) ?? []), s]);
+	}
+	for (const list of staged.values()) {
+		list.sort(
+			(a, b) =>
+				new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+				a.id.localeCompare(b.id)
+		);
+	}
+	return staged;
+}
+
 // ---- the guided pass over a pattern note ----
 
 // How many pending edits each pattern note still has, keyed by the note's
@@ -544,6 +575,7 @@ export function patternEdits<
 		sceneId: string;
 		patternThreadId: string | null;
 		followsId: string | null;
+		askedFor?: boolean;
 		createdAt: Date | string;
 		anchor: { start: number; end: number } | null;
 		position?: number | null;
@@ -553,12 +585,16 @@ export function patternEdits<
 	const sceneRank = (s: S) => rank.get(s.sceneId) ?? sceneOrder.length;
 	const time = (s: S) => new Date(s.createdAt).getTime();
 	const at = (s: S) => s.anchor?.start ?? s.position ?? Number.MAX_SAFE_INTEGER;
+	// Follow-ups and edits the writer asked for in a discussion arrive while a
+	// pass runs, so they go after the note's own edits, oldest first: the pass
+	// only moves forward.
+	const late = (s: S) => s.followsId !== null || s.askedFor === true;
 	return suggestions
 		.filter((s) => s.patternThreadId === threadId)
 		.sort((a, b) => {
-			const followUp = Number(a.followsId !== null) - Number(b.followsId !== null);
-			if (followUp !== 0) return followUp;
-			if (a.followsId !== null) return time(a) - time(b) || a.id.localeCompare(b.id);
+			const order = Number(late(a)) - Number(late(b));
+			if (order !== 0) return order;
+			if (late(a)) return time(a) - time(b) || a.id.localeCompare(b.id);
 			return sceneRank(a) - sceneRank(b) || at(a) - at(b);
 		});
 }
@@ -570,6 +606,7 @@ export function patternQueue<
 		sceneId: string;
 		patternThreadId: string | null;
 		followsId: string | null;
+		askedFor?: boolean;
 		createdAt: Date | string;
 		status: string;
 		anchor: { start: number; end: number } | null;
@@ -604,8 +641,8 @@ export function reconcilePassDone(
 // The note's name for the pass header: the label in its opening
 // "Pattern note (...):", or the start of its first line.
 export function patternName(body: string): string {
-	const labelled = /^\s*pattern note\s*\(([^)]+)\)/i.exec(body);
-	if (labelled) return labelled[1].trim();
+	const labelled = patternNoteName(body);
+	if (labelled) return labelled;
 	const line = body.trim().split('\n')[0] ?? '';
 	return line.length > 60 ? `${line.slice(0, 60).trimEnd()}...` : line;
 }
@@ -653,4 +690,14 @@ export function followUpWithDraft(
 		const draft = drafts.get(edit.id);
 		return draft !== undefined && draft.text !== draft.from;
 	});
+}
+
+// True when a click on a review card ends a text selection inside it: the
+// writer was selecting words in the card, not asking to jump to its passage.
+export function endsSelectionIn(
+	selection: Pick<Selection, 'isCollapsed' | 'anchorNode' | 'focusNode'> | null,
+	card: { contains(node: Node | null): boolean }
+): boolean {
+	if (!selection || selection.isCollapsed) return false;
+	return card.contains(selection.anchorNode) || card.contains(selection.focusNode);
 }

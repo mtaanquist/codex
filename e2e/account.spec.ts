@@ -587,6 +587,13 @@ test('account activity: lists recent edits by day', async ({ page }) => {
 			        ('character', $1, '', 100040, now())`,
 			[rows[0].character]
 		);
+		// A move the writer made, with the universe it was in.
+		await pool.query(
+			`insert into activity_events (owner_id, actor, action, item_kind, item_id, title, destination, context)
+			 select owner_id, 'writer', 'moved', 'character', id, name, 'Lighthouse', $2
+			 from characters where id = $1`,
+			[rows[0].character, `Activity ${stamp}`]
+		);
 
 		await gotoReady(page, '/account');
 		const nav = page.getByRole('navigation', { name: 'Account settings' });
@@ -597,15 +604,24 @@ test('account activity: lists recent edits by day', async ({ page }) => {
 			'aria-current',
 			'page'
 		);
-		const row = page.locator('.list-row', { hasText: name });
+		const row = page.locator('#activity-writing .list-row', { hasText: name });
 		await expect(row).toContainText('+100,000 words');
 		await expect(row).toContainText(`Activity ${stamp}`);
+		// The sentence and its context read as two sentences.
+		const event = page.locator('#activity-events .list-row', { hasText: name });
+		await expect(event.locator('.list-sub')).toHaveText(
+			`Moved by you, to Lighthouse. In Activity ${stamp}.`
+		);
 		await row.getByRole('link', { name }).click();
 		await expect(page).toHaveURL(new RegExp(`/universes/activity-${stamp}/plan\\?entity=`));
 	} finally {
 		if (universeId) {
 			await pool.query(
 				`delete from revisions where entity_id in (select id from characters where universe_id = $1)`,
+				[universeId]
+			);
+			await pool.query(
+				`delete from activity_events where item_id in (select id from characters where universe_id = $1)`,
 				[universeId]
 			);
 			await pool.query(`delete from characters where universe_id = $1`, [universeId]);

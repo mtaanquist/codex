@@ -123,10 +123,12 @@ for the setup.
 | `OIDC_NAME`                      | the issuer's host | The provider's name on the "Sign in with ..." button and the account page, such as `Pocket ID`.                                                            |
 | `OIDC_VERIFY_ID_TOKEN_SIGNATURE` | `true`            | Set to `false` to skip the ID token signature check, for a provider whose tokens cannot be checked. See [the ID token signature](#the-id-token-signature). |
 | `OIDC_LINK_BY_EMAIL`             | `false`           | Set to `true` to connect a provider sign-in to the account with the same verified email. See below.                                                        |
+| `OIDC_PROVIDER_LOGOUT`           | `false`           | Set to `true` so that signing out of Codex also signs out at the provider. See [Signing out at the provider](#signing-out-at-the-provider).                |
 
-The two on/off variables take `true`, `yes`, `on` or `1` for on, and `false`,
+The three on/off variables take `true`, `yes`, `on` or `1` for on, and `false`,
 `no`, `off` or `0` for off, in upper or lower case. Any other value is ignored:
-`OIDC_LINK_BY_EMAIL` stays off and `OIDC_VERIFY_ID_TOKEN_SIGNATURE` stays on,
+`OIDC_LINK_BY_EMAIL` and `OIDC_PROVIDER_LOGOUT` stay off and
+`OIDC_VERIFY_ID_TOKEN_SIGNATURE` stays on,
 and the app logs `oidc.config_switch_unrecognised` once, naming the variable.
 
 ### Image storage (assets)
@@ -421,7 +423,29 @@ email (without SMTP, the link is written to the worker log; find it there and
 pass it on), or you can turn the check off as above while you fix the
 provider.
 
-### Signing out at the provider (back-channel logout)
+### Signing out at the provider
+
+With `OIDC_PROVIDER_LOGOUT=true`, signing out of Codex also signs the person
+out at the provider, using OpenID Connect RP-Initiated Logout 1.0. Off by
+default, since some people want to stay signed in at the provider for other
+apps.
+
+- Only a Codex session that signed in through the provider goes on to the
+  provider. Signing out of a session that signed in with a password, a
+  passkey or an emailed link ends the Codex session only. Sessions from before
+  4.3.x do not record how they signed in, so they also end at Codex only.
+- Codex sends the browser to the provider's `end_session_endpoint` from its
+  discovery document, with Codex's `client_id` and a
+  `post_logout_redirect_uri` of `${ORIGIN}/login`, for example
+  `https://codex.example.com/login`. Register that address with the provider
+  as a **post-logout redirect URI** (some providers call it a sign-out
+  redirect URL), or the provider may refuse to send the person back.
+- Codex does not keep ID tokens, so it sends no `id_token_hint`. Some
+  providers then ask the person to confirm the sign-out on their own page.
+- If the provider's discovery document has no `end_session_endpoint`, or
+  discovery is not answering, the sign-out ends at Codex only.
+
+### Signing out from the provider (back-channel logout)
 
 Codex can sign people out when their session at the provider ends, using
 OpenID Connect Back-Channel Logout 1.0. At the provider, set the client's
@@ -468,8 +492,8 @@ invalid setting), the address answers `404`.
   `warn` level only the first time in a minute for each kind, and at `info`
   after that.
 
-Signing out of Codex does not sign the person out of the provider
-(RP-initiated logout is not supported).
+Signing out of Codex signs the person out of the provider only with
+`OIDC_PROVIDER_LOGOUT` on; see [Signing out at the provider](#signing-out-at-the-provider).
 
 ### How accounts are matched and made
 
@@ -515,16 +539,34 @@ Signing out of Codex does not sign the person out of the provider
   and personal access tokens, and any sign-in links are ended at the same
   moment, and a pending email change is dropped. This saves each existing
   member connecting the provider by hand. It never matches on a user name.
-  Admin accounts, accounts with two-factor turned on, accounts that cannot
-  sign in (waiting for approval, unconfirmed, suspended or scheduled for
-  deletion), and accounts that already have an identity at this provider are
-  left alone: their owners still connect by hand from Account > Security, and
-  the sign-in page tells them so. When mail is set up, the account's owner
+  Accounts that cannot sign in (waiting for approval, unconfirmed, suspended
+  or scheduled for deletion) and accounts that already have an identity at
+  this provider are left alone: their owners still connect by hand from
+  Account > Security, and the sign-in page tells them so. When mail is set up, the account's owner
   gets an email saying the provider was connected, and the app logs
   `oidc.linked` with `"via":"email"` (or `oidc.email_link_skipped` with the
   reason when an account matched but was left alone). The sign-up setting does
-  not apply, since no account is made. Only the admin role and two-factor keep
-  an account out: passkeys and the moderator role do not.
+  not apply, since no account is made.
+- **Admin accounts and accounts with two-factor on are asked to confirm.**
+  Their first sign-in through the provider stops at a page that asks for the
+  account's Codex password, and its authenticator code as well when
+  two-factor is on. The right answers connect the provider and sign the
+  person in, as connecting it from Account > Security does: nothing else is
+  signed out. When mail is set up, the owner gets an email saying the provider
+  was connected. Five wrong answers end this attempt: the person goes back to
+  the sign-in page, and the owner gets an email saying someone tried (at most
+  one an hour for each provider account). A new provider sign-in starts a new attempt.
+  Attempts also count against the sign-in form's limits, and codes against
+  the same per-account code limit as the sign-in code page. The page works
+  for ten minutes after the provider sign-in, and stops working if
+  `OIDC_LINK_BY_EMAIL` is turned off or the provider is changed in the
+  meantime. The app logs
+  `oidc.link_confirm_asked`, then `oidc.linked` with `"via":"confirm"`, or
+  `oidc.link_confirm_failed` with a reason (`oidc.link_confirm_locked` at the
+  fifth wrong answer). An account with no password (passkeys only, or made
+  through a provider) still connects by hand, as does one that already has an
+  identity at this provider. Only the admin role and two-factor make an
+  account confirm: passkeys and the moderator role do not.
 - **Turn `OIDC_LINK_BY_EMAIL` on only with a provider where people cannot set a
   verified address they do not own**, such as a directory you run yourself.
   Connecting this way skips the account's Codex password and two-factor, so
@@ -560,6 +602,9 @@ at `https://codex.example.com`:
    only once.
 5. In Codex's `.env`, set `OIDC_ISSUER=https://id.example.com`, the client ID
    and secret, and `OIDC_NAME=Pocket ID`, then restart the app.
+6. To sign people out of Pocket ID when they sign out of Codex, also add
+   `https://codex.example.com/login` as a logout callback URL on the client
+   and set `OIDC_PROVIDER_LOGOUT=true`.
 
 New Codex accounts need Pocket ID to report the person's email as verified,
 so check how your Pocket ID marks addresses verified before opening sign-ups.
@@ -936,6 +981,7 @@ the client secret), or set `OIDC_VERIFY_ID_TOKEN_SIGNATURE=false` while you
 fix it.
 
 4.2.1 also adds `OIDC_LINK_BY_EMAIL` (off unless set) and back-channel logout.
+4.3.x adds `OIDC_PROVIDER_LOGOUT` (off unless set).
 The repository's `compose.yaml` passes the new variables to the app. With a
 compose file of your own, such as the minimal one in the README, add the ones
 you set to the app service's `environment`:
@@ -943,6 +989,7 @@ you set to the app service's `environment`:
 ```yaml
 OIDC_VERIFY_ID_TOKEN_SIGNATURE: ${OIDC_VERIFY_ID_TOKEN_SIGNATURE:-}
 OIDC_LINK_BY_EMAIL: ${OIDC_LINK_BY_EMAIL:-}
+OIDC_PROVIDER_LOGOUT: ${OIDC_PROVIDER_LOGOUT:-}
 ```
 
 ### Updating to 4.0.0: change the database image first

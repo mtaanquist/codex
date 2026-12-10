@@ -10,6 +10,553 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+UI and lifecycle, staging review round 3 (2026-12-10, `fix/v4-3-x-r3-ui`).
+Accepted edits in Account > Activity are grouped when the log is read (a
+gaps-and-islands window over each item's events: an edit continues a run only
+when the event before it on the item is an edit by the same source, 10
+minutes earlier at most) rather than merged on write like renames: each
+accept keeps its own event and commits with it, and no column is needed for
+the count. Events store a source's name, not its id, so two reviewers with the
+same name group together; accepted as rare. The revisions and refused edits
+of notes and entries are now deleted after the item rows in the universe and
+story purges and in a note delete. Those rows are not locked first, so a save
+that holds one when the delete reaches it writes its History as it commits,
+and only a statement after the delete sees it; deleting the revisions first
+also deadlocked with a save that coalesces into its latest autosave row.
+Locking the rows first, as scenes are, would also work; moving the deletes is
+the smaller change. Restoring a revision and saving a checkpoint
+now lock the item row in the transaction that writes, and answer not found
+when it is gone, so neither leaves History for an item deleted meanwhile. The
+checkpoint race test stalls the insert with a test-only trigger on an
+advisory lock, since a checkpoint has no wait of its own to hold it at. Scenes are locked first in the story purge, so theirs did
+not move. The review's note that the activity log's open check ignored a deleted
+chapter or series was dropped: neither table has `deleted_at`. The gallery
+keeps a failed upload, move or removal apart from a failing caption save and
+shows both, and after a removal it moves focus to the next Remove button (or
+the add button) and reads the removal out; a failed removal gives the button
+focus back. Conflict banners now focus their primary button when one replaces
+another, keep that hand-off when pausing disabled the focused button, and the
+review editor's banner gets `paused`. A `.btn-sm.btn-tight` variant replaces
+the guided pass's padding override.
+
+Staging review round 3, Assistant fixes (2026-12-10,
+`fix/v4-3-x-r3-assistant`, #2484 to #2488, #2508 to #2512). After an endpoint refuses a
+round's images, the context guard now counts the conversation without them,
+so a retried turn is no longer cut short for images it no longer sends. The
+4,800-token image cap is now described as an upper bound on Claude only: a
+preset model that prices images high (gpt-4o-mini, about 25,000 tokens for a
+large image) is undercounted by the spend check. Counting every preset that
+high would stop the context guard early on the models that bill less, and a
+per-model table would go stale, so only the comment and the design doc
+changed. An app's leave_pattern_note adds "Pattern note: " to a note that
+does not open with the label, so the re-read after an accept and a retry
+both find it. Recording how a note was opened would have needed a column and
+a migration. A thread answer may stage edits for a newer question when an
+earlier run staged edits for an older one and then failed; only a retry of
+the same question is held back, and the earlier edits are still listed to be
+named. The per-model table on Account, Assistant also lists models picked
+only for one chat, and each "Can read images" box names its model.
+Review follow-ups: a newer question's edit may not cover the words of an
+edit still pending from an earlier question (`stagedForCommentIds` in the
+tool scope), so two pending edits never fight over the same words. A round
+that concluded only because a refused image did not fit drops the context
+nudge and keeps its tools once the image is gone. The added label does not
+count towards an app note's length limit. The chat picks listed are those
+of live stories and universes, at most 50, and a provider switch now clears
+them with the universe and story picks. A retried leave_pattern_note whose
+label the Assistant wrote in the story's language now adds to the note it
+opened, which must already hold linked edits, instead of opening a second
+one (#2508). A retry in the same turn also extends a note whose first call
+staged no edit (#2509). The refusal of an edit over an earlier question's
+pending edit tells the model to have the writer decide that edit first
+(#2510). The chip's effort row saves only the effort, so a stale tab no longer
+puts back an old model (#2511). A provider switch still clears chat picks in
+the trash too, and the help says so (#2512).
+
+Staging review round 3, editor (2026-12-10, `fix/v4-3-x-r3-writer`,
+#2481, #2482, #2483). A conflict choice in the entity editor replaced the
+detail rows whenever the cleaned list differed from the rows on screen,
+which a half-filled row always makes it do; `shownDetails` now leaves the
+rows alone when they already save as the loaded ones, and keeps half-filled
+rows after them otherwise. The editor carried the category only while the
+universe had one, so the first category made elsewhere changed what its
+saves compared; it now always carries it, through `savedCategory`, which
+`entity-put` shares so client and server leave out lore's empty one alike.
+`notSentReason` gained `'refused'` for an unretryable non-conflict error (a
+400, or 413 over a length limit), with its own wording in the notice and
+the leave question. `guardConflictLeaving` takes the holding state
+(`'conflict'` or `'kept'`) and the autosave: the kept-only case has its own
+question, and closing the tab then asks only while edits are unsaved.
+Review follow-ups (#2501, #2502, #2503): when sending the edits before the
+leave question settles the conflict, `leaveGuard`'s `prepare` answers null
+and the navigation goes ahead without asking; the refused wording says to
+change the edits before choosing again; and the entity editor's
+beforeunload counts half-filled detail rows (`halfFilledDetails`), which no
+save holds, as unsaved.
+
+Save order for notes and entries (2026-12-10,
+`fix/v4-3-x-record-save-order`, #2477). Since a record save is aborted on
+the timeout and retried, the aborted request can still reach the server after
+its retry; it then failed the fingerprint check and left a stray refused
+version in History, or, when it matched (the writer had taken the text back
+out), put the older text back. Notes, characters, places and lore entries now
+carry the scenes' `save_source` and `save_seq` (migration 0154), the record
+saver numbers its saves as the scene saver does, and `saveNote` and
+`saveEntity` answer an older save from the same copy `superseded` before the
+fingerprint check, through the same `supersededSave` helper. Restores and
+other saves with no order leave the stored order alone, as on scenes.
+
+Edits staged in an edit's discussion, and ordered gallery saves
+(2026-12-10, `fix/v4-3-x-staged-cards-gallery-order`, #2437, #2478). Mads
+decided edits the Assistant stages from the discussion under a standalone
+edit show with that discussion as cards the writer can decide there. Pattern
+notes show their edits through Work through this and the pass, which has no
+place under a suggestion card, so this reuses the suggestion card: the
+Comments panel lists each asked-for edit right after the card of the edit
+whose discussion asked for it (found by the writer comment the answer
+replied to, `askedIn` from `staged_for_comment_id`), indented under "Asked
+for in the discussion above", and leaves it out of its own place, so each
+shows once. It applies under an edit of a pattern note too (those edits also
+join the note's pass), which keeps the rule simple. A first version drew the
+cards inside the parent card's discussion; review moved them out, since the
+card is a button and must not hold other buttons' cards, and one flat keyed
+list keeps a half-typed reply when a card moves in or out. No migration.
+Gallery caption saves now carry a saver name and number like scene saves,
+and the PATCH runs them through the in-memory order guard of autosaved forms
+(`saveInOrder`, in its own `gallery:` bucket so images and forms do not push
+out each other's order), keyed per image, so a resend and the save it
+repeats cannot land the older text last. It holds within one server process,
+as it does for forms. A save older than one seen gets 409; one held too long
+behind an earlier save gets 503, which the browser retries (a 409 would have
+been taken as final and could lose the newest caption). Forms keep one
+status for both: their page treats the empty answer as an error and sends
+the change again. A failed older request is covered on the client by the
+newer one for the same image, so a page back from the back-forward cache does
+not show a save error.
+
+Conflict handling, staging review round 2 (2026-12-10,
+`fix/v4-3-x-r2-writer`, #2454-#2458). The scene editor now applies the
+field-by-field rule notes and entries use: "Keep mine" keeps this window's
+text only when it was changed here (`bodyEdited`, against the text the saver
+last saved, line breaks compared as the editor shows them), so a stale tab
+that only renamed no longer saves its old text over another window's new
+words. "Put my edits back" on all three editors now puts back only the fields
+changed here (`keptFields` against the version saved when the newer one was
+loaded), the same rule as Keep mine, so the class of "Keep mine undoes the
+other window" bugs is closed for both choices rather than for one field at a
+time. The scene saver matches the record saver on 409s it cannot act on (no
+stored version, or a body that does not parse, or the base moved while the
+save was out): `RetryConflictError`, retried and reported as "try again"
+rather than held with no notice or reported as offline. The record saver gets
+the scene saver's timeout (`saveTimeoutMs`, moved to autosave.ts), so a
+stalled connection no longer freezes the leave guard and Load newer version.
+Entry suggestions cannot be accepted while the conflict notice shows (the
+server would apply them to the other window's version); the scene and review
+editors already gate accepts on a flush that fails during a conflict.
+`holdsConflict` also counts edits held after Load newer version, matching the
+conflict guard, so an unsent edit there asks once rather than twice.
+
+The review of that branch found the edited test could be fooled by Load
+newer version itself: it sends the edits first, and when they land (the
+writer had undone the change that clashed, such as a title edit) the saved
+base became the writer's own text, so the editor then showed the older text
+the notice had reported and dropped theirs from the screen. Both savers now
+settle the conflict when a save lands while it shows (nothing is loaded),
+and tell edits against what was saved when the conflict came in
+(`bodyEdited`, `titleEdited`, `RecordSaver.base`). An image still uploading
+counts as a text edit for Keep mine (#2475). A second Load newer version
+holds a field changed since that the held version left alone (`holdEdits`,
+#2476). Save order for notes and entries (#2477) needs columns like the
+scenes' `save_source` and `save_seq`, so it was filed rather than fixed here.
+
+Staging review round 2, Assistant fixes (2026-12-10,
+`fix/v4-3-x-r2-assistant`, #2459 to #2461). A review-thread reply found the
+questions it answers by position (the writer's comments after the newest
+Assistant comment), but an answer can land after a question asked while it
+was being written. The questions are now the writer's comments no answer
+covers, where an answer covers the comment it records (`answers_comment_id`)
+and everything before it, so a retry after a failed run still sees the edits
+that run staged. A Claude 400 whose error names an image now counts as a
+refused image, so the turn goes on without the picture. The "Can read images"
+marks are cleared with the typed prices when the provider or the endpoint's
+host changes (a new `vision` kind in `CONNECTION_CLEARS`, asked about first).
+An account page opened before the deploy does not know that kind, so on an
+account with image marks its first provider or host switch is refused with a
+409 ("saved somewhere else") until the page is reloaded. A Claude 400 counts
+as a refused image only when it reads like one (could not process, too large,
+media type, `image.source`), not when it merely lists `image` among the
+content types it accepts.
+
+Staging review round 2, UI and sign-in (2026-12-10, `fix/v4-3-x-r2-ui`,
+#2464 to #2473). Activity event rows had lost the space before "In
+<context>." (Svelte trims the start of an `{#if}` block); the sub line is now
+one expression, with an e2e check and the page in the axe sweep. Gallery
+captions moved to `gallery-text-save.ts`: every PATCH of a save starts in the
+same tick, images whose regular save is still out are sent again by the
+page-hide save, and an image is dropped from the owed set only when its PATCH
+succeeds. `keepaliveFits` now claims from one budget shared by every save
+queue's page-hide save in the same task (the entry's and the gallery's), past
+which a body goes as a regular request. Resending an in-flight image whose
+text is unchanged is harmless (same body); if it changed, the older request
+can still land last and its text stay. A server-side order check would need a
+new column, so that race is left documented. ConflictBanner hands focus to the banner that replaces it,
+or to the editor text, when its button goes with it; it watches focus itself
+so the editors did not change. Gallery move buttons lead with their visible
+text. A press (Test connection) no longer marks its form as saving, so its own
+answer is not hidden behind "Saving..." for minutes. The provider link lockout
+email is limited to one per account and provider account an hour
+(`oidc-link-locked:<userId>:<sub>`), the email says a new provider sign-in can
+try again, and
+the docs say five wrong answers end only that attempt. Export escapes a
+backslash in gallery alt text. A gallery e2e covers upload, caption autosave,
+reorder and removal (skipped without `ASSET_S3_BUCKET`).
+
+Staging review round 1, UI fixes (2026-12-10, `fix/v4-3-x-r1-ui`, #2419 to
+#2429, #2452). The entity page's indicator now takes the worse of the entry's
+and the gallery's save states (`worstSaveStatus`), so a caption saved after a
+failed entry save no longer shows "Saved". A first title on an untitled item
+is not a rename. Its run is still stored, and `accountEvents` leaves out
+renames whose previous title is empty, so the rest of the typing joins it
+rather than logging a rename from a half-typed title. Once that run has sat
+for a minute, the next title change closes it and starts a real rename from
+the title the item had by then; a read-side filter alone hid such renames for
+the whole ten-minute run. Gallery uploads shrink to 3.75 MB, the largest image
+the Assistant is shown, rather than the 10 MB upload limit; a large lossless
+PNG that no longer fits as a PNG now goes up as a WebP, and images uploaded
+before this change between 3.75 and 10 MB stay held back from the model. The
+gallery now loads with the plan page (`galleryOf`), not by a fetch after
+render. Its list changes wait for each other (a move, an upload, a removal),
+and removing an image whose caption save failed clears that failure. A review
+card's pending jump is cancelled by a click on its buttons, skipped once the
+card is gone, and not started by a click into a control such as the reply
+field. Gallery move buttons name their image, keep focus on it and announce
+the new place. Activity wording: chapter moves say "of N chapters", a merge
+into an untitled scene says so, and moves among unfiled scenes give their
+place.
+
+Conflict handling, staging review round 1 (2026-12-10,
+`fix/v4-3-x-r1-writer`, #2442-#2447, #2453). Leaving a scene held on a conflict asked
+twice (the browser's "lose them" confirm and the app's "Leave your edits in
+History?"); the story page now leaves an editor held on a conflict to its own
+guard (`unsavedOnLeave`, `holdsConflict`). That guard first sends the edits
+typed since the refusal (settle, held or not) and only says they stay in
+History when the server has them; when they could not be sent it asks
+whether to leave without them, so a failed teardown save cannot lose them
+behind a reassuring prompt (#2442, after review). `settle()` goes round again while edits keep
+arriving, so text typed while "Load newer version" sends the edits is sent
+too, rather than kept only in the held copy and dropped by `discard()`; this
+fixes all four editors in one place instead of blocking typing in each. The
+record saver now retries a 409 with no stored version, and a refusal of a
+save sent before the base moved (an accept or the writer's choice), instead
+of failing unretryably with no notice; its rebase clears a notice the accept
+itself caused, but only when the refusal reported the accepted version, so a
+real conflict (story notes changed elsewhere) stays. These retryable refusals
+get their own notice wording rather than the offline one. "Keep mine" in the
+note and entry editors works field by field (`keptFields`): each field not
+changed here keeps the stored value, so the other window's rename, aliases,
+details or notes are not undone (#2453), and a name taken from the other
+window does not offer the rename sweep. Help
+names the cap of 20 refused versions per item. Where refused versions sit on
+the History timeline is left as a question (#2448).
+
+Provider link confirm hardening (2026-12-10, `fix/v4-3-x-r1-auth`, staging
+review round 1). The confirm step's five-answer cap now holds under parallel
+posts: each answer is counted on the `oidc_link` row before it is checked
+(`claimLinkAttempt`, a conditional increment below the cap), the answer that
+reaches the cap spends the row when wrong, and a right one spends it in
+`confirmPendingLink` as before. A post that finds no answer left gets
+`expired` once the link has ended (so a double-submitted right answer is not
+told the answers ran out) and a 429 "wait a moment" while it is still live,
+since an answer in flight may yet be given back; an answer whose check
+throws is given back too. The code on that step now spends the
+account's `totp:<user id>` budget like the code prompt; an answer refused by
+that budget is given back to the row, so a locked-out budget cannot use up
+the link. The step checks on every request that `OIDC_LINK_BY_EMAIL` is
+still on and the pending link's issuer is still the configured one, and an
+account whose email or factor changed while it was open gets its own message
+(`link_changed`). The daily session sweep also deletes `auth_tokens` rows
+used or expired over 30 days ago (`purgeAuthTokens`), the same grace as
+revoked sessions; until now they were never deleted.
+
+Staging review round 1, Assistant fixes (2026-12-10,
+`fix/v4-3-x-r1-assistant`, #2430 to #2436). A turn now caps the base64 image
+data it attaches at 20 MB as well as 20 images: every round resends every
+image, so the running total is what the largest request carries, which keeps
+it under Claude's 32 MB request limit. A 413 now retries the round without
+images on every provider, Claude included. The image token estimate drops the 4,800
+cap only on the custom provider, since a local vision model may not scale an
+image down; the hosted presets keep it, as uncapped counting overstated their
+images several times over. get_entity clips gallery descriptions to 200 characters and puts the
+arc first, so an app's length cut cannot drop it. The pattern re-read is
+skipped under an app's note that does not open with "Pattern note" (an app may
+link edits to any note of its own); the Assistant's own notes are not checked,
+as their label may be translated. The label is read in one place
+(`isPatternNote`, `patternNoteName`) by the re-read, leave_pattern_note, the
+pattern pass and the review page. A thread answer retry that starts at the spend cap announces
+the edits an earlier attempt staged. Edits a thread answer staged at the
+writer's request are flagged `askedFor` on the listed suggestion and queue with
+the follow-ups, so the guided pass only moves forward. Dropped from the lane
+notes: suggested-entry links use the universe id on purpose (routes accept it,
+and an id link survives a rename), and countProposals is already scoped to the
+universe on the Plan pages. Left for a decision: showing the edits a standalone
+edit's discussion staged (#2437).
+
+
+Stale note, entity and scene title saves refused (2026-12-10,
+`fix/stale-saves`, #2264, #2260). Notes, characters, places and lore entries
+now send fingerprints with each autosave, as scene bodies do (save-bases), and
+the server refuses with 409 and the stored fields when the stored record is
+none of them. The fingerprint is of a canonical text of the fields the save
+writes (`record-fields.ts`), tidied the way the server stores them, so no
+column or migration was needed and nothing else that stamps `updated_at` (pins,
+badges, mention indexing) causes a false conflict. An entity's details,
+category and story notes are in it only when the save carries them. Accepting
+an Assistant suggestion changes the stored entry outside a save, so the editor
+flushes first and then takes "last saved plus the suggestion" as its base.
+The note and entity editors share `record-saver.ts` and a renamed
+`ConflictBanner.svelte`: "Keep mine" overwrites with the stored version kept in
+History (a checkpoint), and "Load newer version" holds the writer's fields in
+the banner with "Put my edits back", so nothing typed is lost. Scene titles get
+their own fingerprint list (`titleHashes`) beside the body's, and a save with
+no title now leaves the stored one alone: the review centre stopped sending
+the title it loaded, which could undo a rename. Separately, a well-formed
+`?scene=` naming a trashed, deleted or other-story scene now redirects to the
+resumed scene like a bare open.
+
+Review round 1 of that branch: a refused save could still lose words (an
+editor left with the notice showing sent its last save, which was refused and
+dropped; a second "Load newer version" replaced the held edits with the newer
+text). Now every refused save (notes, entities, scene bodies and titles) is
+kept in History as a checkpoint, "Not saved: changed in another window", by
+`recordRefusedEdit`, without touching the item. It sorts just before the newest
+revision, recording the stored text first when History does not end on it,
+since the word-count insights read each day's last revision as the item's
+text. Refusals in a row update that one entry, and an identical one is not
+added again. A note's or scene's title is not part of History, so a differing
+title rides in the label. Entity snapshots gained optional `storyNotes`, kept
+by these checkpoints and by the "Keep mine" one, and restored with them. The
+editors ask before leaving (the open item switching included) while a
+conflict or held edits show, send what was typed since before loading the
+newer version, keep the first held version (`kept ??=`), and drop the waiting
+edit instead of saving the loaded text (`autosave.discard`). The scene editor
+got the same "Put my edits back". A scene save sends its title only when the
+writer changed it, so a rename in another window does not block body saves.
+The suggestion endpoint returns the entry before and after an accept, and the
+editor rebases on it only when it had saved the "before". An accepted detail
+suggestion with no label (only rows from before staging refused those) gets
+"Detail", so the editor's next save keeps it.
+
+Review round 2 of that branch: refused versions are now inserted, each its own
+History entry at the time of the refusal, never updated in place, since a
+refusal from another window could replace one that the banner said was kept
+(an identical one is still not added twice). Insights and the activity log
+skip them (`notRefusedRevision`), so they no longer need to sort before the
+stored text. Restoring an entity entry with story notes first keeps the notes
+it replaces as "Before restore". The review centre editor flushes before
+loading the newer version, guards leaving, and can put the edits back. Scene
+"Keep mine" takes the other window's title when this window did not change
+it. Entity saves wait while a suggestion accept is on its way, so the editor
+has rebased first.
+
+Review round 3 of that branch: refused versions moved out of `revisions` into
+their own table, `refused_edits` (migration 0153, with the `clear_asset_marks`
+trigger), written in the refused save's transaction. In `revisions` they had
+to be filtered out of insights and the activity log, and the skip-identical
+check read them as the newest row, so a save that stored the same text as a
+refused version was never recorded. Revisions now hold only stored text again
+(the "Replaced from another window" and "Before restore" checkpoints stay);
+the refused-checkpoint inserts, the "record the stored text first" step and
+`notRefusedRevision` are gone. The History panel lists refused edits first
+under "Not saved: changed in another window"; preview uses the same
+`?revision=` link (`getHistoryEntry` falls back to the refused table), and
+restore goes through the normal save with `overwrite`, so what it replaces is
+kept as "Replaced from another window", then deletes the row. A repeated
+refusal adds no row but moves the existing one's time to now. Rows go after
+90 days in the daily `purgeReviewRuns` sweep, with their note, scene, story or
+universe, and with the account (cascade). A scene's row keeps a title only
+when the save changed it, so restoring one does not undo a rename. Entity
+saves sent as the page hides no longer wait for a suggestion accept on its way.
+
+Review round 4 of that branch: restoring a refused entity edit whose book is
+in the trash is refused with a message and keeps the row (notes for a book
+deleted for good are left out). Scene "Put my edits back" restores the title
+only if it was edited in this window. While the conflict notice shows,
+autosave is held (`held`), since each save would add another refused row;
+"Load newer version" sends the waiting edits with `settle()`, which reports
+whether they were saved or refused as a conflict, and on a network failure
+keeps them waiting and says so instead of loading. Rows per item are capped at
+20. A scene save that cleared the title is kept as '' (null means it sent
+none). A trashed scene's restore says the scene is in the trash. The refused
+entity preview fills in the stored details, category and relationships the
+save did not carry. `saveEntity` returns not found if the row went before the
+lock.
+
+Flaky content-limit e2e, and "Saving..." on autosave forms (2026-12-10,
+`fix/flaky-content-limit-e2e`, #2392). "A limit whose save fails during a
+refresh with a new list is not sent again" waited for a "Saved." status, then
+reloaded. After the failed limit save, the next save cleared the failure as
+soon as it was sent, so the form's earlier "Saved." showed again before that
+save answered; the reload then cut it off. The save itself always landed when
+let finish, but a writer reading that "Saved." and reloading would lose it. So
+an autosave form now shows "Saving..." from the moment a save is sent until
+its answer is applied (`savingForms`, read by the first FormStatus in the
+form), so neither an old "Saved." nor an old error shows meanwhile. A newer
+save takes the mark over: an older save's refresh can land after a newer one's
+answer, and holding "Saving..." through it hid the newer save's notice. The
+admin page now runs `flushBeforeNavigate` too, so its autosave forms hold a link and ask before a reload or tab close while a save is
+in flight; the other autosave pages already did. The tests now wait for the
+save's own answer before reloading, and match "Saved." exactly, since a
+'Saved.' text filter ignores case and matched "not saved.". Running
+content-limits.spec.ts with --repeat-each across workers can still fail, since
+parallel copies change the shared warning list; CI runs a file in one worker.
+
+Changes and moves on the Activity page (2026-12-10,
+`feat/activity-log-by-others`, #2227). Mads' decision: log changes made to the
+writer's work by others (the Assistant, connected apps, reviewers whose
+suggestions the writer accepts) and every delete, rename and move, keep them 90
+days, owner only. Nothing already recorded the source of every such change
+(revisions have none; suggestions and proposals do, but deletes, renames and
+moves are not recorded anywhere), so this is one additive table,
+`activity_events` (migration 0152), written by `recordActivityEvent` in the
+transaction of each change. The Assistant and apps never write authored content
+through the shared tools: every write tool only stages (a suggestion, a
+proposal, a draft), and the MCP endpoint has no other write path. So the hook is
+where a staged change is applied (`decideSuggestion`, `decideEntityProposal`,
+`splitScene` with a proposer, `fillSceneFromDraft`, `addDraftAsScene`,
+`decideEntitySuggestion`), not the dispatcher. An app's kept draft is named from
+new `assistant_drafts.client_name` and `client_host` columns, with the draft's
+note as the fallback for older rows. Chat split
+proposals are told apart from the writer's own splits by the `before` passage
+they send. Scene, note and entry titles autosave, so the writer's renames of one
+item within ten minutes update one row, and typing the old title back removes
+it. Characters, places and lore entries have no delete or move in Codex, so
+only their renames are logged. Universes, series, merges, restores, deletes for
+good (not the scheduled purge), series reorders and chapter roles that change
+the shown label are logged too; a delete for good takes the owner's row first,
+as the account purge does, since the event's insert shares it. A writer accepting their own suggestion is not
+logged. Text inserted from an Assistant panel and then autosaved is the
+writer's own save and is not attributed. The sweep rides the daily
+`purge-review-runs` job. The page shows the events as their own list with its
+own paging (`?events=N`) above the 30-day writing list, as Usage does per
+source.
+
+
+v4.3.x UI polish (2026-12-10, `feat/v4-3-x-ui-polish`, #2403, #2400, #2396,
+#2404). Review cards: the words (comment, reply, quote, reason, diff) take a
+text cursor and the card chrome keeps the pointer; a click that ends a text
+selection inside a card no longer jumps to its passage (`endsSelectionIn` in
+`#lib/review-ui`). Guided pass: Discuss joined the current step's action row,
+and Skip is pushed to the far end with `margin-left: auto`; on a narrow pane
+the row wraps and Skip stays at the right. Finished cards keep
+Discuss on its own row, since they have no Skip. Assistant chat:
+`suggest_entity` returns a `suggested` surface in the app, the gateway folds a
+turn's suggestions into one `{ type: 'suggested', count, href }` frame, the
+chat route stores it in the turn's meta (a type-only change to the jsonb, no
+migration), and the panel shows a card with "Review suggestions"; the in-app
+tool result now carries the link like the MCP one. Plan's left column shows a
+"Suggestions" row with the waiting count (`countProposals`). Plan with no
+entry open keeps the right pane: the Assistant and Notes stay on the board,
+Reference and History stay entry-only, and the story Plan's Notes panel shows
+story and universe notes in separate `NoteListCard`s, each with its own New
+note, so a note's scope is the card it sits in (Mads's call on #2404).
+Review round: the guided pass row dropped its button icons and tightened the
+ghost buttons' padding, so `[Accept] [Edit] [Discuss] ... [Skip]` fits one
+line in the default 312px pane; a review card waits 250ms after a click before
+it jumps (`focusOnCardClick`), so a double-click that selects a word does not
+jump; Plan counts suggestions for its own universe only; Write's Notes panel
+keeps its scene-first layout rather than `NoteListCard` (see design-system.md).
+
+Entity galleries (2026-12-10, `feat/entity-gallery`, #2401). Every
+character, place and lore entry gets an ordered gallery of images, each with a
+caption and an optional markdown description. One join table,
+`entity_gallery_images` (migration 0151), keyed by the asset id, with the
+entity polymorphic like revisions; the asset kind is `gallery`. Uploads go
+through `createAsset`, which gained a `link` hook run in its transaction so the
+gallery row lands with the asset row and the 50-image cap is checked under the
+entity's row lock. Removing an image drops its row and leaves the image to the
+unused image sweep, like a replaced badge; the sweep counts gallery references
+on its own (it reads every uuid column), and the table has the
+`clear_asset_marks` trigger. The universe purge deletes the rows before the
+entities. The toolbox (the same for the Assistant and MCP) gained
+`get_entity_image` and `search_entity_images`, and `get_entity` lists the
+gallery. Whether the Assistant is shown the image is a per-model "Can read
+images" switch in the account's Assistant settings (`modelVision`), since the
+endpoint is the writer's own and no endpoint reports vision reliably; with it
+off the tool result says why and carries the caption and description, which is
+what a local text-only model gets. MCP results always carry the image as MCP
+image content. Only PNG, JPEG, WebP and GIF up to 3.75 MB are sent (what both
+Claude and OpenAI-style endpoints take); AVIF and anything larger fall back to
+text, as does an image over 8000 px a side or one whose size cannot be read
+from its header. The OpenAI-compatible adapter sends images as one user message
+of image parts after the run of tool messages, since a tool message holds text
+only; the Anthropic adapter puts them inside the tool_result. Some endpoints
+(Mistral-style templates) refuse that user message, so a 400 or 422 on a round
+with images retries it once without them. The context guard estimates an
+image from its pixel size (up to 4,800 tokens, Claude's cost at a 2560 px long
+edge), and a turn attaches at most 20 images rather than shrinking past
+Claude's 2000 px rule for larger requests. Removed images keep counting
+against storage until the sweep deletes them; crediting them at once would
+need a reference scan on every remove, so the planning help says so instead.
+Gallery captions and descriptions autosave through the same queue as the
+entry body, with the page-hide flush and the leave-page warning. The export lists each
+entry's gallery under a "Gallery" heading as markdown image links, so the zip
+bundles the files. Codex imports only story archives, which never carry
+universe-level entity files, so an exported gallery is not imported at all
+(neither as a gallery nor as inline images); restoring galleries belongs with a
+universe import, if one is built. Deferred too: a chat chip for an image,
+galleries on public pages, and picking a gallery image as the badge.
+
+OpenID Connect follow-ups (2026-12-10, `feat/oidc-follow-ups`, #2167, #2155).
+RP-initiated logout behind `OIDC_PROVIDER_LOGOUT` (off by default): sessions
+record the issuer they signed in through (`sessions.provider_issuer`,
+migration 0150, nullable, so older sessions sign out at Codex only), and only
+those go on to the provider's `end_session_endpoint` with `client_id` and
+`post_logout_redirect_uri`. No `id_token_hint`: the callback drops the tokens,
+and keeping ID tokens only for this was not worth a new stored secret; some
+providers then ask the person to confirm. The sign-out form posts, and the
+page policy's `form-action 'self'` stops some browsers following an off-site
+redirect after a post, so `/logout` hands over to `/logout/provider`, a page
+that navigates there, through a one-minute cookie holding the issuer, which
+the page checks against the configured provider again. Back-channel logout is
+unchanged. With `OIDC_LINK_BY_EMAIL` on, an admin or two-factor account that
+matches now gets a confirm step (`/login/oidc/link`) instead of "sign in
+another way, then connect". After review it asks for the password, and the
+code as well with two-factor on, since the code alone plus a provider
+account that vouches for the email was too little; accounts with no password
+keep the old message. The pending link is a single-use `oidc_link` row in
+`auth_tokens` named by a sealed cookie, with a lifetime cap of five wrong
+answers counted in the row (so a replayed cookie cannot reset it, unlike the
+in-memory rate limits), an email to the owner at the cap, and the factor
+derived from the account on each request and again under the row lock. A
+confirmed link emails the owner, with wording that says nothing else was
+signed out. The identity checks now run before the exclusion, so a link that
+cannot be made is never asked for. Recovery codes are not taken on this
+step.
+
+Thread answers stage the edits the writer asks for (2026-12-10,
+`feat/review-reply-suggest-edit`, #2402). The review-reply run is offered
+`suggest_edit` held by the existing `ToolScope` fields (the thread's whole
+scene, at most 3 edits), so no new tool or machinery. The issue's suggested
+answers to its eight design questions were taken as the defaults, since Mads
+had not overridden them. The link to the thread reuses `pattern_thread_id`
+rather than a new column: a note with linked edits already gets Work through
+this, a pass edit's discussion links to the pass's note so its new edits join
+the pass, and MCP's `patternNoteId` already takes any note of the app's own,
+so parity needed only a wording change. The retry tie is a new column,
+`staged_for_comment_id` (migration 0150), because the answered check only
+covers a retry after a posted reply, not one after edits were staged and the
+request then failed. The overlap rule against the pending edit under
+discussion is checked at call time against the scene as it reads then, since a
+slow model can run for minutes while the writer types. Deferred: the
+discussion under a standalone edit has no note, so edits staged there are not
+shown in that thread beyond the answer naming them. Review fixes: a retry
+gathers edits staged for every writer comment since the last answer (a
+question asked during the backoff no longer hides them); staged edits are
+announced when the cap or an overlong answer ends the run; no edits when a
+guest wrote last; the overlap refusal covers the note's other pending edits;
+and accepting an asked-for edit skips the pattern re-read.
+
+
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
 `staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,

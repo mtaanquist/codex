@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { stories } from './db/schema.ts';
 import { saveWithSlug } from './slugs.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import type { WritingLanguage } from '../writing-languages.ts';
 
 export type StoryDetails = {
@@ -27,9 +28,22 @@ export async function saveStoryDetails(
 	details: StoryDetails
 ): Promise<string | null> {
 	return saveWithSlug(db, 'stories', ownerId, story.id, details.title, async (tx, slug) => {
+		const [before] = await tx
+			.select({ title: stories.title })
+			.from(stories)
+			.where(eq(stories.id, story.id));
 		await tx
 			.update(stories)
 			.set({ ...details, slug })
 			.where(and(eq(stories.id, story.id), eq(stories.ownerId, ownerId)));
+		if (before && before.title !== details.title) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: 'story',
+				itemId: story.id,
+				previousTitle: before.title
+			});
+		}
 	});
 }

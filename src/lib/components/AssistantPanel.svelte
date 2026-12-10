@@ -9,6 +9,8 @@
 	import type { SplitProposal } from './AssistantProposal.svelte';
 
 	export type StopReason = 'context' | 'budget';
+	// Entries a turn suggested for the universe, and where the writer accepts them.
+	export type SuggestedEntries = { count: number; href: string };
 	export type StoredChatTurn = {
 		role: 'user' | 'assistant';
 		content: string;
@@ -16,6 +18,7 @@
 			reference?: { sceneId: string; text: string };
 			attachments?: ChatAttachment[];
 			proposals?: Omit<SplitProposal, 'confirming' | 'error'>[];
+			suggested?: SuggestedEntries;
 			stopped?: StopReason;
 		} | null;
 	};
@@ -214,6 +217,7 @@
 		reference?: ChatReference;
 		attachments?: ChatAttachment[];
 		proposals?: SplitProposal[];
+		suggested?: SuggestedEntries;
 		// The reply was cut short; a note under it says why.
 		stopped?: StopReason;
 		// The server did not store this reply, so it is not sent back as history.
@@ -231,6 +235,7 @@
 	type StreamEvent =
 		| { type: 'token'; text: string }
 		| { type: 'proposal'; proposal: SplitProposal }
+		| ({ type: 'suggested' } & SuggestedEntries)
 		| { type: 'stopped'; reason: StopReason }
 		| { type: 'done' }
 		| { type: 'error'; message: string };
@@ -273,6 +278,7 @@
 			reference: m.meta?.reference,
 			attachments: m.meta?.attachments,
 			proposals: m.meta?.proposals?.map((p) => ({ ...p })),
+			suggested: m.meta?.suggested,
 			stopped: m.meta?.stopped
 		}));
 		return seeded.length > 0 ? seeded : [{ role: 'assistant', content: opening }];
@@ -346,6 +352,11 @@
 		if (last && last.role === 'assistant') {
 			last.proposals = [...(last.proposals ?? []), proposal];
 		}
+	}
+
+	function attachSuggested({ count, href }: SuggestedEntries) {
+		const last = messages[messages.length - 1];
+		if (last && last.role === 'assistant') last.suggested = { count, href };
 	}
 
 	// The last reply was not stored; `notice` when it is an error rather than
@@ -520,6 +531,7 @@
 				for (const event of events) {
 					if (event.type === 'token') appendToReply(event.text);
 					else if (event.type === 'proposal') attachProposal(event.proposal);
+					else if (event.type === 'suggested') attachSuggested(event);
 					else if (event.type === 'stopped') markStopped(event.reason);
 					else if (event.type === 'error') streamError = event.message;
 					else if (event.type === 'done') finished = true;
@@ -532,7 +544,10 @@
 				finished &&
 				!streamError &&
 				reply?.role === 'assistant' &&
-				(reply.content.trim() !== '' || (reply.proposals?.length ?? 0) > 0 || !!reply.stopped);
+				(reply.content.trim() !== '' ||
+					(reply.proposals?.length ?? 0) > 0 ||
+					!!reply.suggested ||
+					!!reply.stopped);
 			if (stored) {
 				Object.assign(reply, standIn(reply.content, reply.stopped, reply.proposals?.length ?? 0));
 			}
@@ -1219,13 +1234,15 @@
 			composer?.focus();
 		}
 	});
-	function changeSettings(next: ChatModelSettings) {
+	function changeSettings(next: ChatModelSettings, only?: 'effort') {
 		if (settingsLocked) return;
 		const previous = chatSettings;
 		chatSettings = next;
-		if (chatId) saveSettings(next, previous);
+		if (chatId) saveSettings(next, previous, only);
 	}
-	function saveSettings(next: ChatModelSettings, previous: ChatModelSettings) {
+	// only: send just that setting, so the stored model is kept even if this
+	// tab has not seen a newer pick.
+	function saveSettings(next: ChatModelSettings, previous: ChatModelSettings, only?: 'effort') {
 		const savingFor = chatId;
 		// A save queued behind one in flight starts from an unsaved pick, so the
 		// stored choice is the one from before the first of them.
@@ -1248,7 +1265,7 @@
 				fetch(`/api/assistant/chats/${savingFor}`, {
 					method: 'PATCH',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ settings: next })
+					body: JSON.stringify(only ? { effort: next.effort } : { settings: next })
 				})
 			)
 			.then((response) => {
@@ -1830,6 +1847,26 @@
 								The Assistant ran out of room to read more for this reply, so it may have missed
 								something. Try asking about fewer scenes at once.
 							</p>
+						{/if}
+						{#if message.suggested}
+							<!-- Where the entries the reply suggested wait for the writer. -->
+							<div class="assist-card assist-card-stack">
+								<div class="assist-card-head">
+									<Icon name="sparkles" size={13} />
+									{message.suggested.count === 1
+										? '1 entry suggested'
+										: `${message.suggested.count} entries suggested`}
+								</div>
+								<p class="assist-card-note">
+									Nothing is added to the universe until you accept it under Suggestions.
+								</p>
+								<div class="assist-card-actions">
+									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an app path the server built -->
+									<a class="btn btn-sm btn-secondary" href={message.suggested.href}>
+										Review suggestions
+									</a>
+								</div>
+							</div>
 						{/if}
 						{#each message.proposals ?? [] as proposal, pi (pi)}
 							<AssistantProposal

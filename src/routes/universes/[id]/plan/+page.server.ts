@@ -2,8 +2,10 @@ import { sql } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
+import { countProposals } from '#lib/server/proposals';
 import { isUuid } from '#lib/slug';
 import { effectiveAssetConfig } from '#lib/server/assets';
+import { galleryOf } from '#lib/server/entity-gallery';
 import { storyStatus } from '#lib/dashboard';
 import { ownedUniverse } from '#lib/server/universe-access';
 import { planActions } from '#lib/server/plan-actions';
@@ -21,12 +23,13 @@ import {
 	listRelationTypes,
 	type RelationshipView
 } from '#lib/server/relationships';
+import { listRevisions, type RevisionRow } from '#lib/server/revisions';
 import {
-	getRevision,
-	listRevisions,
-	type RevisionEntityType,
-	type RevisionRow
-} from '#lib/server/revisions';
+	listRefusedEdits,
+	type RefusedEditRow,
+	type RefusedEntityType
+} from '#lib/server/refused-edits';
+import { getHistoryEntry } from '#lib/server/refused-edit-restore';
 import { assistantLayout } from '#lib/server/llm/config';
 import { listPendingForEntity, type EntitySuggestion } from '#lib/server/entity-suggestions';
 import { planArc } from '#lib/server/llm/arc-summary';
@@ -119,7 +122,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
 	// The open entity's timeline target, if any. Selection above already
 	// enforced ownership.
-	const revisionTarget: { type: RevisionEntityType; id: string } | null = selected
+	const revisionTarget: { type: RefusedEntityType; id: string } | null = selected
 		? { type: selectedKind === 'lore' ? 'lore_entry' : selectedKind, id: selected.id }
 		: null;
 	const revisionId = url.searchParams.get('revision');
@@ -133,10 +136,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		mentionTotal,
 		relationships,
 		revisionRows,
+		refusedRows,
 		revisionPreview,
 		storyBoard,
 		entitySuggestions,
-		arc
+		arc,
+		gallery
 	] = await Promise.all([
 		listRelationTypes(db, universe.id),
 		selected
@@ -151,15 +156,19 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		revisionTarget
 			? listRevisions(db, revisionTarget.type, revisionTarget.id)
 			: Promise.resolve([] as RevisionRow[]),
+		revisionTarget
+			? listRefusedEdits(db, locals.user!.id, revisionTarget.type, revisionTarget.id)
+			: Promise.resolve([] as RefusedEditRow[]),
 		revisionTarget && revisionId && isUuid(revisionId)
-			? getRevision(db, revisionId, revisionTarget.type, revisionTarget.id).then((r) => r ?? null)
+			? getHistoryEntry(db, locals.user!.id, revisionId, revisionTarget.type, revisionTarget.id)
 			: Promise.resolve(null),
 		selected ? Promise.resolve([] as StoryBoardRow[]) : loadStoryBoard(universe.id),
 		// Pending Assistant suggestions for the selected entity.
 		selected
 			? listPendingForEntity(db, locals.user!.id, selectedKind, selected.id)
 			: Promise.resolve([] as EntitySuggestion[]),
-		planArc(db, resolved)
+		planArc(db, resolved),
+		selected ? galleryOf(db, selected.id) : Promise.resolve([])
 	]);
 
 	return {
@@ -168,15 +177,19 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		storyBoard,
 		// The right pane's Notes panel, the way into the universe Notes page.
 		universeNotes: await listUniverseNotes(db, universe.id, locals.user!.id),
+		// What waits in the universe's Suggestions, shown in the sidebar.
+		waiting: (await countProposals(db, locals.user!.id, universe.id)).get(universe.id) ?? 0,
 		selected,
 		selectedKind,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
+		gallery,
 		appearsIn,
 		mentionTotal,
 		relationTypes,
 		relationships,
 		revisionTarget,
 		revisionRows,
+		refusedRows,
 		revisionPreview,
 		entitySuggestions,
 		arc,

@@ -8,17 +8,14 @@ import {
 	peekTotpChallenge,
 	readTotpChallenge,
 	TOTP_CHALLENGE_COOKIE,
+	TOTP_CODE_LIMIT,
+	TOTP_CODE_WINDOW_MS,
 	verifyUserTotp
 } from '#lib/server/two-factor';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
 import { takeReturnTo } from '#lib/server/return-to';
-
-// Keyed by the challenged account, so the six-digit space cannot be brute
-// forced: a handful of tries per window makes guessing infeasible.
-const CODE_LIMIT = 10;
-const CODE_WINDOW_MS = 5 * 60 * 1000;
 
 // The second sign-in step. Reachable only with a valid challenge cookie, which
 // the login form sets after the password checks out.
@@ -44,7 +41,7 @@ export const actions: Actions = {
 			return fail(400, { recovery: useRecovery, message: 'Enter a code.' });
 		}
 
-		if (!rateLimit(`totp:${userId}`, CODE_LIMIT, CODE_WINDOW_MS).allowed) {
+		if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
 			logEvent('warn', 'totp.rate_limited', { userId });
 			return fail(429, {
 				recovery: useRecovery,

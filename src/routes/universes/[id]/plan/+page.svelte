@@ -10,6 +10,7 @@
 	import RevisionPreview from '#lib/components/RevisionPreview.svelte';
 	import StoryBoard from '#lib/components/StoryBoard.svelte';
 	import AssistantPanel from '#lib/components/AssistantPanel.svelte';
+	import NoteListCard from '#lib/components/NoteListCard.svelte';
 	import type { SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import AppBar from '#lib/components/AppBar.svelte';
 	import { UNIVERSE_MODE_NOTE, universePath, RIGHT_PANE_LABEL } from '#lib/chrome';
@@ -47,14 +48,14 @@
 		return prompts;
 	});
 
-	// The right pane's panels: every one of them is about the open entry, so
-	// with nothing selected the pane closes rather than standing empty.
+	// The right pane's panels. Reference and History are about the open entry;
+	// the Assistant and Notes are about the universe, so they stay on the board.
 	const panels = $derived(
 		visiblePanels({
 			reference: Boolean(data.selected),
-			assistant: data.selected ? data.assistant.tabEnabled : false,
+			assistant: data.assistant.tabEnabled,
 			history: Boolean(data.selected),
-			notes: data.selected ? data.universeNotes.length : false
+			notes: data.universeNotes.length
 		})
 	);
 	const universeNotesPath = $derived(resolve('/universes/[id]/notes', { id: data.universe.slug }));
@@ -141,6 +142,13 @@
 			boardHref={planPath}
 			boardActive={!data.selected}
 			boardLabel="Story board"
+			suggestions={{
+				href: resolve('/universes/[id]/[[section]]', {
+					id: data.universe.slug,
+					section: 'suggestions'
+				}),
+				count: data.waiting
+			}}
 			{form}
 		/>
 		<main id="main" class="pane center">
@@ -162,6 +170,7 @@
 						entity={data.selected}
 						categories={data.categories}
 						assetsConfigured={data.assetsConfigured}
+						gallery={data.gallery}
 						relationTypes={data.relationTypes}
 						relationships={data.relationships}
 						targets={{
@@ -212,7 +221,8 @@
 					{panels}
 					active={rightTab}
 					onSelect={(id) => (chosenPanel = id)}
-					label="Panels about this entry"
+					label={data.selected ? 'Panels about this entry' : 'Panels about this universe'}
+					sub={data.selected ? undefined : 'this universe'}
 				>
 					{#snippet panel(id)}
 						{#if id === 'assistant'}
@@ -231,6 +241,7 @@
 									entityType={data.revisionTarget.type}
 									entityId={data.revisionTarget.id}
 									revisions={data.revisionRows}
+									refused={data.refusedRows}
 									previewId={data.revisionPreview?.id}
 									previewHref={(revisionId) => withQuery(itemHref, { revision: revisionId })}
 								/>
@@ -243,26 +254,12 @@
 							{/if}
 						{:else if id === 'notes'}
 							<div class="right-scroll">
-								{#if data.universeNotes.length > 0}
-									<div class="r-card">
-										<h5>In this universe</h5>
-										{#each data.universeNotes as note (note.id)}
-											<a class="r-line" href={withQuery(universeNotesPath, { note: note.id })}>
-												<span class="r-line-left">
-													<span class="r-line-name">{note.title ?? 'Untitled note'}</span>
-												</span>
-											</a>
-										{/each}
-									</div>
-								{:else}
-									<div class="empty-state tight">
-										<p class="empty-state-text">No notes in this universe yet.</p>
-									</div>
-								{/if}
-								<form method="POST" action="{universeNotesPath}?/createNote">
-									<button class="btn btn-sm btn-secondary" type="submit">New note</button>
-								</form>
-								<a class="btn btn-sm btn-ghost" href={universeNotesPath}>All notes</a>
+								<NoteListCard
+									heading="In this universe"
+									notes={data.universeNotes}
+									notesPath={universeNotesPath}
+									emptyText="No notes in this universe yet. Select New note to add one."
+								/>
 							</div>
 						{:else}
 							<div class="right-scroll">

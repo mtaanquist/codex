@@ -433,6 +433,48 @@ describe('anthropicProvider.respond', () => {
 		]);
 	});
 
+	it('puts tool-result images inside the tool_result block, after its text', async () => {
+		let sentBody: Record<string, unknown> = {};
+		const http: HttpRequest = async (_url, init) => {
+			sentBody = JSON.parse(init.body ?? '{}');
+			return jsonResponse(200, { content: [{ type: 'text', text: 'done' }] });
+		};
+		await anthropicProvider.respond(
+			{
+				model: 'claude-x',
+				maxTokens: 16,
+				messages: [
+					{ role: 'user', content: 'hi' },
+					{
+						role: 'assistant',
+						content: '',
+						toolCalls: [{ id: 'c1', name: 'get_entity_image', arguments: '{}' }]
+					},
+					{
+						role: 'tool',
+						content: 'the image',
+						toolCallId: 'c1',
+						images: [{ mediaType: 'image/webp', data: 'BBBB' }]
+					}
+				]
+			},
+			conn,
+			http
+		);
+		const messages = sentBody.messages as { content: unknown }[];
+		expect(messages[2].content).toEqual([
+			{
+				type: 'tool_result',
+				tool_use_id: 'c1',
+				content: [
+					{ type: 'text', text: 'the image' },
+					{ type: 'image', source: { type: 'base64', media_type: 'image/webp', data: 'BBBB' } }
+				],
+				cache_control: { type: 'ephemeral' }
+			}
+		]);
+	});
+
 	it('carries the reported token usage through', async () => {
 		const http: HttpRequest = async () =>
 			jsonResponse(200, {

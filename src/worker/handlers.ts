@@ -89,6 +89,7 @@ import {
 } from '../lib/server/llm/scene-draft.ts';
 import { chapterDraftHref, sceneDraftHref } from '../lib/scene-draft.ts';
 import { purgeJobSpend } from '../lib/server/llm/job-spend.ts';
+import { purgeActivityEvents } from '../lib/server/activity-events.ts';
 import {
 	completeEmbeddingIndex,
 	embeddingIndexFor,
@@ -107,6 +108,8 @@ import {
 } from '../lib/server/llm/embeddings/scene-index.ts';
 import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
 import { purgeSessions } from '../lib/server/auth.ts';
+import { purgeAuthTokens } from '../lib/server/tokens.ts';
+import { purgeRefusedEdits } from '../lib/server/refused-edits.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
 import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
 import { insertNotifications } from '../lib/server/notify-core.ts';
@@ -1720,6 +1723,12 @@ export function createHandlers(deps: WorkerDeps) {
 			if (deleted > 0) logEvent('info', 'purge.review_runs', { deleted });
 			const spend = await purgeJobSpend(db);
 			if (spend > 0) logEvent('info', 'purge.job_spend', { removed: spend });
+			// Activity log events past their ACTIVITY_EVENT_DAYS go in the same pass.
+			const events = await purgeActivityEvents(db);
+			if (events > 0) logEvent('info', 'purge.activity_events', { removed: events });
+			// So do refused edits past their REFUSED_EDIT_DAYS.
+			const refused = await purgeRefusedEdits(db);
+			if (refused > 0) logEvent('info', 'purge.refused_edits', { removed: refused });
 		},
 
 		async remapMarkers() {
@@ -1730,6 +1739,8 @@ export function createHandlers(deps: WorkerDeps) {
 		async purgeSessions() {
 			const deleted = await purgeSessions(db);
 			if (deleted > 0) logEvent('info', 'purge.sessions', { deleted });
+			const tokens = await purgeAuthTokens(db);
+			if (tokens > 0) logEvent('info', 'purge.auth_tokens', { deleted: tokens });
 			// External access rides the same daily sweep: expired tokens, old
 			// codes, and clients nobody connected.
 			const access = await purgeExternalAccess(db);

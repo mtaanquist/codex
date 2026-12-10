@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { authTokens } from './db/schema.ts';
 
 export type TokenKind =
-	'email_verify' | 'password_reset' | 'deletion_cancel' | 'email_change' | 'sign_in';
+	'email_verify' | 'password_reset' | 'deletion_cancel' | 'email_change' | 'sign_in' | 'oidc_link';
 
 // A uuid that matches no account, used to run the same query for an unknown
 // address as for a known one.
@@ -133,4 +133,22 @@ export async function consumeToken(
 		)
 		.returning({ userId: authTokens.userId });
 	return row?.userId ?? null;
+}
+
+// A used or expired token is kept this long (a record of a reset or sign-in
+// link for anyone looking into an account), then the daily sweep deletes it.
+const SPENT_TOKEN_RETENTION = '30 days';
+
+// Run daily by the worker. Returns how many rows went.
+export async function purgeAuthTokens(db: Database): Promise<number> {
+	const deleted = await db
+		.delete(authTokens)
+		.where(
+			or(
+				lt(authTokens.consumedAt, sql`now() - ${SPENT_TOKEN_RETENTION}::interval`),
+				lt(authTokens.expiresAt, sql`now() - ${SPENT_TOKEN_RETENTION}::interval`)
+			)
+		)
+		.returning({ id: authTokens.id });
+	return deleted.length;
 }

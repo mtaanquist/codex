@@ -7,9 +7,26 @@ import type { TokenPrice } from '../../../assistant-cost.ts';
 
 export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 
+// An image sent to the model, as base64 bytes of one of the types both
+// adapters accept (see MODEL_IMAGE_TYPES).
+export type ImagePart = {
+	mediaType: string;
+	data: string;
+	// Pixel size, for the token estimate; the adapters do not send it.
+	width?: number;
+	height?: number;
+};
+
+// The image types every vision endpoint Codex talks to accepts.
+export const MODEL_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
 export type ChatMessage = {
 	role: ChatRole;
 	content: string;
+	// Images riding with a tool result, for a model that can view them. Only
+	// the agent loop sets these, and only when the model is marked as able to
+	// read images; the adapters send them as image content after the text.
+	images?: ImagePart[];
 	// An assistant turn that requests tool calls.
 	toolCalls?: ProviderToolCall[];
 	// A tool-result turn replies to this call id.
@@ -140,6 +157,9 @@ export type SplitProposal = {
 export type StreamEvent =
 	| { type: 'token'; text: string }
 	| { type: 'proposal'; proposal: SplitProposal }
+	// The turn suggested entries for the universe (suggest_entity): how many,
+	// and where the writer accepts them. One frame per turn, after the reply.
+	| { type: 'suggested'; count: number; href: string }
 	// A tool-using turn had to stop reading before the model was done: the
 	// tool-call limit ran out, or the context window filled. The panel shows a
 	// note under the reply so a thin answer is not mistaken for a full one.

@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+	ConflictSaveError,
 	createAutosave,
 	keepaliveFits,
+	RetryConflictError,
 	saveFailure,
 	UnretryableSaveError,
+	worstSaveStatus,
 	type SaveStatus
 } from './autosave';
 
@@ -311,6 +314,116 @@ describe('createAutosave', () => {
 	});
 });
 
+describe('held saves (a conflict showing)', () => {
+	it('waits while held, still counting the edit as unsaved', async () => {
+		const { calls, save } = manualSave();
+		let held = true;
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => held });
+		for (let i = 0; i < 3; i++) {
+			autosave.schedule();
+			vi.advanceTimersByTime(100);
+			await tick();
+		}
+		expect(calls).toHaveLength(0);
+		expect(autosave.isDirty()).toBe(true);
+		// A plain flush waits too; once the hold ends, one save carries it all.
+		await autosave.flush();
+		expect(calls).toHaveLength(0);
+		held = false;
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		expect(calls).toHaveLength(1);
+	});
+
+	it('settle, teardown and the page-hide save send while held', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => true });
+		autosave.schedule();
+		const settling = autosave.settle();
+		await tick();
+		expect(calls).toHaveLength(1);
+		calls[0].resolve();
+		expect(await settling).toBe(true);
+
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		expect(calls).toHaveLength(2);
+		expect(calls[1].keepalive).toBe(true);
+		calls[1].resolve();
+		await tick();
+
+		autosave.schedule();
+		const draining = autosave.teardown();
+		await tick();
+		expect(calls).toHaveLength(3);
+		calls[2].resolve();
+		await draining;
+	});
+
+	it('settle says whether the edit reached the server', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => true });
+		// Refused as a conflict: the server keeps it.
+		autosave.schedule();
+		let settling = autosave.settle();
+		await tick();
+		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		expect(await settling).toBe(true);
+		// Lost on the network: neither saved nor kept.
+		settling = autosave.settle();
+		await tick();
+		calls[1].reject(new Error('offline'));
+		expect(await settling).toBe(false);
+		expect(autosave.isDirty()).toBe(true);
+		// Another refusal of the same text: kept again.
+		settling = autosave.settle();
+		await tick();
+		calls[2].reject(new ConflictSaveError('changed elsewhere'));
+		expect(await settling).toBe(true);
+	});
+
+	it('says why settle could not deliver', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => true });
+		autosave.schedule();
+		let settling = autosave.settle();
+		await tick();
+		calls[0].reject(new Error('offline'));
+		expect(await settling).toBe(false);
+		expect(autosave.notSentReason()).toBe('offline');
+		settling = autosave.settle();
+		await tick();
+		calls[1].reject(new RetryConflictError('no stored version'));
+		expect(await settling).toBe(false);
+		expect(autosave.notSentReason()).toBe('retry');
+		// Too long to store: sending it again would fail the same way.
+		settling = autosave.settle();
+		await tick();
+		calls[2].reject(saveFailure(413));
+		expect(await settling).toBe(false);
+		expect(autosave.notSentReason()).toBe('refused');
+	});
+
+	it('settle also sends an edit made while its save was out', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save, held: () => true });
+		autosave.schedule();
+		const settling = autosave.settle();
+		await tick();
+		expect(calls).toHaveLength(1);
+		// The writer types while the first save is on its way.
+		autosave.schedule();
+		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		await tick();
+		await tick();
+		expect(calls).toHaveLength(2);
+		calls[1].reject(new ConflictSaveError('changed elsewhere'));
+		expect(await settling).toBe(true);
+		expect(calls).toHaveLength(2);
+	});
+});
+
 describe('keepaliveFits', () => {
 	it('accepts a body under the keepalive cap and refuses one over it', () => {
 		expect(keepaliveFits('a'.repeat(1000))).toBe(true);
@@ -321,6 +434,17 @@ describe('keepaliveFits', () => {
 		// 30k three-byte characters is 90 KB on the wire.
 		expect(keepaliveFits('\u2603'.repeat(30_000))).toBe(false);
 	});
+
+	// Every save queue on the page sends its page-hide save in the same task,
+	// and the browser caps their bodies together.
+	it('shares one budget within a task, and frees it after', () => {
+		vi.runAllTimers();
+		expect(keepaliveFits('a'.repeat(40_000))).toBe(true);
+		expect(keepaliveFits('a'.repeat(40_000))).toBe(false);
+		expect(keepaliveFits('a'.repeat(1000))).toBe(true);
+		vi.runAllTimers();
+		expect(keepaliveFits('a'.repeat(40_000))).toBe(true);
+	});
 });
 
 describe('saveFailure', () => {
@@ -329,5 +453,18 @@ describe('saveFailure', () => {
 			expect(saveFailure(status)).toBeInstanceOf(UnretryableSaveError);
 		for (const status of [401, 408, 429, 500, 502, 503])
 			expect(saveFailure(status)).not.toBeInstanceOf(UnretryableSaveError);
+	});
+});
+
+describe('worstSaveStatus', () => {
+	it('lets a failure in one queue show over a success in another', () => {
+		expect(worstSaveStatus('error', 'saved')).toBe('error');
+		expect(worstSaveStatus('saved', 'error')).toBe('error');
+	});
+
+	it('ranks saving over saved and saved over idle', () => {
+		expect(worstSaveStatus('saved', 'saving')).toBe('saving');
+		expect(worstSaveStatus('idle', 'saved')).toBe('saved');
+		expect(worstSaveStatus('idle', 'idle')).toBe('idle');
 	});
 });

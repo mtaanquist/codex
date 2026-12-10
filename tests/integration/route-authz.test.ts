@@ -4,7 +4,9 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { isHttpError } from '@sveltejs/kit';
 import type pg from 'pg';
 import {
+	assets,
 	characters,
+	entityGalleryImages,
 	characterStoryMemberships,
 	entityCategories,
 	entityRelationships,
@@ -13,6 +15,7 @@ import {
 	notes,
 	places,
 	relationTypes,
+	refusedEdits,
 	revisions,
 	sceneMarkers,
 	scenes,
@@ -70,6 +73,8 @@ const sceneMarkersRoute = await import('../../src/routes/api/scenes/[id=uuid]/ma
 const sceneSplitRoute = await import('../../src/routes/api/scenes/[id=uuid]/split/+server');
 const revisionsRoute = await import('../../src/routes/api/revisions/+server');
 const restoreRoute = await import('../../src/routes/api/revisions/[id=uuid]/restore/+server');
+const refusedRestoreRoute =
+	await import('../../src/routes/api/refused-edits/[id=uuid]/restore/+server');
 const notesRoute = await import('../../src/routes/api/notes/+server');
 const noteRoute = await import('../../src/routes/api/notes/[id=uuid]/+server');
 const characterRoute = await import('../../src/routes/api/characters/[id=uuid]/+server');
@@ -87,6 +92,9 @@ const storyEntitiesRoute = await import('../../src/routes/api/stories/[id]/entit
 const proposalRoute = await import('../../src/routes/api/stories/[id]/assistant-proposal/+server');
 const proseReplaceRoute = await import('../../src/routes/api/universes/[id]/prose-replace/+server');
 const cardRoute = await import('../../src/routes/api/entities/[id=uuid]/card/+server');
+const galleryRoute = await import('../../src/routes/api/entities/[id=uuid]/gallery/+server');
+const galleryImageRoute =
+	await import('../../src/routes/api/entities/[id=uuid]/gallery/[imageId=uuid]/+server');
 const reviewRoute = await import('../../src/routes/api/assistant/review/+server');
 const recapRoute = await import('../../src/routes/api/assistant/recap/+server');
 const enrichRoute = await import('../../src/routes/api/assistant/enrich/+server');
@@ -500,6 +508,20 @@ describe('revision routes refuse another user', () => {
 			})
 		);
 	});
+
+	it('POST /api/refused-edits/[id]/restore', async () => {
+		const [kept, planted] = await db
+			.insert(refusedEdits)
+			.values([
+				{ ownerId: A.id, entityType: 'scene', entityId: s.sceneA1.id, bodyMd: 'Typed in A.' },
+				// A row naming B as owner over A's scene restores nothing either.
+				{ ownerId: B.id, entityType: 'scene', entityId: s.sceneA1.id, bodyMd: 'Planted.' }
+			])
+			.returning();
+		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: kept.id } }));
+		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: planted.id } }));
+		await expectAllowed(refusedRestoreRoute.POST, event(A, { params: { id: kept.id } }));
+	});
 });
 
 describe('note routes refuse another user', () => {
@@ -569,6 +591,52 @@ describe('entity routes refuse another user', () => {
 			await expectRefused(cardRoute.GET, event(B, { method: 'GET', params: { id } }));
 			await expectAllowed(cardRoute.GET, event(A, { method: 'GET', params: { id } }));
 		}
+	});
+});
+
+describe('gallery routes refuse another user', () => {
+	async function imageOfA(): Promise<string> {
+		const [asset] = await db
+			.insert(assets)
+			.values({
+				ownerId: A.id,
+				universeId: s.charA1.universeId,
+				kind: 'gallery',
+				filename: 'a.png',
+				contentType: 'image/png',
+				byteSize: 1,
+				storageKey: 'k'
+			})
+			.returning();
+		await db.insert(entityGalleryImages).values({
+			assetId: asset.id,
+			ownerId: A.id,
+			universeId: s.charA1.universeId,
+			entityType: 'character',
+			entityId: s.charA1.id,
+			position: 0
+		});
+		return asset.id;
+	}
+
+	it('GET and PUT /api/entities/[id]/gallery', async () => {
+		const imageId = await imageOfA();
+		const params = { id: s.charA1.id };
+		await expectRefused(galleryRoute.GET, event(B, { method: 'GET', params }));
+		await expectAllowed(galleryRoute.GET, event(A, { method: 'GET', params }));
+		const body = { ids: [imageId] };
+		await expectRefused(galleryRoute.PUT, event(B, { method: 'PUT', params, body }));
+		await expectAllowed(galleryRoute.PUT, event(A, { method: 'PUT', params, body }));
+	});
+
+	it('PATCH and DELETE /api/entities/[id]/gallery/[imageId]', async () => {
+		const imageId = await imageOfA();
+		const params = { id: s.charA1.id, imageId };
+		const body = { caption: 'Mine' };
+		await expectRefused(galleryImageRoute.PATCH, event(B, { method: 'PATCH', params, body }));
+		await expectAllowed(galleryImageRoute.PATCH, event(A, { method: 'PATCH', params, body }));
+		await expectRefused(galleryImageRoute.DELETE, event(B, { method: 'DELETE', params }));
+		await expectAllowed(galleryImageRoute.DELETE, event(A, { method: 'DELETE', params }));
 	});
 });
 

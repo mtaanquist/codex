@@ -37,6 +37,7 @@ import { hashToken } from './tokens.ts';
 import { storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { recordRevision } from './revisions.ts';
+import { recordActivityEvent, type EventActor } from './activity-events.ts';
 import { remapMarkerAnchors } from './markers.ts';
 import {
 	createAnchorMapper,
@@ -410,7 +411,10 @@ export async function openAssistantNote(
 	db: Database,
 	sceneId: string,
 	opening: string,
-	author: MachineAuthor = { assistant: true }
+	author: MachineAuthor = { assistant: true },
+	// Only a note that already has edits linked to it as a pattern note, or
+	// only this note.
+	options: { linkedEdits?: boolean; threadId?: string } = {}
 ): Promise<string | null> {
 	const [row] = await db
 		.select({ id: reviewThreads.id })
@@ -424,7 +428,11 @@ export async function openAssistantNote(
 				isNull(reviewThreads.anchorStart),
 				writtenBy(reviewComments, author),
 				sql`starts_with(${reviewComments.bodyMd}, ${opening})`,
-				IS_OPENING_COMMENT
+				IS_OPENING_COMMENT,
+				options.linkedEdits
+					? sql`exists (select 1 from ${reviewSuggestions} where ${reviewSuggestions.patternThreadId} = ${reviewThreads.id})`
+					: undefined,
+				options.threadId ? eq(reviewThreads.id, options.threadId) : undefined
 			)
 		)
 		.orderBy(asc(reviewThreads.createdAt))
@@ -442,11 +450,14 @@ export async function createThread(
 		anchor: { start: number; end: number } | null;
 		author: ThreadAuthor;
 		body: string;
+		// Characters the caller added to the body on top of what it was given
+		// (a label), which do not count towards the limit.
+		added?: number;
 	}
 ): Promise<{ ok: true; threadId: string } | { ok: false; reason: string }> {
 	const body = input.body.trim();
 	if (!body) return { ok: false, reason: 'Write a comment first.' };
-	if (body.length > MAX_COMMENT_LENGTH) {
+	if (body.length > MAX_COMMENT_LENGTH + (input.added ?? 0)) {
 		return { ok: false, reason: 'That comment is too long.' };
 	}
 	const [scene] = await db
@@ -934,6 +945,8 @@ export async function createSuggestion(
 		followsSuggestionId?: string;
 		// Why the Assistant suggests it, shown to the author.
 		reason?: string;
+		// The writer comment the Assistant's thread answer stages it for.
+		stagedForCommentId?: string;
 		// The text the range was found on, where the caller located it on its
 		// own copy of the scene: refused when the scene no longer has it there.
 		original?: string;
@@ -1070,6 +1083,7 @@ export async function createSuggestion(
 					replacement: input.replacement,
 					patternThreadId: input.patternThreadId ?? null,
 					followsSuggestionId: input.followsSuggestionId ?? null,
+					stagedForCommentId: input.stagedForCommentId ?? null,
 					reason: normaliseReason(input.reason)
 				})
 				.returning({ id: reviewSuggestions.id });
@@ -1131,6 +1145,12 @@ export type SuggestionView = {
 	patternThreadId: string | null;
 	// The edit whose re-read after an accept staged this one, if any.
 	followsId: string | null;
+	// Staged by a thread answer because the writer asked for it, so it joins
+	// a guided pass late, like a follow-up.
+	askedFor?: true;
+	// The writer comment that answer replied to, so an edit staged from an
+	// edit's own discussion can be shown in that discussion.
+	askedIn?: string;
 	// The Assistant's short reason for the change, if it gave one.
 	reason: string | null;
 	// The writer can change their mind: an accepted edit whose landing was
@@ -1262,10 +1282,11 @@ export async function listSuggestions(
 	storyId: string,
 	viewer?: ReviewViewer,
 	mapper: AnchorMapper = createAnchorMapper(WRITER_DIFF_BUDGET),
-	// Only this suggestion, or only the edits of this pattern note. Placing a
-	// suggestion in the scene as it now reads is the costly part, so a caller
-	// that wants a few should not pay for the whole story's.
-	only?: { id: string } | { patternThreadId: string }
+	// Only this suggestion, only the edits of this pattern note, or only the
+	// edits staged for these writer comments. Placing a suggestion in the
+	// scene as it now reads is the costly part, so a caller that wants a few
+	// should not pay for the whole story's.
+	only?: { id: string } | { patternThreadId: string } | { stagedForCommentIds: string[] }
 ): Promise<SuggestionView[]> {
 	const applied = alias(revisions, 'applied_revision');
 	const followed = alias(reviewSuggestions, 'followed_suggestion');
@@ -1299,7 +1320,9 @@ export async function listSuggestions(
 				only &&
 					('id' in only
 						? eq(reviewSuggestions.id, only.id)
-						: eq(reviewSuggestions.patternThreadId, only.patternThreadId))
+						: 'patternThreadId' in only
+							? eq(reviewSuggestions.patternThreadId, only.patternThreadId)
+							: inArray(reviewSuggestions.stagedForCommentId, only.stagedForCommentIds))
 			)
 		)
 		.orderBy(asc(reviewSuggestions.createdAt));
@@ -1432,6 +1455,9 @@ export async function listSuggestions(
 				: {}),
 			patternThreadId: row.suggestion.patternThreadId,
 			followsId: row.suggestion.followsSuggestionId,
+			...(row.suggestion.stagedForCommentId !== null
+				? { askedFor: true as const, askedIn: row.suggestion.stagedForCommentId }
+				: {}),
 			reason: row.suggestion.reason,
 			reopenable:
 				row.suggestion.status === 'accepted'
@@ -1469,6 +1495,9 @@ export type AcceptedPatternEdit = {
 	// The revision the accept (or the latest new wording) recorded, which
 	// tells one accept from the next after an undo and a reopen.
 	appliedRevisionId: string | null;
+	// Staged by the Assistant's thread answer at the writer's request, not by
+	// a pattern pass.
+	askedFor: boolean;
 };
 export async function acceptedPatternEdit(
 	db: Database,
@@ -1506,7 +1535,8 @@ export async function acceptedPatternEdit(
 			row.appliedBody !== null && suggestion.appliedStart !== null
 				? { body: row.appliedBody, start: suggestion.appliedStart }
 				: null,
-		appliedRevisionId: suggestion.appliedRevisionId
+		appliedRevisionId: suggestion.appliedRevisionId,
+		askedFor: suggestion.stagedForCommentId !== null
 	};
 }
 
@@ -2122,6 +2152,27 @@ export async function updateAssistantSuggestion(
 	});
 }
 
+// Who wrote a suggestion, for the activity log, or null for the writer's own.
+async function suggestionActor(
+	db: Database,
+	suggestion: {
+		assistant: boolean;
+		clientName: string | null;
+		clientHost: string | null;
+		reviewerId: string | null;
+	}
+): Promise<EventActor | null> {
+	if (suggestion.assistant) return { actor: 'assistant' };
+	const app = clientAuthorName(suggestion);
+	if (app !== null) return { actor: 'app', actorName: app };
+	if (!suggestion.reviewerId) return null;
+	const [reviewer] = await db
+		.select({ name: reviewers.displayName })
+		.from(reviewers)
+		.where(eq(reviewers.id, suggestion.reviewerId));
+	return { actor: 'reviewer', actorName: reviewer?.name ?? null };
+}
+
 // The author's decision. Rejection only records it; acceptance re-anchors
 // the range against the current text and applies the replacement, recording
 // a revision and leaving the mention index to the caller's enqueue. A
@@ -2298,6 +2349,15 @@ export async function decideSuggestion(
 				.update(reviewSuggestions)
 				.set({ appliedRevisionId: revision.id ?? null, appliedStart: anchor.start })
 				.where(eq(reviewSuggestions.id, suggestionId));
+			const by = await suggestionActor(tx, row.suggestion);
+			if (by) {
+				await recordActivityEvent(tx, {
+					...by,
+					action: 'edited',
+					itemKind: 'scene',
+					itemId: row.scene.id
+				});
+			}
 			return { ok: true, newBody, baseHash: textHash(scene.bodyMd) };
 		}
 	);

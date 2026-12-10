@@ -85,7 +85,8 @@ function capPromptTokens(
 	tools?: ReturnType<typeof reviewerToolSpecs>
 ): number {
 	const user: ChatMessage = { role: 'user', content: task };
-	return ceilingPromptTokens(system ? [persona, system, user] : [persona, user], tools);
+	// No images in a review's opening request, so how they count does not matter.
+	return ceilingPromptTokens(system ? [persona, system, user] : [persona, user], tools, false);
 }
 
 // A reviewer turn is agentic: it reads, stages notes, and answers, resending the

@@ -1,4 +1,5 @@
 import { accountActivity } from '#lib/server/activity-log';
+import { accountEvents } from '#lib/server/activity-events';
 import { requestTimeZone } from '#lib/server/timezone';
 import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
@@ -36,6 +37,7 @@ import { saveLibraryView, savePreferences, userPreferences } from '#lib/server/p
 import { createUserInvite, deleteUserInviteCode, listUserInviteCodes } from '#lib/server/invites';
 import {
 	accountLlmView,
+	chatChosenModels,
 	scopeChosenModels,
 	ASSISTANT_ROLES,
 	type ExtraParams,
@@ -44,6 +46,7 @@ import {
 	CACHE_TTLS,
 	type CacheTtl,
 	type ModelContextMap,
+	type ModelVisionMap,
 	type ModelPricing,
 	type ModelMap,
 	MAX_TOOL_BUDGET,
@@ -310,6 +313,9 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		// Models chosen only on a universe or a story, which need a context
 		// window and a price like the account's own.
 		scopeModels: await scopeChosenModels(db, user.id),
+		// Models picked only for one chat, which can be marked as able to read
+		// images like any other.
+		chatModels: await chatChosenModels(db, user.id),
 		toolCallLimitMax: MAX_TOOL_BUDGET,
 		// Only the Activity page reads it; it pages through ?page=N.
 		activity:
@@ -320,6 +326,11 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 						requestTimeZone(cookies),
 						Number(url.searchParams.get('page')) || 0
 					)
+				: null,
+		// Changes by others, deletes, renames and moves; pages through ?events=N.
+		activityEvents:
+			params.section === 'activity'
+				? await accountEvents(db, user.id, Number(url.searchParams.get('events')) || 0)
 				: null,
 		reviewAreaLimitDefault: DEFAULT_REVIEW_AREA_BUDGET,
 		reviewAreaLimitMin: MIN_REVIEW_AREA_BUDGET,
@@ -979,7 +990,16 @@ export const actions: Actions = {
 					else if (prompt == null || completion == null) unpriced.push(model);
 					else modelPricingManual[model] = { prompt, completion };
 				}
-				return { models, tuning, modelContextManual, modelPricingManual };
+				// Whether a model can read images (vision-<model id>), a checkbox
+				// posted only when edited: on marks it, empty unmarks it.
+				const modelVision: ModelVisionMap = { ...stored.modelVision };
+				for (const field of data.keys()) {
+					if (!field.startsWith('vision-')) continue;
+					const model = field.slice('vision-'.length);
+					if (checkboxField(data, field)) modelVision[model] = true;
+					else delete modelVision[model];
+				}
+				return { models, tuning, modelContextManual, modelPricingManual, modelVision };
 			},
 			// A provider switch that landed after the form was shown cleared the
 			// picks, prices and context windows; this save would put the old
@@ -999,7 +1019,8 @@ export const actions: Actions = {
 			...ASSISTANT_ROLES.map((role) =>
 				resolveRoleModel(models, role, suggestedModel(provider, role))
 			),
-			...(await scopeChosenModels(db, locals.user!.id))
+			...(await scopeChosenModels(db, locals.user!.id)),
+			...(await chatChosenModels(db, locals.user!.id))
 		]);
 		const unfinished = unpriced.filter((model) => onForm.has(model));
 		if (unfinished.length > 0) {

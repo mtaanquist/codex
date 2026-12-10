@@ -1,6 +1,13 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { reviewComments, reviewSuggestions, reviewThreads, scenes, stories } from '../db/schema.ts';
+import {
+	reviewComments,
+	reviewSuggestions,
+	reviewThreads,
+	revisions,
+	scenes,
+	stories
+} from '../db/schema.ts';
 import {
 	addComment,
 	isOwnThread,
@@ -15,7 +22,9 @@ import {
 	buildReviewReplyMessage,
 	editExcerpt,
 	excerptAround,
-	reviewReplyToolNames
+	REPLY_MAX_EDITS,
+	reviewReplyToolNames,
+	stagedEditLines
 } from './prompts/review-reply.ts';
 import { complete, type GatewayDeps, type GatewayRequest } from './gateway.ts';
 import { assistantLayout } from './config.ts';
@@ -136,6 +145,28 @@ export async function prepareReviewReply(
 	// read as part of the transcript but never answered.
 	const asked = thread.comments.filter((c) => c.isOwner).at(-1);
 
+	// The run may stage new edits in the thread's scene when the writer's
+	// comment asks for them (the prompt says so; a guest's request does not
+	// count). Not when someone other than the writer and the Assistant wrote
+	// after it, so the newest words in the prompt are never a guest's. Nor
+	// when an earlier attempt already staged edits for this same question: a
+	// retry cannot stage them twice. Edits staged for an earlier question
+	// whose run then failed do not hold back a newer one; either way the
+	// prompt lists them to be named.
+	const staged = await editsStagedSinceAnswer(db, threadId);
+	const askedAt = asked ? thread.comments.indexOf(asked) : -1;
+	const guestAfter = thread.comments
+		.slice(askedAt + 1)
+		.some((comment) => !comment.isOwner && !comment.isAssistant);
+	const newEdits =
+		asked !== undefined && !guestAfter && !staged.some((e) => e.forCommentId === asked.id);
+	// Staged edits join the note they came from: the note itself, or, for the
+	// discussion under an edit of a pattern note, that note (so they join its
+	// guided pass). The discussion under a standalone edit has no note, and a
+	// resolved note takes no more edits, so those stand on their own.
+	const linked = thread.suggestionId ? (edit?.patternThreadId ?? null) : thread.id;
+	const noteId = threads.some((t) => t.id === linked && t.resolvedAt === null) ? linked : null;
+
 	const [scene] = await db
 		.select({ title: scenes.title, bodyMd: scenes.bodyMd })
 		.from(scenes)
@@ -163,9 +194,12 @@ export async function prepareReviewReply(
 					}
 				: null,
 			...(note ? { note } : {}),
-			// A revision of the pending suggestion writes prose, so it keeps to
-			// the story's language and house style.
-			...(pending
+			...(asked ? { answering: asked.body } : {}),
+			...(newEdits ? { newEdits: { sceneId: thread.sceneId, max: REPLY_MAX_EDITS } } : {}),
+			...(staged.length ? { staged } : {}),
+			// A revision of the pending suggestion or a new edit writes prose, so
+			// it keeps to the story's language and house style.
+			...(pending || newEdits
 				? {
 						language: await storyLanguage(db, storyId, userId),
 						preferences: await storyAssistantPreferences(db, storyId, userId)
@@ -189,7 +223,7 @@ export async function prepareReviewReply(
 		storyId,
 		role: 'reviewer',
 		enableTools: true,
-		toolNames: reviewReplyToolNames(pending !== null),
+		toolNames: reviewReplyToolNames(pending !== null, newEdits),
 		toolScope: {
 			threadId,
 			// update_suggestion reaches only the edit under discussion, offered
@@ -197,7 +231,17 @@ export async function prepareReviewReply(
 			// that again when it runs.
 			suggestionId: thread.suggestionId ?? undefined,
 			...(asked ? { answersCommentId: asked.id } : {}),
-			storyOnly: true
+			storyOnly: true,
+			...(newEdits
+				? {
+						editWindow: { sceneId: thread.sceneId, start: 0, end: Number.MAX_SAFE_INTEGER },
+						maxEdits: REPLY_MAX_EDITS,
+						...(noteId ? { patternThreadId: noteId } : {}),
+						...(staged.length
+							? { stagedForCommentIds: [...new Set(staged.map((e) => e.forCommentId))] }
+							: {})
+					}
+				: {})
 		},
 		messages
 	};
@@ -209,16 +253,18 @@ export type ReviewReplyOutcome =
 	| { outcome: 'capped'; spentUsd: number; spentEstimated?: boolean; revised?: boolean };
 
 // The Assistant's answer in a review thread, run by the worker after the
-// writer wrote there. It only posts in the thread and may revise the edit
-// under discussion while that edit is still pending: whatever the writer
-// decided in the meantime stands. Each answer records the newest writer
+// writer wrote there. It posts in the thread, may revise the edit under
+// discussion while that edit is still pending (whatever the writer decided in
+// the meantime stands), and may stage a few new edits in the thread's scene
+// when the writer asks for them (see prepareReviewReply). Each answer records the newest writer
 // comment of its conversation that the run read, and a run whose newest
 // writer comment is already answered ('answered') posts nothing: a retry
 // after an attempt that answered, or a follow-up queued for a question the
 // running answer had already read. 'missing': the story, thread or edit is
 // gone, or no longer the writer's. 'capped': the spend cap held a request
-// back before anything was posted. 'nothing': the turn ended with no reply
-// and no prose; 'too_long': its prose was longer than a comment may be. For
+// back before anything was posted. 'nothing': the turn ended with no reply,
+// no prose and no edits staged for the question (staged edits are listed as
+// the answer); 'too_long': its prose was longer than a comment may be. For
 // these three, revised says the edit's wording changed first.
 export async function answerReviewThread(
 	db: Database,
@@ -253,6 +299,22 @@ export async function answerReviewThread(
 	}
 	const answers = turn.toolScope?.answersCommentId;
 	if (!answers) return { outcome: 'answered' };
+	// Edits staged for the questions not yet answered (this run's or an
+	// earlier attempt's) are announced even when the run could not write its
+	// own answer: as the answer, in place of nothing, of prose too long to
+	// post, or of what the spend cap held back.
+	const announceStaged = async () => {
+		const edits = await editsStagedSinceAnswer(db, threadId);
+		if (edits.length === 0) return null;
+		const posted = await addComment(db, {
+			storyId,
+			threadId,
+			author: { assistant: true },
+			body: stagedEditsAnswer(edits),
+			answersCommentId: answers
+		});
+		return { outcome: posted.ok ? ('replied' as const) : ('missing' as const) };
+	};
 	// Whether this run's question has an answer: the run's own reply_in_thread
 	// call records it.
 	const answered = async () => {
@@ -276,11 +338,13 @@ export async function answerReviewThread(
 		...(meter.spentEstimated ? { spentEstimated: true } : {}),
 		...(revised ? { revised: true } : {})
 	});
-	if (meter.capReached) return capped();
 	// Whether the edit was reworded for this question, also by an earlier
 	// attempt of the job: a revision records the comment it answers.
 	const editId = turn.toolScope?.suggestionId;
 	const revised = async () => (editId ? (await revisedFor(db, editId)) === answers : false);
+	// A retry that starts at the cap still announces what an earlier attempt
+	// staged.
+	if (meter.capReached) return (await announceStaged()) ?? capped(await revised());
 	let content: string;
 	try {
 		content = await complete(db, { ...turn, meter, signal: input.signal }, deps);
@@ -288,7 +352,7 @@ export async function answerReviewThread(
 		if (err instanceof SpendCapError) {
 			// An answer posted before the cap held the next request back stands.
 			if (await answered()) return { outcome: 'replied' };
-			return capped(await revised());
+			return (await announceStaged()) ?? capped(await revised());
 		}
 		throw err;
 	} finally {
@@ -300,8 +364,10 @@ export async function answerReviewThread(
 	// The writer asked a question and must hear back in the thread: if the turn
 	// ended in prose without a reply_in_thread call, that prose is the reply.
 	const body = content.trim();
-	if (!body) return await unanswered('nothing');
-	if (body.length > MAX_COMMENT_LENGTH) return await unanswered('too_long');
+	if (!body) return (await announceStaged()) ?? (await unanswered('nothing'));
+	if (body.length > MAX_COMMENT_LENGTH) {
+		return (await announceStaged()) ?? (await unanswered('too_long'));
+	}
 	const staged = await addComment(db, {
 		storyId,
 		threadId,
@@ -310,6 +376,86 @@ export async function answerReviewThread(
 		answersCommentId: answers
 	});
 	return { outcome: staged.ok ? 'replied' : 'missing' };
+}
+
+export type StagedEdit = {
+	original: string;
+	replacement: string;
+	status: 'pending' | 'accepted' | 'rejected';
+	// The writer comment the edit was staged for.
+	forCommentId: string;
+};
+
+// The edits the Assistant staged for the writer's comments it has not yet
+// answered (the questions a run answers), oldest first, with the words each
+// replaces as they were when it was staged and what the writer has done with
+// it since. An answer covers the comment it records and every comment before
+// that one, so a question asked while an earlier answer was being written
+// stays open even though that answer lands after it.
+async function editsStagedSinceAnswer(db: Database, threadId: string): Promise<StagedEdit[]> {
+	const comments = await db
+		.select({
+			id: reviewComments.id,
+			assistant: reviewComments.assistant,
+			authorUserId: reviewComments.authorUserId,
+			answersCommentId: reviewComments.answersCommentId
+		})
+		.from(reviewComments)
+		.where(eq(reviewComments.threadId, threadId))
+		.orderBy(asc(reviewComments.createdAt), asc(reviewComments.id));
+	const position = new Map(comments.map((comment, index) => [comment.id, index]));
+	// An Assistant comment that records no question (the opening of a note)
+	// covers what came before it.
+	const answeredUpTo = Math.max(
+		-1,
+		...comments.map((comment, index) =>
+			!comment.assistant
+				? -1
+				: comment.answersCommentId
+					? (position.get(comment.answersCommentId) ?? index)
+					: index
+		)
+	);
+	const questions = comments
+		.slice(answeredUpTo + 1)
+		.filter((comment) => comment.authorUserId !== null)
+		.map((comment) => comment.id);
+	if (questions.length === 0) return [];
+	const rows = await db
+		.select({
+			bodyMd: revisions.bodyMd,
+			start: reviewSuggestions.rangeStart,
+			end: reviewSuggestions.rangeEnd,
+			replacement: reviewSuggestions.replacement,
+			status: reviewSuggestions.status,
+			forCommentId: reviewSuggestions.stagedForCommentId
+		})
+		.from(reviewSuggestions)
+		.innerJoin(reviewThreads, eq(reviewThreads.id, threadId))
+		.innerJoin(revisions, eq(revisions.id, reviewSuggestions.baseRevisionId))
+		.where(
+			and(
+				eq(reviewSuggestions.sceneId, reviewThreads.sceneId),
+				inArray(reviewSuggestions.stagedForCommentId, questions),
+				eq(reviewSuggestions.assistant, true)
+			)
+		)
+		.orderBy(asc(reviewSuggestions.createdAt), asc(reviewSuggestions.id));
+	return rows.map((row) => ({
+		original: row.bodyMd.slice(row.start, row.end),
+		replacement: row.replacement,
+		status: row.status,
+		// Never null: the query matches on it.
+		forCommentId: row.forCommentId!
+	}));
+}
+
+function stagedEditsAnswer(edits: StagedEdit[]): string {
+	const heading =
+		edits.length === 1
+			? 'I staged a suggested edit for you:'
+			: `I staged ${edits.length} suggested edits for you:`;
+	return [heading, ...stagedEditLines(edits)].join('\n');
 }
 
 async function revisedFor(db: Database, id: string): Promise<string | null> {

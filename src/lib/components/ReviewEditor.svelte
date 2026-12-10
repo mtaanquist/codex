@@ -6,7 +6,8 @@
 	import ReviewMarginRail from './ReviewMarginRail.svelte';
 	import ReviewSelectionToolbar from './ReviewSelectionToolbar.svelte';
 	import EditorToolbar from './EditorToolbar.svelte';
-	import SceneConflictBanner from './SceneConflictBanner.svelte';
+	import ConflictBanner from './ConflictBanner.svelte';
+	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { ViewItem } from './ViewMenu.svelte';
 	import {
 		commandMarkerExtensions,
@@ -25,7 +26,7 @@
 		setReviewMarksOn,
 		type ReviewMarksHandle
 	} from '#lib/editor-review-marks';
-	import { createAutosave, type SaveStatus } from '#lib/autosave';
+	import { createAutosave, type NotSent, type SaveStatus } from '#lib/autosave';
 	import { createSceneSaver, MAX_BASE_HASHES, type SceneConflict } from '#lib/scene-saver';
 	import { textHash } from '#lib/text-hash';
 	import { showsText, storedOffset, toLf } from '#lib/line-endings';
@@ -136,6 +137,8 @@
 
 	// Set when a save was refused because the scene changed elsewhere.
 	let conflict = $state<SceneConflict | null>(null);
+	// Set when edits typed since a refusal could not be sent (offline).
+	let notSent = $state<NotSent>(false);
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
 	// The texts of the latest saves, by fingerprint, so a change the server made
@@ -150,6 +153,8 @@
 	}
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
+		// Each save would only be refused again until the writer chooses.
+		held: () => conflict !== null,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
 			if (!view) return;
@@ -158,25 +163,60 @@
 			// and the endpoint leaves the stored anchors untouched when it is
 			// absent.
 			sent(body);
-			await saver.save({ keepalive, title: scene.title, bodyMd: body });
+			// No title: the review centre does not edit it, and the stored one
+			// may have been renamed since this page loaded.
+			await saver.save({ keepalive, bodyMd: body });
 			// What we just persisted is now the server's truth, so the external
 			// sync below does not mistake it for someone else's change.
 			settle(body);
 		}
 	});
 
-	// Swap in the newer text; the edits made here since are dropped.
-	function loadNewer() {
-		if (!view || !conflict || paused) return;
-		const newer = conflict.bodyMd;
-		saver.adopt(newer);
-		settle(newer);
-		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: newer } });
+	// The writer's own text, held after they loaded the newer version.
+	let kept = $state<string | null>(null);
+
+	// Swap in the newer text. The edits made here are held, to put back; the
+	// server kept them when it refused them (refused-edits, shown in History).
+	let settling = false;
+	async function loadNewer() {
+		if (!view || !conflict || paused || settling) return;
+		settling = true;
+		try {
+			// Edits typed since the refusal go out first: refused, the server
+			// keeps them with this window's other refused versions (shown in
+			// History). If they could not be sent, nothing is loaded.
+			const delivered = await autosave.settle();
+			if (!view || !conflict || paused) return;
+			notSent = delivered ? false : autosave.notSentReason();
+			if (!delivered) return;
+			// A second conflict must not replace the writer's own version with
+			// the newer one shown since.
+			kept ??= view.state.doc.toString();
+			const newer = conflict.bodyMd;
+			saver.adopt(newer);
+			settle(newer);
+			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: newer } });
+			// What is shown now is what the server holds: nothing to save.
+			autosave.discard();
+		} finally {
+			settling = false;
+		}
+	}
+
+	// The held text replaces the newer one, which stays in History.
+	function putBack() {
+		if (!view || kept === null || paused) return;
+		const mine = kept;
+		kept = null;
+		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: mine } });
+		saver.keepMine();
+		autosave.schedule();
 		void autosave.flush();
 	}
 
 	function keepMine() {
 		if (!conflict || paused) return;
+		notSent = false;
 		heldBodies.add(textHash(conflict.bodyMd));
 		saver.keepMine(conflict.bodyMd);
 		void autosave.flush();
@@ -186,6 +226,11 @@
 	const scheduleSave = () => {
 		if (!syncingFromServer) autosave.schedule();
 	};
+	guardConflictLeaving(
+		'scene',
+		() => (conflict ? 'conflict' : kept !== null ? 'kept' : null),
+		autosave
+	);
 
 	// Same contract as SceneEditor's, so the page can land pending saves before
 	// an action that reads the stored text.
@@ -609,7 +654,9 @@
 	<div class="editor-scroll review-scroll">
 		<div class="review-doc" bind:this={docEl}>
 			{#if conflict}
-				<SceneConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} />
+				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} {paused} />
+			{:else if kept !== null}
+				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
 			{/if}
 			<ReviewSceneHead
 				{chapterTitle}

@@ -4,6 +4,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { isUuid } from '#lib/slug';
 import { effectiveAssetConfig } from '#lib/server/assets';
+import { galleryOf } from '#lib/server/entity-gallery';
 import {
 	chapters,
 	characterStoryNotes,
@@ -13,7 +14,8 @@ import {
 	scenes
 } from '#lib/server/db/schema';
 import { ownedStory } from '#lib/server/story-access';
-import { listStoryNotes } from '#lib/server/notes';
+import { listStoryNotes, listUniverseNotes } from '#lib/server/notes';
+import { countProposals } from '#lib/server/proposals';
 import { readingPageRef } from '#lib/server/publish';
 import { planActions } from '#lib/server/plan-actions';
 import {
@@ -22,12 +24,13 @@ import {
 	storyEntityLists,
 	type MembershipStatus
 } from '#lib/server/membership';
+import { listRevisions, type RevisionRow } from '#lib/server/revisions';
 import {
-	getRevision,
-	listRevisions,
-	type RevisionEntityType,
-	type RevisionRow
-} from '#lib/server/revisions';
+	listRefusedEdits,
+	type RefusedEditRow,
+	type RefusedEntityType
+} from '#lib/server/refused-edits';
+import { getHistoryEntry } from '#lib/server/refused-edit-restore';
 import {
 	entityAppearances,
 	entityMentionCount,
@@ -199,17 +202,29 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
 	// The open item's timeline, and the previewed revision if the URL
 	// names one. Selection above already enforced ownership.
-	const revisionTarget: { type: RevisionEntityType; id: string } | null = selected
+	const revisionTarget: { type: RefusedEntityType; id: string } | null = selected
 		? { type: selectedKind === 'lore' ? 'lore_entry' : selectedKind, id: selected.id }
 		: null;
 	let revisionRows: RevisionRow[] = [];
+	let refusedRows: RefusedEditRow[] = [];
 	let revisionPreview = null;
 	if (revisionTarget) {
 		revisionRows = await listRevisions(db, revisionTarget.type, revisionTarget.id);
+		refusedRows = await listRefusedEdits(
+			db,
+			locals.user!.id,
+			revisionTarget.type,
+			revisionTarget.id
+		);
 		const revisionId = url.searchParams.get('revision');
 		if (revisionId && isUuid(revisionId)) {
-			revisionPreview =
-				(await getRevision(db, revisionId, revisionTarget.type, revisionTarget.id)) ?? null;
+			revisionPreview = await getHistoryEntry(
+				db,
+				locals.user!.id,
+				revisionId,
+				revisionTarget.type,
+				revisionTarget.id
+			);
 		}
 	}
 
@@ -218,11 +233,17 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		universe,
 		reading: await readingPageRef(db, story.id),
 		...lists,
-		// The right pane's Notes panel, the way into the Notes page.
+		// The right pane's Notes panel, the way into the Notes pages: this
+		// story's notes and the universe's own, listed apart.
 		storyNotes: await listStoryNotes(db, story.id, locals.user!.id),
+		universeNotes: await listUniverseNotes(db, universe.id, locals.user!.id),
+		// What waits in the universe's Suggestions, shown in the sidebar.
+		waiting: (await countProposals(db, locals.user!.id, universe.id)).get(universe.id) ?? 0,
 		selected,
 		selectedKind,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
+		// Selection above already enforced ownership.
+		gallery: selected ? await galleryOf(db, selected.id) : [],
 		storyNotesMd,
 		appearsIn,
 		mentionTotal,
@@ -234,6 +255,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		todoCounts,
 		revisionTarget,
 		revisionRows,
+		refusedRows,
 		revisionPreview,
 		assistantEnabled: assistant.surfacesEnabled,
 		assistant,

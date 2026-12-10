@@ -21,6 +21,7 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 let pool: pg.Pool;
 let db: Database;
+let ownerId: string;
 let universeId: string;
 let storyId: string;
 let otherStoryId: string;
@@ -46,6 +47,7 @@ beforeEach(async () => {
 		.insert(universes)
 		.values({ ownerId: owner.id, name: 'U' })
 		.returning();
+	ownerId = owner.id;
 	universeId = universe.id;
 	const [story] = await db
 		.insert(stories)
@@ -94,7 +96,7 @@ afterAll(async () => {
 
 describe('loadStoryLive', () => {
 	it('reads the counts, history and mentions a save changes', async () => {
-		const live = await loadStoryLive(db, { storyId, universeId, sceneId });
+		const live = await loadStoryLive(db, { storyId, universeId, sceneId, ownerId });
 		expect(live.scenes).toEqual([expect.objectContaining({ id: sceneId, wordCount: 6 })]);
 		expect(live.storySiblings.find((s) => s.id === storyId)?.words).toBe(6);
 		expect(live.sceneRevisions).toHaveLength(1);
@@ -123,7 +125,7 @@ describe('loadStoryLive', () => {
 			{ storyId, chapterId: rows[3].id, globalPosition: 4, bodyMd: 'Gone.', deletedAt: new Date() },
 			{ storyId, chapterId: rows[4].id, globalPosition: 5, bodyMd: 'Now.' }
 		]);
-		const live = await loadStoryLive(db, { storyId, universeId, sceneId: null });
+		const live = await loadStoryLive(db, { storyId, universeId, sceneId: null, ownerId });
 		expect(live.storySiblings.find((s) => s.id === storyId)?.chapters).toBe(1);
 		expect(live.storySiblings.find((s) => s.id === otherStoryId)?.chapters).toBe(0);
 		// The home page reads the same helper.
@@ -134,7 +136,7 @@ describe('loadStoryLive', () => {
 	});
 
 	it('leaves the scene parts empty without an open scene', async () => {
-		const live = await loadStoryLive(db, { storyId, universeId, sceneId: null });
+		const live = await loadStoryLive(db, { storyId, universeId, sceneId: null, ownerId });
 		expect(live.sceneRevisions).toEqual([]);
 		expect(live.inScene).toEqual([]);
 	});

@@ -8,7 +8,8 @@ Connected apps is missing when the person who runs your Codex has turned it off.
 If you run the site, an Administration group links to Site admin.
 
 Most settings save on their own: a choice saves as soon as you make it, and a
-text field saves when you leave it. A "Saved." note confirms each save. If a
+text field saves when you leave it. The note says "Saving..." while a change
+is on its way and "Saved." once it is stored. If a
 save fails, for example because you lost your connection, a note says your
 change was not saved; what you typed stays in the field, and leaving a field
 again tries the save once more. If you follow a link while a change is still
@@ -100,7 +101,8 @@ contacts a model on its own.
   create one. The base URL fills in by itself for these. Leave the key blank to
   keep the one already saved. Changing the provider clears the saved key, the
   models picked for each role, the models chosen for your universes and
-  stories, any prices you typed, and any extra request settings (including
+  stories, the models picked for single chats (also in the trash), any prices you typed, the models you marked as able to read
+  images, and any extra request settings (including
   those in a role's Tune window), and asks first when there is something to
   clear. Save or discard your other changes on Endpoint and Models per role
   first; the page asks you to. The rest of the section, and Models per role,
@@ -111,7 +113,8 @@ contacts a model on its own.
   address and the message shows the one you typed, so you can copy it and
   enter it again once you have saved or discarded. Any change of address clears
   its key, even only a new port or a switch between http and https; the prices
-  you typed are cleared only when the server's name changes. Either change
+  you typed and the "Can read images" ticks are cleared only when the server's
+  name changes. Either change
   asks first when there is something to clear. If you switch from a custom
   endpoint to a provider and back without leaving the page, the custom base
   URL you had is filled in again.
@@ -208,6 +211,17 @@ contacts a model on its own.
   under Models per role to save prices, context windows and model picks. If
   you switch provider, or move a custom endpoint to another server, the prices
   you typed are cleared, so enter them again.
+- **Can read images**: tick this beside a model that accepts pictures (most
+  recent Claude, GPT and Gemini models do; many models you run yourself do
+  not). The Assistant is then shown the images in your entries' galleries when
+  it looks at one. With the box clear, it reads each image's caption and
+  description instead. Some servers that run models themselves (Mistral
+  models, for example) turn down a picture in the middle of a conversation; if
+  that happens, the Assistant goes on with the caption and description. The
+  list holds every model you use, also one picked only for a universe, a
+  story or a single chat. If you
+  switch provider, or move a custom endpoint to another server, these ticks
+  are cleared, so tick them again for the new models.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
   text it was sent a short while ago, such as your story notes going out again
   with each message. Normally it remembers that text for 5 minutes. Choose 1
@@ -354,8 +368,9 @@ The other settings for a kind of work (reply length, temperature, thinking),
 prices and context windows stay the ones on this page. A model you choose for a
 universe or story gets its own "Context window" and "Prices" boxes above, so you
 can fill them in when your endpoint does not report them. If you switch provider,
-the choices on your universes and stories are cleared along with your account's,
-since they name the old provider's models.
+the choices on your universes and stories, and the models picked for single
+chats, are cleared along with your account's, since they name the old provider's
+models.
 
 ### Embeddings
 
@@ -796,17 +811,46 @@ with a "use my account setting" option.
 
 ## Activity
 
-Activity lists what you changed in the last 30 days, newest day first. Each
-row is a scene, note, character, place, or lore entry whose word count changed
-that day, with the story or universe it belongs to and how many words it gained
-or lost over the day. The first time an item is saved, such as an imported
-scene you edit for the first time, the row shows its word count instead. Select
-a name to open it; its History tab has every saved version. Scenes you moved to
-the trash, items you deleted, and items in a story or universe you moved to the
-trash are left out. Days follow your device's time zone. Saves a minute or two
-apart are kept as one version, so a save just before midnight can count toward
-the next day. Splitting a scene shows as words removed from it and a first save
-of the new scene, and merging shows as words added to the scene you keep.
+Activity has two lists.
+
+**Changes and moves** lists, newest first, what happened to your work in the
+last 90 days besides your own typing:
+
+- A change someone else made that you accepted: an edit from the Assistant, a
+  connected app, or a reviewer; a draft from the Assistant or an app that you
+  kept; an entry you added from a suggestion; a scene split you confirmed; or a
+  suggestion from the Assistant you added to a character, place, or lore entry.
+  The row names who made the change: the Assistant, the app, or the reviewer.
+  Several edits from the same source to the same item, each within 10 minutes
+  of the last, share one row that says how many you accepted.
+- What you deleted, moved to the trash, restored from the trash, deleted for
+  good, merged, renamed, or moved: scenes, chapters, notes, stories, series, and
+  universes, and renames of characters, places, and lore entries. A rename shows
+  the old name. A move shows where the item went: another chapter, its new
+  place in a chapter, the story's list of chapters, or a series, or that a
+  story left its series. Giving an untitled chapter a role, such as Prologue,
+  shows as a rename. Giving an untitled scene or note its first title does not.
+  A merged scene names the scene it was merged into.
+  Renaming an item several times within a few minutes shows as one rename.
+
+Each row shows the item's name as it was then, the story or universe it was in,
+and when it happened. Select a name to open the item, if it is still there. The
+list never holds any of your text, and only you can see it.
+
+**Your writing** lists what you changed in the last 30 days, newest day first.
+Each row is a scene, note, character, place, or lore entry whose word count
+changed that day, with the story or universe it belongs to and how many words it
+gained or lost over the day. The first time an item is saved, such as an
+imported scene you edit for the first time, the row shows its word count
+instead. Select a name to open it; its History tab has every saved version.
+Scenes you moved to the trash, items you deleted, and items in a story or
+universe you moved to the trash are left out. Days follow your device's time
+zone. Saves a minute or two apart are kept as one version, so a save just before
+midnight can count toward the next day. Splitting a scene shows as words removed
+from it and a first save of the new scene, and merging shows as words added to
+the scene you keep.
+
+Each list has its own Newer and Older buttons.
 
 ## Usage
 
@@ -937,9 +981,9 @@ holds the older text with the image in it.
 
 After you delete a story for good, the next daily check starts those 30 days
 for the images only that story used, including its cover. An image another
-story still shows is kept. Deleting a universe for good starts those 30 days at once for
-every image in it. The daily check then deletes each one that is still unused
-30 days later and was added more than 30 days ago. An image a story in another
+story still shows is kept. Deleting a universe for good starts those 30 days at
+once for every image in it. The daily check then deletes each one that is still
+unused 30 days later and was added more than 30 days ago. An image a story in another
 universe still shows is kept. Moving a story or universe to the trash is not
 enough; its images are kept until the trash is emptied.
 
@@ -947,10 +991,11 @@ enough; its images are kept until the trash is emptied.
 
 The Security section has two ways to take your work with you. Export prepares a
 single zip of everything you own: every universe, story, scene, entity, note,
-and uploaded image, all as markdown. It is built in the background and appears
-ready to download a moment later (a bell notification tells you when). Review
-comments are in the zip. Suggested edits that are still waiting are not, nor
-are suggested entries, proposed scene splits, drafts you have not kept, or saved
-audio from listening with a voice service. Delete
-removes your account and everything in it. See
-[keeping your account secure](/docs/security) for both.
+and uploaded image, gallery images included, all as markdown. It is built in
+the background and appears ready to download a moment later (a bell
+notification tells you when). Review comments are in the zip. Suggested edits
+that are still waiting are not, nor are suggested entries, proposed scene
+splits, drafts you have not kept, versions kept in History because they changed
+in another window and were not saved, your activity log, or saved audio from
+listening with a voice service. Delete removes your account and everything in
+it. See [keeping your account secure](/docs/security) for both.

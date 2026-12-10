@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	endsSelectionIn,
 	followUpWithDraft,
 	replyFailure,
 	REPLY_NOT_SENT,
@@ -25,6 +26,7 @@ import {
 	patternEdits,
 	patternQueue,
 	pendingPatternCounts,
+	stagedInDiscussions,
 	closedFollowUpNote,
 	reconcilePassDone,
 	type MarkSuggestion,
@@ -344,6 +346,60 @@ describe('isWholeSceneNote', () => {
 	});
 });
 
+describe('stagedInDiscussions (#2437)', () => {
+	const edit = (id: string, askedIn?: string, createdAt = '2026-12-10T10:00:00Z') => ({
+		id,
+		createdAt,
+		...(askedIn ? { askedIn } : {})
+	});
+	const thread = (...ids: string[]) => ({ comments: ids.map((id) => ({ id })) });
+
+	it('groups edits under the edit whose discussion asked for them, oldest first', () => {
+		const staged = stagedInDiscussions(
+			[
+				edit('parent'),
+				edit('later', 'q2', '2026-12-10T10:05:00Z'),
+				edit('first', 'q1', '2026-12-10T10:01:00Z'),
+				edit('elsewhere', 'note-comment'),
+				edit('plain')
+			],
+			new Map([['parent', thread('q1', 'answer', 'q2')]])
+		);
+		expect([...staged.keys()]).toEqual(['parent']);
+		expect(staged.get('parent')!.map((s) => s.id)).toEqual(['first', 'later']);
+	});
+
+	it('leaves an edit alone when the discussed edit is not in the list', () => {
+		const staged = stagedInDiscussions([edit('child', 'q1')], new Map([['parent', thread('q1')]]));
+		expect(staged.size).toBe(0);
+	});
+
+	// Under an edit of a pattern note the new edits join the note too, and still
+	// show under the edit whose discussion asked for them.
+	it('groups edits under an edit of a pattern note the same way', () => {
+		const staged = stagedInDiscussions(
+			[
+				{ ...edit('pass-edit'), patternThreadId: 'note' },
+				{ ...edit('asked', 'q1'), patternThreadId: 'note' }
+			],
+			new Map([['pass-edit', thread('q1')]])
+		);
+		expect(staged.get('pass-edit')!.map((s) => s.id)).toEqual(['asked']);
+	});
+
+	it('nests a chain: an edit staged from a staged edit discussion', () => {
+		const staged = stagedInDiscussions(
+			[edit('a'), edit('b', 'qa'), edit('c', 'qb')],
+			new Map([
+				['a', thread('qa')],
+				['b', thread('qb')]
+			])
+		);
+		expect(staged.get('a')!.map((s) => s.id)).toEqual(['b']);
+		expect(staged.get('b')!.map((s) => s.id)).toEqual(['c']);
+	});
+});
+
 describe('the guided pass over a pattern note', () => {
 	const edit = (
 		id: string,
@@ -353,6 +409,7 @@ describe('the guided pass over a pattern note', () => {
 			patternThreadId: string | null;
 			status: string;
 			followsId: string | null;
+			askedFor: boolean;
 			createdAt: string;
 			position: number | null;
 		}> = {}
@@ -423,6 +480,20 @@ describe('the guided pass over a pattern note', () => {
 			['s1']
 		);
 		expect(edits.map((s) => s.id)).toEqual(['first', 'deleted', 'late']);
+	});
+
+	it("puts edits the writer asked for after the note's own edits, with the follow-ups", () => {
+		const queue = patternQueue(
+			[
+				edit('asked', 's1', 0, { askedFor: true, createdAt: '2026-11-20T10:02:00Z' }),
+				edit('late', 's2', 40),
+				edit('follow', 's2', 99, { followsId: 'b', createdAt: '2026-11-20T10:01:00Z' }),
+				edit('first', 's1', 10)
+			],
+			'note',
+			['s1', 's2']
+		);
+		expect(queue.map((s) => s.id)).toEqual(['first', 'late', 'follow', 'asked']);
 	});
 
 	it("puts follow-ups after the note's own edits, oldest first", () => {
@@ -623,5 +694,33 @@ describe('followUpWithDraft (#2389)', () => {
 		);
 		expect(followUpWithDraft('a', edits, new Map([['c', { text: 'x', from: 'y' }]]))).toBe(false);
 		expect(followUpWithDraft('b', edits, new Map([['b', { text: 'x', from: 'y' }]]))).toBe(false);
+	});
+});
+
+describe('endsSelectionIn', () => {
+	const inside = { id: 'inside' } as unknown as Node;
+	const outside = { id: 'outside' } as unknown as Node;
+	const card = { contains: (node: Node | null) => node === inside };
+
+	it('is false with no selection or a collapsed one', () => {
+		expect(endsSelectionIn(null, card)).toBe(false);
+		expect(
+			endsSelectionIn({ isCollapsed: true, anchorNode: inside, focusNode: inside }, card)
+		).toBe(false);
+	});
+
+	it('is true when the selected text starts or ends inside the card', () => {
+		expect(
+			endsSelectionIn({ isCollapsed: false, anchorNode: inside, focusNode: inside }, card)
+		).toBe(true);
+		expect(
+			endsSelectionIn({ isCollapsed: false, anchorNode: outside, focusNode: inside }, card)
+		).toBe(true);
+	});
+
+	it('is false for a selection elsewhere on the page', () => {
+		expect(
+			endsSelectionIn({ isCollapsed: false, anchorNode: outside, focusNode: outside }, card)
+		).toBe(false);
 	});
 });

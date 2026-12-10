@@ -20,7 +20,7 @@ import {
 	uuid
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
-import type { EntityDetail, EntitySnapshot } from '../../entity-snapshot.ts';
+import type { EntityDetail, EntitySnapshot, RefusedEntityFields } from '../../entity-snapshot.ts';
 import type { DraftContent } from '../../drafts.ts';
 import type { ChatAttachment, ChatModelSettings } from '../../assistant-chat.ts';
 import type { TokenPrice } from '../../assistant-cost.ts';
@@ -28,6 +28,7 @@ import { randomCoverColor } from '../../entity-color.ts';
 import { NOTIFICATION_KINDS, type NotificationPayload } from '../../notifications.ts';
 import { SCENE_STATUSES } from '../../scene-status.ts';
 import { CHAPTER_ROLES } from '../../chapter-role.ts';
+import { ACTIVITY_ACTIONS, ACTIVITY_ACTORS, ACTIVITY_ITEM_KINDS } from '../../activity-log.ts';
 
 // Case-insensitive text, used for the public handle. The citext extension is
 // created in the first migration.
@@ -189,7 +190,11 @@ export const sessions = pgTable(
 		// Set on sign-out or 'log out everywhere'.
 		revokedAt: timestamp('revoked_at', { withTimezone: true }),
 		userAgent: text('user_agent'),
-		ip: inet('ip')
+		ip: inet('ip'),
+		// The issuer of the OpenID Connect provider this session signed in
+		// through, or null for any other sign-in. Signing out sends only these
+		// sessions to the provider's sign-out page (OIDC_PROVIDER_LOGOUT).
+		providerIssuer: text('provider_issuer')
 	},
 	(table) => [index('sessions_user_idx').on(table.userId)]
 );
@@ -676,6 +681,10 @@ export const characters = pgTable(
 		arcSummaryStories: uuid('arc_summary_stories').array(),
 		// Original card data if imported (SillyTavern etc).
 		importedFrom: jsonb('imported_from'),
+		// The editor copy that saved last and its save's number (see save-order),
+		// as on scenes.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -799,6 +808,10 @@ export const loreEntries = pgTable(
 		// entity). A later pass reads the entity again only when the request it
 		// would send hashes differently.
 		assistantEnrichedInput: text('assistant_enriched_input'),
+		// The editor copy that saved last and its save's number (see save-order),
+		// as on scenes.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -872,6 +885,10 @@ export const places = pgTable(
 		// entity). A later pass reads the entity again only when the request it
 		// would send hashes differently.
 		assistantEnrichedInput: text('assistant_enriched_input'),
+		// The editor copy that saved last and its save's number (see save-order),
+		// as on scenes.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -1104,6 +1121,74 @@ export const revisions = pgTable(
 	]
 );
 
+// The account activity log's events (#2227): a change to the writer's work
+// made by someone else and accepted by the writer (the Assistant, a connected
+// app, a reviewer), and every delete, rename and move of an item. Each row is
+// written in the transaction of the change it records, so the two commit
+// together. No prose is kept: the item's id and kind, its titles at the time,
+// and who did it. item_id has no foreign key, as the item may be gone. Rows
+// older than ACTIVITY_EVENT_DAYS are swept daily by the worker.
+export const activityEvents = pgTable(
+	'activity_events',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		actor: text('actor', { enum: ACTIVITY_ACTORS }).notNull(),
+		// The app's or the reviewer's name at the time; null for the writer and
+		// the Assistant.
+		actorName: text('actor_name'),
+		action: text('action', { enum: ACTIVITY_ACTIONS }).notNull(),
+		itemKind: text('item_kind', { enum: ACTIVITY_ITEM_KINDS }).notNull(),
+		itemId: uuid('item_id').notNull(),
+		title: text('title'),
+		// A rename's old title.
+		previousTitle: text('previous_title'),
+		// Where a move put the item (a chapter, a series).
+		destination: text('destination'),
+		// The story or universe the item was in.
+		context: text('context'),
+		createdAt: timestamp('created_at', { withTimezone: true })
+			.notNull()
+			.default(sql`clock_timestamp()`)
+	},
+	(table) => [index('activity_events_owner_idx').on(table.ownerId, table.createdAt.desc())]
+);
+
+// Edits a save refused because the item changed in another window or on
+// another device (see refused-edits.ts). Kept apart from revisions, which
+// hold only text the item really had, so the writer can still read and
+// restore what they typed. Pruned after REFUSED_EDIT_DAYS.
+export const refusedEdits = pgTable(
+	'refused_edits',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		entityType: text('entity_type', {
+			enum: ['scene', 'character', 'place', 'lore_entry', 'note']
+		}).notNull(),
+		entityId: uuid('entity_id').notNull(),
+		bodyMd: text('body_md').notNull(),
+		// A note's title as typed (null for none). A scene's when the save sent
+		// one: null when it sent none, '' when it cleared the title. Null for
+		// entities.
+		title: text('title'),
+		// An entity's other fields as typed (see RefusedEntityFields).
+		fields: jsonb('fields').$type<RefusedEntityFields>(),
+		createdAt: timestamp('created_at', { withTimezone: true })
+			.notNull()
+			.default(sql`clock_timestamp()`)
+	},
+	(table) => [
+		index('refused_edits_item_idx').on(table.entityType, table.entityId, table.createdAt.desc()),
+		index('refused_edits_owner_idx').on(table.ownerId),
+		index('refused_edits_created_idx').on(table.createdAt)
+	]
+);
+
 // Freeform writer notes, scoped by whichever foreign key is populated: a
 // note with only universeId set is universe-wide; one with storyId set is
 // story-specific. chapterId and sceneId are reserved for finer attachment
@@ -1124,6 +1209,10 @@ export const notes = pgTable(
 		title: text('title'),
 		bodyMd: text('body_md').notNull().default(''),
 		pinned: boolean('pinned').notNull().default(false),
+		// The editor copy that saved last and its save's number (see save-order),
+		// as on scenes.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -1356,6 +1445,39 @@ export const assets = pgTable(
 	]
 );
 
+// An entity's gallery: ordered images of a character, place or lore entry,
+// each with a short caption and an optional longer description (markdown),
+// which the Assistant and outside apps read in place of the image when they
+// cannot see it. Private to the writer. The image id is the asset id. The
+// entity is polymorphic (no foreign key), like revisions; the universe purge
+// deletes the rows with the entities, and the images are left to the unused
+// image sweep.
+export const ENTITY_GALLERY_TYPES = ['character', 'place', 'lore_entry'] as const;
+export const entityGalleryImages = pgTable(
+	'entity_gallery_images',
+	{
+		assetId: uuid('asset_id')
+			.primaryKey()
+			.references(() => assets.id),
+		ownerId: uuid('owner_id')
+			.references(() => users.id)
+			.notNull(),
+		universeId: uuid('universe_id')
+			.references(() => universes.id)
+			.notNull(),
+		entityType: text('entity_type', { enum: ENTITY_GALLERY_TYPES }).notNull(),
+		entityId: uuid('entity_id').notNull(),
+		position: integer('position').notNull(),
+		caption: text('caption').notNull().default(''),
+		descriptionMd: text('description_md').notNull().default(''),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		index('entity_gallery_images_entity_idx').on(table.entityId, table.position),
+		index('entity_gallery_images_universe_idx').on(table.universeId)
+	]
+);
+
 // Bucket objects whose rows are gone, waiting out the backup retention window
 // before the worker removes them, so restoring an older database dump still
 // finds every image it points at. See sweepDeletedObjects in assets.ts.
@@ -1478,9 +1600,22 @@ export const authTokens = pgTable('auth_tokens', {
 		.references(() => users.id)
 		.notNull(),
 	kind: text('kind', {
-		enum: ['email_verify', 'password_reset', 'deletion_cancel', 'email_change', 'sign_in']
+		enum: [
+			'email_verify',
+			'password_reset',
+			'deletion_cancel',
+			'email_change',
+			'sign_in',
+			// A provider sign-in waiting for the account's password (and code) to
+			// connect it (see confirmPendingLink).
+			'oidc_link'
+		]
 	}).notNull(),
 	tokenHash: text('token_hash').notNull(),
+	// Answers claimed against an oidc_link token, counted before each is
+	// checked (one not checked is given back); it is spent when the answer that
+	// reaches the cap is wrong.
+	failedAttempts: integer('failed_attempts').notNull().default(0),
 	expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 	consumedAt: timestamp('consumed_at', { withTimezone: true }),
 	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
@@ -1764,6 +1899,10 @@ export const reviewSuggestions = pgTable(
 		// revised the replacement: one revision per question. No foreign key, so
 		// clearing the comment leaves a stale id that matches nothing.
 		revisedForCommentId: uuid('revised_for_comment_id'),
+		// The writer comment the Assistant's thread answer was replying to when
+		// it staged this edit, so a retry of that answer stages no more. No
+		// foreign key, like revised_for_comment_id.
+		stagedForCommentId: uuid('staged_for_comment_id'),
 		// Where an accept landed: the revision it recorded, and the offset in
 		// that revision's text where the replacement starts. Together they find
 		// the accepted text again, so the writer can put back the original or
@@ -2233,6 +2372,11 @@ export const assistantDrafts = pgTable(
 		// does.
 		jobId: text('job_id'),
 		source: text('source', { enum: ASSISTANT_DRAFT_SOURCES }).notNull().default('assistant'),
+		// The app that staged a draft with source 'app': its name and host as
+		// they were then, so the activity log can name it. Null for the
+		// Assistant's drafts and for app drafts from before the columns.
+		clientName: text('client_name'),
+		clientHost: text('client_host'),
 		// The panel copy that saved the writer's edits last, and its save's
 		// number (see save-order).
 		saveSource: text('save_source'),
@@ -2270,6 +2414,8 @@ export type AssistantChatMeta = {
 		rationale: string;
 		confirmed?: { splitSceneId: string; newSceneId: string };
 	}[];
+	// Entries the turn suggested for the universe, and where they wait.
+	suggested?: { count: number; href: string };
 	// The reply was cut short by the tool-call limit or the context window.
 	stopped?: 'context' | 'budget';
 };

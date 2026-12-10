@@ -1,6 +1,6 @@
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { stories, universes, users } from '../db/schema.ts';
+import { assistantChats, stories, universes, users } from '../db/schema.ts';
 import { decryptSecret, encryptSecret, secretsAvailable } from '../crypto.ts';
 import { normaliseAssistantName, normalisePersona, type Persona } from './prompts/persona.ts';
 import {
@@ -170,6 +170,10 @@ export type StoredAccountConfig = {
 	// window is what it was launched with, not what the model card claims.
 	modelContext?: ModelContextMap;
 	modelContextManual?: ModelContextMap;
+	// The models the writer marked as able to read images, by model id. Only
+	// those are handed gallery images by get_entity_image; any other model gets
+	// the caption and description. Set by hand: no endpoint reports it reliably.
+	modelVision?: ModelVisionMap;
 	// The most one background review run may spend before it stops at the next
 	// scene boundary, in USD. Absent means no ceiling. Only meaningful when the
 	// model has a price in modelPricing; without one a run cannot be priced, and
@@ -189,6 +193,22 @@ function normaliseUsd(raw: unknown): number | undefined {
 }
 
 export type ModelContextMap = Record<string, number>;
+
+export type ModelVisionMap = Record<string, true>;
+
+function normaliseVision(raw: unknown): ModelVisionMap | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+	const out: ModelVisionMap = {};
+	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (value === true && model.trim()) out[model] = true;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Whether the writer marked this model as able to read images. */
+export function modelReadsImages(config: { modelVision?: ModelVisionMap }, model: string): boolean {
+	return config.modelVision?.[model] === true;
+}
 
 export type ModelPricing = Record<string, TokenPrice>;
 
@@ -374,6 +394,7 @@ function normaliseAccount(raw: Record<string, unknown>): StoredAccountConfig {
 		cacheTtl: normaliseCacheTtl(raw.cacheTtl),
 		modelContext: normaliseContext(raw.modelContext),
 		modelContextManual: normaliseContext(raw.modelContextManual),
+		modelVision: normaliseVision(raw.modelVision),
 		spendCapUsd: normaliseUsd(raw.spendCapUsd),
 		spendWarnUsd: normaliseUsd(raw.spendWarnUsd)
 	};
@@ -536,6 +557,35 @@ export async function scopeChosenModels(db: Database, userId: string): Promise<s
 	return [...new Set(ids)].sort();
 }
 
+// Every model the user picked for a chat of their own from the composer's
+// model chip, in a story or universe that is not in the trash, so the account
+// page can offer the same settings for each. Bounded, as every chat may pick
+// its own.
+const MAX_CHAT_MODELS = 50;
+
+export async function chatChosenModels(db: Database, userId: string): Promise<string[]> {
+	const model = sql<string>`${assistantChats.settings} ->> 'model'`;
+	const rows = await db
+		.selectDistinct({ model })
+		.from(assistantChats)
+		.leftJoin(stories, eq(stories.id, assistantChats.storyId))
+		.innerJoin(
+			universes,
+			eq(universes.id, sql`coalesce(${assistantChats.universeId}, ${stories.universeId})`)
+		)
+		.where(
+			and(
+				eq(assistantChats.userId, userId),
+				sql`${model} <> ''`,
+				isNull(stories.deletedAt),
+				isNull(universes.deletedAt)
+			)
+		)
+		.orderBy(model)
+		.limit(MAX_CHAT_MODELS);
+	return rows.map((row) => row.model);
+}
+
 // The most specific choice wins, role by role: the story's, then the
 // universe's, then the account's. A role's tuning stays the account's.
 export function layerModels(account: ModelMap, universe: ModelMap, story: ModelMap): ModelMap {
@@ -563,6 +613,8 @@ export type ResolvedConfig = {
 	// Context windows per model id: the discovered snapshot with the writer's own
 	// entries laid over it. A model missing here has an unknown window.
 	modelContext: ModelContextMap;
+	// The models marked as able to read images (see StoredAccountConfig).
+	modelVision?: ModelVisionMap;
 	// Per-token prices for the runs that price what they spend: the discovered
 	// snapshot with the writer's own entries laid over it. A model missing from
 	// it has no known price at all.
@@ -605,6 +657,7 @@ export async function resolveLlmConfig(
 			supportsStreaming: account.supportsStreaming,
 			supportsTools: account.supportsTools,
 			modelContext: { ...(account.modelContext ?? {}), ...(account.modelContextManual ?? {}) },
+			modelVision: account.modelVision,
 			modelPricing: effectivePricing(account),
 			cacheTtl: account.cacheTtl,
 			spendCapUsd: account.spendCapUsd,
@@ -726,6 +779,7 @@ export type AccountLlmView = {
 	cacheTtl: CacheTtl;
 	modelContext?: ModelContextMap;
 	modelContextManual?: ModelContextMap;
+	modelVision?: ModelVisionMap;
 	spendCapUsd?: number;
 	spendWarnUsd?: number;
 };
@@ -754,6 +808,7 @@ export async function accountLlmView(db: Database, userId: string): Promise<Acco
 		cacheTtl: c.cacheTtl,
 		modelContext: c.modelContext,
 		modelContextManual: c.modelContextManual,
+		modelVision: c.modelVision,
 		spendCapUsd: c.spendCapUsd,
 		spendWarnUsd: c.spendWarnUsd
 	};
@@ -789,6 +844,9 @@ export type SaveAccountInput = {
 	toolProfile?: ToolProfile;
 	// The writer's own context windows; absent keeps the stored map, {} clears it.
 	modelContextManual?: ModelContextMap;
+	// The models marked as able to read images; absent keeps the stored map,
+	// {} clears it.
+	modelVision?: ModelVisionMap;
 	// The writer's own per-token prices; absent keeps the stored map, {} clears
 	// it. A provider or endpoint change clears it too (see saveAccountLlmConfig).
 	modelPricingManual?: ModelPricing;
@@ -817,7 +875,10 @@ export type SaveAccountInput = {
 	// keeps the entries another save wrote meanwhile.
 	patch?: (
 		stored: StoredAccountConfig
-	) => Pick<SaveAccountInput, 'models' | 'tuning' | 'modelContextManual' | 'modelPricingManual'>;
+	) => Pick<
+		SaveAccountInput,
+		'models' | 'tuning' | 'modelContextManual' | 'modelPricingManual' | 'modelVision'
+	>;
 	// The request a change of connection came with. Once it is aborted (the
 	// page gave up on it and said so), nothing is written.
 	signal?: AbortSignal;
@@ -1009,6 +1070,12 @@ async function writeAccountLlmConfig(
 			: serverChanged
 				? {}
 				: undefined;
+	// So do the "Can read images" marks: another server can serve the same
+	// model id without image input, and every request with an image would fail.
+	const visionCleared =
+		input.modelVision === undefined &&
+		serverChanged &&
+		Object.values(existing.modelVision ?? {}).some(Boolean);
 	const clearedPrices =
 		input.modelPricingManual === undefined && serverChanged
 			? Object.keys(existing.modelPricingManual ?? {})
@@ -1017,6 +1084,7 @@ async function writeAccountLlmConfig(
 	// Counted as the page counts them, so an empty choice is not something to
 	// ask about.
 	const scopeModelsCleared = providerChanged && (await scopeChosenModels(tx, userId)).length > 0;
+	const chatModelsCleared = providerChanged && (await chatChosenModels(tx, userId)).length > 0;
 	const cleared = (
 		[
 			['key', connectionChanged && !!existing.apiKeyEnc && !apiKey],
@@ -1027,6 +1095,7 @@ async function writeAccountLlmConfig(
 					Object.values(existing.models).some(Boolean)
 			],
 			['scopeModels', scopeModelsCleared],
+			['chatModels', chatModelsCleared],
 			[
 				'extraParams',
 				providerChanged &&
@@ -1034,7 +1103,8 @@ async function writeAccountLlmConfig(
 						(input.tuning === undefined &&
 							ASSISTANT_ROLES.some((role) => hasParams(existing.tuning[role]?.extraParams))))
 			],
-			['prices', clearedPrices.length > 0]
+			['prices', clearedPrices.length > 0],
+			['vision', visionCleared]
 		] as [ConnectionClear, boolean][]
 	)
 		.filter(([, clears]) => clears)
@@ -1074,6 +1144,11 @@ async function writeAccountLlmConfig(
 		...(input.modelContextManual === undefined
 			? {}
 			: { modelContextManual: normaliseContext(input.modelContextManual) ?? {} }),
+		...(input.modelVision !== undefined
+			? { modelVision: normaliseVision(input.modelVision) ?? {} }
+			: serverChanged
+				? { modelVision: {} }
+				: {}),
 		// A typed price belongs to the server it was looked up for: another one
 		// can serve the same model id at another price, and the spend cap would
 		// meter at the old one. The cap then reports the model as unpriced until
@@ -1127,6 +1202,14 @@ async function writeAccountLlmConfig(
 				updatedAt: sql`${stories.updatedAt}`
 			})
 			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
+		// So do the models picked for single chats, also those in the trash
+		// (a restored chat would send its pick to the new provider). The page
+		// asks about the ones it lists (chatChosenModels), the same set
+		// chatModelsCleared counts.
+		await tx
+			.update(assistantChats)
+			.set({ settings: sql`${assistantChats.settings} - 'model'` })
+			.where(and(eq(assistantChats.userId, userId), sql`${assistantChats.settings} ? 'model'`));
 	}
 	return {
 		ok: true,

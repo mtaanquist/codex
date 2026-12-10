@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { isBaseHashList } from '#lib/save-bases';
 
 // Server-side request validation shared by the API routes.
 
@@ -33,4 +34,13 @@ export function checkNoNull(value: string, what: string): void {
 // A form field as a string: '' when it is missing.
 export function formText(data: FormData, key: string): string {
 	return String(data.get(key) ?? '');
+}
+
+// The fingerprints an autosave sends for its conflict check (see save-bases).
+// Absent means no check: a tab opened before the check shipped still saves
+// until it reloads.
+export function readBaseHashes(value: unknown, what = 'baseHashes'): string[] | null {
+	if (value === undefined) return null;
+	if (!isBaseHashList(value)) error(400, `${what} must be a short list of fingerprints`);
+	return value;
 }

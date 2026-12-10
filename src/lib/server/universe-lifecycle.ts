@@ -6,6 +6,7 @@ import { and, count, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-or
 import type { Database } from './auth.ts';
 import {
 	assets,
+	entityGalleryImages,
 	assistantChatMessages,
 	assistantChatSummaries,
 	assistantChats,
@@ -19,12 +20,14 @@ import {
 	stories,
 	universes
 } from './db/schema.ts';
+import { deleteRefusedEdits } from './refused-edits.ts';
 import { scheduleObjectDeletions } from './assets.ts';
 import { untrash } from './slugs.ts';
 import { holdCountQuota, lockStorageOwners } from './quotas.ts';
 import { ENTITY_TYPES, entityTable } from './entity-lookups.ts';
 import { deleteStoryWithin, trashedFor, type Tx } from './story-delete.ts';
 import { ownedUniverseRow } from './universe-scope.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
 export const UNIVERSE_TRASH_DAYS = 30;
 
@@ -37,10 +40,18 @@ export async function trashUniverse(
 ): Promise<boolean> {
 	const universe = await ownedUniverseRow(db, userId, universeId);
 	if (!universe) return false;
-	await db
-		.update(universes)
-		.set({ deletedAt: sql`now()` })
-		.where(eq(universes.id, universe.id));
+	await db.transaction(async (tx) => {
+		await tx
+			.update(universes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(universes.id, universe.id));
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'trashed',
+			itemKind: 'universe',
+			itemId: universe.id
+		});
+	});
 	return true;
 }
 
@@ -73,6 +84,12 @@ export async function restoreUniverse(
 			'restore'
 		);
 		await untrash(tx, 'universes', universe.id);
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'restored',
+			itemKind: 'universe',
+			itemId: universe.id
+		});
 		return true;
 	});
 }
@@ -110,7 +127,7 @@ export async function destroyUniverse(
 ): Promise<{ ok: boolean }> {
 	const universe = await ownedUniverseRow(db, userId, universeId, { deleted: true });
 	if (!universe) return { ok: false };
-	return { ok: await purgeUniverse(db, universe.id) };
+	return { ok: await purgeUniverse(db, universe.id, { byWriter: true }) };
 }
 
 /**
@@ -128,7 +145,9 @@ export async function destroyUniverse(
 export async function purgeUniverse(
 	db: Database,
 	universeId: string,
-	options: { dueAfterDays?: number } = {}
+	// byWriter: the writer deleted it for good, which goes in their activity
+	// log; the scheduled purge does not.
+	options: { dueAfterDays?: number; byWriter?: boolean } = {}
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
 		// The account rows before the universe row: every storage path locks
@@ -154,6 +173,16 @@ export async function purgeUniverse(
 			.where(eq(universes.id, universeId))
 			.for('no key update');
 		if (!row?.deletedAt || !row.due) return false;
+		// Before the purge, which takes the row and its name. The owner's row is
+		// already locked above.
+		if (options.byWriter) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'destroyed',
+				itemKind: 'universe',
+				itemId: universeId
+			});
+		}
 		const fileKeys = await universeEditionFileKeys(tx, universeId);
 		await purgeUniverseWithin(tx, universeId);
 		await scheduleObjectDeletions(tx, fileKeys);
@@ -237,10 +266,14 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		.where(eq(notes.universeId, universeId));
 	if (noteRows.length > 0) {
 		const noteIds = noteRows.map((row) => row.id);
+		await tx.delete(notes).where(eq(notes.universeId, universeId));
+		// History after the rows: the notes are not locked first, so a save that
+		// held one when the delete reached it may have written a revision or kept
+		// a refused edit as it committed, and only a later statement sees those.
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, noteIds)));
-		await tx.delete(notes).where(eq(notes.universeId, universeId));
+		await deleteRefusedEdits(tx, noteIds);
 	}
 
 	// Entity history is polymorphic (no FK), so it goes by the entity ids.
@@ -253,10 +286,9 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 			.where(eq(table.universeId, universeId));
 		entityIds.push(...rows.map((row) => row.id));
 	}
-	if (entityIds.length > 0) {
-		await tx.delete(revisions).where(inArray(revisions.entityId, entityIds));
-	}
-
+	// Gallery rows point at the entities and their images; the images
+	// themselves are detached and marked below like the rest.
+	await tx.delete(entityGalleryImages).where(eq(entityGalleryImages.universeId, universeId));
 	// Relationships before their types, entities before their categories.
 	await tx.delete(entityRelationships).where(eq(entityRelationships.universeId, universeId));
 	await tx.delete(relationTypes).where(eq(relationTypes.universeId, universeId));
@@ -264,6 +296,11 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		const table = entityTable(type);
 		await tx.delete(table).where(eq(table.universeId, universeId));
 	}
+	// History after the rows, as for notes above.
+	if (entityIds.length > 0) {
+		await tx.delete(revisions).where(inArray(revisions.entityId, entityIds));
+	}
+	await deleteRefusedEdits(tx, entityIds);
 	await tx.delete(entityCategories).where(eq(entityCategories.universeId, universeId));
 	// The 30 days start now, even over an earlier mark: that mark may be stale
 	// (a run that saw the image in use again would only clear it later).

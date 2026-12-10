@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql, type AnyColumn, type SQL } from 'drizzle-or
 import type { Database } from './auth.ts';
 import { scheduleObjectDeletions } from './assets.ts';
 import { dropSceneAudio } from './tts/saved-audio.ts';
+import { BY_WRITER, holdEventOwner, recordActivityEvent } from './activity-events.ts';
 import {
 	assistantChatMessages,
 	assistantChatSummaries,
@@ -29,6 +30,7 @@ import {
 	stories,
 	storyDrafts
 } from './db/schema.ts';
+import { deleteRefusedEdits } from './refused-edits.ts';
 
 // The transaction handle drizzle passes to db.transaction's callback.
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -119,22 +121,23 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 	}
 	if (revisableIds.length > 0) {
 		await tx.delete(revisions).where(inArray(revisions.entityId, revisableIds));
+		await deleteRefusedEdits(tx, revisableIds);
 	}
 
 	// Freeform story notes and their polymorphic revisions. A note can point at
 	// a scene, so notes go before scenes.
 	const noteRows = await tx.select({ id: notes.id }).from(notes).where(eq(notes.storyId, storyId));
 	if (noteRows.length > 0) {
-		await tx.delete(revisions).where(
-			and(
-				eq(revisions.entityType, 'note'),
-				inArray(
-					revisions.entityId,
-					noteRows.map((row) => row.id)
-				)
-			)
-		);
+		const noteIds = noteRows.map((row) => row.id);
 		await tx.delete(notes).where(eq(notes.storyId, storyId));
+		// History after the rows: the notes are not locked above, so a save that
+		// held one when the delete reached it may have written a revision or kept
+		// a refused edit as it committed, and only a later statement sees those.
+		// (The scenes are locked, so their history is all in place.)
+		await tx
+			.delete(revisions)
+			.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, noteIds)));
+		await deleteRefusedEdits(tx, noteIds);
 	}
 
 	// Saved speech audio is queued for the object sweep before its scenes go.
@@ -167,9 +170,20 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 export async function purgeStory(
 	db: Database,
 	storyId: string,
-	options: { dueAfterDays?: number } = {}
+	// byWriter: the writer deleted it for good, which goes in their activity
+	// log; the scheduled purge does not.
+	options: { dueAfterDays?: number; byWriter?: boolean } = {}
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
+		// The event's share on the owner's row before anything else, as the
+		// account purge takes the owner first.
+		if (options.byWriter) {
+			const [owner] = await tx
+				.select({ id: stories.ownerId })
+				.from(stories)
+				.where(eq(stories.id, storyId));
+			if (owner) await holdEventOwner(tx, owner.id);
+		}
 		// The scenes before the story row, the order row-locks.ts sets; the
 		// story row is then read under its lock, so a restore either finished
 		// before this (deleted_at is null, nothing is purged) or waits for it.
@@ -188,6 +202,14 @@ export async function purgeStory(
 			.where(eq(stories.id, storyId))
 			.for('update');
 		if (!row?.deletedAt || !row.due) return false;
+		if (options.byWriter) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'destroyed',
+				itemKind: 'story',
+				itemId: storyId
+			});
+		}
 		await purgeStoryWithin(tx, storyId);
 		return true;
 	});

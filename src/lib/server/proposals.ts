@@ -18,6 +18,7 @@ import { normaliseAssistantName } from './llm/prompts/persona.ts';
 import type { ClientAuthor, MachineAuthor } from './review.ts';
 import { locateSplitInStory, splitScene } from './scene-split-merge.ts';
 import { ownedUniverseRow, storyIsLive } from './universe-scope.ts';
+import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
 import { isUniqueViolation } from './db-errors.ts';
 import { locateSplitBefore } from '../scene-split-locate.ts';
 import { toLf } from '../line-endings.ts';
@@ -395,8 +396,13 @@ export async function listProposals(
 
 // How many things wait for the writer in each of their universes: suggested
 // entries, proposed splits and drafts from apps, by the rules listProposals
-// lists them by. Universes with nothing waiting are left out.
-export async function countProposals(db: Database, ownerId: string): Promise<Map<string, number>> {
+// lists them by. Universes with nothing waiting are left out. With a
+// universeId, only that universe is counted (a Plan page's sidebar).
+export async function countProposals(
+	db: Database,
+	ownerId: string,
+	universeId?: string
+): Promise<Map<string, number>> {
 	const counts = new Map<string, number>();
 	const add = (rows: { universeId: string; n: number }[]) => {
 		for (const { universeId, n } of rows) counts.set(universeId, (counts.get(universeId) ?? 0) + n);
@@ -405,7 +411,13 @@ export async function countProposals(db: Database, ownerId: string): Promise<Map
 		await db
 			.select({ universeId: entityProposals.universeId, n: count() })
 			.from(entityProposals)
-			.where(and(eq(entityProposals.ownerId, ownerId), eq(entityProposals.status, 'pending')))
+			.where(
+				and(
+					eq(entityProposals.ownerId, ownerId),
+					eq(entityProposals.status, 'pending'),
+					universeId ? eq(entityProposals.universeId, universeId) : undefined
+				)
+			)
 			.groupBy(entityProposals.universeId)
 	);
 	add(
@@ -420,7 +432,8 @@ export async function countProposals(db: Database, ownerId: string): Promise<Map
 					eq(sceneSplitProposals.status, 'pending'),
 					eq(stories.ownerId, ownerId),
 					storyIsLive(),
-					isNull(scenes.deletedAt)
+					isNull(scenes.deletedAt),
+					universeId ? eq(stories.universeId, universeId) : undefined
 				)
 			)
 			.groupBy(stories.universeId)
@@ -431,7 +444,9 @@ export async function countProposals(db: Database, ownerId: string): Promise<Map
 			.from(assistantDrafts)
 			.innerJoin(scenes, eq(assistantDrafts.sceneId, scenes.id))
 			.innerJoin(stories, eq(scenes.storyId, stories.id))
-			.where(appDraftWaiting(ownerId))
+			.where(
+				and(appDraftWaiting(ownerId), universeId ? eq(stories.universeId, universeId) : undefined)
+			)
 			.groupBy(stories.universeId)
 	);
 	return counts;
@@ -523,6 +538,12 @@ export async function decideEntityProposal(
 				.returning({ id: loreEntries.id });
 		}
 		await settle('accepted', entityId);
+		await recordActivityEvent(tx, {
+			...(proposal.assistant ? BY_ASSISTANT : { actor: 'app', actorName: proposal.fromName }),
+			action: 'created',
+			itemKind: proposal.kind === 'lore' ? 'lore_entry' : proposal.kind,
+			itemId: entityId
+		});
 		return { ok: true, entityId };
 	});
 }
@@ -591,7 +612,8 @@ export async function decideSplitProposal(
 		ownerId,
 		location.sceneId,
 		location.offset,
-		location.baseHash
+		location.baseHash,
+		{ actor: 'app', actorName: proposal.fromName }
 	);
 	if (!result.ok) {
 		await db

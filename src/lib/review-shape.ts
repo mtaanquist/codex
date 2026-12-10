@@ -43,6 +43,21 @@ export function parsePatternScope(value: unknown): PatternScope | undefined {
 	return value === 'chapter' || value === 'book' ? value : undefined;
 }
 
+// A pattern note opens with "Pattern note (<the pattern>):", as the pattern
+// pass and leave_pattern_note write it; emphasis, a heading mark or a quote
+// mark before the label is allowed. A model writing in the story's language
+// may translate the label, so only an app's note is held to it.
+const PATTERN_LABEL = /^[\s*_#>]*pattern note\b(?:\s*\(([^)]+)\))?/i;
+
+export function isPatternNote(body: string): boolean {
+	return PATTERN_LABEL.test(body);
+}
+
+// The pattern a note names in its label, or null when it names none.
+export function patternNoteName(body: string): string | null {
+	return PATTERN_LABEL.exec(body)?.[1]?.trim() || null;
+}
+
 // The sparing general pass, or any pass with the prose category.
 export function coversProse(categories: ReviewCategory[]): boolean {
 	return categories.length === 0 || categories.includes('prose');

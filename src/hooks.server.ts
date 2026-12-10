@@ -33,6 +33,11 @@ const PUBLIC_PATHS = new Set([
 	// guards itself on the sealed challenge cookie.
 	'/login/oidc',
 	'/login/oidc/callback',
+	// Connecting the provider to an existing account at its first sign-in;
+	// it guards itself on the sealed pending-link cookie.
+	'/login/oidc/link',
+	// After a sign-out, on the way to the provider's own sign-out page.
+	'/logout/provider',
 	'/signup',
 	'/verify-email',
 	'/forgot-password',
@@ -82,7 +87,7 @@ function ignoresSession(pathname: string): boolean {
 // Pages a signed-in user has no reason to see; bounce them home instead.
 // The provider callback is not one: connecting a provider from the account
 // page returns through it while signed in.
-const AUTH_PATHS = new Set(['/login', '/login/link', '/login/oidc', '/signup']);
+const AUTH_PATHS = new Set(['/login', '/login/link', '/login/oidc', '/login/oidc/link', '/signup']);
 // Reader pages are public; assets and export downloads check publication
 // state themselves, and review pages guard on the magic-link token.
 const PUBLIC_PREFIXES = ['/@', '/assets/', '/artifacts/', '/review/', '/docs/'];
@@ -224,6 +229,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 		: await resolve(event);
 	if (!response) {
 		// An autosave out of order, or one that waited too long (see inSaveOrder).
+		// Either way the form's page reads this empty answer as an error and
+		// keeps its change as not saved, to send again with the next save, so
+		// one status serves both.
 		const headers = new Headers();
 		setSecurityHeaders(headers, event.url);
 		return new Response(null, { status: 409, headers });

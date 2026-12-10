@@ -367,17 +367,26 @@ Notes** - and nothing is ever renamed per page.
 
 | Panel | Subject | Write | Plan | Notes | Review | Insights | Guest |
 |---|---|---|---|---|---|---|---|
-| Reference | what the prose or entry mentions | yes | yes | - | - | - | - |
+| Reference | what the prose or entry mentions | yes | entry open | - | - | - | - |
 | Comments | comments and suggestions on this text | - | - | - | yes | - | yes |
 | Assistant | the text, read against story settings | yes | yes | - | yes | yes | - |
-| History | versions of what you are editing | yes | yes | yes | - | - | - |
-| Notes | notes on this scene | yes | - | - | - | - | - |
+| History | versions of what you are editing | yes | entry open | yes | - | - | - |
+| Notes | notes on this scene, story or universe | yes | yes | - | - | - | - |
 
-Notes is on Write and not on Plan: a note attaches to a scene through the
-existing `notes.scene_id`, and there is no column that attaches one to a plan
-entry. An entry's own "story notes" field in `EntityEditor` is a different
-thing and stays where it is. Giving Plan a Notes panel needs a migration, so
-it waits for one.
+On Plan, Reference and History are about the open entry and leave with it;
+the Assistant and Notes are about the story (or, on the universe's Plan, the
+universe), so they stay on the board. Plan's Notes panel lists notes by scope
+in separate `NoteListCard`s with their own New note and All notes: "In this
+story" and "In this universe" on a story's Plan, "In this universe" on the
+universe's. A note's scope is the card it sits in, never a guess. Notes do not
+attach to a plan entry; an entry's own "story notes" field in `EntityEditor`
+is a different thing and stays where it is. Write's Notes panel does not use
+`NoteListCard`: it is about the open scene first ("On this scene", with "New
+note on this scene"), and its story card has no New note of its own, so with
+a scene open a note made there lands on the scene. The strip's accessible name says
+what the panels are about: "Panels about this entry" with an entry open,
+"Panels about this story" (or "this universe") on the board, and the single
+panel's `.panel-head-sub` says the same.
 
 Rules, all of them enforced in one place (`#lib/panels.ts`):
 
@@ -388,8 +397,8 @@ Rules, all of them enforced in one place (`#lib/panels.ts`):
   returns the panels in the one order; `activePanel()` keeps the viewer's pick
   while it still has a subject and otherwise falls back to the first.
 - **No panels means no pane.** `activePanel()` returns null; the page does not
-  render the `aside` and adds `.body.no-right`. This is Plan with no entry
-  open, and Notes with no note open.
+  render the `aside` and adds `.body.no-right`. This is Notes with no note
+  open.
 - **One panel left means a title, not a strip.** The pane keeps its 12px
   header and wears `.panel-head`: the panel's name in `.panel-head-title`,
   and what it is about in `.panel-head-sub` ("History" / "this note").
@@ -444,6 +453,9 @@ primitive's own class too, but do not copy the pattern.
 - `.btn` with `.btn-primary`, `.btn-secondary`, `.btn-ghost`, `.btn-danger`,
   `.btn-accept`, size modifier `.btn-sm`. Defined in `pages.css`. This is
   the only general button system.
+- `.btn-sm.btn-tight` narrows a small text button's side padding, for an
+  action row that must fit in a narrow pane (the guided pass's step
+  buttons). Use it instead of overriding `.btn` padding in a component.
 - `.btn-ghost.danger` is a quiet destructive action in a row of ghost
   buttons (Delete, Take down). Use it instead of inlining `--danger-ink`.
 - `.btn-accept` is the affirmative decision (accept a suggestion, approve a
@@ -513,7 +525,8 @@ primitive's own class too, but do not copy the pattern.
   away): the status region then stays in the page, so each new message is read
   out. In an autosaving form (`#lib/autosave-form`) whose last save errored,
   the form's first `FormStatus` shows the not-saved message in place of its
-  own, so every autosaving form needs one. An autosaving form's action is
+  own, and "Saving..." until a save's answer is applied, so every
+  autosaving form needs one. An autosaving form's action is
   `ownAction('name')` (or an id-based address for a form that renames its
   page), never a relative `?/name`. A page with autosaving forms that reloads
   its data itself runs the reload through `reloadKeepingTyped(invalidateAll)`,
@@ -701,7 +714,7 @@ unless something run from the dialog moved it on purpose. A backdrop click
 closes only when nothing is unsaved. Every modal uses the action
 (`CommandPalette`, `ImportStoryModal`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`,
 `ClearReviewsModal`, `ReviewDecideModal`, `NarrateModal`,
-`PenNamePrompt`); `QuickNote` is a floating card, not a modal, and keeps its
+`PenNamePrompt`, and `EntityGallery`'s full-size image viewer); `QuickNote` is a floating card, not a modal, and keeps its
 own focus return. A search modal keeps focus in its box and drives the
 results with `role="combobox"` and `aria-activedescendant` (the options are
 `tabindex="-1"`). Help is not a modal: it is a page.
@@ -963,8 +976,20 @@ inline ad-hoc SVG in components.
 - Tooltips: native `title` attributes plus `aria-label` for icon-only
   controls. There is no custom tooltip primitive; do not build one ad hoc.
 - Banners: `.revision-banner` for the past-revision state is the reference
-  pattern for a centre-column banner. `SceneConflictBanner.svelte` is
-  built on it. In the admin area a form result is a `.status-banner`:
+  pattern for a centre-column banner. `ConflictBanner.svelte` (a save
+  refused because the scene, note or entry changed in another window) is
+  built on it. The refused versions themselves list first in
+  `RevisionHistory` (its `refused` prop) under an `.r-sub` heading, "Not
+  saved: changed in another window", and preview in `RevisionPreview` with
+  `refused: true`, which changes the banner title and restore endpoint.
+  While the banner shows, the editor's autosave is held (`held` in
+  `autosave.ts`); "Load newer version" sends the waiting edits with
+  `settle()` and loads only if they were saved or refused, otherwise the
+  banner's `notSent` line asks the writer to try again. Focus in a banner
+  whose choice takes it away moves to the banner that replaces it (its
+  `.btn-primary` first), or to the editor text. An editor that pauses its
+  text (the scene and review editors) passes `paused` to each banner it
+  shows, so the buttons are disabled while they cannot act. In the admin area a form result is a `.status-banner`:
   `.error` with `role="alert"` for a refusal, `.ok` (with a `.dot` and a
   `.v` line) with `role="status"` for a success, and `.warn` for a standing
   notice (a setting missing, files waiting to be copied). Do not inline
@@ -1214,8 +1239,9 @@ on for story tags so a typed or pasted comma ends a chip while a picked suggesti
 Shared composites: `AppBar`, `SettingsShell`, `SettingsNavItem`, `DocsShell`, `AuthShell`,
 `ReaderFooter`, `ShelfGrid`, `StoryLabels`,
 `UserMenu`, `NotificationBell`, `BackgroundJobs`, `ActivityCenter`, `ViewMenu`,
-`EditorToolbar`, `SelectionMenu`, `NotesWorkspace`, `NotesSidebar`, `PlanSidebar`,
-`StoryOutline`, `StoryRowMenu`, `StoryDraftsMenu`, `RevisionHistory`, `EntityBadgePicker`,
+`EditorToolbar`, `SelectionMenu`, `NotesWorkspace`, `NotesSidebar`, `NoteListCard` (one scope's notes in
+a Notes panel, with its own New note and All notes), `PlanSidebar`,
+`StoryOutline`, `StoryRowMenu`, `StoryDraftsMenu`, `RevisionHistory`, `EntityBadgePicker`, `EntityGallery`,
 `EntityRelationships`, `ReviewSurface`, `ReviewPanel`, `ReviewCommentCard`,
 `ReviewSuggestionCard`, `ReviewSceneHead`, `AssistantProposal`, `AssistantDraft`, `AssistantChapterDraft`, `DraftCostNote`,
 `SearchIndexAsk` (the estimate question before a large search index, with its refusal line; driven by

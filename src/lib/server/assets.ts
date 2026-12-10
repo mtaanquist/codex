@@ -222,7 +222,7 @@ export type AssetSlot =
 
 export type AssetInput = {
 	universeId: string | null;
-	kind: 'inline' | 'cover' | 'avatar' | 'badge';
+	kind: 'inline' | 'cover' | 'avatar' | 'badge' | 'gallery';
 	filename: string;
 	contentType: string;
 	bytes: Buffer;
@@ -230,6 +230,10 @@ export type AssetInput = {
 	// unused image sweep frees it, but counts as freed in the storage check, so
 	// a writer at the limit can still swap.
 	slot?: AssetSlot;
+	// Run in the transaction that inserts the asset row, after it: for a row
+	// that points at the new image (a gallery entry). A throw rolls the upload
+	// back, and the stored object is removed.
+	link?: (tx: Database, assetId: string) => Promise<void>;
 };
 
 // The slot's row and column, typed loosely: every slot table has an id and
@@ -351,6 +355,7 @@ export async function createAsset(
 					.set({ [input.slot.column]: id } as Partial<typeof table.$inferInsert>)
 					.where(where);
 			}
+			if (input.link) await input.link(tx, id);
 			return result;
 		});
 	} catch (error) {

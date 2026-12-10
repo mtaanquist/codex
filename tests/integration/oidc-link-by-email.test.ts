@@ -155,6 +155,17 @@ async function expectNotLinked(result: { location: string; jar: Jar }, userId: s
 	expect(queueEmail).not.toHaveBeenCalled();
 }
 
+// An account kept out of automatic linking is asked to confirm with its
+// code or password: nothing linked yet, no session, a pending link set.
+async function expectConfirmAsked(result: { location: string; jar: Jar }, userId: string) {
+	expect(result.location).toBe('/login/oidc/link');
+	expect(result.jar.get(SESSION_COOKIE)).toBeUndefined();
+	expect(result.jar.get(oidc.OIDC_PENDING_LINK_COOKIE)).toBeTruthy();
+	expect(await identities()).toHaveLength(0);
+	expect(await sessionCount(userId)).toBe(0);
+	expect(queueEmail).not.toHaveBeenCalled();
+}
+
 let logs: string[] = [];
 
 beforeAll(async () => {
@@ -249,12 +260,12 @@ describe('with the setting on', () => {
 		expect(await sessionCount(userId)).toBe(0);
 	});
 
-	it('does not link an account with two-factor on', async () => {
+	it('does not link an account with two-factor on, and asks for its password and code (#2155)', async () => {
 		const userId = await makeUser('writer@example.com');
 		const begin = await beginEnrollment(db, userId, 'writer@example.com');
 		if (!begin.ok) throw new Error('enrolment refused');
 		await confirmEnrollment(db, userId, totpCode(begin.secret));
-		await expectNotLinked(await signIn(verified()), userId);
+		await expectConfirmAsked(await signIn(verified()), userId);
 		expect(
 			logs.some((l) => l.includes('oidc.email_link_skipped') && l.includes('two_factor'))
 		).toBe(true);
@@ -267,9 +278,33 @@ describe('with the setting on', () => {
 		expect((await identities())[0].userId).toBe(userId);
 	});
 
-	it('does not link an admin account', async () => {
+	it('does not link an admin account, and asks for its password (#2155)', async () => {
 		const userId = await makeUser('writer@example.com', { role: 'admin' });
+		await expectConfirmAsked(await signIn(verified()), userId);
+	});
+
+	it('leaves an admin account with no password or two-factor to connect by hand', async () => {
+		const userId = await makeUser('writer@example.com', { role: 'admin', passwordHash: null });
 		await expectNotLinked(await signIn(verified()), userId);
+	});
+
+	it('leaves a two-factor account with no password to connect by hand', async () => {
+		const userId = await makeUser('writer@example.com', { passwordHash: null });
+		const begin = await beginEnrollment(db, userId, 'writer@example.com');
+		if (!begin.ok) throw new Error('enrolment refused');
+		await confirmEnrollment(db, userId, totpCode(begin.secret));
+		await expectNotLinked(await signIn(verified()), userId);
+	});
+
+	it('does not ask an admin to confirm a link it cannot make', async () => {
+		const userId = await makeUser('writer@example.com', { role: 'admin' });
+		await db.insert(userIdentities).values({ userId, issuer: provider.issuer, subject: 'old-sub' });
+		const result = await signIn(verified('writer@example.com', 'new-sub'));
+		expect(result.location).toBe('/login?oidc_error=unknown');
+		expect(result.jar.get(oidc.OIDC_PENDING_LINK_COOKIE)).toBeUndefined();
+		expect(
+			logs.some((l) => l.includes('oidc.email_link_skipped') && l.includes('already_linked'))
+		).toBe(true);
 	});
 
 	it('does not link a second identity from the same provider', async () => {
@@ -343,7 +378,7 @@ describe('more matching rules', () => {
 	it.each([
 		['an admin', 'admin'],
 		['a two-factor', 'two_factor']
-	])('leaves %s account to connect by hand in invite-only mode', async (_label, kind) => {
+	])('asks %s account to confirm the link in invite-only mode', async (_label, kind) => {
 		await saveSignupMode(db, 'invite');
 		const userId = await makeUser('writer@example.com', kind === 'admin' ? { role: 'admin' } : {});
 		if (kind === 'two_factor') {
@@ -351,10 +386,7 @@ describe('more matching rules', () => {
 			if (!begin.ok) throw new Error('enrolment refused');
 			await confirmEnrollment(db, userId, totpCode(begin.secret));
 		}
-		const result = await signIn(verified());
-		expect(result.location).toBe('/login?oidc_error=invite_only');
-		expect(await identities()).toHaveLength(0);
-		expect(await sessionCount(userId)).toBe(0);
+		await expectConfirmAsked(await signIn(verified()), userId);
 	});
 
 	it('two callbacks at once for one new identity end with one identity, both signed in', async () => {

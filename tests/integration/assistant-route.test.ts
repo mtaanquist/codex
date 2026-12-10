@@ -353,6 +353,48 @@ describe('assistantSseResponse', () => {
 		]);
 	});
 
+	it('stores the suggested-entries card with the reply', async () => {
+		const turns = [
+			{
+				content: '',
+				toolCalls: [
+					{
+						id: 'c1',
+						name: 'suggest_entity',
+						arguments: JSON.stringify({ kind: 'place', name: 'The Salt Road' })
+					}
+				]
+			},
+			{ content: 'I suggested a place.', toolCalls: [] }
+		];
+		providerSlot.current = {
+			async *chatStream() {
+				yield { type: 'done' };
+			},
+			async respond() {
+				return turns.shift() ?? { content: '', toolCalls: [] };
+			},
+			async listModels() {
+				return [];
+			}
+		};
+		const response = sse(
+			new Request('http://localhost/api/assistant/chat', { method: 'POST' }),
+			true
+		);
+		const frames = parseFrames(await response.text());
+		const href = `/universes/${universeId}/suggestions`;
+		expect(frames).toContainEqual({ type: 'suggested', count: 1, href });
+		expect(frames.at(-1)).toEqual({ type: 'done' });
+		expect(await listChat(db, userId, chatId)).toEqual([
+			{
+				role: 'assistant',
+				content: 'I suggested a place.',
+				meta: { suggested: { count: 1, href } }
+			}
+		]);
+	});
+
 	it('stores the cut-short note with a reply that hit the tool-call limit', async () => {
 		await saveAccountLlmConfig(db, userId, {
 			enabled: true,
@@ -704,6 +746,14 @@ describe('chats over the endpoints', () => {
 				}),
 				locals: { user: { id: userId } }
 			} as unknown as Parameters<typeof chatsRoute.PATCH>[0]);
+		// The effort alone keeps the stored model, so a tab that has not seen a
+		// newer model pick does not put the old one back.
+		expect((await patch({ effort: 'high' })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({
+			model: 'other-model',
+			effort: 'high'
+		});
+		await expectStatus(patch({ effort: 'loud' }), 400);
 		// Clearing takes an explicit {}.
 		await expectStatus(patch({}), 400);
 		const patched = await patch({ settings: {} });

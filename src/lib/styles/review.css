@@ -295,6 +295,11 @@
 .rv-card:hover {
 	border-color: var(--border-strong);
 }
+/* The card is a click target, but the words in it are for reading and
+   selecting: a text cursor over them, the pointer on the rest. */
+.rv-card :is(.rv-body, .rv-quote, .rv-reply-body, .rv-reason, .rv-diff) {
+	cursor: text;
+}
 .rv-card.is-focused {
 	border-color: color-mix(in oklab, var(--auth) 55%, transparent);
 	box-shadow: 0 0 0 3px color-mix(in oklab, var(--auth) 13%, transparent);
@@ -867,4 +872,15 @@
 	border-radius: var(--radius-md);
 	font-size: 13px;
 	box-shadow: var(--shadow);
+}
+
+/* Edits a thread answer staged from an edit's discussion, listed right
+   under that edit's card and indented one step for each level. */
+.rv-staged-label {
+	margin: -2px 0 -4px calc(var(--depth) * 18px);
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+}
+.rv-card.rv-staged-card {
+	margin-left: calc(var(--depth) * 18px);
 }

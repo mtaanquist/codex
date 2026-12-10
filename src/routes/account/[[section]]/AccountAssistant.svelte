@@ -230,7 +230,8 @@
 	const chosenModels = $derived([
 		...new Set([
 			...ROLE_META.map((role) => runningModel(role.id)).filter(Boolean),
-			...data.scopeModels
+			...data.scopeModels,
+			...data.chatModels
 		])
 	]);
 	function modelLabel(id: string): string {
@@ -361,6 +362,7 @@
 		}
 	}
 	const typedPrices = () => Object.keys(manualPricing).length > 0;
+	const visionMarks = () => Object.values(data.assistant.modelVision ?? {}).some(Boolean);
 	// What a switch of provider clears on the server, from the page data: the
 	// forms hold no unsaved changes by then. The switch posts this list, and
 	// the server refuses it if it would clear anything else (saved in another
@@ -370,12 +372,14 @@
 			['key', data.assistant.hasKey],
 			['picks', Object.values(savedModels).some(Boolean)],
 			['scopeModels', data.scopeModels.length > 0],
+			['chatModels', data.chatModels.length > 0],
 			[
 				'extraParams',
 				hasParams(data.assistant.extraParams) ||
 					ROLE_META.some((role) => hasParams(savedTuning[role.id]?.extraParams))
 			],
-			['prices', typedPrices()]
+			['prices', typedPrices()],
+			['vision', visionMarks()]
 		];
 		return clears.filter(([, clears]) => clears).map(([kind]) => kind);
 	}
@@ -409,7 +413,8 @@
 		await changeAssistantConnection(provider, endpoint, shown, cleared);
 	}
 	// A new custom base URL applies when the box loses focus. Another server
-	// clears the saved key and the typed prices, so it asks first.
+	// clears the saved key, the typed prices and the image marks, so it asks
+	// first.
 	function changeEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
 		const box = event.currentTarget;
 		onRealChange(box, async () => {
@@ -426,9 +431,11 @@
 			// The key goes on any change of address (a port or http and https
 			// included), the typed prices only on another host.
 			const keyGoes = !!stored && !!from && !!to && from.origin !== to.origin;
+			const hostChanged = !!stored && !!from && !!to && from.host !== to.host;
 			const clears: [ConnectionClear, boolean][] = [
 				['key', keyGoes && data.assistant.hasKey],
-				['prices', !!stored && !!from && !!to && from.host !== to.host && typedPrices()]
+				['prices', hostChanged && typedPrices()],
+				['vision', hostChanged && visionMarks()]
 			];
 			const cleared = clears.filter(([, clears]) => clears).map(([kind]) => kind);
 			const go =
@@ -1316,6 +1323,15 @@
 														: 'Price out'}
 												/>
 											</div>
+											<label class="check-row">
+												<input
+													type="checkbox"
+													name="vision-{model}"
+													aria-label="{model} can read images"
+													checked={data.assistant.modelVision?.[model] === true}
+												/>
+												Can read images
+											</label>
 										</div>
 									</div>
 								{/each}
@@ -1334,6 +1350,13 @@
 								them. What you type is kept when you discover models again; leave both boxes empty
 								to use what your endpoint reports. If you switch provider or move a custom endpoint
 								to another server, the prices you typed are cleared, so enter them again.
+							</p>
+							<p class="field-hint">
+								Tick Can read images for a model that accepts pictures, and the Assistant is shown
+								the images in your entries' galleries when it looks at them. Leave it off for a
+								model that only reads text: the Assistant then reads each image's caption and
+								description instead. If your server turns pictures down, the Assistant goes on with
+								the caption and description.
 							</p>
 						{/if}
 					{/key}

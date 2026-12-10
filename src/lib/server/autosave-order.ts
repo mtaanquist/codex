@@ -49,27 +49,39 @@ export async function readSaveOrder(request: Request): Promise<SaveOrder | null>
 	return match ? { form: match[1], seq: Number(match[2]), press: !!match[3] } : null;
 }
 
+type OrderOptions = { signal?: AbortSignal; now?: number; waitMs?: number };
+
 // Runs a save after any earlier one of the same form, or returns null without
 // running it: when a later save of the form has already been seen, when the
 // earlier one is still running after WAIT_LIMIT_MS, or when the browser has
 // gone (signal) by the time its turn comes.
 export async function inSaveOrder<T>(
 	user: string,
+	order: SaveOrder,
+	run: () => Promise<T>,
+	options: OrderOptions = {}
+): Promise<T | null> {
+	const outcome = await saveInOrder(user, order, run, options);
+	return outcome.ran ? outcome.value : null;
+}
+
+// inSaveOrder, saying why a save did not run: 'older' when a later save of
+// the form was already seen (it must not be sent again), 'waited' when the
+// earlier save held it past the wait or the browser went (sending it again
+// later is right).
+export async function saveInOrder<T>(
+	user: string,
 	{ form, seq, press }: SaveOrder,
 	run: () => Promise<T>,
-	{
-		signal,
-		now = Date.now(),
-		waitMs = WAIT_LIMIT_MS
-	}: { signal?: AbortSignal; now?: number; waitMs?: number } = {}
-): Promise<T | null> {
+	{ signal, now = Date.now(), waitMs = WAIT_LIMIT_MS }: OrderOptions = {}
+): Promise<{ ran: true; value: T } | { ran: false; why: 'older' | 'waited' }> {
 	for (const [other, entry] of users) {
 		if (now - entry.seen <= FORGET_AFTER_MS) break;
 		users.delete(other);
 	}
 	const entry = users.get(user) ?? { seen: now, forms: new Map<string, FormSaves>() };
 	const saves = entry.forms.get(form) ?? { last: -1, running: Promise.resolve() };
-	if (seq <= saves.last) return null;
+	if (seq <= saves.last) return { ran: false, why: 'older' };
 	saves.last = seq;
 	entry.seen = now;
 	users.delete(user);
@@ -80,7 +92,11 @@ export async function inSaveOrder<T>(
 	if (users.size > USERS_KEPT) users.delete(users.keys().next().value!);
 
 	const earlier = saves.running;
-	const turn = waitFor(earlier, waitMs, signal).then((ready) => (ready ? run() : null));
+	const turn = waitFor(earlier, waitMs, signal).then(async (ready) =>
+		ready
+			? { ran: true as const, value: await run() }
+			: { ran: false as const, why: 'waited' as const }
+	);
 	// A later save waits for this one too, and for the earlier one if this one
 	// stopped waiting for it.
 	if (!press) saves.running = Promise.allSettled([earlier, turn]);

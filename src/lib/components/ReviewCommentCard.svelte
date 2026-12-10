@@ -13,6 +13,7 @@
 		threadAuthor,
 		type ReviewThread
 	} from '#lib/review-ui';
+	import { cancelCardClick, focusOnCardClick } from '#lib/review-card-click';
 	import { formatDateTime } from '#lib/format';
 	import { QUERY_LABELS, splitQuery } from '#lib/review-shape';
 	import { renderReplyMarkdown } from '#lib/markdown';
@@ -91,7 +92,7 @@
 	role="button"
 	tabindex="0"
 	aria-label="Go to this comment in the manuscript"
-	onclick={() => onFocus(thread.id)}
+	onclick={(e) => focusOnCardClick(e, () => onFocus(thread.id))}
 	onkeydown={(e) => {
 		// Only when the card itself has focus, so typing in the reply field is
 		// untouched.
@@ -113,7 +114,14 @@
 		</div>
 		{#if open && role === 'author'}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="rv-quick" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+			<div
+				class="rv-quick"
+				onclick={(e) => {
+					e.stopPropagation();
+					cancelCardClick();
+				}}
+				onkeydown={() => {}}
+			>
 				<form method="POST" action="?/resolve" use:enhance>
 					<input type="hidden" name="threadId" value={thread.id} />
 					<button
@@ -163,7 +171,14 @@
 	{/if}
 
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="rv-card-foot" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+	<div
+		class="rv-card-foot"
+		onclick={(e) => {
+			e.stopPropagation();
+			cancelCardClick();
+		}}
+		onkeydown={() => {}}
+	>
 		{#if open && role === 'author' && (root?.isAssistant || root?.isApp) && patternCount > 0 && onWorkThrough}
 			<div class="rv-actions rv-work-through">
 				<button

@@ -9,6 +9,7 @@ import {
 	stories,
 	universes
 } from '../../db/schema.ts';
+import { isPatternNote } from '../../../review-shape.ts';
 import { seriesField, seriesPlaces, storyReadingOrder } from '../../series.ts';
 import { resolveOwnedEntity } from '../../entity-lookups.ts';
 import { ownedUniverseRow, storyAssistantOn, storyIsLive } from '../../universe-scope.ts';
@@ -28,6 +29,7 @@ import {
 	isOwnNote,
 	isOwnThread,
 	listOwnNotes,
+	listSuggestions,
 	MAX_COMMENT_LENGTH,
 	openAssistantNote,
 	updateAssistantSuggestion,
@@ -35,7 +37,6 @@ import {
 	type MachineAuthor
 } from '../../review.ts';
 import { toLf } from '#lib/line-endings';
-import { clientDisplayName } from '#lib/mcp-access';
 import { PROPOSAL_KIND_LABEL, stageEntityProposal, stageSplitProposal } from '../../proposals.ts';
 import { stageAppDraft } from '../../scene-drafts.ts';
 import {
@@ -55,7 +56,25 @@ import { locateQuote } from '#lib/quote-locate';
 import { universeSkeleton, type SceneSummary } from '../context/sources.ts';
 import { arcsInScope } from '../arc-scope.ts';
 import { sceneSummaryToSend } from '../../summary-currency.ts';
-import type { ProviderToolCall, SplitProposal } from '../providers/types.ts';
+import {
+	MODEL_IMAGE_TYPES,
+	type ImagePart,
+	type ProviderToolCall,
+	type SplitProposal
+} from '../providers/types.ts';
+import {
+	effectiveAssetConfig,
+	getObjectOrNull,
+	s3AssetStore,
+	type AssetObjectStore
+} from '../../assets.ts';
+import { imageSize } from '../../media-types.ts';
+import {
+	galleryImageInUniverse,
+	galleryImagesFor,
+	searchGalleryImages,
+	type GalleryImage
+} from '../../entity-gallery.ts';
 import type { EmbedDeps } from '../embeddings/embed.ts';
 import type { IndexScope } from '../embeddings/scene-index.ts';
 import type { SpendMeter } from '../spend.ts';
@@ -79,19 +98,25 @@ import { findTool } from './registry.ts';
 export type ToolScope = {
 	// Targets for the scoped tools (reply_in_thread, update_suggestion), fixed
 	// by the calling surface so the model cannot reach another thread or
-	// suggestion even by inventing ids.
+	// suggestion even by inventing ids. While that suggestion is pending, a
+	// suggest_edit over the same words is refused: it is revised instead.
 	threadId?: string;
 	suggestionId?: string;
 	// The newest writer comment of the thread this turn read, recorded
-	// on the reply so a later background run does not answer it again.
+	// on the reply (and on each edit the turn stages) so a later background
+	// run does not answer it again.
 	answersCommentId?: string;
 	// Confine the scene reads (list_scenes, get_scene) to the focus story. Set
 	// where the reply is posted somewhere a guest reviewer can read it, so an
 	// injected instruction cannot pull in stories the guest was never shown.
 	storyOnly?: boolean;
-	// Link every suggest_edit this turn stages to this pattern note (the
-	// chapter pattern pass and the re-read after an accept).
+	// Link every suggest_edit this turn stages to this note (the chapter
+	// pattern pass, the re-read after an accept, and a thread answer that
+	// stages edits the writer asked for).
 	patternThreadId?: string;
+	// The writer comments of the thread still open whose edits an earlier run
+	// staged: a new edit may not cover the words of one still pending.
+	stagedForCommentIds?: string[];
 	// Mark every suggest_edit this turn stages as a follow-up to this accepted
 	// edit (the re-read after an accept).
 	followsSuggestionId?: string;
@@ -106,6 +131,9 @@ export type ToolScope = {
 // Edits staged so far per turn, for ToolScope.maxEdits. The gateway builds one
 // context per turn and reuses it across the rounds of the tool loop.
 const stagedEdits = new WeakMap<ToolContext, number>();
+// Pattern notes opened so far per turn, by scene and comment, so a retry in
+// the same turn extends one even before any edit is linked to it.
+const openedNotes = new WeakMap<ToolContext, Map<string, string>>();
 
 export type ToolContext = {
 	db: Database;
@@ -130,6 +158,12 @@ export type ToolContext = {
 	signal?: AbortSignal;
 	// Test seam for the embeddings request: production passes none.
 	embedDeps?: EmbedDeps;
+	// The model this turn can view images (the account marked it so), and
+	// get_entity_image attaches them. Outside apps always get the image.
+	vision?: boolean;
+	// Test seam for get_entity_image's read of the image: production reads the
+	// configured asset storage.
+	assetStore?: AssetObjectStore;
 	// Set when the call comes from an outside app through the MCP endpoint,
 	// which is the only surface the external tools run on.
 	external?: {
@@ -203,9 +237,13 @@ export type ToolOutcome = {
 	// detail of such an error that is safe to log: its message carries the
 	// statement and the values bound to it, which are the writer's prose.
 	errorCode?: string;
+	// An image to hand the model with the result (get_entity_image), set only
+	// where the model can view it.
+	image?: ImagePart;
 	// A staged action the surface should show alongside the reply (a proposal
-	// card with a confirm button); the gateway forwards it on the stream.
-	surface?: { type: 'proposal'; proposal: SplitProposal };
+	// card with a confirm button, or a link to suggested entries); the gateway
+	// forwards it on the stream.
+	surface?: { type: 'proposal'; proposal: SplitProposal } | { type: 'suggested'; href: string };
 };
 
 // Bounds a get_scene result. Generous on purpose: a long novel scene runs
@@ -386,6 +424,10 @@ async function runTool(
 				result: await getEntity(ctx, asString(args.entityId), asString(args.storyId)),
 				staged: false
 			};
+		case 'get_entity_image':
+			return await getEntityImage(ctx, asString(args.imageId));
+		case 'search_entity_images':
+			return { result: await searchEntityImages(ctx, asString(args.query)), staged: false };
 		case 'find_appearances':
 			return { result: await findAppearances(ctx, asString(args.entityId)), staged: false };
 		case 'search_text':
@@ -761,10 +803,103 @@ async function getEntity(ctx: ToolContext, entityId: string, storyId: string): P
 		aliases: card.aliases,
 		details: card.details,
 		related: card.related.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label })),
+		// The arc goes before the gallery: an outside app's result is cut at a
+		// length limit, and a long gallery must not push the arc past it.
 		...(card.kind === 'character'
 			? { arc: await characterArc(ctx, card.id, storyId || undefined) }
-			: {})
+			: {}),
+		gallery: ((await galleryImagesFor(ctx.db, [card.id])).get(card.id) ?? []).map(galleryEntry)
 	});
+}
+
+// How much of an image's description get_entity shows; get_entity_image has
+// it whole. A gallery holds up to 50 images of up to 4000 characters each.
+export const GALLERY_DESCRIPTION_CLIP = 200;
+
+function galleryEntry(image: GalleryImage) {
+	const description =
+		image.descriptionMd.length > GALLERY_DESCRIPTION_CLIP
+			? `${image.descriptionMd.slice(0, GALLERY_DESCRIPTION_CLIP).trimEnd()}...`
+			: image.descriptionMd;
+	return { id: image.id, caption: image.caption, description };
+}
+
+const ENTITY_KIND = { character: 'character', place: 'place', lore_entry: 'lore' } as const;
+
+// The largest image handed to a model: base64 makes it a third bigger, and
+// Claude takes at most 5 MB an image. Gallery uploads are shrunk to this in
+// the browser (GALLERY_IMAGE_BYTES), so only an image that could not be
+// shrunk, such as an animated one, is held back.
+export const MAX_TOOL_IMAGE_BYTES = 3_750_000;
+// The longest side in pixels an image handed to a model may have: Claude takes
+// none longer than 8000 px. Uploads are shrunk to 2560 px in the browser.
+export const MAX_TOOL_IMAGE_EDGE = 8000;
+
+// One gallery image: what is known of it as text, and the image itself where
+// the model can view it and the endpoints take its type and size. The image
+// must be the writer's and in this universe; any other id reads as missing.
+async function getEntityImage(ctx: ToolContext, imageId: string): Promise<ToolOutcome> {
+	const image = isUuid(imageId)
+		? await galleryImageInUniverse(ctx.db, ctx.userId, ctx.universeId, imageId)
+		: null;
+	if (!image) return { result: 'No image with that id.', staged: false };
+	let attached: ImagePart | undefined;
+	let notShown: string | undefined;
+	if (!ctx.external && !ctx.vision) {
+		notShown =
+			'This model is not set to view images, so go by the caption and description. The writer can turn on "Can read images" for the model under Account, Assistant, Models.';
+	} else if (!MODEL_IMAGE_TYPES.includes(image.contentType)) {
+		notShown = 'The image is in a format that cannot be sent; go by the caption and description.';
+	} else if (image.byteSize > MAX_TOOL_IMAGE_BYTES) {
+		notShown = 'The image is too large to send; go by the caption and description.';
+	} else {
+		const store = ctx.assetStore ?? (await configuredStore(ctx.db));
+		const body = store ? await getObjectOrNull(store, image.storageKey) : null;
+		if (body) {
+			const chunks: Buffer[] = [];
+			for await (const chunk of body) chunks.push(Buffer.from(chunk));
+			const bytes = Buffer.concat(chunks);
+			const size = imageSize(bytes);
+			if (!size || Math.max(size.width, size.height) > MAX_TOOL_IMAGE_EDGE) {
+				notShown = size
+					? 'The image is too large to send; go by the caption and description.'
+					: 'The size of the image could not be read; go by the caption and description.';
+			} else {
+				attached = { mediaType: image.contentType, data: bytes.toString('base64'), ...size };
+			}
+		} else {
+			notShown = 'The image file could not be read; go by the caption and description.';
+		}
+	}
+	return {
+		result: JSON.stringify({
+			id: image.id,
+			entity: { id: image.entityId, kind: ENTITY_KIND[image.entityType], name: image.entityName },
+			caption: image.caption,
+			description: image.descriptionMd,
+			image: attached ? 'attached' : `not attached: ${notShown}`
+		}),
+		staged: false,
+		...(attached ? { image: attached } : {})
+	};
+}
+
+async function configuredStore(db: Database): Promise<AssetObjectStore | null> {
+	const config = await effectiveAssetConfig(db);
+	return config ? s3AssetStore(config) : null;
+}
+
+async function searchEntityImages(ctx: ToolContext, query: string): Promise<string> {
+	if (!query.trim()) return 'Provide a search query.';
+	const found = await searchGalleryImages(ctx.db, ctx.userId, ctx.universeId, query);
+	return JSON.stringify(
+		found.map((image) => ({
+			imageId: image.id,
+			entity: { id: image.entityId, kind: ENTITY_KIND[image.entityType], name: image.entityName },
+			caption: image.caption,
+			description: image.descriptionMd
+		}))
+	);
 }
 
 async function characterArc(ctx: ToolContext, characterId: string, storyId: string | undefined) {
@@ -1003,7 +1138,7 @@ async function suggestEdit(
 	}
 	const window = link.editWindow;
 	if (window && window.sceneId !== input.sceneId) {
-		return { result: 'Only the passage under review can be edited in this turn.', staged: false };
+		return { result: 'Only the scene under review can be edited in this turn.', staged: false };
 	}
 	const scene = await loadScene(ctx, input.sceneId);
 	if (!scene) return { result: 'No scene with that id in this story.', staged: false };
@@ -1027,6 +1162,27 @@ async function suggestEdit(
 			staged: false
 		};
 	}
+	const overlap = ctx.external ? null : await overlapsPendingEdit(ctx, scene, found);
+	if (overlap === 'discussed') {
+		return {
+			result:
+				'Those words are in the suggestion under discussion; change it with update_suggestion instead.',
+			staged: false
+		};
+	}
+	if (overlap === 'note') {
+		return {
+			result: 'Those words are already in a pending suggested edit of this note; leave them.',
+			staged: false
+		};
+	}
+	if (overlap === 'staged') {
+		return {
+			result:
+				'Those words are already in a pending suggested edit you staged earlier in this thread. Leave them, and tell the author to accept or reject that edit first.',
+			staged: false
+		};
+	}
 	const result = await createSuggestion(ctx.db, {
 		// The loaded scene's own story, so a cross-story pass attributes the
 		// suggestion to the right book, not the surface it was launched from.
@@ -1038,7 +1194,10 @@ async function suggestEdit(
 		replacement: input.replacement,
 		reason: input.reason,
 		patternThreadId: link.patternThreadId,
-		followsSuggestionId: link.followsSuggestionId
+		followsSuggestionId: link.followsSuggestionId,
+		...(!ctx.external && ctx.scope?.answersCommentId
+			? { stagedForCommentId: ctx.scope.answersCommentId }
+			: {})
 	});
 	if (!result.ok) return { result: result.reason, staged: false };
 	if (limit !== undefined) stagedEdits.set(ctx, (stagedEdits.get(ctx) ?? 0) + 1);
@@ -1047,6 +1206,52 @@ async function suggestEdit(
 		staged: true,
 		note: true
 	};
+}
+
+// What a thread answer's new edit at this range would cover, placed in the
+// scene as it reads now: words of the pending edit the thread discusses
+// (ToolScope.suggestionId), or of another pending edit of the note the new
+// edits join (ToolScope.patternThreadId), or of one an earlier run staged for
+// an open question of the thread (ToolScope.stagedForCommentIds). Two pending
+// edits over the same
+// words would undo each other. Only the thread answer (answersCommentId) is
+// held to this; the pattern pass and the re-read keep their own rules.
+async function overlapsPendingEdit(
+	ctx: ToolContext,
+	scene: { id: string; storyId: string },
+	range: { start: number; end: number }
+): Promise<'discussed' | 'note' | 'staged' | null> {
+	const scope = ctx.scope;
+	if (!scope?.answersCommentId) return null;
+	const covers = (anchor: { start: number; end: number } | null) => {
+		if (!anchor) return false;
+		const { start, end } = anchor;
+		if (start === end || range.start === range.end) {
+			return range.start <= end && start <= range.end;
+		}
+		return range.start < end && start < range.end;
+	};
+	const live = (edit: { sceneId: string; status: string }) =>
+		edit.sceneId === scene.id && edit.status === 'pending';
+	if (scope.suggestionId) {
+		const [edit] = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, {
+			id: scope.suggestionId
+		});
+		if (edit && live(edit) && covers(edit.anchor)) return 'discussed';
+	}
+	if (scope.patternThreadId) {
+		const edits = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, {
+			patternThreadId: scope.patternThreadId
+		});
+		if (edits.some((edit) => live(edit) && covers(edit.anchor))) return 'note';
+	}
+	if (scope.stagedForCommentIds?.length) {
+		const edits = await listSuggestions(ctx.db, scene.storyId, undefined, undefined, {
+			stagedForCommentIds: scope.stagedForCommentIds
+		});
+		if (edits.some((edit) => live(edit) && covers(edit.anchor))) return 'staged';
+	}
+	return null;
 }
 
 // Stages nothing in the database: the proposal lives in the transcript as a
@@ -1122,12 +1327,11 @@ async function suggestEntity(
 		return { result, staged: false };
 	}
 	const label = PROPOSAL_KIND_LABEL[input.kind as keyof typeof PROPOSAL_KIND_LABEL];
-	return {
-		result: ctx.external
-			? `Suggested the ${label} "${input.name.trim()}" to the writer. Nothing is created until they accept it here: ${suggestionsLink(ctx)}`
-			: `Suggested the ${label} "${input.name.trim()}" to the writer. Nothing is created until they accept it under Suggestions in the universe's settings.`,
-		staged: true
-	};
+	const result = `Suggested the ${label} "${input.name.trim()}" to the writer. Nothing is created until they accept it here: ${suggestionsLink(ctx)}`;
+	// In the app the chat also shows a link under the reply, so the writer finds
+	// the entries without relying on the reply to pass the link on.
+	if (ctx.external) return { result, staged: true };
+	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
 }
 
 // A draft an app wrote for a scene (see stageAppDraft). Only on the MCP
@@ -1147,7 +1351,7 @@ async function stageSceneDraft(
 		sceneId: scene.id,
 		textMd: input.text,
 		brief: input.brief,
-		from: clientDisplayName({ clientName: client.name, host: client.host })
+		client: { name: client.name, host: client.host }
 	});
 	if (!staged.ok) return { result: staged.reason, staged: false };
 	return {
@@ -1405,8 +1609,13 @@ async function leavePatternNote(
 	if (ctx.scope?.patternThreadId || ctx.scope?.editWindow || ctx.scope?.maxEdits !== undefined) {
 		return { result: 'Use suggest_edit for this task.', staged: false };
 	}
-	const comment = input.comment.trim();
+	let comment = input.comment.trim();
 	if (!comment) return { result: 'Provide the note text.', staged: false };
+	// An app's note is marked a pattern note by its label: the re-read after an
+	// accept and the retry below both go by it. The Assistant's label may be in
+	// the story's language, so its notes are left as written.
+	const label = ctx.external && !isPatternNote(comment) ? 'Pattern note: ' : '';
+	comment = label + comment;
 	if (!input.edits.length) {
 		return {
 			result: 'Give at least one edit. For an observation with no line edits, use leave_comment.',
@@ -1418,18 +1627,26 @@ async function leavePatternNote(
 	const full = await overCeiling(ctx, scene.id);
 	if (full) return { result: full, staged: false };
 
-	// Only a pattern note is extended by a retry; any other opening always starts
-	// a note of its own.
-	let threadId = comment.startsWith('Pattern note')
-		? await openAssistantNote(ctx.db, scene.id, comment, stagingAuthor(ctx))
-		: null;
+	// A retry extends the note it opened. A comment without the label (the
+	// Assistant may write it in the story's language) extends only a note this
+	// turn opened or one that already has pattern edits, so a plain comment is
+	// never taken over.
+	const noteKey = `${scene.id}\n${comment}`;
+	const opened = openedNotes.get(ctx)?.get(noteKey);
+	let threadId = await openAssistantNote(
+		ctx.db,
+		scene.id,
+		comment,
+		stagingAuthor(ctx),
+		isPatternNote(comment) ? {} : opened ? { threadId: opened } : { linkedEdits: true }
+	);
 	let staged = 0;
 	if (!threadId) {
 		// The kept list is cut to what the note has room for, so a long one
 		// cannot fail the whole call.
 		const heading = '\n\nLeft as is on purpose:';
 		const lines: string[] = [];
-		let length = comment.length + heading.length;
+		let length = comment.length - label.length + heading.length;
 		for (const entry of input.kept) {
 			if (!entry.quote.trim()) continue;
 			const line = `\n- "${entry.quote.trim()}": ${entry.reason.trim()}`;
@@ -1443,11 +1660,15 @@ async function leavePatternNote(
 			sceneId: scene.id,
 			anchor: null,
 			author: stagingAuthor(ctx),
-			body
+			body,
+			added: label.length
 		});
 		if (!created.ok) return { result: created.reason, staged: false };
 		threadId = created.threadId;
 		staged += 1;
+		const notes = openedNotes.get(ctx) ?? new Map<string, string>();
+		notes.set(noteKey, threadId);
+		openedNotes.set(ctx, notes);
 	}
 
 	const missed: string[] = [];

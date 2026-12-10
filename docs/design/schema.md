@@ -70,7 +70,7 @@ Sign-in succeeds only when **both** `email_verified_at` and `approved_at` are no
 
 ### Sessions and credentials
 
-Authentication is session-cookie based, with the session row stored server-side so it can be listed and revoked. A daily worker job deletes sessions once they expire, and revoked ones 30 days after revocation. Email verification and password reset use single-use tokens, stored only as hashes. Two extra factors are modelled from the start: time-based one-time passwords (TOTP) and passkeys (WebAuthn).
+Authentication is session-cookie based, with the session row stored server-side so it can be listed and revoked. A daily worker job deletes sessions once they expire, and revoked ones 30 days after revocation. Email verification, password reset and the other emailed links use single-use tokens, stored only as hashes; the same daily job deletes a token 30 days after it was used or expired. Two extra factors are modelled from the start: time-based one-time passwords (TOTP) and passkeys (WebAuthn).
 
 ```sql
 sessions (
@@ -81,14 +81,16 @@ sessions (
   expires_at    timestamptz not null,
   revoked_at    timestamptz,             -- set on sign-out or 'log out everywhere'
   user_agent    text,
-  ip            inet
+  ip            inet,
+  provider_issuer text                   -- the OpenID Connect provider this session signed in through; null otherwise (only these go to the provider's sign-out page)
 )
 
 auth_tokens (
   id            uuid primary key,
   user_id       uuid references users(id) not null,
-  kind          text not null,           -- 'email_verify' | 'password_reset'
+  kind          text not null,           -- 'email_verify' | 'password_reset' | 'deletion_cancel' | 'email_change' | 'sign_in' | 'oidc_link' (a provider sign-in waiting for the account's password, and code, to connect it)
   token_hash    text not null,           -- only the hash is stored; the row is reserved with a throwaway hash and armed with the emailed token by the worker at send time
+  failed_attempts integer not null default 0, -- answers claimed against an oidc_link token; the token is spent when the answer at the cap is wrong
   expires_at    timestamptz not null,
   consumed_at   timestamptz,
   created_at    timestamptz not null
@@ -750,6 +752,53 @@ revisions (
 
 Inserted on debounced save; autosaves within two minutes coalesce into one row. `word_count` lets Insights read a day's words without re-counting bodies. Later optimisation: snapshot every N revisions, store diffs between snapshots. Don't bother until the table grows large.
 
+Revisions hold only text the item really had. A save refused because the item changed in another window (save-bases, #2264) is kept in `refused_edits` instead, so it never counts as words written, never shows as activity, and never blocks History from recording the same text when a later save stores it.
+
+### Refused edits
+
+```sql
+refused_edits (
+  id            uuid primary key,
+  owner_id      uuid references users(id) on delete cascade not null,
+  entity_type   text not null,   -- 'scene' | 'character' | 'place' | 'lore_entry' | 'note'
+  entity_id     uuid not null,   -- polymorphic, no foreign key
+  body_md       text not null,
+  title         text,            -- a note's title; a scene's when the save sent one ('' = cleared)
+  fields        jsonb,           -- an entity's other fields and "In this book" notes as typed
+  created_at    timestamptz not null default clock_timestamp()
+)
+-- indexes on (entity_type, entity_id, created_at desc), owner_id, created_at
+```
+
+Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. At most 20 rows are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
+
+### Activity events
+
+The other half of Account > Activity (#2227): changes to the writer's work made by someone else and accepted by the writer, plus every delete, rename and move of an item.
+
+```sql
+activity_events (
+  id              uuid primary key,
+  owner_id        uuid references users(id) on delete cascade not null,
+  actor           text not null,   -- 'writer' | 'assistant' | 'app' | 'reviewer'
+  actor_name      text,            -- the app's or reviewer's name at the time
+  action          text not null,   -- 'edited' | 'drafted' | 'created' | 'split' | 'trashed' | 'restored'
+                                   -- | 'deleted' | 'destroyed' | 'merged' | 'renamed' | 'moved'
+  item_kind       text not null,   -- 'scene' | 'chapter' | 'character' | 'place' | 'lore_entry' | 'note'
+                                   -- | 'story' | 'universe' | 'series'
+  item_id         uuid not null,   -- no foreign key: the item may be gone
+  title           text,            -- the item's title at the time
+  previous_title  text,            -- a rename's old title
+  destination     text,            -- where a move put it (a chapter, a place, a series); a merge's kept scene
+  context         text,            -- the story or universe it was in
+  created_at      timestamptz not null default clock_timestamp()
+)
+
+-- index on (owner_id, created_at desc)
+```
+
+Each row is written by `recordActivityEvent` (`src/lib/server/activity-events.ts`) in the transaction of the change it records, so the change and its event commit together. No prose is stored. A writer's renames of one item within ten minutes (a title typed into an autosaving field) update one row; typing the old title back removes it. A run that starts from an empty title (a first title) is stored but not listed, and takes in only saves less than a minute apart; a later change starts a new run from the title by then. `assistant_drafts.client_name` and `client_host` (same migration) keep the app that staged a draft, for naming it in the log. Rows older than 90 days are deleted by the worker's daily `purge-review-runs` sweep. Only the owner's rows are read.
+
 ---
 
 ## Saved drafts
@@ -857,6 +906,24 @@ assets (
 - **Covers.** `stories.cover_asset_id` points at a cover image. When it is null, the app renders a default cover from the title, tinted in `stories.cover_color` (a category palette token picked at random when the story is made and changeable in story settings; older rows without one get a stable pick from the story id), so every book on a shelf has one.
 - **Inline images.** The markdown editor inserts an uploaded image as a normal markdown image whose URL is an app-served asset path (for example `/assets/{id}`). Pasting an external image URL is also allowed, but only uploaded assets are stored, exported, and guaranteed not to rot.
 - **Export.** A markdown export writes referenced assets into an `assets/` folder in the zip and rewrites the links, keeping the archive self-contained and Obsidian-friendly.
+- **Entity galleries** (#2401, migration 0151). An ordered set of images per character, place or lore entry, private to the writer:
+
+```sql
+entity_gallery_images (
+  asset_id        uuid primary key references assets(id),  -- the image id; asset kind 'gallery'
+  owner_id        uuid references users(id) not null,
+  universe_id     uuid references universes(id) not null,
+  entity_type     text not null,               -- 'character' | 'place' | 'lore_entry'
+  entity_id       uuid not null,               -- polymorphic, no foreign key (like revisions)
+  position        int not null,
+  caption         text not null default '',
+  description_md  text not null default '',
+  created_at      timestamptz not null
+)
+-- indexes: (entity_id, position), (universe_id); trigger clear_asset_marks
+```
+
+  At most 50 per entry, checked under the entry's row lock in the upload's transaction. Removing an image deletes only its row; the asset waits for the unused-image sweep, which sees the `asset_id` column like any other uuid column. The universe purge deletes the rows. The export appends a "Gallery" section of image links, captions and descriptions to the entry's file.
 
 ---
 

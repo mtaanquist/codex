@@ -145,3 +145,37 @@ test('a note title typed before the page is ready still saves', async ({ page })
 	await page.reload();
 	await expect(page.getByPlaceholder('Untitled note')).toHaveValue('Typed early');
 });
+
+test('keeping my text after a conflict keeps a rename made in another window', async ({ page }) => {
+	test.slow();
+	await gotoReady(page, '/');
+	const stamp = Date.now();
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Renamevale ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await gotoReady(page, `/universes/renamevale-${stamp}/notes`);
+	await page.getByRole('button', { name: 'New note' }).click();
+	await page.getByPlaceholder('Untitled note').fill('First name');
+	await page.getByRole('textbox', { name: 'Note text' }).click();
+	await page.keyboard.type('Old text.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	// Another window renames the note.
+	const other = await page.context().newPage();
+	await gotoReady(other, page.url());
+	await expect(other.getByPlaceholder('Untitled note')).toHaveValue('First name');
+	await other.getByPlaceholder('Untitled note').fill('Renamed elsewhere');
+	await expect(other.locator('.saved')).toHaveText(/Saved just now/);
+	await other.close();
+
+	// This window edits only the text, is refused, and keeps its text.
+	await page.getByRole('textbox', { name: 'Note text' }).click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Mine.');
+	await page.getByRole('button', { name: 'Keep mine' }).click();
+	await expect(page.getByPlaceholder('Untitled note')).toHaveValue('Renamed elsewhere');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+	await page.reload();
+	await expect(page.getByPlaceholder('Untitled note')).toHaveValue('Renamed elsewhere');
+	await expect(page.locator('.cm-content')).toContainText('Old text. Mine.');
+});
