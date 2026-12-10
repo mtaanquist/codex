@@ -5,7 +5,14 @@
 	import { proseExtensions } from '#lib/editor';
 	import { createAutosave, type NotSent, type SaveStatus } from '#lib/autosave';
 	import { createRecordSaver } from '#lib/record-saver';
-	import { keptFields, noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
+	import {
+		holdEdits,
+		keptFields,
+		noteFields,
+		noteFieldsText,
+		type HeldEdits,
+		type NoteFields
+	} from '#lib/record-fields';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
 
@@ -29,8 +36,9 @@
 	let conflict = $state<NoteFields | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
-	// The writer's own version, held after they loaded the newer one.
-	let kept = $state<NoteFields | null>(null);
+	// The writer's own version, held after they loaded the newer one (see
+	// holdEdits).
+	let kept = $state<HeldEdits<NoteFields> | null>(null);
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<NoteFields>({
 		url: `/api/notes/${note.id}`,
@@ -71,12 +79,16 @@
 			// keeps them with this window's other refused versions (shown in
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
-			if (!view || !conflict) return;
+			// No conflict left: those edits were taken, so nothing loads.
+			if (!view || !conflict) {
+				notSent = false;
+				return;
+			}
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
-			// A second conflict must not replace the writer's own version with
-			// the newer one shown since.
-			kept ??= noteFields(title, view.state.doc.toString());
+			// A second load keeps the writer's own version, not the newer one
+			// shown since.
+			kept = holdEdits(kept, noteFields(title, view.state.doc.toString()), saver.base());
 			const stored = conflict;
 			saver.adopt(stored);
 			show(stored);
@@ -93,16 +105,17 @@
 		// A field not changed here is not the writer's to keep: the other
 		// window's stands, so a rename made there is not undone.
 		if (view)
-			show(keptFields(noteFields(title, view.state.doc.toString()), saver.saved(), conflict));
+			show(keptFields(noteFields(title, view.state.doc.toString()), saver.base(), conflict));
 		saver.keepMine(conflict);
 		scheduleSave();
 		void autosave.flush();
 	}
 
-	// The held version replaces the newer one, which stays in History.
+	// The held version replaces the newer one, which stays in History. Only
+	// the fields changed in this window go back; the rest stay as shown.
 	function putBack() {
-		if (!kept) return;
-		show(kept);
+		if (!kept || !view) return;
+		show(keptFields(kept.mine, kept.base, noteFields(title, view.state.doc.toString())));
 		kept = null;
 		saver.keepMine();
 		scheduleSave();

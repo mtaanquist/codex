@@ -85,3 +85,29 @@ export function keptFields<F extends object>(mine: F, lastSaved: F, stored: F): 
 	}
 	return kept;
 }
+
+// The writer's own version, held after they loaded the newer one, with what
+// this window had saved then: keptFields(mine, base, shown) puts back only
+// the fields changed here.
+export type HeldEdits<F> = { mine: F; base: F };
+
+// Holds the writer's version as the newer one loads. On a second load, a
+// field the held version did not change but the writer has changed since is
+// held from now on; the rest stays as first held.
+export function holdEdits<F extends object>(
+	held: HeldEdits<F> | null,
+	mine: F,
+	base: F
+): HeldEdits<F> {
+	if (!held) return { mine, base };
+	const next = { mine: { ...held.mine }, base: { ...held.base } };
+	for (const key of Object.keys(mine) as (keyof F & string)[]) {
+		const heldEdited = fieldText(key, held.mine[key]) !== fieldText(key, held.base[key]);
+		const nowEdited = fieldText(key, mine[key]) !== fieldText(key, base[key]);
+		if (!heldEdited && nowEdited) {
+			next.mine[key] = mine[key];
+			next.base[key] = base[key];
+		}
+	}
+	return next;
+}

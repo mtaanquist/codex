@@ -221,9 +221,15 @@
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
 	// The writer's own text and title, held after they loaded the newer version.
-	// titleEdited: the title was changed in this window, so putting the edits
-	// back puts it back too; otherwise the other window's title stands.
-	let kept = $state<{ bodyMd: string; title: string; titleEdited: boolean } | null>(null);
+	// bodyEdited, titleEdited: which of them was changed in this window. Putting
+	// the edits back puts back only those; the other window's version of the
+	// rest stands.
+	let kept = $state<{
+		bodyMd: string;
+		title: string;
+		bodyEdited: boolean;
+		titleEdited: boolean;
+	} | null>(null);
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
@@ -271,17 +277,28 @@
 			// keeps them with this window's other refused versions (shown in
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
-			if (!view || !conflict || leaving) return;
+			if (!view || leaving) return;
+			if (!conflict) {
+				// They were taken (the writer undid the change that clashed, such
+				// as a title edit): the scene holds this text, so the older text
+				// the notice reported must not replace it.
+				notSent = false;
+				return;
+			}
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			markError = null;
-			// A second conflict must not replace the writer's own version with
-			// the newer one shown since.
-			kept ??= {
-				bodyMd: storedText(view.state).text,
-				title: titleValue,
-				titleEdited: saver.titleEdited(titleValue)
-			};
+			// On a second load, the held version keeps what it held; a part it
+			// did not change but the writer has changed since is held now.
+			const now = editedHere();
+			kept = !kept
+				? now
+				: {
+						bodyMd: kept.bodyEdited ? kept.bodyMd : now.bodyMd,
+						bodyEdited: kept.bodyEdited || now.bodyEdited,
+						title: kept.titleEdited ? kept.title : now.title,
+						titleEdited: kept.titleEdited || now.titleEdited
+					};
 			showServerText(view, conflict);
 		} finally {
 			settling = false;
@@ -295,7 +312,7 @@
 		kept = null;
 		markError = null;
 		if (mine.titleEdited) titleValue = mine.title;
-		showNewerText(view, mine.bodyMd, historyCompartment);
+		if (mine.bodyEdited) showNewerText(view, mine.bodyMd, historyCompartment);
 		saver.keepMine();
 		scheduleSave();
 		void autosave.flush();
@@ -317,19 +334,41 @@
 	}
 
 	function keepMine() {
-		if (!conflict || leaving) return;
+		if (!view || !conflict || leaving) return;
 		notSent = false;
-		// A title not changed here is not the writer's to keep: the other
-		// window's stands, so a rename made there is not undone.
+		// The text or title not changed here is not the writer's to keep: the
+		// other window's stands, so new words or a rename made there are not
+		// undone (the same rule as notes and entries, see keptFields).
 		const newer = conflict;
-		const titleEdited = saver.titleEdited(titleValue);
+		const { titleEdited, bodyEdited } = editedHere();
 		saver.keepMine(newer.bodyMd, newer.title);
 		if (!titleEdited) titleValue = newer.title ?? '';
+		if (!bodyEdited) {
+			showNewerText(view, newer.bodyMd, historyCompartment);
+			lostImages = lostImages.map(withoutUndoAdvice);
+			unsaved.reset(textHash(newer.bodyMd));
+			swaps++;
+		}
 		markError = null;
 		void autosave.flush();
 	}
+	// The writer's text and title, and which of them were changed in this
+	// window. An image still uploading counts as a change to the text, so
+	// taking the other window's text does not drop it.
+	function editedHere() {
+		const bodyMd = view ? storedText(view.state).text : '';
+		return {
+			bodyMd,
+			title: titleValue,
+			bodyEdited: saver.bodyEdited(bodyMd) || (view ? hasPendingUploads(view.state) : false),
+			titleEdited: saver.titleEdited(titleValue)
+		};
+	}
+
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('scene', () => conflict !== null || kept !== null, autosave.settle);
+	// The writer's own version waits for their choice, or is held to put back.
+	const holdsOwnVersion = () => conflict !== null || kept !== null;
+	guardConflictLeaving('scene', holdsOwnVersion, autosave.settle);
 
 	// Why the last Ctrl/Cmd+Alt+M made no marker; cleared by the next edit.
 	let markError = $state<string | null>(null);
@@ -509,9 +548,10 @@
 	}
 
 	// Whether a save was refused as a conflict and the edits wait for the
-	// writer's choice (the conflict guard asks before leaving).
+	// writer's choice, or are held after loading the newer version: the
+	// conflict guard asks before leaving, with the same test.
 	export function holdsConflict(): boolean {
-		return conflict !== null;
+		return holdsOwnVersion();
 	}
 
 	export function isUploading(): boolean {

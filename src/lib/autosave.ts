@@ -114,6 +114,17 @@ export function keepaliveFits(body: string): boolean {
 	return true;
 }
 
+// A save that gets no answer in this time counts as a network error, so the
+// autosave retries it and a page waiting on it (a leave guard, Load newer
+// version) is not held indefinitely. A long body gets longer, so a slow link
+// can still send it (about 1 KB/s), up to two minutes so a stalled network
+// does not hold the page long.
+export const SAVE_TIMEOUT_MS = 30_000;
+const SAVE_TIMEOUT_MAX_MS = 120_000;
+export function saveTimeoutMs(body: string): number {
+	return Math.min(SAVE_TIMEOUT_MS + body.length, SAVE_TIMEOUT_MAX_MS);
+}
+
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 60_000;
 

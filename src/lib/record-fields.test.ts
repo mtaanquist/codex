@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	entityFields,
 	entityFieldsText,
+	holdEdits,
 	keptFields,
 	noteFields,
 	noteFieldsText
@@ -98,5 +99,32 @@ describe('keptFields', () => {
 		const mine = noteFields('Plan', 'Mine.');
 		const stored = noteFields('Renamed', 'Theirs.');
 		expect(keptFields(mine, lastSaved, stored)).toEqual(noteFields('Renamed', 'Mine.'));
+	});
+});
+
+describe('holdEdits', () => {
+	const fields = (title: string | null, bodyMd: string) => ({ title, bodyMd });
+
+	it('holds the version as it is on the first load', () => {
+		const held = holdEdits(null, fields('Mine', 'Old.'), fields('Old', 'Old.'));
+		expect(held).toEqual({ mine: fields('Mine', 'Old.'), base: fields('Old', 'Old.') });
+	});
+
+	it('on a second load, holds a field changed since that the held version left alone', () => {
+		// First load: only the title was changed here.
+		const first = holdEdits(null, fields('Mine', 'Old.'), fields('Old', 'Old.'));
+		// On the newer version the writer changed the text, which clashed again.
+		const second = holdEdits(first, fields('Newer', 'Newer. Typed.'), fields('Newer', 'Newer.'));
+		expect(second.mine).toEqual(fields('Mine', 'Newer. Typed.'));
+		// Putting back on a third version keeps both of the writer's changes.
+		expect(keptFields(second.mine, second.base, fields('Third', 'Third.'))).toEqual(
+			fields('Mine', 'Newer. Typed.')
+		);
+	});
+
+	it('keeps a field the held version changed over a later change to it', () => {
+		const first = holdEdits(null, fields('Old', 'Mine.'), fields('Old', 'Old.'));
+		const second = holdEdits(first, fields('Old', 'Newer. Typed.'), fields('Old', 'Newer.'));
+		expect(second).toEqual(first);
 	});
 });

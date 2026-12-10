@@ -1,6 +1,13 @@
-import { ConflictSaveError, keepaliveFits, saveFailure } from './autosave';
+import {
+	ConflictSaveError,
+	keepaliveFits,
+	RetryConflictError,
+	saveFailure,
+	saveTimeoutMs
+} from './autosave';
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
+import { toLf } from './line-endings';
 
 // The scene editors' save request, with the conflict check. Each save sends
 // the fingerprint of the text this editor last saw on the server; when the
@@ -31,24 +38,20 @@ export type SceneSaver = {
 	// change from another window still reports as a conflict.
 	rebase: (bodyMd: string, fromHash: string) => void;
 	// Whether the writer changed the title in this window: it differs from the
-	// one this editor opened with or last saved.
+	// one this editor opened with or last saved. While a conflict is reported,
+	// against what it had saved when the conflict was reported, so a save
+	// forced out since (Load newer version sends the edits first) does not
+	// make the writer's own edits look unchanged.
 	titleEdited: (title: string | null) => boolean;
+	// The same test for the text.
+	bodyEdited: (bodyMd: string) => boolean;
 	// Whether hash is a text this editor saved or may have saved, the same
 	// test rebase applies.
 	knows: (hash: string) => boolean;
 };
 
-// A save that gets no answer in this time counts as a network error, so the
-// autosave retries it and a page waiting on it is not held indefinitely. A
-// long scene gets longer, so a slow link can still send it (about 1 KB/s),
-// up to two minutes so a stalled network does not hold a scene switch long.
-export const SAVE_TIMEOUT_MS = 30_000;
-const SAVE_TIMEOUT_MAX_MS = 120_000;
-export function saveTimeoutMs(body: string): number {
-	return Math.min(SAVE_TIMEOUT_MS + body.length, SAVE_TIMEOUT_MAX_MS);
-}
-
 export { MAX_BASE_HASHES };
+export { SAVE_TIMEOUT_MS, saveTimeoutMs } from './autosave';
 
 export function createSceneSaver(
 	sceneId: string,
@@ -59,6 +62,8 @@ export function createSceneSaver(
 ): SceneSaver {
 	// The fingerprints of the texts the server may hold (see save-bases).
 	const bases = createSaveBases(initialBodyMd);
+	// The text the server holds as far as this editor knows, for bodyEdited.
+	let savedBody = initialBodyMd;
 	// The same for the title, so a rename made elsewhere is not undone.
 	const titleBases = initialTitle === undefined ? null : createSaveBases(storedTitle(initialTitle));
 	// The title the server holds as far as this editor knows. A save sends the
@@ -66,6 +71,13 @@ export function createSceneSaver(
 	// another window does not hold up saving the text.
 	let savedTitle = storedTitle(initialTitle ?? null);
 	let overwrite = false;
+	// What this editor had saved when the reported conflict came in.
+	let conflictSaved: { body: string; title: string } | null = null;
+	function report(conflict: SceneConflict | null) {
+		if (!conflict) conflictSaved = null;
+		else conflictSaved ??= { body: savedBody, title: savedTitle };
+		onConflict(conflict);
+	}
 	// Bumped whenever the editor settles a conflict or rebases, so a refusal
 	// for an older save does not bring the notice back.
 	let generation = 0;
@@ -96,21 +108,31 @@ export function createSceneSaver(
 			const controller = new AbortController();
 			// Covers reading a refusal's body too.
 			const timer = setTimeout(() => controller.abort(), saveTimeoutMs(body));
+			const sentKeepalive = keepalive && keepaliveFits(body);
 			try {
 				const response = await fetch(`/api/scenes/${sceneId}`, {
 					method: 'PUT',
 					headers: { 'content-type': 'application/json' },
-					keepalive: keepalive && keepaliveFits(body),
+					keepalive: sentKeepalive,
 					body,
-					// The close-tab save outlives the page; nothing waits on it.
-					signal: keepalive ? undefined : controller.signal
+					// A close-tab save sent as keepalive outlives the page; nothing
+					// waits on it.
+					signal: sentKeepalive ? undefined : controller.signal
 				});
 				bases.answered(hash);
 				if (titleSave) titleBases?.answered(titleSave.hash);
 				if (response.status === 409) {
-					const conflict = (await response.json()) as SceneConflict;
-					if (started === generation)
-						onConflict({ bodyMd: conflict.bodyMd, title: conflict.title });
+					const answer = (await response.json().catch(() => null)) as
+						(SceneConflict & { conflict?: boolean }) | null;
+					// Without the stored version there is nothing to show the writer,
+					// so the save is tried again rather than held without a notice.
+					if (!answer?.conflict || typeof answer.bodyMd !== 'string')
+						throw new RetryConflictError('save refused without the stored version');
+					// The editor moved to a new base while this save was out (the
+					// writer chose, or an accept landed): the next try builds on it.
+					if (started !== generation)
+						throw new RetryConflictError('save refused before the base moved');
+					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
 					throw new ConflictSaveError('the scene changed somewhere else');
 				}
 				if (!response.ok) throw saveFailure(response.status);
@@ -123,41 +145,53 @@ export function createSceneSaver(
 			}
 			if (started === generation) {
 				bases.landed(hash);
+				savedBody = bodyMd;
 				if (titleSave) {
 					titleBases?.landed(titleSave.hash);
 					savedTitle = storedTitle(title ?? null);
 				}
 				overwrite = false;
+				// A save sent while a conflict showed (the edits sent before
+				// loading the newer version) was taken: the server holds this
+				// editor's text, so nothing is in conflict any more.
+				if (conflictSaved) report(null);
 			}
 		},
 		adopt(bodyMd, title) {
 			generation++;
 			bases.reset(bodyMd);
+			savedBody = bodyMd;
 			if (title !== undefined) {
 				titleBases?.reset(storedTitle(title));
 				savedTitle = storedTitle(title);
 			}
 			overwrite = false;
-			onConflict(null);
+			report(null);
 		},
 		keepMine(serverBodyMd, serverTitle) {
 			generation++;
-			if (serverBodyMd !== undefined) bases.reset(serverBodyMd);
+			if (serverBodyMd !== undefined) {
+				bases.reset(serverBodyMd);
+				savedBody = serverBodyMd;
+			}
 			if (serverTitle !== undefined) {
 				titleBases?.reset(storedTitle(serverTitle));
 				savedTitle = storedTitle(serverTitle);
 			}
 			overwrite = true;
-			onConflict(null);
+			report(null);
 		},
 		rebase(bodyMd, fromHash) {
 			if (!bases.knows(fromHash)) return;
 			generation++;
 			bases.reset(bodyMd);
+			savedBody = bodyMd;
 			// A refusal caused by the accept itself is settled too.
-			onConflict(null);
+			report(null);
 		},
-		titleEdited: (title) => storedTitle(title) !== savedTitle,
+		titleEdited: (title) => storedTitle(title) !== (conflictSaved?.title ?? savedTitle),
+		// Line breaks compared as the editor shows them: a stored \r\n is one.
+		bodyEdited: (bodyMd) => toLf(bodyMd) !== toLf(conflictSaved?.body ?? savedBody),
 		knows: bases.knows
 	};
 }
