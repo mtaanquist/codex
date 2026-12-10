@@ -9,7 +9,13 @@ import { createRecordSaver } from './record-saver';
 import { noteFields, noteFieldsText, type NoteFields } from './record-fields';
 import { textHash } from './text-hash';
 
-type Sent = { title: string; bodyMd: string; baseHashes: string[]; overwrite?: boolean };
+type Sent = {
+	title: string;
+	bodyMd: string;
+	baseHashes: string[];
+	overwrite?: boolean;
+	order: { source: string; seq: number };
+};
 
 function mockFetch(responders: (() => Response)[]) {
 	const sent: Sent[] = [];
@@ -59,6 +65,29 @@ describe('createRecordSaver', () => {
 		expect(sent[0].baseHashes).toEqual([hashOf(noteFields('Plan', 'Old.'))]);
 		expect(sent[1].baseHashes).toEqual([hashOf(noteFields('Plan', 'New.'))]);
 		expect(saver.saved()).toEqual(noteFields('Plan', 'Newer.'));
+	});
+
+	it('numbers its saves, so the server can drop an older one that arrives late', async () => {
+		const sent = mockFetch([ok, ok]);
+		const saver = noteSaver();
+		await saver.save(save('Plan', 'New.'));
+		await saver.save(save('Plan', 'Newer.'));
+		expect(sent.map((s) => s.order.seq)).toEqual([1, 2]);
+		expect(sent[0].order.source).toBe(sent[1].order.source);
+		// Another editor of the same note is another copy.
+		const other = mockFetch([ok]);
+		await noteSaver().save(save('Plan', 'Elsewhere.'));
+		expect(other[0].order.source).not.toBe(sent[0].order.source);
+	});
+
+	it('does not build on a save the server dropped as older than one it holds', async () => {
+		const superseded = () => new Response('{"superseded":true}', { status: 200 });
+		const sent = mockFetch([superseded, ok]);
+		const saver = noteSaver();
+		await saver.save(save('Plan', 'New.'));
+		expect(saver.saved()).toEqual(noteFields('Plan', 'Old.'));
+		await saver.save(save('Plan', 'Newer.'));
+		expect(sent[1].baseHashes).toEqual([hashOf(noteFields('Plan', 'Old.'))]);
 	});
 
 	it('reports the stored fields on a conflict and does not retry', async () => {
