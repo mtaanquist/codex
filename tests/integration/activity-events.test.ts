@@ -318,7 +318,13 @@ describe('changes made by others', () => {
 describe('deletes, renames and moves', () => {
 	it('records a renamed scene once per run of typing, and drops a rename typed back', async () => {
 		const save = (title: string) =>
-			saveSceneBody(db, sceneId, { title, bodyMd: BODY, anchors: null, baseHashes: null });
+			saveSceneBody(db, sceneId, {
+				title,
+				bodyMd: BODY,
+				anchors: null,
+				baseHashes: null,
+				overwrite: false
+			});
 		await save('Docks');
 		await save('Docksid');
 		await save('Dockyard');
