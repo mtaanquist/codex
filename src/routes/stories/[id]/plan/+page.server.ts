@@ -4,6 +4,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { isUuid } from '#lib/slug';
 import { effectiveAssetConfig } from '#lib/server/assets';
+import { galleryOf } from '#lib/server/entity-gallery';
 import {
 	chapters,
 	characterStoryNotes,
@@ -241,6 +242,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		selected,
 		selectedKind,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
+		// Selection above already enforced ownership.
+		gallery: selected ? await galleryOf(db, selected.id) : [],
 		storyNotesMd,
 		appearsIn,
 		mentionTotal,

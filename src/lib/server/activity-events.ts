@@ -43,6 +43,10 @@ export type ActivityEventInput = EventActor & {
 // A run of renames of one item this close together (a title typed into an
 // autosaving field) is kept as one event.
 const RENAME_RUN_MINUTES = 10;
+// A run that gave an untitled item its first title (hidden from the log)
+// takes in only saves this close together: the rest of the same typing. A
+// later change is a real rename, from the title the item had by then.
+const FIRST_TITLE_GAP_SECONDS = 60;
 
 type ItemRow = { ownerId: string; title: string | null; context: string | null };
 
@@ -141,7 +145,11 @@ export async function recordActivityEvent(tx: Database, event: ActivityEventInpu
 	if (!item) return;
 	if (event.action === 'renamed' && event.actor === 'writer') {
 		const [run] = await tx
-			.select({ id: activityEvents.id, previousTitle: activityEvents.previousTitle })
+			.select({
+				id: activityEvents.id,
+				previousTitle: activityEvents.previousTitle,
+				recent: sql<boolean>`${activityEvents.createdAt} > clock_timestamp() - make_interval(secs => ${FIRST_TITLE_GAP_SECONDS})`
+			})
 			.from(activityEvents)
 			.where(
 				and(
@@ -158,7 +166,8 @@ export async function recordActivityEvent(tx: Database, event: ActivityEventInpu
 			.orderBy(desc(activityEvents.createdAt))
 			.limit(1)
 			.for('update');
-		if (run) {
+		const closesFirstTitle = run && !run.previousTitle && !!event.previousTitle && !run.recent;
+		if (run && !closesFirstTitle) {
 			// Typed back to where the run started: nothing was renamed.
 			if ((run.previousTitle ?? null) === (item.title ?? null)) {
 				await tx.delete(activityEvents).where(eq(activityEvents.id, run.id));

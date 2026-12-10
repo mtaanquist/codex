@@ -5,6 +5,7 @@ import { db } from '#lib/server/db';
 import { countProposals } from '#lib/server/proposals';
 import { isUuid } from '#lib/slug';
 import { effectiveAssetConfig } from '#lib/server/assets';
+import { galleryOf } from '#lib/server/entity-gallery';
 import { storyStatus } from '#lib/dashboard';
 import { ownedUniverse } from '#lib/server/universe-access';
 import { planActions } from '#lib/server/plan-actions';
@@ -139,7 +140,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		revisionPreview,
 		storyBoard,
 		entitySuggestions,
-		arc
+		arc,
+		gallery
 	] = await Promise.all([
 		listRelationTypes(db, universe.id),
 		selected
@@ -165,7 +167,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		selected
 			? listPendingForEntity(db, locals.user!.id, selectedKind, selected.id)
 			: Promise.resolve([] as EntitySuggestion[]),
-		planArc(db, resolved)
+		planArc(db, resolved),
+		selected ? galleryOf(db, selected.id) : Promise.resolve([])
 	]);
 
 	return {
@@ -179,6 +182,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		selected,
 		selectedKind,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
+		gallery,
 		appearsIn,
 		mentionTotal,
 		relationTypes,

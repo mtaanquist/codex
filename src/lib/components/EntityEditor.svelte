@@ -11,7 +11,7 @@
 	import { proseExtensions } from '#lib/editor';
 	import TagInput from './TagInput.svelte';
 	import EntityBadgePicker from './EntityBadgePicker.svelte';
-	import EntityGallery from './EntityGallery.svelte';
+	import EntityGallery, { type GalleryImage } from './EntityGallery.svelte';
 	import EntityRelationships, {
 		type RelationTypeOption,
 		type RelationshipRow
@@ -31,6 +31,7 @@
 		entity,
 		categories = [],
 		assetsConfigured = false,
+		gallery = [],
 		relationTypes = [],
 		relationships = [],
 		targets = {},
@@ -61,6 +62,8 @@
 		categories?: { id: string; name: string; color: string | null }[];
 		// Image uploads only appear when an asset bucket is configured.
 		assetsConfigured?: boolean;
+		// The entry's gallery images, in order, loaded with the page.
+		gallery?: GalleryImage[];
 		relationTypes?: RelationTypeOption[];
 		relationships?: RelationshipRow[];
 		// Entities a relationship can point at, keyed by entity type.
@@ -918,6 +921,7 @@
 	{#if assetsConfigured}
 		<EntityGallery
 			entityId={entity.id}
+			initial={gallery}
 			onStatus={(status) => {
 				galleryStatus = status;
 				onStatus(worstSaveStatus(entryStatus, galleryStatus));

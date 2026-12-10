@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as schema from '../../src/lib/server/db/schema';
 import {
 	activityEvents,
@@ -390,6 +390,28 @@ describe('deletes, renames and moves', () => {
 		await saveNote(db, note.id, ownerId, { title: 'Pl', bodyMd: '' });
 		await saveNote(db, note.id, ownerId, { title: 'Plans', bodyMd: '' });
 		expect(await events()).toEqual([]);
+	});
+
+	it('logs a real rename made a few minutes after a first title', async () => {
+		await db.update(scenes).set({ title: null }).where(eq(scenes.id, sceneId));
+		const save = (title: string) =>
+			saveSceneBody(db, sceneId, {
+				title,
+				bodyMd: BODY,
+				anchors: null,
+				baseHashes: null,
+				overwrite: false
+			});
+		await save('Dockyard');
+		// The writer comes back later, still inside the ten-minute rename window.
+		await db.execute(
+			sql`update activity_events set created_at = created_at - interval '3 minutes'`
+		);
+		await save('Harb');
+		await save('Harbour');
+		expect(await events()).toMatchObject([
+			{ action: 'renamed', title: 'Harbour', previousTitle: 'Dockyard' }
+		]);
 	});
 
 	it('records a scene moved to the trash, restored, and deleted for good', async () => {
