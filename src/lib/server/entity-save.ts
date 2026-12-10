@@ -13,6 +13,7 @@ import {
 import { characterStoryNotes, loreStoryNotes, placeStoryNotes } from './db/schema';
 import type { EntityDetail } from '#lib/entity-snapshot';
 import type { ActionFailure } from './action-result.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
 // One save path for all three entity kinds. The flow carries real invariants
 // that must not drift between kinds: validate everything BEFORE anything is
@@ -98,6 +99,15 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 				.where(ownedLiveEntity(table, entityId, userId));
 			return row ?? null;
 		},
+		// The name as it stands, with the row locked for the update that follows.
+		async lockedName(tx: Database, id: string): Promise<string | null> {
+			const [row] = await tx
+				.select({ name: entityNameColumn(table) })
+				.from(table)
+				.where(eq(table.id, id))
+				.for('update');
+			return row?.name ?? null;
+		},
 		async update(tx: Database, id: string, fields: Record<string, unknown>) {
 			const { name, tags, ...rest } = fields;
 			await tx
@@ -164,6 +174,7 @@ export async function saveEntity(
 		if (save.storyId !== undefined) {
 			await tx.execute(sql`select id from stories where id = ${save.storyId} for key share`);
 		}
+		const previousName = await rows.lockedName(tx, entity.id);
 		await rows.update(tx, entity.id, {
 			name,
 			tags,
@@ -174,6 +185,15 @@ export async function saveEntity(
 		});
 		if (save.storyId !== undefined) {
 			await rows.upsertNotes(tx, entity.id, save.storyId, save.storyNotesMd ?? '');
+		}
+		if (previousName !== null && name !== previousName) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: kind === 'lore' ? 'lore_entry' : kind,
+				itemId: entity.id,
+				previousTitle: previousName
+			});
 		}
 	});
 	return { ok: true, universeId: entity.universeId, mentionsAffected };

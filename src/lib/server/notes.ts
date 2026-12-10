@@ -3,6 +3,7 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { Database } from './auth';
 import { notes, revisions } from './db/schema';
 import { recordRevision } from './revisions';
+import { BY_WRITER, recordActivityEvent } from './activity-events';
 import { noteIsLive } from './universe-scope';
 import type { ActionFailure } from './action-result';
 
@@ -146,8 +147,22 @@ export async function saveNote(
 	if (!note) return { ok: false, code: 'not_found', reason: 'That note does not exist.' };
 	const title = save.title?.trim() || null;
 	await db.transaction(async (tx) => {
+		const [before] = await tx
+			.select({ title: notes.title })
+			.from(notes)
+			.where(eq(notes.id, noteId))
+			.for('update');
 		await tx.update(notes).set({ title, bodyMd: save.bodyMd }).where(eq(notes.id, noteId));
 		await recordRevision(tx, 'note', noteId, save.bodyMd);
+		if (before && title !== before.title) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: 'note',
+				itemId: noteId,
+				previousTitle: before.title
+			});
+		}
 	});
 	return { ok: true };
 }
@@ -172,6 +187,12 @@ export async function deleteNote(db: Database, noteId: string, userId: string): 
 	const note = await getNote(db, noteId, userId);
 	if (!note) return false;
 	await db.transaction(async (tx) => {
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'deleted',
+			itemKind: 'note',
+			itemId: noteId
+		});
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), eq(revisions.entityId, noteId)));

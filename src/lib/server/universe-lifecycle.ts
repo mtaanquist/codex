@@ -26,6 +26,7 @@ import { holdCountQuota, lockStorageOwners } from './quotas.ts';
 import { ENTITY_TYPES, entityTable } from './entity-lookups.ts';
 import { deleteStoryWithin, trashedFor, type Tx } from './story-delete.ts';
 import { ownedUniverseRow } from './universe-scope.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
 export const UNIVERSE_TRASH_DAYS = 30;
 
@@ -38,10 +39,18 @@ export async function trashUniverse(
 ): Promise<boolean> {
 	const universe = await ownedUniverseRow(db, userId, universeId);
 	if (!universe) return false;
-	await db
-		.update(universes)
-		.set({ deletedAt: sql`now()` })
-		.where(eq(universes.id, universe.id));
+	await db.transaction(async (tx) => {
+		await tx
+			.update(universes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(universes.id, universe.id));
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'trashed',
+			itemKind: 'universe',
+			itemId: universe.id
+		});
+	});
 	return true;
 }
 
@@ -74,6 +83,12 @@ export async function restoreUniverse(
 			'restore'
 		);
 		await untrash(tx, 'universes', universe.id);
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'restored',
+			itemKind: 'universe',
+			itemId: universe.id
+		});
 		return true;
 	});
 }
@@ -111,7 +126,7 @@ export async function destroyUniverse(
 ): Promise<{ ok: boolean }> {
 	const universe = await ownedUniverseRow(db, userId, universeId, { deleted: true });
 	if (!universe) return { ok: false };
-	return { ok: await purgeUniverse(db, universe.id) };
+	return { ok: await purgeUniverse(db, universe.id, { byWriter: true }) };
 }
 
 /**
@@ -129,7 +144,9 @@ export async function destroyUniverse(
 export async function purgeUniverse(
 	db: Database,
 	universeId: string,
-	options: { dueAfterDays?: number } = {}
+	// byWriter: the writer deleted it for good, which goes in their activity
+	// log; the scheduled purge does not.
+	options: { dueAfterDays?: number; byWriter?: boolean } = {}
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
 		// The account rows before the universe row: every storage path locks
@@ -155,6 +172,16 @@ export async function purgeUniverse(
 			.where(eq(universes.id, universeId))
 			.for('no key update');
 		if (!row?.deletedAt || !row.due) return false;
+		// Before the purge, which takes the row and its name. The owner's row is
+		// already locked above.
+		if (options.byWriter) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'destroyed',
+				itemKind: 'universe',
+				itemId: universeId
+			});
+		}
 		const fileKeys = await universeEditionFileKeys(tx, universeId);
 		await purgeUniverseWithin(tx, universeId);
 		await scheduleObjectDeletions(tx, fileKeys);
