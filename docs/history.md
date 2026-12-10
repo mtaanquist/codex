@@ -10,6 +10,24 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Thread answers stage the edits the writer asks for (2026-12-10,
+`feat/review-reply-suggest-edit`, #2402). The review-reply run is offered
+`suggest_edit` held by the existing `ToolScope` fields (the thread's whole
+scene, at most 3 edits), so no new tool or machinery. The issue's suggested
+answers to its eight design questions were taken as the defaults, since Mads
+had not overridden them. The link to the thread reuses `pattern_thread_id`
+rather than a new column: a note with linked edits already gets Work through
+this, a pass edit's discussion links to the pass's note so its new edits join
+the pass, and MCP's `patternNoteId` already takes any note of the app's own,
+so parity needed only a wording change. The retry tie is a new column,
+`staged_for_comment_id` (migration 0149), because the answered check only
+covers a retry after a posted reply, not one after edits were staged and the
+request then failed. The overlap rule against the pending edit under
+discussion is checked at call time against the scene as it reads then, since a
+slow model can run for minutes while the writer types. Deferred: the
+discussion under a standalone edit has no note, so edits staged there are not
+shown in that thread beyond the answer naming them.
+
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
 `staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,
