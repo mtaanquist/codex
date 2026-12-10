@@ -108,14 +108,16 @@ export function createSceneSaver(
 			const controller = new AbortController();
 			// Covers reading a refusal's body too.
 			const timer = setTimeout(() => controller.abort(), saveTimeoutMs(body));
+			const sentKeepalive = keepalive && keepaliveFits(body);
 			try {
 				const response = await fetch(`/api/scenes/${sceneId}`, {
 					method: 'PUT',
 					headers: { 'content-type': 'application/json' },
-					keepalive: keepalive && keepaliveFits(body),
+					keepalive: sentKeepalive,
 					body,
-					// The close-tab save outlives the page; nothing waits on it.
-					signal: keepalive ? undefined : controller.signal
+					// A close-tab save sent as keepalive outlives the page; nothing
+					// waits on it.
+					signal: sentKeepalive ? undefined : controller.signal
 				});
 				bases.answered(hash);
 				if (titleSave) titleBases?.answered(titleSave.hash);

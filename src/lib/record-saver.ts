@@ -73,14 +73,16 @@ export function createRecordSaver<F>(options: {
 			// Covers reading a refusal's body too. Without it a stalled connection
 			// holds a leave guard or Load newer version, which wait for this save.
 			const timer = setTimeout(() => controller.abort(), saveTimeoutMs(json));
+			const sentKeepalive = keepalive && keepaliveFits(json);
 			try {
 				const response = await fetch(url, {
 					method: 'PUT',
 					headers: { 'content-type': 'application/json' },
-					keepalive: keepalive && keepaliveFits(json),
+					keepalive: sentKeepalive,
 					body: json,
-					// The close-tab save outlives the page; nothing waits on it.
-					signal: keepalive ? undefined : controller.signal
+					// A close-tab save sent as keepalive outlives the page; nothing
+					// waits on it.
+					signal: sentKeepalive ? undefined : controller.signal
 				});
 				bases.answered(hash);
 				if (response.status === 409) {
