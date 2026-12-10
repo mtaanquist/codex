@@ -428,6 +428,17 @@ describe('keepaliveFits', () => {
 		// 30k three-byte characters is 90 KB on the wire.
 		expect(keepaliveFits('\u2603'.repeat(30_000))).toBe(false);
 	});
+
+	// Every save queue on the page sends its page-hide save in the same task,
+	// and the browser caps their bodies together.
+	it('shares one budget within a task, and frees it after', () => {
+		vi.runAllTimers();
+		expect(keepaliveFits('a'.repeat(40_000))).toBe(true);
+		expect(keepaliveFits('a'.repeat(40_000))).toBe(false);
+		expect(keepaliveFits('a'.repeat(1000))).toBe(true);
+		vi.runAllTimers();
+		expect(keepaliveFits('a'.repeat(40_000))).toBe(true);
+	});
 });
 
 describe('saveFailure', () => {

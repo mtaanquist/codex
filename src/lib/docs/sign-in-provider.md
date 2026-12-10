@@ -61,8 +61,9 @@ from your authenticator app if you use two-factor authentication. Enter them
 and select "Connect and sign in": the provider is connected, you are signed
 in, nothing else is signed out, and if this site sends email you get one
 saying the provider was connected. After five wrong tries the page stops
-working and you get an email about it; sign in another way and connect the
-provider from the Security page. If you have no password or cannot use your
+working and you get an email about it. To try again, sign in with the
+provider again, or sign in another way and connect the provider from the
+Security page. If you have no password or cannot use your
 app, select "Sign in another way" and connect the provider from the Security
 page later. If the sign-in page says no account is connected, connect
 from the Security page too.

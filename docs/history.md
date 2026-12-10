@@ -28,6 +28,30 @@ as a refused image only when it reads like one (could not process, too large,
 media type, `image.source`), not when it merely lists `image` among the
 content types it accepts.
 
+Staging review round 2, UI and sign-in (2026-12-10, `fix/v4-3-x-r2-ui`,
+#2464 to #2473). Activity event rows had lost the space before "In
+<context>." (Svelte trims the start of an `{#if}` block); the sub line is now
+one expression, with an e2e check and the page in the axe sweep. Gallery
+captions moved to `gallery-text-save.ts`: every PATCH of a save starts in the
+same tick, images whose regular save is still out are sent again by the
+page-hide save, and an image is dropped from the owed set only when its PATCH
+succeeds. `keepaliveFits` now claims from one budget shared by every save
+queue's page-hide save in the same task (the entry's and the gallery's), past
+which a body goes as a regular request. Resending an in-flight image whose
+text is unchanged is harmless (same body); if it changed, the older request
+can still land last and its text stay. A server-side order check would need a
+new column, so that race is left documented. ConflictBanner hands focus to the banner that replaces it,
+or to the editor text, when its button goes with it; it watches focus itself
+so the editors did not change. Gallery move buttons lead with their visible
+text. A press (Test connection) no longer marks its form as saving, so its own
+answer is not hidden behind "Saving..." for minutes. The provider link lockout
+email is limited to one per account and provider account an hour
+(`oidc-link-locked:<userId>:<sub>`), the email says a new provider sign-in can
+try again, and
+the docs say five wrong answers end only that attempt. Export escapes a
+backslash in gallery alt text. A gallery e2e covers upload, caption autosave,
+reorder and removal (skipped without `ASSET_S3_BUCKET`).
+
 Staging review round 1, UI fixes (2026-12-10, `fix/v4-3-x-r1-ui`, #2419 to
 #2429, #2452). The entity page's indicator now takes the worse of the entry's
 and the gallery's save states (`worstSaveStatus`), so a caption saved after a

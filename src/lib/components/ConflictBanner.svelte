@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import Icon from './Icon.svelte';
 	import type { NotSent } from '#lib/autosave';
 
@@ -26,9 +27,41 @@
 		paused?: boolean;
 		notSent?: NotSent;
 	} = $props();
+
+	// Each choice takes this banner away, and the button with it. Focus that was
+	// in the banner goes to the banner that replaces it, or to the text.
+	let root = $state<HTMLElement>();
+	let hadFocus = false;
+	function focusOut(event: FocusEvent) {
+		if (event.relatedTarget instanceof Node && root?.contains(event.relatedTarget)) return;
+		// Focus leaving because the banner is being taken away keeps the mark.
+		queueMicrotask(() => {
+			if (root?.isConnected && !root.contains(document.activeElement)) hadFocus = false;
+		});
+	}
+	onMount(() => {
+		const container = root?.parentElement;
+		return () => {
+			if (!hadFocus || !container) return;
+			setTimeout(() => {
+				const active = document.activeElement;
+				if (active && active !== document.body) return;
+				const next =
+					container.querySelector<HTMLElement>('.revision-banner button:not(:disabled)') ??
+					container.querySelector<HTMLElement>('.cm-content');
+				next?.focus();
+			});
+		};
+	});
 </script>
 
-<div class="revision-banner" role="alert">
+<div
+	class="revision-banner"
+	role="alert"
+	bind:this={root}
+	onfocusin={() => (hadFocus = true)}
+	onfocusout={focusOut}
+>
 	<div class="revision-banner-icon"><Icon name="clock" size={16} /></div>
 	{#if onPutBack}
 		<div class="revision-banner-main">

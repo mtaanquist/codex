@@ -613,6 +613,18 @@ describe('autosaveSubmit with a save in flight', () => {
 		expect(savingForms.has(el)).toBe(false);
 	});
 
+	// A press (Test connection) can take minutes, and its button says what it
+	// does; "Saving..." would stand in for its answer all that time.
+	it('does not mark the form as saving for a press', async () => {
+		const el = form();
+		el.requestSubmit(press(el));
+		await settle();
+		expect(sent).toHaveLength(1);
+		expect(savingForms.has(el)).toBe(false);
+		await sent[0].callback({ result: { type: 'success' }, update: update() });
+		expect(savingForms.has(el)).toBe(false);
+	});
+
 	it("leaves the saving mark to a newer save while an older one's answer applies", async () => {
 		const el = form();
 		el.requestSubmit();
