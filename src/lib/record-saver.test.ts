@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
 import { createRecordSaver } from './record-saver';
+import { SAVE_TIMEOUT_MS } from './autosave';
 import { noteFields, noteFieldsText, type NoteFields } from './record-fields';
 import { textHash } from './text-hash';
 
@@ -218,6 +219,42 @@ describe('createRecordSaver', () => {
 		await saver.save(save('Plan', 'Old. Typed.')).catch(() => {});
 		saver.rebase(noteFields('Plan', 'Old.'), noteFields('Plan', 'Old. Added.'));
 		expect(conflict).toEqual(elsewhere);
+	});
+
+	it('gives up on a save with no answer, so a page waiting on it is not held', async () => {
+		vi.useFakeTimers();
+		try {
+			const signals: (AbortSignal | undefined)[] = [];
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					(_url: string, init: RequestInit) =>
+						new Promise((_resolve, reject) => {
+							signals.push(init.signal ?? undefined);
+							init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+						})
+				)
+			);
+			const saver = noteSaver();
+			const autosave = createAutosave({
+				debounceMs: 10,
+				save: ({ keepalive }) => saver.save({ ...save('Plan', 'Typed.'), keepalive })
+			});
+			autosave.schedule();
+			let settled: boolean | null = null;
+			void autosave.settle().then((delivered) => (settled = delivered));
+			await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS + 1000);
+			expect(settled).toBe(false);
+			expect(autosave.notSentReason()).toBe('offline');
+			// The close-tab save outlives the page, so it is never cut off.
+			const sentBefore = signals.length;
+			void saver.save({ ...save('Plan', 'Typed.'), keepalive: true }).catch(() => {});
+			expect(signals).toHaveLength(sentBefore + 1);
+			expect(signals.at(-1)).toBeUndefined();
+			void autosave.teardown();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('tries again when an accept moved the base while the refused save was out', async () => {

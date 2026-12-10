@@ -1,4 +1,10 @@
-import { ConflictSaveError, keepaliveFits, RetryConflictError, saveFailure } from './autosave';
+import {
+	ConflictSaveError,
+	keepaliveFits,
+	RetryConflictError,
+	saveFailure,
+	saveTimeoutMs
+} from './autosave';
 import { createSaveBases } from './save-bases';
 import { textHash } from './text-hash';
 
@@ -54,30 +60,40 @@ export function createRecordSaver<F>(options: {
 			const { hash, baseHashes } = bases.begin(text(fields));
 			const started = generation;
 			const json = JSON.stringify({ ...body, baseHashes, overwrite: overwrite || undefined });
-			const response = await fetch(url, {
-				method: 'PUT',
-				headers: { 'content-type': 'application/json' },
-				keepalive: keepalive && keepaliveFits(json),
-				body: json
-			});
-			bases.answered(hash);
-			if (response.status === 409) {
-				const answer = (await response.json().catch(() => null)) as
-					(F & { conflict?: boolean }) | null;
-				// Without the stored version there is nothing to show the writer,
-				// so the save is tried again rather than held without a notice.
-				if (!answer?.conflict)
-					throw new RetryConflictError('save refused without the stored version');
-				// The editor moved to a new base while this save was out (an
-				// accept landed, or the writer chose): the next try builds on it.
-				if (started !== generation)
-					throw new RetryConflictError('save refused before the base moved');
-				const stored = { ...answer };
-				delete stored.conflict;
-				report(stored as F);
-				throw new ConflictSaveError('changed somewhere else');
+			const controller = new AbortController();
+			// Covers reading a refusal's body too. Without it a stalled connection
+			// holds a leave guard or Load newer version, which wait for this save.
+			const timer = setTimeout(() => controller.abort(), saveTimeoutMs(json));
+			try {
+				const response = await fetch(url, {
+					method: 'PUT',
+					headers: { 'content-type': 'application/json' },
+					keepalive: keepalive && keepaliveFits(json),
+					body: json,
+					// The close-tab save outlives the page; nothing waits on it.
+					signal: keepalive ? undefined : controller.signal
+				});
+				bases.answered(hash);
+				if (response.status === 409) {
+					const answer = (await response.json().catch(() => null)) as
+						(F & { conflict?: boolean }) | null;
+					// Without the stored version there is nothing to show the writer,
+					// so the save is tried again rather than held without a notice.
+					if (!answer?.conflict)
+						throw new RetryConflictError('save refused without the stored version');
+					// The editor moved to a new base while this save was out (an
+					// accept landed, or the writer chose): the next try builds on it.
+					if (started !== generation)
+						throw new RetryConflictError('save refused before the base moved');
+					const stored = { ...answer };
+					delete stored.conflict;
+					report(stored as F);
+					throw new ConflictSaveError('changed somewhere else');
+				}
+				if (!response.ok) throw saveFailure(response.status);
+			} finally {
+				clearTimeout(timer);
 			}
-			if (!response.ok) throw saveFailure(response.status);
 			if (started === generation) {
 				bases.landed(hash);
 				saved = fields;

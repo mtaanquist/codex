@@ -29,8 +29,9 @@
 	let conflict = $state<NoteFields | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
-	// The writer's own version, held after they loaded the newer one.
-	let kept = $state<NoteFields | null>(null);
+	// The writer's own version, held after they loaded the newer one, with
+	// what this window had saved then, to tell which fields were changed here.
+	let kept = $state<{ mine: NoteFields; base: NoteFields } | null>(null);
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<NoteFields>({
 		url: `/api/notes/${note.id}`,
@@ -76,7 +77,7 @@
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
 			// the newer one shown since.
-			kept ??= noteFields(title, view.state.doc.toString());
+			kept ??= { mine: noteFields(title, view.state.doc.toString()), base: saver.saved() };
 			const stored = conflict;
 			saver.adopt(stored);
 			show(stored);
@@ -99,10 +100,11 @@
 		void autosave.flush();
 	}
 
-	// The held version replaces the newer one, which stays in History.
+	// The held version replaces the newer one, which stays in History. Only
+	// the fields changed in this window go back; the rest stay as shown.
 	function putBack() {
-		if (!kept) return;
-		show(kept);
+		if (!kept || !view) return;
+		show(keptFields(kept.mine, kept.base, noteFields(title, view.state.doc.toString())));
 		kept = null;
 		saver.keepMine();
 		scheduleSave();

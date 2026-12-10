@@ -233,3 +233,71 @@ test('leaving during a conflict with edits that cannot be sent offers to stay', 
 	await prompt.getByRole('button', { name: 'Leave', exact: true }).click();
 	await expect(page).toHaveURL(secondUrl);
 });
+
+test('keeping mine after renaming only keeps the words written in another window', async ({
+	page
+}) => {
+	test.slow();
+	await newStory(page, `Mole ${Date.now()}`);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	let landed = saved(page);
+	await editor.click();
+	await page.keyboard.type('The ferry left at dawn.');
+	await landed;
+
+	// Another window adds words to the text.
+	const other = await page.context().newPage();
+	await gotoReady(other, page.url());
+	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
+	await expect(otherEditor).toContainText('The ferry left at dawn.');
+	landed = saved(other);
+	await otherEditor.click();
+	await other.keyboard.press('ControlOrMeta+End');
+	await other.keyboard.type(' Five hundred new words.');
+	await landed;
+	await other.close();
+
+	// This window only renames the scene, is refused, and keeps its title.
+	const refused = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await page.locator('.editor-title-input').fill('Renamed here');
+	await refused;
+	landed = saved(page);
+	await page.getByRole('button', { name: 'Keep mine' }).click();
+	await landed;
+	await expect(editor).toContainText('The ferry left at dawn. Five hundred new words.');
+	await expect(page.locator('.editor-title-input')).toHaveValue('Renamed here');
+	await page.reload();
+	await expect(page.locator('.editor-title-input')).toHaveValue('Renamed here');
+	await expect(editor).toContainText('The ferry left at dawn. Five hundred new words.');
+});
+
+test('leaving with edits held after loading the newer version asks once', async ({ page }) => {
+	test.slow();
+	const { secondUrl } = await refusedScene(page, `Slip ${Date.now()}`);
+	await page.getByRole('button', { name: 'Load newer version' }).click();
+	await expect(page.getByRole('button', { name: 'Put my edits back' })).toBeVisible();
+
+	// An edit on the newer version that cannot be sent: only the conflict
+	// question, not the page's own "leave unsaved" one as well.
+	const dialogs: string[] = [];
+	page.on('dialog', (dialog) => {
+		dialogs.push(dialog.message());
+		void dialog.dismiss();
+	});
+	await page.route('**/api/scenes/**', (route) =>
+		route.request().method() === 'PUT' ? route.abort() : route.continue()
+	);
+	await page.getByRole('textbox', { name: 'Scene text' }).click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Later.');
+	await page.locator('.scene-row').nth(1).click();
+	const prompt = page.getByRole('alertdialog');
+	await expect(prompt).toContainText('Leave without your latest edits?');
+	expect(dialogs).toEqual([]);
+	await page.unroute('**/api/scenes/**');
+	await prompt.getByRole('button', { name: 'Leave without them' }).click();
+	await expect(page).toHaveURL(secondUrl);
+	expect(dialogs).toEqual([]);
+});

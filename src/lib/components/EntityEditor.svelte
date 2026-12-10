@@ -288,8 +288,13 @@
 			else enrichNote = 'Could not update that suggestion.';
 			return;
 		}
+		// The server would apply it to the other window's version while the
+		// writer has not chosen yet (the button is disabled then).
+		if (conflict) return;
 		// This editor's saves land first, then wait until the accept is done.
 		await autosave.flush();
+		// That save may itself have found the entry changed elsewhere.
+		if (conflict) return;
 		const done = acceptSuggestion(s);
 		accepting = done;
 		try {
@@ -363,8 +368,9 @@
 	let conflict = $state<EntityFields | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
-	// The writer's own version, held after they loaded the newer one.
-	let kept = $state<EntityFields | null>(null);
+	// The writer's own version, held after they loaded the newer one, with
+	// what this window had saved then, to tell which fields were changed here.
+	let kept = $state<{ mine: EntityFields; base: EntityFields } | null>(null);
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<EntityFields>({
 		url: `/api/${ENDPOINT}/${entity.id}`,
@@ -587,7 +593,7 @@
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
 			// the newer one shown since.
-			kept ??= editorFields(view.state.doc.toString());
+			kept ??= { mine: editorFields(view.state.doc.toString()), base: saver.saved() };
 			const stored = conflict;
 			saver.adopt(stored);
 			// A rename made elsewhere is not the writer's to spread.
@@ -616,10 +622,11 @@
 		void autosave.flush();
 	}
 
-	// The held version replaces the newer one, which stays in History.
+	// The held version replaces the newer one, which stays in History. Only
+	// the fields changed in this window go back; the rest stay as shown.
 	function putBack() {
-		if (!kept) return;
-		show(kept);
+		if (!kept || !view) return;
+		show(keptFields(kept.mine, kept.base, editorFields(view.state.doc.toString())));
 		kept = null;
 		saver.keepMine();
 		scheduleSave();
@@ -769,7 +776,13 @@
 	{#if shownSuggestions.length > 0}
 		<div class="assist-suggestions">
 			<div class="section-label">Assistant suggestions</div>
-			<p class="field-hint">Drawn from where this entry appears in your prose. Accept to add it.</p>
+			<p class="field-hint">
+				{#if conflict}
+					Choose a version in the notice above before you accept a suggestion.
+				{:else}
+					Drawn from where this entry appears in your prose. Accept to add it.
+				{/if}
+			</p>
 			{#each shownSuggestions as s (s.id)}
 				<div class="assist-row">
 					<span class="assist-kind">{suggestionLabel(s)}</span>
@@ -778,6 +791,7 @@
 						<button
 							class="btn btn-primary btn-sm"
 							type="button"
+							disabled={conflict !== null}
 							onclick={() => decideSuggestion(s, 'accept')}
 						>
 							Accept
