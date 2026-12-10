@@ -354,6 +354,7 @@ describe('the guided pass over a pattern note', () => {
 			patternThreadId: string | null;
 			status: string;
 			followsId: string | null;
+			askedFor: boolean;
 			createdAt: string;
 			position: number | null;
 		}> = {}
@@ -424,6 +425,20 @@ describe('the guided pass over a pattern note', () => {
 			['s1']
 		);
 		expect(edits.map((s) => s.id)).toEqual(['first', 'deleted', 'late']);
+	});
+
+	it("puts edits the writer asked for after the note's own edits, with the follow-ups", () => {
+		const queue = patternQueue(
+			[
+				edit('asked', 's1', 0, { askedFor: true, createdAt: '2026-11-20T10:02:00Z' }),
+				edit('late', 's2', 40),
+				edit('follow', 's2', 99, { followsId: 'b', createdAt: '2026-11-20T10:01:00Z' }),
+				edit('first', 's1', 10)
+			],
+			'note',
+			['s1', 's2']
+		);
+		expect(queue.map((s) => s.id)).toEqual(['first', 'late', 'follow', 'asked']);
 	});
 
 	it("puts follow-ups after the note's own edits, oldest first", () => {

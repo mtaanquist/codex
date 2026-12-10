@@ -9,6 +9,7 @@ import {
 	stories,
 	universes
 } from '../../db/schema.ts';
+import { isPatternNote } from '../../../review-shape.ts';
 import { seriesField, seriesPlaces, storyReadingOrder } from '../../series.ts';
 import { resolveOwnedEntity } from '../../entity-lookups.ts';
 import { ownedUniverseRow, storyAssistantOn, storyIsLive } from '../../universe-scope.ts';
@@ -796,15 +797,25 @@ async function getEntity(ctx: ToolContext, entityId: string, storyId: string): P
 		aliases: card.aliases,
 		details: card.details,
 		related: card.related.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label })),
-		gallery: ((await galleryImagesFor(ctx.db, [card.id])).get(card.id) ?? []).map(galleryEntry),
+		// The arc goes before the gallery: an outside app's result is cut at a
+		// length limit, and a long gallery must not push the arc past it.
 		...(card.kind === 'character'
 			? { arc: await characterArc(ctx, card.id, storyId || undefined) }
-			: {})
+			: {}),
+		gallery: ((await galleryImagesFor(ctx.db, [card.id])).get(card.id) ?? []).map(galleryEntry)
 	});
 }
 
+// How much of an image's description get_entity shows; get_entity_image has
+// it whole. A gallery holds up to 50 images of up to 4000 characters each.
+export const GALLERY_DESCRIPTION_CLIP = 200;
+
 function galleryEntry(image: GalleryImage) {
-	return { id: image.id, caption: image.caption, description: image.descriptionMd };
+	const description =
+		image.descriptionMd.length > GALLERY_DESCRIPTION_CLIP
+			? `${image.descriptionMd.slice(0, GALLERY_DESCRIPTION_CLIP).trimEnd()}...`
+			: image.descriptionMd;
+	return { id: image.id, caption: image.caption, description };
 }
 
 const ENTITY_KIND = { character: 'character', place: 'place', lore_entry: 'lore' } as const;
@@ -1592,7 +1603,7 @@ async function leavePatternNote(
 
 	// Only a pattern note is extended by a retry; any other opening always starts
 	// a note of its own.
-	let threadId = comment.startsWith('Pattern note')
+	let threadId = isPatternNote(comment)
 		? await openAssistantNote(ctx.db, scene.id, comment, stagingAuthor(ctx))
 		: null;
 	let staged = 0;

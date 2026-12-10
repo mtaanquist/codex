@@ -2,6 +2,7 @@ import { storyLanguage } from '../language.ts';
 import { storyAssistantPreferences } from '../assistant-preferences.ts';
 import { NO_LANGUAGE, type LanguageSetting } from '../../writing-languages.ts';
 import { NO_PREFERENCES, type PreferenceSetting } from '../../assistant-preferences.ts';
+import { patternNoteName } from '../../review-shape.ts';
 import { and, asc, eq, inArray, isNull, not, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import {
@@ -314,8 +315,8 @@ async function openPatternNames(db: Database, sceneIds: string[]): Promise<strin
 		)
 		.orderBy(asc(reviewComments.createdAt));
 	const names = rows.flatMap((row) => {
-		const match = /^\s*Pattern note \(([^)]+)\)/.exec(row.body);
-		return match ? [match[1].trim()] : [];
+		const name = patternNoteName(row.body);
+		return name ? [name] : [];
 	});
 	return [...new Set(names)];
 }

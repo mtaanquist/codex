@@ -1973,6 +1973,13 @@ Exceptions to "one toolbox for both", each with its reason:
   writes the row; the model does not start one unasked.
 - `propose_scene_split` is one tool with two outcomes: a card in the chat in
   the app, a stored proposal over MCP, because an app has no chat in Codex.
+- `get_entity_image` attaches the image in the app only for a model the
+  writer marked "Can read images", and always over MCP, where the app's own
+  client decides what its model can read. In the app the agent loop resends
+  every attached image each round, so a turn attaches at most 20 images and
+  about 20 MB of image data, and an endpoint that refuses a round for its
+  images gets it once more without them. Over MCP each call returns one
+  image to the app, which holds its own conversation, so neither applies.
 - `open_guided_pass` and `decide_suggestion` are offered over MCP only, and
   only to a connection the writer gave `apply` (#1362). They are not in the
   Assistant's registry at all (`mcp/pass-card.ts`), so no model run inside
@@ -2566,7 +2573,15 @@ calls the gateway, which proxies through the egress guard.
   (`ToolScope.followsSuggestionId`, stored as
   `review_suggestions.follows_suggestion_id`, set null when that edit is
   deleted). A follow-up joins the back of the queue, after the note's own
-  edits, oldest first (#1296), so the pass only moves forward. The pass shows every edit of
+  edits, oldest first (#1296), so the pass only moves forward; so does an
+  edit a thread answer staged because the writer asked for it (`askedFor` on
+  the listed suggestion, from `staged_for_comment_id`). Under an app's note the
+  re-read runs only when the note opens with "Pattern note" (`isPatternNote`):
+  an app may link an edit to any note of its own, and a plain note has no
+  other instances for a follow-up to fix. The Assistant's own notes are not
+  checked, since a model writing in the story's language may translate the
+  label, and the only plain notes it links edits to hold asked-for edits,
+  which are never re-read. The pass shows every edit of
   the note as one list (#1297): the current one full with its buttons, the rest
   faded with their outcome, and a follow-up links back to its original. The
   re-read's status shows as a corner activity card (#1295). An earlier card
@@ -2879,7 +2894,9 @@ calls the gateway, which proxies through the egress guard.
   search tool" above); under `toolScope.storyOnly` it searches the thread's
   own story only.
 - [built] Entity galleries (#2401): `get_entity` lists the entry's gallery
-  (image id, caption, description), `get_entity_image` returns one image with
+  (image id, caption, and the first 200 characters of the description; a
+  character's arc comes before it, so an app's length cut does not drop the
+  arc), `get_entity_image` returns one image with
   its entity, caption and description, and `search_entity_images` searches
   captions, descriptions and entity names in the universe. Owner-scoped and
   universe-scoped like the other reads; the same tools on MCP. The image itself
@@ -2893,12 +2910,21 @@ calls the gateway, which proxies through the egress guard.
   animated one, is held back. The Anthropic adapter puts the image inside the
   `tool_result`; the OpenAI-compatible adapter follows the run of tool messages
   with one user message of `image_url` parts. The context guard counts each
-  image as width x height / 750 tokens, capped at 4,800 (4,800 when the size is
-  unknown). One turn attaches at most 20 images (past 20, Claude takes none
-  over 2000 px); later ones go as text. An OpenAI-compatible endpoint that
-  answers 400 or 422 to a round carrying images (some Mistral-style templates
-  refuse a user message after tool messages) gets the round once more without
-  them, and the rest of the turn sends none. Not in the `minimal` profile.
+  image as width x height / 750 tokens, capped at 4,800 on Claude and the
+  other hosted presets, which scale a large image down. On the custom provider
+  (an endpoint the writer set up, often a local model; `uncappedImages`) there
+  is no cap, since such a model may not scale an image down (a Qwen-VL style
+  model spends some 8,400 tokens on 2560 x 2560). The trade-off: a hosted
+  model reached through a custom URL is overcounted, up to about twice for a
+  full-size upload, so its context guard and spend check err early rather than
+  late. An image of unknown size counts as a 2560 px square. One turn attaches at most 20
+  images (past 20, Claude takes none over 2000 px) and at most 20 MB of
+  base64 image data (`MAX_IMAGE_BYTES_PER_TURN`: every round resends every
+  image, so this is what the largest request carries, under Claude's 32 MB
+  request limit); later ones go as text. A round carrying images that any
+  endpoint answers with 413, or an OpenAI-compatible one with 400 or 422
+  (some Mistral-style templates refuse a user message after tool messages),
+  is sent once more without them, and the rest of the turn sends none. Not in the `minimal` profile.
 - [built] The account `toolProfile` shapes the default set: `minimal` offers only
   `get_scene`, `suggest_edit`, and `leave_comment` and halves the budget, for
   endpoints running a smaller local model. A surface that names its own tools
