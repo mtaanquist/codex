@@ -64,3 +64,24 @@ export function entityFieldsText(fields: EntityFields): string {
 		sn: fields.storyNotesMd
 	});
 }
+
+// One field as the conflict check compares it (details by label and value,
+// since stored ones come back with their keys reordered).
+function fieldText(key: string, value: unknown): string {
+	if (key === 'details' && Array.isArray(value))
+		return JSON.stringify((value as EntityDetail[]).map((detail) => [detail.label, detail.value]));
+	return JSON.stringify(value ?? null);
+}
+
+// What "Keep mine" saves after a conflict, field by field: the writer's value
+// where they changed the field in this window (it differs from what this
+// window last saved), the stored version's where they did not, so a change
+// made elsewhere to another field is not undone.
+export function keptFields<F extends object>(mine: F, lastSaved: F, stored: F): F {
+	const kept = { ...mine };
+	for (const key of Object.keys(mine) as (keyof F & string)[]) {
+		if (!(key in stored)) continue;
+		if (fieldText(key, mine[key]) === fieldText(key, lastSaved[key])) kept[key] = stored[key];
+	}
+	return kept;
+}

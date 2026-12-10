@@ -1,6 +1,6 @@
 <script lang="ts" module>
 	// Re-exported from the shared autosave queue so existing imports stand.
-	import type { SaveStatus as AutosaveStatus } from '#lib/autosave';
+	import type { NotSent, SaveStatus as AutosaveStatus } from '#lib/autosave';
 	export type SaveStatus = AutosaveStatus;
 </script>
 
@@ -219,7 +219,7 @@
 	// Set when a save was refused because the scene changed elsewhere.
 	let conflict = $state<SceneConflict | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
-	let notSent = $state(false);
+	let notSent = $state<NotSent>(false);
 	// The writer's own text and title, held after they loaded the newer version.
 	// titleEdited: the title was changed in this window, so putting the edits
 	// back puts it back too; otherwise the other window's title stands.
@@ -272,7 +272,7 @@
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
 			if (!view || !conflict || leaving) return;
-			notSent = !delivered;
+			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			markError = null;
 			// A second conflict must not replace the writer's own version with
@@ -329,7 +329,7 @@
 		void autosave.flush();
 	}
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('scene', () => conflict !== null || kept !== null);
+	guardConflictLeaving('scene', () => conflict !== null || kept !== null, autosave.settle);
 
 	// Why the last Ctrl/Cmd+Alt+M made no marker; cleared by the next edit.
 	let markError = $state<string | null>(null);

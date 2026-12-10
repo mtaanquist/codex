@@ -144,9 +144,10 @@ test('edits that cannot be sent keep the newer version from loading', async ({ p
 	await expect(page.getByRole('button', { name: 'Put my edits back' })).toBeVisible();
 });
 
-test('leaving during a conflict asks once, and the edits wait in History', async ({ page }) => {
-	test.slow();
-	await newStory(page, `Pier ${Date.now()}`);
+// Two scenes; the first changed in another window after this one saved it,
+// and this window's next edit refused. Returns both scene addresses.
+async function refusedScene(page: Page, name: string) {
+	await newStory(page, name);
 	const firstUrl = page.url();
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page.locator('.scene-row')).toHaveCount(2);
@@ -177,24 +178,58 @@ test('leaving during a conflict asks once, and the edits wait in History', async
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.type(' It was late.');
 	await refused;
+	return { secondUrl };
+}
+
+test('leaving during a conflict asks once, and the edits wait in History', async ({ page }) => {
+	test.slow();
+	const { secondUrl } = await refusedScene(page, `Pier ${Date.now()}`);
 	await page.keyboard.type(' The gulls followed.');
 
-	// Only the app's own question, not the browser's "lose them" one.
+	// Only the app's own question, not the browser's "lose them" one. The
+	// edits typed since the refusal go out first, and are refused and kept.
 	const dialogs: string[] = [];
 	page.on('dialog', (dialog) => {
 		dialogs.push(dialog.message());
 		void dialog.dismiss();
 	});
+	const sentFirst = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
 	await page.locator('.scene-row').nth(1).click();
+	await sentFirst;
 	const prompt = page.getByRole('alertdialog');
 	await expect(prompt).toContainText('Leave your edits in History?');
 	expect(dialogs).toEqual([]);
-	const sentOnLeave = page.waitForResponse(
-		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
-	);
 	await prompt.getByRole('button', { name: 'Leave', exact: true }).click();
 	await expect(page).toHaveURL(secondUrl);
-	await sentOnLeave;
 	expect(dialogs).toEqual([]);
 	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+});
+
+test('leaving during a conflict with edits that cannot be sent offers to stay', async ({
+	page
+}) => {
+	test.slow();
+	const { secondUrl } = await refusedScene(page, `Jetty ${Date.now()}`);
+	await page.route('**/api/scenes/**', (route) =>
+		route.request().method() === 'PUT' ? route.abort() : route.continue()
+	);
+	await page.keyboard.type(' The gulls followed.');
+	const firstUrl = page.url();
+	await page.locator('.scene-row').nth(1).click();
+	const prompt = page.getByRole('alertdialog');
+	await expect(prompt).toContainText('Leave without your latest edits?');
+	await expect(prompt).not.toContainText('History');
+	await prompt.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).toHaveURL(firstUrl);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	await expect(editor).toContainText('It was late. The gulls followed.');
+
+	// Back online, the edits go out and the usual question follows.
+	await page.unroute('**/api/scenes/**');
+	await page.locator('.scene-row').nth(1).click();
+	await expect(prompt).toContainText('Leave your edits in History?');
+	await prompt.getByRole('button', { name: 'Leave', exact: true }).click();
+	await expect(page).toHaveURL(secondUrl);
 });

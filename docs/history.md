@@ -11,22 +11,48 @@ version, date, branch or PR where it had one.
 ## Notes from the Open list
 
 Conflict handling, staging review round 1 (2026-12-10,
-`fix/v4-3-x-r1-writer`, #2442-#2447). Leaving a scene held on a conflict asked
+`fix/v4-3-x-r1-writer`, #2442-#2447, #2453). Leaving a scene held on a conflict asked
 twice (the browser's "lose them" confirm and the app's "Leave your edits in
 History?"); the story page now leaves an editor held on a conflict to its own
-guard (`unsavedOnLeave`, `holdsConflict`), since the closing editor sends its
-edits and the server keeps them. `settle()` goes round again while edits keep
+guard (`unsavedOnLeave`, `holdsConflict`). That guard first sends the edits
+typed since the refusal (settle, held or not) and only says they stay in
+History when the server has them; when they could not be sent it asks
+whether to leave without them, so a failed teardown save cannot lose them
+behind a reassuring prompt (#2442, after review). `settle()` goes round again while edits keep
 arriving, so text typed while "Load newer version" sends the edits is sent
 too, rather than kept only in the held copy and dropped by `discard()`; this
 fixes all four editors in one place instead of blocking typing in each. The
 record saver now retries a 409 with no stored version, and a refusal of a
 save sent before the base moved (an accept or the writer's choice), instead
 of failing unretryably with no notice; its rebase clears a notice the accept
-itself caused, as the scene saver's does. "Keep mine" in the note and entry
-editors keeps the other window's title or name when it was not changed here,
-as the scene editor does; other entry fields are still kept as shown. Help
+itself caused, but only when the refusal reported the accepted version, so a
+real conflict (story notes changed elsewhere) stays. These retryable refusals
+get their own notice wording rather than the offline one. "Keep mine" in the
+note and entry editors works field by field (`keptFields`): each field not
+changed here keeps the stored value, so the other window's rename, aliases,
+details or notes are not undone (#2453), and a name taken from the other
+window does not offer the rename sweep. Help
 names the cap of 20 refused versions per item. Where refused versions sit on
 the History timeline is left as a question (#2448).
+
+Provider link confirm hardening (2026-12-10, `fix/v4-3-x-r1-auth`, staging
+review round 1). The confirm step's five-answer cap now holds under parallel
+posts: each answer is counted on the `oidc_link` row before it is checked
+(`claimLinkAttempt`, a conditional increment below the cap), the answer that
+reaches the cap spends the row when wrong, and a right one spends it in
+`confirmPendingLink` as before. A post that finds no answer left gets
+`expired` once the link has ended (so a double-submitted right answer is not
+told the answers ran out) and a 429 "wait a moment" while it is still live,
+since an answer in flight may yet be given back; an answer whose check
+throws is given back too. The code on that step now spends the
+account's `totp:<user id>` budget like the code prompt; an answer refused by
+that budget is given back to the row, so a locked-out budget cannot use up
+the link. The step checks on every request that `OIDC_LINK_BY_EMAIL` is
+still on and the pending link's issuer is still the configured one, and an
+account whose email or factor changed while it was open gets its own message
+(`link_changed`). The daily session sweep also deletes `auth_tokens` rows
+used or expired over 30 days ago (`purgeAuthTokens`), the same grace as
+revoked sessions; until now they were never deleted.
 
 Stale note, entity and scene title saves refused (2026-12-10,
 `fix/stale-saves`, #2264, #2260). Notes, characters, places and lore entries

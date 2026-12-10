@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { createAutosave, UnretryableSaveError } from './autosave';
+import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
 import { createRecordSaver } from './record-saver';
 import { noteFields, noteFieldsText, type NoteFields } from './record-fields';
 import { textHash } from './text-hash';
@@ -73,7 +73,7 @@ describe('createRecordSaver', () => {
 		const saver = noteSaver(onConflict);
 		const err = await saver.save(save('Plan', 'Typed here.')).catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(Error);
-		expect(err).not.toBeInstanceOf(UnretryableSaveError);
+		expect(err).toBeInstanceOf(RetryConflictError);
 		expect(onConflict).not.toHaveBeenCalled();
 	});
 
@@ -179,6 +179,47 @@ describe('createRecordSaver', () => {
 		expect(sent[0].overwrite).toBeUndefined();
 	});
 
+	it('sends the refused save again once an accept that got ahead of it is taken', async () => {
+		// The entry editor's accept: rebase on the accepted version, then
+		// schedule the waiting save again (EntityEditor acceptSuggestion).
+		const accepted = noteFields('Plan', 'Old. Added.');
+		mockFetch([changed(accepted)]);
+		let conflict: NoteFields | null = null;
+		const saver = noteSaver((stored) => (conflict = stored));
+		let text = 'Old. Typed.';
+		const autosave = createAutosave({
+			debounceMs: 100,
+			held: () => conflict !== null,
+			save: ({ keepalive }) =>
+				saver.save({ keepalive, fields: noteFields('Plan', text), body: { bodyMd: text } })
+		});
+		autosave.schedule();
+		await autosave.flush();
+		expect(conflict).toEqual(accepted);
+		const sent = mockFetch([ok]);
+		text = 'Old. Typed. Added.';
+		saver.rebase(noteFields('Plan', 'Old.'), accepted);
+		expect(conflict).toBeNull();
+		if (autosave.isDirty()) autosave.schedule();
+		await autosave.flush();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toMatchObject({ bodyMd: 'Old. Typed. Added.' });
+		expect(sent[0].baseHashes).toEqual([hashOf(accepted)]);
+		expect(autosave.isDirty()).toBe(false);
+	});
+
+	it('keeps a real conflict showing across an accept', async () => {
+		// The refusal reports a version other than the accepted one: a change
+		// made elsewhere, which the writer still has to settle.
+		const elsewhere = noteFields('Renamed', 'Old. Added.');
+		mockFetch([changed(elsewhere)]);
+		let conflict: NoteFields | null = null;
+		const saver = noteSaver((stored) => (conflict = stored));
+		await saver.save(save('Plan', 'Old. Typed.')).catch(() => {});
+		saver.rebase(noteFields('Plan', 'Old.'), noteFields('Plan', 'Old. Added.'));
+		expect(conflict).toEqual(elsewhere);
+	});
+
 	it('tries again when an accept moved the base while the refused save was out', async () => {
 		const onConflict = vi.fn();
 		const saver = noteSaver(onConflict);
@@ -194,7 +235,7 @@ describe('createRecordSaver', () => {
 		answer(changed(accepted)());
 		const err = await pending;
 		expect(err).toBeInstanceOf(Error);
-		expect(err).not.toBeInstanceOf(UnretryableSaveError);
+		expect(err).toBeInstanceOf(RetryConflictError);
 		expect(onConflict).not.toHaveBeenCalled();
 	});
 

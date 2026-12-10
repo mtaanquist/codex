@@ -1596,7 +1596,9 @@ export const authTokens = pgTable('auth_tokens', {
 		]
 	}).notNull(),
 	tokenHash: text('token_hash').notNull(),
-	// Wrong answers given for an oidc_link token; it is spent at the cap.
+	// Answers claimed against an oidc_link token, counted before each is
+	// checked (one not checked is given back); it is spent when the answer that
+	// reaches the cap is wrong.
 	failedAttempts: integer('failed_attempts').notNull().default(0),
 	expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 	consumedAt: timestamp('consumed_at', { withTimezone: true }),

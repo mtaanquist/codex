@@ -1,4 +1,4 @@
-import { ConflictSaveError, keepaliveFits, saveFailure } from './autosave';
+import { ConflictSaveError, keepaliveFits, RetryConflictError, saveFailure } from './autosave';
 import { createSaveBases } from './save-bases';
 import { textHash } from './text-hash';
 
@@ -21,7 +21,7 @@ export type RecordSaver<F> = {
 	// (an accepted Assistant suggestion), from before to after. When before is
 	// a version this editor saved or may have saved, after becomes its base,
 	// so the next save is not taken for a change made elsewhere, and a
-	// conflict notice the accept caused goes.
+	// conflict notice the accept caused (reporting after) goes.
 	rebase: (before: F, after: F) => void;
 	// The fields the server last confirmed it holds for this editor.
 	saved: () => F;
@@ -41,6 +41,12 @@ export function createRecordSaver<F>(options: {
 	// Bumped whenever the editor settles a conflict, so a refusal for an older
 	// save does not bring the notice back.
 	let generation = 0;
+	// The fingerprint of the stored version the notice shows, if one does.
+	let conflictHash: string | null = null;
+	function report(stored: F | null) {
+		conflictHash = stored ? textHash(text(stored)) : null;
+		onConflict(stored);
+	}
 
 	return {
 		async save({ keepalive, fields, body }) {
@@ -60,13 +66,15 @@ export function createRecordSaver<F>(options: {
 					(F & { conflict?: boolean }) | null;
 				// Without the stored version there is nothing to show the writer,
 				// so the save is tried again rather than held without a notice.
-				if (!answer?.conflict) throw new Error('save failed: 409 without the stored version');
+				if (!answer?.conflict)
+					throw new RetryConflictError('save refused without the stored version');
 				// The editor moved to a new base while this save was out (an
 				// accept landed, or the writer chose): the next try builds on it.
-				if (started !== generation) throw new Error('save refused before the base moved');
+				if (started !== generation)
+					throw new RetryConflictError('save refused before the base moved');
 				const stored = { ...answer };
 				delete stored.conflict;
-				onConflict(stored as F);
+				report(stored as F);
 				throw new ConflictSaveError('changed somewhere else');
 			}
 			if (!response.ok) throw saveFailure(response.status);
@@ -81,7 +89,7 @@ export function createRecordSaver<F>(options: {
 			bases.reset(text(stored));
 			saved = stored;
 			overwrite = false;
-			onConflict(null);
+			report(null);
 		},
 		keepMine(stored) {
 			generation++;
@@ -90,7 +98,7 @@ export function createRecordSaver<F>(options: {
 				saved = stored;
 			}
 			overwrite = true;
-			onConflict(null);
+			report(null);
 		},
 		rebase(before, after) {
 			if (!bases.knows(textHash(text(before)))) return;
@@ -100,8 +108,9 @@ export function createRecordSaver<F>(options: {
 			bases.landed(textHash(text(after)));
 			saved = after;
 			// A refusal caused by the accept itself (a save that reached the
-			// server just after it) is settled too.
-			onConflict(null);
+			// server just after it, which reported the accepted version) is
+			// settled too; one that reported anything else is a real conflict.
+			if (conflictHash === textHash(text(after))) report(null);
 		},
 		saved: () => saved
 	};

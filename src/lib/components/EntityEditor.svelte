@@ -18,10 +18,15 @@
 	} from './EntityRelationships.svelte';
 	import { createAutosave } from '#lib/autosave';
 	import { createRecordSaver } from '#lib/record-saver';
-	import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
+	import {
+		entityFields,
+		entityFieldsText,
+		keptFields,
+		type EntityFields
+	} from '#lib/record-fields';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
-	import type { SaveStatus } from '#lib/autosave';
+	import type { NotSent, SaveStatus } from '#lib/autosave';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
 	import { renderReplyMarkdown } from '#lib/markdown';
@@ -354,7 +359,7 @@
 	// The stored entry, when a save was refused because it changed elsewhere.
 	let conflict = $state<EntityFields | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
-	let notSent = $state(false);
+	let notSent = $state<NotSent>(false);
 	// The writer's own version, held after they loaded the newer one.
 	let kept = $state<EntityFields | null>(null);
 	// svelte-ignore state_referenced_locally
@@ -390,7 +395,7 @@
 		onSettled: () => void checkRename()
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving(noun, () => conflict !== null || kept !== null);
+	guardConflictLeaving(noun, () => conflict !== null || kept !== null, autosave.settle);
 
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {
@@ -545,14 +550,18 @@
 		if (kind === 'lore') keywords = [...fields.tags];
 		else aliases = [...fields.tags];
 		summary = fields.summaryMd ?? '';
-		if (fields.details) {
+		if (fields.details && detailsChanged(fields.details)) {
 			editingDetail = null;
 			details = fields.details.map((detail) => ({ ...detail }));
 		}
 		if (fields.categoryId !== undefined) categoryValue = fields.categoryId ?? '';
 		if (fields.storyNotesMd !== undefined) notes = fields.storyNotesMd;
-		view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
+		if (view && view.state.doc.toString() !== fields.bodyMd)
+			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
 	}
+	const detailsChanged = (next: { label: string; value: string }[]) =>
+		JSON.stringify(next.map((d) => [d.label, d.value])) !==
+		JSON.stringify(details.map((d) => [d.label, d.value]));
 
 	let settling = false;
 	async function loadNewer() {
@@ -564,13 +573,15 @@
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
 			if (!view || !conflict) return;
-			notSent = !delivered;
+			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
 			// the newer one shown since.
 			kept ??= editorFields(view.state.doc.toString());
 			const stored = conflict;
 			saver.adopt(stored);
+			// A rename made elsewhere is not the writer's to spread.
+			renameFrom = stored.name;
 			show(stored);
 			// What is shown now is what the server holds: nothing to save.
 			autosave.discard();
@@ -582,8 +593,14 @@
 	function keepMine() {
 		if (!conflict) return;
 		notSent = false;
-		// A name not changed here is not the writer's to keep (see NoteEditor).
-		if (name.trim() === saver.saved().name) name = conflict.name;
+		// A field not changed here is not the writer's to keep: the other
+		// window's stands, so a change made there is not undone.
+		if (view) {
+			const fields = keptFields(editorFields(view.state.doc.toString()), saver.saved(), conflict);
+			// A rename made elsewhere is not the writer's to spread.
+			if (fields.name !== name.trim()) renameFrom = fields.name;
+			show(fields);
+		}
 		saver.keepMine(conflict);
 		scheduleSave();
 		void autosave.flush();
