@@ -3,6 +3,7 @@ import type { Database } from './auth.ts';
 import { scenes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { recordRevision } from './revisions.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { inLiveStory } from './universe-scope.ts';
 import { supersededSave, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
@@ -32,6 +33,16 @@ export type SceneSaveResult =
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
 	| { ok: false; conflict: { bodyMd: string; title: string | null } }
 	| { ok: false; missing: true };
+
+function recordRename(tx: Database, sceneId: string, previousTitle: string | null) {
+	return recordActivityEvent(tx, {
+		...BY_WRITER,
+		action: 'renamed',
+		itemKind: 'scene',
+		itemId: sceneId,
+		previousTitle
+	});
+}
 
 // The autosave write for one scene. The check, the update and the revision
 // share one transaction under the scene's row lock, so two tabs cannot
@@ -105,6 +116,7 @@ export async function saveSceneBody(
 					from (select clock_timestamp() as at) as t
 					where scenes.id = ${sceneId}
 				`);
+				await recordRename(tx, sceneId, current.title);
 			}
 			return { ok: true as const, wordCount: count, bodyChanged: false };
 		}
@@ -123,6 +135,7 @@ export async function saveSceneBody(
 			})
 			.where(eq(scenes.id, sceneId));
 		await recordRevision(tx, 'scene', sceneId, save.bodyMd);
+		if (current.title !== save.title) await recordRename(tx, sceneId, current.title);
 		// The Write editor sends anchors only for the markers it highlights. Any
 		// other anchored marker (one the worker's sweep placed after the editor
 		// loaded it detached, one made in another tab, a resolved one) is mapped

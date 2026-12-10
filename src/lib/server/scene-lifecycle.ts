@@ -15,6 +15,8 @@ import {
 import { keepTimestamps, keepUpdatedAt, ownedScene } from './scene-access.ts';
 import { lockStoryChapters, lockStoryScenes } from './row-locks.ts';
 import { storyIsLive } from './universe-scope.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
+import { chapterShown } from './chapter-sql.ts';
 import { dropSceneAudio } from './tts/saved-audio.ts';
 import type { ChapterRole } from '../chapter-role.ts';
 
@@ -112,6 +114,12 @@ export async function trashScene(db: Database, userId: string, sceneId: string):
 			.update(scenes)
 			.set({ deletedAt: sql`now()`, ...keepUpdatedAt() })
 			.where(eq(scenes.id, scene.id));
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'deleted',
+			itemKind: 'scene',
+			itemId: scene.id
+		});
 		await tx
 			.delete(entityMentions)
 			.where(and(eq(entityMentions.sourceType, 'scene'), eq(entityMentions.sourceId, scene.id)));
@@ -253,10 +261,30 @@ export async function renameChapter(
 ): Promise<boolean> {
 	const chapter = await ownedChapter(db, userId, chapterId);
 	if (!chapter) return false;
-	await db
-		.update(chapters)
-		.set({ title: title.trim() || null })
-		.where(eq(chapters.id, chapter.id));
+	await db.transaction(async (tx) => {
+		const [before] = await tx
+			.select({ title: chapterShown })
+			.from(chapters)
+			.where(eq(chapters.id, chapter.id))
+			.for('no key update');
+		await tx
+			.update(chapters)
+			.set({ title: title.trim() || null })
+			.where(eq(chapters.id, chapter.id));
+		const [after] = await tx
+			.select({ title: chapterShown })
+			.from(chapters)
+			.where(eq(chapters.id, chapter.id));
+		if (before && after && before.title !== after.title) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: 'chapter',
+				itemId: chapter.id,
+				previousTitle: before.title
+			});
+		}
+	});
 	return true;
 }
 
@@ -302,6 +330,12 @@ export async function moveChapter(
 		const to = direction === 'up' ? at - 1 : at + 1;
 		if (at < 0 || to < 0 || to >= list.length) return;
 		[list[at], list[to]] = [list[to], list[at]];
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'moved',
+			itemKind: 'chapter',
+			itemId: chapter.id
+		});
 		// Renumber the whole list; stories are small enough that this costs
 		// nothing and it keeps positions compact.
 		for (const [index, row] of list.entries()) {
@@ -325,6 +359,13 @@ export async function deleteChapter(
 	if (!chapter) return false;
 	await db.transaction(async (tx) => {
 		await lockStoryScenes(tx, chapter.storyId);
+		// Before the delete, which takes the row and its title.
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'deleted',
+			itemKind: 'chapter',
+			itemId: chapter.id
+		});
 		await tx
 			.update(scenes)
 			.set({ chapterId: null, positionInChapter: null, ...keepTimestamps() })

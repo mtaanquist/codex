@@ -1,4 +1,5 @@
 import { accountActivity } from '#lib/server/activity-log';
+import { accountEvents } from '#lib/server/activity-events';
 import { requestTimeZone } from '#lib/server/timezone';
 import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
@@ -320,6 +321,11 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 						requestTimeZone(cookies),
 						Number(url.searchParams.get('page')) || 0
 					)
+				: null,
+		// Changes by others, deletes, renames and moves; pages through ?events=N.
+		activityEvents:
+			params.section === 'activity'
+				? await accountEvents(db, user.id, Number(url.searchParams.get('events')) || 0)
 				: null,
 		reviewAreaLimitDefault: DEFAULT_REVIEW_AREA_BUDGET,
 		reviewAreaLimitMin: MIN_REVIEW_AREA_BUDGET,

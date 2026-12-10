@@ -1044,6 +1044,13 @@
 			"when": 1796787536918,
 			"tag": "0148_assistant-copyedit",
 			"breakpoints": true
+		},
+		{
+			"idx": 149,
+			"version": "7",
+			"when": 1796895287612,
+			"tag": "0149_activity-events",
+			"breakpoints": true
 		}
 	]
 }

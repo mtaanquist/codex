@@ -130,6 +130,10 @@ Every revision is kept indefinitely; consecutive autosaves within two minutes co
 
 A diff view sits alongside the timeline. Any two revisions can be compared, and a previewed revision is shown as a diff against the current text by default, with insertions and deletions marked inline. It is the same diff component wherever changes need to be shown, including a reviewer's suggested edits (see the review feature in `schema.md`), so it is built once and reused.
 
+### Activity
+
+Account > Activity has two lists. **Your writing** comes from version history: one row per item per day over the last 30 days, with the change in its word count (#2225). **Changes and moves** is an event log kept 90 days (#2227, `activity_events` in `schema.md`): every change to the writer's work made by someone else that the writer accepted (an Assistant or app edit or a reviewer's suggestion accepted, an Assistant or app draft kept, an entry added from a suggestion, a split confirmed, an Assistant suggestion applied to an entry), and every delete, rename and move of a scene, chapter, note or story and every rename of an entry (entries cannot be deleted or moved), each saying who did it. Codex has no co-editors, so the writer, the Assistant, connected apps and reviewers are every source; the Assistant and apps only stage changes through the shared tools, so the log hooks the places a staged change is applied, not the tool dispatcher. Only the owner sees their events. Text the writer inserts from an Assistant panel and then saves counts as the writer's own edit.
+
 ### Saved drafts
 
 A saved draft is a named copy of a whole story at one moment, the way a tag marks a commit in a git repository: "this is the first draft, and I always want to be able to go back to it". It is private, and separate from publishing (a published edition is for readers; a saved draft is for the writer). Shipped 2026-11-16 (#812).

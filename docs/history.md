@@ -10,6 +10,32 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Changes and moves on the Activity page (2026-12-10,
+`feat/activity-log-by-others`, #2227). Mads' decision: log changes made to the
+writer's work by others (the Assistant, connected apps, reviewers whose
+suggestions the writer accepts) and every delete, rename and move, keep them 90
+days, owner only. Nothing already recorded the source of every such change
+(revisions have none; suggestions and proposals do, but deletes, renames and
+moves are not recorded anywhere), so this is one additive table,
+`activity_events` (migration 0149), written by `recordActivityEvent` in the
+transaction of each change. The Assistant and apps never write authored content
+through the shared tools: every write tool only stages (a suggestion, a
+proposal, a draft), and the MCP endpoint has no other write path. So the hook is
+where a staged change is applied (`decideSuggestion`, `decideEntityProposal`,
+`splitScene` with a proposer, `fillSceneFromDraft`, `addDraftAsScene`,
+`decideEntitySuggestion`), not the dispatcher. An app's kept draft takes the
+app's name from the draft's note, the only place it is stored. Chat split
+proposals are told apart from the writer's own splits by the `before` passage
+they send. Scene, note and entry titles autosave, so the writer's renames of one
+item within ten minutes update one row, and typing the old title back removes
+it. Characters, places and lore entries have no delete or move in Codex, so
+only their renames are logged. A writer accepting their own suggestion is not
+logged. Text inserted from an Assistant panel and then autosaved is the
+writer's own save and is not attributed. The sweep rides the daily
+`purge-review-runs` job. The page shows the events as their own list with its
+own paging (`?events=N`) above the 30-day writing list, as Usage does per
+source.
+
 Assistant copy editing onto v4.3.0 (2026-12-09,
 `chore/copyedit-into-v4.3`). `staging/assistant-copyedit` merged into
 `staging/v4.3.0`. Its six unreleased migrations (0142 to 0147: style sheets,

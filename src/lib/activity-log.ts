@@ -58,3 +58,83 @@ export function itemDayChanges(
 			key(a).localeCompare(key(b))
 	);
 }
+
+// The events in the same log (#2227): a change to the writer's work made by
+// someone else, accepted or confirmed by the writer (an Assistant edit, a
+// connected app's draft, a reviewer's suggestion), and every delete, rename
+// and move of an item, whoever made it. Codex has no co-editors, so the
+// writer, the Assistant, connected apps and reviewers are every source.
+// Events hold no prose: the item, its titles at the time, and who did it.
+
+export const ACTIVITY_EVENT_DAYS = 90;
+
+export const ACTIVITY_ACTORS = ['writer', 'assistant', 'app', 'reviewer'] as const;
+export type ActivityActor = (typeof ACTIVITY_ACTORS)[number];
+
+export const ACTIVITY_ACTIONS = [
+	'edited',
+	'drafted',
+	'created',
+	'split',
+	'deleted',
+	'renamed',
+	'moved'
+] as const;
+export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
+
+export const ACTIVITY_ITEM_KINDS = [
+	'scene',
+	'chapter',
+	'character',
+	'place',
+	'lore_entry',
+	'note',
+	'story'
+] as const;
+export type ActivityItemKind = (typeof ACTIVITY_ITEM_KINDS)[number];
+
+export const ACTIVITY_ITEM_LABELS: Record<ActivityItemKind, string> = {
+	...ACTIVITY_KIND_LABELS,
+	chapter: 'Chapter',
+	story: 'Story'
+};
+
+// Who made a change, as the log names them mid-sentence. The app's and the
+// reviewer's names are the ones they had at the time.
+export function actorLabel(actor: ActivityActor, name: string | null): string {
+	if (actor === 'writer') return 'you';
+	if (actor === 'assistant') return 'the Assistant';
+	if (actor === 'app') return name || 'a connected app';
+	return name ? `${name} (reviewer)` : 'a reviewer';
+}
+
+export type ActivityEventText = {
+	action: ActivityAction;
+	actor: ActivityActor;
+	actorName: string | null;
+	previousTitle: string | null;
+	destination: string | null;
+};
+
+// What happened to the item, as a sentence that follows its name.
+export function eventSentence(event: ActivityEventText): string {
+	const by = actorLabel(event.actor, event.actorName);
+	switch (event.action) {
+		case 'edited':
+			return `Changed by ${by}. You accepted the change.`;
+		case 'drafted':
+			return `Drafted by ${by}. You kept the draft.`;
+		case 'created':
+			return `Suggested by ${by}. You added it.`;
+		case 'split':
+			return `Split where ${by} proposed. You confirmed it.`;
+		case 'deleted':
+			return `Deleted by ${by}.`;
+		case 'renamed':
+			return event.previousTitle
+				? `Renamed by ${by}, from "${event.previousTitle}".`
+				: `Renamed by ${by}.`;
+		case 'moved':
+			return event.destination ? `Moved by ${by}, to ${event.destination}.` : `Moved by ${by}.`;
+	}
+}

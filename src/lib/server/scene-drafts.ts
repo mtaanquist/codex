@@ -7,6 +7,7 @@ import { chapterInSentence } from '../chapter-role.ts';
 import { chapterOrdinal, ordinalOf } from './chapter-sql.ts';
 import { assistantDrafts, chapters, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
+import { BY_ASSISTANT, recordActivityEvent, type EventActor } from './activity-events.ts';
 import { ownedScene } from './scene-access.ts';
 import { saveSceneBody } from './scene-save.ts';
 import { lockStoryScene, makeRoomAfter } from './scene-split-merge.ts';
@@ -398,6 +399,14 @@ export async function stageAppDraft(
 	}
 }
 
+// Who wrote a draft, for the activity log. An app's draft keeps the app's
+// label only in its note (see stageAppDraft).
+const APP_DRAFT_NOTE = /^Drafted by (.+)\.$/;
+function draftAuthor(draft: { source: string; note: string | null }): EventActor {
+	if (draft.source !== 'app') return BY_ASSISTANT;
+	return { actor: 'app', actorName: draft.note?.match(APP_DRAFT_NOTE)?.[1] ?? null };
+}
+
 // The user's draft, whatever state it is in; null when it is not theirs.
 async function ownedDraft(db: Database, userId: string, draftId: string) {
 	if (!isUuid(draftId)) return null;
@@ -502,6 +511,12 @@ export async function fillSceneFromDraft(
 			.update(assistantDrafts)
 			.set({ status: 'accepted', textMd: text })
 			.where(eq(assistantDrafts.id, draftId));
+		await recordActivityEvent(tx, {
+			...draftAuthor(draft),
+			action: 'drafted',
+			itemKind: 'scene',
+			itemId: sceneId
+		});
 		return { ok: true as const, sceneId };
 	});
 }
@@ -547,6 +562,12 @@ export async function addDraftAsScene(
 			.update(assistantDrafts)
 			.set({ status: 'accepted', textMd: text })
 			.where(eq(assistantDrafts.id, draftId));
+		await recordActivityEvent(tx, {
+			...draftAuthor(draft),
+			action: 'drafted',
+			itemKind: 'scene',
+			itemId: created
+		});
 		return { ok: true as const, newSceneId: created };
 	});
 }

@@ -37,6 +37,7 @@ import { hashToken } from './tokens.ts';
 import { storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { recordRevision } from './revisions.ts';
+import { recordActivityEvent, type EventActor } from './activity-events.ts';
 import { remapMarkerAnchors } from './markers.ts';
 import {
 	createAnchorMapper,
@@ -2122,6 +2123,27 @@ export async function updateAssistantSuggestion(
 	});
 }
 
+// Who wrote a suggestion, for the activity log, or null for the writer's own.
+async function suggestionActor(
+	db: Database,
+	suggestion: {
+		assistant: boolean;
+		clientName: string | null;
+		clientHost: string | null;
+		reviewerId: string | null;
+	}
+): Promise<EventActor | null> {
+	if (suggestion.assistant) return { actor: 'assistant' };
+	const app = clientAuthorName(suggestion);
+	if (app !== null) return { actor: 'app', actorName: app };
+	if (!suggestion.reviewerId) return null;
+	const [reviewer] = await db
+		.select({ name: reviewers.displayName })
+		.from(reviewers)
+		.where(eq(reviewers.id, suggestion.reviewerId));
+	return { actor: 'reviewer', actorName: reviewer?.name ?? null };
+}
+
 // The author's decision. Rejection only records it; acceptance re-anchors
 // the range against the current text and applies the replacement, recording
 // a revision and leaving the mention index to the caller's enqueue. A
@@ -2298,6 +2320,15 @@ export async function decideSuggestion(
 				.update(reviewSuggestions)
 				.set({ appliedRevisionId: revision.id ?? null, appliedStart: anchor.start })
 				.where(eq(reviewSuggestions.id, suggestionId));
+			const by = await suggestionActor(tx, row.suggestion);
+			if (by) {
+				await recordActivityEvent(tx, {
+					...by,
+					action: 'edited',
+					itemKind: 'scene',
+					itemId: row.scene.id
+				});
+			}
 			return { ok: true, newBody, baseHash: textHash(scene.bodyMd) };
 		}
 	);

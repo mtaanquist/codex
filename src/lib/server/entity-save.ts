@@ -13,6 +13,7 @@ import {
 import { characterStoryNotes, loreStoryNotes, placeStoryNotes } from './db/schema';
 import type { EntityDetail } from '#lib/entity-snapshot';
 import type { ActionFailure } from './action-result.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
 // One save path for all three entity kinds. The flow carries real invariants
 // that must not drift between kinds: validate everything BEFORE anything is
@@ -174,6 +175,15 @@ export async function saveEntity(
 		});
 		if (save.storyId !== undefined) {
 			await rows.upsertNotes(tx, entity.id, save.storyId, save.storyNotesMd ?? '');
+		}
+		if (name !== entity.name) {
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'renamed',
+				itemKind: kind === 'lore' ? 'lore_entry' : kind,
+				itemId: entity.id,
+				previousTitle: entity.name
+			});
 		}
 	});
 	return { ok: true, universeId: entity.universeId, mentionsAffected };

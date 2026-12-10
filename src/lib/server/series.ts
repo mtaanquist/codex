@@ -7,6 +7,7 @@ import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { series, stories, universes } from './db/schema.ts';
 import type { Tx } from './story-delete.ts';
+import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
 export const SERIES_TITLE_MAX = 200;
 export const SERIES_DESCRIPTION_MAX = 20_000;
@@ -317,6 +318,13 @@ async function trySetStorySeries(
 				.update(stories)
 				.set({ seriesId: null, positionInSeries: null, updatedAt: sql`${stories.updatedAt}` })
 				.where(eq(stories.id, storyId));
+			await recordActivityEvent(tx, {
+				...BY_WRITER,
+				action: 'moved',
+				itemKind: 'story',
+				itemId: storyId,
+				destination: 'no series'
+			});
 			return { ok: true } as const;
 		}
 		await tx.execute(sql`
@@ -326,6 +334,17 @@ async function trySetStorySeries(
 				) + 1
 			where id = ${storyId}
 		`);
+		const [target] = await tx
+			.select({ title: series.title })
+			.from(series)
+			.where(eq(series.id, seriesId));
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'moved',
+			itemKind: 'story',
+			itemId: storyId,
+			destination: target ? `the series ${target.title}` : null
+		});
 		return { ok: true } as const;
 	});
 }

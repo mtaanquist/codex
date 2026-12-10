@@ -750,6 +750,31 @@ revisions (
 
 Inserted on debounced save; autosaves within two minutes coalesce into one row. `word_count` lets Insights read a day's words without re-counting bodies. Later optimisation: snapshot every N revisions, store diffs between snapshots. Don't bother until the table grows large.
 
+### Activity events
+
+The other half of Account > Activity (#2227): changes to the writer's work made by someone else and accepted by the writer, plus every delete, rename and move of an item.
+
+```sql
+activity_events (
+  id              uuid primary key,
+  owner_id        uuid references users(id) on delete cascade not null,
+  actor           text not null,   -- 'writer' | 'assistant' | 'app' | 'reviewer'
+  actor_name      text,            -- the app's or reviewer's name at the time
+  action          text not null,   -- 'edited' | 'drafted' | 'created' | 'split' | 'deleted' | 'renamed' | 'moved'
+  item_kind       text not null,   -- 'scene' | 'chapter' | 'character' | 'place' | 'lore_entry' | 'note' | 'story'
+  item_id         uuid not null,   -- no foreign key: the item may be gone
+  title           text,            -- the item's title at the time
+  previous_title  text,            -- a rename's old title
+  destination     text,            -- where a move put it (a chapter, a series)
+  context         text,            -- the story or universe it was in
+  created_at      timestamptz not null default clock_timestamp()
+)
+
+-- index on (owner_id, created_at desc)
+```
+
+Each row is written by `recordActivityEvent` (`src/lib/server/activity-events.ts`) in the transaction of the change it records, so the change and its event commit together. No prose is stored. A writer's renames of one item within ten minutes (a title typed into an autosaving field) update one row; typing the old title back removes it. Rows older than 90 days are deleted by the worker's daily `purge-review-runs` sweep. Only the owner's rows are read.
+
 ---
 
 ## Saved drafts

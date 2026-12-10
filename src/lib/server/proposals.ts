@@ -18,6 +18,7 @@ import { normaliseAssistantName } from './llm/prompts/persona.ts';
 import type { ClientAuthor, MachineAuthor } from './review.ts';
 import { locateSplitInStory, splitScene } from './scene-split-merge.ts';
 import { ownedUniverseRow, storyIsLive } from './universe-scope.ts';
+import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
 import { isUniqueViolation } from './db-errors.ts';
 import { locateSplitBefore } from '../scene-split-locate.ts';
 import { toLf } from '../line-endings.ts';
@@ -523,6 +524,12 @@ export async function decideEntityProposal(
 				.returning({ id: loreEntries.id });
 		}
 		await settle('accepted', entityId);
+		await recordActivityEvent(tx, {
+			...(proposal.assistant ? BY_ASSISTANT : { actor: 'app', actorName: proposal.fromName }),
+			action: 'created',
+			itemKind: proposal.kind === 'lore' ? 'lore_entry' : proposal.kind,
+			itemId: entityId
+		});
 		return { ok: true, entityId };
 	});
 }
@@ -591,7 +598,8 @@ export async function decideSplitProposal(
 		ownerId,
 		location.sceneId,
 		location.offset,
-		location.baseHash
+		location.baseHash,
+		{ actor: 'app', actorName: proposal.fromName }
 	);
 	if (!result.ok) {
 		await db
