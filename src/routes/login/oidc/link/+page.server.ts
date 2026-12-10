@@ -95,11 +95,21 @@ export const actions: Actions = {
 		// Counted before the answer is checked, so parallel posts share the cap.
 		const attempts = await claimLinkAttempt(db, pending);
 		if (attempts === null) {
-			logEvent('info', 'oidc.link_confirm_failed', { reason: 'no_attempts_left', userId, ip });
-			backToLogin(cookies, 'link_locked');
+			// Used by a right answer, spent, or expired since current() looked.
+			if (!(await pendingLinkLive(db, pending))) backToLogin(cookies, 'expired');
+			// Live but at the cap: other answers are still being checked, and one
+			// may yet be given back.
+			logEvent('info', 'oidc.link_confirm_failed', { reason: 'answers_in_flight', userId, ip });
+			return fail(429, { message: 'Too many attempts at once. Wait a moment and try again.' });
 		}
 
-		const answer = await checkLinkAnswer(db, userId, factor, { password, code });
+		let answer: Awaited<ReturnType<typeof checkLinkAnswer>>;
+		try {
+			answer = await checkLinkAnswer(db, userId, factor, { password, code });
+		} catch (err) {
+			await refundLinkAttempt(db, pending);
+			throw err;
+		}
 		if (answer === 'code_limited') {
 			await refundLinkAttempt(db, pending);
 			logEvent('warn', 'totp.rate_limited', { userId, via: 'oidc_link' });

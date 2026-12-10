@@ -365,9 +365,20 @@ describe('wrong answers', () => {
 				return submit(own, { password: 'not it' });
 			})
 		);
-		const locked = results.filter((r) => 'location' in r);
-		expect(results.filter((r) => 'status' in r)).toHaveLength(oidc.OIDC_LINK_ATTEMPT_LIMIT - 1);
-		expect(locked.length).toBe(tries - (oidc.OIDC_LINK_ATTEMPT_LIMIT - 1));
+		// Four wrong answers, one lock at the fifth, and every other post told
+		// to wait (answers still being checked) or that the link has ended.
+		expect(results.filter((r) => 'status' in r && r.status === 400)).toHaveLength(
+			oidc.OIDC_LINK_ATTEMPT_LIMIT - 1
+		);
+		expect(
+			results.filter((r) => 'location' in r && r.location.endsWith('link_locked'))
+		).toHaveLength(1);
+		for (const r of results) {
+			expect(
+				('status' in r && (r.status === 400 || r.status === 429)) ||
+					('location' in r && /oidc_error=(link_locked|expired)$/.test(r.location))
+			).toBe(true);
+		}
 		expect(emailsTo(/could not connect/)).toHaveLength(1);
 		// Only as many answers were checked as the cap allows.
 		expect(logs.filter((l) => l.includes('wrong_answer'))).toHaveLength(
@@ -380,6 +391,50 @@ describe('wrong answers', () => {
 		});
 		expect(await identities()).toHaveLength(0);
 		expect(await sessionCount(userId)).toBe(0);
+	});
+});
+
+describe('a right answer posted twice', () => {
+	it('links once, and the other post is never told the answers ran out', async () => {
+		const userId = await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		const saved = jar.get(oidc.OIDC_PENDING_LINK_COOKIE)!;
+		// One answer left, so the second post finds the cap reached.
+		for (let i = 1; i < oidc.OIDC_LINK_ATTEMPT_LIMIT; i++) {
+			expect(await submit(jar, { password: 'not it' })).toMatchObject({ status: 400 });
+		}
+		const results = await Promise.all(
+			[0, 1].map(() => {
+				const own = cookieJar();
+				own.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
+				return submit(own, { password: PASSWORD });
+			})
+		);
+		expect(results).toContainEqual({ location: '/' });
+		expect(results).not.toContainEqual({ location: '/login?oidc_error=link_locked' });
+		expect(await identities()).toHaveLength(1);
+		expect(await sessionCount(userId)).toBe(1);
+		// Once it has linked, the same cookie says the link has ended.
+		const late = cookieJar();
+		late.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
+		expect(await submit(late, { password: PASSWORD })).toEqual({
+			location: '/login?oidc_error=expired'
+		});
+	});
+
+	it('is told to wait, not locked, while another answer at the cap is still being checked', async () => {
+		await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		const saved = jar.get(oidc.OIDC_PENDING_LINK_COOKIE)!;
+		// A live row at the cap, as while the last answer is in flight.
+		await pool.query(`update auth_tokens set failed_attempts = $1 where kind = 'oidc_link'`, [
+			oidc.OIDC_LINK_ATTEMPT_LIMIT
+		]);
+		expect(await submit(jar, { password: PASSWORD })).toMatchObject({ status: 429 });
+		// Given back, as a refused or failed check does: the right answer links.
+		await pool.query(`update auth_tokens set failed_attempts = failed_attempts - 1`);
+		jar.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
+		expect(await submit(jar, { password: PASSWORD })).toEqual({ location: '/' });
 	});
 });
 
