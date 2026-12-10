@@ -202,7 +202,7 @@
 			</div>
 		{:else}
 			{#each groups as group (group.day)}
-				<h2 class="activity-day">{dayLabel(group.day)}</h2>
+				<h3 class="activity-day">{dayLabel(group.day)}</h3>
 				<div class="admin-card tight">
 					{#each group.rows as row (`${row.kind}:${row.id}`)}
 						{@const href = itemHref(row)}
@@ -249,7 +249,8 @@
 		color: var(--text-muted);
 		margin: var(--space-5) 0 var(--space-2);
 	}
-	.activity-day:first-child {
+	/* The header comes first, so the first day is the first h3, not the first child. */
+	.activity-day:first-of-type {
 		margin-top: 0;
 	}
 	.list-title .pill {

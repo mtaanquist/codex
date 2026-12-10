@@ -711,7 +711,7 @@ unless something run from the dialog moved it on purpose. A backdrop click
 closes only when nothing is unsaved. Every modal uses the action
 (`CommandPalette`, `ImportStoryModal`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`,
 `ClearReviewsModal`, `ReviewDecideModal`, `NarrateModal`,
-`PenNamePrompt`); `QuickNote` is a floating card, not a modal, and keeps its
+`PenNamePrompt`, and `EntityGallery`'s full-size image viewer); `QuickNote` is a floating card, not a modal, and keeps its
 own focus return. A search modal keeps focus in its box and drives the
 results with `role="combobox"` and `aria-activedescendant` (the options are
 `tabindex="-1"`). Help is not a modal: it is a page.

@@ -7,6 +7,17 @@
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
+const statusRank: Record<SaveStatus, number> = { idle: 0, saved: 1, saving: 2, error: 3 };
+
+// One indicator fed by several save queues: the worst state wins, so one
+// queue saving cleanly cannot hide another's failure.
+export function worstSaveStatus(...statuses: SaveStatus[]): SaveStatus {
+	return statuses.reduce<SaveStatus>(
+		(worst, status) => (statusRank[status] > statusRank[worst] ? status : worst),
+		'idle'
+	);
+}
+
 export type AutosaveOptions = {
 	// How long a pause in typing waits before saving.
 	debounceMs: number;

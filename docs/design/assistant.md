@@ -2888,7 +2888,9 @@ calls the gateway, which proxies through the egress guard.
   config, per model id) and always on MCP (as MCP image content); any other
   model gets the caption and description with a note saying why. Only PNG,
   JPEG, WebP and GIF up to 3.75 MB and 8000 px a side (read from the file
-  header) are sent. The Anthropic adapter puts the image inside the
+  header) are sent; the browser shrinks gallery uploads to 3.75 MB
+  (`GALLERY_IMAGE_BYTES`), so only an image it cannot shrink, such as an
+  animated one, is held back. The Anthropic adapter puts the image inside the
   `tool_result`; the OpenAI-compatible adapter follows the run of tool messages
   with one user message of `image_url` parts. The context guard counts each
   image as width x height / 750 tokens, capped at 4,800 (4,800 when the size is

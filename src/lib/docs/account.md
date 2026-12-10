@@ -820,7 +820,8 @@ last 90 days besides your own typing:
   the old name. A move shows where the item went: another chapter, its new
   place in a chapter, the story's list of chapters, or a series, or that a
   story left its series. Giving an untitled chapter a role, such as Prologue,
-  shows as a rename. A merged scene names the scene it was merged into.
+  shows as a rename. Giving an untitled scene or note its first title does not.
+  A merged scene names the scene it was merged into.
   Renaming an item several times within a few minutes shows as one rename.
 
 Each row shows the item's name as it was then, the story or universe it was in,

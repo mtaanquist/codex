@@ -10,6 +10,21 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Staging review round 1, UI fixes (2026-12-10, `fix/v4-3-x-r1-ui`, #2419 to
+#2428). The entity page's indicator now takes the worse of the entry's and the
+gallery's save states (`worstSaveStatus`), so a caption saved after a failed
+entry save no longer shows "Saved". A first title on an untitled item is not a
+rename: the rename run is still stored, so the rest of the typing joins it
+rather than logging a rename from a half-typed title, and `accountEvents`
+leaves out a rename whose previous title is empty. Gallery uploads shrink to
+3.75 MB, the largest image the Assistant is shown, rather than the 10 MB upload
+limit. A review card's pending jump is cancelled by a click on its buttons and
+skipped once the card is gone. Gallery move buttons name their image, keep
+focus on it, announce the new place, and wait while an order is saving.
+Activity wording: chapter moves say "of N chapters", a merge into an untitled
+scene says so, and moves among unfiled scenes give their place. Loading the
+gallery with the page (#2429) is left for a decision.
+
 Stale note, entity and scene title saves refused (2026-12-10,
 `fix/stale-saves`, #2264, #2260). Notes, characters, places and lore entries
 now send fingerprints with each autosave, as scene bodies do (save-bases), and

@@ -5,6 +5,7 @@ import {
 	keepaliveFits,
 	saveFailure,
 	UnretryableSaveError,
+	worstSaveStatus,
 	type SaveStatus
 } from './autosave';
 
@@ -400,5 +401,18 @@ describe('saveFailure', () => {
 			expect(saveFailure(status)).toBeInstanceOf(UnretryableSaveError);
 		for (const status of [401, 408, 429, 500, 502, 503])
 			expect(saveFailure(status)).not.toBeInstanceOf(UnretryableSaveError);
+	});
+});
+
+describe('worstSaveStatus', () => {
+	it('lets a failure in one queue show over a success in another', () => {
+		expect(worstSaveStatus('error', 'saved')).toBe('error');
+		expect(worstSaveStatus('saved', 'error')).toBe('error');
+	});
+
+	it('ranks saving over saved and saved over idle', () => {
+		expect(worstSaveStatus('saved', 'saving')).toBe('saving');
+		expect(worstSaveStatus('idle', 'saved')).toBe('saved');
+		expect(worstSaveStatus('idle', 'idle')).toBe('idle');
 	});
 });

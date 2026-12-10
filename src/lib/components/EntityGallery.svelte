@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { del, put, upload } from '#lib/api';
 	import {
@@ -10,7 +10,7 @@
 		type SaveStatus
 	} from '#lib/autosave';
 	import { apiErrorMessage } from '#lib/format';
-	import { shrinkImage } from '#lib/image-shrink';
+	import { GALLERY_IMAGE_BYTES, shrinkImage } from '#lib/image-shrink';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { modal } from '#lib/modal';
 	import Icon from './Icon.svelte';
@@ -34,6 +34,10 @@
 	let images = $state<Image[]>([]);
 	let loaded = $state(false);
 	let uploading = $state(false);
+	// A new order is being saved; moving again waits, so two orders cannot race.
+	let reordering = $state(false);
+	let announcement = $state('');
+	let list = $state<HTMLUListElement>();
 	let error = $state<string | null>(null);
 	let viewing = $state<Image | null>(null);
 	let fileInput = $state<HTMLInputElement>();
@@ -112,7 +116,7 @@
 		try {
 			for (const file of files) {
 				const data = new FormData();
-				data.set('file', await shrinkImage(file));
+				data.set('file', await shrinkImage(file, GALLERY_IMAGE_BYTES));
 				const result = await upload<{ id: string }>(
 					base,
 					data,
@@ -130,21 +134,37 @@
 	}
 
 	async function move(index: number, by: -1 | 1) {
+		if (reordering) return;
 		const next = [...images];
 		const [moved] = next.splice(index, 1);
 		next.splice(index + by, 0, moved);
 		const previous = images;
+		const name = label(moved, index);
 		images = next;
 		error = null;
-		const result = await put(
-			base,
-			{ ids: next.map((image) => image.id) },
-			'Could not change the order. Try again.'
-		);
-		if (!result.ok) {
-			images = previous;
-			error = result.message;
+		announcement = '';
+		reordering = true;
+		try {
+			const result = await put(
+				base,
+				{ ids: next.map((image) => image.id) },
+				'Could not change the order. Try again.'
+			);
+			if (result.ok) {
+				announcement = `${name} moved to place ${index + by + 1} of ${next.length}.`;
+			} else {
+				images = previous;
+				error = result.message;
+			}
+		} finally {
+			reordering = false;
 		}
+		// Keep focus on the image that moved (the buttons were disabled while the
+		// order saved), on the other move button when this one is now at the end.
+		await tick();
+		const buttons = list?.querySelectorAll<HTMLButtonElement>(`[data-move="${moved.id}"]`);
+		const same = buttons?.[by === -1 ? 0 : 1];
+		(same && !same.disabled ? same : buttons?.[by === -1 ? 1 : 0])?.focus();
 	}
 
 	async function remove(image: Image) {
@@ -174,12 +194,12 @@
 <div class="section-label">Gallery</div>
 <p class="field-hint">
 	Add pictures of this entry, such as a reference sheet or an item they carry. Give each one a
-	caption, and a description of what it shows: the assistant reads these when it cannot see the
+	caption, and a description of what it shows: the Assistant reads these when it cannot see the
 	picture.
 </p>
 
 {#if images.length > 0}
-	<ul class="gallery">
+	<ul class="gallery" bind:this={list}>
 		{#each images as image, index (image.id)}
 			<li class="gallery-item">
 				<button
@@ -214,7 +234,9 @@
 						<button
 							type="button"
 							class="btn btn-ghost btn-sm"
-							disabled={index === 0}
+							data-move={image.id}
+							aria-label="Move {label(image, index)} earlier"
+							disabled={index === 0 || reordering}
 							onclick={() => move(index, -1)}
 						>
 							Move earlier
@@ -222,12 +244,19 @@
 						<button
 							type="button"
 							class="btn btn-ghost btn-sm"
-							disabled={index === images.length - 1}
+							data-move={image.id}
+							aria-label="Move {label(image, index)} later"
+							disabled={index === images.length - 1 || reordering}
 							onclick={() => move(index, 1)}
 						>
 							Move later
 						</button>
-						<button type="button" class="btn btn-ghost btn-sm danger" onclick={() => remove(image)}>
+						<button
+							type="button"
+							class="btn btn-ghost btn-sm danger"
+							aria-label="Remove {label(image, index)}"
+							onclick={() => remove(image)}
+						>
 							Remove
 						</button>
 					</div>
@@ -238,6 +267,7 @@
 {/if}
 
 <FormStatus {error} live />
+<p class="visually-hidden" role="status">{announcement}</p>
 
 {#if loaded && images.length < MAX_IMAGES}
 	<input

@@ -283,6 +283,10 @@ export async function accountEvents(
 		) l on true
 		where e.owner_id = ${ownerId}
 			and e.created_at >= now() - make_interval(days => ${ACTIVITY_EVENT_DAYS})
+			-- A first title on an untitled item is not a rename. Its run is still
+			-- stored, so the rest of the typing joins it rather than starting a
+			-- rename from a half-typed title.
+			and not (e.action = 'renamed' and coalesce(e.previous_title, '') = '')
 		order by e.created_at desc, e.id desc
 		limit ${ACTIVITY_PAGE_SIZE + 1} offset ${index * ACTIVITY_PAGE_SIZE}
 	`);
