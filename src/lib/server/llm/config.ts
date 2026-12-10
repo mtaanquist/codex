@@ -1202,7 +1202,10 @@ async function writeAccountLlmConfig(
 				updatedAt: sql`${stories.updatedAt}`
 			})
 			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
-		// So do the models picked for single chats.
+		// So do the models picked for single chats, also those in the trash
+		// (a restored chat would send its pick to the new provider). The page
+		// asks about the ones it lists (chatChosenModels), the same set
+		// chatModelsCleared counts.
 		await tx
 			.update(assistantChats)
 			.set({ settings: sql`${assistantChats.settings} - 'model'` })

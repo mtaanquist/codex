@@ -1,6 +1,12 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
-import { deleteChat, getChat, listChat, setChatSettings } from '#lib/server/llm/chat-history';
+import {
+	deleteChat,
+	getChat,
+	listChat,
+	setChatEffort,
+	setChatSettings
+} from '#lib/server/llm/chat-history';
 import { readJson } from '#lib/server/validation';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { hasChatSummary } from '#lib/server/llm/chat-summary';
@@ -9,7 +15,7 @@ import { ownedStory } from '#lib/server/story-access';
 import { ownedUniverse } from '#lib/server/universe-access';
 
 // One of the writer's Assistant chats: GET loads its turns when the panel
-// switches to it, PATCH saves the model chosen for it, DELETE removes it. Reading and deleting stored turns need no
+// switches to it, PATCH saves the model chosen for it (or only its effort), DELETE removes it. Reading and deleting stored turns need no
 // Assistant gate, only that the chat is the writer's own and its story or
 // universe is not in the trash, like every other Assistant route.
 
@@ -42,7 +48,14 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.user) error(401, 'Sign in first.');
 	rateLimitWrites(locals.user.id);
 	const chat = await liveChat(locals.user.id, params.id!);
-	const body = await readJson<{ settings?: unknown }>(request);
+	const body = await readJson<{ settings?: unknown; effort?: unknown }>(request);
+	// The effort alone, from the chip's effort row: the stored model stays.
+	if (body.settings === undefined && body.effort !== undefined) {
+		const { effort } = readChatSettings({ effort: body.effort });
+		if (!effort) error(400, 'Send an effort level.');
+		await setChatEffort(db, locals.user.id, chat.id, effort);
+		return Response.json({ ok: true });
+	}
 	// Clearing takes an explicit {}: a missing or malformed setting is refused.
 	if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) {
 		error(400, 'Send the settings to save.');

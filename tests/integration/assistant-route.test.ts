@@ -746,6 +746,14 @@ describe('chats over the endpoints', () => {
 				}),
 				locals: { user: { id: userId } }
 			} as unknown as Parameters<typeof chatsRoute.PATCH>[0]);
+		// The effort alone keeps the stored model, so a tab that has not seen a
+		// newer model pick does not put the old one back.
+		expect((await patch({ effort: 'high' })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({
+			model: 'other-model',
+			effort: 'high'
+		});
+		await expectStatus(patch({ effort: 'loud' }), 400);
 		// Clearing takes an explicit {}.
 		await expectStatus(patch({}), 400);
 		const patched = await patch({ settings: {} });

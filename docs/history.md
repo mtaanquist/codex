@@ -11,7 +11,7 @@ version, date, branch or PR where it had one.
 ## Notes from the Open list
 
 Staging review round 3, Assistant fixes (2026-12-10,
-`fix/v4-3-x-r3-assistant`, #2484 to #2488, #2508). After an endpoint refuses a
+`fix/v4-3-x-r3-assistant`, #2484 to #2488, #2508 to #2512). After an endpoint refuses a
 round's images, the context guard now counts the conversation without them,
 so a retried turn is no longer cut short for images it no longer sends. The
 4,800-token image cap is now described as an upper bound on Claude only: a
@@ -37,7 +37,12 @@ of live stories and universes, at most 50, and a provider switch now clears
 them with the universe and story picks. A retried leave_pattern_note whose
 label the Assistant wrote in the story's language now adds to the note it
 opened, which must already hold linked edits, instead of opening a second
-one (#2508).
+one (#2508). A retry in the same turn also extends a note whose first call
+staged no edit (#2509). The refusal of an edit over an earlier question's
+pending edit tells the model to have the writer decide that edit first
+(#2510). The chip's effort row saves only the effort, so a stale tab no longer
+puts back an old model (#2511). A provider switch still clears chat picks in
+the trash too, and the help says so (#2512).
 
 Staging review round 3, editor (2026-12-10, `fix/v4-3-x-r3-writer`,
 #2481, #2482, #2483). A conflict choice in the entity editor replaced the

@@ -131,6 +131,9 @@ export type ToolScope = {
 // Edits staged so far per turn, for ToolScope.maxEdits. The gateway builds one
 // context per turn and reuses it across the rounds of the tool loop.
 const stagedEdits = new WeakMap<ToolContext, number>();
+// Pattern notes opened so far per turn, by scene and comment, so a retry in
+// the same turn extends one even before any edit is linked to it.
+const openedNotes = new WeakMap<ToolContext, Map<string, string>>();
 
 export type ToolContext = {
 	db: Database;
@@ -1176,7 +1179,7 @@ async function suggestEdit(
 	if (overlap === 'staged') {
 		return {
 			result:
-				'Those words are already in a pending suggested edit you staged earlier in this thread; leave them.',
+				'Those words are already in a pending suggested edit you staged earlier in this thread. Leave them, and tell the author to accept or reject that edit first.',
 			staged: false
 		};
 	}
@@ -1625,14 +1628,17 @@ async function leavePatternNote(
 	if (full) return { result: full, staged: false };
 
 	// A retry extends the note it opened. A comment without the label (the
-	// Assistant may write it in the story's language) extends only a note that
-	// already has pattern edits, so a plain comment is never taken over.
+	// Assistant may write it in the story's language) extends only a note this
+	// turn opened or one that already has pattern edits, so a plain comment is
+	// never taken over.
+	const noteKey = `${scene.id}\n${comment}`;
+	const opened = openedNotes.get(ctx)?.get(noteKey);
 	let threadId = await openAssistantNote(
 		ctx.db,
 		scene.id,
 		comment,
 		stagingAuthor(ctx),
-		isPatternNote(comment) ? {} : { linkedEdits: true }
+		isPatternNote(comment) ? {} : opened ? { threadId: opened } : { linkedEdits: true }
 	);
 	let staged = 0;
 	if (!threadId) {
@@ -1660,6 +1666,9 @@ async function leavePatternNote(
 		if (!created.ok) return { result: created.reason, staged: false };
 		threadId = created.threadId;
 		staged += 1;
+		const notes = openedNotes.get(ctx) ?? new Map<string, string>();
+		notes.set(noteKey, threadId);
+		openedNotes.set(ctx, notes);
 	}
 
 	const missed: string[] = [];

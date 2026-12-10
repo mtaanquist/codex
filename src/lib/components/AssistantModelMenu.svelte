@@ -34,7 +34,8 @@
 		// The universe the panel is on when it is on no one story.
 		universeId?: string | null;
 		settings: ChatModelSettings;
-		onChange: (settings: ChatModelSettings) => void;
+		// only: the one setting that changed, when the rest stays as stored.
+		onChange: (settings: ChatModelSettings, only?: 'effort') => void;
 		close: () => void;
 		refocus: () => void;
 	} = $props();
@@ -84,7 +85,7 @@
 	}
 
 	function pickEffort(level: EffortLevel) {
-		onChange({ ...settings, effort: level });
+		onChange({ ...settings, effort: level }, 'effort');
 	}
 </script>
 

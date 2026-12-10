@@ -229,9 +229,13 @@ this. They exist now and are inert (`{}`) in v1.
   and the story's settings (`ScopeModels.svelte`), shown once the Assistant
   is set up; the mute stays per story. A provider switch clears these picks
   and the model each chat picked with the composer's model chip
-  (`assistant_chats.settings.model`), since they name the old provider's
-  models; the account page lists the chat picks of live stories and
-  universes (`chatChosenModels`) beside the scope picks.
+  (`assistant_chats.settings.model`, in every chat, also those in the
+  trash), since they name the old provider's models; the account page lists
+  the chat picks of live stories and universes (`chatChosenModels`, at most
+  50) beside the scope picks, and asks before a switch when it lists any.
+  The chip's effort row saves only the effort (`PATCH { effort }`, merged
+  into the stored settings), so a stale tab cannot put back an old model
+  (#2511).
 
 Configuration lives in the account settings (a new Assistant section) and,
 for the per-story pieces, in story settings next to the existing editor
@@ -2576,8 +2580,9 @@ calls the gateway, which proxies through the egress guard.
   when the note is deleted). Edits that do not locate are reported back; a
   retry with the same comment adds to the open note. A comment that does not
   open with "Pattern note" (the Assistant may translate the label) adds only
-  to a note that already has edits linked to it, so a plain comment with the
-  same opening is never taken over (#2508). It is left out of the
+  to a note that already has edits linked to it or that the same turn
+  opened (#2509), so a plain comment with the same opening is never taken
+  over (#2508). It is left out of the
   minimal tool profile, and the prompt only mentions it when it is offered.
   "Work through this" on the note walks its pending edits in reading order
   (client state in `ReviewWorkspace`, `PatternPass.svelte`): Accept, Edit (an

@@ -846,6 +846,15 @@ describe('models per universe and story', () => {
 			.insert(schema.assistantChats)
 			.values({ userId, storyId: trashed.id, settings: { model: 'trashed-local' } });
 		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
+		// Nor does a chat in a universe in the trash.
+		const [gone] = await db
+			.insert(universes)
+			.values({ ownerId: userId, name: 'Gone', slug: 'gone-universe', deletedAt: new Date() })
+			.returning({ id: universes.id });
+		await db
+			.insert(schema.assistantChats)
+			.values({ userId, universeId: gone.id, settings: { model: 'trashed-universe-local' } });
+		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
 
 		// A provider switch clears them, and says so; the effort stays.
 		const account = {
@@ -867,6 +876,20 @@ describe('models per universe and story', () => {
 		const settings = (await db.select().from(schema.assistantChats)).map((c) => c.settings);
 		expect(settings).toContainEqual({ effort: 'high' });
 		expect(settings.some((value) => value && 'model' in value)).toBe(false);
+	});
+
+	it('lists at most 50 chat models, in order', async () => {
+		await db.insert(schema.assistantChats).values(
+			Array.from({ length: 60 }, (_, i) => ({
+				userId,
+				storyId,
+				settings: { model: `model-${String(i).padStart(2, '0')}` }
+			}))
+		);
+		const listed = await chatChosenModels(db, userId);
+		expect(listed).toHaveLength(50);
+		expect(listed[0]).toBe('model-00');
+		expect(listed.at(-1)).toBe('model-49');
 	});
 
 	it('a provider switch clears the choices on universes and stories, keeping a mute', async () => {

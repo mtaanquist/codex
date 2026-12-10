@@ -1928,6 +1928,9 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		]);
 		expect(await answer(threadId, provider)).toEqual({ outcome: 'replied' });
 		expect(toolResults().join('\n')).toContain('you staged earlier in this thread');
+		expect(toolResults().join('\n')).toContain(
+			'tell the author to accept or reject that edit first'
+		);
 		expect((await edits()).map((e) => e.replacement).sort()).toEqual(['idle', 'swift']);
 	});
 

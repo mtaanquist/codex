@@ -212,6 +212,32 @@ describe('leave_pattern_note', () => {
 		expect(threads).toHaveLength(1);
 	});
 
+	it('a retry in the same turn adds to a note whose first call staged no edit', async () => {
+		const comment = 'Monsternote (alfen): Kara kaldes ofte alfen.';
+		// One context for the turn, as the gateway keeps one across its rounds.
+		const ctx = { db, userId, universeId, storyId };
+		const call = (args: Record<string, unknown>) =>
+			dispatchToolCall(ctx, {
+				id: 'call',
+				name: 'leave_pattern_note',
+				arguments: JSON.stringify(args)
+			});
+		const first = await call({
+			sceneId,
+			comment,
+			edits: [{ original: 'not in the scene', replacement: 'x' }]
+		});
+		expect(first.result).toContain('0 linked edits');
+		expect(first.result).toContain('call leave_pattern_note again');
+		const retry = await call({
+			sceneId,
+			comment,
+			edits: [{ original: 'The elf crossed', replacement: 'Kara crossed' }]
+		});
+		expect(retry.result).toContain('1 linked edit');
+		expect(await db.select({ id: reviewThreads.id }).from(reviewThreads)).toHaveLength(1);
+	});
+
 	it('never adds pattern edits to a plain note that opens the same way', async () => {
 		await tool('leave_comment', { sceneId, comment: 'Kara kaldes ofte alfen. Det virker.' });
 		await tool('leave_pattern_note', {
