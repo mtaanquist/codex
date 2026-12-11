@@ -16,8 +16,8 @@ export type RefusedEntityType = 'scene' | 'character' | 'place' | 'lore_entry' |
 // this is the safety net for one they left behind.
 export const REFUSED_EDIT_DAYS = 90;
 // The most kept for one item: past it the oldest go. Saves into a scene in
-// the trash (save_source set, see scene-save.ts) are capped on their own, per
-// spell in the trash, so neither kind pushes the other out.
+// the trash (save_source set, see scene-save.ts) are capped on their own, so
+// neither kind pushes the other out and History shows both caps' worth.
 export const REFUSED_EDITS_PER_ITEM = 20;
 
 export type RefusedEdit = {
@@ -89,12 +89,13 @@ export async function listRefusedEdits(
 			and(
 				eq(refusedEdits.ownerId, ownerId),
 				eq(refusedEdits.entityType, entityType),
-				eq(refusedEdits.entityId, entityId)
+				eq(refusedEdits.entityId, entityId),
+				// Not a row left by a copy that undid its edit (see scene-save.ts).
+				sql`coalesce(${refusedEdits.saveSeq}, 0) >= 0`
 			)
 		)
 		.orderBy(desc(refusedEdits.createdAt))
-		// Both caps' worth (see REFUSED_EDITS_PER_ITEM); older spells in the
-		// trash beyond that wait for the purge unseen.
+		// Both caps' worth (see REFUSED_EDITS_PER_ITEM): every row kept.
 		.limit(2 * REFUSED_EDITS_PER_ITEM);
 }
 

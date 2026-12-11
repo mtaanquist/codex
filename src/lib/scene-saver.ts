@@ -221,9 +221,9 @@ function storedTitle(title: string | null): string {
 // whole-story view's many editors do not each fetch on every return.
 export const RECHECK_AFTER_MS = 30_000;
 
-// One fingerprint for a scene's title and text (a title holds no line break).
+// One fingerprint for a scene's title and text.
 export function storedFingerprint(title: string | null, bodyMd: string): string {
-	return textHash(`${title?.trim() ?? ''}\n${bodyMd}`);
+	return textHash(JSON.stringify([title?.trim() ?? '', bodyMd]));
 }
 
 export function watchStoredScene(

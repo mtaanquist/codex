@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { refusedEdits, scenes, stories, universes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
@@ -89,17 +89,20 @@ async function keepTrashedSave(
 		isNotNull(refusedEdits.saveSource),
 		sql`${refusedEdits.createdAt} >= ${binned.trashedAt}::timestamptz`
 	);
+	// A row of a copy that undid back to the scene's text: History leaves it
+	// out, and its save number (negated) still turns away the copy's older saves.
+	const notUndone = sql`coalesce(${refusedEdits.saveSeq}, 0) >= 0`;
 	if (binned.bodyMd === save.bodyMd && (save.title === undefined || binned.title === save.title)) {
-		// Undone back to the scene's own text: the copy's row would only hold
-		// what was undone. A newer save of the copy, arrived first, is kept.
+		// A newer save of the copy, arrived first, is kept.
 		if (order) {
 			await tx
-				.delete(refusedEdits)
+				.update(refusedEdits)
+				.set({ bodyMd: '', title: null, saveSeq: -order.seq })
 				.where(
 					and(
 						thisSpell,
 						eq(refusedEdits.saveSource, order.source),
-						lt(refusedEdits.saveSeq, order.seq)
+						sql`abs(${refusedEdits.saveSeq}) < ${order.seq}`
 					)
 				);
 		}
@@ -115,18 +118,23 @@ async function keepTrashedSave(
 					// were numbered): the same text is kept once.
 					and(
 						thisSpell,
+						notUndone,
 						sql`${refusedEdits.bodyMd} = ${save.bodyMd}`,
 						sql`${refusedEdits.title} is not distinct from ${title}`
 					)
 		)
 		// A second trash (the scene, then its story) moves the boundary, so
 		// more than one row of the copy may match after a restore.
-		.orderBy(desc(refusedEdits.saveSeq), desc(refusedEdits.createdAt), desc(refusedEdits.id))
+		.orderBy(
+			desc(sql`abs(${refusedEdits.saveSeq})`),
+			desc(refusedEdits.createdAt),
+			desc(refusedEdits.id)
+		)
 		.limit(1);
 	if (mine && !order) return 'kept';
 	if (mine && order) {
 		// An older save of this copy that arrived late changes nothing.
-		if (mine.saveSeq !== null && order.seq <= mine.saveSeq) return 'kept';
+		if (mine.saveSeq !== null && order.seq <= Math.abs(mine.saveSeq)) return 'kept';
 		await tx
 			.update(refusedEdits)
 			.set({ bodyMd: save.bodyMd, title, saveSeq: order.seq, createdAt: sql`clock_timestamp()` })
@@ -143,15 +151,14 @@ async function keepTrashedSave(
 		saveSource: order?.source ?? '',
 		saveSeq: order?.seq ?? null
 	});
-	// Many copies (or unnumbered saves) still keep a bounded number for this
-	// spell in the trash; rows from before it, and other refused edits, are
-	// never touched here.
+	// Saves into the trash keep their own REFUSED_EDITS_PER_ITEM for the scene,
+	// across spells in the trash, so with the other refused edits' cap History
+	// shows every row kept. Other refused edits are never touched here.
 	await tx.execute(sql`
 		delete from refused_edits where id in (
 			select id from refused_edits
 			where entity_type = 'scene' and entity_id = ${sceneId}
-				and created_at >= ${binned.trashedAt}::timestamptz
-				and save_source is not null
+				and save_source is not null and coalesce(save_seq, 0) >= 0
 			order by created_at desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
