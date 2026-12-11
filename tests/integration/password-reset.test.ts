@@ -74,30 +74,21 @@ describe('requestPasswordReset', () => {
 });
 
 describe('resetPassword', () => {
-	it('lifts a two-factor lock and kills the live challenge, keeping the escalation', async () => {
+	it('kills the live two-factor challenge but leaves the miss window and lock', async () => {
 		await pool.query(
-			`insert into user_totp (user_id, secret, confirmed_at, challenge, challenge_failures, failed_codes, locked_until)
-			 values ($1, 'x', now(), 'nonce', 2, 10, now() + interval '1 hour')`,
+			`insert into user_totp (user_id, secret, confirmed_at, challenge, challenge_failures, failed_codes, failed_window_started_at, locked_until)
+			 values ($1, 'x', now(), 'nonce', 2, 10, now() - interval '1 hour', now() + interval '23 hours')`,
 			[userId]
 		);
+		const before = (
+			await pool.query('select failed_codes, failed_window_started_at, locked_until from user_totp')
+		).rows;
 		expect((await resetPassword(db, await sentReset(), 'brand-new-password')).ok).toBe(true);
 		const { rows } = await pool.query(
-			'select challenge, challenge_failures, failed_codes, locked_until from user_totp'
+			'select challenge, challenge_failures, failed_codes, failed_window_started_at, locked_until from user_totp'
 		);
-		// 19: the next miss is the 20th, which locks again, for longer.
-		expect(rows).toEqual([
-			{ challenge: null, challenge_failures: 0, failed_codes: 19, locked_until: null }
-		]);
-	});
-
-	it('forgets wrong codes short of a lock, so an old typo costs nothing', async () => {
-		await pool.query(
-			`insert into user_totp (user_id, secret, confirmed_at, failed_codes) values ($1, 'x', now(), 3)`,
-			[userId]
-		);
-		expect((await resetPassword(db, await sentReset(), 'brand-new-password')).ok).toBe(true);
-		const { rows } = await pool.query('select failed_codes from user_totp');
-		expect(rows).toEqual([{ failed_codes: 0 }]);
+		// A reset buys no fresh guesses.
+		expect(rows).toEqual([{ challenge: null, challenge_failures: 0, ...before[0] }]);
 	});
 
 	it('sets the new password and revokes existing sessions', async () => {

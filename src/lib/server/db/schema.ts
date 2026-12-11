@@ -1676,14 +1676,14 @@ export const userTotp = pgTable('user_totp', {
 	// Wrong codes on the current challenge; it dies at
 	// TOTP_CHALLENGE_ATTEMPT_LIMIT, so the password must be entered again.
 	challengeFailures: integer('challenge_failures').notNull().default(0),
-	// Wrong sign-in codes since the last right one or a long enough quiet spell.
-	// Every TOTP_LOCK_THRESHOLD of them locks code entry until locked_until,
-	// for longer each time.
+	// Wrong sign-in codes in the window that opened at failed_window_started_at
+	// (a day long). The TOTP_LOCK_THRESHOLD-th locks code entry until
+	// locked_until, a day after that miss.
 	failedCodes: integer('failed_codes').notNull().default(0),
 	lockedUntil: timestamp('locked_until', { withTimezone: true }),
-	// When the last wrong code was counted, so old misses can be forgotten
-	// (see TOTP_FAILURE_MEMORY_MS).
-	lastFailedAt: timestamp('last_failed_at', { withTimezone: true }),
+	failedWindowStartedAt: timestamp('failed_window_started_at', { withTimezone: true }),
+	// Whether the owner has been warned (TOTP_WARN_AT) in the current window.
+	failedWindowWarned: boolean('failed_window_warned').notNull().default(false),
 	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 });
 
