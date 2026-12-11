@@ -501,4 +501,36 @@ describe('a save to a scene in the trash', () => {
 		expect(idle).toEqual({ ok: false, missing: true, inTrash: true });
 		expect(await kept()).toEqual([]);
 	});
+
+	it('keeps one row per editor copy, with its latest text', async () => {
+		// A refused edit from before the trash is not pushed out or replaced.
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Elsewhere.', baseHashes: ['x'.repeat(32)] }));
+		const tab = (seq: number, source = 'stale-tab-1') => ({ source, seq });
+		// The same copy's last live save does not count as one into the trash.
+		await db
+			.update(scenes)
+			.set({ saveSource: 'stale-tab-1', saveSeq: 1 })
+			.where(eq(scenes.id, sceneId));
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One.', order: tab(2) }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One. Two.', order: tab(3) }));
+		// An older save of the copy arriving late changes nothing.
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One.', order: tab(2) }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Other tab.', order: tab(1, 'stale-tab-2') }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One. Two. Three.', order: tab(4) }));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One. Two. Three. Four.', order: tab(5) }));
+		expect((await kept()).map((row) => row.bodyMd)).toEqual([
+			'Elsewhere.',
+			'One. Two.',
+			'Other tab.',
+			'One. Two. Three. Four.'
+		]);
+	});
+
+	it('keeps nothing of text the writer did not type', async () => {
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		const draft = await saveSceneBody(db, sceneId, save({ bodyMd: 'Drafted.', fromWriter: false }));
+		expect(draft).toEqual({ ok: false, missing: true, inTrash: true });
+		expect(await kept()).toEqual([]);
+	});
 });

@@ -227,6 +227,9 @@
 	let notSent = $state<NotSent>(false);
 	// Set when a save was refused because the scene is in the trash.
 	let inTrash = $state(false);
+	// Counts saves that landed, so a check for newer text can tell one landed
+	// while it was out.
+	let landed = 0;
 	const IN_TRASH =
 		'This scene was moved to the trash or merged into another scene. What you type here is not saved to it but kept in its History: restore the scene from the trash to get it back.';
 	// The writer's own text and title, held after they loaded the newer version.
@@ -274,6 +277,7 @@
 				if (err instanceof SceneInTrashError && !tornDown) inTrash = true;
 				throw err;
 			}
+			landed++;
 			inTrash = false;
 			unsaved.landed();
 		}
@@ -885,6 +889,7 @@
 				!conflict &&
 				!autosave.hasUnsaved() &&
 				!hasPendingUploads(view.state),
+			version: () => `${landed}:${swaps}`,
 			show: (stored) => {
 				if (view && (saver.bodyEdited(stored.bodyMd) || saver.titleEdited(stored.title))) {
 					showServerText(view, stored);

@@ -373,6 +373,11 @@ describe('scene routes refuse another user', () => {
 		);
 	});
 
+	it('GET /api/scenes/[id]', async () => {
+		await expectRefused(sceneRoute.GET, event(B, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await expectAllowed(sceneRoute.GET, event(A, { method: 'GET', params: { id: s.sceneA1.id } }));
+	});
+
 	it('PUT /api/scenes/[id] keeps the text of a save to a scene in the trash', async () => {
 		const [before] = await db.select().from(scenes).where(eq(scenes.id, s.sceneA1.id));
 		const late = (bodyMd: string) =>

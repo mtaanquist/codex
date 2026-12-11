@@ -517,7 +517,8 @@ export async function fillSceneFromDraft(
 			bodyMd: text,
 			anchors: null,
 			baseHashes: [...new Set([textHash(''), textHash(scene.bodyMd.trim() ? '' : scene.bodyMd)])],
-			overwrite: false
+			overwrite: false,
+			fromWriter: false
 		});
 		// The save refuses before it writes anything, so nothing is half applied.
 		if (!saved.ok) return 'missing' in saved ? SCENE_GONE : SCENE_HAS_TEXT;

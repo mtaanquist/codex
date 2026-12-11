@@ -135,6 +135,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let dirty = false;
 	let inFlight = false;
+	// Page-hide saves still out; they count as unsaved until answered.
+	let pageHideSaves = 0;
 	let failures = 0;
 	let stopped = false;
 	let forcing = false;
@@ -221,19 +223,23 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			if (!dirty && !inFlight) return;
 			clearTimeout(timer);
 			dirty = false;
+			pageHideSaves++;
 			// The page may come back from the back-forward cache, so settle the
 			// status and keep retrying as a regular save would.
-			options.save({ keepalive: true }).then(
-				() => {
-					failures = 0;
-					if (!dirty) onStatus('saved');
-				},
-				(err) => {
-					dirty = true;
-					onStatus('error');
-					retryLater(err);
-				}
-			);
+			options
+				.save({ keepalive: true })
+				.then(
+					() => {
+						failures = 0;
+						if (!dirty) onStatus('saved');
+					},
+					(err) => {
+						dirty = true;
+						onStatus('error');
+						retryLater(err);
+					}
+				)
+				.finally(() => pageHideSaves--);
 		},
 		warnBeforeUnload(event) {
 			if (dirty || inFlight) event.preventDefault();
@@ -242,7 +248,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			return dirty;
 		},
 		hasUnsaved() {
-			return dirty || inFlight;
+			return dirty || inFlight || pageHideSaves > 0;
 		},
 		notSentReason() {
 			if (lastError instanceof RetryConflictError) return 'retry';

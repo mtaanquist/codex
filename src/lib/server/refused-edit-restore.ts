@@ -173,7 +173,8 @@ export async function restoreRefusedEdit(
 			baseHashes: null,
 			overwrite: true
 		});
-		if (!result.ok) return GONE;
+		// Trashed since the check above.
+		if (!result.ok) return 'inTrash' in result && result.inTrash ? SCENE_IN_TRASH : GONE;
 		return {
 			...(await done()),
 			...(result.bodyChanged ? { sceneChanged: { storyId: scene.storyId } } : {})

@@ -217,19 +217,28 @@ export function watchStoredScene(
 	opts: {
 		// Nothing unsaved, no conflict showing: asked before and after the fetch.
 		idle: () => boolean;
+		// Changes whenever a save lands or the shown text is swapped.
+		version: () => string;
 		show: (stored: SceneConflict) => void;
 	}
 ): () => void {
 	let checking = false;
-	const check = async () => {
+	const check = async (event: Event) => {
+		// A normal load already has the stored text; only a page restored from
+		// the back-forward cache may be behind.
+		if (event.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
 		if (checking || document.visibilityState !== 'visible' || !opts.idle()) return;
 		checking = true;
+		const version = opts.version();
 		try {
 			const response = await fetch(`/api/scenes/${sceneId}`);
 			if (!response.ok) return;
 			const stored = (await response.json()) as SceneConflict;
-			// An edit typed while the fetch was out wins; it meets the conflict check.
-			if (typeof stored.bodyMd === 'string' && opts.idle()) opts.show(stored);
+			// An edit typed while the fetch was out wins (it meets the conflict
+			// check), and a save that landed meanwhile may be newer than the answer.
+			if (typeof stored.bodyMd === 'string' && opts.idle() && opts.version() === version) {
+				opts.show(stored);
+			}
 		} catch {
 			// Offline or no answer: the next return checks again.
 		} finally {

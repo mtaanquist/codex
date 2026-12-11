@@ -443,8 +443,15 @@ describe('watchStoredScene', () => {
 		vi.stubGlobal('document', doc);
 		vi.stubGlobal('window', new EventTarget());
 		let idle = true;
+		let version = 1;
 		const shown: unknown[] = [];
-		const stop = watchStoredScene('s', { idle: () => idle, show: (s) => shown.push(s) });
+		const stop = watchStoredScene('s', {
+			idle: () => idle,
+			version: () => String(version),
+			show: (s) => shown.push(s)
+		});
+		const pageshow = (persisted: boolean) =>
+			window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
 		const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 		// Still hidden: nothing is fetched.
@@ -456,9 +463,14 @@ describe('watchStoredScene', () => {
 		await settle();
 		expect(shown).toEqual([stored]);
 
+		// A normal load already has the stored text.
+		pageshow(false);
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(1);
+
 		// Unsaved edits: they go out as usual, nothing is loaded.
 		idle = false;
-		window.dispatchEvent(new Event('pageshow'));
+		pageshow(true);
 		await settle();
 		expect(fetch).toHaveBeenCalledTimes(1);
 
@@ -473,9 +485,19 @@ describe('watchStoredScene', () => {
 		expect(fetch).toHaveBeenCalledTimes(2);
 		expect(shown).toHaveLength(1);
 
+		// A save landed while a slow fetch was out: its older answer is dropped.
 		idle = true;
+		fetch.mockImplementationOnce(async () => {
+			version++;
+			return new Response(JSON.stringify(stored), { status: 200 });
+		});
+		pageshow(true);
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(shown).toHaveLength(1);
+
 		stop();
 		doc.dispatchEvent(new Event('visibilitychange'));
-		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(fetch).toHaveBeenCalledTimes(3);
 	});
 });
