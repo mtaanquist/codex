@@ -171,9 +171,10 @@ export async function restoreRefusedEdit(
 			bodyMd: row.bodyMd,
 			anchors: null,
 			baseHashes: null,
-			overwrite: true
+			overwrite: true,
+			alreadyKept: true
 		});
-		// Trashed since the check above.
+		// Trashed since the check above; the row stays to restore later.
 		if (!result.ok) return 'inTrash' in result && result.inTrash ? SCENE_IN_TRASH : GONE;
 		return {
 			...(await done()),

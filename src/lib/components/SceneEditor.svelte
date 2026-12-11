@@ -8,7 +8,7 @@
 	import { pausedExtension } from '#lib/editor-paused';
 	import type { ResolvedPathname } from '$app/types';
 	import { onMount } from 'svelte';
-	import { createAutosave } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS } from '#lib/autosave';
 	import {
 		createSceneSaver,
 		SCENE_IN_TRASH_NOTICE,
@@ -563,6 +563,10 @@
 
 	export async function flushSave(): Promise<void> {
 		await autosave.flush();
+		// A page-hide save still on its way (a page back from the back-forward
+		// cache) is waited for briefly too, so the leave guard does not count it
+		// lost; past that it still counts as unsaved, as before.
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
 	}
 
 	// Whether any words are not yet stored: an edit waiting in the debounce
