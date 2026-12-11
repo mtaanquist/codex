@@ -38,9 +38,13 @@ export const TOTP_CHALLENGE_ATTEMPT_LIMIT = 5;
 export const TOTP_LOCK_THRESHOLD = 10;
 const TOTP_LOCK_BASE_MS = 15 * 60 * 1000;
 const TOTP_LOCK_MAX_MS = 24 * 60 * 60 * 1000;
-// A count whose last miss is older than this starts again from 0, so old
-// typos do not add up to a lock much later. Longer than the longest lock.
+// Misses short of a lock are forgotten once the last one is older than
+// TOTP_FAILURE_MEMORY_MS, so an owner's old typos do not add up to a lock.
+// Once a lock has happened, the count and its escalation stay until
+// TOTP_LOCKED_MEMORY_MS passes with no miss, so waiting out the longest lock
+// does not buy a fresh run of guesses.
 export const TOTP_FAILURE_MEMORY_MS = 24 * 60 * 60 * 1000;
+export const TOTP_LOCKED_MEMORY_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type TotpStatus = 'off' | 'pending' | 'on';
 
@@ -306,8 +310,8 @@ export type SignInCodeResult =
 // asks for one (the code prompt and the provider link confirm step). The miss
 // is counted before the code is checked, in one conditional update, so
 // parallel posts cannot get past the caps; a right code clears the count. With
-// a challenge token the miss also counts against that challenge. Misses are
-// forgotten once the last one is a day old. A recovery
+// a challenge token the miss also counts against that challenge. Old misses
+// are forgotten (see TOTP_FAILURE_MEMORY_MS). A recovery
 // code is still tried while locked: it cannot be guessed, and it lets the
 // owner in while someone holding the password keeps the account locked.
 export async function checkSignInCode(
@@ -322,10 +326,13 @@ export async function checkSignInCode(
 		if (!parsed || parsed.userId !== userId) return { status: 'expired' };
 		nonce = parsed.nonce;
 	}
-	const failed = sql`(case when ${userTotp.lastFailedAt} < now() - ${sql.raw(
-		`interval '${TOTP_FAILURE_MEMORY_MS} milliseconds'`
-	)} then 0 else ${userTotp.failedCodes} end + 1)`;
 	const threshold = sql.raw(String(TOTP_LOCK_THRESHOLD));
+	const ago = (ms: number) => sql`now() - ${sql.raw(`interval '${ms} milliseconds'`)}`;
+	const failed = sql`(case
+		when ${userTotp.lastFailedAt} < ${ago(TOTP_LOCKED_MEMORY_MS)} then 0
+		when ${userTotp.failedCodes} < ${threshold}
+			and ${userTotp.lastFailedAt} < ${ago(TOTP_FAILURE_MEMORY_MS)} then 0
+		else ${userTotp.failedCodes} end + 1)`;
 	const mine = and(
 		eq(userTotp.userId, userId),
 		isNotNull(userTotp.confirmedAt),
