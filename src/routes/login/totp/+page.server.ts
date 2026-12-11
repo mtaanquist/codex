@@ -10,7 +10,8 @@ import {
 	TOTP_CHALLENGE_COOKIE,
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
-	TOTP_IP_LIMIT
+	TOTP_IP_LIMIT,
+	TOTP_LOCKED_MESSAGE
 } from '#lib/server/two-factor';
 import { users } from '#lib/server/db/schema';
 import { totpLockedEmail } from '#lib/server/email';
@@ -71,8 +72,7 @@ export const actions: Actions = {
 			logEvent('warn', 'totp.locked_out', { userId, ip });
 			return fail(429, {
 				recovery: useRecovery,
-				message:
-					'Too many wrong codes. Code entry is paused for this account; try again later, use a recovery code, or reset your password.'
+				message: TOTP_LOCKED_MESSAGE
 			});
 		}
 		if (result.status === 'wrong') {

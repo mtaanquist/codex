@@ -1466,15 +1466,15 @@ export async function pendingLinkLive(
 // Whether the answers on the confirm step are right. The code is only tried
 // once the password is right, so a wrong password spends no code. A right
 // password with the account's code budget (totp:<user id>, shared with the
-// code prompt) used up, or code entry locked, is 'code_limited' and tries no
-// code. A wrong code counts toward the lock like one at the code prompt;
-// 'code_locked' is the wrong code that set the lock.
+// code prompt) used up is 'code_limited', and with code entry locked is
+// 'code_locked_out'; neither tries the code. A wrong code counts toward the
+// lock like one at the code prompt; 'code_locked' is the one that set it.
 export async function checkLinkAnswer(
 	db: Database,
 	userId: string,
 	factor: LinkFactor,
 	answer: { password: string; code: string }
-): Promise<'right' | 'wrong' | 'code_limited' | 'code_locked'> {
+): Promise<'right' | 'wrong' | 'code_limited' | 'code_locked' | 'code_locked_out'> {
 	const [user] = await db
 		.select({ passwordHash: users.passwordHash })
 		.from(users)
@@ -1490,7 +1490,7 @@ export async function checkLinkAnswer(
 	}
 	const result = await checkSignInCode(db, userId, answer.code);
 	if (result.status === 'wrong') return result.lockedNow ? 'code_locked' : 'wrong';
-	return result.status === 'right' ? 'right' : 'code_limited';
+	return result.status === 'right' ? 'right' : 'code_locked_out';
 }
 
 // Counts an answer against the pending link before it is checked, in one

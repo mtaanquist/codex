@@ -44,8 +44,15 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
-const { beginEnrollment, confirmEnrollment, verifyUserTotp, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS } =
-	await import('../../src/lib/server/two-factor');
+const {
+	beginEnrollment,
+	confirmEnrollment,
+	verifyUserTotp,
+	TOTP_CODE_LIMIT,
+	TOTP_CODE_WINDOW_MS,
+	TOTP_LOCK_THRESHOLD,
+	TOTP_LOCKED_MESSAGE
+} = await import('../../src/lib/server/two-factor');
 const { rateLimit } = await import('#lib/server/rate-limit');
 const { LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS } = await import('#lib/server/sign-in');
 const { SESSION_COOKIE } = await import('#lib/server/auth');
@@ -484,6 +491,35 @@ describe('the code budget', () => {
 		}
 		const budget = rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS);
 		expect(budget.remaining).toBe(TOTP_CODE_LIMIT - oidc.OIDC_LINK_ATTEMPT_LIMIT);
+	});
+});
+
+describe('the code lock', () => {
+	it('is set by wrong codes on the confirm step, emails the owner, then refuses the right code', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
+		const userId = await makeUser();
+		const secret = await withTwoFactor(userId);
+		await pool.query('update user_totp set failed_codes = $1 where user_id = $2', [
+			TOTP_LOCK_THRESHOLD - 1,
+			userId
+		]);
+		const { jar } = await signIn();
+		expect(await submit(jar, { password: PASSWORD, code: wrongCode(secret) })).toMatchObject({
+			status: 400
+		});
+		const [message] = emailsTo(/Too many wrong two-factor codes/);
+		expect(message.to).toBe('writer@example.com');
+
+		expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toEqual({
+			status: 429,
+			message: TOTP_LOCKED_MESSAGE
+		});
+		expect(await identities()).toHaveLength(0);
+		// Refused before the code was checked, so the pending link was given it back.
+		const { rows } = await pool.query(
+			`select failed_attempts from auth_tokens where kind = 'oidc_link'`
+		);
+		expect(rows[0].failed_attempts).toBe(1);
 	});
 });
 

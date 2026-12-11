@@ -16,6 +16,7 @@ import {
 	LOGIN_WINDOW_MS
 } from '#lib/server/sign-in';
 import { formText } from '#lib/server/validation';
+import { TOTP_LOCKED_MESSAGE } from '#lib/server/two-factor';
 import {
 	checkLinkAnswer,
 	claimLinkAttempt,
@@ -121,6 +122,11 @@ export const actions: Actions = {
 			await refundLinkAttempt(db, pending);
 			logEvent('warn', 'totp.rate_limited', { userId, via: 'oidc_link' });
 			return fail(429, { message: 'Too many attempts. Wait a few minutes and try again.' });
+		}
+		if (answer === 'code_locked_out') {
+			await refundLinkAttempt(db, pending);
+			logEvent('warn', 'totp.locked_out', { userId, ip, via: 'oidc_link' });
+			return fail(429, { message: TOTP_LOCKED_MESSAGE });
 		}
 		if (answer === 'code_locked') {
 			logEvent('warn', 'totp.locked', { userId, ip, via: 'oidc_link' });
