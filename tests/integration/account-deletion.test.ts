@@ -528,6 +528,37 @@ describe('purgeAccount and an upload it waited for', () => {
 	});
 });
 
+describe('purgeAccount retries', () => {
+	// A deadlock (with the export sweep, say) on the first attempt; a sequence
+	// counts attempts since it survives the rollback.
+	it('retries a purge that hit a deadlock', async () => {
+		const victim = await makeUser('deadlocked@example.com');
+		await pool.query('create sequence purge_attempts');
+		await pool.query(`
+			create function fail_first_purge() returns trigger language plpgsql as $$
+			begin
+				if nextval('purge_attempts') = 1 then
+					raise exception 'injected deadlock' using errcode = '40P01';
+				end if;
+				return old;
+			end $$`);
+		await pool.query(
+			`create trigger fail_first_purge before delete on users for each row
+			 when (old.id = '${victim}') execute function fail_first_purge()`
+		);
+		try {
+			await purgeAccount(db, victim, stubStore);
+			expect(await db.select().from(users).where(eq(users.id, victim))).toHaveLength(0);
+			const { rows } = await pool.query('select last_value from purge_attempts');
+			expect(Number(rows[0].last_value)).toBe(2);
+		} finally {
+			await pool.query('drop trigger fail_first_purge on users');
+			await pool.query('drop function fail_first_purge()');
+			await pool.query('drop sequence purge_attempts');
+		}
+	});
+});
+
 describe('purgeAccount and an export build it races', () => {
 	// The build stores its archive while the purge runs. Its final update must
 	// wait on the purge and then find no row, so the archive gets queued rather
