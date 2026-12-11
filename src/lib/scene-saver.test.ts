@@ -445,10 +445,12 @@ describe('watchStoredScene', () => {
 		let idle = true;
 		let version = 1;
 		const shown: unknown[] = [];
+		let trashed = 0;
 		const stop = watchStoredScene('s', {
 			idle: () => idle,
 			version: () => String(version),
-			show: (s) => shown.push(s)
+			show: (s) => shown.push(s),
+			inTrash: () => trashed++
 		});
 		const pageshow = (persisted: boolean) =>
 			window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
@@ -496,8 +498,15 @@ describe('watchStoredScene', () => {
 		expect(fetch).toHaveBeenCalledTimes(3);
 		expect(shown).toHaveLength(1);
 
+		// Trashed or merged away elsewhere: the notice shows before any typing.
+		fetch.mockImplementationOnce(async () => new Response('{}', { status: 410 }));
+		pageshow(true);
+		await settle();
+		expect(trashed).toBe(1);
+		expect(shown).toHaveLength(1);
+
 		stop();
 		doc.dispatchEvent(new Event('visibilitychange'));
-		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(fetch).toHaveBeenCalledTimes(4);
 	});
 });

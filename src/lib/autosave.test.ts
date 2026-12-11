@@ -162,6 +162,19 @@ describe('createAutosave', () => {
 		expect(autosave.hasUnsaved()).toBe(false);
 	});
 
+	it('stops counting a page-hide save that never answers, and sends it again', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save });
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		vi.advanceTimersByTime(120_000);
+		expect(autosave.isDirty()).toBe(true);
+		vi.advanceTimersByTime(2000);
+		await tick();
+		expect(calls).toHaveLength(2);
+		expect(calls[1].keepalive).toBe(false);
+	});
+
 	it('retries a failed save on a growing backoff until it lands', async () => {
 		const { calls, save } = manualSave();
 		const seen: SaveStatus[] = [];

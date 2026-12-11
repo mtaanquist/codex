@@ -376,6 +376,13 @@ describe('scene routes refuse another user', () => {
 	it('GET /api/scenes/[id]', async () => {
 		await expectRefused(sceneRoute.GET, event(B, { method: 'GET', params: { id: s.sceneA1.id } }));
 		await expectAllowed(sceneRoute.GET, event(A, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.sceneA1.id));
+		await expectRefused(sceneRoute.GET, event(B, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await expectAllowed(
+			sceneRoute.GET,
+			event(A, { method: 'GET', params: { id: s.sceneA1.id } }),
+			410
+		);
 	});
 
 	it('PUT /api/scenes/[id] keeps the text of a save to a scene in the trash', async () => {

@@ -224,22 +224,38 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			clearTimeout(timer);
 			dirty = false;
 			pageHideSaves++;
+			let answered = false;
+			const fail = (err: unknown) => {
+				dirty = true;
+				onStatus('error');
+				retryLater(err);
+			};
+			// A keepalive save cannot be aborted; one that never answers stops
+			// counting as unsaved and is sent again as a regular save.
+			const giveUp = setTimeout(() => {
+				answered = true;
+				pageHideSaves--;
+				fail(new Error('page-hide save timed out'));
+			}, SAVE_TIMEOUT_MAX_MS);
 			// The page may come back from the back-forward cache, so settle the
 			// status and keep retrying as a regular save would.
-			options
-				.save({ keepalive: true })
-				.then(
-					() => {
-						failures = 0;
-						if (!dirty) onStatus('saved');
-					},
-					(err) => {
-						dirty = true;
-						onStatus('error');
-						retryLater(err);
-					}
-				)
-				.finally(() => pageHideSaves--);
+			options.save({ keepalive: true }).then(
+				() => {
+					if (answered) return;
+					answered = true;
+					clearTimeout(giveUp);
+					pageHideSaves--;
+					failures = 0;
+					if (!dirty) onStatus('saved');
+				},
+				(err) => {
+					if (answered) return;
+					answered = true;
+					clearTimeout(giveUp);
+					pageHideSaves--;
+					fail(err);
+				}
+			);
 		},
 		warnBeforeUnload(event) {
 			if (dirty || inFlight) event.preventDefault();

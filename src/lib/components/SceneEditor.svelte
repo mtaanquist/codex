@@ -11,6 +11,7 @@
 	import { createAutosave } from '#lib/autosave';
 	import {
 		createSceneSaver,
+		SCENE_IN_TRASH_NOTICE,
 		SceneInTrashError,
 		watchStoredScene,
 		type SceneConflict
@@ -230,8 +231,6 @@
 	// Counts saves that landed, so a check for newer text can tell one landed
 	// while it was out.
 	let landed = 0;
-	const IN_TRASH =
-		'This scene was moved to the trash or merged into another scene. What you type here is not saved to it but kept in its History: restore the scene from the trash to get it back.';
 	// The writer's own text and title, held after they loaded the newer version.
 	// bodyEdited, titleEdited: which of them was changed in this window. Putting
 	// the edits back puts back only those; the other window's version of the
@@ -890,6 +889,7 @@
 				!autosave.hasUnsaved() &&
 				!hasPendingUploads(view.state),
 			version: () => `${landed}:${swaps}`,
+			inTrash: () => (inTrash = true),
 			show: (stored) => {
 				if (view && (saver.bodyEdited(stored.bodyMd) || saver.titleEdited(stored.title))) {
 					showServerText(view, stored);
@@ -934,7 +934,7 @@
 		{:else if kept}
 			<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
 		{/if}
-		<FormStatus error={inTrash ? IN_TRASH : markError} live />
+		<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : markError} live />
 		{@render lostImagesNotice()}
 		<div class="editor-cm" bind:this={editorEl}></div>
 	</div>
@@ -1006,7 +1006,7 @@
 					oninput={scheduleSave}
 					onchange={flushTitle}
 				/>
-				<FormStatus error={inTrash ? IN_TRASH : markError} live />
+				<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : markError} live />
 				{@render lostImagesNotice()}
 				<div class="editor-cm" bind:this={editorEl}></div>
 			</div>

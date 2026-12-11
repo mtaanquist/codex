@@ -14,7 +14,11 @@ import { parseSaveOrder } from '#lib/save-order';
 // whether the scene changed elsewhere meanwhile.
 export const GET: RequestHandler = async ({ params, locals }) => {
 	const row = await ownedScene(db, locals.user!.id, params.id);
-	if (!row) error(404, 'Scene not found');
+	if (!row) {
+		if (await sceneInTrash(db, locals.user!.id, params.id))
+			error(410, 'This scene is in the trash.');
+		error(404, 'Scene not found');
+	}
 	return Response.json({ bodyMd: row.bodyMd, title: row.title });
 };
 

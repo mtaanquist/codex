@@ -22,6 +22,10 @@ export type SceneConflict = { bodyMd: string; title: string | null };
 // server kept the text as a refused edit, shown in the scene's History.
 export class SceneInTrashError extends UnretryableSaveError {}
 
+// What a scene editor shows once it learns its scene is in the trash.
+export const SCENE_IN_TRASH_NOTICE =
+	'This scene was moved to the trash or merged into another scene. What you type here is not saved to it but kept in its History: restore the scene from the trash to get it back.';
+
 export type SceneSaver = {
 	save: (opts: {
 		keepalive: boolean;
@@ -220,6 +224,8 @@ export function watchStoredScene(
 		// Changes whenever a save lands or the shown text is swapped.
 		version: () => string;
 		show: (stored: SceneConflict) => void;
+		// The scene is in the trash, or merged away.
+		inTrash: () => void;
 	}
 ): () => void {
 	let checking = false;
@@ -232,6 +238,7 @@ export function watchStoredScene(
 		const version = opts.version();
 		try {
 			const response = await fetch(`/api/scenes/${sceneId}`);
+			if (response.status === 410) opts.inTrash();
 			if (!response.ok) return;
 			const stored = (await response.json()) as SceneConflict;
 			// An edit typed while the fetch was out wins (it meets the conflict
