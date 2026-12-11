@@ -11,7 +11,8 @@ import {
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
 	TOTP_IP_LIMIT,
-	TOTP_LOCKED_MESSAGE
+	TOTP_LOCKED_MESSAGE,
+	TOTP_LOCKED_NOW_MESSAGE
 } from '#lib/server/two-factor';
 import { users } from '#lib/server/db/schema';
 import { totpLockedEmail } from '#lib/server/email';
@@ -89,7 +90,7 @@ export const actions: Actions = {
 			return fail(400, {
 				recovery: useRecovery,
 				message: result.lockedNow
-					? TOTP_LOCKED_MESSAGE
+					? TOTP_LOCKED_NOW_MESSAGE
 					: result.challengeSpent
 						? 'Too many wrong codes. Sign in again with your password.'
 						: useRecovery

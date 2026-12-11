@@ -43,7 +43,7 @@ const {
 	TOTP_CHALLENGE_COOKIE,
 	TOTP_CODE_WINDOW_MS,
 	TOTP_IP_LIMIT,
-	TOTP_LOCKED_MESSAGE
+	TOTP_LOCKED_NOW_MESSAGE
 } = await import('../../src/lib/server/two-factor');
 const loginPage = await import('../../src/routes/login/+page.server');
 const totpPage = await import('../../src/routes/login/totp/+page.server');
@@ -215,7 +215,7 @@ describe('two-factor step', () => {
 			// The miss that sets the lock says so.
 			expect(await submitCode(jar, '000000')).toEqual({
 				status: 400,
-				message: TOTP_LOCKED_MESSAGE
+				message: TOTP_LOCKED_NOW_MESSAGE
 			});
 			expect(queueEmail).toHaveBeenCalledOnce();
 			expect(queueEmail.mock.calls[0][0].to).toBe(EMAIL);

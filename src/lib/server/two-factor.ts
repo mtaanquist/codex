@@ -276,6 +276,9 @@ export async function consumeTotpChallenge(
 
 export const TOTP_LOCKED_MESSAGE =
 	'Too many wrong codes. Code entry is paused for this account; try again later, use a recovery code, or reset your password.';
+// For the miss that sets the lock, which also spends the challenge.
+export const TOTP_LOCKED_NOW_MESSAGE =
+	'Too many wrong codes. Code entry is paused for this account. Sign in again with your password and use a recovery code, try again later, or reset your password.';
 
 export type SignInCodeResult =
 	| { status: 'right' }
