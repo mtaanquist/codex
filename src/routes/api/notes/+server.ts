@@ -4,7 +4,7 @@ import { throwActionError } from '#lib/server/action-result';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { scenes, stories } from '#lib/server/db/schema';
-import { createSceneNote, createStoryNote, saveNote } from '#lib/server/notes';
+import { createLiveStoryNote, createSceneNote, saveNote } from '#lib/server/notes';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { checkProseLength, readJson } from '#lib/server/validation';
 import { isUuid } from '#lib/slug';
@@ -46,9 +46,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 	const noteId = sceneId
 		? await createSceneNote(db, locals.user!.id, story.universeId, story.id, sceneId)
-		: await createStoryNote(db, locals.user!.id, story.universeId, story.id);
-	// QuickNote reads the 409 as "offer a story note instead", keeping the text.
+		: await createLiveStoryNote(db, locals.user!.id, story.universeId, story.id);
 	if (!noteId) {
+		if (!sceneId) error(404, 'Story not found');
+		// QuickNote reads the 409 as "offer a story note instead", keeping the text.
 		error(409, 'That scene is in the trash. Your text is still here: save it as a story note.');
 	}
 	const result = await saveNote(db, noteId, locals.user!.id, {

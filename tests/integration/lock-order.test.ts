@@ -109,10 +109,11 @@ import {
 import {
 	createStoryInUniverse,
 	createUniverse,
-	standaloneUniverse
+	standaloneUniverse,
+	UniverseUnavailableError
 } from '../../src/lib/server/story-create';
 import type { Database } from '../../src/lib/server/auth';
-import { createSceneNote } from '../../src/lib/server/notes';
+import { createLiveStoryNote, createSceneNote } from '../../src/lib/server/notes';
 import { lockStoryScenes } from '../../src/lib/server/row-locks';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -1692,11 +1693,20 @@ describe('lock order around scenes being added', () => {
 		).toBeNull();
 		expect(noteId).toBeNull();
 
+		let storyNoteId: unknown = 'unset';
+		expect(
+			await overlap(
+				(tx) => trashStory(tx, S.user, S.story),
+				async () => (storyNoteId = await createLiveStoryNote(opDb, S.user, S.universe, S.story))
+			)
+		).toBeNull();
+		expect(storyNoteId).toBeNull();
+
 		const failure = await overlap(
 			(tx) => trashUniverse(tx, S.user, S.universe),
 			() => createStoryInUniverse(opDb, S.user, S.universe, 'Late')
 		);
-		expect(failure).toBeInstanceOf(Error);
+		expect(failure).toBeInstanceOf(UniverseUnavailableError);
 		const late = await db.select().from(stories).where(eq(stories.title, 'Late'));
 		expect(late).toEqual([]);
 	});

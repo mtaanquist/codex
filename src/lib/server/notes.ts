@@ -1,7 +1,7 @@
 import type { NoteListItem } from '#lib/wire-types';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { Database } from './auth';
-import { notes, revisions, scenes } from './db/schema';
+import { notes, revisions, scenes, stories, universes } from './db/schema';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions';
 import { BY_WRITER, recordActivityEvent } from './activity-events';
 import { deleteRefusedEdits, recordRefusedEdit } from './refused-edits';
@@ -122,6 +122,26 @@ export async function createStoryNote(
 		.values({ ownerId: userId, universeId, storyId })
 		.returning({ id: notes.id });
 	return row.id;
+}
+
+/** createStoryNote, or null when the story or its universe is in the trash.
+ * For share on both rows: a trash of either waits for the insert, or lands
+ * first and is seen here. */
+export async function createLiveStoryNote(
+	db: Database,
+	userId: string,
+	universeId: string,
+	storyId: string
+): Promise<string | null> {
+	return db.transaction(async (tx) => {
+		const [live] = await tx
+			.select({ id: stories.id })
+			.from(stories)
+			.innerJoin(universes, eq(universes.id, stories.universeId))
+			.where(and(eq(stories.id, storyId), isNull(stories.deletedAt), isNull(universes.deletedAt)))
+			.for('share');
+		return live ? createStoryNote(tx, userId, universeId, storyId) : null;
+	});
 }
 
 /** Creates a blank story note attached to one scene and returns its id, or

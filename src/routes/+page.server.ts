@@ -7,10 +7,10 @@ import { isUuid } from '#lib/slug';
 import {
 	createStoryInUniverse,
 	createUniverse,
-	standaloneUniverse
+	standaloneUniverse,
+	UniverseUnavailableError
 } from '#lib/server/story-create';
 import { holdCountQuota, quotaFailure } from '#lib/server/quotas';
-import { ownedUniverseRow } from '#lib/server/universe-scope';
 import { storyStatus } from '#lib/dashboard';
 import { storyCoverColor } from '#lib/entity-color';
 import {
@@ -194,15 +194,14 @@ export const actions: Actions = {
 		if (!isUuid(universeId)) {
 			return fail(404, { scope: 'story', universeId, message: 'That universe does not exist.' });
 		}
-		// A trashed universe takes no new stories, as on the Plan page.
-		const universe = await ownedUniverseRow(db, locals.user.id, universeId);
-		if (!universe) {
-			return fail(404, { scope: 'story', universeId, message: 'That universe does not exist.' });
-		}
 		let story;
 		try {
-			story = await createStoryInUniverse(db, locals.user.id, universe.id, title);
+			story = await createStoryInUniverse(db, locals.user.id, universeId, title);
 		} catch (err) {
+			// A trashed universe takes no new stories, as on the Plan page.
+			if (err instanceof UniverseUnavailableError) {
+				return fail(404, { scope: 'story', universeId, message: err.message });
+			}
 			const message = quotaFailure(err);
 			if (message === undefined) throw err;
 			return fail(403, { scope: 'story', universeId, message });
@@ -225,6 +224,9 @@ export const actions: Actions = {
 			const universe = await standaloneUniverse(db, locals.user.id);
 			story = await createStoryInUniverse(db, locals.user.id, universe.id, title);
 		} catch (err) {
+			if (err instanceof UniverseUnavailableError) {
+				return fail(404, { scope: 'standalone', message: err.message });
+			}
 			const message = quotaFailure(err);
 			if (message === undefined) throw err;
 			return fail(403, { scope: 'standalone', message });
