@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
+import { errorFields, logEvent } from './log.ts';
 import { stories, universes, userExports } from './db/schema.ts';
 import { queueObjectRemovals, removeQueuedObjects, type AssetObjectStore } from './assets.ts';
 import {
@@ -136,6 +137,23 @@ export async function failStaleExports(db: Database, ownerId?: string): Promise<
 	return failed.length;
 }
 
+// The archive of a build whose row was dropped, so no run can use it: queued
+// for the sweep, or removed now when the queue cannot take it, or its key
+// logged when that fails too.
+async function discardArchive(
+	db: Database,
+	store: AssetObjectStore,
+	archive: { storageKey: string; ownerId: string }
+): Promise<void> {
+	const key = archive.storageKey;
+	await queueObjectRemovals(db, [archive]).catch(async (error) => {
+		logEvent('error', 'export.queue_failed', { key, ...errorFields(error) });
+		await store.remove(key).catch((removeError) => {
+			logEvent('error', 'export.orphaned', { key, ...errorFields(removeError) });
+		});
+	});
+}
+
 // Builds the requested export and stores it in the bucket, run by the worker.
 // Returns the owner id on success so the caller can notify them. A null store
 // (asset storage not configured) fails the row rather than leaving it pending.
@@ -153,6 +171,7 @@ export async function runUserExport(
 		return { ok: false, reason };
 	}
 
+	let uploaded: { storageKey: string; ownerId: string } | null = null;
 	try {
 		const loadAssets = bucketAssetLoader(db, row.ownerId);
 		let built: ZipArchive;
@@ -196,6 +215,7 @@ export async function runUserExport(
 		const contentType = CONTENT_TYPE[row.format];
 		const storageKey = `exports/${row.ownerId}/${row.id}.${row.format}`;
 		const byteSize = await uploadZip(store, storageKey, built.entries, contentType);
+		uploaded = { storageKey, ownerId: row.ownerId };
 		const updated = await db
 			.update(userExports)
 			.set({
@@ -212,16 +232,42 @@ export async function runUserExport(
 		// The row was dropped (pruned, or its account purged) while the build ran:
 		// nothing points at the archive, so it goes with the next sweep.
 		if (updated.length === 0) {
-			await queueObjectRemovals(db, [{ storageKey, ownerId: row.ownerId }]);
+			await discardArchive(db, store, uploaded);
 			return { ok: false, reason: 'export removed during build' };
 		}
 		return { ok: true, ownerId: row.ownerId };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
+		const archive = uploaded;
+		if (archive && store) {
+			// The ready update may have committed with only its reply lost: the
+			// row then points at the archive, which must stay.
+			const pointsAt = await db
+				.select({ storageKey: userExports.storageKey })
+				.from(userExports)
+				.where(eq(userExports.id, row.id))
+				.then(([current]) => current?.storageKey === archive.storageKey)
+				.catch(() => null);
+			if (pointsAt) return { ok: true, ownerId: row.ownerId };
+			if (pointsAt === null) {
+				// Unknown: a leaked object beats a ready export that downloads nothing.
+				logEvent('error', 'export.orphaned', { key: archive.storageKey, ...errorFields(error) });
+				return { ok: false, reason };
+			}
+			// Queued, never removed here: another run of this export may have
+			// stored the same key since, and the sweep skips a key a row points at.
+			await queueObjectRemovals(db, [archive]).catch((queueError) => {
+				logEvent('error', 'export.orphaned', {
+					key: archive.storageKey,
+					...errorFields(queueError)
+				});
+			});
+		}
+		// Pending only, so a failed run never overwrites another run's ready row.
 		await db
 			.update(userExports)
 			.set({ status: 'failed', error: reason })
-			.where(eq(userExports.id, row.id));
+			.where(and(eq(userExports.id, row.id), eq(userExports.status, 'pending')));
 		return { ok: false, reason };
 	}
 }

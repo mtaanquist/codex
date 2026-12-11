@@ -7,6 +7,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import {
 	assets,
 	pendingObjectDeletions,
+	userExports,
 	scenes,
 	stories,
 	universes,
@@ -314,6 +315,25 @@ describe('sweepDeletedObjects', () => {
 
 		expect(await sweepDeletedObjects(db, store, 31)).toEqual({ removed: 0, kept: 1, failed: 0 });
 		expect(objects.has(row.storageKey)).toBe(true);
+		expect(await pendingKeys()).toEqual([]);
+	});
+
+	it('unqueues, without removing, an export archive a ready row points at', async () => {
+		await db.delete(pendingObjectDeletions);
+		const { store, objects } = memoryStore();
+		const key = `exports/${ownerId}/rebuilt.zip`;
+		await store.put(key, PNG, 'application/zip');
+		await db.insert(userExports).values({
+			ownerId,
+			scope: 'account',
+			format: 'zip',
+			status: 'ready',
+			storageKey: key
+		});
+		await queueAged(key, 40);
+
+		expect(await sweepDeletedObjects(db, store, 31)).toEqual({ removed: 0, kept: 1, failed: 0 });
+		expect(objects.has(key)).toBe(true);
 		expect(await pendingKeys()).toEqual([]);
 	});
 
