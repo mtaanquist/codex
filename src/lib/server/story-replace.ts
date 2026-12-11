@@ -5,7 +5,7 @@ import { updateMarkerAnchors } from './markers';
 import { recordRevision } from './revisions';
 import { queueSceneMentions } from './jobs';
 import { inLiveStory } from './universe-scope.ts';
-import { MAX_PROSE_CHARS } from './validation';
+import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import {
 	findMatches,
 	matchContext,
@@ -102,8 +102,9 @@ export async function writeReplacement(
 	);
 	const replaced = edit(markers);
 	if (replaced.body === toLf(stored)) return 'unchanged';
-	// Past the save limit, every later autosave of the scene would fail.
-	if (replaced.body.length > MAX_PROSE_CHARS) return 'too_long';
+	// Past the save limit, every later autosave of the scene would fail. A
+	// scene already past it (an import) may still shrink.
+	if (replaced.body.length > Math.max(MAX_PROSE_CHARS, stored.length)) return 'too_long';
 	// History ends on the text as it was, even for a scene that never
 	// went through the editor (an import), so the replace can be undone.
 	await recordRevision(tx, 'scene', sceneId, stored);
@@ -112,22 +113,23 @@ export async function writeReplacement(
 		.set({ bodyMd: replaced.body, wordCount: wordCount(replaced.body) })
 		.where(eq(scenes.id, sceneId));
 	// A marker whose whole passage was replaced with nothing has nothing
-	// left to point at: detach it, as the autosave's remap does.
-	const emptied = replaced.anchors.filter((anchor) => anchor.anchorStart >= anchor.anchorEnd);
-	if (emptied.length > 0)
+	// left to point at: detach it, as the autosave's remap does. One that was
+	// already zero-width (a point marker) keeps its place.
+	const wasEmpty = new Set(
+		markers.filter((marker) => marker.anchorStart >= marker.anchorEnd).map((marker) => marker.id)
+	);
+	const emptied = (anchor: AnchoredMarker) =>
+		anchor.anchorStart >= anchor.anchorEnd && !wasEmpty.has(anchor.id);
+	const detached = replaced.anchors.filter(emptied).map((anchor) => anchor.id);
+	if (detached.length > 0)
 		await tx
 			.update(sceneMarkers)
 			.set({ anchorStart: null, anchorEnd: null })
-			.where(
-				inArray(
-					sceneMarkers.id,
-					emptied.map((anchor) => anchor.id)
-				)
-			);
+			.where(inArray(sceneMarkers.id, detached));
 	await updateMarkerAnchors(
 		tx,
 		sceneId,
-		replaced.anchors.filter((anchor) => anchor.anchorStart < anchor.anchorEnd),
+		replaced.anchors.filter((anchor) => !emptied(anchor)),
 		replaced.body.length
 	);
 	// A checkpoint, so the replace stands apart in History and never

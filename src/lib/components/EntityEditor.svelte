@@ -439,6 +439,7 @@
 	let renameNote = $state('');
 
 	async function checkRename() {
+		renameNote = '';
 		const from = renameFrom;
 		const to = name.trim();
 		if (!universeRef || !to || to === from) return;

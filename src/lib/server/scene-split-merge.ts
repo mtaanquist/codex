@@ -4,7 +4,7 @@ import type { Database } from './auth.ts';
 import { dbNow } from './db-clock.ts';
 import { entityMentions, sceneMarkers, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
-import { MAX_PROSE_CHARS } from './validation.ts';
+import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import { BY_WRITER, recordActivityEvent, type EventActor } from './activity-events.ts';
 import { keepTimestamps, keepUpdatedAt, ownedScene } from './scene-access.ts';
 import { lockStoryScenes } from './row-locks.ts';

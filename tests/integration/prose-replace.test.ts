@@ -246,6 +246,34 @@ describe('replaceProse', () => {
 		expect(await history(big.id)).toEqual([]);
 	});
 
+	it('shortens a scene already past the save limit', async () => {
+		const [story] = await db.select().from(stories).where(eq(stories.universeId, universeId));
+		const tail = 'x'.repeat(MAX_PROSE_CHARS);
+		const [big] = await db
+			.insert(scenes)
+			.values({ storyId: story.id, globalPosition: 6, bodyMd: `Alice ${tail}` })
+			.returning();
+
+		const result = await replaceProse(db, universeId, 'Alice', 'Al');
+		expect(result.tooLong).toEqual([]);
+		const [after] = await db.select().from(scenes).where(eq(scenes.id, big.id));
+		expect(after.bodyMd).toBe(`Al ${tail}`);
+	});
+
+	it('keeps a zero-width marker the sweep did not touch', async () => {
+		const at = "Alice rode to Alicester. Alice's horse tired.".indexOf('horse');
+		const [point] = await db
+			.insert(sceneMarkers)
+			.values({ sceneId: hit, ownerId, kind: 'todo', anchorStart: at, anchorEnd: at })
+			.returning();
+
+		await replaceProse(db, universeId, 'Alice', 'Maundy Vex');
+		const [after] = await db.select().from(scenes).where(eq(scenes.id, hit));
+		const [moved] = await db.select().from(sceneMarkers).where(eq(sceneMarkers.id, point.id));
+		expect(moved.anchorStart).toBe(after.bodyMd.indexOf('horse'));
+		expect(moved.anchorEnd).toBe(moved.anchorStart);
+	});
+
 	it('leaves a scene trashed while the sweep waits on it', async () => {
 		const holder = await pool.connect();
 		try {
