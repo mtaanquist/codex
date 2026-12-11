@@ -8,8 +8,15 @@
 	import { pausedExtension } from '#lib/editor-paused';
 	import type { ResolvedPathname } from '$app/types';
 	import { onMount } from 'svelte';
-	import { createAutosave } from '#lib/autosave';
-	import { createSceneSaver, type SceneConflict } from '#lib/scene-saver';
+	import { createAutosave, PAGE_HIDE_WAIT_MS } from '#lib/autosave';
+	import {
+		createSceneSaver,
+		SCENE_IN_TRASH_NOTICE,
+		SceneInTrashError,
+		storedFingerprint,
+		watchStoredScene,
+		type SceneConflict
+	} from '#lib/scene-saver';
 	import { textHash } from '#lib/text-hash';
 	import { refreshAll } from '$app/navigation';
 	import { EditorView, keymap } from '@codemirror/view';
@@ -220,6 +227,13 @@
 	let conflict = $state<SceneConflict | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
+	// Set when a save was refused because the scene is in the trash.
+	let inTrash = $state(false);
+	// Set when the last save was refused that way: the server kept its text.
+	let trashKept = false;
+	// Counts saves that landed, so a check for newer text can tell one landed
+	// while it was out.
+	let landed = 0;
 	// The writer's own text and title, held after they loaded the newer version.
 	// bodyEdited, titleEdited: which of them was changed in this window. Putting
 	// the edits back puts back only those; the other window's version of the
@@ -233,10 +247,13 @@
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
+	// The check for newer text (see watchStoredScene), set on mount.
+	let checkStored = () => {};
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => conflict !== null,
+		onPageHideAnswered: () => checkStored(),
 		// Once this editor is torn down the pill belongs to the next scene, so a
 		// late failure here must not show there. 'saved' still refreshes the tree.
 		onStatus: (status) => {
@@ -249,17 +266,25 @@
 			if (!view) return;
 			const stored = storedText(view.state);
 			unsaved.sent(textHash(stored.text), stored.cuts);
-			await saver.save({
-				keepalive,
-				title: titleValue,
-				bodyMd: stored.text,
-				// Marker anchors as the editor mapped them through edits.
-				markers: markerHandle.anchors(view).map((marker) => ({
-					...marker,
-					anchorStart: stored.mapPos(marker.anchorStart),
-					anchorEnd: stored.mapPos(marker.anchorEnd)
-				}))
-			});
+			try {
+				await saver.save({
+					keepalive,
+					title: titleValue,
+					bodyMd: stored.text,
+					// Marker anchors as the editor mapped them through edits.
+					markers: markerHandle.anchors(view).map((marker) => ({
+						...marker,
+						anchorStart: stored.mapPos(marker.anchorStart),
+						anchorEnd: stored.mapPos(marker.anchorEnd)
+					}))
+				});
+			} catch (err) {
+				trashKept = err instanceof SceneInTrashError;
+				if (trashKept && !tornDown) inTrash = true;
+				throw err;
+			}
+			landed++;
+			inTrash = trashKept = false;
 			unsaved.landed();
 		}
 	});
@@ -538,6 +563,10 @@
 
 	export async function flushSave(): Promise<void> {
 		await autosave.flush();
+		// A page-hide save still on its way (a page back from the back-forward
+		// cache) is waited for briefly too, so the leave guard does not count it
+		// lost; past that it still counts as unsaved, as before.
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
 	}
 
 	// Whether any words are not yet stored: an edit waiting in the debounce
@@ -553,6 +582,10 @@
 	// conflict guard asks before leaving, with the same test.
 	export function holdsConflict(): boolean {
 		return holdsOwnVersion();
+	}
+
+	export function keptInTrash(): boolean {
+		return trashKept;
 	}
 
 	export function isUploading(): boolean {
@@ -862,7 +895,36 @@
 		// autocomplete off, so form restoration cannot put stale text there.
 		if (titleValue !== (title ?? '')) scheduleSave();
 		if (findText || findAt !== null) placeSettled = true;
+		const watcher = watchStoredScene(mountedSceneId, {
+			idle: () =>
+				!!view &&
+				!leaving &&
+				!settling &&
+				!conflict &&
+				// Refused only for the trash: still asks whether the scene is back.
+				(!autosave.hasUnsaved() || trashKept) &&
+				!hasPendingUploads(view.state),
+			version: () => `${landed}:${swaps}`,
+			known: () => storedFingerprint(titleValue, view ? storedText(view.state).text : ''),
+			inTrash: (trashed) => {
+				inTrash = trashed;
+				// Back from the trash: the refused text goes out again, as a save.
+				if (!trashed && trashKept) {
+					trashKept = false;
+					void autosave.flush();
+				}
+			},
+			show: (stored) => {
+				// Never over text still to be saved.
+				if (autosave.hasUnsaved()) return;
+				if (view && (saver.bodyEdited(stored.bodyMd) || saver.titleEdited(stored.title))) {
+					showServerText(view, stored);
+				}
+			}
+		});
+		checkStored = () => void watcher.check();
 		return () => {
+			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			tornDown = true;
 			void autosave.teardown().then(() => {
@@ -899,7 +961,7 @@
 		{:else if kept}
 			<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
 		{/if}
-		<FormStatus error={markError} live />
+		<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : markError} live />
 		{@render lostImagesNotice()}
 		<div class="editor-cm" bind:this={editorEl}></div>
 	</div>
@@ -971,7 +1033,7 @@
 					oninput={scheduleSave}
 					onchange={flushTitle}
 				/>
-				<FormStatus error={markError} live />
+				<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : markError} live />
 				{@render lostImagesNotice()}
 				<div class="editor-cm" bind:this={editorEl}></div>
 			</div>

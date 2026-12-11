@@ -4,6 +4,7 @@ import { endOtherAccess } from './account';
 import { users } from './db/schema';
 import { hashPassword } from './password';
 import { consumeToken, NO_USER, reserveToken, revokeTokens } from './tokens';
+import { endTotpChallenge } from './two-factor';
 import { MIN_PASSWORD } from '#lib/password';
 
 const RESET_TTL_MINUTES = 60;
@@ -57,6 +58,7 @@ export async function resetPassword(
 		// Every session goes, this one included: the person resetting is not
 		// signed in.
 		await endOtherAccess(tx, userId, null);
+		await endTotpChallenge(tx, userId);
 	});
 	return { ok: true, userId };
 }

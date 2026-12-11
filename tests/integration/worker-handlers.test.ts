@@ -15,6 +15,7 @@ import {
 	characters,
 	entityMentions,
 	notifications,
+	pendingObjectDeletions,
 	reviewComments,
 	reviewers,
 	reviewInvitations,
@@ -22,6 +23,7 @@ import {
 	scenes,
 	stories,
 	universes,
+	userExports,
 	users
 } from '../../src/lib/server/db/schema';
 import {
@@ -65,7 +67,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query(
-		'truncate table app_settings, assets, notifications, stories, universes, users cascade'
+		'truncate table app_settings, assets, notifications, pending_object_deletions, stories, universes, users cascade'
 	);
 });
 
@@ -1819,6 +1821,27 @@ describe('trash purge', () => {
 
 		expect(await db.select().from(universes)).toEqual([]);
 		expect(await db.select().from(stories)).toEqual([]);
+	});
+});
+
+describe('object sweep', () => {
+	it('drops expired exports and queues their archives', async () => {
+		const owner = await makeUser('owner@example.com');
+		await db.insert(userExports).values({
+			ownerId: owner.id,
+			scope: 'account',
+			format: 'zip',
+			status: 'ready',
+			storageKey: 'exports/expired.zip',
+			expiresAt: new Date(Date.now() - 1000)
+		});
+		const { handlers } = harness();
+
+		await handlers.sweepDeletedObjects();
+
+		expect(await db.select().from(userExports)).toEqual([]);
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => row.storageKey)).toEqual(['exports/expired.zip']);
 	});
 });
 

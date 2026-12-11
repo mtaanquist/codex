@@ -44,8 +44,15 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
-const { beginEnrollment, confirmEnrollment, verifyUserTotp, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS } =
-	await import('../../src/lib/server/two-factor');
+const {
+	beginEnrollment,
+	confirmEnrollment,
+	verifyUserTotp,
+	TOTP_CODE_LIMIT,
+	TOTP_CODE_WINDOW_MS,
+	TOTP_LOCK_THRESHOLD,
+	TOTP_WARN_AT
+} = await import('../../src/lib/server/two-factor');
 const { rateLimit } = await import('#lib/server/rate-limit');
 const { LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS } = await import('#lib/server/sign-in');
 const { SESSION_COOKIE } = await import('#lib/server/auth');
@@ -464,8 +471,10 @@ describe('the code budget', () => {
 			rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS);
 		}
 		for (let i = 0; i < oidc.OIDC_LINK_ATTEMPT_LIMIT + 1; i++) {
-			expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toMatchObject({
-				status: 429
+			// Told what a wrong answer is told, so the password is not confirmed.
+			expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toEqual({
+				status: 400,
+				message: 'That password or code is not right. Try again.'
 			});
 		}
 		expect(await identities()).toHaveLength(0);
@@ -484,6 +493,52 @@ describe('the code budget', () => {
 		}
 		const budget = rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS);
 		expect(budget.remaining).toBe(TOTP_CODE_LIMIT - oidc.OIDC_LINK_ATTEMPT_LIMIT);
+	});
+});
+
+describe('the code lock', () => {
+	it('warns the owner at the fifth wrong code', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
+		const userId = await makeUser();
+		const secret = await withTwoFactor(userId);
+		await pool.query(
+			'update user_totp set failed_codes = $1, failed_window_started_at = now() where user_id = $2',
+			[TOTP_WARN_AT - 1, userId]
+		);
+		const { jar } = await signIn();
+		// Sent to the account's address now, not the one the link began with.
+		await pool.query(`update users set email = 'moved@example.com' where id = $1`, [userId]);
+		expect(await submit(jar, { password: PASSWORD, code: wrongCode(secret) })).toMatchObject({
+			status: 400
+		});
+		expect(emailsTo(/^Wrong two-factor codes/).map((m) => m.to)).toEqual(['moved@example.com']);
+	});
+
+	it('is set by wrong codes on the confirm step, emails the owner, then refuses the right code', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
+		const userId = await makeUser();
+		const secret = await withTwoFactor(userId);
+		await pool.query(
+			'update user_totp set failed_codes = $1, failed_window_started_at = now() where user_id = $2',
+			[TOTP_LOCK_THRESHOLD - 1, userId]
+		);
+		const { jar } = await signIn();
+		expect(await submit(jar, { password: PASSWORD, code: wrongCode(secret) })).toMatchObject({
+			status: 400
+		});
+		const [message] = emailsTo(/Too many wrong two-factor codes/);
+		expect(message.to).toBe('writer@example.com');
+
+		// Told what a wrong password is told: the lock does not confirm the password.
+		const refused = await submit(jar, { password: PASSWORD, code: totpCode(secret) });
+		expect(refused).toEqual(await submit(jar, { password: 'not it', code: totpCode(secret) }));
+		expect(emailsTo(/Too many wrong two-factor codes/)).toHaveLength(1);
+		expect(await identities()).toHaveLength(0);
+		// The locked answer was given back; the wrong code and wrong password count.
+		const { rows } = await pool.query(
+			`select failed_attempts from auth_tokens where kind = 'oidc_link'`
+		);
+		expect(rows[0].failed_attempts).toBe(2);
 	});
 });
 

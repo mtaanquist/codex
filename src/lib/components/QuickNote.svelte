@@ -4,6 +4,7 @@
 	import { refreshAll } from '$app/navigation';
 	import { modLabel } from '#lib/keys';
 	import { quickNote, openQuickNote, closeQuickNote } from '#lib/quick-note.svelte';
+	import { apiErrorMessage } from '#lib/format';
 
 	// The quick-note jot: a small card floating over the editor, opened with
 	// Ctrl/Cmd+Alt+N or from the command palette, that saves a thought to the
@@ -27,6 +28,8 @@
 	let text = $state('');
 	let saving = $state(false);
 	let message = $state<string | null>(null);
+	// The open scene was trashed: the card offers a story note instead.
+	let sceneTrashed = $state(false);
 	let savedHref = $state<ResolvedPathname | null>(null);
 	let textarea = $state<HTMLTextAreaElement>();
 	let restoreTo: HTMLElement | null = null;
@@ -37,6 +40,7 @@
 			restoreTo = document.activeElement as HTMLElement | null;
 			savedHref = null;
 			message = null;
+			sceneTrashed = false;
 			textarea?.focus();
 		}
 	});
@@ -55,22 +59,30 @@
 		return { title, bodyMd: bodyMd || title };
 	}
 
-	async function save() {
+	async function save(onStory = false) {
 		const draft = text.trim();
 		if (!draft || saving) return;
 		saving = true;
 		message = null;
 		try {
 			const { title, bodyMd } = splitDraft(draft);
-			const response = await fetch('/api/notes', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ storyId, sceneId, title, bodyMd })
-			});
-			if (!response.ok) {
-				message = 'Could not save the note. Try again.';
+			let response: Response;
+			try {
+				response = await fetch('/api/notes', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ storyId, sceneId: onStory ? null : sceneId, title, bodyMd })
+				});
+			} catch {
+				message = 'Could not reach Codex. Your text is still here; try again.';
 				return;
 			}
+			if (!response.ok) {
+				sceneTrashed = response.status === 409 && !onStory && sceneId !== null;
+				message = await apiErrorMessage(response, 'Could not save the note. Try again.');
+				return;
+			}
+			sceneTrashed = false;
 			const data = (await response.json()) as { href: ResolvedPathname };
 			text = '';
 			savedHref = data.href;
@@ -124,11 +136,21 @@
 		<footer class="qn-foot">
 			<span class="qn-hint">{mod}+Enter saves, Esc closes.</span>
 			<button class="btn btn-sm btn-ghost" type="button" onclick={close}>Close</button>
+			{#if sceneTrashed}
+				<button
+					class="btn btn-sm btn-secondary"
+					type="button"
+					disabled={saving || !text.trim()}
+					onclick={() => save(true)}
+				>
+					Save as story note
+				</button>
+			{/if}
 			<button
 				class="btn btn-sm btn-primary"
 				type="button"
 				disabled={saving || !text.trim()}
-				onclick={save}
+				onclick={() => save()}
 			>
 				Save note
 			</button>

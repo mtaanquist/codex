@@ -1,11 +1,11 @@
 import { and, eq } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { entityCategories, refusedEdits, scenes, stories } from './db/schema.ts';
+import { entityCategories, refusedEdits, stories } from './db/schema.ts';
 import { categoryInUniverse, entityTable, ownsStoryInUniverse } from './entity-lookups.ts';
 import { saveEntity, type EntitySaveKind } from './entity-save.ts';
 import { saveNote } from './notes.ts';
 import { getRefusedEdit, type RefusedEntityType } from './refused-edits.ts';
-import { ownedScene } from './scene-access.ts';
+import { ownedScene, sceneInTrash } from './scene-access.ts';
 import { saveSceneBody } from './scene-save.ts';
 import { buildEntitySnapshot, getRevision } from './revisions.ts';
 import type { ActionFailure } from './action-result.ts';
@@ -117,17 +117,6 @@ const BOOK_IN_TRASH: ActionFailure = {
 		'The book these "In this book" notes belong to is in the trash. Restore the book first, then try again.'
 };
 
-// Whether the writer's scene still exists, in the trash (its own or its
-// story's or universe's).
-async function sceneInTrash(db: Database, userId: string, sceneId: string): Promise<boolean> {
-	const [row] = await db
-		.select({ id: scenes.id })
-		.from(scenes)
-		.innerJoin(stories, eq(scenes.storyId, stories.id))
-		.where(and(eq(scenes.id, sceneId), eq(stories.ownerId, userId)));
-	return Boolean(row);
-}
-
 // The story the refused "In this book" notes were for: live, in the trash, or
 // gone for good (or never the writer's, in this universe).
 async function notesStoryState(
@@ -182,9 +171,11 @@ export async function restoreRefusedEdit(
 			bodyMd: row.bodyMd,
 			anchors: null,
 			baseHashes: null,
-			overwrite: true
+			overwrite: true,
+			alreadyKept: true
 		});
-		if (!result.ok) return GONE;
+		// Trashed since the check above; the row stays to restore later.
+		if (!result.ok) return 'inTrash' in result && result.inTrash ? SCENE_IN_TRASH : GONE;
 		return {
 			...(await done()),
 			...(result.bodyChanged ? { sceneChanged: { storyId: scene.storyId } } : {})

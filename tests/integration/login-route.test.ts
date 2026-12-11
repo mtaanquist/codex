@@ -10,7 +10,7 @@ import { ensureTestDatabase } from './test-db';
 
 // The password and two-factor sign-in actions, called as the real handlers
 // against the test database: the limiter wiring and the order of the
-// two-factor step (rate limit, peek challenge, verify, consume).
+// two-factor step (rate limits, guarded check, consume).
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'login-route-test-secret';
 
@@ -23,13 +23,30 @@ vi.mock('#lib/server/db', async () => {
 	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
 });
 
+const queueEmail = vi.fn<(message: { to: string; subject: string }) => Promise<void>>(
+	async () => {}
+);
+vi.mock('#lib/server/jobs', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/server/jobs')>()),
+	queueEmail
+}));
+
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { beginEnrollment, confirmEnrollment, recoveryCodesRemaining, TOTP_CHALLENGE_COOKIE } =
-	await import('../../src/lib/server/two-factor');
+const { rateLimit, resetRateLimits } = await import('#lib/server/rate-limit');
+const {
+	beginEnrollment,
+	confirmEnrollment,
+	recoveryCodesRemaining,
+	TOTP_CHALLENGE_COOKIE,
+	TOTP_CODE_LIMIT,
+	TOTP_CODE_WINDOW_MS,
+	TOTP_IP_LIMIT,
+	TOTP_LOCKED_MESSAGE,
+	TOTP_LOCKED_NOW_MESSAGE
+} = await import('../../src/lib/server/two-factor');
 const loginPage = await import('../../src/routes/login/+page.server');
 const totpPage = await import('../../src/routes/login/totp/+page.server');
 
@@ -62,12 +79,16 @@ function event(fields: Record<string, string>, cookies = cookieJar(), ip = '203.
 
 // Runs an action, turning a thrown redirect into a value so tests can assert
 // on where it went.
-async function run(action: unknown, ev: unknown): Promise<{ status: number; location?: string }> {
+async function run(
+	action: unknown,
+	ev: unknown
+): Promise<{ status: number; location?: string; message?: string }> {
 	try {
 		const result = (await (action as (e: unknown) => Promise<unknown>)(ev)) as {
 			status: number;
+			data?: { message?: string };
 		};
-		return { status: result.status };
+		return { status: result.status, message: result.data?.message };
 	} catch (err) {
 		if (isRedirect(err)) return { status: err.status, location: err.location };
 		throw err;
@@ -162,8 +183,10 @@ describe('two-factor step', () => {
 	});
 
 	it('refuses the 11th code attempt for one account, even from fresh addresses', async () => {
-		const jar = await passwordStep();
+		let jar = await passwordStep();
 		for (let i = 0; i < 10; i++) {
+			// A challenge takes five misses, then the password is asked again.
+			if (i === 5) jar = await passwordStep();
 			const res = await run(
 				totpPage.actions.default,
 				event({ code: '000000', mode: 'code' }, jar, `198.51.100.${i}`)
@@ -171,12 +194,90 @@ describe('two-factor step', () => {
 			expect(res.status).toBe(400);
 		}
 		// The right code is refused once the account's budget is spent.
+		jar = await passwordStep();
 		const res = await run(
 			totpPage.actions.default,
 			event({ code: totpCode(secret, Date.now() + 30_000), mode: 'code' }, jar, '192.0.2.200')
 		);
 		expect(res.status).toBe(429);
 		expect(jar.get('session')).toBeUndefined();
+	});
+
+	it('kills the challenge after five misses, then locks the account and emails the owner', async () => {
+		process.env.SMTP_HOST = 'smtp.test';
+		queueEmail.mockClear();
+		try {
+			let jar = await passwordStep();
+			for (let i = 0; i < 5; i++) expect((await submitCode(jar, '000000')).status).toBe(400);
+			expect(jar.get(TOTP_CHALLENGE_COOKIE)).toBeUndefined();
+			expect((await submitCode(jar, '000000')).location).toBe('/login');
+			// The fifth miss warns the owner.
+			expect(queueEmail.mock.calls.map(([m]) => m.subject)).toEqual([
+				'Wrong two-factor codes on your account'
+			]);
+			expect(queueEmail.mock.calls[0][0].to).toBe(EMAIL);
+
+			jar = await passwordStep();
+			for (let i = 0; i < 4; i++) expect((await submitCode(jar, '000000')).status).toBe(400);
+			// The miss that sets the lock says so.
+			expect(await submitCode(jar, '000000')).toEqual({
+				status: 400,
+				message: TOTP_LOCKED_NOW_MESSAGE
+			});
+			expect(queueEmail.mock.calls.map(([m]) => m.subject)).toEqual([
+				'Wrong two-factor codes on your account',
+				'Too many wrong two-factor codes on your account'
+			]);
+
+			// The lock is on the row, so a restart (fresh limiters) does not lift it.
+			resetRateLimits();
+			// Wrong recovery codes during the lock spend only the challenge: no
+			// longer lock and no second email.
+			const { rows: before } = await pool.query('select locked_until from user_totp');
+			jar = await passwordStep();
+			for (let i = 0; i < 5; i++) {
+				expect((await submitCode(jar, 'AAAAA-AAAAA', 'recovery')).status).toBe(400);
+			}
+			expect(jar.get(TOTP_CHALLENGE_COOKIE)).toBeUndefined();
+			expect((await pool.query('select locked_until from user_totp')).rows).toEqual(before);
+			expect(queueEmail).toHaveBeenCalledTimes(2);
+
+			jar = await passwordStep();
+			const res = await submitCode(jar, totpCode(secret, Date.now() + 30_000));
+			expect(res.status).toBe(429);
+			expect(jar.get('session')).toBeUndefined();
+		} finally {
+			delete process.env.SMTP_HOST;
+		}
+	});
+
+	it('lets a recovery code through a lock after the account budget is spent', async () => {
+		await pool.query(
+			`update user_totp set failed_codes = 10, locked_until = now() + interval '1 hour'`
+		);
+		const jar = await passwordStep();
+		// Codes refused for the lock spend no budget...
+		for (let i = 0; i < 12; i++) {
+			expect(await submitCode(jar, '000000')).toEqual({
+				status: 429,
+				message: TOTP_LOCKED_MESSAGE
+			});
+		}
+		// ...and recovery codes do not use it, even once it is spent.
+		for (let i = 0; i < TOTP_CODE_LIMIT; i++) {
+			rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS);
+		}
+		const res = await submitCode(jar, recoveryCodes[0], 'recovery');
+		expect(res.location).toBe('/');
+		expect(jar.get('session')).toBeTruthy();
+	});
+
+	it('refuses a code once the address has spent its budget on other accounts', async () => {
+		for (let i = 0; i < TOTP_IP_LIMIT; i++) {
+			rateLimit('totp:ip:203.0.113.1', TOTP_IP_LIMIT, TOTP_CODE_WINDOW_MS);
+		}
+		const jar = await passwordStep();
+		expect((await submitCode(jar, totpCode(secret, Date.now() + 30_000))).status).toBe(429);
 	});
 
 	it('does not spend a recovery code on a stale challenge', async () => {

@@ -1178,6 +1178,11 @@ export const refusedEdits = pgTable(
 		title: text('title'),
 		// An entity's other fields as typed (see RefusedEntityFields).
 		fields: jsonb('fields').$type<RefusedEntityFields>(),
+		// The editor copy and save number of a save into a scene in the trash
+		// ('' and null for one without), so each copy keeps one row with its
+		// latest text (scene-save.ts). Null for every other refused edit.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
 			.default(sql`clock_timestamp()`)
@@ -1668,6 +1673,17 @@ export const userTotp = pgTable('user_totp', {
 	// challenge cookie cannot be replayed and a new password step invalidates
 	// any earlier one.
 	challenge: text('challenge'),
+	// Wrong codes on the current challenge; it dies at
+	// TOTP_CHALLENGE_ATTEMPT_LIMIT, so the password must be entered again.
+	challengeFailures: integer('challenge_failures').notNull().default(0),
+	// Wrong sign-in codes in the window that opened at failed_window_started_at
+	// (a day long). The TOTP_LOCK_THRESHOLD-th locks code entry until
+	// locked_until, a day after that miss.
+	failedCodes: integer('failed_codes').notNull().default(0),
+	lockedUntil: timestamp('locked_until', { withTimezone: true }),
+	failedWindowStartedAt: timestamp('failed_window_started_at', { withTimezone: true }),
+	// Whether the owner has been warned (TOTP_WARN_AT) in the current window.
+	failedWindowWarned: boolean('failed_window_warned').notNull().default(false),
 	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 });
 

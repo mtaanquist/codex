@@ -10,14 +10,16 @@ import {
 	chapters,
 	characters,
 	entityCategories,
+	pendingObjectDeletions,
 	scenes,
 	stories,
 	universes,
 	userExports,
 	users
 } from '../../src/lib/server/db/schema';
-import type { AssetObjectStore } from '../../src/lib/server/assets';
+import { sweepDeletedObjects, type AssetObjectStore } from '../../src/lib/server/assets';
 import {
+	dropExpiredExports,
 	exportForDownload,
 	failStaleExports,
 	listUserExports,
@@ -68,7 +70,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-	await pool.query('truncate table users cascade');
+	await pool.query('truncate table users, pending_object_deletions cascade');
 
 	const [owner] = await db
 		.insert(users)
@@ -222,6 +224,217 @@ describe('runUserExport', () => {
 		expect(row.status).toBe('failed');
 		expect(row.error).toBeTruthy();
 	});
+	it('removes the archive of a dropped build at once when it cannot be queued', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		const droppedMidRun: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				await db.delete(userExports).where(eq(userExports.id, id));
+				await store.upload(key, body, contentType);
+			}
+		};
+		await pool.query(`
+			create function refuse_queue() returns trigger language plpgsql as $$
+			begin raise exception 'queue down'; end $$`);
+		await pool.query(
+			// Only the due-at-once queueing; the build's own queueing before its upload goes through.
+			"create trigger refuse_queue before insert on pending_object_deletions for each row when (new.deleted_at < '2000-01-01') execute function refuse_queue()"
+		);
+		try {
+			expect(await runUserExport(db, id, droppedMidRun)).toMatchObject({
+				ok: false,
+				reason: 'export removed during build'
+			});
+		} finally {
+			await pool.query('drop trigger refuse_queue on pending_object_deletions');
+			await pool.query('drop function refuse_queue()');
+		}
+		expect(objects.size).toBe(0);
+	});
+
+	it('keeps the archive when the ready update committed but its reply was lost', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		// A database whose ready update commits, then reports a dropped connection.
+		const lostReply = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop !== 'update') return Reflect.get(target, prop, receiver);
+				return (table: typeof userExports) => {
+					const builder = target.update(table);
+					const set = builder.set.bind(builder);
+					builder.set = ((values: { status?: string }) => {
+						const query = set(values as never);
+						if (values.status !== 'ready') return query;
+						const where = query.where.bind(query);
+						query.where = ((condition: never) => {
+							const filtered = where(condition);
+							const returning = filtered.returning.bind(filtered);
+							filtered.returning = ((fields: never) =>
+								returning(fields).then(() => {
+									throw new Error('connection lost');
+								})) as never;
+							return filtered;
+						}) as never;
+						return query;
+					}) as never;
+					return builder;
+				};
+			}
+		});
+
+		expect(await runUserExport(lostReply, id, store)).toEqual({ ok: true, ownerId });
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		expect(row.status).toBe('ready');
+		expect(objects.has(row.storageKey!)).toBe(true);
+		// Queued before the upload; a sweep past the wait keeps it.
+		expect(await sweepDeletedObjects(db, store, 0)).toEqual({ removed: 0, kept: 1, failed: 0 });
+		expect(objects.has(row.storageKey!)).toBe(true);
+	});
+
+	it('leaves only the ready archive after overlapping runs, once past the wait', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		// A retry of the same job runs to the end while this run uploads.
+		const overlapped: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				expect(await runUserExport(db, id, store)).toMatchObject({ ok: true });
+				await store.upload(key, body, contentType);
+			}
+		};
+		expect(await runUserExport(db, id, overlapped)).toMatchObject({ ok: true });
+		expect(objects.size).toBe(2);
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+
+		// Zero grace stands in for the wait having passed.
+		expect(await sweepDeletedObjects(db, store, 0)).toEqual({ removed: 1, kept: 1, failed: 0 });
+		expect([...objects.keys()]).toEqual([row.storageKey]);
+		expect(await db.select().from(pendingObjectDeletions)).toEqual([]);
+	});
+
+	it('removes the archive of a run that stopped after its upload, once past the wait', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		// The archive is stored, then the run dies before marking its row ready.
+		const dies: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				await store.upload(key, body, contentType);
+				throw new Error('worker killed');
+			}
+		};
+		await runUserExport(db, id, dies);
+		expect(objects.size).toBe(1);
+		expect(await sweepDeletedObjects(db, store, 1)).toEqual({ removed: 0, kept: 0, failed: 0 });
+		expect(objects.size).toBe(1);
+
+		expect(await sweepDeletedObjects(db, store, 0)).toEqual({ removed: 1, kept: 0, failed: 0 });
+		expect(objects.size).toBe(0);
+	});
+
+	it('gives a retried build a fresh key, so the sweep cannot take its archive', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		await pool.query(`
+			create function refuse_ready() returns trigger language plpgsql as $$
+			begin
+				if new.status = 'ready' then raise exception 'database gone'; end if;
+				return new;
+			end $$`);
+		await pool.query(
+			'create trigger refuse_ready before update on user_exports for each row execute function refuse_ready()'
+		);
+		try {
+			expect(await runUserExport(db, id, store)).toMatchObject({ ok: false });
+		} finally {
+			await pool.query('drop trigger refuse_ready on user_exports');
+			await pool.query('drop function refuse_ready()');
+		}
+		const [firstKey] = objects.keys();
+		// The job is retried.
+		await db.update(userExports).set({ status: 'pending' }).where(eq(userExports.id, id));
+		expect(await runUserExport(db, id, store)).toMatchObject({ ok: true });
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		expect(row.storageKey).not.toBe(firstKey);
+
+		expect(await sweepDeletedObjects(db, store, 0)).toEqual({ removed: 1, kept: 1, failed: 0 });
+		expect(objects.has(firstKey)).toBe(false);
+		expect(objects.has(row.storageKey!)).toBe(true);
+	});
+
+	it("leaves another run's ready archive alone when its own ready update fails", async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		const otherKey = `exports/${ownerId}/other-run.zip`;
+		// Another run of the same export finishes while this one uploads.
+		const overlapped: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				await store.put(otherKey, Buffer.from('zip'), 'application/zip');
+				await db
+					.update(userExports)
+					.set({ status: 'ready', storageKey: otherKey })
+					.where(eq(userExports.id, id));
+				await store.upload(key, body, contentType);
+			}
+		};
+		await pool.query(`
+			create function refuse_ready() returns trigger language plpgsql as $$
+			begin
+				if new.status = 'ready' and new.storage_key <> '${otherKey}' then
+					raise exception 'database gone';
+				end if;
+				return new;
+			end $$`);
+		await pool.query(
+			'create trigger refuse_ready before update on user_exports for each row execute function refuse_ready()'
+		);
+		try {
+			expect(await runUserExport(db, id, overlapped)).toMatchObject({ ok: false });
+		} finally {
+			await pool.query('drop trigger refuse_ready on user_exports');
+			await pool.query('drop function refuse_ready()');
+		}
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		expect(row).toMatchObject({ status: 'ready', storageKey: otherKey });
+		expect(objects.has(otherKey)).toBe(true);
+		const queued = await db.select().from(pendingObjectDeletions);
+		const ownKey = [...objects.keys()].find((key) => key !== otherKey);
+		expect(queued.map((entry) => entry.storageKey)).toEqual([ownKey]);
+	});
+
+	it('queues the archive when the row cannot be marked ready', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		await pool.query(`
+			create function refuse_ready() returns trigger language plpgsql as $$
+			begin
+				if new.status = 'ready' then raise exception 'database gone'; end if;
+				return new;
+			end $$`);
+		await pool.query(
+			'create trigger refuse_ready before update on user_exports for each row execute function refuse_ready()'
+		);
+		try {
+			expect(await runUserExport(db, id, store)).toMatchObject({ ok: false });
+		} finally {
+			await pool.query('drop trigger refuse_ready on user_exports');
+			await pool.query('drop function refuse_ready()');
+		}
+		const [key] = objects.keys();
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => row.storageKey)).toEqual([key]);
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		expect(row).toMatchObject({ status: 'failed', storageKey: null });
+	});
 });
 
 describe('runUserExport when the upload fails partway', () => {
@@ -304,6 +517,23 @@ describe('failStaleExports', () => {
 		expect(row.status).toBe('ready');
 		expect(row.error).toBeNull();
 	});
+
+	it('queues the archive of a build whose row was dropped mid-run', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		const droppedMidRun: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				await db.delete(userExports).where(eq(userExports.id, id));
+				await store.upload(key, body, contentType);
+			}
+		};
+		expect(await runUserExport(db, id, droppedMidRun)).toMatchObject({ ok: false });
+		const [key] = objects.keys();
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => [row.storageKey, row.ownerId])).toEqual([[key, ownerId]]);
+	});
 });
 
 describe('exportForDownload', () => {
@@ -330,6 +560,52 @@ describe('pruneOwnerExports', () => {
 		await pruneOwnerExports(db, store, ownerId);
 		expect(objects.has(row.storageKey!)).toBe(false);
 		expect((await db.select().from(userExports).where(eq(userExports.id, id))).length).toBe(0);
+	});
+
+	it('leaves an archive it could not remove queued for the sweep', async () => {
+		const { id, store, objects } = await build('account', 'zip');
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		await db
+			.update(userExports)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(eq(userExports.id, id));
+		const failing = {
+			...store,
+			remove: async () => {
+				throw new Error('S3 down');
+			}
+		};
+
+		await pruneOwnerExports(db, failing, ownerId);
+		expect((await db.select().from(userExports).where(eq(userExports.id, id))).length).toBe(0);
+		expect(objects.has(row.storageKey!)).toBe(true);
+		// Due at once, whatever the backup wait.
+		expect(await sweepDeletedObjects(db, store, 365)).toEqual({ removed: 1, kept: 0, failed: 0 });
+		expect(objects.has(row.storageKey!)).toBe(false);
+		expect(await db.select().from(pendingObjectDeletions)).toHaveLength(0);
+	});
+});
+
+describe('dropExpiredExports', () => {
+	it("queues every owner's expired archives for the sweep and keeps live ones", async () => {
+		const expired = await build('account', 'zip');
+		const live = await build('story', 'zip', storyId);
+		await db
+			.update(userExports)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(eq(userExports.id, expired.id));
+		const [expiredRow] = await db.select().from(userExports).where(eq(userExports.id, expired.id));
+		const [liveRow] = await db.select().from(userExports).where(eq(userExports.id, live.id));
+
+		expect(await dropExpiredExports(db)).toBe(1);
+		expect((await db.select().from(userExports)).map((row) => row.id)).toEqual([live.id]);
+		expect(await sweepDeletedObjects(db, expired.store, 365)).toEqual({
+			removed: 1,
+			kept: 0,
+			failed: 0
+		});
+		expect(expired.objects.has(expiredRow.storageKey!)).toBe(false);
+		expect(live.objects.has(liveRow.storageKey!)).toBe(true);
 	});
 });
 

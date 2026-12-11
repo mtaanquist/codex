@@ -13,6 +13,7 @@ import {
 	pendingObjectDeletions,
 	places,
 	sceneAudioChunks,
+	userExports,
 	stories,
 	universes,
 	users
@@ -463,6 +464,52 @@ export async function scheduleObjectDeletions(
 		.onConflictDoNothing();
 }
 
+// Queues objects to go on the next sweep, skipping the backup wait (an
+// account's erasure, or an export archive no backup needs). One that a later
+// removal attempt fails on, or that a crash skips, is retried by the sweep.
+const DUE_AT_ONCE = new Date(0);
+export async function queueObjectRemovals(
+	db: Inserter,
+	objects: { storageKey: string; ownerId: string }[]
+): Promise<void> {
+	// Unique keys, since one insert cannot update the same row twice.
+	const unique = [...new Map(objects.map((object) => [object.storageKey, object])).values()];
+	for (let i = 0; i < unique.length; i += SWEEP_BATCH) {
+		await db
+			.insert(pendingObjectDeletions)
+			.values(
+				unique.slice(i, i + SWEEP_BATCH).map((object) => ({ ...object, deletedAt: DUE_AT_ONCE }))
+			)
+			.onConflictDoUpdate({
+				target: pendingObjectDeletions.storageKey,
+				set: { deletedAt: DUE_AT_ONCE }
+			});
+	}
+}
+
+// Removes queued objects now rather than on the next sweep, unqueueing each
+// one that goes. A failure is logged and left queued for the sweep.
+export async function removeQueuedObjects(
+	db: Database,
+	store: AssetObjectStore,
+	keys: string[],
+	failedEvent: string
+): Promise<void> {
+	for (const key of new Set(keys)) {
+		try {
+			await store.remove(key);
+		} catch (error) {
+			logEvent('error', failedEvent, { key, ...errorFields(error) });
+			continue;
+		}
+		// A row left queued only costs the sweep a repeat removal.
+		await db
+			.delete(pendingObjectDeletions)
+			.where(eq(pendingObjectDeletions.storageKey, key))
+			.catch((error) => logEvent('error', failedEvent, { key, ...errorFields(error) }));
+	}
+}
+
 // Days an object waits before removal: one day longer than the oldest kept
 // backup, counting both the hourly window and the daily one, or one day when
 // backups are off (a manual dump may still exist).
@@ -491,7 +538,11 @@ export async function sweepDeletedObjects(
 	let after = '';
 	for (;;) {
 		const due = await db
-			.select({ storageKey: pendingObjectDeletions.storageKey })
+			.select({
+				storageKey: pendingObjectDeletions.storageKey,
+				// As text: a JS Date drops the microseconds the match below needs.
+				deletedAt: sql<string>`${pendingObjectDeletions.deletedAt}::text`
+			})
 			.from(pendingObjectDeletions)
 			.where(
 				and(
@@ -517,22 +568,38 @@ export async function sweepDeletedObjects(
 				...(await db
 					.select({ storageKey: sceneAudioChunks.storageKey })
 					.from(sceneAudioChunks)
-					.where(inArray(sceneAudioChunks.storageKey, keys)))
+					.where(inArray(sceneAudioChunks.storageKey, keys))),
+				// An export build queues its archive before the upload (see
+				// runUserExport); a ready row keeps it.
+				...(await db
+					.select({ storageKey: userExports.storageKey })
+					.from(userExports)
+					.where(inArray(userExports.storageKey, keys)))
 			].map((row) => row.storageKey)
 		);
 		const done: string[] = [];
-		for (const key of keys) {
+		for (const { storageKey: key, deletedAt } of due) {
 			if (inUse.has(key)) {
 				kept += 1;
-			} else {
-				try {
-					await store.remove(key);
-					removed += 1;
-				} catch (error) {
-					failed += 1;
-					logEvent('error', 'assets.sweep_failed', { key, ...errorFields(error) });
-					continue;
-				}
+				// Only the entry as read: one requeued meanwhile (its row dropped by a
+				// prune or purge whose own removal failed) must stay queued.
+				await db
+					.delete(pendingObjectDeletions)
+					.where(
+						and(
+							eq(pendingObjectDeletions.storageKey, key),
+							eq(pendingObjectDeletions.deletedAt, sql`${deletedAt}::timestamptz`)
+						)
+					);
+				continue;
+			}
+			try {
+				await store.remove(key);
+				removed += 1;
+			} catch (error) {
+				failed += 1;
+				logEvent('error', 'assets.sweep_failed', { key, ...errorFields(error) });
+				continue;
 			}
 			done.push(key);
 		}

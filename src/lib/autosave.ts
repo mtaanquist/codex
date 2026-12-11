@@ -35,6 +35,9 @@ export type AutosaveOptions = {
 	// settle first: each save would only be refused again). Edits still count
 	// as unsaved. settle, teardown and the page-hide save send regardless.
 	held?: () => boolean;
+	// A page-hide save was answered, perhaps on a page back from the
+	// back-forward cache that held off checking for newer text until then.
+	onPageHideAnswered?: () => void;
 };
 
 export type Autosave = {
@@ -42,6 +45,10 @@ export type Autosave = {
 	schedule: () => void;
 	// Commits a pending edit now and resolves when every queued save landed.
 	flush: () => Promise<void>;
+	// Resolves once every page-hide save was answered or timed out, or once
+	// waitMs passed since the first wait on the saves now out, whichever comes
+	// first; a second wait on the same saves does not start the clock again.
+	pageHideSettled: (waitMs: number) => Promise<void>;
 	// flush, held or not, and again for edits made while it was saving. True
 	// when nothing is left unsaved, or the last save was refused as a conflict
 	// (the server keeps refused edits); false when it failed some other way,
@@ -127,6 +134,10 @@ export function saveTimeoutMs(body: string): number {
 	return Math.min(SAVE_TIMEOUT_MS + body.length, SAVE_TIMEOUT_MAX_MS);
 }
 
+// How long a flush (split, merge, leaving) waits for a page-hide save still
+// on its way before counting it as unsaved.
+export const PAGE_HIDE_WAIT_MS = 5000;
+
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 60_000;
 
@@ -135,6 +146,11 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let dirty = false;
 	let inFlight = false;
+	// Page-hide saves still out; they count as unsaved until answered.
+	let pageHideSaves = 0;
+	let pageHideWait: Promise<void> = Promise.resolve();
+	// When waits on the page-hide saves now out give up (see pageHideSettled).
+	let pageHideDeadline: number | null = null;
 	let failures = 0;
 	let stopped = false;
 	let forcing = false;
@@ -188,6 +204,17 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			clearTimeout(timer);
 			timer = setTimeout(enqueue, options.debounceMs);
 		},
+		pageHideSettled(waitMs) {
+			if (pageHideSaves === 0) return Promise.resolve();
+			pageHideDeadline ??= Date.now() + waitMs;
+			const left = pageHideDeadline - Date.now();
+			if (left <= 0) return Promise.resolve();
+			let waited: ReturnType<typeof setTimeout> | undefined;
+			const timeout = new Promise<void>((resolve) => {
+				waited = setTimeout(resolve, left);
+			});
+			return Promise.race([pageHideWait, timeout]).finally(() => clearTimeout(waited));
+		},
 		async flush() {
 			clearTimeout(timer);
 			if (dirty) enqueue();
@@ -221,17 +248,42 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			if (!dirty && !inFlight) return;
 			clearTimeout(timer);
 			dirty = false;
+			pageHideSaves++;
+			let answered = false;
+			let settled!: () => void;
+			const done = new Promise<void>((resolve) => (settled = resolve));
+			pageHideWait = Promise.all([pageHideWait, done]).then(() => {});
+			// True for the first of the answer and the timeout only.
+			const answer = () => {
+				if (answered) return false;
+				answered = true;
+				clearTimeout(giveUp);
+				if (--pageHideSaves === 0) pageHideDeadline = null;
+				settled();
+				return true;
+			};
+			// A keepalive save cannot be aborted; one that never answers stops
+			// counting as unsaved and is sent again, quietly: it may have landed.
+			const giveUp = setTimeout(() => {
+				if (!answer()) return;
+				dirty = true;
+				retryLater(new Error('page-hide save timed out'));
+			}, SAVE_TIMEOUT_MAX_MS);
 			// The page may come back from the back-forward cache, so settle the
 			// status and keep retrying as a regular save would.
 			options.save({ keepalive: true }).then(
 				() => {
+					if (!answer()) return;
 					failures = 0;
 					if (!dirty) onStatus('saved');
+					options.onPageHideAnswered?.();
 				},
 				(err) => {
+					if (!answer()) return;
 					dirty = true;
 					onStatus('error');
 					retryLater(err);
+					options.onPageHideAnswered?.();
 				}
 			);
 		},
@@ -242,7 +294,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			return dirty;
 		},
 		hasUnsaved() {
-			return dirty || inFlight;
+			return dirty || inFlight || pageHideSaves > 0;
 		},
 		notSentReason() {
 			if (lastError instanceof RetryConflictError) return 'retry';

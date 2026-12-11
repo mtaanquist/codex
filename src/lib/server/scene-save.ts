@@ -1,10 +1,10 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { scenes, stories } from './db/schema.ts';
+import { refusedEdits, scenes, stories, universes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
-import { recordRefusedEdit } from './refused-edits.ts';
+import { pruneRefusedEdits, recordRefusedEdit } from './refused-edits.ts';
 import { inLiveStory } from './universe-scope.ts';
 import { supersededSave, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
@@ -30,6 +30,9 @@ export type SceneSave = {
 	// Which editor copy is saving, and which of its saves this is (see
 	// save-order). Null for a save that is not an editor's autosave.
 	order?: SaveOrder | null;
+	// The text is a refused edit being restored, kept already: a scene in the
+	// trash keeps no second copy of it.
+	alreadyKept?: true;
 };
 
 export type SceneSaveResult =
@@ -38,7 +41,9 @@ export type SceneSaveResult =
 	// editor copy landed first, so this older one changed nothing.
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
 	| { ok: false; conflict: { bodyMd: string; title: string | null } }
-	| { ok: false; missing: true };
+	// inTrash: the scene is in the trash (or merged away); the save's text was
+	// kept as a refused edit.
+	| { ok: false; missing: true; inTrash?: true };
 
 function recordRename(tx: Database, sceneId: string, previousTitle: string | null) {
 	return recordActivityEvent(tx, {
@@ -48,6 +53,97 @@ function recordRename(tx: Database, sceneId: string, previousTitle: string | nul
 		itemId: sceneId,
 		previousTitle
 	});
+}
+
+// A save to a scene in the trash, or merged away (a merge bins the scene it
+// folds in): the text is kept as a refused edit, so it comes back with the
+// scene. Each editor copy keeps one row for the time in the trash, updated
+// with its latest text, so a stale tab's autosaves add no rows; all the
+// scene's refused edits share one cap (refused-edits.ts). 'live' when the
+// scene was restored before the lock was taken, 'gone' when it is deleted for
+// good.
+async function keepTrashedSave(
+	tx: Database,
+	sceneId: string,
+	save: SceneSave
+): Promise<'kept' | 'live' | 'gone'> {
+	const [binned] = await tx
+		.select({
+			ownerId: stories.ownerId,
+			bodyMd: scenes.bodyMd,
+			title: scenes.title,
+			saveSource: scenes.saveSource,
+			saveSeq: scenes.saveSeq,
+			live: sql<boolean>`${scenes.deletedAt} is null and ${inLiveStory(scenes.storyId)}`,
+			// When the scene, or its story or universe, went to the trash.
+			trashedAt: sql<string>`greatest(${scenes.deletedAt}, ${stories.deletedAt}, ${universes.deletedAt})::text`
+		})
+		.from(scenes)
+		.innerJoin(stories, eq(scenes.storyId, stories.id))
+		.innerJoin(universes, eq(stories.universeId, universes.id))
+		.where(eq(scenes.id, sceneId))
+		.for('update', { of: scenes });
+	if (!binned) return 'gone';
+	if (binned.live) return 'live';
+	// Older than a save of the same copy the scene took before the trash: the
+	// scene holds newer text than it carries.
+	if (save.alreadyKept || supersededSave(binned, save.order)) return 'kept';
+	const title = save.title === undefined ? null : (save.title ?? '');
+	const order = save.order;
+	// This spell in the trash's own rows: other refused edits may be pruned
+	// or purged on their own clock.
+	const thisSpell = and(
+		eq(refusedEdits.entityType, 'scene'),
+		eq(refusedEdits.entityId, sceneId),
+		isNotNull(refusedEdits.saveSource),
+		sql`${refusedEdits.createdAt} >= ${binned.trashedAt}::timestamptz`
+	);
+	// Undone back to the scene's own text: nothing new to keep. A row the
+	// copy kept before stays as it was.
+	if (binned.bodyMd === save.bodyMd && (save.title === undefined || binned.title === save.title)) {
+		return 'kept';
+	}
+	const [mine] = await tx
+		.select({ id: refusedEdits.id, saveSeq: refusedEdits.saveSeq })
+		.from(refusedEdits)
+		.where(
+			order
+				? and(thisSpell, eq(refusedEdits.saveSource, order.source))
+				: // Not an editor's autosave (a restore, a page from before saves
+					// were numbered): the same text is kept once.
+					and(
+						thisSpell,
+						sql`${refusedEdits.bodyMd} = ${save.bodyMd}`,
+						sql`${refusedEdits.title} is not distinct from ${title}`
+					)
+		)
+		// A second trash (the scene, then its story) moves the boundary, so
+		// more than one row of the copy may match after a restore.
+		.orderBy(desc(refusedEdits.saveSeq), desc(refusedEdits.createdAt), desc(refusedEdits.id))
+		.limit(1);
+	if (mine && !order) return 'kept';
+	if (mine && order) {
+		// An older save of this copy that arrived late changes nothing.
+		if (mine.saveSeq !== null && order.seq <= mine.saveSeq) return 'kept';
+		// Its created_at moves too, so it counts as the newest for the prune.
+		await tx
+			.update(refusedEdits)
+			.set({ bodyMd: save.bodyMd, title, saveSeq: order.seq, createdAt: sql`clock_timestamp()` })
+			.where(eq(refusedEdits.id, mine.id));
+	} else {
+		await tx.insert(refusedEdits).values({
+			ownerId: binned.ownerId,
+			entityType: 'scene',
+			entityId: sceneId,
+			bodyMd: save.bodyMd,
+			title,
+			// '' for a save without a number, so it still counts as one into the trash.
+			saveSource: order?.source ?? '',
+			saveSeq: order?.seq ?? null
+		});
+	}
+	await pruneRefusedEdits(tx, 'scene', sceneId);
+	return 'kept';
 }
 
 // The autosave write for one scene. The check, the update and the revision
@@ -61,20 +157,31 @@ export async function saveSceneBody(
 	save: SceneSave
 ): Promise<SceneSaveResult> {
 	return await db.transaction(async (tx) => {
-		const [current] = await tx
-			.select({
-				bodyMd: scenes.bodyMd,
-				title: scenes.title,
-				storyId: scenes.storyId,
-				saveSource: scenes.saveSource,
-				saveSeq: scenes.saveSeq
-			})
-			.from(scenes)
-			// Checked again under the lock: a merge or trash that held it first
-			// may have binned the scene since the caller's ownership check.
-			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
-			.for('update');
-		if (!current) return { ok: false as const, missing: true as const };
+		// Checked again under the lock: a merge or trash that held it first
+		// may have binned the scene since the caller's ownership check.
+		const lockLive = async () => {
+			const [row] = await tx
+				.select({
+					bodyMd: scenes.bodyMd,
+					title: scenes.title,
+					storyId: scenes.storyId,
+					saveSource: scenes.saveSource,
+					saveSeq: scenes.saveSeq
+				})
+				.from(scenes)
+				.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
+				.for('update');
+			return row;
+		};
+		let current: Awaited<ReturnType<typeof lockLive>> | undefined = await lockLive();
+		if (!current) {
+			const trash = await keepTrashedSave(tx, sceneId, save);
+			if (trash === 'kept')
+				return { ok: false as const, missing: true as const, inTrash: true as const };
+			// Restored meanwhile: now locked live, it takes the save as usual.
+			current = trash === 'live' ? await lockLive() : undefined;
+			if (!current) return { ok: false as const, missing: true as const };
+		}
 		if (supersededSave(current, save.order)) {
 			return {
 				ok: true as const,

@@ -1,7 +1,14 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 import { db } from '#lib/server/db';
-import { providerConnectedEmail, providerLinkFailedEmail } from '#lib/server/email';
+import { users } from '#lib/server/db/schema';
+import {
+	providerConnectedEmail,
+	providerLinkFailedEmail,
+	totpLockedEmail,
+	totpWarningEmail
+} from '#lib/server/email';
 import { logEvent } from '#lib/server/log';
 import { emailAccountOwner } from '#lib/server/oidc-email';
 import { rateLimit } from '#lib/server/rate-limit';
@@ -113,12 +120,30 @@ export const actions: Actions = {
 			await refundLinkAttempt(db, pending);
 			throw err;
 		}
-		if (answer === 'code_limited') {
+		// The code was not tried, so the attempt is given back. The caller is told
+		// what a wrong answer is told, so it does not learn the password was right;
+		// the owner hears of a lock by email.
+		if (answer === 'code_limited' || answer === 'code_locked_out') {
 			await refundLinkAttempt(db, pending);
-			logEvent('warn', 'totp.rate_limited', { userId, via: 'oidc_link' });
-			return fail(429, { message: 'Too many attempts. Wait a few minutes and try again.' });
+			logEvent('warn', answer === 'code_limited' ? 'totp.rate_limited' : 'totp.locked_out', {
+				userId,
+				ip,
+				via: 'oidc_link'
+			});
+			return fail(400, { message: 'That password or code is not right. Try again.' });
 		}
-		if (answer === 'wrong') {
+		if (answer === 'code_locked' || answer === 'code_warned') {
+			const locked = answer === 'code_locked';
+			logEvent('warn', locked ? 'totp.locked' : 'totp.warned', { userId, ip, via: 'oidc_link' });
+			// The account's address now, which may have changed since the link began.
+			const [owner] = await db
+				.select({ email: users.email })
+				.from(users)
+				.where(eq(users.id, userId));
+			const email = locked ? totpLockedEmail : totpWarningEmail;
+			if (owner) await emailAccountOwner(userId, email(owner.email));
+		}
+		if (answer === 'wrong' || answer === 'code_locked' || answer === 'code_warned') {
 			logEvent('info', 'oidc.link_confirm_failed', {
 				reason: 'wrong_answer',
 				userId,

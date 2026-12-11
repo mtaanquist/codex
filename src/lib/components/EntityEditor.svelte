@@ -435,8 +435,11 @@
 	let renameFrom = $state(entity.name);
 	let renameOffer = $state<{ from: string; scenes: number; occurrences: number } | null>(null);
 	let renameBusy = $state(false);
+	// What the last sweep left alone, said once it has run.
+	let renameNote = $state('');
 
 	async function checkRename() {
+		renameNote = '';
 		const from = renameFrom;
 		const to = name.trim();
 		if (!universeRef || !to || to === from) return;
@@ -464,6 +467,11 @@
 				body: JSON.stringify({ find: renameOffer.from, replace: name.trim() })
 			});
 			if (!response.ok) return;
+			const { tooLong } = (await response.json()) as { tooLong: { title: string | null }[] };
+			renameNote =
+				tooLong.length === 0
+					? ''
+					: `Not replaced in ${tooLong.map((scene) => scene.title || 'an untitled scene').join(', ')}: the change would make it too long to save. Split it first.`;
 			renameFrom = name.trim();
 			renameOffer = null;
 			await refreshAll();
@@ -744,6 +752,13 @@
 				</button>
 				<button class="btn btn-secondary" type="button" onclick={dismissRename}>Dismiss</button>
 			</span>
+		</div>
+	{:else if renameNote}
+		<div class="rename-offer" role="status">
+			<span class="rename-text">{renameNote}</span>
+			<button class="btn btn-secondary" type="button" onclick={() => (renameNote = '')}>
+				Dismiss
+			</button>
 		</div>
 	{/if}
 

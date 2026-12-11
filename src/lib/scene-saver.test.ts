@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
-import { createSceneSaver, MAX_BASE_HASHES, SAVE_TIMEOUT_MS, saveTimeoutMs } from './scene-saver';
+import {
+	createSceneSaver,
+	MAX_BASE_HASHES,
+	SAVE_TIMEOUT_MS,
+	saveTimeoutMs,
+	SceneInTrashError,
+	watchStoredScene
+} from './scene-saver';
 import { textHash } from './text-hash';
 
 type Sent = {
@@ -256,6 +263,12 @@ describe('createSceneSaver', () => {
 		await expect(retryable).rejects.not.toBeInstanceOf(UnretryableSaveError);
 	});
 
+	it('tells a scene in the trash apart, and does not retry it', async () => {
+		mockFetch([() => new Response('{}', { status: 410 })]);
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('b'))).rejects.toBeInstanceOf(SceneInTrashError);
+	});
+
 	it('reports a conflict, and keepMine overwrites once', async () => {
 		const sent = mockFetch([conflict('theirs'), ok, ok]);
 		const seen: (string | null)[] = [];
@@ -418,5 +431,111 @@ describe('createSceneSaver', () => {
 		saver.rebase('elsewhere, accepted', textHash('elsewhere'));
 		await saver.save(save('a, accepted'));
 		expect(sent[0].baseHashes).toEqual([textHash('a')]);
+	});
+});
+
+describe('watchStoredScene', () => {
+	it('loads newer text on return only while nothing is unsaved', async () => {
+		const stored = { bodyMd: 'theirs', title: 'Gate' };
+		const fetch = vi.fn(async () => new Response(JSON.stringify(stored), { status: 200 }));
+		vi.stubGlobal('fetch', fetch);
+		const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+		vi.stubGlobal('document', doc);
+		vi.stubGlobal('window', new EventTarget());
+		let idle = true;
+		let version = 1;
+		const shown: unknown[] = [];
+		let trashed: boolean | null = null;
+		const { stop, check } = watchStoredScene('s', {
+			idle: () => idle,
+			version: () => String(version),
+			known: () => 'k1',
+			show: (s) => shown.push(s),
+			inTrash: (t) => (trashed = t)
+		});
+		const pageshow = (persisted: boolean) =>
+			window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+		// Each event below comes long enough after the last check.
+		let now = 0;
+		vi.spyOn(Date, 'now').mockImplementation(() => (now += 30_000));
+		const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+		// Still hidden: nothing is fetched.
+		doc.dispatchEvent(new Event('visibilitychange'));
+		expect(fetch).not.toHaveBeenCalled();
+
+		doc.visibilityState = 'visible';
+		doc.dispatchEvent(new Event('visibilitychange'));
+		await settle();
+		expect(shown).toEqual([stored]);
+
+		// A normal load already has the stored text.
+		pageshow(false);
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(1);
+
+		// Unsaved edits: they go out as usual, nothing is loaded.
+		idle = false;
+		pageshow(true);
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(1);
+
+		// Typed while the fetch was out: the edit wins.
+		idle = true;
+		fetch.mockImplementationOnce(async () => {
+			idle = false;
+			return new Response(JSON.stringify(stored), { status: 200 });
+		});
+		window.dispatchEvent(new Event('online'));
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(shown).toHaveLength(1);
+
+		// A save landed while a slow fetch was out: its older answer is dropped.
+		idle = true;
+		fetch.mockImplementationOnce(async () => {
+			version++;
+			return new Response(JSON.stringify(stored), { status: 200 });
+		});
+		pageshow(true);
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(shown).toHaveLength(1);
+
+		// Trashed or merged away elsewhere: the notice shows before any typing.
+		fetch.mockImplementationOnce(async () => new Response('{}', { status: 410 }));
+		pageshow(true);
+		await settle();
+		expect(trashed).toBe(true);
+		expect(shown).toHaveLength(1);
+
+		// Restored elsewhere: the notice goes. check also runs on its own (a
+		// page-hide save answered late).
+		await check();
+		expect(trashed).toBe(false);
+		expect(fetch).toHaveBeenCalledTimes(5);
+		expect(fetch).toHaveBeenLastCalledWith('/api/scenes/s?known=k1');
+
+		// Unchanged: the answer carries no text, and nothing is shown.
+		const seen = shown.length;
+		fetch.mockImplementationOnce(async () => new Response('{"unchanged":true}', { status: 200 }));
+		await check();
+		expect(shown).toHaveLength(seen);
+		expect(fetch).toHaveBeenCalledTimes(6);
+
+		// Events closer together than that check once.
+		now += 30_000;
+		vi.spyOn(Date, 'now').mockImplementation(() => now);
+		doc.dispatchEvent(new Event('visibilitychange'));
+		await settle();
+		doc.dispatchEvent(new Event('visibilitychange'));
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(7);
+
+		stop();
+		now += 30_000;
+		doc.dispatchEvent(new Event('visibilitychange'));
+		expect(fetch).toHaveBeenCalledTimes(7);
+		vi.restoreAllMocks();
 	});
 });

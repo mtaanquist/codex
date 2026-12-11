@@ -36,6 +36,7 @@
 	import {
 		duplicateScene as duplicateSceneAction,
 		flushEditors as flushAll,
+		keptInTrashOnLeave,
 		landSceneDraft as landSceneDraftAction,
 		mergeScenes as mergeScenesAction,
 		persistProposalState,
@@ -56,7 +57,7 @@
 	import SidebarSearch from '#lib/components/SidebarSearch.svelte';
 	import AppBar from '#lib/components/AppBar.svelte';
 	import { storyPath as storyCrumbs, LEFT_PANE_LABEL, RIGHT_PANE_LABEL } from '#lib/chrome';
-	import type { PageData } from './$types';
+	import type { ActionData, PageData } from './$types';
 	import ModeSwitcher from '#lib/components/ModeSwitcher.svelte';
 	import { apiErrorMessage } from '#lib/format';
 	import { createPlaceTracker } from '#lib/last-place';
@@ -65,7 +66,7 @@
 		toggleNonPrintingMarks
 	} from '#lib/editor-view';
 
-	let { data }: { data: PageData } = $props();
+	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const chapterNames = $derived(chapterLabels(data.chapters, data.scenes));
 
 	// The platform's modifier labels for shortcut hints; SSR says Ctrl/Alt.
@@ -138,6 +139,8 @@
 
 	const LEAVE_UNSAVED =
 		'The latest changes to this scene could not be saved. Leave anyway and lose them? Cancel to stay on the scene.';
+	const LEAVE_KEPT_IN_TRASH =
+		'This scene is in the trash, so the latest changes could not be saved to it. They are kept in its History. Leave anyway? Cancel to stay on the scene.';
 	const uploading = () => openEditors().some((editor) => editor.isUploading());
 	const LEAVE_UPLOADING =
 		'An image is still uploading into this scene and may not be added if you leave now. Leave anyway? Cancel to stay until it is in.';
@@ -236,7 +239,11 @@
 			const { url, delta, refresh } = heldNavigation ?? target;
 			heldNavigation = null;
 			if (destroyed) return;
-			if (unsavedOnLeave(openEditors()) && !confirm(LEAVE_UNSAVED)) return;
+			if (
+				unsavedOnLeave(openEditors()) &&
+				!confirm(keptInTrashOnLeave(openEditors()) ? LEAVE_KEPT_IN_TRASH : LEAVE_UNSAVED)
+			)
+				return;
 			// Back and Forward move through history rather than adding to it.
 			// Stay paused until the move starts; if it never does (the entry
 			// is gone), stop waiting and drop the exemption.
@@ -935,6 +942,7 @@
 				flushSave: () => Promise<void>;
 				isDirty: () => boolean;
 				holdsConflict: () => boolean;
+				keptInTrash: () => boolean;
 				isUploading: () => boolean;
 		  }
 		| undefined
@@ -1360,6 +1368,9 @@
 											New note on this scene
 										</button>
 									</form>
+									{#if form?.scope === 'scene-note'}
+										<p class="form-error" role="alert">{form.message}</p>
+									{/if}
 								{:else}
 									<form method="POST" action="{notesPath}?/createNote">
 										<button class="btn btn-sm btn-secondary" type="submit">New note</button>

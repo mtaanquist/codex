@@ -1,11 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import { isHttpError } from '@sveltejs/kit';
-import { MAX_BASE_HASHES } from '#lib/scene-saver';
+import { MAX_BASE_HASHES, storedFingerprint } from '#lib/scene-saver';
 import { textHash } from '#lib/text-hash';
 
 // Only the request checks are under test; the scene lookup and save are stubbed.
 vi.mock('#lib/server/db', () => ({ db: {} }));
-vi.mock('#lib/server/scene-access', () => ({ ownedScene: async () => ({ id: 'scene' }) }));
+vi.mock('#lib/server/scene-access', () => ({
+	ownedScene: async () => ({ id: 'scene', bodyMd: 'Words.', title: 'Gate' }),
+	sceneInTrash: async () => null
+}));
 vi.mock('#lib/server/jobs', () => ({ queueSceneMentions: async () => {} }));
 vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites: () => {} }));
 vi.mock('#lib/server/scene-save', () => ({
@@ -13,7 +16,7 @@ vi.mock('#lib/server/scene-save', () => ({
 }));
 vi.mock('#lib/server/scene-status', () => ({ setSceneStatus: async () => true }));
 
-const { PUT } = await import('./+server');
+const { GET, PUT } = await import('./+server');
 
 async function statusFor(
 	baseHashes: string[],
@@ -64,5 +67,24 @@ describe('scene save text', () => {
 	it('refuses a null character in the body or the title', async () => {
 		expect(await statusFor(hashes(1), { bodyMd: 'Wor\u0000ds.' })).toBe(400);
 		expect(await statusFor(hashes(1), { title: 'Ti\u0000tle' })).toBe(400);
+	});
+});
+
+describe('scene text check', () => {
+	const get = async (known: string) =>
+		await (
+			(await GET({
+				params: { id: 'scene' },
+				url: new URL(`http://localhost/api/scenes/scene?known=${known}`),
+				locals: { user: { id: 'user' } }
+			} as never)) as Response
+		).json();
+
+	it('leaves the text out when the editor already holds it', async () => {
+		expect(await get(storedFingerprint('Gate', 'Words.'))).toEqual({ unchanged: true });
+		expect(await get(storedFingerprint('Gate', 'Older words.'))).toEqual({
+			bodyMd: 'Words.',
+			title: 'Gate'
+		});
 	});
 });

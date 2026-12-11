@@ -17,7 +17,13 @@ import {
 	regenerateRecoveryCodes,
 	totpStatus,
 	verifyUserTotp,
-	cancelPendingEnrollment
+	cancelPendingEnrollment,
+	checkSignInCode,
+	endTotpChallenge,
+	TOTP_CHALLENGE_ATTEMPT_LIMIT,
+	TOTP_FAILURE_WINDOW_MS,
+	TOTP_LOCK_THRESHOLD,
+	TOTP_WARN_AT
 } from '../../src/lib/server/two-factor';
 import { signToken } from '../../src/lib/server/crypto';
 import { totpCode } from '../../src/lib/server/totp';
@@ -186,5 +192,263 @@ describe('cancelPendingEnrollment', () => {
 		expect(await cancelPendingEnrollment(db, userId)).toBe(false);
 		expect((await totpStatus(db, userId)).status).toBe('on');
 		expect(await recoveryCodesRemaining(db, userId)).toBe(recoveryCodes.length);
+	});
+});
+
+describe('sign-in code guard (#2522)', () => {
+	const WRONG = '000000';
+	const lockRow = async () =>
+		(
+			await pool.query<{
+				failed_codes: number;
+				locked_until: Date | null;
+				failed_window_started_at: Date | null;
+			}>(
+				'select failed_codes, locked_until, failed_window_started_at from user_totp where user_id = $1',
+				[userId]
+			)
+		).rows[0];
+	// Misses spread over fresh challenges, as an attacker re-entering the
+	// password would.
+	async function miss(n: number) {
+		let last;
+		for (let i = 0; i < n; i++) {
+			const challenge = await issueTotpChallenge(db, userId);
+			last = await checkSignInCode(db, userId, WRONG, { challenge });
+		}
+		return last;
+	}
+
+	it('kills a challenge after its misses, so the password is needed again', async () => {
+		const { secret } = await enroll();
+		const challenge = await issueTotpChallenge(db, userId);
+		for (let i = 1; i < TOTP_CHALLENGE_ATTEMPT_LIMIT; i++) {
+			expect(await checkSignInCode(db, userId, WRONG, { challenge })).toEqual({
+				status: 'wrong',
+				lockedNow: false,
+				warnNow: false,
+				challengeSpent: false
+			});
+		}
+		expect(await checkSignInCode(db, userId, WRONG, { challenge })).toMatchObject({
+			challengeSpent: true
+		});
+		const next = totpCode(secret, Date.now() + 30_000);
+		expect(await checkSignInCode(db, userId, next, { challenge })).toEqual({ status: 'expired' });
+		// A fresh password step gets a fresh challenge; the right code is not
+		// counted, and does not clear the misses before it.
+		const fresh = await issueTotpChallenge(db, userId);
+		expect(await checkSignInCode(db, userId, next, { challenge: fresh })).toEqual({
+			status: 'right'
+		});
+		expect((await lockRow()).failed_codes).toBe(TOTP_CHALLENGE_ATTEMPT_LIMIT);
+	});
+
+	it('refuses a stale challenge without spending a recovery code', async () => {
+		const { recoveryCodes } = await enroll();
+		const stale = await issueTotpChallenge(db, userId);
+		await issueTotpChallenge(db, userId);
+		expect(
+			await checkSignInCode(db, userId, recoveryCodes[0], { recovery: true, challenge: stale })
+		).toEqual({ status: 'expired' });
+		expect(await recoveryCodesRemaining(db, userId)).toBe(10);
+	});
+
+	it('locks after ten misses in a window until the window ends, and a recovery code still gets in', async () => {
+		const { secret, recoveryCodes } = await enroll();
+		expect(await miss(TOTP_LOCK_THRESHOLD - 1)).toMatchObject({ lockedNow: false });
+		expect(await miss(1)).toMatchObject({ status: 'wrong', lockedNow: true, challengeSpent: true });
+		const row = await lockRow();
+		expect(row.locked_until!.getTime() - Date.now()).toBeGreaterThan(
+			TOTP_FAILURE_WINDOW_MS - 60_000
+		);
+
+		// Locked: even a right code is not tried, at the code prompt or the link step.
+		const right = totpCode(secret, Date.now() + 30_000);
+		const challenge = await issueTotpChallenge(db, userId);
+		expect(await checkSignInCode(db, userId, right, { challenge })).toMatchObject({
+			status: 'locked'
+		});
+		expect(await checkSignInCode(db, userId, right)).toMatchObject({ status: 'locked' });
+
+		// The owner's recovery code gets in through the lock, which stays.
+		const again = await issueTotpChallenge(db, userId);
+		expect(
+			await checkSignInCode(db, userId, recoveryCodes[0], { recovery: true, challenge: again })
+		).toEqual({ status: 'right' });
+		expect(await lockRow()).toEqual(row);
+	});
+
+	it('counts wrong recovery codes during a lock only against the challenge', async () => {
+		await enroll();
+		await miss(TOTP_LOCK_THRESHOLD);
+		const locked = await lockRow();
+		const challenge = await issueTotpChallenge(db, userId);
+		for (let i = 1; i < TOTP_CHALLENGE_ATTEMPT_LIMIT; i++) {
+			expect(
+				await checkSignInCode(db, userId, 'AAAAA-AAAAA', { recovery: true, challenge })
+			).toEqual({ status: 'wrong', lockedNow: false, warnNow: false, challengeSpent: false });
+		}
+		expect(await checkSignInCode(db, userId, 'AAAAA-AAAAA', { recovery: true, challenge })).toEqual(
+			{ status: 'wrong', lockedNow: false, warnNow: false, challengeSpent: true }
+		);
+		expect(await lockRow()).toEqual(locked);
+	});
+
+	it('a password reset kills the live challenge but leaves the window and lock', async () => {
+		const { recoveryCodes } = await enroll();
+		await miss(TOTP_LOCK_THRESHOLD);
+		const locked = await lockRow();
+		const live = await issueTotpChallenge(db, userId);
+		await endTotpChallenge(db, userId);
+		// A recovery code is still tried during a lock, so it shows the challenge is gone.
+		expect(
+			await checkSignInCode(db, userId, recoveryCodes[0], { recovery: true, challenge: live })
+		).toEqual({ status: 'expired' });
+		expect(await lockRow()).toEqual(locked);
+	});
+
+	it('retries the count when the lock runs out mid-check', async () => {
+		const { secret } = await enroll();
+		const challenge = await issueTotpChallenge(db, userId);
+		await pool.query(`update user_totp set locked_until = now() + interval '1 hour'`);
+		// The first update sees the lock; the lock runs out just before the read after it.
+		const expiring = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop !== 'select') return Reflect.get(target, prop, receiver);
+				return (...cols: Parameters<Database['select']>) => ({
+					from: (...from: Parameters<ReturnType<Database['select']>['from']>) => ({
+						where: async (...where: unknown[]) => {
+							await pool.query(`update user_totp set locked_until = now() - interval '1 second'`);
+							return (target.select(...cols).from(...from).where as (...w: unknown[]) => unknown)(
+								...where
+							);
+						}
+					})
+				});
+			}
+		});
+		expect(
+			await checkSignInCode(expiring, userId, totpCode(secret, Date.now() + 30_000), { challenge })
+		).toEqual({ status: 'right' });
+	});
+
+	it('warns once at the fifth miss in a window, and again in the next window', async () => {
+		await enroll();
+		const warnedAt = async () => {
+			const at: number[] = [];
+			for (let i = 1; i <= TOTP_LOCK_THRESHOLD; i++) {
+				const result = await miss(1);
+				if (result?.status === 'wrong' && result.warnNow) at.push(i);
+			}
+			return at;
+		};
+		expect(await warnedAt()).toEqual([TOTP_WARN_AT]);
+		// The window ends (and its lock with it); the next one warns again.
+		await pool.query(
+			`update user_totp set failed_window_started_at = now() - interval '25 hours', locked_until = now() - interval '1 hour'`
+		);
+		expect(await warnedAt()).toEqual([TOTP_WARN_AT]);
+	});
+
+	it('locks a full day from the tenth miss, so a window boundary allows no second run', async () => {
+		await enroll();
+		await miss(1);
+		// The other nine come just before the window would end.
+		await pool.query(
+			`update user_totp set failed_window_started_at = now() - interval '23 hours 59 minutes'`
+		);
+		expect(await miss(TOTP_LOCK_THRESHOLD - 1)).toMatchObject({ lockedNow: true });
+		const row = await lockRow();
+		expect(row.locked_until!.getTime() - Date.now()).toBeGreaterThan(
+			TOTP_FAILURE_WINDOW_MS - 60_000
+		);
+		// Past the old window's end, codes are still refused.
+		expect(await miss(1)).toMatchObject({ status: 'locked' });
+	});
+
+	it('warns at the first miss past five when none landed on five', async () => {
+		await enroll();
+		await miss(TOTP_WARN_AT - 1);
+		// A right code's claim in flight held the fifth place, so this miss is the sixth.
+		await pool.query('update user_totp set failed_codes = failed_codes + 1');
+		expect(await miss(1)).toMatchObject({ warnNow: true });
+		expect(await miss(1)).toMatchObject({ warnNow: false });
+	});
+
+	it('refuses a replayed right code without counting it as a miss', async () => {
+		const { secret } = await enroll();
+		const code = totpCode(secret, Date.now() + 30_000);
+		const first = await issueTotpChallenge(db, userId);
+		expect(await checkSignInCode(db, userId, code, { challenge: first })).toEqual({
+			status: 'right'
+		});
+		const again = await issueTotpChallenge(db, userId);
+		expect(await checkSignInCode(db, userId, code, { challenge: again })).toEqual({
+			status: 'wrong',
+			lockedNow: false,
+			warnNow: false,
+			challengeSpent: false
+		});
+		expect((await lockRow()).failed_codes).toBe(0);
+	});
+
+	it('spends the challenge when a replay is its last miss', async () => {
+		const { secret } = await enroll();
+		const code = totpCode(secret, Date.now() + 30_000);
+		expect(
+			await checkSignInCode(db, userId, code, { challenge: await issueTotpChallenge(db, userId) })
+		).toEqual({ status: 'right' });
+		const challenge = await issueTotpChallenge(db, userId);
+		for (let i = 1; i < TOTP_CHALLENGE_ATTEMPT_LIMIT; i++) {
+			await checkSignInCode(db, userId, WRONG, { challenge });
+		}
+		expect(await checkSignInCode(db, userId, code, { challenge })).toEqual({
+			status: 'wrong',
+			lockedNow: false,
+			warnNow: false,
+			challengeSpent: true
+		});
+		expect(await checkSignInCode(db, userId, WRONG, { challenge })).toEqual({ status: 'expired' });
+	});
+
+	it('a replay on the tenth claim neither locks nor warns', async () => {
+		const { secret } = await enroll();
+		const code = totpCode(secret, Date.now() + 30_000);
+		expect(
+			await checkSignInCode(db, userId, code, { challenge: await issueTotpChallenge(db, userId) })
+		).toEqual({ status: 'right' });
+		await miss(TOTP_LOCK_THRESHOLD - 1);
+		expect(
+			await checkSignInCode(db, userId, code, { challenge: await issueTotpChallenge(db, userId) })
+		).toMatchObject({ status: 'wrong', lockedNow: false, warnNow: false });
+		const row = await lockRow();
+		expect(row.failed_codes).toBe(TOTP_LOCK_THRESHOLD - 1);
+		expect(row.locked_until).toBeNull();
+		// The next real miss is the tenth, and locks.
+		expect(await miss(1)).toMatchObject({ lockedNow: true });
+	});
+
+	it('a right code mid-window keeps the count, so it buys no fresh guesses', async () => {
+		const { secret } = await enroll();
+		await miss(TOTP_WARN_AT - 1);
+		const before = await lockRow();
+		const challenge = await issueTotpChallenge(db, userId);
+		expect(
+			await checkSignInCode(db, userId, totpCode(secret, Date.now() + 30_000), { challenge })
+		).toEqual({ status: 'right' });
+		expect(await lockRow()).toEqual(before);
+		expect(await miss(1)).toMatchObject({ warnNow: true });
+		expect(await miss(TOTP_LOCK_THRESHOLD - TOTP_WARN_AT)).toMatchObject({ lockedNow: true });
+	});
+
+	it('starts a new window at 1 once the last one is more than a day old', async () => {
+		await enroll();
+		await miss(TOTP_LOCK_THRESHOLD - 1);
+		await pool.query(`update user_totp set failed_window_started_at = now() - interval '25 hours'`);
+		expect(await miss(1)).toMatchObject({ lockedNow: false });
+		const row = await lockRow();
+		expect(row.failed_codes).toBe(1);
+		expect(Date.now() - row.failed_window_started_at!.getTime()).toBeLessThan(60_000);
 	});
 });

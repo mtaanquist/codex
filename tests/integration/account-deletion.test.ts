@@ -29,7 +29,11 @@ import {
 	userIdentities,
 	users
 } from '../../src/lib/server/db/schema';
-import { deleteAsset, type AssetObjectStore } from '../../src/lib/server/assets';
+import {
+	deleteAsset,
+	sweepDeletedObjects,
+	type AssetObjectStore
+} from '../../src/lib/server/assets';
 import {
 	sweepUnusedAssets,
 	UNREFERENCED_DAYS,
@@ -43,6 +47,7 @@ import {
 	scheduleAccountDeletion
 } from '../../src/lib/server/account-deletion';
 import { setUserSuspended } from '../../src/lib/server/admin';
+import { requestExport, runUserExport } from '../../src/lib/server/user-exports';
 import { issueToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { createSession, validateSession, type Database } from '../../src/lib/server/auth';
@@ -364,6 +369,65 @@ describe('purgeAccount and files already waiting to be removed', () => {
 		]);
 	});
 
+	it.each([
+		['the scheduled purge', { requireSchedule: true }],
+		['admin deletion', {}]
+	])('%s leaves an object it could not remove queued for the sweep', async (_caller, options) => {
+		const victim = await makeUser('victim@example.com');
+		await db
+			.update(users)
+			.set({ deletionScheduledAt: sql`now()` })
+			.where(eq(users.id, victim));
+		await oldImage(victim, 'kept-image');
+		await oldImage(victim, 'stuck-image');
+		let failedOnce = false;
+		const flakyStore = {
+			remove: async (key: string) => {
+				if (key === 'stuck-image' && !failedOnce) {
+					failedOnce = true;
+					throw new Error('S3 timeout');
+				}
+				removedKeys.push(key);
+			}
+		} as unknown as AssetObjectStore;
+
+		await purgeAccount(db, victim, flakyStore, options);
+
+		expect(await db.select().from(users).where(eq(users.id, victim))).toHaveLength(0);
+		expect(removedKeys).toEqual(['kept-image']);
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => row.storageKey)).toEqual(['stuck-image']);
+		// Due at once, whatever the backup wait.
+		expect(await sweepDeletedObjects(db, flakyStore, 365)).toEqual({
+			removed: 1,
+			kept: 0,
+			failed: 0
+		});
+		expect(removedKeys).toEqual(['kept-image', 'stuck-image']);
+		expect(await db.select().from(pendingObjectDeletions)).toHaveLength(0);
+	});
+
+	it('queues every object in the purge, so none is lost if the worker dies after it', async () => {
+		const victim = await makeUser('victim@example.com');
+		await oldImage(victim, 'live-image');
+		await db.insert(userExports).values({
+			ownerId: victim,
+			scope: 'account',
+			format: 'zip',
+			status: 'ready',
+			storageKey: 'exports/victim.zip'
+		});
+		// No store stands in for a crash right after the commit.
+		await purgeAccount(db, victim, null);
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => [row.storageKey, row.ownerId]).sort()).toEqual([
+			['exports/victim.zip', victim],
+			['live-image', victim]
+		]);
+		expect(await sweepDeletedObjects(db, stubStore, 365)).toMatchObject({ removed: 2 });
+		expect(removedKeys.sort()).toEqual(['exports/victim.zip', 'live-image']);
+	});
+
 	it('leaves them queued when there is no store to remove them from', async () => {
 		const victim = await makeUser('victim@example.com');
 		const id = await oldImage(victim, 'deleted-victim');
@@ -456,6 +520,99 @@ describe('purgeAccount and an upload it waited for', () => {
 			await purge;
 			expect(removedKeys).toContain(`late-${owner}`);
 			expect(await db.select().from(users).where(eq(users.id, owner))).toHaveLength(0);
+		} finally {
+			await holder.query('rollback').catch(() => {});
+			holder.release();
+			probe.release();
+		}
+	});
+});
+
+describe('purgeAccount retries', () => {
+	// A deadlock (with the export sweep, say) on the first attempt; a sequence
+	// counts attempts since it survives the rollback.
+	it('retries a purge that hit a deadlock', async () => {
+		const victim = await makeUser('deadlocked@example.com');
+		await pool.query('create sequence purge_attempts');
+		await pool.query(`
+			create function fail_first_purge() returns trigger language plpgsql as $$
+			begin
+				if nextval('purge_attempts') = 1 then
+					raise exception 'injected deadlock' using errcode = '40P01';
+				end if;
+				return old;
+			end $$`);
+		await pool.query(
+			`create trigger fail_first_purge before delete on users for each row
+			 when (old.id = '${victim}') execute function fail_first_purge()`
+		);
+		try {
+			await purgeAccount(db, victim, stubStore);
+			expect(await db.select().from(users).where(eq(users.id, victim))).toHaveLength(0);
+			const { rows } = await pool.query('select last_value from purge_attempts');
+			expect(Number(rows[0].last_value)).toBe(2);
+		} finally {
+			await pool.query('drop trigger fail_first_purge on users');
+			await pool.query('drop function fail_first_purge()');
+			await pool.query('drop sequence purge_attempts');
+		}
+	});
+});
+
+describe('purgeAccount and an export build it races', () => {
+	// The build stores its archive while the purge runs. Its final update must
+	// wait on the purge and then find no row, so the archive gets queued rather
+	// than left in the bucket with the row cascaded away.
+	it('queues the archive of a build that finishes mid-purge', async () => {
+		const owner = await makeUser('late-export@example.com');
+		await createSession(db, owner);
+		const requested = await requestExport(db, owner, { scope: 'account', format: 'zip' });
+		const exportId = (requested as { ok: true; id: string }).id;
+		let uploadedKey = '';
+		let uploading!: () => void;
+		const uploadStarted = new Promise<void>((resolve) => (uploading = resolve));
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		const gatedStore = {
+			async upload(key: string, body: AsyncIterable<unknown>) {
+				uploadedKey = key;
+				uploading();
+				await gate;
+				for await (const chunk of body) void chunk;
+			}
+		} as unknown as AssetObjectStore;
+		// The backends another one is waiting on, scoped to this test's own
+		// pids so parallel suites cannot satisfy or stall the wait.
+		const waitForBlockedBy = async (pid: number): Promise<number> => {
+			for (let i = 0; i < 500; i++) {
+				const { rows } = await probe.query(
+					`select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`,
+					[pid]
+				);
+				if (rows.length > 0) return rows[0].pid as number;
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			throw new Error(`nothing waited on backend ${pid}`);
+		};
+		const holder = await pool.connect();
+		const probe = await pool.connect();
+		try {
+			const build = runUserExport(db, exportId, gatedStore);
+			await uploadStarted;
+			// Holds the purge after it has dropped the export rows.
+			await holder.query('begin');
+			const holderPid = (await holder.query('select pg_backend_pid() as pid')).rows[0].pid;
+			await holder.query('select id from sessions where user_id = $1 for update', [owner]);
+			const purge = purgeAccount(db, owner, null);
+			const purgePid = await waitForBlockedBy(holderPid);
+			release();
+			// The build's final update waits on the export row the purge deleted.
+			await waitForBlockedBy(purgePid);
+			await holder.query('commit');
+			await purge;
+			expect(await build).toMatchObject({ ok: false });
+			const queued = await db.select().from(pendingObjectDeletions);
+			expect(queued.map((row) => row.storageKey)).toContain(uploadedKey);
 		} finally {
 			await holder.query('rollback').catch(() => {});
 			holder.release();

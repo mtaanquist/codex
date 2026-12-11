@@ -26,8 +26,16 @@
 		setReviewMarksOn,
 		type ReviewMarksHandle
 	} from '#lib/editor-review-marks';
-	import { createAutosave, type NotSent, type SaveStatus } from '#lib/autosave';
-	import { createSceneSaver, MAX_BASE_HASHES, type SceneConflict } from '#lib/scene-saver';
+	import { createAutosave, PAGE_HIDE_WAIT_MS, type NotSent, type SaveStatus } from '#lib/autosave';
+	import {
+		createSceneSaver,
+		MAX_BASE_HASHES,
+		SCENE_IN_TRASH_NOTICE,
+		SceneInTrashError,
+		watchStoredScene,
+		type SceneConflict
+	} from '#lib/scene-saver';
+	import FormStatus from './FormStatus.svelte';
 	import { textHash } from '#lib/text-hash';
 	import { showsText, storedOffset, toLf } from '#lib/line-endings';
 	import {
@@ -139,6 +147,8 @@
 	let conflict = $state<SceneConflict | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
+	// Set when a save was refused because the scene is in the trash.
+	let inTrash = $state(false);
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
 	// The texts of the latest saves, by fingerprint, so a change the server made
@@ -165,7 +175,13 @@
 			sent(body);
 			// No title: the review centre does not edit it, and the stored one
 			// may have been renamed since this page loaded.
-			await saver.save({ keepalive, bodyMd: body });
+			try {
+				await saver.save({ keepalive, bodyMd: body });
+			} catch (err) {
+				if (err instanceof SceneInTrashError) inTrash = true;
+				throw err;
+			}
+			inTrash = false;
 			// What we just persisted is now the server's truth, so the external
 			// sync below does not mistake it for someone else's change.
 			settle(body);
@@ -236,6 +252,8 @@
 	// an action that reads the stored text.
 	export async function flushSave(): Promise<void> {
 		await autosave.flush();
+		// Briefly, so the leave guard does not count a page-hide save lost.
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
 	}
 	export function isDirty(): boolean {
 		return autosave.hasUnsaved();
@@ -628,7 +646,20 @@
 		});
 		rebuildMarks();
 		recomputeGeometry();
+		// Only while the trash notice shows (this page syncs newer text its own
+		// way): once the scene is back, the refused text goes out again.
+		const watcher = watchStoredScene(scene.id, {
+			idle: () => inTrash,
+			version: () => '',
+			known: () => '',
+			show: () => {},
+			inTrash: (trashed) => {
+				inTrash = trashed;
+				if (!trashed) void autosave.flush();
+			}
+		});
 		return () => {
+			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
 				view?.destroy();
@@ -658,6 +689,7 @@
 			{:else if kept !== null}
 				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
 			{/if}
+			<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : null} live />
 			<ReviewSceneHead
 				{chapterTitle}
 				sceneTitle={scene.title}

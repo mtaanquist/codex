@@ -1,10 +1,9 @@
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
-import { throwActionError } from '#lib/server/action-result';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { scenes, stories } from '#lib/server/db/schema';
-import { createSceneNote, createStoryNote, saveNote } from '#lib/server/notes';
+import { createSceneNote, createStoryNote } from '#lib/server/notes';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { checkProseLength, readJson } from '#lib/server/validation';
 import { isUuid } from '#lib/slug';
@@ -27,6 +26,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		error(400, 'bodyMd must be a non-empty string');
 	}
 	checkProseLength(payload.bodyMd);
+	// shortcut: the trash checks below are read without a lock, so a trash
+	// landing between them and the insert leaves the new note in the trash with
+	// its text (restorable, nothing lost); lock the parents only if that matters.
 	const [story] = await db
 		.select({ id: stories.id, universeId: stories.universeId, slug: stories.slug })
 		.from(stories)
@@ -38,20 +40,23 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			error(400, 'sceneId must name a scene');
 		}
 		const [scene] = await db
-			.select({ id: scenes.id })
+			.select({ id: scenes.id, deletedAt: scenes.deletedAt })
 			.from(scenes)
 			.where(and(eq(scenes.id, payload.sceneId), eq(scenes.storyId, story.id)));
 		if (!scene) error(400, 'That scene is not in this story');
+		// QuickNote reads the 409 as "offer a story note instead", keeping the text.
+		if (scene.deletedAt) {
+			error(409, 'That scene is in the trash. Your text is still here: save it as a story note.');
+		}
 		sceneId = scene.id;
 	}
-	const noteId = sceneId
-		? await createSceneNote(db, locals.user!.id, story.universeId, story.id, sceneId)
-		: await createStoryNote(db, locals.user!.id, story.universeId, story.id);
-	const result = await saveNote(db, noteId, locals.user!.id, {
+	// Made with its text in one transaction: no blank note, no later save to fail.
+	const text = {
 		title: typeof payload.title === 'string' ? payload.title : null,
 		bodyMd: payload.bodyMd
-	});
-	// A new note has no other copy to conflict with.
-	if (!result.ok && 'code' in result) throwActionError(result);
+	};
+	const noteId = sceneId
+		? await createSceneNote(db, locals.user!.id, story.universeId, story.id, sceneId, text)
+		: await createStoryNote(db, locals.user!.id, story.universeId, story.id, text);
 	return Response.json({ id: noteId, href: `/stories/${story.slug}/notes?note=${noteId}` });
 };

@@ -32,6 +32,7 @@ export {
 } from './queues.ts';
 import {
 	DIGEST_DELAY_SECONDS,
+	DIGEST_QUEUE_OPTIONS,
 	MENTIONS_SCENE_QUEUE,
 	MENTIONS_UNIVERSE_QUEUE,
 	BACKUP_QUEUE,
@@ -90,8 +91,8 @@ function getBoss(): Promise<PgBoss> {
 		await boss.createQueue(EXPORT_ARTIFACTS_QUEUE);
 		await boss.createQueue(USER_EXPORT_QUEUE);
 		await boss.createQueue(MIGRATE_ASSETS_QUEUE);
-		await boss.createQueue(NOTIFICATION_DIGEST_QUEUE);
-		await boss.createQueue(REVIEWER_DIGEST_QUEUE);
+		await boss.createQueue(NOTIFICATION_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
+		await boss.createQueue(REVIEWER_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_REVIEW_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_SUMMARIES_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 		await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);

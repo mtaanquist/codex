@@ -109,6 +109,9 @@ const warningsPage = await import('../../src/routes/admin/warnings/+page.server'
 const universeSettings = await import('../../src/routes/universes/[id]/[[section]]/+page.server');
 const storySettings =
 	await import('../../src/routes/stories/[id]/settings/[[section]]/+page.server');
+const homePage = await import('../../src/routes/+page.server');
+const storyPage = await import('../../src/routes/stories/[id]/+page.server');
+const storyNotesPage = await import('../../src/routes/stories/[id]/notes/+page.server');
 
 type TestUser = { id: string; email: string; role: 'user' | 'moderator' | 'admin' };
 type Seed = Awaited<ReturnType<typeof seed>>;
@@ -373,19 +376,61 @@ describe('scene routes refuse another user', () => {
 		);
 	});
 
-	it('PUT /api/scenes/[id] refuses the owner once the universe is trashed', async () => {
-		await db
-			.update(universes)
-			.set({ deletedAt: new Date() })
-			.where(eq(universes.id, s.universeA.id));
+	it('GET /api/scenes/[id]', async () => {
+		await expectRefused(sceneRoute.GET, event(B, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await expectAllowed(sceneRoute.GET, event(A, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.sceneA1.id));
+		await expectRefused(sceneRoute.GET, event(B, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await expectAllowed(
+			sceneRoute.GET,
+			event(A, { method: 'GET', params: { id: s.sceneA1.id } }),
+			410
+		);
+	});
+
+	it('PUT /api/scenes/[id] keeps the text of a save to a scene in the trash', async () => {
+		const [before] = await db.select().from(scenes).where(eq(scenes.id, s.sceneA1.id));
+		const late = (bodyMd: string) =>
+			event(A, { method: 'PUT', params: { id: s.sceneA1.id }, body: { title: 'Late', bodyMd } });
+		const keptText = async () =>
+			(
+				await db
+					.select({ bodyMd: refusedEdits.bodyMd, title: refusedEdits.title })
+					.from(refusedEdits)
+					.where(eq(refusedEdits.entityId, s.sceneA1.id))
+			).map((row) => `${row.title}: ${row.bodyMd}`);
+
+		// Trashed itself (as a merge bins the scene it folds in).
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.sceneA1.id));
+		// Another user, or no scene at all, still gets a plain 404 and writes nothing.
+		await expectRefused(sceneRoute.PUT, {
+			...late('Not theirs.'),
+			locals: { user: B, session: null }
+		});
 		await expectRefused(
 			sceneRoute.PUT,
 			event(A, {
 				method: 'PUT',
-				params: { id: s.sceneA1.id },
-				body: { title: 'Late', bodyMd: 'Saved into the trash.' }
+				params: { id: '00000000-0000-4000-8000-000000000000' },
+				body: { bodyMd: 'Nowhere.' }
 			})
 		);
+		await expectAllowed(sceneRoute.PUT, late('Typed after the trash.'), 410);
+
+		// Or its universe trashed.
+		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, s.sceneA1.id));
+		await db
+			.update(universes)
+			.set({ deletedAt: new Date() })
+			.where(eq(universes.id, s.universeA.id));
+		await expectAllowed(sceneRoute.PUT, late('Saved into the trash.'), 410);
+
+		const [after] = await db.select().from(scenes).where(eq(scenes.id, s.sceneA1.id));
+		expect(after.bodyMd).toBe(before.bodyMd);
+		expect((await keptText()).sort()).toEqual([
+			'Late: Saved into the trash.',
+			'Late: Typed after the trash.'
+		]);
 	});
 
 	it('PATCH /api/scenes/[id]', async () => {
@@ -1072,4 +1117,70 @@ describe('story tags and their moderation', () => {
 			}
 		});
 	}
+});
+
+describe('nothing new is made inside the trash', () => {
+	const TRASHED_SCENE = 'That scene is in the trash. Restore it to add a note to it.';
+
+	it("the home page's new story refuses a trashed universe", async () => {
+		await db
+			.update(universes)
+			.set({ deletedAt: new Date() })
+			.where(eq(universes.id, s.universeA.id));
+		const form = new FormData();
+		form.set('universeId', s.universeA.id);
+		form.set('title', 'Late');
+		const before = await snapshot();
+		const result = await homePage.actions.createStory(event(A, { form }) as never);
+		expect(result).toMatchObject({ status: 404 });
+		expect(await snapshot()).toEqual(before);
+	});
+
+	it('a new story note refuses a trashed story on both paths', async () => {
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, s.storyA.id));
+		await expectRefused(
+			notesRoute.POST,
+			event(A, { body: { storyId: s.storyA.id, bodyMd: 'Jot' } })
+		);
+		const before = await snapshot();
+		const status = await Promise.resolve()
+			.then(() =>
+				storyNotesPage.actions.createNote(event(A, { params: { id: s.storyA.id } }) as never)
+			)
+			.then(
+				() => 0,
+				(err: unknown) => (isHttpError(err) ? err.status : 0)
+			);
+		expect(status).toBe(404);
+		expect(await snapshot()).toEqual(before);
+	});
+
+	it('a new note from QuickNote is made with its text in one step', async () => {
+		const response = await notesRoute.POST(
+			event(A, { body: { storyId: s.storyA.id, title: ' Jot ', bodyMd: 'Kept text.' } }) as never
+		);
+		expect(response.status).toBe(200);
+		const { id } = await response.json();
+		const [note] = await db.select().from(notes).where(eq(notes.id, id));
+		expect(note).toMatchObject({ title: 'Jot', bodyMd: 'Kept text.', storyId: s.storyA.id });
+		const history = await db.select().from(revisions).where(eq(revisions.entityId, id));
+		expect(history.map((row) => row.bodyMd)).toEqual(['Kept text.']);
+	});
+
+	it('a new note refuses a trashed scene on both paths', async () => {
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.sceneA2.id));
+		await expectRefused(
+			notesRoute.POST,
+			event(A, { body: { storyId: s.storyA.id, sceneId: s.sceneA2.id, bodyMd: 'Jot' } }),
+			409
+		);
+		const form = new FormData();
+		form.set('sceneId', s.sceneA2.id);
+		const before = await snapshot();
+		const result = await storyPage.actions.newSceneNote(
+			event(A, { params: { id: s.storyA.id }, form }) as never
+		);
+		expect(result).toMatchObject({ status: 409, data: { message: TRASHED_SCENE } });
+		expect(await snapshot()).toEqual(before);
+	});
 });

@@ -1103,6 +1103,9 @@ in place yet.
 - **Sign-in rate limit seems global, or locks everyone out.** A proxy is in
   front but `ADDRESS_HEADER` is unset or wrong, so every request shares the
   proxy's address. Set it (`x-forwarded-for` for most proxies) and `XFF_DEPTH`.
+  The same goes for the per-address limits at the password step (50 tries per
+  5 minutes) and the two-factor code step (30 codes per 5 minutes): everyone
+  behind one proxy address shares them until the header is set.
 - **The app port does not answer from another machine.** It is published on
   `127.0.0.1` only. Point a proxy on the same host at it, or see
   `APP_BIND` under Reverse proxy and TLS.
@@ -1119,6 +1122,16 @@ in place yet.
   the `ASSET_S3_*` variables or the admin Usage and storage section.
 - **Two-factor or passkeys unavailable, or SMTP password will not save.**
   `APP_SECRET` is unset. Set a long random value and keep it stable.
+- **"Too many wrong codes" at the two-factor step.** An account takes ten
+  wrong codes in a day: the first wrong code opens a 24-hour window, the
+  fifth in it emails the owner a warning, and the tenth pauses code entry for
+  24 hours and emails the owner again. A right code or a password reset does
+  not reopen the window, so neither buys more guesses.
+  Someone who knows the password can keep an account paused this way. The
+  owner can still sign in with a recovery code, which neither the pause nor
+  the per-account limit on codes blocks. Without SMTP no email goes out, so
+  an admin can turn off two-factor for the account in Site admin's Accounts
+  section, and the owner sets it up again.
 - **A worker feature (email, backups, exports, mentions) does nothing.** The
   worker may be down. Check `docker compose ps` and the worker log.
 - **The unused-image job fails with "could not resize shared memory
