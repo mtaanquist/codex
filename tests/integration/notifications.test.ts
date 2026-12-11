@@ -30,6 +30,7 @@ import {
 	applyReviewerOptOut,
 	buildReviewerDigest,
 	buildUserDigest,
+	claimReviewerDigest,
 	claimUserDigest,
 	markEmailed,
 	markReviewerNotified,
@@ -76,6 +77,27 @@ async function makeUser(
 		})
 		.returning();
 	return user;
+}
+
+// Runs two claims while another session holds a row both must update, and
+// lets go once both are waiting, so they overlap for certain.
+async function claimTwiceAtOnce<T>(lockRow: string, params: unknown[], claim: () => Promise<T>) {
+	const holder = await pool.connect();
+	await holder.query('begin');
+	await holder.query(lockRow, params);
+	const claims = Promise.all([claim(), claim()]);
+	await expect
+		.poll(async () => {
+			const { rows } = await pool.query(
+				`select count(*)::int as n from pg_stat_activity
+				 where datname = current_database() and wait_event_type = 'Lock'`
+			);
+			return rows[0].n;
+		})
+		.toBe(2);
+	await holder.query('commit');
+	holder.release();
+	return claims;
 }
 
 describe('notifyUsers', () => {
@@ -207,26 +229,12 @@ describe('buildUserDigest', () => {
 			payload: { title: 'Maren commented on "Halden"' },
 			emailWanted: true
 		});
-		// Hold the row so both jobs are mid-claim at once, then let them go.
-		const holder = await pool.connect();
-		await holder.query('begin');
-		await holder.query('select 1 from notifications where user_id = $1 for update', [me.id]);
-		const claims = Promise.all([
-			claimUserDigest(db, me.id, 'https://codex.test'),
-			claimUserDigest(db, me.id, 'https://codex.test')
-		]);
-		await expect
-			.poll(async () => {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					 where datname = current_database() and wait_event_type = 'Lock'`
-				);
-				return rows[0].n;
-			})
-			.toBe(2);
-		await holder.query('commit');
-		holder.release();
-		expect((await claims).filter(Boolean)).toHaveLength(1);
+		const claims = await claimTwiceAtOnce(
+			'select 1 from notifications where user_id = $1 for update',
+			[me.id],
+			() => claimUserDigest(db, me.id, 'https://codex.test')
+		);
+		expect(claims.filter(Boolean)).toHaveLength(1);
 	});
 
 	it('leaves out review notes that were cleared before it went out', async () => {
@@ -453,6 +461,19 @@ describe('reviewer digests', () => {
 
 		await markReviewerNotified(db, guest.id, digest!.upTo);
 		expect(await buildReviewerDigest(db, guest.id, 'https://codex.test')).toBeNull();
+	});
+
+	it('hands the replies to one of two digest jobs running at once', async () => {
+		const { owner, thread, guest } = await seedReview();
+		await db
+			.insert(reviewComments)
+			.values({ threadId: thread.id, authorUserId: owner.id, bodyMd: 'Will tighten.' });
+		const claims = await claimTwiceAtOnce(
+			'select 1 from reviewers where id = $1 for update',
+			[guest.id],
+			() => claimReviewerDigest(db, guest.id, 'https://codex.test')
+		);
+		expect(claims.filter(Boolean)).toHaveLength(1);
 	});
 
 	it('keeps a reply from the same millisecond as the last digested one', async () => {

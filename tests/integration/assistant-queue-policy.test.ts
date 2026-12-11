@@ -295,5 +295,12 @@ describe('assistant queue policy', () => {
 		await jobs.queueReviewerDigest('r1');
 		await jobs.queueReviewerDigest('r1');
 		expect(await unfinished(REVIEWER_DIGEST_QUEUE)).toBe(1);
+		// The policy keeps the delay that lets a busy thread land as one email.
+		const { rows } = await pool.query(
+			`select extract(epoch from start_after - created_on)::int as delay from pgboss.job
+			 where name = any($1)`,
+			[[NOTIFICATION_DIGEST_QUEUE, REVIEWER_DIGEST_QUEUE]]
+		);
+		expect(rows.map((row) => row.delay)).toEqual([600, 600, 600]);
 	});
 });

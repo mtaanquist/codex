@@ -203,6 +203,23 @@ export async function buildReviewerDigest(
 	};
 }
 
+// The reviewer's claim, under a per-reviewer lock like claimUserDigest: the
+// watermark is overwritten, not compared, so two jobs at once would both send.
+export async function claimReviewerDigest(
+	db: Database,
+	reviewerId: string,
+	origin: string
+): Promise<ReviewerDigest | null> {
+	return db.transaction(async (tx) => {
+		await tx.execute(
+			sql`select pg_advisory_xact_lock(hashtext(${`reviewer-digest:${reviewerId}`}))`
+		);
+		const digest = await buildReviewerDigest(tx, reviewerId, origin);
+		if (digest) await markReviewerNotified(tx, reviewerId, digest.upTo);
+		return digest;
+	});
+}
+
 export async function markReviewerNotified(
 	db: Database,
 	reviewerId: string,
