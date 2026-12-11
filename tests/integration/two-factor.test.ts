@@ -259,8 +259,8 @@ describe('sign-in code guard (#2522)', () => {
 		expect(await miss(TOTP_LOCK_THRESHOLD - 1)).toMatchObject({ lockedNow: false });
 		expect(await miss(1)).toMatchObject({ status: 'wrong', lockedNow: true, challengeSpent: true });
 		const row = await lockRow();
-		expect(row.locked_until!.getTime() - row.failed_window_started_at!.getTime()).toBe(
-			TOTP_FAILURE_WINDOW_MS
+		expect(row.locked_until!.getTime() - Date.now()).toBeGreaterThan(
+			TOTP_FAILURE_WINDOW_MS - 60_000
 		);
 
 		// Locked: even a right code is not tried, at the code prompt or the link step.
@@ -349,6 +349,31 @@ describe('sign-in code guard (#2522)', () => {
 			`update user_totp set failed_window_started_at = now() - interval '25 hours', locked_until = now() - interval '1 hour'`
 		);
 		expect(await warnedAt()).toEqual([TOTP_WARN_AT]);
+	});
+
+	it('locks a full day from the tenth miss, so a window boundary allows no second run', async () => {
+		await enroll();
+		await miss(1);
+		// The other nine come just before the window would end.
+		await pool.query(
+			`update user_totp set failed_window_started_at = now() - interval '23 hours 59 minutes'`
+		);
+		expect(await miss(TOTP_LOCK_THRESHOLD - 1)).toMatchObject({ lockedNow: true });
+		const row = await lockRow();
+		expect(row.locked_until!.getTime() - Date.now()).toBeGreaterThan(
+			TOTP_FAILURE_WINDOW_MS - 60_000
+		);
+		// Past the old window's end, codes are still refused.
+		expect(await miss(1)).toMatchObject({ status: 'locked' });
+	});
+
+	it('warns at the first miss past five when none landed on five', async () => {
+		await enroll();
+		await miss(TOTP_WARN_AT - 1);
+		// A right code's claim in flight held the fifth place, so this miss is the sixth.
+		await pool.query('update user_totp set failed_codes = failed_codes + 1');
+		expect(await miss(1)).toMatchObject({ warnNow: true });
+		expect(await miss(1)).toMatchObject({ warnNow: false });
 	});
 
 	it('a right code mid-window keeps the count, so it buys no fresh guesses', async () => {

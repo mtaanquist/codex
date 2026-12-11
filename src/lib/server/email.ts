@@ -131,7 +131,7 @@ export function totpLockedEmail(to: string): EmailMessage {
 		to,
 		subject: 'Too many wrong two-factor codes on your account',
 		text: [
-			'Someone entered your Codex password, then the wrong two-factor code too many times. Code entry on your account is paused until 24 hours after the first of those wrong codes.',
+			'Someone entered your Codex password, then the wrong two-factor code too many times. Code entry on your account is paused for 24 hours.',
 			'',
 			'If this was not you, someone has your password: reset it from the sign-in page or change it in Account > Security. The pause stays either way.',
 			'',

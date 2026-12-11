@@ -1124,9 +1124,9 @@ in place yet.
   `APP_SECRET` is unset. Set a long random value and keep it stable.
 - **"Too many wrong codes" at the two-factor step.** An account takes ten
   wrong codes in a day: the first wrong code opens a 24-hour window, the
-  fifth in it emails the owner a warning, and the tenth pauses code entry
-  until the window ends and emails the owner again. A right code or a
-  password reset does not reopen the window, so neither buys more guesses.
+  fifth in it emails the owner a warning, and the tenth pauses code entry for
+  24 hours and emails the owner again. A right code or a password reset does
+  not reopen the window, so neither buys more guesses.
   Someone who knows the password can keep an account paused this way. The
   owner can still sign in with a recovery code, which neither the pause nor
   the per-account limit on codes blocks. Without SMTP no email goes out, so

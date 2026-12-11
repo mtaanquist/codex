@@ -1678,10 +1678,12 @@ export const userTotp = pgTable('user_totp', {
 	challengeFailures: integer('challenge_failures').notNull().default(0),
 	// Wrong sign-in codes in the window that opened at failed_window_started_at
 	// (a day long). The TOTP_LOCK_THRESHOLD-th locks code entry until
-	// locked_until, the window's end.
+	// locked_until, a day after that miss.
 	failedCodes: integer('failed_codes').notNull().default(0),
 	lockedUntil: timestamp('locked_until', { withTimezone: true }),
 	failedWindowStartedAt: timestamp('failed_window_started_at', { withTimezone: true }),
+	// Whether the owner has been warned (TOTP_WARN_AT) in the current window.
+	failedWindowWarned: boolean('failed_window_warned').notNull().default(false),
 	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 });
 

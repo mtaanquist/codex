@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, eq, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { totpRecoveryCodes, userTotp } from './db/schema';
 import { decryptSecret, encryptSecret, signToken, verifyToken } from './crypto';
@@ -33,9 +33,10 @@ export const TOTP_IP_LIMIT = 30;
 // it. Wrong codes a challenge takes before it dies (the password is asked
 // again), and a flat cap on wrong codes per account: a window opens at the
 // first miss, and the TOTP_LOCK_THRESHOLD-th miss inside it locks code entry
-// until the window ends. Neither a right code nor a password reset clears the
-// window, so signing in or resetting buys no fresh guesses. The owner is
-// warned at TOTP_WARN_AT misses in a window, so slow guessing is not silent.
+// for a window's length, after which a new window opens. Neither a right code
+// nor a password reset clears the window, so signing in or resetting buys no
+// fresh guesses. The owner is warned once a window reaches TOTP_WARN_AT
+// misses, so slow guessing is not silent.
 export const TOTP_CHALLENGE_ATTEMPT_LIMIT = 5;
 export const TOTP_LOCK_THRESHOLD = 10;
 export const TOTP_WARN_AT = 5;
@@ -341,9 +342,12 @@ export async function checkSignInCode(
 				failedCodes: sql`case when ${fresh} then 1 else ${userTotp.failedCodes} + 1 end`,
 				failedWindowStartedAt: sql`case when ${fresh} then now() else ${window} end`,
 				challengeFailures: nonce ? sql`${userTotp.challengeFailures} + 1` : undefined,
+				// The lock runs a full window from the miss that set it, so the next
+				// window opens only then: at most about ten guesses in any 24 hours.
 				lockedUntil: sql`case when not ${fresh}
 					and ${userTotp.failedCodes} + 1 >= ${TOTP_LOCK_THRESHOLD}
-					then ${window} + ${windowLength} else ${userTotp.lockedUntil} end`
+					then now() + ${windowLength} else ${userTotp.lockedUntil} end`,
+				failedWindowWarned: sql`case when ${fresh} then false else ${userTotp.failedWindowWarned} end`
 			})
 			.where(and(mine, or(isNull(userTotp.lockedUntil), lte(userTotp.lockedUntil, sql`now()`))))
 			.returning(counts);
@@ -405,7 +409,24 @@ export async function checkSignInCode(
 			.set({ challenge: null })
 			.where(and(eq(userTotp.userId, userId), eq(userTotp.challenge, nonce!)));
 	}
-	const warnNow = !duringLock && claimed.failedCodes === TOTP_WARN_AT;
+	// Warned once per window, by whichever miss at or past TOTP_WARN_AT flips the
+	// flag: a right code's give-back can stop any miss landing exactly on it.
+	let warnNow = false;
+	if (!duringLock && claimed.failedCodes >= TOTP_WARN_AT) {
+		const [flipped] = await db
+			.update(userTotp)
+			.set({ failedWindowWarned: true })
+			.where(
+				and(
+					eq(userTotp.userId, userId),
+					eq(userTotp.failedWindowWarned, false),
+					gte(userTotp.failedCodes, TOTP_WARN_AT)
+				)
+			)
+			.returning({ userId: userTotp.userId });
+		// The lock email says more, so the miss that locks does not also warn.
+		warnNow = Boolean(flipped) && !lockedNow;
+	}
 	return { status: 'wrong', lockedNow, warnNow, challengeSpent };
 }
 
