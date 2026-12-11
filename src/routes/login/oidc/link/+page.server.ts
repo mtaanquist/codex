@@ -1,6 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 import { db } from '#lib/server/db';
+import { users } from '#lib/server/db/schema';
 import {
 	providerConnectedEmail,
 	providerLinkFailedEmail,
@@ -130,13 +132,16 @@ export const actions: Actions = {
 			});
 			return fail(400, { message: 'That password or code is not right. Try again.' });
 		}
-		if (answer === 'code_locked') {
-			logEvent('warn', 'totp.locked', { userId, ip, via: 'oidc_link' });
-			await emailAccountOwner(userId, totpLockedEmail(pending.email));
-		}
-		if (answer === 'code_warned') {
-			logEvent('warn', 'totp.warned', { userId, ip, via: 'oidc_link' });
-			await emailAccountOwner(userId, totpWarningEmail(pending.email));
+		if (answer === 'code_locked' || answer === 'code_warned') {
+			const locked = answer === 'code_locked';
+			logEvent('warn', locked ? 'totp.locked' : 'totp.warned', { userId, ip, via: 'oidc_link' });
+			// The account's address now, which may have changed since the link began.
+			const [owner] = await db
+				.select({ email: users.email })
+				.from(users)
+				.where(eq(users.id, userId));
+			const email = locked ? totpLockedEmail : totpWarningEmail;
+			if (owner) await emailAccountOwner(userId, email(owner.email));
 		}
 		if (answer === 'wrong' || answer === 'code_locked' || answer === 'code_warned') {
 			logEvent('info', 'oidc.link_confirm_failed', {

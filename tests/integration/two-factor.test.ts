@@ -376,6 +376,23 @@ describe('sign-in code guard (#2522)', () => {
 		expect(await miss(1)).toMatchObject({ warnNow: false });
 	});
 
+	it('refuses a replayed right code without counting it as a miss', async () => {
+		const { secret } = await enroll();
+		const code = totpCode(secret, Date.now() + 30_000);
+		const first = await issueTotpChallenge(db, userId);
+		expect(await checkSignInCode(db, userId, code, { challenge: first })).toEqual({
+			status: 'right'
+		});
+		const again = await issueTotpChallenge(db, userId);
+		expect(await checkSignInCode(db, userId, code, { challenge: again })).toEqual({
+			status: 'wrong',
+			lockedNow: false,
+			warnNow: false,
+			challengeSpent: false
+		});
+		expect((await lockRow()).failed_codes).toBe(0);
+	});
+
 	it('a right code mid-window keeps the count, so it buys no fresh guesses', async () => {
 		const { secret } = await enroll();
 		await miss(TOTP_WARN_AT - 1);
