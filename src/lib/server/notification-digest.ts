@@ -88,6 +88,21 @@ export async function markEmailed(db: Database, ids: string[]): Promise<void> {
 		.where(inArray(notifications.id, ids));
 }
 
+// Builds a user's digest and marks its rows emailed in one transaction under a
+// per-user lock, so two digest jobs running at once cannot both send the rows.
+export async function claimUserDigest(
+	db: Database,
+	userId: string,
+	origin: string
+): Promise<Digest | null> {
+	return db.transaction(async (tx) => {
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`digest:${userId}`}))`);
+		const digest = await buildUserDigest(tx, userId, origin);
+		if (digest) await markEmailed(tx, digest.ids);
+		return digest;
+	});
+}
+
 const OPT_OUT_PREFIX = 'reviewer-optout:';
 
 export function reviewerOptOutToken(reviewerId: string): string {
@@ -186,6 +201,23 @@ export async function buildReviewerDigest(
 		reviewerId,
 		upTo: replies[replies.length - 1].createdAt
 	};
+}
+
+// The reviewer's claim, under a per-reviewer lock like claimUserDigest: the
+// watermark is overwritten, not compared, so two jobs at once would both send.
+export async function claimReviewerDigest(
+	db: Database,
+	reviewerId: string,
+	origin: string
+): Promise<ReviewerDigest | null> {
+	return db.transaction(async (tx) => {
+		await tx.execute(
+			sql`select pg_advisory_xact_lock(hashtext(${`reviewer-digest:${reviewerId}`}))`
+		);
+		const digest = await buildReviewerDigest(tx, reviewerId, origin);
+		if (digest) await markReviewerNotified(tx, reviewerId, digest.upTo);
+		return digest;
+	});
 }
 
 export async function markReviewerNotified(
