@@ -253,6 +253,44 @@ describe('runUserExport', () => {
 		expect(objects.size).toBe(0);
 	});
 
+	it('keeps the archive when the ready update committed but its reply was lost', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		// A database whose ready update commits, then reports a dropped connection.
+		const lostReply = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop !== 'update') return Reflect.get(target, prop, receiver);
+				return (table: typeof userExports) => {
+					const builder = target.update(table);
+					const set = builder.set.bind(builder);
+					builder.set = ((values: { status?: string }) => {
+						const query = set(values as never);
+						if (values.status !== 'ready') return query;
+						const where = query.where.bind(query);
+						query.where = ((condition: never) => {
+							const filtered = where(condition);
+							const returning = filtered.returning.bind(filtered);
+							filtered.returning = ((fields: never) =>
+								returning(fields).then(() => {
+									throw new Error('connection lost');
+								})) as never;
+							return filtered;
+						}) as never;
+						return query;
+					}) as never;
+					return builder;
+				};
+			}
+		});
+
+		expect(await runUserExport(lostReply, id, store)).toEqual({ ok: true, ownerId });
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		expect(row.status).toBe('ready');
+		expect(objects.has(row.storageKey!)).toBe(true);
+		expect(await db.select().from(pendingObjectDeletions)).toEqual([]);
+	});
+
 	it('queues the archive when the row cannot be marked ready', async () => {
 		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
 		const id = (requested as { ok: true; id: string }).id;

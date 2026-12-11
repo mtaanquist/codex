@@ -237,8 +237,24 @@ export async function runUserExport(
 		return { ok: true, ownerId: row.ownerId };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
-		// The row never came to point at an uploaded archive.
-		if (uploaded && store) await discardArchive(db, store, uploaded);
+		const archive = uploaded;
+		if (archive && store) {
+			// The ready update may have committed with only its reply lost: the
+			// row then points at the archive, which must stay.
+			const pointsAt = await db
+				.select({ storageKey: userExports.storageKey })
+				.from(userExports)
+				.where(eq(userExports.id, row.id))
+				.then(([current]) => current?.storageKey === archive.storageKey)
+				.catch(() => null);
+			if (pointsAt) return { ok: true, ownerId: row.ownerId };
+			if (pointsAt === null) {
+				// Unknown: a leaked object beats a ready export that downloads nothing.
+				logEvent('error', 'export.orphaned', { key: archive.storageKey, ...errorFields(error) });
+				return { ok: false, reason };
+			}
+			await discardArchive(db, store, archive);
+		}
 		await db
 			.update(userExports)
 			.set({ status: 'failed', error: reason })
