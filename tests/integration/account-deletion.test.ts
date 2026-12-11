@@ -568,12 +568,14 @@ describe('purgeAccount and an export build it races', () => {
 		await createSession(db, owner);
 		const requested = await requestExport(db, owner, { scope: 'account', format: 'zip' });
 		const exportId = (requested as { ok: true; id: string }).id;
+		let uploadedKey = '';
 		let uploading!: () => void;
 		const uploadStarted = new Promise<void>((resolve) => (uploading = resolve));
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => (release = resolve));
 		const gatedStore = {
-			async upload(_key: string, body: AsyncIterable<unknown>) {
+			async upload(key: string, body: AsyncIterable<unknown>) {
+				uploadedKey = key;
 				uploading();
 				await gate;
 				for await (const chunk of body) void chunk;
@@ -610,7 +612,7 @@ describe('purgeAccount and an export build it races', () => {
 			await purge;
 			expect(await build).toMatchObject({ ok: false });
 			const queued = await db.select().from(pendingObjectDeletions);
-			expect(queued.map((row) => row.storageKey)).toContain(`exports/${owner}/${exportId}.zip`);
+			expect(queued.map((row) => row.storageKey)).toContain(uploadedKey);
 		} finally {
 			await holder.query('rollback').catch(() => {});
 			holder.release();

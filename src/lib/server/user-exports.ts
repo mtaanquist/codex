@@ -1,8 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { errorFields, logEvent } from './log.ts';
 import { stories, universes, userExports } from './db/schema.ts';
-import { queueObjectRemovals, removeQueuedObjects, type AssetObjectStore } from './assets.ts';
+import {
+	queueObjectRemovals,
+	removeQueuedObjects,
+	scheduleObjectDeletions,
+	type AssetObjectStore
+} from './assets.ts';
 import {
 	bucketAssetLoader,
 	buildAccountExport,
@@ -213,7 +219,15 @@ export async function runUserExport(
 		}
 
 		const contentType = CONTENT_TYPE[row.format];
-		const storageKey = `exports/${row.ownerId}/${row.id}.${row.format}`;
+		// A fresh key per run, queued before the upload with the usual wait, which
+		// outlasts any build. The sweep keeps (and unqueues) it if a row points at
+		// it by then, and removes it otherwise: the archive of a run that was
+		// killed, failed or overwritten by an overlapping run is never leaked.
+		const storageKey = `exports/${row.ownerId}/${row.id}-${randomUUID()}.${row.format}`;
+		// shortcut: a build running longer than the wait could have its archive
+		// swept before its row is marked ready; builds take minutes, the wait at
+		// least a day, so this needs a requeue at ready time only if that changes.
+		await scheduleObjectDeletions(db, [{ storageKey, ownerId: row.ownerId }]);
 		const byteSize = await uploadZip(store, storageKey, built.entries, contentType);
 		uploaded = { storageKey, ownerId: row.ownerId };
 		const updated = await db
@@ -238,30 +252,17 @@ export async function runUserExport(
 		return { ok: true, ownerId: row.ownerId };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
+		// The ready update may have committed with only its reply lost: the
+		// export is ready then. Otherwise the archive waits in the queue.
 		const archive = uploaded;
-		if (archive && store) {
-			// The ready update may have committed with only its reply lost: the
-			// row then points at the archive, which must stay.
-			const pointsAt = await db
+		if (archive) {
+			const ready = await db
 				.select({ storageKey: userExports.storageKey })
 				.from(userExports)
 				.where(eq(userExports.id, row.id))
 				.then(([current]) => current?.storageKey === archive.storageKey)
-				.catch(() => null);
-			if (pointsAt) return { ok: true, ownerId: row.ownerId };
-			if (pointsAt === null) {
-				// Unknown: a leaked object beats a ready export that downloads nothing.
-				logEvent('error', 'export.orphaned', { key: archive.storageKey, ...errorFields(error) });
-				return { ok: false, reason };
-			}
-			// Queued, never removed here: another run of this export may have
-			// stored the same key since, and the sweep skips a key a row points at.
-			await queueObjectRemovals(db, [archive]).catch((queueError) => {
-				logEvent('error', 'export.orphaned', {
-					key: archive.storageKey,
-					...errorFields(queueError)
-				});
-			});
+				.catch(() => false);
+			if (ready) return { ok: true, ownerId: row.ownerId };
 		}
 		// Pending only, so a failed run never overwrites another run's ready row.
 		await db

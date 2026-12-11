@@ -21,6 +21,7 @@ import {
 	objectDeletionGraceDays,
 	ObjectNotFoundError,
 	openAsset,
+	queueObjectRemovals,
 	scheduleObjectDeletions,
 	setUserAvatar,
 	sweepDeletedObjects,
@@ -335,6 +336,36 @@ describe('sweepDeletedObjects', () => {
 		expect(await sweepDeletedObjects(db, store, 31)).toEqual({ removed: 0, kept: 1, failed: 0 });
 		expect(objects.has(key)).toBe(true);
 		expect(await pendingKeys()).toEqual([]);
+	});
+
+	it('keeps an archive queued that a prune requeued while the sweep ran', async () => {
+		await db.delete(pendingObjectDeletions);
+		const { store, objects } = memoryStore();
+		const live = `exports/${ownerId}/b-live.zip`;
+		await store.put(live, PNG, 'application/zip');
+		await store.put('a-gone', PNG, 'image/png');
+		const [row] = await db
+			.insert(userExports)
+			.values({ ownerId, scope: 'account', format: 'zip', status: 'ready', storageKey: live })
+			.returning({ id: userExports.id });
+		await queueAged('a-gone', 40);
+		await queueAged(live, 40);
+		// After the in-use check, a prune drops the row and requeues its archive.
+		const racing: AssetObjectStore = {
+			...store,
+			async remove(key) {
+				if (key === 'a-gone') {
+					await db.delete(userExports).where(eq(userExports.id, row.id));
+					await queueObjectRemovals(db, [{ storageKey: live, ownerId }]);
+				}
+				await store.remove(key);
+			}
+		};
+
+		expect(await sweepDeletedObjects(db, racing, 31)).toEqual({ removed: 1, kept: 1, failed: 0 });
+		expect(await pendingKeys()).toEqual([live]);
+		expect(await sweepDeletedObjects(db, store, 31)).toMatchObject({ removed: 1 });
+		expect(objects.has(live)).toBe(false);
 	});
 
 	it('waits one day past the backup retention, or one day without backups', () => {
