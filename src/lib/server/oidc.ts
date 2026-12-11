@@ -26,6 +26,7 @@ import { hashToken, issueToken, revokeTokens } from './tokens.ts';
 import {
 	checkSignInCode,
 	isTotpEnabled,
+	isTotpLocked,
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS
 } from './two-factor.ts';
@@ -1468,13 +1469,14 @@ export async function pendingLinkLive(
 // password with the account's code budget (totp:<user id>, shared with the
 // code prompt) used up is 'code_limited', and with code entry locked is
 // 'code_locked_out'; neither tries the code. A wrong code counts toward the
-// lock like one at the code prompt; 'code_locked' is the one that set it.
+// lock like one at the code prompt; 'code_locked' is the one that set it and
+// 'code_warned' the one that reached the owner warning.
 export async function checkLinkAnswer(
 	db: Database,
 	userId: string,
 	factor: LinkFactor,
 	answer: { password: string; code: string }
-): Promise<'right' | 'wrong' | 'code_limited' | 'code_locked' | 'code_locked_out'> {
+): Promise<'right' | 'wrong' | 'code_limited' | 'code_locked' | 'code_warned' | 'code_locked_out'> {
 	const [user] = await db
 		.select({ passwordHash: users.passwordHash })
 		.from(users)
@@ -1485,11 +1487,15 @@ export async function checkLinkAnswer(
 	}
 	if (!(await verifyPassword(user.passwordHash, answer.password))) return 'wrong';
 	if (factor === 'password') return 'right';
+	// Asked first, so a code refused for the lock does not spend the budget.
+	if (await isTotpLocked(db, userId)) return 'code_locked_out';
 	if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
 		return 'code_limited';
 	}
 	const result = await checkSignInCode(db, userId, answer.code);
-	if (result.status === 'wrong') return result.lockedNow ? 'code_locked' : 'wrong';
+	if (result.status === 'wrong') {
+		return result.lockedNow ? 'code_locked' : result.warnNow ? 'code_warned' : 'wrong';
+	}
 	return result.status === 'right' ? 'right' : 'code_locked_out';
 }
 

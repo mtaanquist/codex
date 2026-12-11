@@ -211,6 +211,11 @@ describe('two-factor step', () => {
 			for (let i = 0; i < 5; i++) expect((await submitCode(jar, '000000')).status).toBe(400);
 			expect(jar.get(TOTP_CHALLENGE_COOKIE)).toBeUndefined();
 			expect((await submitCode(jar, '000000')).location).toBe('/login');
+			// The fifth miss warns the owner.
+			expect(queueEmail.mock.calls.map(([m]) => m.subject)).toEqual([
+				'Wrong two-factor codes on your account'
+			]);
+			expect(queueEmail.mock.calls[0][0].to).toBe(EMAIL);
 
 			jar = await passwordStep();
 			for (let i = 0; i < 4; i++) expect((await submitCode(jar, '000000')).status).toBe(400);
@@ -219,8 +224,10 @@ describe('two-factor step', () => {
 				status: 400,
 				message: TOTP_LOCKED_NOW_MESSAGE
 			});
-			expect(queueEmail).toHaveBeenCalledOnce();
-			expect(queueEmail.mock.calls[0][0].to).toBe(EMAIL);
+			expect(queueEmail.mock.calls.map(([m]) => m.subject)).toEqual([
+				'Wrong two-factor codes on your account',
+				'Too many wrong two-factor codes on your account'
+			]);
 
 			// The lock is on the row, so a restart (fresh limiters) does not lift it.
 			resetRateLimits();
@@ -233,7 +240,7 @@ describe('two-factor step', () => {
 			}
 			expect(jar.get(TOTP_CHALLENGE_COOKIE)).toBeUndefined();
 			expect((await pool.query('select locked_until from user_totp')).rows).toEqual(before);
-			expect(queueEmail).toHaveBeenCalledOnce();
+			expect(queueEmail).toHaveBeenCalledTimes(2);
 
 			jar = await passwordStep();
 			const res = await submitCode(jar, totpCode(secret, Date.now() + 30_000));

@@ -16,7 +16,7 @@ import {
 	TOTP_LOCKED_NOW_MESSAGE
 } from '#lib/server/two-factor';
 import { users } from '#lib/server/db/schema';
-import { totpLockedEmail } from '#lib/server/email';
+import { totpLockedEmail, totpWarningEmail } from '#lib/server/email';
 import { emailAccountOwner } from '#lib/server/oidc-email';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
@@ -85,13 +85,14 @@ export const actions: Actions = {
 		if (result.status === 'locked') return locked();
 		if (result.status === 'wrong') {
 			logEvent('info', 'totp.failed', { userId, ip, recovery: useRecovery });
-			if (result.lockedNow) {
-				logEvent('warn', 'totp.locked', { userId, ip });
+			if (result.lockedNow || result.warnNow) {
+				logEvent('warn', result.lockedNow ? 'totp.locked' : 'totp.warned', { userId, ip });
 				const [owner] = await db
 					.select({ email: users.email })
 					.from(users)
 					.where(eq(users.id, userId));
-				if (owner) await emailAccountOwner(userId, totpLockedEmail(owner.email));
+				const email = result.lockedNow ? totpLockedEmail : totpWarningEmail;
+				if (owner) await emailAccountOwner(userId, email(owner.email));
 			}
 			if (result.challengeSpent) cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			return fail(400, {

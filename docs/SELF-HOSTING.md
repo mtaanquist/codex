@@ -1124,9 +1124,10 @@ in place yet.
   `APP_SECRET` is unset. Set a long random value and keep it stable.
 - **"Too many wrong codes" at the two-factor step.** Ten wrong codes in a row
   pause code entry for that account, from 15 minutes up to 24 hours as misses
-  repeat, and email the owner. Someone who knows the password can keep an
-  account paused this way. The owner can still sign in with a recovery code,
-  which neither the pause nor the per-account limit on codes blocks, or reset
+  repeat, and email the owner. The owner also gets a warning at the fifth
+  wrong code in a row, so slow guessing that never reaches a pause is not
+  silent. Someone who knows the password can keep an account paused this way.
+  The owner can still sign in with a recovery code, which neither the pause nor the per-account limit on codes blocks, or reset
   the password, which lifts the pause. Wrong codes short of a pause are
   forgotten once the last one is a day old; after a pause, the count and the
   longer pauses stay until a week passes with no wrong code. On an account

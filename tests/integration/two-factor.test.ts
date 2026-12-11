@@ -21,7 +21,8 @@ import {
 	checkSignInCode,
 	clearTotpLock,
 	TOTP_CHALLENGE_ATTEMPT_LIMIT,
-	TOTP_LOCK_THRESHOLD
+	TOTP_LOCK_THRESHOLD,
+	TOTP_WARN_AT
 } from '../../src/lib/server/two-factor';
 import { signToken } from '../../src/lib/server/crypto';
 import { totpCode } from '../../src/lib/server/totp';
@@ -220,6 +221,7 @@ describe('sign-in code guard (#2522)', () => {
 			expect(await checkSignInCode(db, userId, WRONG, { challenge })).toEqual({
 				status: 'wrong',
 				lockedNow: false,
+				warnNow: false,
 				challengeSpent: false
 			});
 		}
@@ -282,10 +284,10 @@ describe('sign-in code guard (#2522)', () => {
 		for (let i = 1; i < TOTP_CHALLENGE_ATTEMPT_LIMIT; i++) {
 			expect(
 				await checkSignInCode(db, userId, 'AAAAA-AAAAA', { recovery: true, challenge })
-			).toEqual({ status: 'wrong', lockedNow: false, challengeSpent: false });
+			).toEqual({ status: 'wrong', lockedNow: false, warnNow: false, challengeSpent: false });
 		}
 		expect(await checkSignInCode(db, userId, 'AAAAA-AAAAA', { recovery: true, challenge })).toEqual(
-			{ status: 'wrong', lockedNow: false, challengeSpent: true }
+			{ status: 'wrong', lockedNow: false, warnNow: false, challengeSpent: true }
 		);
 		expect(await lockRow()).toEqual(locked);
 	});
@@ -333,6 +335,22 @@ describe('sign-in code guard (#2522)', () => {
 		expect(
 			await checkSignInCode(expiring, userId, totpCode(secret, Date.now() + 30_000), { challenge })
 		).toEqual({ status: 'right' });
+	});
+
+	it('warns once a stretch reaches five misses, not again in the same stretch', async () => {
+		await enroll();
+		const warned: boolean[] = [];
+		for (let i = 0; i < 2 * TOTP_LOCK_THRESHOLD; i++) {
+			const result = await miss(1);
+			if (result?.status === 'wrong') warned.push(result.warnNow);
+			// Lift each lock so the stretch can go on.
+			await pool.query('update user_totp set locked_until = null');
+		}
+		expect(warned.flatMap((w, i) => (w ? [i + 1] : []))).toEqual([TOTP_WARN_AT]);
+		// A new stretch after a quiet spell warns again.
+		await pool.query(`update user_totp set last_failed_at = now() - interval '8 days'`);
+		for (let i = 1; i < TOTP_WARN_AT; i++) await miss(1);
+		expect(await miss(1)).toMatchObject({ warnNow: true });
 	});
 
 	it('forgets misses short of a lock once the last one is a day old', async () => {

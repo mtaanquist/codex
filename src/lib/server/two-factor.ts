@@ -36,6 +36,9 @@ export const TOTP_IP_LIMIT = 30;
 // code or a password reset clears the count.
 export const TOTP_CHALLENGE_ATTEMPT_LIMIT = 5;
 export const TOTP_LOCK_THRESHOLD = 10;
+// Misses in one stretch at which the owner is warned, so slow guessing that
+// never reaches a lock (it is forgotten after a quiet day) is not silent.
+export const TOTP_WARN_AT = 5;
 const TOTP_LOCK_BASE_MS = 15 * 60 * 1000;
 const TOTP_LOCK_MAX_MS = 24 * 60 * 60 * 1000;
 // Misses short of a lock are forgotten once the last one is older than
@@ -299,9 +302,10 @@ export async function isTotpLocked(db: Database, userId: string): Promise<boolea
 
 export type SignInCodeResult =
 	| { status: 'right' }
-	// lockedNow: this miss locked code entry (tell the owner). challengeSpent:
-	// the challenge took its last miss, so the password must be entered again.
-	| { status: 'wrong'; lockedNow: boolean; challengeSpent: boolean }
+	// lockedNow: this miss locked code entry (tell the owner). warnNow: this
+	// miss reached TOTP_WARN_AT (warn the owner). challengeSpent: the challenge
+	// took its last miss, so the password must be entered again.
+	| { status: 'wrong'; lockedNow: boolean; warnNow: boolean; challengeSpent: boolean }
 	| { status: 'locked'; until: Date }
 	// The challenge cookie is invalid, spent, superseded or out of misses.
 	| { status: 'expired' };
@@ -387,7 +391,7 @@ export async function checkSignInCode(
 	if (!claimed) {
 		return nonce
 			? { status: 'expired' }
-			: { status: 'wrong', lockedNow: false, challengeSpent: false };
+			: { status: 'wrong', lockedNow: false, warnNow: false, challengeSpent: false };
 	}
 
 	const ok = opts.recovery
@@ -409,7 +413,8 @@ export async function checkSignInCode(
 			.set({ challenge: null })
 			.where(and(eq(userTotp.userId, userId), eq(userTotp.challenge, nonce!)));
 	}
-	return { status: 'wrong', lockedNow, challengeSpent };
+	const warnNow = !duringLock && claimed.failedCodes === TOTP_WARN_AT;
+	return { status: 'wrong', lockedNow, warnNow, challengeSpent };
 }
 
 // A password reset is the owner taking the account back, so it lifts any
