@@ -22,7 +22,7 @@ import {
 	webauthnCredentials
 } from './db/schema.ts';
 import { purgeUniverseWithin } from './universe-lifecycle.ts';
-import { isForeignKeyViolation } from './db-errors.ts';
+import { isDeadlock, isForeignKeyViolation, isSerializationFailure } from './db-errors.ts';
 import { consumeToken, reserveToken, revokeTokens } from './tokens.ts';
 import { revokeAllGrants } from './mcp/oauth.ts';
 
@@ -216,14 +216,18 @@ export async function purgeAccount(
 	// A row that refers to the account and was added while the purge ran (a
 	// new universe, say) makes the final delete fail; the next attempt lists
 	// it too. The account row is not locked against such inserts, since they
-	// take it after rows the purge locks later (see lock-order.test.ts).
+	// take it after rows the purge locks later (see lock-order.test.ts). A
+	// deadlock or serialization failure (with the export sweep, say) is retried
+	// the same way.
 	let purged: Awaited<ReturnType<typeof purgeOnce>>;
 	for (let attempt = 1; ; attempt++) {
 		try {
 			purged = await purgeOnce();
 			break;
 		} catch (err) {
-			if (attempt >= 3 || !isForeignKeyViolation(err)) throw err;
+			const retryable =
+				isForeignKeyViolation(err) || isDeadlock(err) || isSerializationFailure(err);
+			if (attempt >= 3 || !retryable) throw err;
 		}
 	}
 

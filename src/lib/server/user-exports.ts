@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { stories, universes, userExports } from './db/schema.ts';
 import { queueObjectRemovals, removeQueuedObjects, type AssetObjectStore } from './assets.ts';
@@ -262,9 +262,22 @@ export async function listUserExports(
 // object sweep. Returns the queued keys.
 async function dropExports(db: Database, where: SQL): Promise<string[]> {
 	return db.transaction(async (tx) => {
+		// Locked in id order first, so two overlapping drops cannot deadlock.
+		const locked = await tx
+			.select({ id: userExports.id })
+			.from(userExports)
+			.where(where)
+			.orderBy(asc(userExports.id))
+			.for('update');
+		if (locked.length === 0) return [];
 		const rows = await tx
 			.delete(userExports)
-			.where(where)
+			.where(
+				inArray(
+					userExports.id,
+					locked.map((row) => row.id)
+				)
+			)
 			.returning({ ownerId: userExports.ownerId, storageKey: userExports.storageKey });
 		const objects = rows.flatMap(({ ownerId, storageKey }) =>
 			storageKey ? [{ storageKey, ownerId }] : []
