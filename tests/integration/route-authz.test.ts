@@ -111,6 +111,7 @@ const storySettings =
 	await import('../../src/routes/stories/[id]/settings/[[section]]/+page.server');
 const homePage = await import('../../src/routes/+page.server');
 const storyPage = await import('../../src/routes/stories/[id]/+page.server');
+const storyNotesPage = await import('../../src/routes/stories/[id]/notes/+page.server');
 
 type TestUser = { id: string; email: string; role: 'user' | 'moderator' | 'admin' };
 type Seed = Awaited<ReturnType<typeof seed>>;
@@ -1133,6 +1134,37 @@ describe('nothing new is made inside the trash', () => {
 		const result = await homePage.actions.createStory(event(A, { form }) as never);
 		expect(result).toMatchObject({ status: 404 });
 		expect(await snapshot()).toEqual(before);
+	});
+
+	it('a new story note refuses a trashed story on both paths', async () => {
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, s.storyA.id));
+		await expectRefused(
+			notesRoute.POST,
+			event(A, { body: { storyId: s.storyA.id, bodyMd: 'Jot' } })
+		);
+		const before = await snapshot();
+		const status = await Promise.resolve()
+			.then(() =>
+				storyNotesPage.actions.createNote(event(A, { params: { id: s.storyA.id } }) as never)
+			)
+			.then(
+				() => 0,
+				(err: unknown) => (isHttpError(err) ? err.status : 0)
+			);
+		expect(status).toBe(404);
+		expect(await snapshot()).toEqual(before);
+	});
+
+	it('a new note from QuickNote is made with its text in one step', async () => {
+		const response = await notesRoute.POST(
+			event(A, { body: { storyId: s.storyA.id, title: ' Jot ', bodyMd: 'Kept text.' } }) as never
+		);
+		expect(response.status).toBe(200);
+		const { id } = await response.json();
+		const [note] = await db.select().from(notes).where(eq(notes.id, id));
+		expect(note).toMatchObject({ title: 'Jot', bodyMd: 'Kept text.', storyId: s.storyA.id });
+		const history = await db.select().from(revisions).where(eq(revisions.entityId, id));
+		expect(history.map((row) => row.bodyMd)).toEqual(['Kept text.']);
 	});
 
 	it('a new note refuses a trashed scene on both paths', async () => {

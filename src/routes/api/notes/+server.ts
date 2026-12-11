@@ -1,10 +1,9 @@
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
-import { throwActionError } from '#lib/server/action-result';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { scenes, stories } from '#lib/server/db/schema';
-import { createLiveStoryNote, createSceneNote, saveNote } from '#lib/server/notes';
+import { createLiveStoryNote, createSceneNote } from '#lib/server/notes';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { checkProseLength, readJson } from '#lib/server/validation';
 import { isUuid } from '#lib/slug';
@@ -44,19 +43,19 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		if (!scene) error(400, 'That scene is not in this story');
 		sceneId = scene.id;
 	}
+	// The note is made with its text in one transaction, so there is no blank
+	// note and no save that can fail after it.
+	const text = {
+		title: typeof payload.title === 'string' ? payload.title : null,
+		bodyMd: payload.bodyMd
+	};
 	const noteId = sceneId
-		? await createSceneNote(db, locals.user!.id, story.universeId, story.id, sceneId)
-		: await createLiveStoryNote(db, locals.user!.id, story.universeId, story.id);
+		? await createSceneNote(db, locals.user!.id, story.universeId, story.id, sceneId, text)
+		: await createLiveStoryNote(db, locals.user!.id, story.universeId, story.id, text);
 	if (!noteId) {
 		if (!sceneId) error(404, 'Story not found');
 		// QuickNote reads the 409 as "offer a story note instead", keeping the text.
 		error(409, 'That scene is in the trash. Your text is still here: save it as a story note.');
 	}
-	const result = await saveNote(db, noteId, locals.user!.id, {
-		title: typeof payload.title === 'string' ? payload.title : null,
-		bodyMd: payload.bodyMd
-	});
-	// A new note has no other copy to conflict with.
-	if (!result.ok && 'code' in result) throwActionError(result);
 	return Response.json({ id: noteId, href: `/stories/${story.slug}/notes?note=${noteId}` });
 };
