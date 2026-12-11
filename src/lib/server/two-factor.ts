@@ -411,9 +411,11 @@ export async function checkSignInCode(
 				.where(eq(userTotp.userId, userId));
 		}
 		if (match === 'right') return { status: 'right' };
-		return { status: 'wrong', lockedNow: false, warnNow: false, challengeSpent: false };
 	}
-	const lockedNow = !duringLock && claimed.failedCodes === TOTP_LOCK_THRESHOLD;
+	// A replay was given back above, so it never locks or warns; it still spends
+	// the challenge like any refused code, so the caller cannot tell it apart.
+	const replayed = match === 'replayed';
+	const lockedNow = !duringLock && !replayed && claimed.failedCodes === TOTP_LOCK_THRESHOLD;
 	const challengeSpent =
 		Boolean(nonce) && (lockedNow || claimed.challengeFailures >= TOTP_CHALLENGE_ATTEMPT_LIMIT);
 	if (challengeSpent) {
@@ -425,7 +427,7 @@ export async function checkSignInCode(
 	// Warned once per window, by whichever miss at or past TOTP_WARN_AT flips the
 	// flag: a right code's give-back can stop any miss landing exactly on it.
 	let warnNow = false;
-	if (!duringLock && claimed.failedCodes >= TOTP_WARN_AT) {
+	if (!duringLock && !replayed && claimed.failedCodes >= TOTP_WARN_AT) {
 		const [flipped] = await db
 			.update(userTotp)
 			.set({ failedWindowWarned: true })

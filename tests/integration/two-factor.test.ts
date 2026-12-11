@@ -393,6 +393,42 @@ describe('sign-in code guard (#2522)', () => {
 		expect((await lockRow()).failed_codes).toBe(0);
 	});
 
+	it('spends the challenge when a replay is its last miss', async () => {
+		const { secret } = await enroll();
+		const code = totpCode(secret, Date.now() + 30_000);
+		expect(
+			await checkSignInCode(db, userId, code, { challenge: await issueTotpChallenge(db, userId) })
+		).toEqual({ status: 'right' });
+		const challenge = await issueTotpChallenge(db, userId);
+		for (let i = 1; i < TOTP_CHALLENGE_ATTEMPT_LIMIT; i++) {
+			await checkSignInCode(db, userId, WRONG, { challenge });
+		}
+		expect(await checkSignInCode(db, userId, code, { challenge })).toEqual({
+			status: 'wrong',
+			lockedNow: false,
+			warnNow: false,
+			challengeSpent: true
+		});
+		expect(await checkSignInCode(db, userId, WRONG, { challenge })).toEqual({ status: 'expired' });
+	});
+
+	it('a replay on the tenth claim neither locks nor warns', async () => {
+		const { secret } = await enroll();
+		const code = totpCode(secret, Date.now() + 30_000);
+		expect(
+			await checkSignInCode(db, userId, code, { challenge: await issueTotpChallenge(db, userId) })
+		).toEqual({ status: 'right' });
+		await miss(TOTP_LOCK_THRESHOLD - 1);
+		expect(
+			await checkSignInCode(db, userId, code, { challenge: await issueTotpChallenge(db, userId) })
+		).toMatchObject({ status: 'wrong', lockedNow: false, warnNow: false });
+		const row = await lockRow();
+		expect(row.failed_codes).toBe(TOTP_LOCK_THRESHOLD - 1);
+		expect(row.locked_until).toBeNull();
+		// The next real miss is the tenth, and locks.
+		expect(await miss(1)).toMatchObject({ lockedNow: true });
+	});
+
 	it('a right code mid-window keeps the count, so it buys no fresh guesses', async () => {
 		const { secret } = await enroll();
 		await miss(TOTP_WARN_AT - 1);
