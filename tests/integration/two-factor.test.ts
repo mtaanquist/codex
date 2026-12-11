@@ -313,20 +313,25 @@ describe('sign-in code guard (#2522)', () => {
 	it('retries the count when the lock runs out mid-check', async () => {
 		const { secret } = await enroll();
 		const challenge = await issueTotpChallenge(db, userId);
-		await pool.query(
-			`update user_totp set locked_until = clock_timestamp() + interval '400 milliseconds'`
-		);
-		// The first update still sees the lock; the read after it runs once it is over.
-		const slow = new Proxy(db, {
+		await pool.query(`update user_totp set locked_until = now() + interval '1 hour'`);
+		// The first update sees the lock; the lock runs out just before the read after it.
+		const expiring = new Proxy(db, {
 			get(target, prop, receiver) {
-				if (prop === 'select') {
-					Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 800);
-				}
-				return Reflect.get(target, prop, receiver);
+				if (prop !== 'select') return Reflect.get(target, prop, receiver);
+				return (...cols: Parameters<Database['select']>) => ({
+					from: (...from: Parameters<ReturnType<Database['select']>['from']>) => ({
+						where: async (...where: unknown[]) => {
+							await pool.query(`update user_totp set locked_until = now() - interval '1 second'`);
+							return (target.select(...cols).from(...from).where as (...w: unknown[]) => unknown)(
+								...where
+							);
+						}
+					})
+				});
 			}
 		});
 		expect(
-			await checkSignInCode(slow, userId, totpCode(secret, Date.now() + 30_000), { challenge })
+			await checkSignInCode(expiring, userId, totpCode(secret, Date.now() + 30_000), { challenge })
 		).toEqual({ status: 'right' });
 	});
 
