@@ -3,7 +3,8 @@ import {
 	keepaliveFits,
 	RetryConflictError,
 	saveFailure,
-	saveTimeoutMs
+	saveTimeoutMs,
+	UnretryableSaveError
 } from './autosave';
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
@@ -16,6 +17,10 @@ import { toLf } from './line-endings';
 // onConflict hands it to the editor to offer a choice.
 
 export type SceneConflict = { bodyMd: string; title: string | null };
+
+// The scene is in the trash (deleted or merged away in another window). The
+// server kept the text as a refused edit, shown in the scene's History.
+export class SceneInTrashError extends UnretryableSaveError {}
 
 export type SceneSaver = {
 	save: (opts: {
@@ -135,6 +140,7 @@ export function createSceneSaver(
 					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
 					throw new ConflictSaveError('the scene changed somewhere else');
 				}
+				if (response.status === 410) throw new SceneInTrashError('the scene is in the trash');
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed
 				// nothing, so the server does not hold its text.
@@ -199,4 +205,43 @@ export function createSceneSaver(
 // A title as the server stores it, '' for none.
 function storedTitle(title: string | null): string {
 	return title?.trim() ?? '';
+}
+
+// When the window comes back (into view, from the back-forward cache, back
+// online), an editor with nothing unsaved quietly takes text saved elsewhere
+// meanwhile, so the writer does not type onto the older version. Unsaved
+// edits are never replaced: they go out as usual and meet the conflict check.
+// Returns the cleanup that stops listening.
+export function watchStoredScene(
+	sceneId: string,
+	opts: {
+		// Nothing unsaved, no conflict showing: asked before and after the fetch.
+		idle: () => boolean;
+		show: (stored: SceneConflict) => void;
+	}
+): () => void {
+	let checking = false;
+	const check = async () => {
+		if (checking || document.visibilityState !== 'visible' || !opts.idle()) return;
+		checking = true;
+		try {
+			const response = await fetch(`/api/scenes/${sceneId}`);
+			if (!response.ok) return;
+			const stored = (await response.json()) as SceneConflict;
+			// An edit typed while the fetch was out wins; it meets the conflict check.
+			if (typeof stored.bodyMd === 'string' && opts.idle()) opts.show(stored);
+		} catch {
+			// Offline or no answer: the next return checks again.
+		} finally {
+			checking = false;
+		}
+	};
+	document.addEventListener('visibilitychange', check);
+	window.addEventListener('pageshow', check);
+	window.addEventListener('online', check);
+	return () => {
+		document.removeEventListener('visibilitychange', check);
+		window.removeEventListener('pageshow', check);
+		window.removeEventListener('online', check);
+	};
 }

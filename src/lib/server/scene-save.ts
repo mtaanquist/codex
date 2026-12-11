@@ -38,7 +38,9 @@ export type SceneSaveResult =
 	// editor copy landed first, so this older one changed nothing.
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
 	| { ok: false; conflict: { bodyMd: string; title: string | null } }
-	| { ok: false; missing: true };
+	// inTrash: the scene is in the trash (or merged away); the save's text was
+	// kept as a refused edit.
+	| { ok: false; missing: true; inTrash?: true };
 
 function recordRename(tx: Database, sceneId: string, previousTitle: string | null) {
 	return recordActivityEvent(tx, {
@@ -74,7 +76,29 @@ export async function saveSceneBody(
 			// may have binned the scene since the caller's ownership check.
 			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
 			.for('update');
-		if (!current) return { ok: false as const, missing: true as const };
+		if (!current) {
+			// In the trash, or merged away (a merge bins the scene it folds in):
+			// the text is kept as a refused edit, so it comes back with the scene.
+			const [binned] = await tx
+				.select({ ownerId: stories.ownerId, bodyMd: scenes.bodyMd, title: scenes.title })
+				.from(scenes)
+				.innerJoin(stories, eq(scenes.storyId, stories.id))
+				.where(eq(scenes.id, sceneId));
+			if (!binned) return { ok: false as const, missing: true as const };
+			if (
+				binned.bodyMd !== save.bodyMd ||
+				(save.title !== undefined && binned.title !== save.title)
+			) {
+				await recordRefusedEdit(tx, {
+					ownerId: binned.ownerId,
+					entityType: 'scene',
+					entityId: sceneId,
+					bodyMd: save.bodyMd,
+					title: save.title === undefined ? null : (save.title ?? '')
+				});
+			}
+			return { ok: false as const, missing: true as const, inTrash: true as const };
+		}
 		if (supersededSave(current, save.order)) {
 			return {
 				ok: true as const,

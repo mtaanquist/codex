@@ -5,7 +5,10 @@ import { textHash } from '#lib/text-hash';
 
 // Only the request checks are under test; the scene lookup and save are stubbed.
 vi.mock('#lib/server/db', () => ({ db: {} }));
-vi.mock('#lib/server/scene-access', () => ({ ownedScene: async () => ({ id: 'scene' }) }));
+vi.mock('#lib/server/scene-access', () => ({
+	ownedScene: async () => ({ id: 'scene' }),
+	sceneInTrash: async () => null
+}));
 vi.mock('#lib/server/jobs', () => ({ queueSceneMentions: async () => {} }));
 vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites: () => {} }));
 vi.mock('#lib/server/scene-save', () => ({

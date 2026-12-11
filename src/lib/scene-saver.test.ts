@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
-import { createSceneSaver, MAX_BASE_HASHES, SAVE_TIMEOUT_MS, saveTimeoutMs } from './scene-saver';
+import {
+	createSceneSaver,
+	MAX_BASE_HASHES,
+	SAVE_TIMEOUT_MS,
+	saveTimeoutMs,
+	SceneInTrashError,
+	watchStoredScene
+} from './scene-saver';
 import { textHash } from './text-hash';
 
 type Sent = {
@@ -256,6 +263,12 @@ describe('createSceneSaver', () => {
 		await expect(retryable).rejects.not.toBeInstanceOf(UnretryableSaveError);
 	});
 
+	it('tells a scene in the trash apart, and does not retry it', async () => {
+		mockFetch([() => new Response('{}', { status: 410 })]);
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('b'))).rejects.toBeInstanceOf(SceneInTrashError);
+	});
+
 	it('reports a conflict, and keepMine overwrites once', async () => {
 		const sent = mockFetch([conflict('theirs'), ok, ok]);
 		const seen: (string | null)[] = [];
@@ -418,5 +431,51 @@ describe('createSceneSaver', () => {
 		saver.rebase('elsewhere, accepted', textHash('elsewhere'));
 		await saver.save(save('a, accepted'));
 		expect(sent[0].baseHashes).toEqual([textHash('a')]);
+	});
+});
+
+describe('watchStoredScene', () => {
+	it('loads newer text on return only while nothing is unsaved', async () => {
+		const stored = { bodyMd: 'theirs', title: 'Gate' };
+		const fetch = vi.fn(async () => new Response(JSON.stringify(stored), { status: 200 }));
+		vi.stubGlobal('fetch', fetch);
+		const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+		vi.stubGlobal('document', doc);
+		vi.stubGlobal('window', new EventTarget());
+		let idle = true;
+		const shown: unknown[] = [];
+		const stop = watchStoredScene('s', { idle: () => idle, show: (s) => shown.push(s) });
+		const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+		// Still hidden: nothing is fetched.
+		doc.dispatchEvent(new Event('visibilitychange'));
+		expect(fetch).not.toHaveBeenCalled();
+
+		doc.visibilityState = 'visible';
+		doc.dispatchEvent(new Event('visibilitychange'));
+		await settle();
+		expect(shown).toEqual([stored]);
+
+		// Unsaved edits: they go out as usual, nothing is loaded.
+		idle = false;
+		window.dispatchEvent(new Event('pageshow'));
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(1);
+
+		// Typed while the fetch was out: the edit wins.
+		idle = true;
+		fetch.mockImplementationOnce(async () => {
+			idle = false;
+			return new Response(JSON.stringify(stored), { status: 200 });
+		});
+		window.dispatchEvent(new Event('online'));
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(shown).toHaveLength(1);
+
+		idle = true;
+		stop();
+		doc.dispatchEvent(new Event('visibilitychange'));
+		expect(fetch).toHaveBeenCalledTimes(2);
 	});
 });

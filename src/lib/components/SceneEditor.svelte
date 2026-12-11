@@ -9,7 +9,12 @@
 	import type { ResolvedPathname } from '$app/types';
 	import { onMount } from 'svelte';
 	import { createAutosave } from '#lib/autosave';
-	import { createSceneSaver, type SceneConflict } from '#lib/scene-saver';
+	import {
+		createSceneSaver,
+		SceneInTrashError,
+		watchStoredScene,
+		type SceneConflict
+	} from '#lib/scene-saver';
 	import { textHash } from '#lib/text-hash';
 	import { refreshAll } from '$app/navigation';
 	import { EditorView, keymap } from '@codemirror/view';
@@ -220,6 +225,10 @@
 	let conflict = $state<SceneConflict | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
+	// Set when a save was refused because the scene is in the trash.
+	let inTrash = $state(false);
+	const IN_TRASH =
+		'This scene was moved to the trash or merged into another scene. What you type here is not saved to it but kept in its History: restore the scene from the trash to get it back.';
 	// The writer's own text and title, held after they loaded the newer version.
 	// bodyEdited, titleEdited: which of them was changed in this window. Putting
 	// the edits back puts back only those; the other window's version of the
@@ -249,17 +258,23 @@
 			if (!view) return;
 			const stored = storedText(view.state);
 			unsaved.sent(textHash(stored.text), stored.cuts);
-			await saver.save({
-				keepalive,
-				title: titleValue,
-				bodyMd: stored.text,
-				// Marker anchors as the editor mapped them through edits.
-				markers: markerHandle.anchors(view).map((marker) => ({
-					...marker,
-					anchorStart: stored.mapPos(marker.anchorStart),
-					anchorEnd: stored.mapPos(marker.anchorEnd)
-				}))
-			});
+			try {
+				await saver.save({
+					keepalive,
+					title: titleValue,
+					bodyMd: stored.text,
+					// Marker anchors as the editor mapped them through edits.
+					markers: markerHandle.anchors(view).map((marker) => ({
+						...marker,
+						anchorStart: stored.mapPos(marker.anchorStart),
+						anchorEnd: stored.mapPos(marker.anchorEnd)
+					}))
+				});
+			} catch (err) {
+				if (err instanceof SceneInTrashError && !tornDown) inTrash = true;
+				throw err;
+			}
+			inTrash = false;
 			unsaved.landed();
 		}
 	});
@@ -862,7 +877,22 @@
 		// autocomplete off, so form restoration cannot put stale text there.
 		if (titleValue !== (title ?? '')) scheduleSave();
 		if (findText || findAt !== null) placeSettled = true;
+		const stopWatching = watchStoredScene(mountedSceneId, {
+			idle: () =>
+				!!view &&
+				!leaving &&
+				!settling &&
+				!conflict &&
+				!autosave.hasUnsaved() &&
+				!hasPendingUploads(view.state),
+			show: (stored) => {
+				if (view && (saver.bodyEdited(stored.bodyMd) || saver.titleEdited(stored.title))) {
+					showServerText(view, stored);
+				}
+			}
+		});
 		return () => {
+			stopWatching();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			tornDown = true;
 			void autosave.teardown().then(() => {
@@ -899,7 +929,7 @@
 		{:else if kept}
 			<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
 		{/if}
-		<FormStatus error={markError} live />
+		<FormStatus error={inTrash ? IN_TRASH : markError} live />
 		{@render lostImagesNotice()}
 		<div class="editor-cm" bind:this={editorEl}></div>
 	</div>
@@ -971,7 +1001,7 @@
 					oninput={scheduleSave}
 					onchange={flushTitle}
 				/>
-				<FormStatus error={markError} live />
+				<FormStatus error={inTrash ? IN_TRASH : markError} live />
 				{@render lostImagesNotice()}
 				<div class="editor-cm" bind:this={editorEl}></div>
 			</div>

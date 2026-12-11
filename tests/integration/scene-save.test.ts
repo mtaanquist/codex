@@ -309,20 +309,22 @@ describe('saveSceneBody', () => {
 		expect(result).toEqual({ ok: false, missing: true });
 	});
 
-	it('reports a trashed scene as gone instead of saving into it', async () => {
+	it('reports a trashed scene as gone instead of saving into it, keeping the text', async () => {
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
 		const result = await saveSceneBody(db, sceneId, save({ bodyMd: 'Late tab.' }));
-		expect(result).toEqual({ ok: false, missing: true });
+		expect(result).toEqual({ ok: false, missing: true, inTrash: true });
 		expect((await stored()).bodyMd).toBe(START);
 		expect(await history()).toEqual([]);
+		expect(await kept()).toEqual([{ bodyMd: 'Late tab.', title: '' }]);
 	});
 
 	it('reports a scene in a trashed story as gone', async () => {
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
 		try {
 			const result = await saveSceneBody(db, sceneId, save({ bodyMd: 'Late tab.' }));
-			expect(result).toEqual({ ok: false, missing: true });
+			expect(result).toEqual({ ok: false, missing: true, inTrash: true });
 			expect((await stored()).bodyMd).toBe(START);
+			expect(await kept()).toEqual([{ bodyMd: 'Late tab.', title: '' }]);
 		} finally {
 			await db.update(stories).set({ deletedAt: null }).where(eq(stories.id, storyId));
 		}
@@ -346,8 +348,9 @@ describe('saveSceneBody', () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		release();
 		await merge;
-		expect(await saving).toEqual({ ok: false, missing: true });
+		expect(await saving).toEqual({ ok: false, missing: true, inTrash: true });
 		expect((await stored()).bodyMd).toBe(START);
+		expect(await kept()).toEqual([{ bodyMd: 'Second tab.', title: '' }]);
 	});
 
 	it('skips the check for a save without fingerprints', async () => {
@@ -488,5 +491,14 @@ describe('saves stamp the database clock', () => {
 		const { updatedAt } = await stored();
 		expect(updatedAt.getTime()).toBeGreaterThanOrEqual(before.getTime());
 		expect(updatedAt.getTime()).toBeLessThanOrEqual(after.getTime());
+	});
+});
+
+describe('a save to a scene in the trash', () => {
+	it('keeps nothing for a save that changes nothing', async () => {
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		const idle = await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: START }));
+		expect(idle).toEqual({ ok: false, missing: true, inTrash: true });
+		expect(await kept()).toEqual([]);
 	});
 });
