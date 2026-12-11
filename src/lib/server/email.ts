@@ -126,6 +126,18 @@ export function providerLinkFailedEmail(to: string, providerName: string): Email
 	};
 }
 
+export function totpLockedEmail(to: string): EmailMessage {
+	return {
+		to,
+		subject: 'Too many wrong two-factor codes on your account',
+		text: [
+			'Someone entered your Codex password, then the wrong two-factor code too many times. Code entry on your account is paused for a while, and each further run of wrong codes pauses it for longer.',
+			'',
+			'If this was not you, someone has your password: reset it now from the sign-in page, which also lifts the pause. You can still sign in with a recovery code.'
+		].join('\n')
+	};
+}
+
 export function signInLinkEmail(to: string, link: string, minutes: number): EmailMessage {
 	return {
 		to,

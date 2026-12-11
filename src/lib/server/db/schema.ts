@@ -1672,6 +1672,13 @@ export const userTotp = pgTable('user_totp', {
 	// challenge cookie cannot be replayed and a new password step invalidates
 	// any earlier one.
 	challenge: text('challenge'),
+	// Wrong codes on the current challenge; it dies at
+	// TOTP_CHALLENGE_ATTEMPT_LIMIT, so the password must be entered again.
+	challengeFailures: integer('challenge_failures').notNull().default(0),
+	// Wrong sign-in codes since the last right one. Every TOTP_LOCK_THRESHOLD of
+	// them locks code entry until locked_until, for longer each time.
+	failedCodes: integer('failed_codes').notNull().default(0),
+	lockedUntil: timestamp('locked_until', { withTimezone: true }),
 	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 });
 

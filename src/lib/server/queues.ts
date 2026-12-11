@@ -16,8 +16,17 @@ export const EMAIL_QUEUE = 'send-email';
 export const EMAIL_DEAD_LETTER_QUEUE = 'send-email-dead-letter';
 export const EXPORT_ARTIFACTS_QUEUE = 'export-artifacts';
 export const USER_EXPORT_QUEUE = 'user-export';
-export const NOTIFICATION_DIGEST_QUEUE = 'notification-digest';
-export const REVIEWER_DIGEST_QUEUE = 'reviewer-digest';
+// The digest queues are short: one waiting job per singletonKey (the
+// recipient), so a burst of notifications queues one digest, not one each.
+// Under the default policy the key did nothing, and a policy cannot change
+// after the queue exists, hence the new names (#2523).
+export const DIGEST_QUEUE_OPTIONS = { policy: 'short' } as const;
+export const NOTIFICATION_DIGEST_QUEUE = 'notification-digest-v2';
+export const REVIEWER_DIGEST_QUEUE = 'reviewer-digest-v2';
+// LEGACY, remove in a later release: the default-policy digest queues, still
+// worked so digests queued before the upgrade go out.
+export const LEGACY_NOTIFICATION_DIGEST_QUEUE = 'notification-digest';
+export const LEGACY_REVIEWER_DIGEST_QUEUE = 'reviewer-digest';
 export const PURGE_ACCOUNTS_QUEUE = 'purge-accounts';
 export const PURGE_UNIVERSES_QUEUE = 'purge-universes';
 // Removes bucket objects whose rows were deleted longer ago than the backup

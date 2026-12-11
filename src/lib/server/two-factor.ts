@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { totpRecoveryCodes, userTotp } from './db/schema';
 import { decryptSecret, encryptSecret, signToken, verifyToken } from './crypto';
@@ -25,6 +25,19 @@ export const TOTP_CHALLENGE_COOKIE = 'totp_challenge';
 // infeasible. Shared by every place a sign-in asks for the code.
 export const TOTP_CODE_LIMIT = 10;
 export const TOTP_CODE_WINDOW_MS = 5 * 60 * 1000;
+// Codes per address at the code prompt, so one host cannot spread guesses
+// over many accounts.
+export const TOTP_IP_LIMIT = 30;
+
+// The persistent guard (#2522), on the user_totp row so restarts do not reset
+// it. Wrong codes a challenge takes before it dies (the password is asked
+// again), and wrong codes in a row that lock code entry. Each lock lasts twice
+// the one before, from TOTP_LOCK_BASE_MS up to TOTP_LOCK_MAX_MS, until a right
+// code or a password reset clears the count.
+export const TOTP_CHALLENGE_ATTEMPT_LIMIT = 5;
+export const TOTP_LOCK_THRESHOLD = 10;
+const TOTP_LOCK_BASE_MS = 15 * 60 * 1000;
+const TOTP_LOCK_MAX_MS = 24 * 60 * 60 * 1000;
 
 export type TotpStatus = 'off' | 'pending' | 'on';
 
@@ -218,7 +231,10 @@ export async function disableTotp(db: Database, userId: string): Promise<void> {
 // cannot be replayed).
 export async function issueTotpChallenge(db: Database, userId: string): Promise<string> {
 	const nonce = randomBytes(18).toString('base64url');
-	await db.update(userTotp).set({ challenge: nonce }).where(eq(userTotp.userId, userId));
+	await db
+		.update(userTotp)
+		.set({ challenge: nonce, challengeFailures: 0 })
+		.where(eq(userTotp.userId, userId));
 	return signToken(`${userId}.${Date.now() + CHALLENGE_TTL_MS}.${nonce}`);
 }
 
@@ -258,18 +274,112 @@ export async function consumeTotpChallenge(
 	return row?.userId ?? null;
 }
 
-// Validates the challenge cookie without spending it, so the caller can reject
-// a stale or replayed cookie before consuming a single-use recovery code. The
-// real consume still happens after the code is verified.
-export async function peekTotpChallenge(
+export type SignInCodeResult =
+	| { status: 'right' }
+	// lockedNow: this miss locked code entry (tell the owner). challengeSpent:
+	// the challenge took its last miss, so the password must be entered again.
+	| { status: 'wrong'; lockedNow: boolean; challengeSpent: boolean }
+	| { status: 'locked'; until: Date }
+	// The challenge cookie is invalid, spent, superseded or out of misses.
+	| { status: 'expired' };
+
+// Checks a code at sign-in under the persistent guard, for every sign-in that
+// asks for one (the code prompt and the provider link confirm step). The miss
+// is counted before the code is checked, in one conditional update, so
+// parallel posts cannot get past the caps; a right code clears the count. With
+// a challenge token the miss also counts against that challenge. A recovery
+// code is still tried while locked: it cannot be guessed, and it lets the
+// owner in while someone holding the password keeps the account locked.
+export async function checkSignInCode(
 	db: Database,
-	token: string | undefined
-): Promise<string | null> {
-	const parsed = parseTotpChallenge(token);
-	if (!parsed) return null;
-	const [row] = await db
-		.select({ userId: userTotp.userId })
-		.from(userTotp)
-		.where(and(eq(userTotp.userId, parsed.userId), eq(userTotp.challenge, parsed.nonce)));
-	return row?.userId ?? null;
+	userId: string,
+	code: string,
+	opts: { recovery?: boolean; challenge?: string | undefined } = {}
+): Promise<SignInCodeResult> {
+	let nonce: string | undefined;
+	if ('challenge' in opts) {
+		const parsed = parseTotpChallenge(opts.challenge);
+		if (!parsed || parsed.userId !== userId) return { status: 'expired' };
+		nonce = parsed.nonce;
+	}
+	const failed = sql`(${userTotp.failedCodes} + 1)`;
+	const threshold = sql.raw(String(TOTP_LOCK_THRESHOLD));
+	const mine = and(
+		eq(userTotp.userId, userId),
+		isNotNull(userTotp.confirmedAt),
+		nonce ? eq(userTotp.challenge, nonce) : undefined,
+		nonce ? lt(userTotp.challengeFailures, TOTP_CHALLENGE_ATTEMPT_LIMIT) : undefined
+	);
+	const counts = {
+		failedCodes: userTotp.failedCodes,
+		challengeFailures: userTotp.challengeFailures
+	};
+	let [claimed] = await db
+		.update(userTotp)
+		.set({
+			failedCodes: failed,
+			challengeFailures: nonce ? sql`${userTotp.challengeFailures} + 1` : undefined,
+			lockedUntil: sql`case when ${failed} % ${threshold} = 0
+				then now() + least(
+					${sql.raw(String(TOTP_LOCK_BASE_MS))} * power(2, least(${failed} / ${threshold} - 1, 10)),
+					${sql.raw(String(TOTP_LOCK_MAX_MS))}
+				) * interval '1 millisecond'
+				else ${userTotp.lockedUntil} end`
+		})
+		.where(and(mine, or(isNull(userTotp.lockedUntil), lte(userTotp.lockedUntil, sql`now()`))))
+		.returning(counts);
+	let duringLock = false;
+	if (!claimed && opts.recovery) {
+		// Locked: a recovery miss counts only against the challenge, so it can
+		// neither stretch the lock nor mail the owner again.
+		[claimed] = await db
+			.update(userTotp)
+			.set({ challengeFailures: sql`${userTotp.challengeFailures} + 1` })
+			.where(and(mine, sql`${userTotp.lockedUntil} > now()`))
+			.returning(counts);
+		duringLock = true;
+	}
+	if (!claimed) {
+		const [row] = await db
+			.select({ lockedUntil: userTotp.lockedUntil })
+			.from(userTotp)
+			.where(eq(userTotp.userId, userId));
+		if (!opts.recovery && row?.lockedUntil && row.lockedUntil > new Date()) {
+			return { status: 'locked', until: row.lockedUntil };
+		}
+		return nonce
+			? { status: 'expired' }
+			: { status: 'wrong', lockedNow: false, challengeSpent: false };
+	}
+
+	const ok = opts.recovery
+		? await consumeRecoveryCode(db, userId, code)
+		: await verifyUserTotp(db, userId, code);
+	if (ok) {
+		await db
+			.update(userTotp)
+			.set({ failedCodes: 0, lockedUntil: null })
+			.where(eq(userTotp.userId, userId));
+		return { status: 'right' };
+	}
+	const lockedNow = !duringLock && claimed.failedCodes % TOTP_LOCK_THRESHOLD === 0;
+	const challengeSpent =
+		Boolean(nonce) && (lockedNow || claimed.challengeFailures >= TOTP_CHALLENGE_ATTEMPT_LIMIT);
+	if (challengeSpent) {
+		await db
+			.update(userTotp)
+			.set({ challenge: null })
+			.where(and(eq(userTotp.userId, userId), eq(userTotp.challenge, nonce!)));
+	}
+	return { status: 'wrong', lockedNow, challengeSpent };
+}
+
+// A password reset is the owner taking the account back, so it lifts any
+// code lock someone holding the old password ran up and kills their live
+// challenge.
+export async function clearTotpLock(db: Database, userId: string): Promise<void> {
+	await db
+		.update(userTotp)
+		.set({ failedCodes: 0, lockedUntil: null, challenge: null, challengeFailures: 0 })
+		.where(eq(userTotp.userId, userId));
 }

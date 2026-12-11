@@ -1,5 +1,5 @@
 {
-	"id": "7ccb774b-125a-45af-a2a4-3e88dd3f554b",
+	"id": "1a0febd2-e2c6-45ea-8878-abff1fdc919a",
 	"prevId": "f59157fd-8a01-4d2a-acaf-4db1e15c4ed8",
 	"version": "7",
 	"dialect": "postgresql",
@@ -5422,18 +5422,6 @@
 					"primaryKey": false,
 					"notNull": false
 				},
-				"save_source": {
-					"name": "save_source",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": false
-				},
-				"save_seq": {
-					"name": "save_seq",
-					"type": "integer",
-					"primaryKey": false,
-					"notNull": false
-				},
 				"created_at": {
 					"name": "created_at",
 					"type": "timestamp with time zone",
@@ -9166,6 +9154,26 @@
 				"challenge": {
 					"name": "challenge",
 					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"challenge_failures": {
+					"name": "challenge_failures",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"default": 0
+				},
+				"failed_codes": {
+					"name": "failed_codes",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"default": 0
+				},
+				"locked_until": {
+					"name": "locked_until",
+					"type": "timestamp with time zone",
 					"primaryKey": false,
 					"notNull": false
 				},
