@@ -47,6 +47,7 @@ import {
 	scheduleAccountDeletion
 } from '../../src/lib/server/account-deletion';
 import { setUserSuspended } from '../../src/lib/server/admin';
+import { requestExport, runUserExport } from '../../src/lib/server/user-exports';
 import { issueToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { createSession, validateSession, type Database } from '../../src/lib/server/auth';
@@ -519,6 +520,62 @@ describe('purgeAccount and an upload it waited for', () => {
 			await purge;
 			expect(removedKeys).toContain(`late-${owner}`);
 			expect(await db.select().from(users).where(eq(users.id, owner))).toHaveLength(0);
+		} finally {
+			await holder.query('rollback').catch(() => {});
+			holder.release();
+			probe.release();
+		}
+	});
+});
+
+describe('purgeAccount and an export build it races', () => {
+	// The build stores its archive while the purge runs. Its final update must
+	// wait on the purge and then find no row, so the archive gets queued rather
+	// than left in the bucket with the row cascaded away.
+	it('queues the archive of a build that finishes mid-purge', async () => {
+		const owner = await makeUser('late-export@example.com');
+		await createSession(db, owner);
+		const requested = await requestExport(db, owner, { scope: 'account', format: 'zip' });
+		const exportId = (requested as { ok: true; id: string }).id;
+		let uploading!: () => void;
+		const uploadStarted = new Promise<void>((resolve) => (uploading = resolve));
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		const gatedStore = {
+			async upload(_key: string, body: AsyncIterable<unknown>) {
+				uploading();
+				await gate;
+				for await (const chunk of body) void chunk;
+			}
+		} as unknown as AssetObjectStore;
+		const lockWaiters = async () =>
+			(
+				await probe.query(
+					`select count(*)::int as n from pg_stat_activity
+					 where datname = current_database() and wait_event_type = 'Lock'`
+				)
+			).rows[0].n as number;
+		const holder = await pool.connect();
+		const probe = await pool.connect();
+		try {
+			const build = runUserExport(db, exportId, gatedStore);
+			await uploadStarted;
+			// Holds the purge after it has dropped the export rows.
+			await holder.query('begin');
+			await holder.query('select id from sessions where user_id = $1 for update', [owner]);
+			const purge = purgeAccount(db, owner, null);
+			for (let i = 0; i < 200 && (await lockWaiters()) < 1; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			release();
+			for (let i = 0; i < 200 && (await lockWaiters()) < 2; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			await holder.query('commit');
+			await purge;
+			expect(await build).toMatchObject({ ok: false });
+			const queued = await db.select().from(pendingObjectDeletions);
+			expect(queued.map((row) => row.storageKey)).toContain(`exports/${owner}/${exportId}.zip`);
 		} finally {
 			await holder.query('rollback').catch(() => {});
 			holder.release();

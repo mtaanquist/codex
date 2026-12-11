@@ -1,7 +1,7 @@
 import type { NoteListItem } from '#lib/wire-types';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { Database } from './auth';
-import { notes, revisions } from './db/schema';
+import { notes, revisions, scenes } from './db/schema';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions';
 import { BY_WRITER, recordActivityEvent } from './activity-events';
 import { deleteRefusedEdits, recordRefusedEdit } from './refused-edits';
@@ -124,20 +124,31 @@ export async function createStoryNote(
 	return row.id;
 }
 
-/** Creates a blank story note attached to one scene and returns its id. The
- * caller checks story ownership and that the scene belongs to the story. */
+/** Creates a blank story note attached to one scene and returns its id, or
+ * null when the scene is in the trash. The caller checks story ownership and
+ * that the scene belongs to the story. */
 export async function createSceneNote(
 	db: Database,
 	userId: string,
 	universeId: string,
 	storyId: string,
 	sceneId: string
-): Promise<string> {
-	const [row] = await db
-		.insert(notes)
-		.values({ ownerId: userId, universeId, storyId, sceneId })
-		.returning({ id: notes.id });
-	return row.id;
+): Promise<string | null> {
+	return db.transaction(async (tx) => {
+		// For share: conflicts with trashScene's update, so a trash cannot land
+		// between this check and the insert.
+		const [live] = await tx
+			.select({ id: scenes.id })
+			.from(scenes)
+			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)))
+			.for('share');
+		if (!live) return null;
+		const [row] = await tx
+			.insert(notes)
+			.values({ ownerId: userId, universeId, storyId, sceneId })
+			.returning({ id: notes.id });
+		return row.id;
+	});
 }
 
 export type NoteSave = {

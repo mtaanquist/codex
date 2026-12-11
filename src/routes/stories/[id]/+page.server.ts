@@ -287,19 +287,19 @@ export const actions: Actions = {
 			return fail(400, { scope: 'scene-note', message: 'Could not add a note to that scene.' });
 		}
 		const [scene] = await db
-			.select({ id: scenes.id, deletedAt: scenes.deletedAt })
+			.select({ id: scenes.id })
 			.from(scenes)
 			.where(and(eq(scenes.id, sceneId), eq(scenes.storyId, story.id)));
 		if (!scene) {
 			return fail(400, { scope: 'scene-note', message: 'Could not add a note to that scene.' });
 		}
-		if (scene.deletedAt) {
+		const noteId = await createSceneNote(db, locals.user!.id, universe.id, story.id, sceneId);
+		if (!noteId) {
 			return fail(409, {
 				scope: 'scene-note',
 				message: 'That scene is in the trash. Restore it to add a note to it.'
 			});
 		}
-		const noteId = await createSceneNote(db, locals.user!.id, universe.id, story.id, sceneId);
 		redirect(303, `/stories/${story.slug}/notes?note=${noteId}`);
 	},
 	muteAssistant: async ({ params, locals }) => {

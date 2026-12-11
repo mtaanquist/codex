@@ -146,10 +146,12 @@ export async function purgeAccount(
 				.innerJoin(publications, eq(exportArtifacts.publicationId, publications.id))
 				.where(eq(publications.ownerId, userId));
 			// Deleted here rather than by the user cascade, so the rows are locked
-			// before their keys are queued, in the order dropExports takes.
+			// before their keys are queued, in the order dropExports takes. Pending
+			// builds too: one finishing meanwhile then updates no row and queues
+			// its own archive.
 			const userExportRows = await tx
 				.delete(userExports)
-				.where(and(eq(userExports.ownerId, userId), isNotNull(userExports.storageKey)))
+				.where(eq(userExports.ownerId, userId))
 				.returning({ storageKey: userExports.storageKey });
 			const keys = [
 				...assetRows.map((row) => row.storageKey),

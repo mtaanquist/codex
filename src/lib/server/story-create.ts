@@ -17,6 +17,14 @@ export async function createStoryInUniverse(
 ) {
 	const create = (slug: string) =>
 		db.transaction(async (tx) => {
+			// For share: conflicts with trashUniverse's update, so a trash cannot
+			// land between this check and the insert.
+			const [live] = await tx
+				.select({ id: universes.id })
+				.from(universes)
+				.where(and(eq(universes.id, universeId), isNull(universes.deletedAt)))
+				.for('share');
+			if (!live) throw new Error('universe is in the trash');
 			await holdStoryQuota(tx, ownerId, universeId);
 			const [story] = await tx
 				.insert(stories)
