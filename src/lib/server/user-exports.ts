@@ -137,6 +137,22 @@ export async function failStaleExports(db: Database, ownerId?: string): Promise<
 	return failed.length;
 }
 
+// An uploaded archive no row points at: queued for the sweep, or removed now
+// when the queue cannot take it, or its key logged when that fails too.
+async function discardArchive(
+	db: Database,
+	store: AssetObjectStore,
+	archive: { storageKey: string; ownerId: string }
+): Promise<void> {
+	const key = archive.storageKey;
+	await queueObjectRemovals(db, [archive]).catch(async (error) => {
+		logEvent('error', 'export.queue_failed', { key, ...errorFields(error) });
+		await store.remove(key).catch((removeError) => {
+			logEvent('error', 'export.orphaned', { key, ...errorFields(removeError) });
+		});
+	});
+}
+
 // Builds the requested export and stores it in the bucket, run by the worker.
 // Returns the owner id on success so the caller can notify them. A null store
 // (asset storage not configured) fails the row rather than leaving it pending.
@@ -154,6 +170,7 @@ export async function runUserExport(
 		return { ok: false, reason };
 	}
 
+	let uploaded: { storageKey: string; ownerId: string } | null = null;
 	try {
 		const loadAssets = bucketAssetLoader(db, row.ownerId);
 		let built: ZipArchive;
@@ -197,6 +214,7 @@ export async function runUserExport(
 		const contentType = CONTENT_TYPE[row.format];
 		const storageKey = `exports/${row.ownerId}/${row.id}.${row.format}`;
 		const byteSize = await uploadZip(store, storageKey, built.entries, contentType);
+		uploaded = { storageKey, ownerId: row.ownerId };
 		const updated = await db
 			.update(userExports)
 			.set({
@@ -213,19 +231,14 @@ export async function runUserExport(
 		// The row was dropped (pruned, or its account purged) while the build ran:
 		// nothing points at the archive, so it goes with the next sweep.
 		if (updated.length === 0) {
-			// Not left to the catch below, which updates the dropped row and would
-			// orphan the archive: removed now instead, or its key logged.
-			await queueObjectRemovals(db, [{ storageKey, ownerId: row.ownerId }]).catch(async (error) => {
-				logEvent('error', 'export.queue_failed', { key: storageKey, ...errorFields(error) });
-				await store.remove(storageKey).catch((removeError) => {
-					logEvent('error', 'export.orphaned', { key: storageKey, ...errorFields(removeError) });
-				});
-			});
+			await discardArchive(db, store, uploaded);
 			return { ok: false, reason: 'export removed during build' };
 		}
 		return { ok: true, ownerId: row.ownerId };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
+		// The row never came to point at an uploaded archive.
+		if (uploaded && store) await discardArchive(db, store, uploaded);
 		await db
 			.update(userExports)
 			.set({ status: 'failed', error: reason })

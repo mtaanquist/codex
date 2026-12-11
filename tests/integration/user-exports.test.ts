@@ -224,6 +224,60 @@ describe('runUserExport', () => {
 		expect(row.status).toBe('failed');
 		expect(row.error).toBeTruthy();
 	});
+	it('removes the archive of a dropped build at once when it cannot be queued', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		const droppedMidRun: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				await db.delete(userExports).where(eq(userExports.id, id));
+				await store.upload(key, body, contentType);
+			}
+		};
+		await pool.query(`
+			create function refuse_queue() returns trigger language plpgsql as $$
+			begin raise exception 'queue down'; end $$`);
+		await pool.query(
+			'create trigger refuse_queue before insert on pending_object_deletions for each row execute function refuse_queue()'
+		);
+		try {
+			expect(await runUserExport(db, id, droppedMidRun)).toMatchObject({
+				ok: false,
+				reason: 'export removed during build'
+			});
+		} finally {
+			await pool.query('drop trigger refuse_queue on pending_object_deletions');
+			await pool.query('drop function refuse_queue()');
+		}
+		expect(objects.size).toBe(0);
+	});
+
+	it('queues the archive when the row cannot be marked ready', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		await pool.query(`
+			create function refuse_ready() returns trigger language plpgsql as $$
+			begin
+				if new.status = 'ready' then raise exception 'database gone'; end if;
+				return new;
+			end $$`);
+		await pool.query(
+			'create trigger refuse_ready before update on user_exports for each row execute function refuse_ready()'
+		);
+		try {
+			expect(await runUserExport(db, id, store)).toMatchObject({ ok: false });
+		} finally {
+			await pool.query('drop trigger refuse_ready on user_exports');
+			await pool.query('drop function refuse_ready()');
+		}
+		const [key] = objects.keys();
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => row.storageKey)).toEqual([key]);
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		expect(row).toMatchObject({ status: 'failed', storageKey: null });
+	});
 });
 
 describe('runUserExport when the upload fails partway', () => {
@@ -322,35 +376,6 @@ describe('failStaleExports', () => {
 		const [key] = objects.keys();
 		const queued = await db.select().from(pendingObjectDeletions);
 		expect(queued.map((row) => [row.storageKey, row.ownerId])).toEqual([[key, ownerId]]);
-	});
-
-	it('removes the archive of a dropped build at once when it cannot be queued', async () => {
-		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
-		const id = (requested as { ok: true; id: string }).id;
-		const { store, objects } = memoryStore();
-		const droppedMidRun: AssetObjectStore = {
-			...store,
-			async upload(key, body, contentType) {
-				await db.delete(userExports).where(eq(userExports.id, id));
-				await store.upload(key, body, contentType);
-			}
-		};
-		await pool.query(`
-			create function refuse_queue() returns trigger language plpgsql as $$
-			begin raise exception 'queue down'; end $$`);
-		await pool.query(
-			'create trigger refuse_queue before insert on pending_object_deletions for each row execute function refuse_queue()'
-		);
-		try {
-			expect(await runUserExport(db, id, droppedMidRun)).toMatchObject({
-				ok: false,
-				reason: 'export removed during build'
-			});
-		} finally {
-			await pool.query('drop trigger refuse_queue on pending_object_deletions');
-			await pool.query('drop function refuse_queue()');
-		}
-		expect(objects.size).toBe(0);
 	});
 });
 
