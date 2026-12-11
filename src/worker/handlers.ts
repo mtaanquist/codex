@@ -19,7 +19,11 @@ import {
 	reconcileMentions
 } from '../lib/server/mentions.ts';
 import { generateEditionArtifacts } from '../lib/server/export-artifacts.ts';
-import { pruneOwnerExports, runUserExport } from '../lib/server/user-exports.ts';
+import {
+	dropExpiredExports,
+	pruneOwnerExports,
+	runUserExport
+} from '../lib/server/user-exports.ts';
 import { effectiveBackupConfig, runBackup } from '../lib/server/backups.ts';
 import { sendEmail } from '../lib/server/email.ts';
 import { resolveEmailJob, type EmailJob } from '../lib/server/token-email.ts';
@@ -1667,8 +1671,11 @@ export function createHandlers(deps: WorkerDeps) {
 		},
 
 		// Bucket objects of deleted rows, once no kept backup can still point at
-		// them.
+		// them. Expired exports are queued first, so their archives go in this
+		// same run.
 		async sweepDeletedObjects() {
+			const expiredExports = await dropExpiredExports(db);
+			if (expiredExports > 0) logEvent('info', 'export.expired', { count: expiredExports });
 			const config = await effectiveAssetConfig(db);
 			if (!config) return;
 			const graceDays = objectDeletionGraceDays(await effectiveBackupConfig(db));

@@ -1,7 +1,6 @@
 import { and, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { errorFields, logEvent } from './log.ts';
-import type { AssetObjectStore } from './assets.ts';
+import { queueObjectRemovals, removeQueuedObjects, type AssetObjectStore } from './assets.ts';
 import {
 	assets,
 	assistantChatMessages,
@@ -98,10 +97,12 @@ export async function listAccountsDueForPurge(db: Database): Promise<string[]> {
 }
 
 // Hard-deletes an account and everything it owns, irreversibly. Every owned row
-// goes in one transaction in dependency order; the uploaded image objects,
-// including the queued files of images already deleted, are removed from the
-// bucket afterwards (best-effort - an orphaned object is swept
-// later, never a blocker). Used by the scheduled purge and by admin deletion.
+// goes in one transaction in dependency order. The same transaction queues
+// every bucket object of the account (images, edition and export files, saved
+// audio, and the queued files of images already deleted) as due at once; they
+// are removed right after the commit, and any that fails, or that a crash
+// leaves behind, is removed by the next object sweep. Used by the scheduled
+// purge and by admin deletion.
 // The scheduled purge passes requireSchedule so a cancellation racing the
 // worker aborts the purge; admin deletion is immediate and skips that check.
 export async function purgeAccount(
@@ -171,15 +172,16 @@ export async function purgeAccount(
 				.returning({ storageKey: sceneAudioChunks.storageKey });
 			keys.push(...audioRows.map((row) => row.storageKey));
 			// Files waiting out their delay in the queue (already deleted images and
-			// editions, and the audio just queued): they go now too. Left queued
-			// when there is no store to remove them from.
-			if (store) {
-				const queuedRows = await tx
-					.delete(pendingObjectDeletions)
-					.where(eq(pendingObjectDeletions.ownerId, userId))
-					.returning({ storageKey: pendingObjectDeletions.storageKey });
-				keys.push(...queuedRows.map((row) => row.storageKey));
-			}
+			// editions, and the audio just queued) go now too.
+			const queuedRows = await tx
+				.select({ storageKey: pendingObjectDeletions.storageKey })
+				.from(pendingObjectDeletions)
+				.where(eq(pendingObjectDeletions.ownerId, userId));
+			keys.push(...queuedRows.map((row) => row.storageKey));
+			await queueObjectRemovals(
+				tx,
+				keys.map((storageKey) => ({ storageKey, ownerId: userId }))
+			);
 
 			// Account-level assets (avatars) sit outside any universe.
 			await tx.delete(assets).where(eq(assets.ownerId, userId));
@@ -222,14 +224,7 @@ export async function purgeAccount(
 	}
 
 	// Only sweep the bucket if the account was actually purged (not cancelled
-	// by the locked re-check). Removed at once rather than deferred: this is
-	// the owner's erasure. A failure is logged so the operator can remove the
-	// object by hand.
-	if (purged && store) {
-		for (const key of purged) {
-			await store.remove(key).catch((error) => {
-				logEvent('error', 'purge.object_failed', { key, ...errorFields(error) });
-			});
-		}
-	}
+	// by the locked re-check). Removed at once rather than left to the sweep:
+	// this is the owner's erasure. A failure stays queued for the sweep.
+	if (purged && store) await removeQueuedObjects(db, store, purged, 'purge.object_failed');
 }
