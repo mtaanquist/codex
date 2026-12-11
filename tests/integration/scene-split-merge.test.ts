@@ -21,6 +21,7 @@ import {
 	splitScene
 } from '../../src/lib/server/scene-split-merge';
 import { recordRevision } from '../../src/lib/server/revisions';
+import { MAX_PROSE_CHARS } from '../../src/lib/server/validation';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -731,6 +732,22 @@ describe('mergeScenes', () => {
 		expect(markers).toHaveLength(1);
 		// An unanchored marker must not come out pinned at the merge seam.
 		expect(markers[0]).toMatchObject({ anchorStart: null, anchorEnd: null });
+	});
+
+	it('refuses a merge that would be too long to save, changing nothing', async () => {
+		const half = 'x'.repeat(MAX_PROSE_CHARS / 2);
+		const a = await makeScene(1, half);
+		const b = await makeScene(2, half);
+		expect(await mergeScenes(db, ownerId, storyId, [a.id, b.id])).toMatchObject({
+			ok: false,
+			code: 'invalid'
+		});
+		const live = await db
+			.select({ bodyMd: scenes.bodyMd })
+			.from(scenes)
+			.where(and(eq(scenes.storyId, storyId), isNull(scenes.deletedAt)));
+		expect(live).toEqual([{ bodyMd: half }, { bodyMd: half }]);
+		expect(await history(a.id)).toEqual([]);
 	});
 
 	it('refuses fewer than two scenes, foreign scenes, and cross-story mixes', async () => {

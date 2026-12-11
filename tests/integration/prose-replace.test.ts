@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
@@ -13,6 +13,8 @@ import {
 	users
 } from '../../src/lib/server/db/schema';
 import { countProseMatches, replaceProse } from '../../src/lib/server/prose-replace';
+import { runImport } from '../../src/lib/server/import-story';
+import { MAX_PROSE_CHARS } from '../../src/lib/server/validation';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -111,6 +113,27 @@ afterAll(async () => {
 	await pool.end();
 });
 
+// Waits until a statement in this database is blocked on a lock.
+async function waitForLockWait() {
+	for (let i = 0; i < 100; i++) {
+		const { rows } = await pool.query(
+			`select count(*)::int as n from pg_stat_activity
+			 where datname = current_database() and wait_event_type = 'Lock'`
+		);
+		if (rows[0].n >= 1) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error('nothing blocked');
+}
+
+async function history(sceneId: string) {
+	return await db
+		.select({ bodyMd: revisions.bodyMd, reason: revisions.reason, label: revisions.label })
+		.from(revisions)
+		.where(eq(revisions.entityId, sceneId))
+		.orderBy(asc(revisions.createdAt));
+}
+
 describe('countProseMatches', () => {
 	it('counts whole-word occurrences in live scenes of the universe only', async () => {
 		expect(await countProseMatches(db, universeId, 'Alice')).toEqual({
@@ -131,7 +154,7 @@ describe('countProseMatches', () => {
 describe('replaceProse', () => {
 	it('replaces, recounts words, moves markers, records a checkpoint, and stays in scope', async () => {
 		const result = await replaceProse(db, universeId, 'Alice', 'Maundy Vex');
-		expect(result).toEqual({ scenes: 1, occurrences: 2 });
+		expect(result).toEqual({ scenes: 1, occurrences: 2, tooLong: [] });
 
 		const [after] = await db.select().from(scenes).where(eq(scenes.id, hit));
 		expect(after.bodyMd).toBe("Maundy Vex rode to Alicester. Maundy Vex's horse tired.");
@@ -141,13 +164,11 @@ describe('replaceProse', () => {
 		const [marker] = await db.select().from(sceneMarkers).where(eq(sceneMarkers.id, markerId));
 		expect(after.bodyMd.slice(marker.anchorStart!, marker.anchorEnd!)).toBe('tired');
 
-		// One checkpoint revision carrying the sweep's label.
-		const revisionRows = await db.select().from(revisions).where(eq(revisions.entityId, hit));
-		expect(revisionRows).toHaveLength(1);
-		expect(revisionRows[0]).toMatchObject({
-			reason: 'checkpoint',
-			label: 'Renamed "Alice" to "Maundy Vex"'
-		});
+		// The text from before the sweep, then a checkpoint carrying its label.
+		expect(await history(hit)).toEqual([
+			{ bodyMd: "Alice rode to Alicester. Alice's horse tired.", reason: 'autosave', label: null },
+			{ bodyMd: after.bodyMd, reason: 'checkpoint', label: 'Renamed "Alice" to "Maundy Vex"' }
+		]);
 
 		// Untouched: the cold scene, the trashed scene, the other universe.
 		const [coldAfter] = await db.select().from(scenes).where(eq(scenes.id, cold));
@@ -173,11 +194,72 @@ describe('replaceProse', () => {
 
 		expect(await replaceProse(db, universeId, 'Mara', 'Jo')).toEqual({
 			scenes: 1,
-			occurrences: 2
+			occurrences: 2,
+			tooLong: []
 		});
 		const [after] = await db.select().from(scenes).where(eq(scenes.id, scene.id));
 		expect(after.bodyMd).toBe('Jo rode on.\nJo tired.');
 		const [moved] = await db.select().from(sceneMarkers).where(eq(sceneMarkers.id, marker.id));
 		expect(after.bodyMd.slice(moved.anchorStart!, moved.anchorEnd!)).toBe('tired');
+	});
+
+	it('keeps the original text of an imported scene in History', async () => {
+		// An import stores scenes with no revision at all.
+		const imported = await runImport(
+			db,
+			{ id: universeId, ownerId },
+			{
+				story: { title: 'Imported', author: null, brief: null, descriptionMd: '' },
+				chapters: [],
+				unfiled: [{ title: null, status: null, bodyMd: 'May sang. May left.' }],
+				notes: [],
+				assets: [],
+				problems: []
+			}
+		);
+		const [scene] = await db.select().from(scenes).where(eq(scenes.storyId, imported.storyId));
+		expect(await history(scene.id)).toEqual([]);
+
+		await replaceProse(db, universeId, 'May', 'June');
+		expect(await history(scene.id)).toEqual([
+			{ bodyMd: 'May sang. May left.', reason: 'autosave', label: null },
+			{ bodyMd: 'June sang. June left.', reason: 'checkpoint', label: 'Renamed "May" to "June"' }
+		]);
+	});
+
+	it('skips and reports a scene the sweep would take past the save limit', async () => {
+		const [story] = await db.select().from(stories).where(eq(stories.universeId, universeId));
+		const full = `Alice ${'x'.repeat(MAX_PROSE_CHARS - 6)}`;
+		const [big] = await db
+			.insert(scenes)
+			.values({ storyId: story.id, globalPosition: 6, title: 'Long', bodyMd: full })
+			.returning();
+
+		const result = await replaceProse(db, universeId, 'Alice', 'Alicia');
+		expect(result).toEqual({
+			scenes: 1,
+			occurrences: 2,
+			tooLong: [{ sceneId: big.id, title: 'Long' }]
+		});
+		const [after] = await db.select().from(scenes).where(eq(scenes.id, big.id));
+		expect(after.bodyMd).toBe(full);
+		expect(await history(big.id)).toEqual([]);
+	});
+
+	it('leaves a scene trashed while the sweep waits on it', async () => {
+		const holder = await pool.connect();
+		try {
+			await holder.query('begin');
+			await holder.query('select id from scenes where id = $1 for update', [hit]);
+			const sweeping = replaceProse(db, universeId, 'Alice', 'Alicia');
+			await waitForLockWait();
+			await holder.query('update scenes set deleted_at = now() where id = $1', [hit]);
+			await holder.query('commit');
+			expect(await sweeping).toEqual({ scenes: 0, occurrences: 0, tooLong: [] });
+		} finally {
+			holder.release();
+		}
+		const [after] = await db.select().from(scenes).where(eq(scenes.id, hit));
+		expect(after.bodyMd).toBe("Alice rode to Alicester. Alice's horse tired.");
 	});
 });

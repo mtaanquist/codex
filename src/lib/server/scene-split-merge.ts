@@ -4,6 +4,7 @@ import type { Database } from './auth.ts';
 import { dbNow } from './db-clock.ts';
 import { entityMentions, sceneMarkers, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
+import { MAX_PROSE_CHARS } from './validation.ts';
 import { BY_WRITER, recordActivityEvent, type EventActor } from './activity-events.ts';
 import { keepTimestamps, keepUpdatedAt, ownedScene } from './scene-access.ts';
 import { lockStoryScenes } from './row-locks.ts';
@@ -413,6 +414,13 @@ export async function mergeScenes(
 			merged = merged === '' ? part : `${merged}\n\n${part}`;
 			placed.push({ id: scene.id, shift: base - lead, lo: base, hi: base + part.length });
 		}
+		// Past the save limit, every later autosave of the merged scene would fail.
+		if (merged.length > MAX_PROSE_CHARS)
+			return {
+				ok: false as const,
+				code: 'invalid' as const,
+				reason: 'Together those scenes are too long to save as one. Merge fewer of them.'
+			};
 		// The target's markers in its trimmed trailing blank space stay on its
 		// own text rather than run into the next scene's. Moved first, before
 		// the other scenes' markers join it.
