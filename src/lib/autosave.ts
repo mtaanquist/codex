@@ -45,8 +45,9 @@ export type Autosave = {
 	schedule: () => void;
 	// Commits a pending edit now and resolves when every queued save landed.
 	flush: () => Promise<void>;
-	// Resolves once every page-hide save was answered or timed out, or after
-	// waitMs at most, whichever comes first.
+	// Resolves once every page-hide save was answered or timed out, or once
+	// waitMs passed since the first wait on the saves now out, whichever comes
+	// first; a second wait on the same saves does not start the clock again.
 	pageHideSettled: (waitMs: number) => Promise<void>;
 	// flush, held or not, and again for edits made while it was saving. True
 	// when nothing is left unsaved, or the last save was refused as a conflict
@@ -133,6 +134,10 @@ export function saveTimeoutMs(body: string): number {
 	return Math.min(SAVE_TIMEOUT_MS + body.length, SAVE_TIMEOUT_MAX_MS);
 }
 
+// How long a flush (split, merge, leaving) waits for a page-hide save still
+// on its way before counting it as unsaved.
+export const PAGE_HIDE_WAIT_MS = 5000;
+
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 60_000;
 
@@ -144,6 +149,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	// Page-hide saves still out; they count as unsaved until answered.
 	let pageHideSaves = 0;
 	let pageHideWait: Promise<void> = Promise.resolve();
+	// When waits on the page-hide saves now out give up (see pageHideSettled).
+	let pageHideDeadline: number | null = null;
 	let failures = 0;
 	let stopped = false;
 	let forcing = false;
@@ -197,8 +204,17 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			clearTimeout(timer);
 			timer = setTimeout(enqueue, options.debounceMs);
 		},
-		pageHideSettled: (waitMs) =>
-			Promise.race([pageHideWait, new Promise<void>((resolve) => setTimeout(resolve, waitMs))]),
+		pageHideSettled(waitMs) {
+			if (pageHideSaves === 0) return Promise.resolve();
+			pageHideDeadline ??= Date.now() + waitMs;
+			const left = pageHideDeadline - Date.now();
+			if (left <= 0) return Promise.resolve();
+			let waited: ReturnType<typeof setTimeout> | undefined;
+			const timeout = new Promise<void>((resolve) => {
+				waited = setTimeout(resolve, left);
+			});
+			return Promise.race([pageHideWait, timeout]).finally(() => clearTimeout(waited));
+		},
 		async flush() {
 			clearTimeout(timer);
 			if (dirty) enqueue();
@@ -242,7 +258,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 				if (answered) return false;
 				answered = true;
 				clearTimeout(giveUp);
-				pageHideSaves--;
+				if (--pageHideSaves === 0) pageHideDeadline = null;
 				settled();
 				return true;
 			};

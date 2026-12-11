@@ -218,9 +218,17 @@ describe('createAutosave', () => {
 		expect(settled).not.toHaveBeenCalled();
 		vi.advanceTimersByTime(1);
 		await tick();
+		await tick();
 		expect(settled).toHaveBeenCalledTimes(1);
 		// Still out, so it still counts as unsaved.
 		expect(autosave.hasUnsaved()).toBe(true);
+		// A second wait on the same save (flushEditors' second pass) does not
+		// start the clock again.
+		const again = vi.fn();
+		void autosave.pageHideSettled(5000).then(again);
+		await tick();
+		await tick();
+		expect(again).toHaveBeenCalledTimes(1);
 	});
 
 	it('reports a page-hide save that was answered', async () => {

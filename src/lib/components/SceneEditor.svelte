@@ -8,7 +8,7 @@
 	import { pausedExtension } from '#lib/editor-paused';
 	import type { ResolvedPathname } from '$app/types';
 	import { onMount } from 'svelte';
-	import { createAutosave } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS } from '#lib/autosave';
 	import {
 		createSceneSaver,
 		SCENE_IN_TRASH_NOTICE,
@@ -174,8 +174,6 @@
 	// Autosave fires on a pause, not on every keystroke; the revision history
 	// coalesces these so a burst of saves is one timeline entry.
 	const SAVE_DEBOUNCE_MS = 1500;
-	// How long a flush waits for a page-hide save still on its way.
-	const PAGE_HIDE_WAIT_MS = 5000;
 
 	// Swappable behaviour goes in compartments from day one, so mentions and
 	// autocomplete can be reconfigured at runtime in later phases.

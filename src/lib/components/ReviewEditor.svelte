@@ -26,7 +26,7 @@
 		setReviewMarksOn,
 		type ReviewMarksHandle
 	} from '#lib/editor-review-marks';
-	import { createAutosave, type NotSent, type SaveStatus } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS, type NotSent, type SaveStatus } from '#lib/autosave';
 	import {
 		createSceneSaver,
 		MAX_BASE_HASHES,
@@ -252,6 +252,8 @@
 	// an action that reads the stored text.
 	export async function flushSave(): Promise<void> {
 		await autosave.flush();
+		// Briefly, so the leave guard does not count a page-hide save lost.
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
 	}
 	export function isDirty(): boolean {
 		return autosave.hasUnsaved();
