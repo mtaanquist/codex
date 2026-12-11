@@ -1126,9 +1126,10 @@ in place yet.
   pause code entry for that account, from 15 minutes up to 24 hours as misses
   repeat, and email the owner. Someone who knows the password can keep an
   account paused this way. The owner can still sign in with a recovery code,
-  or reset the password, which lifts the pause. After earlier wrong codes, a
-  reset keeps the count: the next wrong code pauses entry again, for longer,
-  and a right code clears it. Without SMTP no email goes
+  or reset the password, which lifts the pause. On an account that has been
+  paused since its last right code, a reset keeps the count: the next wrong
+  code pauses entry again, for longer, and a right code clears it. Fewer wrong
+  codes than that are forgotten by a reset. Without SMTP no email goes
   out (the reset link is only in the worker log), so an admin can instead
   turn off two-factor for the account in Site admin's Accounts section, and
   the owner sets it up again.

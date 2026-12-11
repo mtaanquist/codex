@@ -133,7 +133,9 @@ export function totpLockedEmail(to: string): EmailMessage {
 		text: [
 			'Someone entered your Codex password, then the wrong two-factor code too many times. Code entry on your account is paused for a while, and each further run of wrong codes pauses it for longer.',
 			'',
-			'If this was not you, someone has your password: reset it now from the sign-in page, which also lifts the pause. You can still sign in with a recovery code.'
+			'If this was not you, someone has your password: reset it now from the sign-in page, which also lifts the pause. You can still sign in with a recovery code.',
+			'',
+			'Until the pause ends, connecting a sign-in provider to your account will not work either, since it asks for a code too. To get in now, sign in with your password on the sign-in page and choose a recovery code at the code step, or reset your password.'
 		].join('\n')
 	};
 }

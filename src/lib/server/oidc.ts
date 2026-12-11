@@ -1463,10 +1463,6 @@ export async function pendingLinkLive(
 	return Boolean(row);
 }
 
-// The link form takes no recovery code, so it points to the sign-in page for one.
-export const LINK_LOCKED_MESSAGE =
-	'Code entry is paused. Try again later, sign in with your password and a recovery code, or reset your password.';
-
 // Whether the answers on the confirm step are right. The code is only tried
 // once the password is right, so a wrong password spends no code. A right
 // password with the account's code budget (totp:<user id>, shared with the

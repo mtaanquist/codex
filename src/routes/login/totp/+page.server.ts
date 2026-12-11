@@ -11,7 +11,8 @@ import {
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
 	TOTP_IP_LIMIT,
-	TOTP_LOCKED_MESSAGE
+	TOTP_LOCKED_MESSAGE,
+	TOTP_LOCKED_NOW_MESSAGE
 } from '#lib/server/two-factor';
 import { users } from '#lib/server/db/schema';
 import { totpLockedEmail } from '#lib/server/email';
@@ -88,11 +89,13 @@ export const actions: Actions = {
 			if (result.challengeSpent) cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			return fail(400, {
 				recovery: useRecovery,
-				message: result.challengeSpent
-					? 'Too many wrong codes. Sign in again with your password.'
-					: useRecovery
-						? 'That recovery code is not valid or has been used.'
-						: 'That code is not right. Check your app and try again.'
+				message: result.lockedNow
+					? TOTP_LOCKED_NOW_MESSAGE
+					: result.challengeSpent
+						? 'Too many wrong codes. Sign in again with your password.'
+						: useRecovery
+							? 'That recovery code is not valid or has been used.'
+							: 'That code is not right. Check your app and try again.'
 			});
 		}
 

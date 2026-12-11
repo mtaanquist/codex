@@ -276,6 +276,9 @@ export async function consumeTotpChallenge(
 
 export const TOTP_LOCKED_MESSAGE =
 	'Too many wrong codes. Code entry is paused for this account; try again later, use a recovery code, or reset your password.';
+// For the miss that sets the lock, which also spends the challenge.
+export const TOTP_LOCKED_NOW_MESSAGE =
+	'Too many wrong codes. Code entry is paused for this account. Sign in again with your password and use a recovery code, try again later, or reset your password.';
 
 export type SignInCodeResult =
 	| { status: 'right' }
@@ -386,15 +389,16 @@ export async function checkSignInCode(
 }
 
 // A password reset is the owner taking the account back, so it lifts any
-// code lock and kills the live challenge. It keeps the escalation: after
-// earlier misses the next one locks again, for longer, so someone who also
-// holds the mailbox gets one guess per reset, not a fresh run of them.
+// code lock and kills the live challenge. An account that has been locked
+// keeps the escalation: the next miss locks again, for longer, so someone who
+// also holds the mailbox gets one guess per reset, not a fresh run of them.
+// Fewer misses than that are forgotten, so an owner's old typo costs nothing.
 export async function clearTotpLock(db: Database, userId: string): Promise<void> {
 	const threshold = sql.raw(String(TOTP_LOCK_THRESHOLD));
 	await db
 		.update(userTotp)
 		.set({
-			failedCodes: sql`case when ${userTotp.failedCodes} > 0
+			failedCodes: sql`case when ${userTotp.failedCodes} >= ${threshold}
 				then (${userTotp.failedCodes} / ${threshold} + 1) * ${threshold} - 1 else 0 end`,
 			lockedUntil: null,
 			challenge: null,

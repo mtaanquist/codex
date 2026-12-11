@@ -90,6 +90,16 @@ describe('resetPassword', () => {
 		]);
 	});
 
+	it('forgets wrong codes short of a lock, so an old typo costs nothing', async () => {
+		await pool.query(
+			`insert into user_totp (user_id, secret, confirmed_at, failed_codes) values ($1, 'x', now(), 3)`,
+			[userId]
+		);
+		expect((await resetPassword(db, await sentReset(), 'brand-new-password')).ok).toBe(true);
+		const { rows } = await pool.query('select failed_codes from user_totp');
+		expect(rows).toEqual([{ failed_codes: 0 }]);
+	});
+
 	it('sets the new password and revokes existing sessions', async () => {
 		await db
 			.insert(sessions)
