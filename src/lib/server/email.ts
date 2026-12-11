@@ -140,6 +140,18 @@ export function totpLockedEmail(to: string): EmailMessage {
 	};
 }
 
+export function totpWarningEmail(to: string): EmailMessage {
+	return {
+		to,
+		subject: 'Wrong two-factor codes on your account',
+		text: [
+			'Someone entered your Codex password correctly, then wrong two-factor codes several times.',
+			'',
+			'If this was you, there is nothing to do. If it was not, someone has your password: change it in Account > Security, or reset it from the sign-in page.'
+		].join('\n')
+	};
+}
+
 export function signInLinkEmail(to: string, link: string, minutes: number): EmailMessage {
 	return {
 		to,

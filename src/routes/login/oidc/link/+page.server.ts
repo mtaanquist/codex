@@ -4,7 +4,8 @@ import { db } from '#lib/server/db';
 import {
 	providerConnectedEmail,
 	providerLinkFailedEmail,
-	totpLockedEmail
+	totpLockedEmail,
+	totpWarningEmail
 } from '#lib/server/email';
 import { logEvent } from '#lib/server/log';
 import { emailAccountOwner } from '#lib/server/oidc-email';
@@ -133,7 +134,11 @@ export const actions: Actions = {
 			logEvent('warn', 'totp.locked', { userId, ip, via: 'oidc_link' });
 			await emailAccountOwner(userId, totpLockedEmail(pending.email));
 		}
-		if (answer === 'wrong' || answer === 'code_locked') {
+		if (answer === 'code_warned') {
+			logEvent('warn', 'totp.warned', { userId, ip, via: 'oidc_link' });
+			await emailAccountOwner(userId, totpWarningEmail(pending.email));
+		}
+		if (answer === 'wrong' || answer === 'code_locked' || answer === 'code_warned') {
 			logEvent('info', 'oidc.link_confirm_failed', {
 				reason: 'wrong_answer',
 				userId,

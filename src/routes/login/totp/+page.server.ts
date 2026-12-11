@@ -6,6 +6,7 @@ import { createSession, SESSION_COOKIE } from '#lib/server/auth';
 import {
 	checkSignInCode,
 	consumeTotpChallenge,
+	isTotpLocked,
 	readTotpChallenge,
 	TOTP_CHALLENGE_COOKIE,
 	TOTP_CODE_LIMIT,
@@ -15,7 +16,7 @@ import {
 	TOTP_LOCKED_NOW_MESSAGE
 } from '#lib/server/two-factor';
 import { users } from '#lib/server/db/schema';
-import { totpLockedEmail } from '#lib/server/email';
+import { totpLockedEmail, totpWarningEmail } from '#lib/server/email';
 import { emailAccountOwner } from '#lib/server/oidc-email';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
@@ -47,15 +48,27 @@ export const actions: Actions = {
 		}
 
 		const ip = getClientAddress();
-		if (
-			!rateLimit(`totp:ip:${ip}`, TOTP_IP_LIMIT, TOTP_CODE_WINDOW_MS).allowed ||
-			!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed
-		) {
+		const locked = () => {
+			logEvent('warn', 'totp.locked_out', { userId, ip });
+			return fail(429, { recovery: useRecovery, message: TOTP_LOCKED_MESSAGE });
+		};
+		const tooMany = () => {
 			logEvent('warn', 'totp.rate_limited', { userId, ip });
 			return fail(429, {
 				recovery: useRecovery,
 				message: 'Too many attempts. Wait a few minutes and try again.'
 			});
+		};
+		if (!rateLimit(`totp:ip:${ip}`, TOTP_IP_LIMIT, TOTP_CODE_WINDOW_MS).allowed) return tooMany();
+		// Recovery codes cannot be guessed and are the owner's way through a lock,
+		// so only six-digit codes spend the account's budget, and only when the
+		// lock lets them be tried; otherwise someone with the password could keep
+		// it empty and shut the owner's recovery code out.
+		if (!useRecovery) {
+			if (await isTotpLocked(db, userId)) return locked();
+			if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
+				return tooMany();
+			}
 		}
 
 		// Checks the challenge cookie before spending anything, so a stale or
@@ -69,22 +82,17 @@ export const actions: Actions = {
 			cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			redirect(303, '/login');
 		}
-		if (result.status === 'locked') {
-			logEvent('warn', 'totp.locked_out', { userId, ip });
-			return fail(429, {
-				recovery: useRecovery,
-				message: TOTP_LOCKED_MESSAGE
-			});
-		}
+		if (result.status === 'locked') return locked();
 		if (result.status === 'wrong') {
 			logEvent('info', 'totp.failed', { userId, ip, recovery: useRecovery });
-			if (result.lockedNow) {
-				logEvent('warn', 'totp.locked', { userId, ip });
+			if (result.lockedNow || result.warnNow) {
+				logEvent('warn', result.lockedNow ? 'totp.locked' : 'totp.warned', { userId, ip });
 				const [owner] = await db
 					.select({ email: users.email })
 					.from(users)
 					.where(eq(users.id, userId));
-				if (owner) await emailAccountOwner(userId, totpLockedEmail(owner.email));
+				const email = result.lockedNow ? totpLockedEmail : totpWarningEmail;
+				if (owner) await emailAccountOwner(userId, email(owner.email));
 			}
 			if (result.challengeSpent) cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			return fail(400, {

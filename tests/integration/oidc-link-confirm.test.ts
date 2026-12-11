@@ -50,7 +50,8 @@ const {
 	verifyUserTotp,
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
-	TOTP_LOCK_THRESHOLD
+	TOTP_LOCK_THRESHOLD,
+	TOTP_WARN_AT
 } = await import('../../src/lib/server/two-factor');
 const { rateLimit } = await import('#lib/server/rate-limit');
 const { LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS } = await import('#lib/server/sign-in');
@@ -496,6 +497,21 @@ describe('the code budget', () => {
 });
 
 describe('the code lock', () => {
+	it('warns the owner at the fifth wrong code', async () => {
+		process.env.SMTP_HOST = 'smtp.example.com';
+		const userId = await makeUser();
+		const secret = await withTwoFactor(userId);
+		await pool.query('update user_totp set failed_codes = $1 where user_id = $2', [
+			TOTP_WARN_AT - 1,
+			userId
+		]);
+		const { jar } = await signIn();
+		expect(await submit(jar, { password: PASSWORD, code: wrongCode(secret) })).toMatchObject({
+			status: 400
+		});
+		expect(emailsTo(/^Wrong two-factor codes/).map((m) => m.to)).toEqual(['writer@example.com']);
+	});
+
 	it('is set by wrong codes on the confirm step, emails the owner, then refuses the right code', async () => {
 		process.env.SMTP_HOST = 'smtp.example.com';
 		const userId = await makeUser();

@@ -36,8 +36,18 @@ export const TOTP_IP_LIMIT = 30;
 // code or a password reset clears the count.
 export const TOTP_CHALLENGE_ATTEMPT_LIMIT = 5;
 export const TOTP_LOCK_THRESHOLD = 10;
+// Misses in one stretch at which the owner is warned, so slow guessing that
+// never reaches a lock (it is forgotten after a quiet day) is not silent.
+export const TOTP_WARN_AT = 5;
 const TOTP_LOCK_BASE_MS = 15 * 60 * 1000;
 const TOTP_LOCK_MAX_MS = 24 * 60 * 60 * 1000;
+// Misses short of a lock are forgotten once the last one is older than
+// TOTP_FAILURE_MEMORY_MS, so an owner's old typos do not add up to a lock.
+// Once a lock has happened, the count and its escalation stay until
+// TOTP_LOCKED_MEMORY_MS passes with no miss, so waiting out the longest lock
+// does not buy a fresh run of guesses.
+export const TOTP_FAILURE_MEMORY_MS = 24 * 60 * 60 * 1000;
+export const TOTP_LOCKED_MEMORY_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type TotpStatus = 'off' | 'pending' | 'on';
 
@@ -280,11 +290,22 @@ export const TOTP_LOCKED_MESSAGE =
 export const TOTP_LOCKED_NOW_MESSAGE =
 	'Too many wrong codes. Code entry is paused for this account. Sign in again with your password and use a recovery code, try again later, or reset your password.';
 
+// Whether code entry is locked now. The code prompt asks first, so a code
+// refused for the lock does not spend the account's in-memory budget.
+export async function isTotpLocked(db: Database, userId: string): Promise<boolean> {
+	const [row] = await db
+		.select({ userId: userTotp.userId })
+		.from(userTotp)
+		.where(and(eq(userTotp.userId, userId), sql`${userTotp.lockedUntil} > now()`));
+	return Boolean(row);
+}
+
 export type SignInCodeResult =
 	| { status: 'right' }
-	// lockedNow: this miss locked code entry (tell the owner). challengeSpent:
-	// the challenge took its last miss, so the password must be entered again.
-	| { status: 'wrong'; lockedNow: boolean; challengeSpent: boolean }
+	// lockedNow: this miss locked code entry (tell the owner). warnNow: this
+	// miss reached TOTP_WARN_AT (warn the owner). challengeSpent: the challenge
+	// took its last miss, so the password must be entered again.
+	| { status: 'wrong'; lockedNow: boolean; warnNow: boolean; challengeSpent: boolean }
 	| { status: 'locked'; until: Date }
 	// The challenge cookie is invalid, spent, superseded or out of misses.
 	| { status: 'expired' };
@@ -293,7 +314,8 @@ export type SignInCodeResult =
 // asks for one (the code prompt and the provider link confirm step). The miss
 // is counted before the code is checked, in one conditional update, so
 // parallel posts cannot get past the caps; a right code clears the count. With
-// a challenge token the miss also counts against that challenge. A recovery
+// a challenge token the miss also counts against that challenge. Old misses
+// are forgotten (see TOTP_FAILURE_MEMORY_MS). A recovery
 // code is still tried while locked: it cannot be guessed, and it lets the
 // owner in while someone holding the password keeps the account locked.
 export async function checkSignInCode(
@@ -308,8 +330,13 @@ export async function checkSignInCode(
 		if (!parsed || parsed.userId !== userId) return { status: 'expired' };
 		nonce = parsed.nonce;
 	}
-	const failed = sql`(${userTotp.failedCodes} + 1)`;
 	const threshold = sql.raw(String(TOTP_LOCK_THRESHOLD));
+	const ago = (ms: number) => sql`now() - ${sql.raw(`interval '${ms} milliseconds'`)}`;
+	const failed = sql`(case
+		when ${userTotp.lastFailedAt} < ${ago(TOTP_LOCKED_MEMORY_MS)} then 0
+		when ${userTotp.failedCodes} < ${threshold}
+			and ${userTotp.lastFailedAt} < ${ago(TOTP_FAILURE_MEMORY_MS)} then 0
+		else ${userTotp.failedCodes} end + 1)`;
 	const mine = and(
 		eq(userTotp.userId, userId),
 		isNotNull(userTotp.confirmedAt),
@@ -325,6 +352,7 @@ export async function checkSignInCode(
 			.update(userTotp)
 			.set({
 				failedCodes: failed,
+				lastFailedAt: sql`now()`,
 				challengeFailures: nonce ? sql`${userTotp.challengeFailures} + 1` : undefined,
 				lockedUntil: sql`case when ${failed} % ${threshold} = 0
 				then now() + least(
@@ -363,7 +391,7 @@ export async function checkSignInCode(
 	if (!claimed) {
 		return nonce
 			? { status: 'expired' }
-			: { status: 'wrong', lockedNow: false, challengeSpent: false };
+			: { status: 'wrong', lockedNow: false, warnNow: false, challengeSpent: false };
 	}
 
 	const ok = opts.recovery
@@ -385,7 +413,8 @@ export async function checkSignInCode(
 			.set({ challenge: null })
 			.where(and(eq(userTotp.userId, userId), eq(userTotp.challenge, nonce!)));
 	}
-	return { status: 'wrong', lockedNow, challengeSpent };
+	const warnNow = !duringLock && claimed.failedCodes === TOTP_WARN_AT;
+	return { status: 'wrong', lockedNow, warnNow, challengeSpent };
 }
 
 // A password reset is the owner taking the account back, so it lifts any
