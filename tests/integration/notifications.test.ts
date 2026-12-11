@@ -30,6 +30,7 @@ import {
 	applyReviewerOptOut,
 	buildReviewerDigest,
 	buildUserDigest,
+	claimUserDigest,
 	markEmailed,
 	markReviewerNotified,
 	reviewerOptOutToken,
@@ -197,6 +198,37 @@ describe('buildUserDigest', () => {
 		await markEmailed(db, digest!.ids);
 		expect(await buildUserDigest(db, me.id, 'https://codex.test')).toBeNull();
 	});
+
+	it('hands the rows to one of two digest jobs running at once', async () => {
+		const me = await makeUser('me@example.com');
+		await db.insert(notifications).values({
+			userId: me.id,
+			kind: 'review_activity',
+			payload: { title: 'Maren commented on "Halden"' },
+			emailWanted: true
+		});
+		// Hold the row so both jobs are mid-claim at once, then let them go.
+		const holder = await pool.connect();
+		await holder.query('begin');
+		await holder.query('select 1 from notifications where user_id = $1 for update', [me.id]);
+		const claims = Promise.all([
+			claimUserDigest(db, me.id, 'https://codex.test'),
+			claimUserDigest(db, me.id, 'https://codex.test')
+		]);
+		await expect
+			.poll(async () => {
+				const { rows } = await pool.query(
+					`select count(*)::int as n from pg_stat_activity
+					 where datname = current_database() and wait_event_type = 'Lock'`
+				);
+				return rows[0].n;
+			})
+			.toBe(2);
+		await holder.query('commit');
+		holder.release();
+		expect((await claims).filter(Boolean)).toHaveLength(1);
+	});
+
 	it('leaves out review notes that were cleared before it went out', async () => {
 		const me = await makeUser('me@example.com');
 		const [universe] = await db

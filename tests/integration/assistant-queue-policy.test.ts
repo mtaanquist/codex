@@ -7,7 +7,9 @@ import {
 	ASSISTANT_QUEUE_OPTIONS,
 	ASSISTANT_REVIEW_QUEUE,
 	ASSISTANT_SUMMARIES_QUEUE,
-	NARRATION_QUEUE
+	NARRATION_QUEUE,
+	NOTIFICATION_DIGEST_QUEUE,
+	REVIEWER_DIGEST_QUEUE
 } from '../../src/lib/server/queues';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Database } from '../../src/lib/server/auth';
@@ -61,7 +63,9 @@ beforeAll(async () => {
 		ASSISTANT_REVIEW_QUEUE,
 		ASSISTANT_SUMMARIES_QUEUE,
 		ASSISTANT_DRAFT_QUEUE,
-		NARRATION_QUEUE
+		NARRATION_QUEUE,
+		NOTIFICATION_DIGEST_QUEUE,
+		REVIEWER_DIGEST_QUEUE
 	]) {
 		await boss.deleteQueue(queue);
 	}
@@ -74,7 +78,9 @@ afterAll(async () => {
 		ASSISTANT_REVIEW_QUEUE,
 		ASSISTANT_SUMMARIES_QUEUE,
 		ASSISTANT_DRAFT_QUEUE,
-		NARRATION_QUEUE
+		NARRATION_QUEUE,
+		NOTIFICATION_DIGEST_QUEUE,
+		REVIEWER_DIGEST_QUEUE
 	]) {
 		await boss.deleteQueue(queue);
 	}
@@ -279,5 +285,15 @@ describe('assistant queue policy', () => {
 		});
 		expect(await jobs.getAssistantJobState('narration', jobId)).toBe('failed');
 		await boss.deleteAllJobs(NARRATION_QUEUE);
+	});
+
+	it('holds one waiting digest per recipient', async () => {
+		await jobs.queueNotificationDigest('u1');
+		await jobs.queueNotificationDigest('u1');
+		await jobs.queueNotificationDigest('u2');
+		expect(await unfinished(NOTIFICATION_DIGEST_QUEUE)).toBe(2);
+		await jobs.queueReviewerDigest('r1');
+		await jobs.queueReviewerDigest('r1');
+		expect(await unfinished(REVIEWER_DIGEST_QUEUE)).toBe(1);
 	});
 });

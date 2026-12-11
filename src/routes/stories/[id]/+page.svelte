@@ -56,7 +56,7 @@
 	import SidebarSearch from '#lib/components/SidebarSearch.svelte';
 	import AppBar from '#lib/components/AppBar.svelte';
 	import { storyPath as storyCrumbs, LEFT_PANE_LABEL, RIGHT_PANE_LABEL } from '#lib/chrome';
-	import type { PageData } from './$types';
+	import type { ActionData, PageData } from './$types';
 	import ModeSwitcher from '#lib/components/ModeSwitcher.svelte';
 	import { apiErrorMessage } from '#lib/format';
 	import { createPlaceTracker } from '#lib/last-place';
@@ -65,7 +65,7 @@
 		toggleNonPrintingMarks
 	} from '#lib/editor-view';
 
-	let { data }: { data: PageData } = $props();
+	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const chapterNames = $derived(chapterLabels(data.chapters, data.scenes));
 
 	// The platform's modifier labels for shortcut hints; SSR says Ctrl/Alt.
@@ -1360,6 +1360,9 @@
 											New note on this scene
 										</button>
 									</form>
+									{#if form?.scope === 'scene-note'}
+										<p class="form-error" role="alert">{form.message}</p>
+									{/if}
 								{:else}
 									<form method="POST" action="{notesPath}?/createNote">
 										<button class="btn btn-sm btn-secondary" type="submit">New note</button>

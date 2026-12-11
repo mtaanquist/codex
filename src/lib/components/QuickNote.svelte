@@ -4,6 +4,7 @@
 	import { refreshAll } from '$app/navigation';
 	import { modLabel } from '#lib/keys';
 	import { quickNote, openQuickNote, closeQuickNote } from '#lib/quick-note.svelte';
+	import { apiErrorMessage } from '#lib/format';
 
 	// The quick-note jot: a small card floating over the editor, opened with
 	// Ctrl/Cmd+Alt+N or from the command palette, that saves a thought to the
@@ -68,7 +69,7 @@
 				body: JSON.stringify({ storyId, sceneId, title, bodyMd })
 			});
 			if (!response.ok) {
-				message = 'Could not save the note. Try again.';
+				message = await apiErrorMessage(response, 'Could not save the note. Try again.');
 				return;
 			}
 			const data = (await response.json()) as { href: ResolvedPathname };

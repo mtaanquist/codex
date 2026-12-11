@@ -26,8 +26,7 @@ import { resolveEmailJob, type EmailJob } from '../lib/server/token-email.ts';
 import { errorFields, logEvent, redactEmail } from '../lib/server/log.ts';
 import {
 	buildReviewerDigest,
-	buildUserDigest,
-	markEmailed,
+	claimUserDigest,
 	markReviewerNotified
 } from '../lib/server/notification-digest.ts';
 import { listAccountsDueForPurge, purgeAccount } from '../lib/server/account-deletion.ts';
@@ -1600,14 +1599,13 @@ export function createHandlers(deps: WorkerDeps) {
 		// arrived since the last one.
 		async notificationDigest(jobs: Job<{ userId: string }>[]) {
 			for (const job of jobs) {
-				const digest = await buildUserDigest(db, job.data.userId, origin);
-				if (!digest) continue;
-				// Mark the rows emailed before sending: a job retry after a crash then
-				// finds nothing to send rather than mailing the digest twice. The cost
-				// is that a hard send failure drops one digest, which the next
+				// The rows are marked emailed before sending: a job retry after a crash
+				// then finds nothing to send rather than mailing the digest twice. The
+				// cost is that a hard send failure drops one digest, which the next
 				// notification re-forms; an un-recallable duplicate is the worse
 				// outcome.
-				await markEmailed(db, digest.ids);
+				const digest = await claimUserDigest(db, job.data.userId, origin);
+				if (!digest) continue;
 				await services.sendEmail(db, digest.email);
 				logEvent('info', 'notify.digest', { userId: job.data.userId, count: digest.ids.length });
 			}

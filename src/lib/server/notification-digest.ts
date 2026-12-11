@@ -88,6 +88,21 @@ export async function markEmailed(db: Database, ids: string[]): Promise<void> {
 		.where(inArray(notifications.id, ids));
 }
 
+// Builds a user's digest and marks its rows emailed in one transaction under a
+// per-user lock, so two digest jobs running at once cannot both send the rows.
+export async function claimUserDigest(
+	db: Database,
+	userId: string,
+	origin: string
+): Promise<Digest | null> {
+	return db.transaction(async (tx) => {
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`digest:${userId}`}))`);
+		const digest = await buildUserDigest(tx, userId, origin);
+		if (digest) await markEmailed(tx, digest.ids);
+		return digest;
+	});
+}
+
 const OPT_OUT_PREFIX = 'reviewer-optout:';
 
 export function reviewerOptOutToken(reviewerId: string): string {
