@@ -291,6 +291,47 @@ describe('runUserExport', () => {
 		expect(await db.select().from(pendingObjectDeletions)).toEqual([]);
 	});
 
+	it("leaves another run's ready archive alone when its own ready update fails", async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		const otherKey = `exports/${ownerId}/other-run.zip`;
+		// Another run of the same export finishes while this one uploads.
+		const overlapped: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				await store.put(otherKey, Buffer.from('zip'), 'application/zip');
+				await db
+					.update(userExports)
+					.set({ status: 'ready', storageKey: otherKey })
+					.where(eq(userExports.id, id));
+				await store.upload(key, body, contentType);
+			}
+		};
+		await pool.query(`
+			create function refuse_ready() returns trigger language plpgsql as $$
+			begin
+				if new.status = 'ready' and new.storage_key <> '${otherKey}' then
+					raise exception 'database gone';
+				end if;
+				return new;
+			end $$`);
+		await pool.query(
+			'create trigger refuse_ready before update on user_exports for each row execute function refuse_ready()'
+		);
+		try {
+			expect(await runUserExport(db, id, overlapped)).toMatchObject({ ok: false });
+		} finally {
+			await pool.query('drop trigger refuse_ready on user_exports');
+			await pool.query('drop function refuse_ready()');
+		}
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		expect(row).toMatchObject({ status: 'ready', storageKey: otherKey });
+		expect(objects.has(otherKey)).toBe(true);
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((entry) => entry.storageKey)).toEqual([`exports/${ownerId}/${id}.zip`]);
+	});
+
 	it('queues the archive when the row cannot be marked ready', async () => {
 		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
 		const id = (requested as { ok: true; id: string }).id;

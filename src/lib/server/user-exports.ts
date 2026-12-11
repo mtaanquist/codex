@@ -137,8 +137,9 @@ export async function failStaleExports(db: Database, ownerId?: string): Promise<
 	return failed.length;
 }
 
-// An uploaded archive no row points at: queued for the sweep, or removed now
-// when the queue cannot take it, or its key logged when that fails too.
+// The archive of a build whose row was dropped, so no run can use it: queued
+// for the sweep, or removed now when the queue cannot take it, or its key
+// logged when that fails too.
 async function discardArchive(
 	db: Database,
 	store: AssetObjectStore,
@@ -253,12 +254,20 @@ export async function runUserExport(
 				logEvent('error', 'export.orphaned', { key: archive.storageKey, ...errorFields(error) });
 				return { ok: false, reason };
 			}
-			await discardArchive(db, store, archive);
+			// Queued, never removed here: another run of this export may have
+			// stored the same key since, and the sweep skips a key a row points at.
+			await queueObjectRemovals(db, [archive]).catch((queueError) => {
+				logEvent('error', 'export.orphaned', {
+					key: archive.storageKey,
+					...errorFields(queueError)
+				});
+			});
 		}
+		// Pending only, so a failed run never overwrites another run's ready row.
 		await db
 			.update(userExports)
 			.set({ status: 'failed', error: reason })
-			.where(eq(userExports.id, row.id));
+			.where(and(eq(userExports.id, row.id), eq(userExports.status, 'pending')));
 		return { ok: false, reason };
 	}
 }
