@@ -1103,6 +1103,9 @@ in place yet.
 - **Sign-in rate limit seems global, or locks everyone out.** A proxy is in
   front but `ADDRESS_HEADER` is unset or wrong, so every request shares the
   proxy's address. Set it (`x-forwarded-for` for most proxies) and `XFF_DEPTH`.
+  The same goes for the per-address limits at the password step (50 tries per
+  5 minutes) and the two-factor code step (30 codes per 5 minutes): everyone
+  behind one proxy address shares them until the header is set.
 - **The app port does not answer from another machine.** It is published on
   `127.0.0.1` only. Point a proxy on the same host at it, or see
   `APP_BIND` under Reverse proxy and TLS.
@@ -1123,7 +1126,9 @@ in place yet.
   pause code entry for that account, from 15 minutes up to 24 hours as misses
   repeat, and email the owner. Someone who knows the password can keep an
   account paused this way. The owner can still sign in with a recovery code,
-  or reset the password, which lifts the pause. Without SMTP no email goes
+  or reset the password, which lifts the pause. After earlier wrong codes, a
+  reset keeps the count: the next wrong code pauses entry again, for longer,
+  and a right code clears it. Without SMTP no email goes
   out (the reset link is only in the worker log), so an admin can instead
   turn off two-factor for the account in Site admin's Accounts section, and
   the owner sets it up again.

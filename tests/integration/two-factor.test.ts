@@ -290,17 +290,55 @@ describe('sign-in code guard (#2522)', () => {
 		expect(await lockRow()).toEqual(locked);
 	});
 
-	it('a password reset lifts the lock and kills the live challenge', async () => {
+	it('a password reset lifts the lock and kills the live challenge, but keeps the escalation', async () => {
 		const { secret } = await enroll();
 		await miss(TOTP_LOCK_THRESHOLD);
+		const firstLock = (await lockRow()).locked_until!.getTime() - Date.now();
 		const live = await issueTotpChallenge(db, userId);
 		await clearTotpLock(db, userId);
 		expect(await checkSignInCode(db, userId, '000000', { challenge: live })).toEqual({
 			status: 'expired'
 		});
+		// One guess per reset: the first miss locks again, for longer.
+		expect(await miss(1)).toMatchObject({ status: 'wrong', lockedNow: true });
+		expect((await lockRow()).locked_until!.getTime() - Date.now()).toBeGreaterThan(firstLock * 1.9);
+		await clearTotpLock(db, userId);
 		const challenge = await issueTotpChallenge(db, userId);
 		expect(
 			await checkSignInCode(db, userId, totpCode(secret, Date.now() + 30_000), { challenge })
 		).toEqual({ status: 'right' });
+		expect((await lockRow()).failed_codes).toBe(0);
+	});
+
+	it('retries the count when the lock runs out mid-check', async () => {
+		const { secret } = await enroll();
+		const challenge = await issueTotpChallenge(db, userId);
+		await pool.query(`update user_totp set locked_until = now() + interval '1 hour'`);
+		// The first update sees the lock; the lock runs out just before the read after it.
+		const expiring = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop !== 'select') return Reflect.get(target, prop, receiver);
+				return (...cols: Parameters<Database['select']>) => ({
+					from: (...from: Parameters<ReturnType<Database['select']>['from']>) => ({
+						where: async (...where: unknown[]) => {
+							await pool.query(`update user_totp set locked_until = now() - interval '1 second'`);
+							return (target.select(...cols).from(...from).where as (...w: unknown[]) => unknown)(
+								...where
+							);
+						}
+					})
+				});
+			}
+		});
+		expect(
+			await checkSignInCode(expiring, userId, totpCode(secret, Date.now() + 30_000), { challenge })
+		).toEqual({ status: 'right' });
+	});
+
+	it('a clean account stays clean through a reset', async () => {
+		await enroll();
+		await clearTotpLock(db, userId);
+		expect((await lockRow()).failed_codes).toBe(0);
+		expect(await miss(1)).toMatchObject({ lockedNow: false });
 	});
 });
