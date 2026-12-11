@@ -13,6 +13,7 @@ import {
 	pendingObjectDeletions,
 	places,
 	sceneAudioChunks,
+	userExports,
 	stories,
 	universes,
 	users
@@ -563,7 +564,13 @@ export async function sweepDeletedObjects(
 				...(await db
 					.select({ storageKey: sceneAudioChunks.storageKey })
 					.from(sceneAudioChunks)
-					.where(inArray(sceneAudioChunks.storageKey, keys)))
+					.where(inArray(sceneAudioChunks.storageKey, keys))),
+				// A retried export build reuses its key, so a queued archive can be
+				// live again.
+				...(await db
+					.select({ storageKey: userExports.storageKey })
+					.from(userExports)
+					.where(inArray(userExports.storageKey, keys)))
 			].map((row) => row.storageKey)
 		);
 		const done: string[] = [];
