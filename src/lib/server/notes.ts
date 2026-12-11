@@ -1,7 +1,7 @@
 import type { NoteListItem } from '#lib/wire-types';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { Database } from './auth';
-import { notes, revisions, scenes, stories, universes } from './db/schema';
+import { notes, revisions } from './db/schema';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions';
 import { BY_WRITER, recordActivityEvent } from './activity-events';
 import { deleteRefusedEdits, recordRefusedEdit } from './refused-edits';
@@ -112,19 +112,22 @@ export async function createUniverseNote(
 // The first text of a note made with some, as QuickNote sends it.
 export type NewNoteText = { title: string | null; bodyMd: string };
 
-// Inserts the note, with its first text and that text's revision when given.
+// Inserts the note, with its first text and that text's revision when given,
+// in one transaction so a note never exists without the text it was made with.
 async function insertNote(
 	db: Database,
 	values: { ownerId: string; universeId: string; storyId: string; sceneId?: string },
 	text?: NewNoteText
 ): Promise<string> {
 	const fields = text ? noteFields(text.title, text.bodyMd) : null;
-	const [row] = await db
-		.insert(notes)
-		.values({ ...values, ...fields })
-		.returning({ id: notes.id });
-	if (fields) await recordRevision(db, 'note', row.id, fields.bodyMd);
-	return row.id;
+	return db.transaction(async (tx) => {
+		const [row] = await tx
+			.insert(notes)
+			.values({ ...values, ...fields })
+			.returning({ id: notes.id });
+		if (fields) await recordRevision(tx, 'note', row.id, fields.bodyMd);
+		return row.id;
+	});
 }
 
 /** Creates a story note (carrying its universe), blank unless text is given,
@@ -139,64 +142,9 @@ export async function createStoryNote(
 	return insertNote(db, { ownerId: userId, universeId, storyId }, text);
 }
 
-// Locks the universe, then the scene if any, then the story, FOR SHARE, and
-// says whether all are live. For share conflicts with a trash's update, so a
-// trash waits for the caller's insert or lands first and is seen here. The
-// order is the purges' and the scene changes' (universe, scenes, story), so
-// none of them deadlocks this.
-async function lockLiveParents(
-	tx: Database,
-	ids: { universeId: string; storyId: string; sceneId?: string }
-): Promise<boolean> {
-	const [universe] = await tx
-		.select({ id: universes.id })
-		.from(universes)
-		.where(and(eq(universes.id, ids.universeId), isNull(universes.deletedAt)))
-		.for('share');
-	if (!universe) return false;
-	if (ids.sceneId) {
-		const [scene] = await tx
-			.select({ id: scenes.id })
-			.from(scenes)
-			.where(
-				and(eq(scenes.id, ids.sceneId), eq(scenes.storyId, ids.storyId), isNull(scenes.deletedAt))
-			)
-			.for('share');
-		if (!scene) return false;
-	}
-	const [story] = await tx
-		.select({ id: stories.id })
-		.from(stories)
-		.where(
-			and(
-				eq(stories.id, ids.storyId),
-				eq(stories.universeId, ids.universeId),
-				isNull(stories.deletedAt)
-			)
-		)
-		.for('share');
-	return Boolean(story);
-}
-
-/** createStoryNote, or null when the story or its universe is in the trash. */
-export async function createLiveStoryNote(
-	db: Database,
-	userId: string,
-	universeId: string,
-	storyId: string,
-	text?: NewNoteText
-): Promise<string | null> {
-	return db.transaction(async (tx) =>
-		(await lockLiveParents(tx, { universeId, storyId }))
-			? createStoryNote(tx, userId, universeId, storyId, text)
-			: null
-	);
-}
-
 /** Creates a story note attached to one scene, blank unless text is given,
- * and returns its id, or null when the scene, its story or its universe is in
- * the trash. The caller checks story ownership and that the scene belongs to
- * the story. */
+ * and returns its id. The caller checks story ownership and that the scene
+ * belongs to the story. */
 export async function createSceneNote(
 	db: Database,
 	userId: string,
@@ -204,12 +152,8 @@ export async function createSceneNote(
 	storyId: string,
 	sceneId: string,
 	text?: NewNoteText
-): Promise<string | null> {
-	return db.transaction(async (tx) =>
-		(await lockLiveParents(tx, { universeId, storyId, sceneId }))
-			? insertNote(tx, { ownerId: userId, universeId, storyId, sceneId }, text)
-			: null
-	);
+): Promise<string> {
+	return insertNote(db, { ownerId: userId, universeId, storyId, sceneId }, text);
 }
 
 export type NoteSave = {

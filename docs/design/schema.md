@@ -765,12 +765,14 @@ refused_edits (
   body_md       text not null,
   title         text,            -- a note's title; a scene's when the save sent one ('' = cleared)
   fields        jsonb,           -- an entity's other fields and "In this book" notes as typed
+  save_source   text,            -- a save into a scene in the trash: the editor copy ('' for none)
+  save_seq      integer,         -- and its save number (migration 0156)
   created_at    timestamptz not null default clock_timestamp()
 )
 -- indexes on (entity_type, entity_id, created_at desc), owner_id, created_at
 ```
 
-Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. At most 20 rows are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
+Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. A save into a scene in the trash (or merged away) is kept here too, one row per editor copy for each spell in the trash, updated with that copy's latest text and guarded by its save number. At most 40 rows of every kind are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first, and History lists all of them; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
 
 ### Activity events
 

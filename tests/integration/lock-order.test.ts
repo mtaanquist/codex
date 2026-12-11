@@ -109,11 +109,9 @@ import {
 import {
 	createStoryInUniverse,
 	createUniverse,
-	standaloneUniverse,
-	UniverseUnavailableError
+	standaloneUniverse
 } from '../../src/lib/server/story-create';
 import type { Database } from '../../src/lib/server/auth';
-import { createLiveStoryNote, createSceneNote } from '../../src/lib/server/notes';
 import { lockStoryScenes } from '../../src/lib/server/row-locks';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -1103,18 +1101,6 @@ const OPS: Op[] = [
 		run: async (db) => ok(await restoreUniverse(db, S.user, S.universe))
 	},
 	{
-		name: 'new story note',
-		run: async (db) => ok(await createLiveStoryNote(db, S.user, S.universe, S.story))
-	},
-	{
-		name: 'new scene note',
-		run: async (db) => ok(await createSceneNote(db, S.user, S.universe, S.story, S.A))
-	},
-	{
-		name: 'new story',
-		run: async (db) => ok(await createStoryInUniverse(db, S.user, S.universe, 'Fresh'))
-	},
-	{
 		// The seeded universe stands in for a trashed standalone-stories
 		// universe, which a new standalone story brings back.
 		name: 'new standalone story',
@@ -1690,37 +1676,6 @@ describe('lock order around scenes being added', () => {
 		expect(purged).toBe(false);
 		expect(await db.select().from(stories).where(eq(stories.id, S.story))).toHaveLength(1);
 		expect(await db.select().from(assets).where(eq(assets.id, S.image))).toHaveLength(1);
-	});
-
-	// A note or story created while its scene or universe is trashed waits on
-	// the trash, then sees it, rather than landing inside the trash.
-	it('a scene note or story created during a trash is refused', async () => {
-		await seed();
-		let noteId: unknown = 'unset';
-		expect(
-			await overlap(
-				(tx) => trashScene(tx, S.user, S.A),
-				async () => (noteId = await createSceneNote(opDb, S.user, S.universe, S.story, S.A))
-			)
-		).toBeNull();
-		expect(noteId).toBeNull();
-
-		let storyNoteId: unknown = 'unset';
-		expect(
-			await overlap(
-				(tx) => trashStory(tx, S.user, S.story),
-				async () => (storyNoteId = await createLiveStoryNote(opDb, S.user, S.universe, S.story))
-			)
-		).toBeNull();
-		expect(storyNoteId).toBeNull();
-
-		const failure = await overlap(
-			(tx) => trashUniverse(tx, S.user, S.universe),
-			() => createStoryInUniverse(opDb, S.user, S.universe, 'Late')
-		);
-		expect(failure).toBeInstanceOf(UniverseUnavailableError);
-		const late = await db.select().from(stories).where(eq(stories.title, 'Late'));
-		expect(late).toEqual([]);
 	});
 
 	// The end state of a per-book arc insert and a purge, either one first: an

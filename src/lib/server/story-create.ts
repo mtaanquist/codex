@@ -5,19 +5,10 @@ import { entityCategories, stories, universes } from './db/schema';
 import { uniqueSlug, untrash } from './slugs';
 import { holdCountQuota, holdStoryQuota } from './quotas.ts';
 
-// Thrown when the universe is missing, not the owner's, or in the trash.
-export class UniverseUnavailableError extends Error {
-	constructor() {
-		super('That universe does not exist.');
-		this.name = 'UniverseUnavailableError';
-	}
-}
-
 // Creates a story with a readable slug, shared by the library's new-story
 // card and the universe plan board. Retries once when a concurrent create
 // takes the picked slug between the pick and the insert. Throws
-// QuotaExceededError when the account is at its story limit, and
-// UniverseUnavailableError when the universe takes no new stories.
+// QuotaExceededError when the account is at its story limit.
 export async function createStoryInUniverse(
 	db: Database,
 	ownerId: string,
@@ -26,22 +17,6 @@ export async function createStoryInUniverse(
 ) {
 	const create = (slug: string) =>
 		db.transaction(async (tx) => {
-			// The account row first, as the account purge takes it, then the
-			// universe for share: that conflicts with trashUniverse's update, so a
-			// trash cannot land between this check and the insert.
-			await tx.execute(sql`select id from users where id = ${ownerId} for key share`);
-			const [live] = await tx
-				.select({ id: universes.id })
-				.from(universes)
-				.where(
-					and(
-						eq(universes.id, universeId),
-						eq(universes.ownerId, ownerId),
-						isNull(universes.deletedAt)
-					)
-				)
-				.for('share');
-			if (!live) throw new UniverseUnavailableError();
 			await holdStoryQuota(tx, ownerId, universeId);
 			const [story] = await tx
 				.insert(stories)

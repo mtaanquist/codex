@@ -21,6 +21,7 @@ import {
 	claimLinkAttempt,
 	confirmPendingLink,
 	isConfiguredIssuer,
+	LINK_LOCKED_MESSAGE,
 	linkConfirmFactor,
 	OIDC_LINK_ATTEMPT_LIMIT,
 	OIDC_PENDING_LINK_COOKIE,
@@ -121,6 +122,11 @@ export const actions: Actions = {
 			await refundLinkAttempt(db, pending);
 			logEvent('warn', 'totp.rate_limited', { userId, via: 'oidc_link' });
 			return fail(429, { message: 'Too many attempts. Wait a few minutes and try again.' });
+		}
+		if (answer === 'code_locked_out') {
+			await refundLinkAttempt(db, pending);
+			logEvent('warn', 'totp.locked_out', { userId, ip, via: 'oidc_link' });
+			return fail(429, { message: LINK_LOCKED_MESSAGE });
 		}
 		if (answer === 'code_locked') {
 			logEvent('warn', 'totp.locked', { userId, ip, via: 'oidc_link' });

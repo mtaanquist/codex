@@ -1,9 +1,9 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { ownedStory } from '#lib/server/story-access';
 import {
-	createLiveStoryNote,
+	createStoryNote,
 	deleteNote,
 	getNote,
 	listStoryNotes,
@@ -63,8 +63,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 export const actions: Actions = {
 	createNote: async ({ params, locals }) => {
 		const { story, universe } = await ownedStory(params.id, locals.user!.id);
-		const id = await createLiveStoryNote(db, locals.user!.id, universe.id, story.id);
-		if (!id) error(404, 'Story not found');
+		const id = await createStoryNote(db, locals.user!.id, universe.id, story.id);
 		redirect(303, `/stories/${story.slug}/notes?note=${id}`);
 	},
 	setPinned: async ({ request, params, locals }) => {

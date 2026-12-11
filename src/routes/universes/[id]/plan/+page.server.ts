@@ -9,7 +9,7 @@ import { galleryOf } from '#lib/server/entity-gallery';
 import { storyStatus } from '#lib/dashboard';
 import { ownedUniverse } from '#lib/server/universe-access';
 import { planActions } from '#lib/server/plan-actions';
-import { createStoryInUniverse, UniverseUnavailableError } from '#lib/server/story-create';
+import { createStoryInUniverse } from '#lib/server/story-create';
 import { quotaFailure } from '#lib/server/quotas';
 import {
 	entityAppearances,
@@ -217,9 +217,6 @@ export const actions: Actions = {
 		try {
 			story = await createStoryInUniverse(db, locals.user!.id, universe.id, title);
 		} catch (err) {
-			if (err instanceof UniverseUnavailableError) {
-				return fail(404, { scope: 'story', message: err.message });
-			}
 			const message = quotaFailure(err);
 			if (message === undefined) throw err;
 			return fail(403, { scope: 'story', message });

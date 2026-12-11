@@ -9,15 +9,21 @@ import { saveSceneBody } from '#lib/server/scene-save';
 import { setSceneStatus } from '#lib/server/scene-status';
 import { isSceneStatus } from '#lib/scene-status';
 import { parseSaveOrder } from '#lib/save-order';
+import { storedFingerprint } from '#lib/scene-saver';
 
 // The stored text and title, for an editor coming back into view to check
-// whether the scene changed elsewhere meanwhile.
-export const GET: RequestHandler = async ({ params, locals }) => {
+// whether the scene changed elsewhere meanwhile. known: the fingerprint of the
+// title and text the editor holds (see watchStoredScene); when they match,
+// the answer leaves the text out.
+export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const row = await ownedScene(db, locals.user!.id, params.id);
 	if (!row) {
 		if (await sceneInTrash(db, locals.user!.id, params.id))
 			error(410, 'This scene is in the trash.');
 		error(404, 'Scene not found');
+	}
+	if (url.searchParams.get('known') === storedFingerprint(row.title, row.bodyMd)) {
+		return Response.json({ unchanged: true });
 	}
 	return Response.json({ bodyMd: row.bodyMd, title: row.title });
 };
