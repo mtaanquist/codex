@@ -9,6 +9,7 @@ import {
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
 import { toLf } from './line-endings';
+import { textHash } from './text-hash';
 
 // The scene editors' save request, with the conflict check. Each save sends
 // the fingerprint of the text this editor last saw on the server; when the
@@ -219,6 +220,12 @@ function storedTitle(title: string | null): string {
 // The window's own events check at most every RECHECK_AFTER_MS, so the
 // whole-story view's many editors do not each fetch on every return.
 export const RECHECK_AFTER_MS = 30_000;
+
+// One fingerprint for a scene's title and text (a title holds no line break).
+export function storedFingerprint(title: string | null, bodyMd: string): string {
+	return textHash(`${title?.trim() ?? ''}\n${bodyMd}`);
+}
+
 export function watchStoredScene(
 	sceneId: string,
 	opts: {
@@ -226,6 +233,9 @@ export function watchStoredScene(
 		idle: () => boolean;
 		// Changes whenever a save lands or the shown text is swapped.
 		version: () => string;
+		// storedFingerprint of what the editor holds, so an unchanged scene
+		// comes back without its text.
+		known: () => string;
 		show: (stored: SceneConflict) => void;
 		// Whether the scene is in the trash, or merged away (false: back again).
 		inTrash: (trashed: boolean) => void;
@@ -243,7 +253,8 @@ export function watchStoredScene(
 		checking = true;
 		const version = opts.version();
 		try {
-			const response = await fetch(`/api/scenes/${sceneId}`);
+			const known = encodeURIComponent(opts.known());
+			const response = await fetch(`/api/scenes/${sceneId}?known=${known}`);
 			if (response.ok || response.status === 410) opts.inTrash(response.status === 410);
 			if (!response.ok) return;
 			const stored = (await response.json()) as SceneConflict;

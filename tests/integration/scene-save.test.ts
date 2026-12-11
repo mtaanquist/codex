@@ -496,6 +496,50 @@ describe('saves stamp the database clock', () => {
 });
 
 describe('a save to a scene in the trash', () => {
+	it('takes the save as usual for a scene restored while it waited on the lock', async () => {
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		let locked!: () => void;
+		const isLocked = new Promise<void>((resolve) => (locked = resolve));
+		const restore = db.transaction(async (tx) => {
+			await tx.select().from(scenes).where(eq(scenes.id, sceneId)).for('update');
+			await tx.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, sceneId));
+			locked();
+			await held;
+		});
+		await isLocked;
+		const saving = saveSceneBody(db, sceneId, save({ bodyMd: 'Restored meanwhile.' }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		release();
+		await restore;
+		expect(await saving).toMatchObject({ ok: true, bodyChanged: true });
+		expect((await stored()).bodyMd).toBe('Restored meanwhile.');
+		expect(await kept()).toEqual([]);
+	});
+
+	it('keeps an unnumbered save even when an older refused edit holds the same text', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Same.', baseHashes: ['x'.repeat(32)] }));
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Same.' }));
+		// Kept once for the trash: the same again adds nothing.
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Same.' }));
+		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Same.', 'Same.']);
+	});
+
+	it("drops a copy's row once it is undone back to the scene's text", async () => {
+		const order = (seq: number, source = 'stale-tab-1') => ({ source, seq });
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: 'Typo.', order: order(1) }));
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ title: 'Gate', bodyMd: 'Other.', order: order(1, 'stale-tab-2') })
+		);
+		await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: START, order: order(2) }));
+		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Other.']);
+	});
+
 	it('keeps nothing for a save that changes nothing', async () => {
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
 		const idle = await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: START }));

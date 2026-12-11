@@ -13,6 +13,7 @@
 		createSceneSaver,
 		SCENE_IN_TRASH_NOTICE,
 		SceneInTrashError,
+		storedFingerprint,
 		watchStoredScene,
 		type SceneConflict
 	} from '#lib/scene-saver';
@@ -900,6 +901,7 @@
 				(!autosave.hasUnsaved() || trashKept) &&
 				!hasPendingUploads(view.state),
 			version: () => `${landed}:${swaps}`,
+			known: () => storedFingerprint(titleValue, view ? storedText(view.state).text : ''),
 			inTrash: (trashed) => {
 				inTrash = trashed;
 				// Back from the trash: the refused text goes out again, as a save.

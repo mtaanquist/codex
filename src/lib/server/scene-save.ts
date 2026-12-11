@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { refusedEdits, scenes, stories, universes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
@@ -80,25 +80,41 @@ async function keepTrashedSave(
 	if (!binned) return 'gone';
 	if (binned.live) return 'live';
 	const title = save.title === undefined ? null : (save.title ?? '');
+	const order = save.order;
+	// This spell in the trash's own rows: other refused edits may be pruned
+	// or purged on their own clock.
+	const thisSpell = and(
+		eq(refusedEdits.entityType, 'scene'),
+		eq(refusedEdits.entityId, sceneId),
+		isNotNull(refusedEdits.saveSource),
+		sql`${refusedEdits.createdAt} >= ${binned.trashedAt}::timestamptz`
+	);
 	if (binned.bodyMd === save.bodyMd && (save.title === undefined || binned.title === save.title)) {
+		// Undone back to the scene's own text: the copy's row would only hold
+		// what was undone. A newer save of the copy, arrived first, is kept.
+		if (order) {
+			await tx
+				.delete(refusedEdits)
+				.where(
+					and(
+						thisSpell,
+						eq(refusedEdits.saveSource, order.source),
+						lt(refusedEdits.saveSeq, order.seq)
+					)
+				);
+		}
 		return 'kept';
 	}
-	const order = save.order;
-	const sameItem = and(eq(refusedEdits.entityType, 'scene'), eq(refusedEdits.entityId, sceneId));
 	const [mine] = await tx
 		.select({ id: refusedEdits.id, saveSeq: refusedEdits.saveSeq })
 		.from(refusedEdits)
 		.where(
 			order
-				? and(
-						sameItem,
-						eq(refusedEdits.saveSource, order.source),
-						sql`${refusedEdits.createdAt} >= ${binned.trashedAt}::timestamptz`
-					)
+				? and(thisSpell, eq(refusedEdits.saveSource, order.source))
 				: // Not an editor's autosave (a restore, a page from before saves
 					// were numbered): the same text is kept once.
 					and(
-						sameItem,
+						thisSpell,
 						sql`${refusedEdits.bodyMd} = ${save.bodyMd}`,
 						sql`${refusedEdits.title} is not distinct from ${title}`
 					)

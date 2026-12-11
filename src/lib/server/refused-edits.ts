@@ -75,7 +75,7 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 
 export type RefusedEditRow = { id: string; title: string | null; createdAt: Date };
 
-/** The item's refused edits, newest first, for its History panel: all kept (see REFUSED_EDITS_PER_ITEM). */
+/** The item's refused edits, newest first, for its History panel. */
 export async function listRefusedEdits(
 	db: Database,
 	ownerId: string,
@@ -92,7 +92,10 @@ export async function listRefusedEdits(
 				eq(refusedEdits.entityId, entityId)
 			)
 		)
-		.orderBy(desc(refusedEdits.createdAt));
+		.orderBy(desc(refusedEdits.createdAt))
+		// Both caps' worth (see REFUSED_EDITS_PER_ITEM); older spells in the
+		// trash beyond that wait for the purge unseen.
+		.limit(2 * REFUSED_EDITS_PER_ITEM);
 }
 
 /** One refused edit of the writer's, for the given item. */
