@@ -117,10 +117,21 @@ export async function failStaleExports(db: Database, ownerId?: string): Promise<
 	const cutoff = new Date(Date.now() - STALE_EXPORT_HOURS * 3_600_000);
 	const conditions = [eq(userExports.status, 'pending'), lt(userExports.createdAt, cutoff)];
 	if (ownerId) conditions.push(eq(userExports.ownerId, ownerId));
+	// Rows locked in id order, as dropExports and the account purge take them.
 	const failed = await db
 		.update(userExports)
 		.set({ status: 'failed', error: 'The export did not finish. Try again.' })
-		.where(and(...conditions))
+		.where(
+			inArray(
+				userExports.id,
+				db
+					.select({ id: userExports.id })
+					.from(userExports)
+					.where(and(...conditions))
+					.orderBy(asc(userExports.id))
+					.for('update')
+			)
+		)
 		.returning({ id: userExports.id });
 	return failed.length;
 }
