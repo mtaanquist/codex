@@ -506,10 +506,12 @@ describe('the code lock', () => {
 			[TOTP_WARN_AT - 1, userId]
 		);
 		const { jar } = await signIn();
+		// Sent to the account's address now, not the one the link began with.
+		await pool.query(`update users set email = 'moved@example.com' where id = $1`, [userId]);
 		expect(await submit(jar, { password: PASSWORD, code: wrongCode(secret) })).toMatchObject({
 			status: 400
 		});
-		expect(emailsTo(/^Wrong two-factor codes/).map((m) => m.to)).toEqual(['writer@example.com']);
+		expect(emailsTo(/^Wrong two-factor codes/).map((m) => m.to)).toEqual(['moved@example.com']);
 	});
 
 	it('is set by wrong codes on the confirm step, emails the owner, then refuses the right code', async () => {

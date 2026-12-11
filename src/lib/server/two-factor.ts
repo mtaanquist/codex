@@ -142,13 +142,23 @@ export async function confirmEnrollment(
 // the matched step must be higher than the last one accepted, and the gate is
 // the UPDATE's WHERE so two parallel sign-ins cannot both spend the same code.
 export async function verifyUserTotp(db: Database, userId: string, code: string): Promise<boolean> {
+	return (await matchUserTotp(db, userId, code)) === 'right';
+}
+
+// verifyUserTotp's answer, telling a right code whose step was already used
+// (a replay, or a double submit) apart from a wrong one.
+async function matchUserTotp(
+	db: Database,
+	userId: string,
+	code: string
+): Promise<'right' | 'replayed' | 'wrong'> {
 	const [row] = await db
 		.select()
 		.from(userTotp)
 		.where(and(eq(userTotp.userId, userId), isNotNull(userTotp.confirmedAt)));
-	if (!row) return false;
+	if (!row) return 'wrong';
 	const step = matchTotpStep(decryptSecret(row.secret), code);
-	if (step === null) return false;
+	if (step === null) return 'wrong';
 	const [updated] = await db
 		.update(userTotp)
 		.set({ lastUsedAt: sql`now()`, lastUsedStep: step })
@@ -159,7 +169,7 @@ export async function verifyUserTotp(db: Database, userId: string, code: string)
 			)
 		)
 		.returning({ userId: userTotp.userId });
-	return Boolean(updated);
+	return updated ? 'right' : 'replayed';
 }
 
 // Spends a recovery code if it matches an unused one. The update's WHERE does
@@ -382,12 +392,14 @@ export async function checkSignInCode(
 			: { status: 'wrong', lockedNow: false, warnNow: false, challengeSpent: false };
 	}
 
-	const ok = opts.recovery
-		? await consumeRecoveryCode(db, userId, code)
-		: await verifyUserTotp(db, userId, code);
-	if (ok) {
-		// A right code is not a miss: give back what the claim counted, leaving
-		// the rest of the window as it was.
+	const match = opts.recovery
+		? (await consumeRecoveryCode(db, userId, code))
+			? 'right'
+			: 'wrong'
+		: await matchUserTotp(db, userId, code);
+	if (match !== 'wrong') {
+		// A right code is not a miss, nor is a replayed one (it was right once):
+		// give back what the claim counted, leaving the rest of the window as it was.
 		if (!duringLock) {
 			await db
 				.update(userTotp)
@@ -398,9 +410,12 @@ export async function checkSignInCode(
 				})
 				.where(eq(userTotp.userId, userId));
 		}
-		return { status: 'right' };
+		if (match === 'right') return { status: 'right' };
 	}
-	const lockedNow = !duringLock && claimed.failedCodes === TOTP_LOCK_THRESHOLD;
+	// A replay was given back above, so it never locks or warns; it still spends
+	// the challenge like any refused code, so the caller cannot tell it apart.
+	const replayed = match === 'replayed';
+	const lockedNow = !duringLock && !replayed && claimed.failedCodes === TOTP_LOCK_THRESHOLD;
 	const challengeSpent =
 		Boolean(nonce) && (lockedNow || claimed.challengeFailures >= TOTP_CHALLENGE_ATTEMPT_LIMIT);
 	if (challengeSpent) {
@@ -412,7 +427,7 @@ export async function checkSignInCode(
 	// Warned once per window, by whichever miss at or past TOTP_WARN_AT flips the
 	// flag: a right code's give-back can stop any miss landing exactly on it.
 	let warnNow = false;
-	if (!duringLock && claimed.failedCodes >= TOTP_WARN_AT) {
+	if (!duringLock && !replayed && claimed.failedCodes >= TOTP_WARN_AT) {
 		const [flipped] = await db
 			.update(userTotp)
 			.set({ failedWindowWarned: true })
