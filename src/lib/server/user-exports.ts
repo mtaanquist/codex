@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
+import { errorFields, logEvent } from './log.ts';
 import { stories, universes, userExports } from './db/schema.ts';
 import { queueObjectRemovals, removeQueuedObjects, type AssetObjectStore } from './assets.ts';
 import {
@@ -212,7 +213,14 @@ export async function runUserExport(
 		// The row was dropped (pruned, or its account purged) while the build ran:
 		// nothing points at the archive, so it goes with the next sweep.
 		if (updated.length === 0) {
-			await queueObjectRemovals(db, [{ storageKey, ownerId: row.ownerId }]);
+			// Not left to the catch below, which updates the dropped row and would
+			// orphan the archive: removed now instead, or its key logged.
+			await queueObjectRemovals(db, [{ storageKey, ownerId: row.ownerId }]).catch(async (error) => {
+				logEvent('error', 'export.queue_failed', { key: storageKey, ...errorFields(error) });
+				await store.remove(storageKey).catch((removeError) => {
+					logEvent('error', 'export.orphaned', { key: storageKey, ...errorFields(removeError) });
+				});
+			});
 			return { ok: false, reason: 'export removed during build' };
 		}
 		return { ok: true, ownerId: row.ownerId };
