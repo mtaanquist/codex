@@ -291,6 +291,37 @@ describe('runUserExport', () => {
 		expect(await db.select().from(pendingObjectDeletions)).toEqual([]);
 	});
 
+	it('gives a retried build a fresh key, so the sweep cannot take its archive', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		await pool.query(`
+			create function refuse_ready() returns trigger language plpgsql as $$
+			begin
+				if new.status = 'ready' then raise exception 'database gone'; end if;
+				return new;
+			end $$`);
+		await pool.query(
+			'create trigger refuse_ready before update on user_exports for each row execute function refuse_ready()'
+		);
+		try {
+			expect(await runUserExport(db, id, store)).toMatchObject({ ok: false });
+		} finally {
+			await pool.query('drop trigger refuse_ready on user_exports');
+			await pool.query('drop function refuse_ready()');
+		}
+		const [firstKey] = objects.keys();
+		// The job is retried.
+		await db.update(userExports).set({ status: 'pending' }).where(eq(userExports.id, id));
+		expect(await runUserExport(db, id, store)).toMatchObject({ ok: true });
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		expect(row.storageKey).not.toBe(firstKey);
+
+		expect(await sweepDeletedObjects(db, store, 365)).toEqual({ removed: 1, kept: 0, failed: 0 });
+		expect(objects.has(firstKey)).toBe(false);
+		expect(objects.has(row.storageKey!)).toBe(true);
+	});
+
 	it("leaves another run's ready archive alone when its own ready update fails", async () => {
 		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
 		const id = (requested as { ok: true; id: string }).id;
@@ -329,7 +360,8 @@ describe('runUserExport', () => {
 		expect(row).toMatchObject({ status: 'ready', storageKey: otherKey });
 		expect(objects.has(otherKey)).toBe(true);
 		const queued = await db.select().from(pendingObjectDeletions);
-		expect(queued.map((entry) => entry.storageKey)).toEqual([`exports/${ownerId}/${id}.zip`]);
+		const ownKey = [...objects.keys()].find((key) => key !== otherKey);
+		expect(queued.map((entry) => entry.storageKey)).toEqual([ownKey]);
 	});
 
 	it('queues the archive when the row cannot be marked ready', async () => {

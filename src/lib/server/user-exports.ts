@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { errorFields, logEvent } from './log.ts';
@@ -213,7 +214,9 @@ export async function runUserExport(
 		}
 
 		const contentType = CONTENT_TYPE[row.format];
-		const storageKey = `exports/${row.ownerId}/${row.id}.${row.format}`;
+		// A fresh key per run: a retried build never reuses a key an earlier run
+		// queued for removal, so the sweep cannot remove a live archive.
+		const storageKey = `exports/${row.ownerId}/${row.id}-${randomUUID()}.${row.format}`;
 		const byteSize = await uploadZip(store, storageKey, built.entries, contentType);
 		uploaded = { storageKey, ownerId: row.ownerId };
 		const updated = await db
