@@ -565,8 +565,8 @@ export async function sweepDeletedObjects(
 					.select({ storageKey: sceneAudioChunks.storageKey })
 					.from(sceneAudioChunks)
 					.where(inArray(sceneAudioChunks.storageKey, keys))),
-				// A retried export build reuses its key, so a queued archive can be
-				// live again.
+				// An export build queues its archive before the upload (see
+				// runUserExport); a ready row keeps it.
 				...(await db
 					.select({ storageKey: userExports.storageKey })
 					.from(userExports)
