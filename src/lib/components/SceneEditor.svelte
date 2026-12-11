@@ -174,6 +174,8 @@
 	// Autosave fires on a pause, not on every keystroke; the revision history
 	// coalesces these so a burst of saves is one timeline entry.
 	const SAVE_DEBOUNCE_MS = 1500;
+	// How long a flush waits for a page-hide save still on its way.
+	const PAGE_HIDE_WAIT_MS = 5000;
 
 	// Swappable behaviour goes in compartments from day one, so mentions and
 	// autocomplete can be reconfigured at runtime in later phases.
@@ -564,8 +566,9 @@
 	export async function flushSave(): Promise<void> {
 		await autosave.flush();
 		// A page-hide save still on its way (a page back from the back-forward
-		// cache) is waited for too, so the leave guard does not count it lost.
-		await autosave.pageHideSettled();
+		// cache) is waited for briefly too, so the leave guard does not count it
+		// lost; past that it still counts as unsaved, as before.
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
 	}
 
 	// Whether any words are not yet stored: an edit waiting in the debounce

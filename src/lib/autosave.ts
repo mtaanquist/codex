@@ -45,8 +45,9 @@ export type Autosave = {
 	schedule: () => void;
 	// Commits a pending edit now and resolves when every queued save landed.
 	flush: () => Promise<void>;
-	// Resolves once every page-hide save was answered or timed out.
-	pageHideSettled: () => Promise<void>;
+	// Resolves once every page-hide save was answered or timed out, or after
+	// waitMs at most, whichever comes first.
+	pageHideSettled: (waitMs: number) => Promise<void>;
 	// flush, held or not, and again for edits made while it was saving. True
 	// when nothing is left unsaved, or the last save was refused as a conflict
 	// (the server keeps refused edits); false when it failed some other way,
@@ -196,7 +197,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			clearTimeout(timer);
 			timer = setTimeout(enqueue, options.debounceMs);
 		},
-		pageHideSettled: () => pageHideWait,
+		pageHideSettled: (waitMs) =>
+			Promise.race([pageHideWait, new Promise<void>((resolve) => setTimeout(resolve, waitMs))]),
 		async flush() {
 			clearTimeout(timer);
 			if (dirty) enqueue();
