@@ -1,5 +1,5 @@
 {
-	"id": "5cb10fe7-bfbb-44ab-b9aa-ac00bf798517",
+	"id": "bdb6ec47-dcba-4c8d-9a44-5d8fea5b7d6b",
 	"prevId": "28fae71d-eb56-4f8b-b7d0-89dfbfaba29f",
 	"version": "7",
 	"dialect": "postgresql",
@@ -9189,8 +9189,8 @@
 					"primaryKey": false,
 					"notNull": false
 				},
-				"last_failed_at": {
-					"name": "last_failed_at",
+				"failed_window_started_at": {
+					"name": "failed_window_started_at",
 					"type": "timestamp with time zone",
 					"primaryKey": false,
 					"notNull": false

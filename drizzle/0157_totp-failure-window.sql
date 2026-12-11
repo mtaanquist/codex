@@ -1,0 +1,1 @@
+ALTER TABLE "user_totp" ADD COLUMN "failed_window_started_at" timestamp with time zone;

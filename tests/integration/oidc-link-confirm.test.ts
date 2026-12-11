@@ -501,10 +501,10 @@ describe('the code lock', () => {
 		process.env.SMTP_HOST = 'smtp.example.com';
 		const userId = await makeUser();
 		const secret = await withTwoFactor(userId);
-		await pool.query('update user_totp set failed_codes = $1 where user_id = $2', [
-			TOTP_WARN_AT - 1,
-			userId
-		]);
+		await pool.query(
+			'update user_totp set failed_codes = $1, failed_window_started_at = now() where user_id = $2',
+			[TOTP_WARN_AT - 1, userId]
+		);
 		const { jar } = await signIn();
 		expect(await submit(jar, { password: PASSWORD, code: wrongCode(secret) })).toMatchObject({
 			status: 400
@@ -516,10 +516,10 @@ describe('the code lock', () => {
 		process.env.SMTP_HOST = 'smtp.example.com';
 		const userId = await makeUser();
 		const secret = await withTwoFactor(userId);
-		await pool.query('update user_totp set failed_codes = $1 where user_id = $2', [
-			TOTP_LOCK_THRESHOLD - 1,
-			userId
-		]);
+		await pool.query(
+			'update user_totp set failed_codes = $1, failed_window_started_at = now() where user_id = $2',
+			[TOTP_LOCK_THRESHOLD - 1, userId]
+		);
 		const { jar } = await signIn();
 		expect(await submit(jar, { password: PASSWORD, code: wrongCode(secret) })).toMatchObject({
 			status: 400
