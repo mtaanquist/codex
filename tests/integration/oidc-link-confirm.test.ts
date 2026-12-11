@@ -50,8 +50,7 @@ const {
 	verifyUserTotp,
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
-	TOTP_LOCK_THRESHOLD,
-	TOTP_LOCKED_MESSAGE
+	TOTP_LOCK_THRESHOLD
 } = await import('../../src/lib/server/two-factor');
 const { rateLimit } = await import('#lib/server/rate-limit');
 const { LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS } = await import('#lib/server/sign-in');
@@ -512,7 +511,7 @@ describe('the code lock', () => {
 
 		expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toEqual({
 			status: 429,
-			message: TOTP_LOCKED_MESSAGE
+			message: oidc.LINK_LOCKED_MESSAGE
 		});
 		expect(await identities()).toHaveLength(0);
 		// Refused before the code was checked, so the pending link was given it back.

@@ -346,14 +346,18 @@ export async function checkSignInCode(
 		// The lock ran out between the two updates.
 		if (!claimed) [claimed] = await claim();
 	}
-	if (!claimed) {
+	if (!claimed && !opts.recovery) {
 		const [row] = await db
 			.select({ lockedUntil: userTotp.lockedUntil })
 			.from(userTotp)
 			.where(eq(userTotp.userId, userId));
-		if (!opts.recovery && row?.lockedUntil && row.lockedUntil > new Date()) {
+		if (row?.lockedUntil && row.lockedUntil > new Date()) {
 			return { status: 'locked', until: row.lockedUntil };
 		}
+		// The lock ran out between the update and this read.
+		if (row?.lockedUntil) [claimed] = await claim();
+	}
+	if (!claimed) {
 		return nonce
 			? { status: 'expired' }
 			: { status: 'wrong', lockedNow: false, challengeSpent: false };

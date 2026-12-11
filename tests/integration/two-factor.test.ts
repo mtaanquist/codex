@@ -310,6 +310,26 @@ describe('sign-in code guard (#2522)', () => {
 		expect((await lockRow()).failed_codes).toBe(0);
 	});
 
+	it('retries the count when the lock runs out mid-check', async () => {
+		const { secret } = await enroll();
+		const challenge = await issueTotpChallenge(db, userId);
+		await pool.query(
+			`update user_totp set locked_until = clock_timestamp() + interval '400 milliseconds'`
+		);
+		// The first update still sees the lock; the read after it runs once it is over.
+		const slow = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop === 'select') {
+					Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 800);
+				}
+				return Reflect.get(target, prop, receiver);
+			}
+		});
+		expect(
+			await checkSignInCode(slow, userId, totpCode(secret, Date.now() + 30_000), { challenge })
+		).toEqual({ status: 'right' });
+	});
+
 	it('a clean account stays clean through a reset', async () => {
 		await enroll();
 		await clearTotpLock(db, userId);
