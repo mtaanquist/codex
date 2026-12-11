@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
@@ -44,12 +44,12 @@ async function stored() {
 	return row;
 }
 
-// The refused edits History lists, oldest first.
+// The scene's refused edits, oldest first.
 async function kept() {
 	return await db
 		.select({ bodyMd: refusedEdits.bodyMd, title: refusedEdits.title })
 		.from(refusedEdits)
-		.where(and(eq(refusedEdits.entityId, sceneId), sql`coalesce(${refusedEdits.saveSeq}, 0) >= 0`))
+		.where(eq(refusedEdits.entityId, sceneId))
 		.orderBy(asc(refusedEdits.createdAt));
 }
 
@@ -536,23 +536,12 @@ describe('a save to a scene in the trash', () => {
 		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Same.', 'Same.']);
 	});
 
-	it("lists no copy's row once it is undone back to the scene's text", async () => {
-		const order = (seq: number, source = 'stale-tab-1') => ({ source, seq });
+	it("leaves a copy's row as it was when the copy undoes back to the scene's text", async () => {
+		const order = (seq: number) => ({ source: 'stale-tab-1', seq });
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
 		await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: 'Typo.', order: order(1) }));
-		await saveSceneBody(
-			db,
-			sceneId,
-			save({ title: 'Gate', bodyMd: 'Other.', order: order(1, 'stale-tab-2') })
-		);
 		await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: START, order: order(2) }));
-		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Other.']);
-		// A late keepalive of the undone text does not bring it back.
-		await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: 'Typo.', order: order(1) }));
-		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Other.']);
-		// A newer edit of the copy is kept again.
-		await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: 'Fixed.', order: order(3) }));
-		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Other.', 'Fixed.']);
+		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Typo.']);
 	});
 
 	it('keeps a newer save of the copy that arrived before an older undo', async () => {
@@ -563,8 +552,8 @@ describe('a save to a scene in the trash', () => {
 		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Newer.']);
 	});
 
-	it('lists every refused edit kept, across spells in the trash', async () => {
-		for (let i = 0; i < REFUSED_EDITS_PER_ITEM; i++) {
+	it('keeps the newest refused edits of every kind, and History lists them all', async () => {
+		for (let i = 0; i < 15; i++) {
 			await saveSceneBody(
 				db,
 				sceneId,
@@ -573,7 +562,7 @@ describe('a save to a scene in the trash', () => {
 		}
 		for (let spell = 0; spell < 3; spell++) {
 			await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
-			for (let copy = 0; copy < 8; copy++) {
+			for (let copy = 0; copy < 10; copy++) {
 				const order = { source: `spell-${spell}-copy-${copy}`, seq: 1 };
 				await saveSceneBody(db, sceneId, save({ bodyMd: `Spell ${spell} copy ${copy}.`, order }));
 			}
@@ -583,16 +572,13 @@ describe('a save to a scene in the trash', () => {
 			.select({ id: refusedEdits.id })
 			.from(refusedEdits)
 			.where(eq(refusedEdits.entityId, sceneId));
-		expect(stored).toHaveLength(2 * REFUSED_EDITS_PER_ITEM);
+		expect(stored).toHaveLength(REFUSED_EDITS_PER_ITEM);
 		const listed = await listRefusedEdits(db, ownerId, 'scene', sceneId);
 		expect(listed.map((row) => row.id).sort()).toEqual(stored.map((row) => row.id).sort());
-		// The oldest saves into the trash went; every conflict row stayed.
+		// 45 were kept in all: the oldest five went, whatever their kind.
 		const texts = (await kept()).map((row) => row.bodyMd);
-		expect(texts.filter((text) => text.startsWith('Conflict'))).toHaveLength(
-			REFUSED_EDITS_PER_ITEM
-		);
-		expect(texts).not.toContain('Spell 0 copy 3.');
-		expect(texts).toContain('Spell 0 copy 4.');
+		expect(texts[0]).toBe('Conflict 5.');
+		expect(texts.at(-1)).toBe('Spell 2 copy 9.');
 	});
 
 	it('keeps nothing for a save that changes nothing', async () => {
@@ -631,35 +617,6 @@ describe('a save to a scene in the trash', () => {
 		]);
 		// The scene's live save order is left alone.
 		expect(await stored()).toMatchObject({ saveSource: 'live-tab-01', saveSeq: 7 });
-	});
-
-	it('caps saves into the trash and other refused edits apart', async () => {
-		const conflictSave = (text: string) =>
-			saveSceneBody(db, sceneId, save({ bodyMd: text, baseHashes: ['x'.repeat(32)] }));
-		await conflictSave('Before one.');
-		await conflictSave('Before two.');
-		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
-		// Many copies, or saves without a number, add a row each.
-		for (let i = 0; i < REFUSED_EDITS_PER_ITEM + 3; i++) {
-			await saveSceneBody(
-				db,
-				sceneId,
-				save({ bodyMd: `Copy ${i}.`, order: { source: `copy-number-${i}`, seq: 1 } })
-			);
-		}
-		await saveSceneBody(db, sceneId, save({ bodyMd: 'Unnumbered.' }));
-		let texts = (await kept()).map((row) => row.bodyMd);
-		expect(texts).toHaveLength(2 + REFUSED_EDITS_PER_ITEM);
-		expect(texts.slice(0, 2)).toEqual(['Before one.', 'Before two.']);
-		expect(texts.at(-1)).toBe('Unnumbered.');
-
-		// Back from the trash, the usual refused edits do not push those out.
-		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, sceneId));
-		for (let i = 0; i < REFUSED_EDITS_PER_ITEM; i++) await conflictSave(`After ${i}.`);
-		texts = (await kept()).map((row) => row.bodyMd);
-		expect(texts).toHaveLength(2 * REFUSED_EDITS_PER_ITEM);
-		expect(texts).not.toContain('Before one.');
-		expect(texts).toContain('Unnumbered.');
 	});
 
 	it('updates the newest row of a copy after a second trash moved the boundary', async () => {

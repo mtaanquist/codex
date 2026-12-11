@@ -94,9 +94,9 @@ describe('refused edits per item', () => {
 });
 
 describe('listRefusedEdits', () => {
-	it('lists both caps worth, newest first', async () => {
+	it('lists up to the cap, newest first', async () => {
 		await db.insert(refusedEdits).values(
-			Array.from({ length: 2 * REFUSED_EDITS_PER_ITEM + 5 }, (_, i) => ({
+			Array.from({ length: REFUSED_EDITS_PER_ITEM + 5 }, (_, i) => ({
 				ownerId,
 				entityType: 'scene' as const,
 				entityId,
@@ -106,10 +106,8 @@ describe('listRefusedEdits', () => {
 			}))
 		);
 		const listed = await listRefusedEdits(db, ownerId, 'scene', entityId);
-		expect(listed).toHaveLength(2 * REFUSED_EDITS_PER_ITEM);
-		expect(listed[0].createdAt.getTime()).toBe(
-			Date.UTC(2026, 0, 1, 0, 2 * REFUSED_EDITS_PER_ITEM + 4)
-		);
+		expect(listed).toHaveLength(REFUSED_EDITS_PER_ITEM);
+		expect(listed[0].createdAt.getTime()).toBe(Date.UTC(2026, 0, 1, 0, REFUSED_EDITS_PER_ITEM + 4));
 	});
 });
 

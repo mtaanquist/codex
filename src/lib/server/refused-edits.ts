@@ -15,10 +15,9 @@ export type RefusedEntityType = 'scene' | 'character' | 'place' | 'lore_entry' |
 // How long a refused edit is kept. The writer sees the conflict as it happens;
 // this is the safety net for one they left behind.
 export const REFUSED_EDIT_DAYS = 90;
-// The most kept for one item: past it the oldest go. Saves into a scene in
-// the trash (save_source set, see scene-save.ts) are capped on their own, so
-// neither kind pushes the other out and History shows both caps' worth.
-export const REFUSED_EDITS_PER_ITEM = 20;
+// The most kept, and shown in History, for one item, of every kind (a
+// conflict, a save into a scene in the trash): past it the oldest go.
+export const REFUSED_EDITS_PER_ITEM = 40;
 
 export type RefusedEdit = {
 	ownerId: string;
@@ -62,11 +61,19 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 		title,
 		fields
 	});
+	await pruneRefusedEdits(db, edit.entityType, edit.entityId);
+}
+
+/** Keeps the item's newest REFUSED_EDITS_PER_ITEM refused edits. */
+export async function pruneRefusedEdits(
+	db: Database,
+	entityType: RefusedEntityType,
+	entityId: string
+): Promise<void> {
 	await db.execute(sql`
 		delete from refused_edits where id in (
 			select id from refused_edits
-			where entity_type = ${edit.entityType} and entity_id = ${edit.entityId}
-				and save_source is null
+			where entity_type = ${entityType} and entity_id = ${entityId}
 			order by created_at desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
@@ -89,14 +96,11 @@ export async function listRefusedEdits(
 			and(
 				eq(refusedEdits.ownerId, ownerId),
 				eq(refusedEdits.entityType, entityType),
-				eq(refusedEdits.entityId, entityId),
-				// Not a row left by a copy that undid its edit (see scene-save.ts).
-				sql`coalesce(${refusedEdits.saveSeq}, 0) >= 0`
+				eq(refusedEdits.entityId, entityId)
 			)
 		)
 		.orderBy(desc(refusedEdits.createdAt))
-		// Both caps' worth (see REFUSED_EDITS_PER_ITEM): every row kept.
-		.limit(2 * REFUSED_EDITS_PER_ITEM);
+		.limit(REFUSED_EDITS_PER_ITEM);
 }
 
 /** One refused edit of the writer's, for the given item. */
