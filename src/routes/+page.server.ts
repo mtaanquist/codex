@@ -195,6 +195,8 @@ export const actions: Actions = {
 			return fail(404, { scope: 'story', universeId, message: 'That universe does not exist.' });
 		}
 		// A trashed universe takes no new stories, as on the Plan page.
+		// shortcut: checked without a lock, so a trash landing before the insert
+		// leaves the new story in the trash (restorable); lock only if that matters.
 		const universe = await ownedUniverseRow(db, locals.user.id, universeId);
 		if (!universe) {
 			return fail(404, { scope: 'story', universeId, message: 'That universe does not exist.' });

@@ -47,6 +47,7 @@ import {
 	scheduleAccountDeletion
 } from '../../src/lib/server/account-deletion';
 import { setUserSuspended } from '../../src/lib/server/admin';
+import { requestExport, runUserExport } from '../../src/lib/server/user-exports';
 import { issueToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { createSession, validateSession, type Database } from '../../src/lib/server/auth';
@@ -519,6 +520,66 @@ describe('purgeAccount and an upload it waited for', () => {
 			await purge;
 			expect(removedKeys).toContain(`late-${owner}`);
 			expect(await db.select().from(users).where(eq(users.id, owner))).toHaveLength(0);
+		} finally {
+			await holder.query('rollback').catch(() => {});
+			holder.release();
+			probe.release();
+		}
+	});
+});
+
+describe('purgeAccount and an export build it races', () => {
+	// The build stores its archive while the purge runs. Its final update must
+	// wait on the purge and then find no row, so the archive gets queued rather
+	// than left in the bucket with the row cascaded away.
+	it('queues the archive of a build that finishes mid-purge', async () => {
+		const owner = await makeUser('late-export@example.com');
+		await createSession(db, owner);
+		const requested = await requestExport(db, owner, { scope: 'account', format: 'zip' });
+		const exportId = (requested as { ok: true; id: string }).id;
+		let uploading!: () => void;
+		const uploadStarted = new Promise<void>((resolve) => (uploading = resolve));
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		const gatedStore = {
+			async upload(_key: string, body: AsyncIterable<unknown>) {
+				uploading();
+				await gate;
+				for await (const chunk of body) void chunk;
+			}
+		} as unknown as AssetObjectStore;
+		// The backends another one is waiting on, scoped to this test's own
+		// pids so parallel suites cannot satisfy or stall the wait.
+		const waitForBlockedBy = async (pid: number): Promise<number> => {
+			for (let i = 0; i < 500; i++) {
+				const { rows } = await probe.query(
+					`select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`,
+					[pid]
+				);
+				if (rows.length > 0) return rows[0].pid as number;
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			throw new Error(`nothing waited on backend ${pid}`);
+		};
+		const holder = await pool.connect();
+		const probe = await pool.connect();
+		try {
+			const build = runUserExport(db, exportId, gatedStore);
+			await uploadStarted;
+			// Holds the purge after it has dropped the export rows.
+			await holder.query('begin');
+			const holderPid = (await holder.query('select pg_backend_pid() as pid')).rows[0].pid;
+			await holder.query('select id from sessions where user_id = $1 for update', [owner]);
+			const purge = purgeAccount(db, owner, null);
+			const purgePid = await waitForBlockedBy(holderPid);
+			release();
+			// The build's final update waits on the export row the purge deleted.
+			await waitForBlockedBy(purgePid);
+			await holder.query('commit');
+			await purge;
+			expect(await build).toMatchObject({ ok: false });
+			const queued = await db.select().from(pendingObjectDeletions);
+			expect(queued.map((row) => row.storageKey)).toContain(`exports/${owner}/${exportId}.zip`);
 		} finally {
 			await holder.query('rollback').catch(() => {});
 			holder.release();

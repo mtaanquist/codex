@@ -109,35 +109,51 @@ export async function createUniverseNote(
 	return row.id;
 }
 
-/** Creates a blank story note (carrying its universe) and returns its id. The
- * caller checks story ownership. */
+// The first text of a note made with some, as QuickNote sends it.
+export type NewNoteText = { title: string | null; bodyMd: string };
+
+// Inserts the note, with its first text and that text's revision when given,
+// in one transaction so a note never exists without the text it was made with.
+async function insertNote(
+	db: Database,
+	values: { ownerId: string; universeId: string; storyId: string; sceneId?: string },
+	text?: NewNoteText
+): Promise<string> {
+	const fields = text ? noteFields(text.title, text.bodyMd) : null;
+	return db.transaction(async (tx) => {
+		const [row] = await tx
+			.insert(notes)
+			.values({ ...values, ...fields })
+			.returning({ id: notes.id });
+		if (fields) await recordRevision(tx, 'note', row.id, fields.bodyMd);
+		return row.id;
+	});
+}
+
+/** Creates a story note (carrying its universe), blank unless text is given,
+ * and returns its id. The caller checks story ownership. */
 export async function createStoryNote(
 	db: Database,
 	userId: string,
 	universeId: string,
-	storyId: string
+	storyId: string,
+	text?: NewNoteText
 ): Promise<string> {
-	const [row] = await db
-		.insert(notes)
-		.values({ ownerId: userId, universeId, storyId })
-		.returning({ id: notes.id });
-	return row.id;
+	return insertNote(db, { ownerId: userId, universeId, storyId }, text);
 }
 
-/** Creates a blank story note attached to one scene and returns its id. The
- * caller checks story ownership and that the scene belongs to the story. */
+/** Creates a story note attached to one scene, blank unless text is given,
+ * and returns its id. The caller checks story ownership and that the scene
+ * belongs to the story. */
 export async function createSceneNote(
 	db: Database,
 	userId: string,
 	universeId: string,
 	storyId: string,
-	sceneId: string
+	sceneId: string,
+	text?: NewNoteText
 ): Promise<string> {
-	const [row] = await db
-		.insert(notes)
-		.values({ ownerId: userId, universeId, storyId, sceneId })
-		.returning({ id: notes.id });
-	return row.id;
+	return insertNote(db, { ownerId: userId, universeId, storyId, sceneId }, text);
 }
 
 export type NoteSave = {
