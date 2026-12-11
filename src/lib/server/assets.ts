@@ -538,7 +538,11 @@ export async function sweepDeletedObjects(
 	let after = '';
 	for (;;) {
 		const due = await db
-			.select({ storageKey: pendingObjectDeletions.storageKey })
+			.select({
+				storageKey: pendingObjectDeletions.storageKey,
+				// As text: a JS Date drops the microseconds the match below needs.
+				deletedAt: sql<string>`${pendingObjectDeletions.deletedAt}::text`
+			})
 			.from(pendingObjectDeletions)
 			.where(
 				and(
@@ -574,18 +578,28 @@ export async function sweepDeletedObjects(
 			].map((row) => row.storageKey)
 		);
 		const done: string[] = [];
-		for (const key of keys) {
+		for (const { storageKey: key, deletedAt } of due) {
 			if (inUse.has(key)) {
 				kept += 1;
-			} else {
-				try {
-					await store.remove(key);
-					removed += 1;
-				} catch (error) {
-					failed += 1;
-					logEvent('error', 'assets.sweep_failed', { key, ...errorFields(error) });
-					continue;
-				}
+				// Only the entry as read: one requeued meanwhile (its row dropped by a
+				// prune or purge whose own removal failed) must stay queued.
+				await db
+					.delete(pendingObjectDeletions)
+					.where(
+						and(
+							eq(pendingObjectDeletions.storageKey, key),
+							eq(pendingObjectDeletions.deletedAt, sql`${deletedAt}::timestamptz`)
+						)
+					);
+				continue;
+			}
+			try {
+				await store.remove(key);
+				removed += 1;
+			} catch (error) {
+				failed += 1;
+				logEvent('error', 'assets.sweep_failed', { key, ...errorFields(error) });
+				continue;
 			}
 			done.push(key);
 		}

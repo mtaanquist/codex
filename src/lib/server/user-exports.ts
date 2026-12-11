@@ -224,6 +224,9 @@ export async function runUserExport(
 		// it by then, and removes it otherwise: the archive of a run that was
 		// killed, failed or overwritten by an overlapping run is never leaked.
 		const storageKey = `exports/${row.ownerId}/${row.id}-${randomUUID()}.${row.format}`;
+		// shortcut: a build running longer than the wait could have its archive
+		// swept before its row is marked ready; builds take minutes, the wait at
+		// least a day, so this needs a requeue at ready time only if that changes.
 		await scheduleObjectDeletions(db, [{ storageKey, ownerId: row.ownerId }]);
 		const byteSize = await uploadZip(store, storageKey, built.entries, contentType);
 		uploaded = { storageKey, ownerId: row.ownerId };
