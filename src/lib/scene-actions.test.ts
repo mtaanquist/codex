@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { flushEditors, unsavedOnLeave, type FlushableEditor } from './scene-actions';
+import {
+	flushEditors,
+	keptInTrashOnLeave,
+	unsavedOnLeave,
+	type FlushableEditor
+} from './scene-actions';
 
 // An editor whose saves succeed after `failures` attempts fail.
 function editor(failures = 0, dirty = true) {
@@ -51,5 +56,13 @@ describe('unsavedOnLeave', () => {
 		const held = { ...editor(), holdsConflict: () => true };
 		expect(unsavedOnLeave([held])).toBe(false);
 		expect(unsavedOnLeave([held, editor()])).toBe(true);
+	});
+});
+
+describe('keptInTrashOnLeave', () => {
+	it('holds only when every unsaved editor was refused for the trash', () => {
+		const kept = { ...editor(), keptInTrash: () => true };
+		expect(keptInTrashOnLeave([editor(0, false), kept])).toBe(true);
+		expect(keptInTrashOnLeave([kept, editor()])).toBe(false);
 	});
 });

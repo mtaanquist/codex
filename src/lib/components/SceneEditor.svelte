@@ -228,6 +228,8 @@
 	let notSent = $state<NotSent>(false);
 	// Set when a save was refused because the scene is in the trash.
 	let inTrash = $state(false);
+	// Set when the last save was refused that way: the server kept its text.
+	let trashKept = false;
 	// Counts saves that landed, so a check for newer text can tell one landed
 	// while it was out.
 	let landed = 0;
@@ -276,11 +278,12 @@
 					}))
 				});
 			} catch (err) {
-				if (err instanceof SceneInTrashError && !tornDown) inTrash = true;
+				trashKept = err instanceof SceneInTrashError;
+				if (trashKept && !tornDown) inTrash = true;
 				throw err;
 			}
 			landed++;
-			inTrash = false;
+			inTrash = trashKept = false;
 			unsaved.landed();
 		}
 	});
@@ -574,6 +577,10 @@
 	// conflict guard asks before leaving, with the same test.
 	export function holdsConflict(): boolean {
 		return holdsOwnVersion();
+	}
+
+	export function keptInTrash(): boolean {
+		return trashKept;
 	}
 
 	export function isUploading(): boolean {
@@ -889,11 +896,21 @@
 				!leaving &&
 				!settling &&
 				!conflict &&
-				!autosave.hasUnsaved() &&
+				// Refused only for the trash: still asks whether the scene is back.
+				(!autosave.hasUnsaved() || trashKept) &&
 				!hasPendingUploads(view.state),
 			version: () => `${landed}:${swaps}`,
-			inTrash: (trashed) => (inTrash = trashed),
+			inTrash: (trashed) => {
+				inTrash = trashed;
+				// Back from the trash: the refused text goes out again, as a save.
+				if (!trashed && trashKept) {
+					trashKept = false;
+					void autosave.flush();
+				}
+			},
 			show: (stored) => {
+				// Never over text still to be saved.
+				if (autosave.hasUnsaved()) return;
 				if (view && (saver.bodyEdited(stored.bodyMd) || saver.titleEdited(stored.title))) {
 					showServerText(view, stored);
 				}

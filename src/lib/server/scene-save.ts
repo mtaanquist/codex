@@ -128,12 +128,14 @@ async function keepTrashedSave(
 		saveSeq: order?.seq ?? null
 	});
 	// Many copies (or unnumbered saves) still keep a bounded number for this
-	// spell in the trash; rows from before it are never touched here.
+	// spell in the trash; rows from before it, and other refused edits, are
+	// never touched here.
 	await tx.execute(sql`
 		delete from refused_edits where id in (
 			select id from refused_edits
 			where entity_type = 'scene' and entity_id = ${sceneId}
 				and created_at >= ${binned.trashedAt}::timestamptz
+				and save_source is not null
 			order by created_at desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)

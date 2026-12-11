@@ -216,6 +216,9 @@ function storedTitle(title: string | null): string {
 // meanwhile, so the writer does not type onto the older version. Unsaved
 // edits are never replaced: they go out as usual and meet the conflict check.
 // Returns check, to run it at another moment, and stop, which stops listening.
+// The window's own events check at most every RECHECK_AFTER_MS, so the
+// whole-story view's many editors do not each fetch on every return.
+export const RECHECK_AFTER_MS = 30_000;
 export function watchStoredScene(
 	sceneId: string,
 	opts: {
@@ -229,11 +232,14 @@ export function watchStoredScene(
 	}
 ): { check: (event?: Event) => Promise<void>; stop: () => void } {
 	let checking = false;
+	let lastCheck = -Infinity;
 	const check = async (event?: Event) => {
 		// A normal load already has the stored text; only a page restored from
 		// the back-forward cache may be behind.
 		if (event?.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
 		if (checking || document.visibilityState !== 'visible' || !opts.idle()) return;
+		if (event && Date.now() - lastCheck < RECHECK_AFTER_MS) return;
+		lastCheck = Date.now();
 		checking = true;
 		const version = opts.version();
 		try {

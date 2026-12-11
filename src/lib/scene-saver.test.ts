@@ -454,6 +454,9 @@ describe('watchStoredScene', () => {
 		});
 		const pageshow = (persisted: boolean) =>
 			window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+		// Each event below comes long enough after the last check.
+		let now = 0;
+		vi.spyOn(Date, 'now').mockImplementation(() => (now += 30_000));
 		const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 		// Still hidden: nothing is fetched.
@@ -511,8 +514,19 @@ describe('watchStoredScene', () => {
 		expect(trashed).toBe(false);
 		expect(fetch).toHaveBeenCalledTimes(5);
 
-		stop();
+		// Events closer together than that check once.
+		now += 30_000;
+		vi.spyOn(Date, 'now').mockImplementation(() => now);
 		doc.dispatchEvent(new Event('visibilitychange'));
-		expect(fetch).toHaveBeenCalledTimes(5);
+		await settle();
+		doc.dispatchEvent(new Event('visibilitychange'));
+		await settle();
+		expect(fetch).toHaveBeenCalledTimes(6);
+
+		stop();
+		now += 30_000;
+		doc.dispatchEvent(new Event('visibilitychange'));
+		expect(fetch).toHaveBeenCalledTimes(6);
+		vi.restoreAllMocks();
 	});
 });
