@@ -41,8 +41,10 @@ const {
 	confirmEnrollment,
 	recoveryCodesRemaining,
 	TOTP_CHALLENGE_COOKIE,
+	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
 	TOTP_IP_LIMIT,
+	TOTP_LOCKED_MESSAGE,
 	TOTP_LOCKED_NOW_MESSAGE
 } = await import('../../src/lib/server/two-factor');
 const loginPage = await import('../../src/routes/login/+page.server');
@@ -240,6 +242,27 @@ describe('two-factor step', () => {
 		} finally {
 			delete process.env.SMTP_HOST;
 		}
+	});
+
+	it('lets a recovery code through a lock after the account budget is spent', async () => {
+		await pool.query(
+			`update user_totp set failed_codes = 10, locked_until = now() + interval '1 hour'`
+		);
+		const jar = await passwordStep();
+		// Codes refused for the lock spend no budget...
+		for (let i = 0; i < 12; i++) {
+			expect(await submitCode(jar, '000000')).toEqual({
+				status: 429,
+				message: TOTP_LOCKED_MESSAGE
+			});
+		}
+		// ...and recovery codes do not use it, even once it is spent.
+		for (let i = 0; i < TOTP_CODE_LIMIT; i++) {
+			rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS);
+		}
+		const res = await submitCode(jar, recoveryCodes[0], 'recovery');
+		expect(res.location).toBe('/');
+		expect(jar.get('session')).toBeTruthy();
 	});
 
 	it('refuses a code once the address has spent its budget on other accounts', async () => {

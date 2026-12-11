@@ -335,6 +335,19 @@ describe('sign-in code guard (#2522)', () => {
 		).toEqual({ status: 'right' });
 	});
 
+	it('forgets misses once the last one is a day old', async () => {
+		await enroll();
+		await miss(TOTP_LOCK_THRESHOLD - 1);
+		// A miss 23 hours after the last one still counts, and locks.
+		await pool.query(`update user_totp set last_failed_at = now() - interval '23 hours'`);
+		expect(await miss(1)).toMatchObject({ lockedNow: true });
+		await clearTotpLock(db, userId);
+		// One 25 hours after the last one starts again from 1, escalation and all.
+		await pool.query(`update user_totp set last_failed_at = now() - interval '25 hours'`);
+		expect(await miss(1)).toMatchObject({ lockedNow: false });
+		expect((await lockRow()).failed_codes).toBe(1);
+	});
+
 	it('a reset forgets misses short of a lock', async () => {
 		await enroll();
 		await miss(TOTP_LOCK_THRESHOLD - 1);
