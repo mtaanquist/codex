@@ -28,12 +28,7 @@ import { effectiveBackupConfig, runBackup } from '../lib/server/backups.ts';
 import { sendEmail } from '../lib/server/email.ts';
 import { resolveEmailJob, type EmailJob } from '../lib/server/token-email.ts';
 import { errorFields, logEvent, redactEmail } from '../lib/server/log.ts';
-import {
-	buildReviewerDigest,
-	buildUserDigest,
-	markEmailed,
-	markReviewerNotified
-} from '../lib/server/notification-digest.ts';
+import { claimReviewerDigest, claimUserDigest } from '../lib/server/notification-digest.ts';
 import { listAccountsDueForPurge, purgeAccount } from '../lib/server/account-deletion.ts';
 import {
 	listUniversesDueForPurge,
@@ -1604,14 +1599,13 @@ export function createHandlers(deps: WorkerDeps) {
 		// arrived since the last one.
 		async notificationDigest(jobs: Job<{ userId: string }>[]) {
 			for (const job of jobs) {
-				const digest = await buildUserDigest(db, job.data.userId, origin);
-				if (!digest) continue;
-				// Mark the rows emailed before sending: a job retry after a crash then
-				// finds nothing to send rather than mailing the digest twice. The cost
-				// is that a hard send failure drops one digest, which the next
+				// The rows are marked emailed before sending: a job retry after a crash
+				// then finds nothing to send rather than mailing the digest twice. The
+				// cost is that a hard send failure drops one digest, which the next
 				// notification re-forms; an un-recallable duplicate is the worse
 				// outcome.
-				await markEmailed(db, digest.ids);
+				const digest = await claimUserDigest(db, job.data.userId, origin);
+				if (!digest) continue;
 				await services.sendEmail(db, digest.email);
 				logEvent('info', 'notify.digest', { userId: job.data.userId, count: digest.ids.length });
 			}
@@ -1619,12 +1613,11 @@ export function createHandlers(deps: WorkerDeps) {
 
 		async reviewerDigest(jobs: Job<{ reviewerId: string }>[]) {
 			for (const job of jobs) {
-				const digest = await buildReviewerDigest(db, job.data.reviewerId, origin);
-				if (!digest) continue;
-				// Advance the watermark before sending, for the same reason as the
+				// The watermark advances before sending, for the same reason as the
 				// user digest above: a retry must not re-send, even at the cost of
 				// dropping a digest on a hard send failure.
-				await markReviewerNotified(db, digest.reviewerId, digest.upTo);
+				const digest = await claimReviewerDigest(db, job.data.reviewerId, origin);
+				if (!digest) continue;
 				await services.sendEmail(db, digest.email);
 				logEvent('info', 'notify.reviewer_digest', { reviewerId: job.data.reviewerId });
 			}

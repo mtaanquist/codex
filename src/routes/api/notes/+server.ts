@@ -38,10 +38,14 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			error(400, 'sceneId must name a scene');
 		}
 		const [scene] = await db
-			.select({ id: scenes.id })
+			.select({ id: scenes.id, deletedAt: scenes.deletedAt })
 			.from(scenes)
 			.where(and(eq(scenes.id, payload.sceneId), eq(scenes.storyId, story.id)));
 		if (!scene) error(400, 'That scene is not in this story');
+		// QuickNote reads the 409 as "offer a story note instead", keeping the text.
+		if (scene.deletedAt) {
+			error(409, 'That scene is in the trash. Your text is still here: save it as a story note.');
+		}
 		sceneId = scene.id;
 	}
 	const noteId = sceneId

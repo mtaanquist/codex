@@ -24,10 +24,10 @@ import { ACCOUNT_GATE_MESSAGES } from './sign-in.ts';
 import { EMAIL_RE } from './signup.ts';
 import { hashToken, issueToken, revokeTokens } from './tokens.ts';
 import {
+	checkSignInCode,
 	isTotpEnabled,
 	TOTP_CODE_LIMIT,
-	TOTP_CODE_WINDOW_MS,
-	verifyUserTotp
+	TOTP_CODE_WINDOW_MS
 } from './two-factor.ts';
 import { MAX_DISPLAY_NAME } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
@@ -1466,13 +1466,15 @@ export async function pendingLinkLive(
 // Whether the answers on the confirm step are right. The code is only tried
 // once the password is right, so a wrong password spends no code. A right
 // password with the account's code budget (totp:<user id>, shared with the
-// code prompt) used up is 'code_limited' and tries no code.
+// code prompt) used up, or code entry locked, is 'code_limited' and tries no
+// code. A wrong code counts toward the lock like one at the code prompt;
+// 'code_locked' is the wrong code that set the lock.
 export async function checkLinkAnswer(
 	db: Database,
 	userId: string,
 	factor: LinkFactor,
 	answer: { password: string; code: string }
-): Promise<'right' | 'wrong' | 'code_limited'> {
+): Promise<'right' | 'wrong' | 'code_limited' | 'code_locked'> {
 	const [user] = await db
 		.select({ passwordHash: users.passwordHash })
 		.from(users)
@@ -1486,7 +1488,9 @@ export async function checkLinkAnswer(
 	if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
 		return 'code_limited';
 	}
-	return (await verifyUserTotp(db, userId, answer.code)) ? 'right' : 'wrong';
+	const result = await checkSignInCode(db, userId, answer.code);
+	if (result.status === 'wrong') return result.lockedNow ? 'code_locked' : 'wrong';
+	return result.status === 'right' ? 'right' : 'code_limited';
 }
 
 // Counts an answer against the pending link before it is checked, in one

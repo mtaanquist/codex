@@ -7,6 +7,9 @@ import {
 	MENTIONS_SCENE_QUEUE,
 	MENTIONS_UNIVERSE_QUEUE,
 	MIGRATE_ASSETS_QUEUE,
+	DIGEST_QUEUE_OPTIONS,
+	LEGACY_NOTIFICATION_DIGEST_QUEUE,
+	LEGACY_REVIEWER_DIGEST_QUEUE,
 	NOTIFICATION_DIGEST_QUEUE,
 	PURGE_ACCOUNTS_QUEUE,
 	PURGE_REVIEW_RUNS_QUEUE,
@@ -80,8 +83,11 @@ await boss.createQueue(SWEEP_DELETED_OBJECTS_QUEUE);
 await boss.createQueue(SWEEP_UNUSED_ASSETS_QUEUE, SWEEP_UNUSED_ASSETS_QUEUE_OPTIONS);
 await boss.createQueue(PURGE_REVIEW_RUNS_QUEUE);
 await boss.createQueue(PURGE_SESSIONS_QUEUE);
-await boss.createQueue(NOTIFICATION_DIGEST_QUEUE);
-await boss.createQueue(REVIEWER_DIGEST_QUEUE);
+await boss.createQueue(NOTIFICATION_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
+await boss.createQueue(REVIEWER_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
+// LEGACY: drains digests queued on the old queues, removed with the work calls below.
+await boss.createQueue(LEGACY_NOTIFICATION_DIGEST_QUEUE);
+await boss.createQueue(LEGACY_REVIEWER_DIGEST_QUEUE);
 await boss.createQueue(MIGRATE_ASSETS_QUEUE);
 await boss.createQueue(USER_EXPORT_QUEUE);
 await boss.createQueue(ASSISTANT_REVIEW_QUEUE, ASSISTANT_QUEUE_OPTIONS);
@@ -125,6 +131,8 @@ await boss.work(EMAIL_QUEUE, handlers.email);
 await boss.work(EMAIL_DEAD_LETTER_QUEUE, handlers.emailDeadLetter);
 await boss.work(NOTIFICATION_DIGEST_QUEUE, handlers.notificationDigest);
 await boss.work(REVIEWER_DIGEST_QUEUE, handlers.reviewerDigest);
+await boss.work(LEGACY_NOTIFICATION_DIGEST_QUEUE, handlers.notificationDigest);
+await boss.work(LEGACY_REVIEWER_DIGEST_QUEUE, handlers.reviewerDigest);
 await boss.work(PURGE_ACCOUNTS_QUEUE, handlers.purgeAccounts);
 await boss.work(PURGE_UNIVERSES_QUEUE, handlers.purgeUniverses);
 await boss.work(SWEEP_DELETED_OBJECTS_QUEUE, handlers.sweepDeletedObjects);
