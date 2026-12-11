@@ -5,7 +5,7 @@ import { updateMarkerAnchors } from './markers';
 import { recordRevision } from './revisions';
 import { queueSceneMentions } from './jobs';
 import { inLiveStory } from './universe-scope.ts';
-import { MAX_PROSE_CHARS } from './validation';
+import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import {
 	findMatches,
 	matchContext,
@@ -74,6 +74,70 @@ export async function findInStory(
 	return { scenes: out, matchCount, truncated: matchCount > listed };
 }
 
+type AnchoredMarker = { id: string; anchorStart: number; anchorEnd: number };
+
+// Writes one scene's replaced text, inside the caller's transaction, under the
+// scene's row lock, from `stored`, the body the caller read under that lock.
+// `edit` gets the scene's anchored markers and works on the text with plain
+// newlines. Shared by find and replace and the rename sweep.
+export async function writeReplacement(
+	tx: Database,
+	sceneId: string,
+	stored: string,
+	label: string,
+	edit: (markers: AnchoredMarker[]) => { body: string; anchors: AnchoredMarker[] }
+): Promise<'unchanged' | 'too_long' | 'written'> {
+	// Only anchored markers ride along; detached ones have nothing to move.
+	const markers = (
+		await tx
+			.select({
+				id: sceneMarkers.id,
+				anchorStart: sceneMarkers.anchorStart,
+				anchorEnd: sceneMarkers.anchorEnd
+			})
+			.from(sceneMarkers)
+			.where(eq(sceneMarkers.sceneId, sceneId))
+	).filter(
+		(marker): marker is AnchoredMarker => marker.anchorStart !== null && marker.anchorEnd !== null
+	);
+	const replaced = edit(markers);
+	if (replaced.body === toLf(stored)) return 'unchanged';
+	// Past the save limit, every later autosave of the scene would fail. A
+	// scene already past it (an import) may still shrink.
+	if (replaced.body.length > Math.max(MAX_PROSE_CHARS, stored.length)) return 'too_long';
+	// History ends on the text as it was, even for a scene that never
+	// went through the editor (an import), so the replace can be undone.
+	await recordRevision(tx, 'scene', sceneId, stored);
+	await tx
+		.update(scenes)
+		.set({ bodyMd: replaced.body, wordCount: wordCount(replaced.body) })
+		.where(eq(scenes.id, sceneId));
+	// A marker whose whole passage was replaced with nothing has nothing
+	// left to point at: detach it, as the autosave's remap does. One that was
+	// already zero-width (a point marker) keeps its place.
+	const wasEmpty = new Set(
+		markers.filter((marker) => marker.anchorStart >= marker.anchorEnd).map((marker) => marker.id)
+	);
+	const emptied = (anchor: AnchoredMarker) =>
+		anchor.anchorStart >= anchor.anchorEnd && !wasEmpty.has(anchor.id);
+	const detached = replaced.anchors.filter(emptied).map((anchor) => anchor.id);
+	if (detached.length > 0)
+		await tx
+			.update(sceneMarkers)
+			.set({ anchorStart: null, anchorEnd: null })
+			.where(inArray(sceneMarkers.id, detached));
+	await updateMarkerAnchors(
+		tx,
+		sceneId,
+		replaced.anchors.filter((anchor) => !emptied(anchor)),
+		replaced.body.length
+	);
+	// A checkpoint, so the replace stands apart in History and never
+	// coalesces into surrounding autosaves.
+	await recordRevision(tx, 'scene', sceneId, replaced.body, 'checkpoint', { label });
+	return 'written';
+}
+
 export type SceneReplacement = { sceneId: string; baseHash: string; starts: number[] };
 
 export async function replaceInStory(
@@ -112,55 +176,14 @@ export async function replaceInStory(
 				wanted.has(match.start)
 			);
 			if (chosen.length === 0) return { skipped: false as const, count: 0 };
-			const markers = (
-				await tx
-					.select({
-						id: sceneMarkers.id,
-						anchorStart: sceneMarkers.anchorStart,
-						anchorEnd: sceneMarkers.anchorEnd
-					})
-					.from(sceneMarkers)
-					.where(eq(sceneMarkers.sceneId, target.sceneId))
-			).filter(
-				(marker): marker is { id: string; anchorStart: number; anchorEnd: number } =>
-					marker.anchorStart !== null && marker.anchorEnd !== null
+			const written = await writeReplacement(tx, target.sceneId, scene.bodyMd, label, (markers) =>
+				replaceMatches(body, chosen, replace, markers)
 			);
-			const replaced = replaceMatches(body, chosen, replace, markers);
+			if (written === 'too_long')
+				return { skipped: true as const, title: scene.title, reason: 'too_long' as const };
 			// A replacement that leaves the text as it was (only the case
 			// differed and match case is off) is not a change.
-			if (replaced.body === body) return { skipped: false as const, count: 0 };
-			// Past the save limit, every later autosave of the scene would fail.
-			if (replaced.body.length > MAX_PROSE_CHARS)
-				return { skipped: true as const, title: scene.title, reason: 'too_long' as const };
-			// History ends on the text as it was, even for a scene that never
-			// went through the editor (an import), so the replace can be undone.
-			await recordRevision(tx, 'scene', target.sceneId, scene.bodyMd);
-			await tx
-				.update(scenes)
-				.set({ bodyMd: replaced.body, wordCount: wordCount(replaced.body) })
-				.where(eq(scenes.id, target.sceneId));
-			// A marker whose whole passage was replaced with nothing has nothing
-			// left to point at: detach it, as the autosave's remap does.
-			const emptied = replaced.anchors.filter((anchor) => anchor.anchorStart >= anchor.anchorEnd);
-			if (emptied.length > 0)
-				await tx
-					.update(sceneMarkers)
-					.set({ anchorStart: null, anchorEnd: null })
-					.where(
-						inArray(
-							sceneMarkers.id,
-							emptied.map((anchor) => anchor.id)
-						)
-					);
-			await updateMarkerAnchors(
-				tx,
-				target.sceneId,
-				replaced.anchors.filter((anchor) => anchor.anchorStart < anchor.anchorEnd),
-				replaced.body.length
-			);
-			// A checkpoint, so the replace stands apart in History and never
-			// coalesces into surrounding autosaves.
-			await recordRevision(tx, 'scene', target.sceneId, replaced.body, 'checkpoint', { label });
+			if (written === 'unchanged') return { skipped: false as const, count: 0 };
 			return { skipped: false as const, count: chosen.length };
 		});
 		if (outcome.skipped) {
