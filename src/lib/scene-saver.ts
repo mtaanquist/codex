@@ -215,7 +215,7 @@ function storedTitle(title: string | null): string {
 // online), an editor with nothing unsaved quietly takes text saved elsewhere
 // meanwhile, so the writer does not type onto the older version. Unsaved
 // edits are never replaced: they go out as usual and meet the conflict check.
-// Returns the cleanup that stops listening.
+// Returns check, to run it at another moment, and stop, which stops listening.
 export function watchStoredScene(
 	sceneId: string,
 	opts: {
@@ -224,21 +224,21 @@ export function watchStoredScene(
 		// Changes whenever a save lands or the shown text is swapped.
 		version: () => string;
 		show: (stored: SceneConflict) => void;
-		// The scene is in the trash, or merged away.
-		inTrash: () => void;
+		// Whether the scene is in the trash, or merged away (false: back again).
+		inTrash: (trashed: boolean) => void;
 	}
-): () => void {
+): { check: (event?: Event) => Promise<void>; stop: () => void } {
 	let checking = false;
-	const check = async (event: Event) => {
+	const check = async (event?: Event) => {
 		// A normal load already has the stored text; only a page restored from
 		// the back-forward cache may be behind.
-		if (event.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
+		if (event?.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
 		if (checking || document.visibilityState !== 'visible' || !opts.idle()) return;
 		checking = true;
 		const version = opts.version();
 		try {
 			const response = await fetch(`/api/scenes/${sceneId}`);
-			if (response.status === 410) opts.inTrash();
+			if (response.ok || response.status === 410) opts.inTrash(response.status === 410);
 			if (!response.ok) return;
 			const stored = (await response.json()) as SceneConflict;
 			// An edit typed while the fetch was out wins (it meets the conflict
@@ -255,9 +255,12 @@ export function watchStoredScene(
 	document.addEventListener('visibilitychange', check);
 	window.addEventListener('pageshow', check);
 	window.addEventListener('online', check);
-	return () => {
-		document.removeEventListener('visibilitychange', check);
-		window.removeEventListener('pageshow', check);
-		window.removeEventListener('online', check);
+	return {
+		check,
+		stop: () => {
+			document.removeEventListener('visibilitychange', check);
+			window.removeEventListener('pageshow', check);
+			window.removeEventListener('online', check);
+		}
 	};
 }

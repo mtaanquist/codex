@@ -35,6 +35,9 @@ export type AutosaveOptions = {
 	// settle first: each save would only be refused again). Edits still count
 	// as unsaved. settle, teardown and the page-hide save send regardless.
 	held?: () => boolean;
+	// A page-hide save was answered, perhaps on a page back from the
+	// back-forward cache that held off checking for newer text until then.
+	onPageHideAnswered?: () => void;
 };
 
 export type Autosave = {
@@ -225,17 +228,13 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			dirty = false;
 			pageHideSaves++;
 			let answered = false;
-			const fail = (err: unknown) => {
-				dirty = true;
-				onStatus('error');
-				retryLater(err);
-			};
 			// A keepalive save cannot be aborted; one that never answers stops
-			// counting as unsaved and is sent again as a regular save.
+			// counting as unsaved and is sent again, quietly: it may have landed.
 			const giveUp = setTimeout(() => {
 				answered = true;
 				pageHideSaves--;
-				fail(new Error('page-hide save timed out'));
+				dirty = true;
+				retryLater(new Error('page-hide save timed out'));
 			}, SAVE_TIMEOUT_MAX_MS);
 			// The page may come back from the back-forward cache, so settle the
 			// status and keep retrying as a regular save would.
@@ -247,13 +246,17 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 					pageHideSaves--;
 					failures = 0;
 					if (!dirty) onStatus('saved');
+					options.onPageHideAnswered?.();
 				},
 				(err) => {
 					if (answered) return;
 					answered = true;
 					clearTimeout(giveUp);
 					pageHideSaves--;
-					fail(err);
+					dirty = true;
+					onStatus('error');
+					retryLater(err);
+					options.onPageHideAnswered?.();
 				}
 			);
 		},

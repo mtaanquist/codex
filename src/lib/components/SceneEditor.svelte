@@ -244,10 +244,13 @@
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
+	// The check for newer text (see watchStoredScene), set on mount.
+	let checkStored = () => {};
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => conflict !== null,
+		onPageHideAnswered: () => checkStored(),
 		// Once this editor is torn down the pill belongs to the next scene, so a
 		// late failure here must not show there. 'saved' still refreshes the tree.
 		onStatus: (status) => {
@@ -880,7 +883,7 @@
 		// autocomplete off, so form restoration cannot put stale text there.
 		if (titleValue !== (title ?? '')) scheduleSave();
 		if (findText || findAt !== null) placeSettled = true;
-		const stopWatching = watchStoredScene(mountedSceneId, {
+		const watcher = watchStoredScene(mountedSceneId, {
 			idle: () =>
 				!!view &&
 				!leaving &&
@@ -889,15 +892,16 @@
 				!autosave.hasUnsaved() &&
 				!hasPendingUploads(view.state),
 			version: () => `${landed}:${swaps}`,
-			inTrash: () => (inTrash = true),
+			inTrash: (trashed) => (inTrash = trashed),
 			show: (stored) => {
 				if (view && (saver.bodyEdited(stored.bodyMd) || saver.titleEdited(stored.title))) {
 					showServerText(view, stored);
 				}
 			}
 		});
+		checkStored = () => void watcher.check();
 		return () => {
-			stopWatching();
+			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			tornDown = true;
 			void autosave.teardown().then(() => {

@@ -445,12 +445,12 @@ describe('watchStoredScene', () => {
 		let idle = true;
 		let version = 1;
 		const shown: unknown[] = [];
-		let trashed = 0;
-		const stop = watchStoredScene('s', {
+		let trashed: boolean | null = null;
+		const { stop, check } = watchStoredScene('s', {
 			idle: () => idle,
 			version: () => String(version),
 			show: (s) => shown.push(s),
-			inTrash: () => trashed++
+			inTrash: (t) => (trashed = t)
 		});
 		const pageshow = (persisted: boolean) =>
 			window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
@@ -502,11 +502,17 @@ describe('watchStoredScene', () => {
 		fetch.mockImplementationOnce(async () => new Response('{}', { status: 410 }));
 		pageshow(true);
 		await settle();
-		expect(trashed).toBe(1);
+		expect(trashed).toBe(true);
 		expect(shown).toHaveLength(1);
+
+		// Restored elsewhere: the notice goes. check also runs on its own (a
+		// page-hide save answered late).
+		await check();
+		expect(trashed).toBe(false);
+		expect(fetch).toHaveBeenCalledTimes(5);
 
 		stop();
 		doc.dispatchEvent(new Event('visibilitychange'));
-		expect(fetch).toHaveBeenCalledTimes(4);
+		expect(fetch).toHaveBeenCalledTimes(5);
 	});
 });
