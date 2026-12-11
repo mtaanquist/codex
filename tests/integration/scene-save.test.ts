@@ -509,6 +509,32 @@ describe('saves stamp the database clock', () => {
 });
 
 describe('a save to a scene in the trash', () => {
+	it("keeps nothing older than the copy's last save before the trash, or already kept", async () => {
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Newer.', order: { source: 'stale-tab-1', seq: 5 } })
+		);
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		const late = await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Older.', baseHashes: null, order: { source: 'stale-tab-1', seq: 4 } })
+		);
+		expect(late).toEqual({ ok: false, missing: true, inTrash: true });
+		// A refused edit being restored is kept already.
+		const restore = await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Restored.', baseHashes: null, alreadyKept: true })
+		);
+		expect(restore).toEqual({ ok: false, missing: true, inTrash: true });
+		expect(await kept()).toEqual([]);
+	});
+
 	it('takes the save as usual for a scene restored while it waited on the lock', async () => {
 		await db
 			.update(scenes)

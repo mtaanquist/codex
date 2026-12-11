@@ -45,6 +45,8 @@ export type Autosave = {
 	schedule: () => void;
 	// Commits a pending edit now and resolves when every queued save landed.
 	flush: () => Promise<void>;
+	// Resolves once every page-hide save was answered or timed out.
+	pageHideSettled: () => Promise<void>;
 	// flush, held or not, and again for edits made while it was saving. True
 	// when nothing is left unsaved, or the last save was refused as a conflict
 	// (the server keeps refused edits); false when it failed some other way,
@@ -140,6 +142,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let inFlight = false;
 	// Page-hide saves still out; they count as unsaved until answered.
 	let pageHideSaves = 0;
+	let pageHideWait: Promise<void> = Promise.resolve();
 	let failures = 0;
 	let stopped = false;
 	let forcing = false;
@@ -193,6 +196,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			clearTimeout(timer);
 			timer = setTimeout(enqueue, options.debounceMs);
 		},
+		pageHideSettled: () => pageHideWait,
 		async flush() {
 			clearTimeout(timer);
 			if (dirty) enqueue();
@@ -228,11 +232,22 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			dirty = false;
 			pageHideSaves++;
 			let answered = false;
+			let settled!: () => void;
+			const done = new Promise<void>((resolve) => (settled = resolve));
+			pageHideWait = Promise.all([pageHideWait, done]).then(() => {});
+			// True for the first of the answer and the timeout only.
+			const answer = () => {
+				if (answered) return false;
+				answered = true;
+				clearTimeout(giveUp);
+				pageHideSaves--;
+				settled();
+				return true;
+			};
 			// A keepalive save cannot be aborted; one that never answers stops
 			// counting as unsaved and is sent again, quietly: it may have landed.
 			const giveUp = setTimeout(() => {
-				answered = true;
-				pageHideSaves--;
+				if (!answer()) return;
 				dirty = true;
 				retryLater(new Error('page-hide save timed out'));
 			}, SAVE_TIMEOUT_MAX_MS);
@@ -240,19 +255,13 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			// status and keep retrying as a regular save would.
 			options.save({ keepalive: true }).then(
 				() => {
-					if (answered) return;
-					answered = true;
-					clearTimeout(giveUp);
-					pageHideSaves--;
+					if (!answer()) return;
 					failures = 0;
 					if (!dirty) onStatus('saved');
 					options.onPageHideAnswered?.();
 				},
 				(err) => {
-					if (answered) return;
-					answered = true;
-					clearTimeout(giveUp);
-					pageHideSaves--;
+					if (!answer()) return;
 					dirty = true;
 					onStatus('error');
 					retryLater(err);

@@ -30,6 +30,9 @@ export type SceneSave = {
 	// Which editor copy is saving, and which of its saves this is (see
 	// save-order). Null for a save that is not an editor's autosave.
 	order?: SaveOrder | null;
+	// The text is a refused edit being restored, kept already: a scene in the
+	// trash keeps no second copy of it.
+	alreadyKept?: true;
 };
 
 export type SceneSaveResult =
@@ -69,6 +72,8 @@ async function keepTrashedSave(
 			ownerId: stories.ownerId,
 			bodyMd: scenes.bodyMd,
 			title: scenes.title,
+			saveSource: scenes.saveSource,
+			saveSeq: scenes.saveSeq,
 			live: sql<boolean>`${scenes.deletedAt} is null and ${inLiveStory(scenes.storyId)}`,
 			// When the scene, or its story or universe, went to the trash.
 			trashedAt: sql<string>`greatest(${scenes.deletedAt}, ${stories.deletedAt}, ${universes.deletedAt})::text`
@@ -80,6 +85,9 @@ async function keepTrashedSave(
 		.for('update', { of: scenes });
 	if (!binned) return 'gone';
 	if (binned.live) return 'live';
+	// Older than a save of the same copy the scene took before the trash: the
+	// scene holds newer text than it carries.
+	if (save.alreadyKept || supersededSave(binned, save.order)) return 'kept';
 	const title = save.title === undefined ? null : (save.title ?? '');
 	const order = save.order;
 	// This spell in the trash's own rows: other refused edits may be pruned

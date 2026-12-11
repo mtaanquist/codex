@@ -563,6 +563,9 @@
 
 	export async function flushSave(): Promise<void> {
 		await autosave.flush();
+		// A page-hide save still on its way (a page back from the back-forward
+		// cache) is waited for too, so the leave guard does not count it lost.
+		await autosave.pageHideSettled();
 	}
 
 	// Whether any words are not yet stored: an edit waiting in the debounce

@@ -188,6 +188,24 @@ describe('createAutosave', () => {
 		expect(answered).not.toHaveBeenCalled();
 	});
 
+	it('settles page-hide saves once answered or timed out', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save });
+		const settled = vi.fn();
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		void autosave.pageHideSettled().then(settled);
+		calls[0].resolve();
+		await tick();
+		expect(settled).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(120_000);
+		await tick();
+		await tick();
+		expect(settled).toHaveBeenCalledTimes(1);
+	});
+
 	it('reports a page-hide save that was answered', async () => {
 		const { calls, save } = manualSave();
 		const answered = vi.fn();

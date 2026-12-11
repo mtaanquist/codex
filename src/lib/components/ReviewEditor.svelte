@@ -32,6 +32,7 @@
 		MAX_BASE_HASHES,
 		SCENE_IN_TRASH_NOTICE,
 		SceneInTrashError,
+		watchStoredScene,
 		type SceneConflict
 	} from '#lib/scene-saver';
 	import FormStatus from './FormStatus.svelte';
@@ -643,7 +644,20 @@
 		});
 		rebuildMarks();
 		recomputeGeometry();
+		// Only while the trash notice shows (this page syncs newer text its own
+		// way): once the scene is back, the refused text goes out again.
+		const watcher = watchStoredScene(scene.id, {
+			idle: () => inTrash,
+			version: () => '',
+			known: () => '',
+			show: () => {},
+			inTrash: (trashed) => {
+				inTrash = trashed;
+				if (!trashed) void autosave.flush();
+			}
+		});
 		return () => {
+			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
 				view?.destroy();
