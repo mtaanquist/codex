@@ -1119,6 +1119,14 @@ in place yet.
   the `ASSET_S3_*` variables or the admin Usage and storage section.
 - **Two-factor or passkeys unavailable, or SMTP password will not save.**
   `APP_SECRET` is unset. Set a long random value and keep it stable.
+- **"Too many wrong codes" at the two-factor step.** Ten wrong codes in a row
+  pause code entry for that account, from 15 minutes up to 24 hours as misses
+  repeat, and email the owner. Someone who knows the password can keep an
+  account paused this way. The owner can still sign in with a recovery code,
+  or reset the password, which lifts the pause. Without SMTP no email goes
+  out (the reset link is only in the worker log), so an admin can instead
+  turn off two-factor for the account in Site admin's Accounts section, and
+  the owner sets it up again.
 - **A worker feature (email, backups, exports, mentions) does nothing.** The
   worker may be down. Check `docker compose ps` and the worker log.
 - **The unused-image job fails with "could not resize shared memory
