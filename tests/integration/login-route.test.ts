@@ -212,6 +212,17 @@ describe('two-factor step', () => {
 
 			// The lock is on the row, so a restart (fresh limiters) does not lift it.
 			resetRateLimits();
+			// Wrong recovery codes during the lock spend only the challenge: no
+			// longer lock and no second email.
+			const { rows: before } = await pool.query('select locked_until from user_totp');
+			jar = await passwordStep();
+			for (let i = 0; i < 5; i++) {
+				expect((await submitCode(jar, 'AAAAA-AAAAA', 'recovery')).status).toBe(400);
+			}
+			expect(jar.get(TOTP_CHALLENGE_COOKIE)).toBeUndefined();
+			expect((await pool.query('select locked_until from user_totp')).rows).toEqual(before);
+			expect(queueEmail).toHaveBeenCalledOnce();
+
 			jar = await passwordStep();
 			const res = await submitCode(jar, totpCode(secret, Date.now() + 30_000));
 			expect(res.status).toBe(429);

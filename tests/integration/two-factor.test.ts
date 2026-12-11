@@ -274,10 +274,30 @@ describe('sign-in code guard (#2522)', () => {
 		expect(await lockRow()).toEqual({ failed_codes: 0, locked_until: null });
 	});
 
-	it('a password reset lifts the lock', async () => {
+	it('counts wrong recovery codes during a lock only against the challenge', async () => {
+		await enroll();
+		await miss(TOTP_LOCK_THRESHOLD);
+		const locked = await lockRow();
+		const challenge = await issueTotpChallenge(db, userId);
+		for (let i = 1; i < TOTP_CHALLENGE_ATTEMPT_LIMIT; i++) {
+			expect(
+				await checkSignInCode(db, userId, 'AAAAA-AAAAA', { recovery: true, challenge })
+			).toEqual({ status: 'wrong', lockedNow: false, challengeSpent: false });
+		}
+		expect(await checkSignInCode(db, userId, 'AAAAA-AAAAA', { recovery: true, challenge })).toEqual(
+			{ status: 'wrong', lockedNow: false, challengeSpent: true }
+		);
+		expect(await lockRow()).toEqual(locked);
+	});
+
+	it('a password reset lifts the lock and kills the live challenge', async () => {
 		const { secret } = await enroll();
 		await miss(TOTP_LOCK_THRESHOLD);
+		const live = await issueTotpChallenge(db, userId);
 		await clearTotpLock(db, userId);
+		expect(await checkSignInCode(db, userId, '000000', { challenge: live })).toEqual({
+			status: 'expired'
+		});
 		const challenge = await issueTotpChallenge(db, userId);
 		expect(
 			await checkSignInCode(db, userId, totpCode(secret, Date.now() + 30_000), { challenge })

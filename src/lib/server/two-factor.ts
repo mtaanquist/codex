@@ -304,7 +304,17 @@ export async function checkSignInCode(
 	}
 	const failed = sql`(${userTotp.failedCodes} + 1)`;
 	const threshold = sql.raw(String(TOTP_LOCK_THRESHOLD));
-	const [claimed] = await db
+	const mine = and(
+		eq(userTotp.userId, userId),
+		isNotNull(userTotp.confirmedAt),
+		nonce ? eq(userTotp.challenge, nonce) : undefined,
+		nonce ? lt(userTotp.challengeFailures, TOTP_CHALLENGE_ATTEMPT_LIMIT) : undefined
+	);
+	const counts = {
+		failedCodes: userTotp.failedCodes,
+		challengeFailures: userTotp.challengeFailures
+	};
+	let [claimed] = await db
 		.update(userTotp)
 		.set({
 			failedCodes: failed,
@@ -316,21 +326,19 @@ export async function checkSignInCode(
 				) * interval '1 millisecond'
 				else ${userTotp.lockedUntil} end`
 		})
-		.where(
-			and(
-				eq(userTotp.userId, userId),
-				isNotNull(userTotp.confirmedAt),
-				opts.recovery
-					? undefined
-					: or(isNull(userTotp.lockedUntil), lte(userTotp.lockedUntil, sql`now()`)),
-				nonce ? eq(userTotp.challenge, nonce) : undefined,
-				nonce ? lt(userTotp.challengeFailures, TOTP_CHALLENGE_ATTEMPT_LIMIT) : undefined
-			)
-		)
-		.returning({
-			failedCodes: userTotp.failedCodes,
-			challengeFailures: userTotp.challengeFailures
-		});
+		.where(and(mine, or(isNull(userTotp.lockedUntil), lte(userTotp.lockedUntil, sql`now()`))))
+		.returning(counts);
+	let duringLock = false;
+	if (!claimed && opts.recovery) {
+		// Locked: a recovery miss counts only against the challenge, so it can
+		// neither stretch the lock nor mail the owner again.
+		[claimed] = await db
+			.update(userTotp)
+			.set({ challengeFailures: sql`${userTotp.challengeFailures} + 1` })
+			.where(and(mine, sql`${userTotp.lockedUntil} > now()`))
+			.returning(counts);
+		duringLock = true;
+	}
 	if (!claimed) {
 		const [row] = await db
 			.select({ lockedUntil: userTotp.lockedUntil })
@@ -354,7 +362,7 @@ export async function checkSignInCode(
 			.where(eq(userTotp.userId, userId));
 		return { status: 'right' };
 	}
-	const lockedNow = claimed.failedCodes % TOTP_LOCK_THRESHOLD === 0;
+	const lockedNow = !duringLock && claimed.failedCodes % TOTP_LOCK_THRESHOLD === 0;
 	const challengeSpent =
 		Boolean(nonce) && (lockedNow || claimed.challengeFailures >= TOTP_CHALLENGE_ATTEMPT_LIMIT);
 	if (challengeSpent) {
@@ -367,10 +375,11 @@ export async function checkSignInCode(
 }
 
 // A password reset is the owner taking the account back, so it lifts any
-// code lock someone holding the old password ran up.
+// code lock someone holding the old password ran up and kills their live
+// challenge.
 export async function clearTotpLock(db: Database, userId: string): Promise<void> {
 	await db
 		.update(userTotp)
-		.set({ failedCodes: 0, lockedUntil: null })
+		.set({ failedCodes: 0, lockedUntil: null, challenge: null, challengeFailures: 0 })
 		.where(eq(userTotp.userId, userId));
 }
