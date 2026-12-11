@@ -1,7 +1,11 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 import { db } from '#lib/server/db';
-import { providerConnectedEmail, providerLinkFailedEmail } from '#lib/server/email';
+import {
+	providerConnectedEmail,
+	providerLinkFailedEmail,
+	totpLockedEmail
+} from '#lib/server/email';
 import { logEvent } from '#lib/server/log';
 import { emailAccountOwner } from '#lib/server/oidc-email';
 import { rateLimit } from '#lib/server/rate-limit';
@@ -118,7 +122,11 @@ export const actions: Actions = {
 			logEvent('warn', 'totp.rate_limited', { userId, via: 'oidc_link' });
 			return fail(429, { message: 'Too many attempts. Wait a few minutes and try again.' });
 		}
-		if (answer === 'wrong') {
+		if (answer === 'code_locked') {
+			logEvent('warn', 'totp.locked', { userId, ip, via: 'oidc_link' });
+			await emailAccountOwner(userId, totpLockedEmail(pending.email));
+		}
+		if (answer === 'wrong' || answer === 'code_locked') {
 			logEvent('info', 'oidc.link_confirm_failed', {
 				reason: 'wrong_answer',
 				userId,

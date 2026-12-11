@@ -1,17 +1,20 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { createSession, SESSION_COOKIE } from '#lib/server/auth';
 import {
-	consumeRecoveryCode,
+	checkSignInCode,
 	consumeTotpChallenge,
-	peekTotpChallenge,
 	readTotpChallenge,
 	TOTP_CHALLENGE_COOKIE,
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
-	verifyUserTotp
+	TOTP_IP_LIMIT
 } from '#lib/server/two-factor';
+import { users } from '#lib/server/db/schema';
+import { totpLockedEmail } from '#lib/server/email';
+import { emailAccountOwner } from '#lib/server/oidc-email';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
@@ -41,31 +44,55 @@ export const actions: Actions = {
 			return fail(400, { recovery: useRecovery, message: 'Enter a code.' });
 		}
 
-		if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
-			logEvent('warn', 'totp.rate_limited', { userId });
+		const ip = getClientAddress();
+		if (
+			!rateLimit(`totp:ip:${ip}`, TOTP_IP_LIMIT, TOTP_CODE_WINDOW_MS).allowed ||
+			!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed
+		) {
+			logEvent('warn', 'totp.rate_limited', { userId, ip });
 			return fail(429, {
 				recovery: useRecovery,
 				message: 'Too many attempts. Wait a few minutes and try again.'
 			});
 		}
 
-		// Validate the challenge cookie before spending anything: a stale or
-		// replayed cookie must not burn a single-use recovery code. The cookie is
-		// actually consumed below, once the code is verified.
-		if (!(await peekTotpChallenge(db, cookies.get(TOTP_CHALLENGE_COOKIE)))) {
+		// Checks the challenge cookie before spending anything, so a stale or
+		// replayed cookie cannot burn a single-use recovery code. The cookie is
+		// actually consumed below, once the code is accepted.
+		const result = await checkSignInCode(db, userId, code, {
+			recovery: useRecovery,
+			challenge: cookies.get(TOTP_CHALLENGE_COOKIE)
+		});
+		if (result.status === 'expired') {
 			cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			redirect(303, '/login');
 		}
-
-		const ok = useRecovery
-			? await consumeRecoveryCode(db, userId, code)
-			: await verifyUserTotp(db, userId, code);
-		if (!ok) {
+		if (result.status === 'locked') {
+			logEvent('warn', 'totp.locked_out', { userId, ip });
+			return fail(429, {
+				recovery: useRecovery,
+				message:
+					'Too many wrong codes. Code entry is paused for this account; try again later, use a recovery code, or reset your password.'
+			});
+		}
+		if (result.status === 'wrong') {
+			logEvent('info', 'totp.failed', { userId, ip, recovery: useRecovery });
+			if (result.lockedNow) {
+				logEvent('warn', 'totp.locked', { userId, ip });
+				const [owner] = await db
+					.select({ email: users.email })
+					.from(users)
+					.where(eq(users.id, userId));
+				if (owner) await emailAccountOwner(userId, totpLockedEmail(owner.email));
+			}
+			if (result.challengeSpent) cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			return fail(400, {
 				recovery: useRecovery,
-				message: useRecovery
-					? 'That recovery code is not valid or has been used.'
-					: 'That code is not right. Check your app and try again.'
+				message: result.challengeSpent
+					? 'Too many wrong codes. Sign in again with your password.'
+					: useRecovery
+						? 'That recovery code is not valid or has been used.'
+						: 'That code is not right. Check your app and try again.'
 			});
 		}
 
