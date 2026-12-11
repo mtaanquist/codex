@@ -88,11 +88,13 @@ export const actions: Actions = {
 			if (result.challengeSpent) cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			return fail(400, {
 				recovery: useRecovery,
-				message: result.challengeSpent
-					? 'Too many wrong codes. Sign in again with your password.'
-					: useRecovery
-						? 'That recovery code is not valid or has been used.'
-						: 'That code is not right. Check your app and try again.'
+				message: result.lockedNow
+					? TOTP_LOCKED_MESSAGE
+					: result.challengeSpent
+						? 'Too many wrong codes. Sign in again with your password.'
+						: useRecovery
+							? 'That recovery code is not valid or has been used.'
+							: 'That code is not right. Check your app and try again.'
 			});
 		}
 

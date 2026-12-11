@@ -42,7 +42,8 @@ const {
 	recoveryCodesRemaining,
 	TOTP_CHALLENGE_COOKIE,
 	TOTP_CODE_WINDOW_MS,
-	TOTP_IP_LIMIT
+	TOTP_IP_LIMIT,
+	TOTP_LOCKED_MESSAGE
 } = await import('../../src/lib/server/two-factor');
 const loginPage = await import('../../src/routes/login/+page.server');
 const totpPage = await import('../../src/routes/login/totp/+page.server');
@@ -76,12 +77,16 @@ function event(fields: Record<string, string>, cookies = cookieJar(), ip = '203.
 
 // Runs an action, turning a thrown redirect into a value so tests can assert
 // on where it went.
-async function run(action: unknown, ev: unknown): Promise<{ status: number; location?: string }> {
+async function run(
+	action: unknown,
+	ev: unknown
+): Promise<{ status: number; location?: string; message?: string }> {
 	try {
 		const result = (await (action as (e: unknown) => Promise<unknown>)(ev)) as {
 			status: number;
+			data?: { message?: string };
 		};
-		return { status: result.status };
+		return { status: result.status, message: result.data?.message };
 	} catch (err) {
 		if (isRedirect(err)) return { status: err.status, location: err.location };
 		throw err;
@@ -206,7 +211,12 @@ describe('two-factor step', () => {
 			expect((await submitCode(jar, '000000')).location).toBe('/login');
 
 			jar = await passwordStep();
-			for (let i = 0; i < 5; i++) expect((await submitCode(jar, '000000')).status).toBe(400);
+			for (let i = 0; i < 4; i++) expect((await submitCode(jar, '000000')).status).toBe(400);
+			// The miss that sets the lock says so.
+			expect(await submitCode(jar, '000000')).toEqual({
+				status: 400,
+				message: TOTP_LOCKED_MESSAGE
+			});
 			expect(queueEmail).toHaveBeenCalledOnce();
 			expect(queueEmail.mock.calls[0][0].to).toBe(EMAIL);
 

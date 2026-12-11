@@ -470,8 +470,10 @@ describe('the code budget', () => {
 			rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS);
 		}
 		for (let i = 0; i < oidc.OIDC_LINK_ATTEMPT_LIMIT + 1; i++) {
-			expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toMatchObject({
-				status: 429
+			// Told what a wrong answer is told, so the password is not confirmed.
+			expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toEqual({
+				status: 400,
+				message: 'That password or code is not right. Try again.'
 			});
 		}
 		expect(await identities()).toHaveLength(0);
@@ -509,16 +511,16 @@ describe('the code lock', () => {
 		const [message] = emailsTo(/Too many wrong two-factor codes/);
 		expect(message.to).toBe('writer@example.com');
 
-		expect(await submit(jar, { password: PASSWORD, code: totpCode(secret) })).toEqual({
-			status: 429,
-			message: oidc.LINK_LOCKED_MESSAGE
-		});
+		// Told what a wrong password is told: the lock does not confirm the password.
+		const refused = await submit(jar, { password: PASSWORD, code: totpCode(secret) });
+		expect(refused).toEqual(await submit(jar, { password: 'not it', code: totpCode(secret) }));
+		expect(emailsTo(/Too many wrong two-factor codes/)).toHaveLength(1);
 		expect(await identities()).toHaveLength(0);
-		// Refused before the code was checked, so the pending link was given it back.
+		// The locked answer was given back; the wrong code and wrong password count.
 		const { rows } = await pool.query(
 			`select failed_attempts from auth_tokens where kind = 'oidc_link'`
 		);
-		expect(rows[0].failed_attempts).toBe(1);
+		expect(rows[0].failed_attempts).toBe(2);
 	});
 });
 

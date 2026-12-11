@@ -335,8 +335,9 @@ describe('sign-in code guard (#2522)', () => {
 		).toEqual({ status: 'right' });
 	});
 
-	it('a clean account stays clean through a reset', async () => {
+	it('a reset forgets misses short of a lock', async () => {
 		await enroll();
+		await miss(TOTP_LOCK_THRESHOLD - 1);
 		await clearTotpLock(db, userId);
 		expect((await lockRow()).failed_codes).toBe(0);
 		expect(await miss(1)).toMatchObject({ lockedNow: false });

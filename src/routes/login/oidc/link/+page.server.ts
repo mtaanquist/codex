@@ -21,7 +21,6 @@ import {
 	claimLinkAttempt,
 	confirmPendingLink,
 	isConfiguredIssuer,
-	LINK_LOCKED_MESSAGE,
 	linkConfirmFactor,
 	OIDC_LINK_ATTEMPT_LIMIT,
 	OIDC_PENDING_LINK_COOKIE,
@@ -118,15 +117,17 @@ export const actions: Actions = {
 			await refundLinkAttempt(db, pending);
 			throw err;
 		}
-		if (answer === 'code_limited') {
+		// The code was not tried, so the attempt is given back. The caller is told
+		// what a wrong answer is told, so it does not learn the password was right;
+		// the owner hears of a lock by email.
+		if (answer === 'code_limited' || answer === 'code_locked_out') {
 			await refundLinkAttempt(db, pending);
-			logEvent('warn', 'totp.rate_limited', { userId, via: 'oidc_link' });
-			return fail(429, { message: 'Too many attempts. Wait a few minutes and try again.' });
-		}
-		if (answer === 'code_locked_out') {
-			await refundLinkAttempt(db, pending);
-			logEvent('warn', 'totp.locked_out', { userId, ip, via: 'oidc_link' });
-			return fail(429, { message: LINK_LOCKED_MESSAGE });
+			logEvent('warn', answer === 'code_limited' ? 'totp.rate_limited' : 'totp.locked_out', {
+				userId,
+				ip,
+				via: 'oidc_link'
+			});
+			return fail(400, { message: 'That password or code is not right. Try again.' });
 		}
 		if (answer === 'code_locked') {
 			logEvent('warn', 'totp.locked', { userId, ip, via: 'oidc_link' });
