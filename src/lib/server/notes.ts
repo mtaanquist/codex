@@ -139,9 +139,46 @@ export async function createStoryNote(
 	return insertNote(db, { ownerId: userId, universeId, storyId }, text);
 }
 
-/** createStoryNote, or null when the story or its universe is in the trash.
- * For share on both rows: a trash of either waits for the insert, or lands
- * first and is seen here. */
+// Locks the universe, then the scene if any, then the story, FOR SHARE, and
+// says whether all are live. For share conflicts with a trash's update, so a
+// trash waits for the caller's insert or lands first and is seen here. The
+// order is the purges' and the scene changes' (universe, scenes, story), so
+// none of them deadlocks this.
+async function lockLiveParents(
+	tx: Database,
+	ids: { universeId: string; storyId: string; sceneId?: string }
+): Promise<boolean> {
+	const [universe] = await tx
+		.select({ id: universes.id })
+		.from(universes)
+		.where(and(eq(universes.id, ids.universeId), isNull(universes.deletedAt)))
+		.for('share');
+	if (!universe) return false;
+	if (ids.sceneId) {
+		const [scene] = await tx
+			.select({ id: scenes.id })
+			.from(scenes)
+			.where(
+				and(eq(scenes.id, ids.sceneId), eq(scenes.storyId, ids.storyId), isNull(scenes.deletedAt))
+			)
+			.for('share');
+		if (!scene) return false;
+	}
+	const [story] = await tx
+		.select({ id: stories.id })
+		.from(stories)
+		.where(
+			and(
+				eq(stories.id, ids.storyId),
+				eq(stories.universeId, ids.universeId),
+				isNull(stories.deletedAt)
+			)
+		)
+		.for('share');
+	return Boolean(story);
+}
+
+/** createStoryNote, or null when the story or its universe is in the trash. */
 export async function createLiveStoryNote(
 	db: Database,
 	userId: string,
@@ -149,20 +186,17 @@ export async function createLiveStoryNote(
 	storyId: string,
 	text?: NewNoteText
 ): Promise<string | null> {
-	return db.transaction(async (tx) => {
-		const [live] = await tx
-			.select({ id: stories.id })
-			.from(stories)
-			.innerJoin(universes, eq(universes.id, stories.universeId))
-			.where(and(eq(stories.id, storyId), isNull(stories.deletedAt), isNull(universes.deletedAt)))
-			.for('share');
-		return live ? createStoryNote(tx, userId, universeId, storyId, text) : null;
-	});
+	return db.transaction(async (tx) =>
+		(await lockLiveParents(tx, { universeId, storyId }))
+			? createStoryNote(tx, userId, universeId, storyId, text)
+			: null
+	);
 }
 
 /** Creates a story note attached to one scene, blank unless text is given,
- * and returns its id, or null when the scene is in the trash. The caller
- * checks story ownership and that the scene belongs to the story. */
+ * and returns its id, or null when the scene, its story or its universe is in
+ * the trash. The caller checks story ownership and that the scene belongs to
+ * the story. */
 export async function createSceneNote(
 	db: Database,
 	userId: string,
@@ -171,17 +205,11 @@ export async function createSceneNote(
 	sceneId: string,
 	text?: NewNoteText
 ): Promise<string | null> {
-	return db.transaction(async (tx) => {
-		// For share: conflicts with trashScene's update, so a trash cannot land
-		// between this check and the insert.
-		const [live] = await tx
-			.select({ id: scenes.id })
-			.from(scenes)
-			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)))
-			.for('share');
-		if (!live) return null;
-		return insertNote(tx, { ownerId: userId, universeId, storyId, sceneId }, text);
-	});
+	return db.transaction(async (tx) =>
+		(await lockLiveParents(tx, { universeId, storyId, sceneId }))
+			? insertNote(tx, { ownerId: userId, universeId, storyId, sceneId }, text)
+			: null
+	);
 }
 
 export type NoteSave = {

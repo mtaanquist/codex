@@ -26,8 +26,10 @@ export async function createStoryInUniverse(
 ) {
 	const create = (slug: string) =>
 		db.transaction(async (tx) => {
-			// For share: conflicts with trashUniverse's update, so a trash cannot
-			// land between this check and the insert.
+			// The account row first, as the account purge takes it, then the
+			// universe for share: that conflicts with trashUniverse's update, so a
+			// trash cannot land between this check and the insert.
+			await tx.execute(sql`select id from users where id = ${ownerId} for key share`);
 			const [live] = await tx
 				.select({ id: universes.id })
 				.from(universes)

@@ -1103,6 +1103,18 @@ const OPS: Op[] = [
 		run: async (db) => ok(await restoreUniverse(db, S.user, S.universe))
 	},
 	{
+		name: 'new story note',
+		run: async (db) => ok(await createLiveStoryNote(db, S.user, S.universe, S.story))
+	},
+	{
+		name: 'new scene note',
+		run: async (db) => ok(await createSceneNote(db, S.user, S.universe, S.story, S.A))
+	},
+	{
+		name: 'new story',
+		run: async (db) => ok(await createStoryInUniverse(db, S.user, S.universe, 'Fresh'))
+	},
+	{
 		// The seeded universe stands in for a trashed standalone-stories
 		// universe, which a new standalone story brings back.
 		name: 'new standalone story',
