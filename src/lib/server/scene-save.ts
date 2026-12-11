@@ -1,10 +1,10 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { refusedEdits, scenes, stories, universes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
-import { recordRefusedEdit, REFUSED_EDITS_PER_ITEM } from './refused-edits.ts';
+import { pruneRefusedEdits, recordRefusedEdit } from './refused-edits.ts';
 import { inLiveStory } from './universe-scope.ts';
 import { supersededSave, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
@@ -55,9 +55,10 @@ function recordRename(tx: Database, sceneId: string, previousTitle: string | nul
 // A save to a scene in the trash, or merged away (a merge bins the scene it
 // folds in): the text is kept as a refused edit, so it comes back with the
 // scene. Each editor copy keeps one row for the time in the trash, updated
-// with its latest text, so a stale tab's autosaves add no rows and push no
-// older refused edits out. 'live' when the scene was restored before the lock
-// was taken, 'gone' when it is deleted for good.
+// with its latest text, so a stale tab's autosaves add no rows; all the
+// scene's refused edits share one cap (refused-edits.ts). 'live' when the
+// scene was restored before the lock was taken, 'gone' when it is deleted for
+// good.
 async function keepTrashedSave(
 	tx: Database,
 	sceneId: string,
@@ -80,25 +81,30 @@ async function keepTrashedSave(
 	if (!binned) return 'gone';
 	if (binned.live) return 'live';
 	const title = save.title === undefined ? null : (save.title ?? '');
+	const order = save.order;
+	// This spell in the trash's own rows: other refused edits may be pruned
+	// or purged on their own clock.
+	const thisSpell = and(
+		eq(refusedEdits.entityType, 'scene'),
+		eq(refusedEdits.entityId, sceneId),
+		isNotNull(refusedEdits.saveSource),
+		sql`${refusedEdits.createdAt} >= ${binned.trashedAt}::timestamptz`
+	);
+	// Undone back to the scene's own text: nothing new to keep. A row the
+	// copy kept before stays as it was.
 	if (binned.bodyMd === save.bodyMd && (save.title === undefined || binned.title === save.title)) {
 		return 'kept';
 	}
-	const order = save.order;
-	const sameItem = and(eq(refusedEdits.entityType, 'scene'), eq(refusedEdits.entityId, sceneId));
 	const [mine] = await tx
 		.select({ id: refusedEdits.id, saveSeq: refusedEdits.saveSeq })
 		.from(refusedEdits)
 		.where(
 			order
-				? and(
-						sameItem,
-						eq(refusedEdits.saveSource, order.source),
-						sql`${refusedEdits.createdAt} >= ${binned.trashedAt}::timestamptz`
-					)
+				? and(thisSpell, eq(refusedEdits.saveSource, order.source))
 				: // Not an editor's autosave (a restore, a page from before saves
 					// were numbered): the same text is kept once.
 					and(
-						sameItem,
+						thisSpell,
 						sql`${refusedEdits.bodyMd} = ${save.bodyMd}`,
 						sql`${refusedEdits.title} is not distinct from ${title}`
 					)
@@ -111,35 +117,24 @@ async function keepTrashedSave(
 	if (mine && order) {
 		// An older save of this copy that arrived late changes nothing.
 		if (mine.saveSeq !== null && order.seq <= mine.saveSeq) return 'kept';
+		// Its created_at moves too, so it counts as the newest for the prune.
 		await tx
 			.update(refusedEdits)
 			.set({ bodyMd: save.bodyMd, title, saveSeq: order.seq, createdAt: sql`clock_timestamp()` })
 			.where(eq(refusedEdits.id, mine.id));
-		return 'kept';
+	} else {
+		await tx.insert(refusedEdits).values({
+			ownerId: binned.ownerId,
+			entityType: 'scene',
+			entityId: sceneId,
+			bodyMd: save.bodyMd,
+			title,
+			// '' for a save without a number, so it still counts as one into the trash.
+			saveSource: order?.source ?? '',
+			saveSeq: order?.seq ?? null
+		});
 	}
-	await tx.insert(refusedEdits).values({
-		ownerId: binned.ownerId,
-		entityType: 'scene',
-		entityId: sceneId,
-		bodyMd: save.bodyMd,
-		title,
-		// '' for a save without a number: still a row of the trash's own cap.
-		saveSource: order?.source ?? '',
-		saveSeq: order?.seq ?? null
-	});
-	// Many copies (or unnumbered saves) still keep a bounded number for this
-	// spell in the trash; rows from before it, and other refused edits, are
-	// never touched here.
-	await tx.execute(sql`
-		delete from refused_edits where id in (
-			select id from refused_edits
-			where entity_type = 'scene' and entity_id = ${sceneId}
-				and created_at >= ${binned.trashedAt}::timestamptz
-				and save_source is not null
-			order by created_at desc, id desc
-			offset ${REFUSED_EDITS_PER_ITEM}
-		)
-	`);
+	await pruneRefusedEdits(tx, 'scene', sceneId);
 	return 'kept';
 }
 

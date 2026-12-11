@@ -93,6 +93,24 @@ describe('refused edits per item', () => {
 	});
 });
 
+describe('listRefusedEdits', () => {
+	it('lists up to the cap, newest first', async () => {
+		await db.insert(refusedEdits).values(
+			Array.from({ length: REFUSED_EDITS_PER_ITEM + 5 }, (_, i) => ({
+				ownerId,
+				entityType: 'scene' as const,
+				entityId,
+				bodyMd: `Copy ${i}`,
+				saveSource: `copy-number-${i}`,
+				createdAt: new Date(Date.UTC(2026, 0, 1, 0, i))
+			}))
+		);
+		const listed = await listRefusedEdits(db, ownerId, 'scene', entityId);
+		expect(listed).toHaveLength(REFUSED_EDITS_PER_ITEM);
+		expect(listed[0].createdAt.getTime()).toBe(Date.UTC(2026, 0, 1, 0, REFUSED_EDITS_PER_ITEM + 4));
+	});
+});
+
 describe('purgeRefusedEdits', () => {
 	it(`drops refused edits older than ${REFUSED_EDIT_DAYS} days`, async () => {
 		const edit = { ownerId, entityType: 'scene' as const, entityId };

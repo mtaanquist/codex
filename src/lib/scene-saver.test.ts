@@ -449,6 +449,7 @@ describe('watchStoredScene', () => {
 		const { stop, check } = watchStoredScene('s', {
 			idle: () => idle,
 			version: () => String(version),
+			known: () => 'k1',
 			show: (s) => shown.push(s),
 			inTrash: (t) => (trashed = t)
 		});
@@ -513,6 +514,14 @@ describe('watchStoredScene', () => {
 		await check();
 		expect(trashed).toBe(false);
 		expect(fetch).toHaveBeenCalledTimes(5);
+		expect(fetch).toHaveBeenLastCalledWith('/api/scenes/s?known=k1');
+
+		// Unchanged: the answer carries no text, and nothing is shown.
+		const seen = shown.length;
+		fetch.mockImplementationOnce(async () => new Response('{"unchanged":true}', { status: 200 }));
+		await check();
+		expect(shown).toHaveLength(seen);
+		expect(fetch).toHaveBeenCalledTimes(6);
 
 		// Events closer together than that check once.
 		now += 30_000;
@@ -521,12 +530,12 @@ describe('watchStoredScene', () => {
 		await settle();
 		doc.dispatchEvent(new Event('visibilitychange'));
 		await settle();
-		expect(fetch).toHaveBeenCalledTimes(6);
+		expect(fetch).toHaveBeenCalledTimes(7);
 
 		stop();
 		now += 30_000;
 		doc.dispatchEvent(new Event('visibilitychange'));
-		expect(fetch).toHaveBeenCalledTimes(6);
+		expect(fetch).toHaveBeenCalledTimes(7);
 		vi.restoreAllMocks();
 	});
 });
