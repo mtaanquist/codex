@@ -185,7 +185,7 @@ export async function runUserExport(
 		const contentType = CONTENT_TYPE[row.format];
 		const storageKey = `exports/${row.ownerId}/${row.id}.${row.format}`;
 		const byteSize = await uploadZip(store, storageKey, built.entries, contentType);
-		await db
+		const updated = await db
 			.update(userExports)
 			.set({
 				status: 'ready',
@@ -196,7 +196,14 @@ export async function runUserExport(
 				contentType,
 				byteSize
 			})
-			.where(eq(userExports.id, row.id));
+			.where(eq(userExports.id, row.id))
+			.returning({ id: userExports.id });
+		// The row was dropped (pruned, or its account purged) while the build ran:
+		// nothing points at the archive, so it goes with the next sweep.
+		if (updated.length === 0) {
+			await queueObjectRemovals(db, [{ storageKey, ownerId: row.ownerId }]);
+			return { ok: false, reason: 'export removed during build' };
+		}
 		return { ok: true, ownerId: row.ownerId };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);

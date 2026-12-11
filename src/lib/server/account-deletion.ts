@@ -135,7 +135,7 @@ export async function purgeAccount(
 			// The bucket keys, read under the lock so an image uploaded while the
 			// purge waited is in them, including the stored export files of the
 			// account's editions (their rows cascade with publications) and its
-			// export archives (their rows cascade with the user).
+			// export archives.
 			const assetRows = await tx
 				.select({ storageKey: assets.storageKey })
 				.from(assets)
@@ -145,10 +145,12 @@ export async function purgeAccount(
 				.from(exportArtifacts)
 				.innerJoin(publications, eq(exportArtifacts.publicationId, publications.id))
 				.where(eq(publications.ownerId, userId));
+			// Deleted here rather than by the user cascade, so the rows are locked
+			// before their keys are queued, in the order dropExports takes.
 			const userExportRows = await tx
-				.select({ storageKey: userExports.storageKey })
-				.from(userExports)
-				.where(and(eq(userExports.ownerId, userId), isNotNull(userExports.storageKey)));
+				.delete(userExports)
+				.where(and(eq(userExports.ownerId, userId), isNotNull(userExports.storageKey)))
+				.returning({ storageKey: userExports.storageKey });
 			const keys = [
 				...assetRows.map((row) => row.storageKey),
 				...artifactRows.map((row) => row.storageKey),

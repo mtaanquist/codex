@@ -501,7 +501,11 @@ export async function removeQueuedObjects(
 			logEvent('error', failedEvent, { key, ...errorFields(error) });
 			continue;
 		}
-		await db.delete(pendingObjectDeletions).where(eq(pendingObjectDeletions.storageKey, key));
+		// A row left queued only costs the sweep a repeat removal.
+		await db
+			.delete(pendingObjectDeletions)
+			.where(eq(pendingObjectDeletions.storageKey, key))
+			.catch((error) => logEvent('error', failedEvent, { key, ...errorFields(error) }));
 	}
 }
 

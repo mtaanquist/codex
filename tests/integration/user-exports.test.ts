@@ -306,6 +306,23 @@ describe('failStaleExports', () => {
 		expect(row.status).toBe('ready');
 		expect(row.error).toBeNull();
 	});
+
+	it('queues the archive of a build whose row was dropped mid-run', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		const droppedMidRun: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				await db.delete(userExports).where(eq(userExports.id, id));
+				await store.upload(key, body, contentType);
+			}
+		};
+		expect(await runUserExport(db, id, droppedMidRun)).toMatchObject({ ok: false });
+		const [key] = objects.keys();
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => [row.storageKey, row.ownerId])).toEqual([[key, ownerId]]);
+	});
 });
 
 describe('exportForDownload', () => {

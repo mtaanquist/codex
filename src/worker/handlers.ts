@@ -1667,8 +1667,13 @@ export function createHandlers(deps: WorkerDeps) {
 		// them. Expired exports are queued first, so their archives go in this
 		// same run.
 		async sweepDeletedObjects() {
-			const expiredExports = await dropExpiredExports(db);
-			if (expiredExports > 0) logEvent('info', 'export.expired', { count: expiredExports });
+			// A failure here is logged and leaves the object sweep to run.
+			try {
+				const expiredExports = await dropExpiredExports(db);
+				if (expiredExports > 0) logEvent('info', 'export.expired', { count: expiredExports });
+			} catch (error) {
+				logEvent('error', 'export.expired_failed', errorFields(error));
+			}
 			const config = await effectiveAssetConfig(db);
 			if (!config) return;
 			const graceDays = objectDeletionGraceDays(await effectiveBackupConfig(db));
