@@ -36,6 +36,7 @@ export async function ownedScene(
 			positionInChapter: scenes.positionInChapter,
 			globalPosition: scenes.globalPosition,
 			bodyMd: scenes.bodyMd,
+			title: scenes.title,
 			status: scenes.status
 		})
 		.from(scenes)
@@ -48,6 +49,17 @@ export async function ownedScene(
 				options.deleted ? isNotNull(scenes.deletedAt) : isNull(scenes.deletedAt)
 			)
 		);
+	return row ?? null;
+}
+
+// The writer's scene whether or not it is in the trash (its own, or its
+// story's or universe's); null when it is gone for good or not theirs.
+export async function sceneInTrash(db: Database, userId: string, sceneId: string) {
+	const [row] = await db
+		.select({ id: scenes.id, storyId: scenes.storyId })
+		.from(scenes)
+		.innerJoin(stories, eq(scenes.storyId, stories.id))
+		.where(and(eq(scenes.id, sceneId), eq(stories.ownerId, userId)));
 	return row ?? null;
 }
 

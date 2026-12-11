@@ -149,6 +149,56 @@ describe('createAutosave', () => {
 		expect(autosave.isDirty()).toBe(true);
 	});
 
+	it('counts a page-hide save as unsaved until it is answered', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save });
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		// The page may come back from the back-forward cache while it is out.
+		expect(autosave.hasUnsaved()).toBe(true);
+		calls[0].resolve();
+		await tick();
+		await tick();
+		expect(autosave.hasUnsaved()).toBe(false);
+	});
+
+	it('stops counting a page-hide save that never answers, and sends it again', async () => {
+		const { calls, save } = manualSave();
+		const seen: SaveStatus[] = [];
+		const answered = vi.fn();
+		const autosave = createAutosave({
+			debounceMs: 100,
+			save,
+			onStatus: (s) => seen.push(s),
+			onPageHideAnswered: answered
+		});
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		vi.advanceTimersByTime(120_000);
+		expect(autosave.isDirty()).toBe(true);
+		// Quietly: it may have landed.
+		expect(seen).not.toContain('error');
+		vi.advanceTimersByTime(2000);
+		await tick();
+		expect(calls).toHaveLength(2);
+		expect(calls[1].keepalive).toBe(false);
+		// Its late answer is ignored.
+		calls[0].resolve();
+		await tick();
+		expect(answered).not.toHaveBeenCalled();
+	});
+
+	it('reports a page-hide save that was answered', async () => {
+		const { calls, save } = manualSave();
+		const answered = vi.fn();
+		const autosave = createAutosave({ debounceMs: 100, save, onPageHideAnswered: answered });
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		calls[0].resolve();
+		await tick();
+		expect(answered).toHaveBeenCalledTimes(1);
+	});
+
 	it('retries a failed save on a growing backoff until it lands', async () => {
 		const { calls, save } = manualSave();
 		const seen: SaveStatus[] = [];

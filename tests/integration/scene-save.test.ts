@@ -14,6 +14,7 @@ import {
 	users
 } from '../../src/lib/server/db/schema';
 import { saveSceneBody, type SceneSave } from '../../src/lib/server/scene-save';
+import { REFUSED_EDITS_PER_ITEM } from '../../src/lib/server/refused-edits';
 import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
@@ -309,20 +310,22 @@ describe('saveSceneBody', () => {
 		expect(result).toEqual({ ok: false, missing: true });
 	});
 
-	it('reports a trashed scene as gone instead of saving into it', async () => {
+	it('reports a trashed scene as gone instead of saving into it, keeping the text', async () => {
 		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
 		const result = await saveSceneBody(db, sceneId, save({ bodyMd: 'Late tab.' }));
-		expect(result).toEqual({ ok: false, missing: true });
+		expect(result).toEqual({ ok: false, missing: true, inTrash: true });
 		expect((await stored()).bodyMd).toBe(START);
 		expect(await history()).toEqual([]);
+		expect(await kept()).toEqual([{ bodyMd: 'Late tab.', title: '' }]);
 	});
 
 	it('reports a scene in a trashed story as gone', async () => {
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
 		try {
 			const result = await saveSceneBody(db, sceneId, save({ bodyMd: 'Late tab.' }));
-			expect(result).toEqual({ ok: false, missing: true });
+			expect(result).toEqual({ ok: false, missing: true, inTrash: true });
 			expect((await stored()).bodyMd).toBe(START);
+			expect(await kept()).toEqual([{ bodyMd: 'Late tab.', title: '' }]);
 		} finally {
 			await db.update(stories).set({ deletedAt: null }).where(eq(stories.id, storyId));
 		}
@@ -346,8 +349,9 @@ describe('saveSceneBody', () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		release();
 		await merge;
-		expect(await saving).toEqual({ ok: false, missing: true });
+		expect(await saving).toEqual({ ok: false, missing: true, inTrash: true });
 		expect((await stored()).bodyMd).toBe(START);
+		expect(await kept()).toEqual([{ bodyMd: 'Second tab.', title: '' }]);
 	});
 
 	it('skips the check for a save without fingerprints', async () => {
@@ -488,5 +492,106 @@ describe('saves stamp the database clock', () => {
 		const { updatedAt } = await stored();
 		expect(updatedAt.getTime()).toBeGreaterThanOrEqual(before.getTime());
 		expect(updatedAt.getTime()).toBeLessThanOrEqual(after.getTime());
+	});
+});
+
+describe('a save to a scene in the trash', () => {
+	it('keeps nothing for a save that changes nothing', async () => {
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		const idle = await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: START }));
+		expect(idle).toEqual({ ok: false, missing: true, inTrash: true });
+		expect(await kept()).toEqual([]);
+	});
+
+	it('keeps one row per editor copy, and every refused edit from before', async () => {
+		const tab = (seq: number, source = 'stale-tab-1') => ({ source, seq });
+		for (const text of ['Elsewhere one.', 'Elsewhere two.']) {
+			await saveSceneBody(db, sceneId, save({ bodyMd: text, baseHashes: ['x'.repeat(32)] }));
+		}
+		await db
+			.update(scenes)
+			.set({ saveSource: 'live-tab-01', saveSeq: 7 })
+			.where(eq(scenes.id, sceneId));
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		// Two stale copies alternate, more saves than the per-item limit.
+		for (let seq = 1; seq <= 15; seq++) {
+			await saveSceneBody(db, sceneId, save({ bodyMd: `One ${seq}.`, order: tab(seq) }));
+			await saveSceneBody(
+				db,
+				sceneId,
+				save({ bodyMd: `Two ${seq}.`, order: tab(seq, 'stale-tab-2') })
+			);
+		}
+		// An older save of a copy arriving late changes nothing.
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One 3.', order: tab(3) }));
+		expect((await kept()).map((row) => row.bodyMd)).toEqual([
+			'Elsewhere one.',
+			'Elsewhere two.',
+			'One 15.',
+			'Two 15.'
+		]);
+		// The scene's live save order is left alone.
+		expect(await stored()).toMatchObject({ saveSource: 'live-tab-01', saveSeq: 7 });
+	});
+
+	it('caps saves into the trash and other refused edits apart', async () => {
+		const conflictSave = (text: string) =>
+			saveSceneBody(db, sceneId, save({ bodyMd: text, baseHashes: ['x'.repeat(32)] }));
+		await conflictSave('Before one.');
+		await conflictSave('Before two.');
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		// Many copies, or saves without a number, add a row each.
+		for (let i = 0; i < REFUSED_EDITS_PER_ITEM + 3; i++) {
+			await saveSceneBody(
+				db,
+				sceneId,
+				save({ bodyMd: `Copy ${i}.`, order: { source: `copy-number-${i}`, seq: 1 } })
+			);
+		}
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Unnumbered.' }));
+		let texts = (await kept()).map((row) => row.bodyMd);
+		expect(texts).toHaveLength(2 + REFUSED_EDITS_PER_ITEM);
+		expect(texts.slice(0, 2)).toEqual(['Before one.', 'Before two.']);
+		expect(texts.at(-1)).toBe('Unnumbered.');
+
+		// Back from the trash, the usual refused edits do not push those out.
+		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, sceneId));
+		for (let i = 0; i < REFUSED_EDITS_PER_ITEM; i++) await conflictSave(`After ${i}.`);
+		texts = (await kept()).map((row) => row.bodyMd);
+		expect(texts).toHaveLength(2 * REFUSED_EDITS_PER_ITEM);
+		expect(texts).not.toContain('Before one.');
+		expect(texts).toContain('Unnumbered.');
+	});
+
+	it('updates the newest row of a copy after a second trash moved the boundary', async () => {
+		const order = (seq: number) => ({ source: 'stale-tab-1', seq });
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Scene in the trash.', order: order(1) }));
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		try {
+			await saveSceneBody(db, sceneId, save({ bodyMd: 'Story in the trash.', order: order(2) }));
+			await db.update(stories).set({ deletedAt: null }).where(eq(stories.id, storyId));
+			// Both rows are since the scene's own trash now.
+			await saveSceneBody(db, sceneId, save({ bodyMd: 'Latest.', order: order(3) }));
+			expect((await kept()).map((row) => row.bodyMd)).toEqual(['Scene in the trash.', 'Latest.']);
+		} finally {
+			await db.update(stories).set({ deletedAt: null }).where(eq(stories.id, storyId));
+		}
+	});
+
+	it('starts a new row for a copy once the scene went back and to the trash again', async () => {
+		const order = (seq: number) => ({ source: 'stale-tab-1', seq });
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'In the trash.', order: order(1) }));
+		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, sceneId));
+		const live = await saveSceneBody(db, sceneId, save({ bodyMd: 'Back.', order: order(2) }));
+		expect(live).toMatchObject({ ok: true, bodyChanged: true });
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Trashed again.', baseHashes: [textHash('Back.')], order: order(3) })
+		);
+		expect((await kept()).map((row) => row.bodyMd)).toEqual(['In the trash.', 'Trashed again.']);
 	});
 });

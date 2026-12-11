@@ -14,6 +14,9 @@ export type FlushableEditor = {
 	flushSave: () => Promise<void>;
 	isDirty: () => boolean;
 	holdsConflict?: () => boolean;
+	// The last save was refused because the scene is in the trash; the
+	// server kept its text in the scene's History.
+	keptInTrash?: () => boolean;
 };
 
 // Lands every pending save before an action that reads the stored text (a
@@ -33,6 +36,13 @@ export async function flushEditors(editors: FlushableEditor[]): Promise<boolean>
 // are sent as it closes, where the server keeps them in History.
 export function unsavedOnLeave(editors: FlushableEditor[]): boolean {
 	return editors.some((editor) => editor.isDirty() && !editor.holdsConflict?.());
+}
+
+// Whether the words leaving would lose are all kept in a trashed scene's History.
+export function keptInTrashOnLeave(editors: FlushableEditor[]): boolean {
+	return editors.every(
+		(editor) => !editor.isDirty() || editor.holdsConflict?.() || editor.keptInTrash?.()
+	);
 }
 
 // Merges the picked scenes into the earliest of them (story order).

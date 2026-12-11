@@ -35,6 +35,9 @@ export type AutosaveOptions = {
 	// settle first: each save would only be refused again). Edits still count
 	// as unsaved. settle, teardown and the page-hide save send regardless.
 	held?: () => boolean;
+	// A page-hide save was answered, perhaps on a page back from the
+	// back-forward cache that held off checking for newer text until then.
+	onPageHideAnswered?: () => void;
 };
 
 export type Autosave = {
@@ -135,6 +138,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let dirty = false;
 	let inFlight = false;
+	// Page-hide saves still out; they count as unsaved until answered.
+	let pageHideSaves = 0;
 	let failures = 0;
 	let stopped = false;
 	let forcing = false;
@@ -221,17 +226,37 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			if (!dirty && !inFlight) return;
 			clearTimeout(timer);
 			dirty = false;
+			pageHideSaves++;
+			let answered = false;
+			// A keepalive save cannot be aborted; one that never answers stops
+			// counting as unsaved and is sent again, quietly: it may have landed.
+			const giveUp = setTimeout(() => {
+				answered = true;
+				pageHideSaves--;
+				dirty = true;
+				retryLater(new Error('page-hide save timed out'));
+			}, SAVE_TIMEOUT_MAX_MS);
 			// The page may come back from the back-forward cache, so settle the
 			// status and keep retrying as a regular save would.
 			options.save({ keepalive: true }).then(
 				() => {
+					if (answered) return;
+					answered = true;
+					clearTimeout(giveUp);
+					pageHideSaves--;
 					failures = 0;
 					if (!dirty) onStatus('saved');
+					options.onPageHideAnswered?.();
 				},
 				(err) => {
+					if (answered) return;
+					answered = true;
+					clearTimeout(giveUp);
+					pageHideSaves--;
 					dirty = true;
 					onStatus('error');
 					retryLater(err);
+					options.onPageHideAnswered?.();
 				}
 			);
 		},
@@ -242,7 +267,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			return dirty;
 		},
 		hasUnsaved() {
-			return dirty || inFlight;
+			return dirty || inFlight || pageHideSaves > 0;
 		},
 		notSentReason() {
 			if (lastError instanceof RetryConflictError) return 'retry';

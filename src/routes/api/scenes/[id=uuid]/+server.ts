@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { ownedScene } from '#lib/server/scene-access';
+import { ownedScene, sceneInTrash } from '#lib/server/scene-access';
 import { queueSceneMentions, queueStoryEmbeddings } from '#lib/server/jobs';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { checkNoNull, checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
@@ -10,10 +10,25 @@ import { setSceneStatus } from '#lib/server/scene-status';
 import { isSceneStatus } from '#lib/scene-status';
 import { parseSaveOrder } from '#lib/save-order';
 
+// The stored text and title, for an editor coming back into view to check
+// whether the scene changed elsewhere meanwhile.
+export const GET: RequestHandler = async ({ params, locals }) => {
+	const row = await ownedScene(db, locals.user!.id, params.id);
+	if (!row) {
+		if (await sceneInTrash(db, locals.user!.id, params.id))
+			error(410, 'This scene is in the trash.');
+		error(404, 'Scene not found');
+	}
+	return Response.json({ bodyMd: row.bodyMd, title: row.title });
+};
+
 // Debounced autosave target for the scene editor.
 export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	rateLimitWrites(locals.user!.id);
-	const row = await ownedScene(db, locals.user!.id, params.id);
+	// A scene in the trash still takes the save: saveSceneBody keeps the text.
+	const row =
+		(await ownedScene(db, locals.user!.id, params.id)) ??
+		(await sceneInTrash(db, locals.user!.id, params.id));
 	if (!row) error(404, 'Scene not found');
 
 	const payload = await readJson<{
@@ -69,7 +84,11 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		overwrite: payload.overwrite === true,
 		order
 	});
-	if (!result.ok && 'missing' in result) error(404, 'Scene not found');
+	if (!result.ok && 'missing' in result) {
+		if (result.inTrash)
+			error(410, 'This scene is in the trash. What was typed is kept in its History.');
+		error(404, 'Scene not found');
+	}
 	if (!result.ok) {
 		// The scene changed somewhere else since this editor last saw it; the
 		// editor offers to load that version or keep its own.

@@ -36,6 +36,7 @@
 	import {
 		duplicateScene as duplicateSceneAction,
 		flushEditors as flushAll,
+		keptInTrashOnLeave,
 		landSceneDraft as landSceneDraftAction,
 		mergeScenes as mergeScenesAction,
 		persistProposalState,
@@ -138,6 +139,8 @@
 
 	const LEAVE_UNSAVED =
 		'The latest changes to this scene could not be saved. Leave anyway and lose them? Cancel to stay on the scene.';
+	const LEAVE_KEPT_IN_TRASH =
+		'This scene is in the trash, so the latest changes could not be saved to it. They are kept in its History. Leave anyway? Cancel to stay on the scene.';
 	const uploading = () => openEditors().some((editor) => editor.isUploading());
 	const LEAVE_UPLOADING =
 		'An image is still uploading into this scene and may not be added if you leave now. Leave anyway? Cancel to stay until it is in.';
@@ -236,7 +239,11 @@
 			const { url, delta, refresh } = heldNavigation ?? target;
 			heldNavigation = null;
 			if (destroyed) return;
-			if (unsavedOnLeave(openEditors()) && !confirm(LEAVE_UNSAVED)) return;
+			if (
+				unsavedOnLeave(openEditors()) &&
+				!confirm(keptInTrashOnLeave(openEditors()) ? LEAVE_KEPT_IN_TRASH : LEAVE_UNSAVED)
+			)
+				return;
 			// Back and Forward move through history rather than adding to it.
 			// Stay paused until the move starts; if it never does (the entry
 			// is gone), stop waiting and drop the exemption.
@@ -935,6 +942,7 @@
 				flushSave: () => Promise<void>;
 				isDirty: () => boolean;
 				holdsConflict: () => boolean;
+				keptInTrash: () => boolean;
 				isUploading: () => boolean;
 		  }
 		| undefined

@@ -27,7 +27,14 @@
 		type ReviewMarksHandle
 	} from '#lib/editor-review-marks';
 	import { createAutosave, type NotSent, type SaveStatus } from '#lib/autosave';
-	import { createSceneSaver, MAX_BASE_HASHES, type SceneConflict } from '#lib/scene-saver';
+	import {
+		createSceneSaver,
+		MAX_BASE_HASHES,
+		SCENE_IN_TRASH_NOTICE,
+		SceneInTrashError,
+		type SceneConflict
+	} from '#lib/scene-saver';
+	import FormStatus from './FormStatus.svelte';
 	import { textHash } from '#lib/text-hash';
 	import { showsText, storedOffset, toLf } from '#lib/line-endings';
 	import {
@@ -139,6 +146,8 @@
 	let conflict = $state<SceneConflict | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	let notSent = $state<NotSent>(false);
+	// Set when a save was refused because the scene is in the trash.
+	let inTrash = $state(false);
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
 	// The texts of the latest saves, by fingerprint, so a change the server made
@@ -165,7 +174,13 @@
 			sent(body);
 			// No title: the review centre does not edit it, and the stored one
 			// may have been renamed since this page loaded.
-			await saver.save({ keepalive, bodyMd: body });
+			try {
+				await saver.save({ keepalive, bodyMd: body });
+			} catch (err) {
+				if (err instanceof SceneInTrashError) inTrash = true;
+				throw err;
+			}
+			inTrash = false;
 			// What we just persisted is now the server's truth, so the external
 			// sync below does not mistake it for someone else's change.
 			settle(body);
@@ -658,6 +673,7 @@
 			{:else if kept !== null}
 				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
 			{/if}
+			<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : null} live />
 			<ReviewSceneHead
 				{chapterTitle}
 				sceneTitle={scene.title}

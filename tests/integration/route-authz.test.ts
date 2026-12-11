@@ -375,19 +375,61 @@ describe('scene routes refuse another user', () => {
 		);
 	});
 
-	it('PUT /api/scenes/[id] refuses the owner once the universe is trashed', async () => {
-		await db
-			.update(universes)
-			.set({ deletedAt: new Date() })
-			.where(eq(universes.id, s.universeA.id));
+	it('GET /api/scenes/[id]', async () => {
+		await expectRefused(sceneRoute.GET, event(B, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await expectAllowed(sceneRoute.GET, event(A, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.sceneA1.id));
+		await expectRefused(sceneRoute.GET, event(B, { method: 'GET', params: { id: s.sceneA1.id } }));
+		await expectAllowed(
+			sceneRoute.GET,
+			event(A, { method: 'GET', params: { id: s.sceneA1.id } }),
+			410
+		);
+	});
+
+	it('PUT /api/scenes/[id] keeps the text of a save to a scene in the trash', async () => {
+		const [before] = await db.select().from(scenes).where(eq(scenes.id, s.sceneA1.id));
+		const late = (bodyMd: string) =>
+			event(A, { method: 'PUT', params: { id: s.sceneA1.id }, body: { title: 'Late', bodyMd } });
+		const keptText = async () =>
+			(
+				await db
+					.select({ bodyMd: refusedEdits.bodyMd, title: refusedEdits.title })
+					.from(refusedEdits)
+					.where(eq(refusedEdits.entityId, s.sceneA1.id))
+			).map((row) => `${row.title}: ${row.bodyMd}`);
+
+		// Trashed itself (as a merge bins the scene it folds in).
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.sceneA1.id));
+		// Another user, or no scene at all, still gets a plain 404 and writes nothing.
+		await expectRefused(sceneRoute.PUT, {
+			...late('Not theirs.'),
+			locals: { user: B, session: null }
+		});
 		await expectRefused(
 			sceneRoute.PUT,
 			event(A, {
 				method: 'PUT',
-				params: { id: s.sceneA1.id },
-				body: { title: 'Late', bodyMd: 'Saved into the trash.' }
+				params: { id: '00000000-0000-4000-8000-000000000000' },
+				body: { bodyMd: 'Nowhere.' }
 			})
 		);
+		await expectAllowed(sceneRoute.PUT, late('Typed after the trash.'), 410);
+
+		// Or its universe trashed.
+		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, s.sceneA1.id));
+		await db
+			.update(universes)
+			.set({ deletedAt: new Date() })
+			.where(eq(universes.id, s.universeA.id));
+		await expectAllowed(sceneRoute.PUT, late('Saved into the trash.'), 410);
+
+		const [after] = await db.select().from(scenes).where(eq(scenes.id, s.sceneA1.id));
+		expect(after.bodyMd).toBe(before.bodyMd);
+		expect((await keptText()).sort()).toEqual([
+			'Late: Saved into the trash.',
+			'Late: Typed after the trash.'
+		]);
 	});
 
 	it('PATCH /api/scenes/[id]', async () => {

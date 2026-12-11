@@ -3,7 +3,8 @@ import {
 	keepaliveFits,
 	RetryConflictError,
 	saveFailure,
-	saveTimeoutMs
+	saveTimeoutMs,
+	UnretryableSaveError
 } from './autosave';
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
@@ -16,6 +17,14 @@ import { toLf } from './line-endings';
 // onConflict hands it to the editor to offer a choice.
 
 export type SceneConflict = { bodyMd: string; title: string | null };
+
+// The scene is in the trash (deleted or merged away in another window). The
+// server kept the text as a refused edit, shown in the scene's History.
+export class SceneInTrashError extends UnretryableSaveError {}
+
+// What a scene editor shows once it learns its scene is in the trash.
+export const SCENE_IN_TRASH_NOTICE =
+	'This scene was moved to the trash or merged into another scene. What you type here is not saved to it but kept in its History: restore the scene from the trash to get it back.';
 
 export type SceneSaver = {
 	save: (opts: {
@@ -135,6 +144,7 @@ export function createSceneSaver(
 					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
 					throw new ConflictSaveError('the scene changed somewhere else');
 				}
+				if (response.status === 410) throw new SceneInTrashError('the scene is in the trash');
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed
 				// nothing, so the server does not hold its text.
@@ -199,4 +209,64 @@ export function createSceneSaver(
 // A title as the server stores it, '' for none.
 function storedTitle(title: string | null): string {
 	return title?.trim() ?? '';
+}
+
+// When the window comes back (into view, from the back-forward cache, back
+// online), an editor with nothing unsaved quietly takes text saved elsewhere
+// meanwhile, so the writer does not type onto the older version. Unsaved
+// edits are never replaced: they go out as usual and meet the conflict check.
+// Returns check, to run it at another moment, and stop, which stops listening.
+// The window's own events check at most every RECHECK_AFTER_MS, so the
+// whole-story view's many editors do not each fetch on every return.
+export const RECHECK_AFTER_MS = 30_000;
+export function watchStoredScene(
+	sceneId: string,
+	opts: {
+		// Nothing unsaved, no conflict showing: asked before and after the fetch.
+		idle: () => boolean;
+		// Changes whenever a save lands or the shown text is swapped.
+		version: () => string;
+		show: (stored: SceneConflict) => void;
+		// Whether the scene is in the trash, or merged away (false: back again).
+		inTrash: (trashed: boolean) => void;
+	}
+): { check: (event?: Event) => Promise<void>; stop: () => void } {
+	let checking = false;
+	let lastCheck = -Infinity;
+	const check = async (event?: Event) => {
+		// A normal load already has the stored text; only a page restored from
+		// the back-forward cache may be behind.
+		if (event?.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
+		if (checking || document.visibilityState !== 'visible' || !opts.idle()) return;
+		if (event && Date.now() - lastCheck < RECHECK_AFTER_MS) return;
+		lastCheck = Date.now();
+		checking = true;
+		const version = opts.version();
+		try {
+			const response = await fetch(`/api/scenes/${sceneId}`);
+			if (response.ok || response.status === 410) opts.inTrash(response.status === 410);
+			if (!response.ok) return;
+			const stored = (await response.json()) as SceneConflict;
+			// An edit typed while the fetch was out wins (it meets the conflict
+			// check), and a save that landed meanwhile may be newer than the answer.
+			if (typeof stored.bodyMd === 'string' && opts.idle() && opts.version() === version) {
+				opts.show(stored);
+			}
+		} catch {
+			// Offline or no answer: the next return checks again.
+		} finally {
+			checking = false;
+		}
+	};
+	document.addEventListener('visibilitychange', check);
+	window.addEventListener('pageshow', check);
+	window.addEventListener('online', check);
+	return {
+		check,
+		stop: () => {
+			document.removeEventListener('visibilitychange', check);
+			window.removeEventListener('pageshow', check);
+			window.removeEventListener('online', check);
+		}
+	};
 }

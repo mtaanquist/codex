@@ -1178,6 +1178,11 @@ export const refusedEdits = pgTable(
 		title: text('title'),
 		// An entity's other fields as typed (see RefusedEntityFields).
 		fields: jsonb('fields').$type<RefusedEntityFields>(),
+		// The editor copy and save number of a save into a scene in the trash
+		// ('' and null for one without), so each copy keeps one row with its
+		// latest text (scene-save.ts). Null for every other refused edit.
+		saveSource: text('save_source'),
+		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
 			.default(sql`clock_timestamp()`)
