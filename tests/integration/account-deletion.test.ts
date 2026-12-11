@@ -29,7 +29,11 @@ import {
 	userIdentities,
 	users
 } from '../../src/lib/server/db/schema';
-import { deleteAsset, type AssetObjectStore } from '../../src/lib/server/assets';
+import {
+	deleteAsset,
+	sweepDeletedObjects,
+	type AssetObjectStore
+} from '../../src/lib/server/assets';
 import {
 	sweepUnusedAssets,
 	UNREFERENCED_DAYS,
@@ -362,6 +366,65 @@ describe('purgeAccount and files already waiting to be removed', () => {
 		expect(left.map((row) => [row.storageKey, row.ownerId])).toEqual([
 			['freed-bystander', bystander]
 		]);
+	});
+
+	it.each([
+		['the scheduled purge', { requireSchedule: true }],
+		['admin deletion', {}]
+	])('%s leaves an object it could not remove queued for the sweep', async (_caller, options) => {
+		const victim = await makeUser('victim@example.com');
+		await db
+			.update(users)
+			.set({ deletionScheduledAt: sql`now()` })
+			.where(eq(users.id, victim));
+		await oldImage(victim, 'kept-image');
+		await oldImage(victim, 'stuck-image');
+		let failedOnce = false;
+		const flakyStore = {
+			remove: async (key: string) => {
+				if (key === 'stuck-image' && !failedOnce) {
+					failedOnce = true;
+					throw new Error('S3 timeout');
+				}
+				removedKeys.push(key);
+			}
+		} as unknown as AssetObjectStore;
+
+		await purgeAccount(db, victim, flakyStore, options);
+
+		expect(await db.select().from(users).where(eq(users.id, victim))).toHaveLength(0);
+		expect(removedKeys).toEqual(['kept-image']);
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => row.storageKey)).toEqual(['stuck-image']);
+		// Due at once, whatever the backup wait.
+		expect(await sweepDeletedObjects(db, flakyStore, 365)).toEqual({
+			removed: 1,
+			kept: 0,
+			failed: 0
+		});
+		expect(removedKeys).toEqual(['kept-image', 'stuck-image']);
+		expect(await db.select().from(pendingObjectDeletions)).toHaveLength(0);
+	});
+
+	it('queues every object in the purge, so none is lost if the worker dies after it', async () => {
+		const victim = await makeUser('victim@example.com');
+		await oldImage(victim, 'live-image');
+		await db.insert(userExports).values({
+			ownerId: victim,
+			scope: 'account',
+			format: 'zip',
+			status: 'ready',
+			storageKey: 'exports/victim.zip'
+		});
+		// No store stands in for a crash right after the commit.
+		await purgeAccount(db, victim, null);
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => [row.storageKey, row.ownerId]).sort()).toEqual([
+			['exports/victim.zip', victim],
+			['live-image', victim]
+		]);
+		expect(await sweepDeletedObjects(db, stubStore, 365)).toMatchObject({ removed: 2 });
+		expect(removedKeys.sort()).toEqual(['exports/victim.zip', 'live-image']);
 	});
 
 	it('leaves them queued when there is no store to remove them from', async () => {

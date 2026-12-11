@@ -1,8 +1,7 @@
-import { and, desc, eq, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { errorFields, logEvent } from './log.ts';
 import { stories, universes, userExports } from './db/schema.ts';
-import type { AssetObjectStore } from './assets.ts';
+import { queueObjectRemovals, removeQueuedObjects, type AssetObjectStore } from './assets.ts';
 import {
 	bucketAssetLoader,
 	buildAccountExport,
@@ -28,7 +27,7 @@ export type ExportFormat = 'zip' | 'epub';
 // How long a finished export stays downloadable before it is swept.
 export const EXPORT_TTL_HOURS = 24;
 // At most this many exports per owner survive; requesting another sweeps the
-// oldest, so stored archives never accumulate.
+// oldest. Expired ones go in the daily object sweep (dropExpiredExports).
 const MAX_EXPORTS_PER_OWNER = 10;
 // A build still pending after this long is taken as dead: a worker killed
 // mid-build (out of memory, say) never reaches the code that marks it failed,
@@ -186,7 +185,7 @@ export async function runUserExport(
 		const contentType = CONTENT_TYPE[row.format];
 		const storageKey = `exports/${row.ownerId}/${row.id}.${row.format}`;
 		const byteSize = await uploadZip(store, storageKey, built.entries, contentType);
-		await db
+		const updated = await db
 			.update(userExports)
 			.set({
 				status: 'ready',
@@ -197,7 +196,14 @@ export async function runUserExport(
 				contentType,
 				byteSize
 			})
-			.where(eq(userExports.id, row.id));
+			.where(eq(userExports.id, row.id))
+			.returning({ id: userExports.id });
+		// The row was dropped (pruned, or its account purged) while the build ran:
+		// nothing points at the archive, so it goes with the next sweep.
+		if (updated.length === 0) {
+			await queueObjectRemovals(db, [{ storageKey, ownerId: row.ownerId }]);
+			return { ok: false, reason: 'export removed during build' };
+		}
 		return { ok: true, ownerId: row.ownerId };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
@@ -251,19 +257,32 @@ export async function listUserExports(
 		.limit(5);
 }
 
+// Deletes the matching export rows and, in the same transaction, queues their
+// archives for removal, so a failed or interrupted removal is retried by the
+// object sweep. Returns the queued keys.
+async function dropExports(db: Database, where: SQL): Promise<string[]> {
+	return db.transaction(async (tx) => {
+		const rows = await tx
+			.delete(userExports)
+			.where(where)
+			.returning({ ownerId: userExports.ownerId, storageKey: userExports.storageKey });
+		const objects = rows.flatMap(({ ownerId, storageKey }) =>
+			storageKey ? [{ storageKey, ownerId }] : []
+		);
+		await queueObjectRemovals(tx, objects);
+		return objects.map((object) => object.storageKey);
+	});
+}
+
 // Removes the owner's expired and over-limit exports, deleting their stored
-// objects too. Run by the worker after a build so archives never pile up.
+// objects too. Run by the worker after a build.
 export async function pruneOwnerExports(
 	db: Database,
 	store: AssetObjectStore,
 	ownerId: string
 ): Promise<void> {
 	const rows = await db
-		.select({
-			id: userExports.id,
-			storageKey: userExports.storageKey,
-			expiresAt: userExports.expiresAt
-		})
+		.select({ id: userExports.id, expiresAt: userExports.expiresAt })
 		.from(userExports)
 		.where(eq(userExports.ownerId, ownerId))
 		.orderBy(desc(userExports.createdAt));
@@ -272,14 +291,19 @@ export async function pruneOwnerExports(
 		(row, index) =>
 			index >= MAX_EXPORTS_PER_OWNER || (row.expiresAt != null && row.expiresAt.getTime() < now)
 	);
-	for (const row of doomed) {
-		if (row.storageKey) {
-			try {
-				await store.remove(row.storageKey);
-			} catch (error) {
-				logEvent('error', 'export.prune_failed', { key: row.storageKey, ...errorFields(error) });
-			}
-		}
-		await db.delete(userExports).where(eq(userExports.id, row.id));
-	}
+	if (doomed.length === 0) return;
+	const keys = await dropExports(
+		db,
+		inArray(
+			userExports.id,
+			doomed.map((row) => row.id)
+		)
+	);
+	await removeQueuedObjects(db, store, keys, 'export.prune_failed');
+}
+
+// Every owner's expired exports, for the daily object sweep, which then
+// removes their queued archives. Covers owners who never export again.
+export async function dropExpiredExports(db: Database): Promise<number> {
+	return (await dropExports(db, lt(userExports.expiresAt, sql`now()`))).length;
 }

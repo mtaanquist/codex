@@ -10,14 +10,16 @@ import {
 	chapters,
 	characters,
 	entityCategories,
+	pendingObjectDeletions,
 	scenes,
 	stories,
 	universes,
 	userExports,
 	users
 } from '../../src/lib/server/db/schema';
-import type { AssetObjectStore } from '../../src/lib/server/assets';
+import { sweepDeletedObjects, type AssetObjectStore } from '../../src/lib/server/assets';
 import {
+	dropExpiredExports,
 	exportForDownload,
 	failStaleExports,
 	listUserExports,
@@ -68,7 +70,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-	await pool.query('truncate table users cascade');
+	await pool.query('truncate table users, pending_object_deletions cascade');
 
 	const [owner] = await db
 		.insert(users)
@@ -304,6 +306,23 @@ describe('failStaleExports', () => {
 		expect(row.status).toBe('ready');
 		expect(row.error).toBeNull();
 	});
+
+	it('queues the archive of a build whose row was dropped mid-run', async () => {
+		const requested = await requestExport(db, ownerId, { scope: 'account', format: 'zip' });
+		const id = (requested as { ok: true; id: string }).id;
+		const { store, objects } = memoryStore();
+		const droppedMidRun: AssetObjectStore = {
+			...store,
+			async upload(key, body, contentType) {
+				await db.delete(userExports).where(eq(userExports.id, id));
+				await store.upload(key, body, contentType);
+			}
+		};
+		expect(await runUserExport(db, id, droppedMidRun)).toMatchObject({ ok: false });
+		const [key] = objects.keys();
+		const queued = await db.select().from(pendingObjectDeletions);
+		expect(queued.map((row) => [row.storageKey, row.ownerId])).toEqual([[key, ownerId]]);
+	});
 });
 
 describe('exportForDownload', () => {
@@ -330,6 +349,52 @@ describe('pruneOwnerExports', () => {
 		await pruneOwnerExports(db, store, ownerId);
 		expect(objects.has(row.storageKey!)).toBe(false);
 		expect((await db.select().from(userExports).where(eq(userExports.id, id))).length).toBe(0);
+	});
+
+	it('leaves an archive it could not remove queued for the sweep', async () => {
+		const { id, store, objects } = await build('account', 'zip');
+		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
+		await db
+			.update(userExports)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(eq(userExports.id, id));
+		const failing = {
+			...store,
+			remove: async () => {
+				throw new Error('S3 down');
+			}
+		};
+
+		await pruneOwnerExports(db, failing, ownerId);
+		expect((await db.select().from(userExports).where(eq(userExports.id, id))).length).toBe(0);
+		expect(objects.has(row.storageKey!)).toBe(true);
+		// Due at once, whatever the backup wait.
+		expect(await sweepDeletedObjects(db, store, 365)).toEqual({ removed: 1, kept: 0, failed: 0 });
+		expect(objects.has(row.storageKey!)).toBe(false);
+		expect(await db.select().from(pendingObjectDeletions)).toHaveLength(0);
+	});
+});
+
+describe('dropExpiredExports', () => {
+	it("queues every owner's expired archives for the sweep and keeps live ones", async () => {
+		const expired = await build('account', 'zip');
+		const live = await build('story', 'zip', storyId);
+		await db
+			.update(userExports)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(eq(userExports.id, expired.id));
+		const [expiredRow] = await db.select().from(userExports).where(eq(userExports.id, expired.id));
+		const [liveRow] = await db.select().from(userExports).where(eq(userExports.id, live.id));
+
+		expect(await dropExpiredExports(db)).toBe(1);
+		expect((await db.select().from(userExports)).map((row) => row.id)).toEqual([live.id]);
+		expect(await sweepDeletedObjects(db, expired.store, 365)).toEqual({
+			removed: 1,
+			kept: 0,
+			failed: 0
+		});
+		expect(expired.objects.has(expiredRow.storageKey!)).toBe(false);
+		expect(live.objects.has(liveRow.storageKey!)).toBe(true);
 	});
 });
 
