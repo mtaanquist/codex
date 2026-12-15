@@ -627,7 +627,7 @@ async function embeddingsChange<T extends { ok: boolean }>(
 			: '',
 		// Not ready says more than a move: the new model or server cannot run yet.
 		stopped > 0 && after.ready
-			? 'Indexing that was running has stopped. Index your universes again under Search index to use the new model or server.'
+			? 'Indexing that was running has stopped. Index your universes again under Search index to finish.'
 			: '',
 		stopped > 0 && !after.ready
 			? 'Indexing that was running has stopped, because embeddings are now turned off or not fully set up. To keep searching by meaning, finish the settings and index your universes again under Search index.'
@@ -871,15 +871,14 @@ export const actions: Actions = {
 		const picked = formText(data, 'replacement');
 		const replacement = picked === 'none' ? null : picked || undefined;
 		const userId = locals.user!.id;
-		// Deleting the one in use switches embeddings to the replacement.
-		// Its notice is not shown: the page leaves for the list, and the confirm
-		// already said what goes out of date.
+		// Deleting the one in use switches embeddings to the replacement; the
+		// list the page goes back to shows its notice under the Embeddings picker.
 		const id = formText(data, 'id');
-		const { result } = await embeddingsChange(userId, await isEmbeddings(userId, id), () =>
+		const { result, notice } = await embeddingsChange(userId, await isEmbeddings(userId, id), () =>
 			deleteProfile(db, userId, id, replacement)
 		);
 		if (!result.ok) return fail(400, { scope: 'connection-delete', message: result.reason });
-		return { scope: 'connection-delete', deleted: true };
+		return { scope: 'connection-delete', deleted: true, ...(notice ? { notice } : {}) };
 	},
 	testConnection: async ({ request, locals }) => {
 		const data = await request.formData();

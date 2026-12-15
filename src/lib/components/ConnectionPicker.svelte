@@ -38,8 +38,9 @@
 		// Whether a profile added here becomes the one in use. One added while
 		// none is in use always does.
 		useNew?: boolean;
-		// Asked before a pick is saved; false puts the select back.
-		confirmPick?: (profileId: string) => Promise<boolean>;
+		// Asked before a pick is saved, or a connection added in use; false
+		// puts the select back or leaves the form as it is.
+		confirmPick?: () => Promise<boolean>;
 	} = $props();
 
 	const uid = $props.id();
@@ -55,7 +56,7 @@
 			// A change made while the question is open is not asked about.
 			if (asking) return;
 			asking = true;
-			const yes = await confirmPick(picked).finally(() => (asking = false));
+			const yes = await confirmPick().finally(() => (asking = false));
 			select.value = yes ? picked : current;
 			if (!yes) return;
 		}
@@ -76,7 +77,7 @@
 <div class="connection-picker">
 	{#if options.length === 0}
 		<p class="field-hint">Add a connection to a model service to use here.</p>
-		<ConnectionCreateForm {type} {providers} {secretsAvailable} use />
+		<ConnectionCreateForm {type} {providers} {secretsAvailable} use confirmUse={confirmPick} />
 	{:else}
 		<form
 			method="POST"
@@ -111,6 +112,7 @@
 				{providers}
 				{secretsAvailable}
 				use={useNew || !current}
+				confirmUse={confirmPick}
 				taken={options.map((c) => c.name)}
 				oncreated={() => (adding = false)}
 				oncancel={() => (adding = false)}

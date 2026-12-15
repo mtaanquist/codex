@@ -1219,7 +1219,7 @@ describe('saveEmbeddings', () => {
 		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
 		expect(result.message).toMatch(/Your search index was made with another model or server/);
 		expect(result.message).toMatch(
-			/Indexing that was running has stopped. Index your universes again under Search index to use the new model or server/
+			/Indexing that was running has stopped. Index your universes again under Search index to finish/
 		);
 		// Switching back makes the index current again.
 		const back = (await useConnection(profileId)) as { message?: string };
@@ -1293,6 +1293,20 @@ describe('saveEmbeddings', () => {
 		const result = (await call('moveConnection', form)) as { message: string };
 		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
 		expect(result.message).toMatch(/Your search index was made with another model or server/);
+	});
+
+	it('stops running index jobs when the connection in use is deleted for one on another server, and says so', async () => {
+		await indexed();
+		const other = await seedEmbeddings(db, userId, { endpoint: 'http://other-server/v1' });
+		await useConnection(profileId);
+		cancelEmbeddingsJobs.mockClear();
+		const form = new FormData();
+		form.set('id', profileId);
+		form.set('replacement', other);
+		const result = (await call('deleteConnection', form)) as { deleted: boolean; notice: string };
+		expect(result.deleted).toBe(true);
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+		expect(result.notice).toMatch(/Your search index was made with another model or server/);
 	});
 
 	// #2022: a save that leaves embeddings not ready stops a running index now.

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ActionResult, SubmitFunction } from '$app/forms';
+	import { applyAction, type ActionResult, type SubmitFunction } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -210,10 +210,15 @@
 				confirmLabel: 'Delete connection',
 				danger: true
 			}),
-		done: () => {
+		done: async (result) => {
 			// The profile is gone, and its unsaved edits with it.
 			dirty.clear();
-			return goto(listHref);
+			await goto(listHref);
+			// Shown as the Embeddings picker shows a switch's notice.
+			if (result.type === 'success' && result.data?.notice) {
+				const data = { scope: 'connection-use', type: 'embeddings', saved: true };
+				await applyAction({ ...result, data: { ...data, message: result.data.notice } });
+			}
 		}
 	});
 
