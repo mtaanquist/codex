@@ -200,7 +200,7 @@ describe('Connections page actions', () => {
 	describe('the Models form (#2620)', () => {
 		const models = async () => (await listProfiles(db, userId))[0].models;
 		const save = (id: string, fields: Record<string, string | string[]>) =>
-			call('saveConnectionModels', { id, type: 'assistant', ...fields });
+			call('saveConnectionModels', { id, type: 'assistant', shownEndpoint: endpoint, ...fields });
 
 		it('stores prices typed per million tokens as per-token prices', async () => {
 			const id = await add('assistant');
@@ -213,6 +213,7 @@ describe('Connections page actions', () => {
 			await call('saveConnectionModels', {
 				id: embed,
 				type: 'embeddings',
+				shownEndpoint: endpoint,
 				model: 'e',
 				'price-e': '0.02'
 			});
