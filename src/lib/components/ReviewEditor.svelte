@@ -207,7 +207,12 @@
 			// keeps them with this window's other refused versions (shown in
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
-			if (!view || !conflict || paused) return;
+			if (!view || paused) return;
+			// No conflict left: those edits were taken, so nothing loads.
+			if (!conflict) {
+				notSent = false;
+				return;
+			}
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with

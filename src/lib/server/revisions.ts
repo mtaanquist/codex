@@ -31,6 +31,7 @@ import {
 	type EntityType
 } from './entity-lookups.ts';
 import { remapMarkerAnchors } from './markers.ts';
+import { sceneInTrash } from './scene-access.ts';
 import { readStoryNotes, upsertStoryNotes } from './entity-story-notes.ts';
 import { noteIsLive, storyIsLive, storyLive } from './universe-scope.ts';
 import type { ActionFailure } from './action-result.ts';
@@ -370,6 +371,13 @@ export const SCENE_IN_TRASH: ActionFailure = {
 	reason: 'This scene is in the trash. Restore it from the trash first, then try again.'
 };
 
+export const STORY_IN_TRASH: ActionFailure = {
+	ok: false,
+	code: 'conflict',
+	reason:
+		'This story, or its universe, is in the trash. Restore it from the trash first, then try again.'
+};
+
 const ITEM_NOT_FOUND: ActionFailure = {
 	ok: false,
 	code: 'not_found',
@@ -562,7 +570,12 @@ export async function restoreRevision(
 	entityId: string
 ): Promise<{ ok: true; universeId?: string; mentionsAffected?: boolean } | ActionFailure> {
 	const entity = await ownedEntityBody(db, userId, entityType, entityId);
-	if (!entity) return ITEM_NOT_FOUND;
+	if (!entity) {
+		// The writer's scene, in a story or universe in the trash.
+		return entityType === 'scene' && (await sceneInTrash(db, userId, entityId))
+			? STORY_IN_TRASH
+			: ITEM_NOT_FOUND;
+	}
 	const revision = await getRevision(db, revisionId, entityType, entityId);
 	if (!revision) return { ok: false, code: 'not_found', reason: 'That revision does not exist.' };
 
@@ -579,7 +592,8 @@ export async function restoreRevision(
 			if (!current) return ITEM_NOT_FOUND;
 			// Checked under the lock: the scene, its story or universe may have gone
 			// to the trash (or the scene into a merge) since the check above.
-			if (current.deletedAt || !(await storyLive(tx, current.storyId))) return SCENE_IN_TRASH;
+			if (current.deletedAt) return SCENE_IN_TRASH;
+			if (!(await storyLive(tx, current.storyId))) return STORY_IN_TRASH;
 			// Already this text: writing it again would only mark the scene's
 			// summary out of date and pay for the same summary twice.
 			if (current.bodyMd === revision.bodyMd) return { ok: true as const };
