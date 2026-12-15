@@ -135,15 +135,9 @@
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const changedLimits = new Map<string, number>();
 	const markChanged = (slug: string) => changedLimits.set(slug, (changedLimits.get(slug) ?? 0) + 1);
-	// Saves run one at a time: autosaveSubmit queues a change made while a save
-	// is in flight and sends it once that save lands, with the fields as they
-	// were when the change was made, and the save it follows skips its refresh.
-	// The limits a save names are read when it is sent; each limit pick queues
-	// a save of its own, so they match the fields it posts.
-	// The writer's last pick in each select, numbered in order. A change made
-	// while a save's refresh is landing is sent at once, and the refresh can
-	// then put the older stored value on show until that save lands; the pick
-	// is put back instead.
+	// Saves run one at a time (autosaveSubmit queues a change made meanwhile with the fields
+	// as they were). The writer's last pick per select is kept, so a refresh landing after a
+	// newer pick puts the pick back rather than the older stored value.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const picks = new Map<string, { value: string; at: number }>();
 	let pickCount = 0;
@@ -154,15 +148,10 @@
 		}
 		autosubmitForm(event);
 	}
-	// A refresh that changes the warning list drops the limit changes not yet
-	// saved: they were picked against the old list, and a later save would
-	// otherwise post whatever the rebuilt select shows as the change. The
-	// selects go back to what is stored, and a note says so. A change the save
-	// in flight carries is left to that save, which knows whether it landed
-	// (listMoved tells it the list changed meanwhile), and so are the changes
-	// of an outdated save whose own refresh this is (settling), which its
-	// handler puts back once the refresh lands. That save is no longer in
-	// flight, so a newer save started during its refresh is flagged too.
+	// A refresh that changes the warning list drops unsaved limit changes picked against
+	// the old list, and the selects go back to what is stored, with a note. Changes the save
+	// in flight carries are left to it (listMoved), as are those of an outdated save whose
+	// own refresh this is (settling).
 	const settling: Map<string, number>[] = [];
 	let inFlight: Map<string, number> | null = null;
 	let listMoved = false;

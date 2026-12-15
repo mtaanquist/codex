@@ -27,15 +27,10 @@ import {
 	type SpeechAudioStore
 } from './saved-audio.ts';
 
-// Listening to one chunk of a saved scene in the writer's service voice. The
-// text comes from the stored scene, never from the browser, so the endpoint
-// cannot be used to read out anything else on the writer's credits. The
-// browser names the chunk by index and the hash it expects; a saved text that
-// differs (unsaved edits, or a change since Play) is refused with 409 so the
-// player can say so. The audio streams straight through and, with an asset
-// bucket set up, is saved once it has arrived whole; a saved chunk is played
-// from the bucket with nothing sent to the service and nothing spent (see
-// saved-audio.ts).
+// One chunk of a saved scene in the writer's service voice. The text comes from the
+// stored scene, never the browser, so nothing else can be read on the writer's credits; a
+// chunk whose hash no longer matches gets 409. Audio streams through and, with a bucket,
+// is saved once whole; a saved chunk plays from the bucket at no cost (saved-audio.ts).
 
 const MAX_PREVIOUS_IDS = 3;
 const CHUNK_HASH = /^[0-9a-f]{64}$/;

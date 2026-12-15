@@ -1,15 +1,10 @@
 import { keepaliveFits, saveFailure, UnretryableSaveError } from '#lib/autosave';
 import { newSaveSource } from '#lib/save-order';
 
-// The save behind a gallery's captions and descriptions, for the shared
-// autosave queue: one PATCH per image changed since the last save. An image
-// stays owed until its PATCH succeeds. The page-hide save also sends the
-// images whose regular save is still on its way, since that request dies with
-// the page, and it starts every PATCH at once: the browser lets only what was
-// sent before the page went away finish. Each PATCH carries this saver's
-// name and a number that grows with every request, so the server keeps an
-// image's saves in order when the page-hide resend and the regular save
-// arrive the other way round.
+// The save behind a gallery's captions and descriptions, for the autosave queue: one
+// PATCH per changed image, owed until it succeeds. The page-hide save resends images
+// still on their way and starts every PATCH at once; each carries this saver's name and a
+// growing number, so the server keeps an image's saves in order.
 export type GalleryText = { caption: string; descriptionMd: string };
 
 export type GalleryTextSave = {

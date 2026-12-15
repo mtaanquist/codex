@@ -3,15 +3,10 @@ import type { ModelPricing } from './config.ts';
 import type { ProviderId } from './providers/presets.ts';
 import type { TokenUsage } from './providers/types.ts';
 
-// What a background run has spent so far, and whether that has passed the
-// account's ceiling. A run adds the usage of every request it makes and checks
-// the meter at a boundary where stopping stages nothing partial.
-//
-// A cost figure only ever exists when the model that answered has a price in
-// the account's prices (discovered, or entered by the writer) AND the endpoint
-// reported token counts for the request. Missing either one, the meter records that the cap could not be
-// applied, and the run says so; it never guesses a price, never assumes a
-// request was free, and never skips the ceiling in silence.
+// What a background run has spent, against the account's ceiling, checked at boundaries
+// where stopping stages nothing partial. A cost exists only when the model has a price
+// and the endpoint reported tokens; otherwise the meter records that the cap could not be
+// applied and the run says so, never guessing.
 
 // The line a result and a notification carry when a cap was set but the run
 // could not price itself because the model has no known price.
@@ -80,14 +75,10 @@ export class SpendMeter {
 	private readonly uncapped: boolean;
 	private saving: Promise<void> = Promise.resolve();
 
-	// spentUsd seeds the meter with what an earlier attempt of the same job
-	// already spent, so a retry does not get the whole ceiling again. persist is
-	// handed the running total after every priced request; writes run one after
-	// another, and flush waits for the last.
-	// provider is the one the requests go to, which sets the rate cached
-	// tokens are metered at (see cacheReadRate); without it, the full price.
-	// meterUncapped keeps count with no cap set too, for a job that holds its
-	// spend against the cap in force at each request, which may be set later.
+	// spentUsd: what an earlier attempt spent, so a retry does not get the whole ceiling
+	// again. persist gets the running total after each priced request (flush waits for it).
+	// provider sets the cached-token rate (see cacheReadRate). meterUncapped counts with no
+	// cap set, for a job held to the cap in force at each request.
 	constructor(opts: {
 		pricing?: ModelPricing;
 		provider?: ProviderId;

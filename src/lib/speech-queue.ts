@@ -1,38 +1,17 @@
-// The scene player's state model: everything the player's controls touch, as
-// one pure step function over events. The component only dispatches events
-// (presses, the save landing, a paragraph ending) and runs the effects the
-// step asks for, so every rule about what a press does lives here and is
-// tested here. A backend (the device's voices, or a service voice through the
-// server) only has to speak one paragraph at a time and report back.
+// The scene player's state model: one pure step function over events. The component
+// dispatches events and runs the effects the step asks for; a backend (device voices, or
+// a service voice through the server) speaks one paragraph at a time.
 //
-// The rules, in short:
-// - Play from stopped (idle or failed) is a fresh start: with a service voice
-//   it first waits for the editor's pending save, since the service reads the
-//   saved scene, then reads the text in and starts at the current paragraph.
-//   A device voice starts at once. Play while paused resumes and never waits.
-// - The save wait does not run out: past SAVE_WAIT_MS the player only says it
-//   is still waiting, so a paragraph is never asked for before the save that
-//   holds it has landed. Stop cancels the wait.
-// - Next and Previous move the current paragraph. While playing they carry on
-//   from there; while paused they stay paused there, and Play starts that
-//   paragraph; while stopped or waiting for the save they only move where the
-//   next start begins.
-// - Stop always wins: it cancels whatever is speaking or waiting and rewinds
-//   to the first paragraph. It is offered whenever it would change something
-//   (see canStop).
-// - With no service voice found on open and no voices in the browser, there
-//   is nothing to read with: Play does nothing (noVoice). When the lookup on
-//   open failed but the browser has voices, a device voice reads and the
-//   player says the voice settings could not be reached (lookupFailed).
-// - A switch between the service voice and a device voice while reading or
-//   paused stops at the current paragraph (the two cannot hand over midway);
-//   the next Play starts that paragraph with the new voice. During the save
-//   wait, a switch to a device voice starts at once, since a device voice
-//   reads the editor's text and needs no save. A change from one device voice
-//   to another is not a switch here: the device backend uses it from the next
-//   paragraph.
-// - Every start, cancel and stop bumps `turn`; an event that carries an older
-//   turn (a late save, a paragraph that ended after a skip) is ignored.
+// - Play from stopped starts afresh; a service voice first waits for the editor's
+//   pending save (it reads the saved scene). The wait never times out, only says it is
+//   still waiting. Play while paused resumes.
+// - Next and Previous move the current paragraph, keeping the play state.
+// - Stop always wins: it cancels speaking or waiting and rewinds to the first paragraph.
+// - No service voice and no browser voices: Play does nothing (noVoice); a failed lookup
+//   with browser voices reads on the device (lookupFailed).
+// - Switching between service and device voice stops at the current paragraph; during
+//   the save wait a switch to a device voice starts at once.
+// - Every start, cancel and stop bumps `turn`; an event from an older turn is ignored.
 
 export type Voice = 'service' | 'device';
 

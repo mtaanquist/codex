@@ -18,15 +18,9 @@
 		type RoleTuning
 	} from '#lib/assistant-tuning';
 
-	// Everything one Assistant role can be tuned to, with room for each control
-	// to carry its own explanation. The controls are named as the fields the
-	// Models form posts for the role.
-	//
-	// Done hands the fields edited here to the page (onDone), which holds them
-	// as unsaved changes of the Models form until its Save is pressed; the
-	// sliders and their default boxes name the number box they set
-	// (data-edits). Escape, a click outside and Cancel ask before they discard
-	// changes made here.
+	// Everything one Assistant role can be tuned to, named as the Models form's fields. Done
+	// hands the edits to the page (onDone) as unsaved changes of that form; Escape, a click
+	// outside and Cancel ask before discarding.
 
 	let {
 		role,

@@ -158,15 +158,10 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 	await tx.delete(stories).where(eq(stories.id, storyId));
 }
 
-// Hard-deletes a story in the trash, with no owner check, for the trash purge
-// and for deleting it for good from the dashboard. Nothing happens, and false
-// comes back, when the story is no longer in the trash (a restore got there
-// first) or, with dueAfterDays, has not been there that long: the scheduled
-// purge read its list before the lock. The stored export files of the story's
-// editions, whose rows cascade away with the publications, are queued for the
-// deferred object sweep. The images the story alone used are not touched
-// here: the nightly unused image sweep (sweepUnusedAssets) marks them and
-// frees them once they have stayed unused long enough.
+// Hard-deletes a story in the trash, with no owner check (trash purge, or delete for
+// good); false when no longer in the trash or, with dueAfterDays, not there long enough.
+// Edition files are queued for the object sweep; its images are left to the unused image
+// sweep (sweepUnusedAssets).
 export async function purgeStory(
 	db: Database,
 	storyId: string,

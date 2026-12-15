@@ -110,14 +110,10 @@ export function insertionFits(
 	return base.slice(0, place) + insert + base.slice(place) === stored;
 }
 
-// A change the server made to base (giving stored), as one change to live,
-// the editor's text: base with the writer's unsaved typing since. Null unless
-// the two are apart, so the server's change cannot land on anything the
-// writer typed. Used for an accepted edit put back or reworded, which has no
-// mark in the editor to apply at. Typing may touch the change, as the server
-// allows (see reviseAcceptedSuggestion): "very " typed before "swift" is
-// kept, but only while the character next to the change still reads as in
-// base, so "swift" made "swiftest" is not.
+// A server change to base (giving stored) as one change to live (base plus unsaved
+// typing), for an accepted edit put back or reworded. Null unless the two differ, so it
+// never lands on typed text; typing next to the change is kept only while the character
+// beside it still reads as in base (see reviseAcceptedSuggestion).
 export function changeOverTyping(
 	base: string,
 	live: string,
@@ -561,14 +557,9 @@ export function pendingPatternCounts(
 	return counts;
 }
 
-// Every edit of one pattern note, decided or not, in the order the guided pass
-// takes them. The note's own edits come first in reading order: by the scene's
-// place in the story, then by where the edit sits in the scene. An edit whose
-// passage was rewritten (no anchor) goes last in its scene; a scene not in the
-// order (in the deleted list) goes last of all. A decided edit that left
-// nothing to mark (an accepted deletion) keeps its place by its position. Follow-ups staged by the
-// re-read after an accept come after all of those, oldest first, so a
-// follow-up never takes the pass back to a spot already done.
+// Every edit of one pattern note in guided-pass order: the note's own edits by scene
+// order, then position (unanchored last in their scene, deleted scenes last of all),
+// then follow-ups from the re-read, oldest first, so the pass never goes back.
 export function patternEdits<
 	S extends {
 		id: string;
@@ -615,15 +606,10 @@ export function patternQueue<
 	return patternEdits(suggestions, threadId, sceneOrder).filter((s) => s.status === 'pending');
 }
 
-// A guided pass remembers what it accepted until the page data says so. Once
-// the data has shown such an edit decided (landed), seeing it pending again
-// means it was put back and reopened elsewhere, such as in another tab, so it
-// leaves done and is offered again. Skipped edits are pending by design and
-// stay. Changes done and landed in place.
-// One case is left over: if the reload after an accept fails, the edit never
-// lands here, so a reopen elsewhere before the next good reload keeps it
-// showing as Accepted. Telling that apart from a reload still in flight would
-// need the data's age; stopping and starting the pass clears it.
+// A guided pass remembers what it accepted until the page data shows it decided
+// (landed); pending again after that means it was reopened elsewhere, so it is offered
+// again. Skipped edits stay. Left over: if the reload after an accept fails, a reopen
+// elsewhere before the next good reload still shows Accepted (stopping the pass clears it).
 export function reconcilePassDone(
 	edits: { id: string; status: string }[],
 	pass: { done: Set<string>; skipped: Set<string>; landed: Set<string> }

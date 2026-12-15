@@ -278,18 +278,10 @@ export async function runImport(
 		const { resolutions, problems: noteProblems } = await resolveNotes(db, universe.id, plan.notes);
 		problems.push(...noteProblems);
 
-		// The slug is picked up front; the story row itself is inserted inside the
-		// transaction below, so a failure partway through the import rolls the empty
-		// story away rather than leaving a visible shell. A concurrent create can
-		// take the picked slug before the import sets it; the import then tries
-		// once more with a fresh pick, starting its counts and problems over.
-		//
-		// The account's quota lock is taken only at the end, once everything else
-		// is written, so creates, restores and imports in other tabs wait for the
-		// commit rather than for the whole import. The row goes in first under a
-		// placeholder slug (the column default) and takes the picked one after the
-		// quota lock, the order a create takes them in, since a create holding the
-		// quota lock may be waiting on the same slug.
+		// The story row goes in inside the transaction, so a failed import leaves no shell; a
+		// concurrent create taking the picked slug gets one retry with a fresh pick. The quota
+		// lock is taken last (other tabs wait for the commit, not the whole import), and the
+		// picked slug is set after it, the order a create takes them in.
 		// Labels from a Codex export: genres, warnings and fandoms this site's
 		// lists do not have are left off and reported.
 		const listed = async (kind: ListKind, names: string[], noun: string) => {

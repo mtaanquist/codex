@@ -8,14 +8,10 @@ import {
 import { enrichTarget, estimateEntityEnrich, type EnrichScope } from '#lib/server/llm/enrich';
 import { queueAssistantDetails, runningJobTitle } from '#lib/server/jobs';
 
-// Entity enrichment for one entry: from the scenes that mention it in this
-// story (storyId) or across its universe (universeId), with the scene before
-// and after each, the Assistant suggests new aliases, quick details, and a
-// summary, staged for the writer to accept or reject in the entity editor.
-// mode 'book' reads the whole story instead. The read is queued as a
-// background job, since a slow model can take minutes; the writer is notified
-// when it is done. With estimate: true nothing is queued and the response says
-// what the reads would send, for the editor's confirm step.
+// Enrichment for one entry: from the scenes that mention it in the story or universe
+// (with their neighbours), or the whole book with mode 'book', the Assistant stages new
+// aliases, details and a summary for the writer. Queued as a background job; with
+// estimate: true nothing is queued and the answer says what the read would send.
 
 export const POST: RequestHandler = async ({ request, locals }) => {
 	const { userId, payload } = await readAssistantPayload<{

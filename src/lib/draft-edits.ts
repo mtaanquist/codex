@@ -10,17 +10,11 @@ import { createSaveBases, type SaveBases } from './save-bases';
 import { newSaveSource } from './save-order';
 import { DRAFT_EMPTY_SAVE, isBlankDraft } from './scene-draft';
 
-// The writer's edits to a draft that is waiting to be kept, by draft id. Held
-// here and not in the card, so text not yet saved and a save still on its way
-// outlive the card: closing the panel and coming back shows the edit, not the
-// older text a quick read of the server would give. Saves go through the
-// shared autosave queue (debounced, chained, retried with a back-off). Each
-// carries the fingerprints of the texts this page has saved or may have saved
-// (see save-bases, as the scene editor does), so a copy in another window
-// that has fallen behind is refused instead of replacing newer text, while a
-// save whose answer was lost is not mistaken for one.
-// Leaving the page is handled here too, once for every edit held, so one
-// whose card has gone is still sent.
+// The writer's edits to a waiting draft, by draft id, held here so unsaved text and a
+// save on its way outlive the card. Saves go through the shared autosave queue and carry
+// the fingerprints this page may have saved (see save-bases), so a stale copy in another
+// window is refused while a save whose answer was lost is not. Leaving the page sends
+// every held edit, even one whose card has gone.
 
 const SAVE_AFTER_MS = 1200;
 // How long an edit with nothing unsaved is kept after its card went. Long

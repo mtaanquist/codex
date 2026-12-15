@@ -14,20 +14,11 @@ import { landsWhilePaused } from './editor-paused';
 import { defineUndoSteps } from './undo-steps';
 import { shrinkImage } from './image-shrink';
 
-// Paste or drop an image into the prose: it uploads and lands as a
-// markdown image pointing at the app-served path. Markdown is the stored
-// form, so exports carry the reference as plain text.
-//
-// The upload is async, so the insertion point is captured as a placeholder
-// the moment the image arrives and tracked through every later edit; when the
-// upload finishes the placeholder's current range is replaced. This keeps each
-// image at the spot it was dropped even if the author keeps typing, and keeps
-// several images pasted at once in order.
-//
-// An upload only ever replaces its own placeholder text, found where it was
-// tracked or, once an edit has broken the tracking (undo, redo, a moved line),
-// as the one exact copy of that text in the document. Each placeholder's text
-// is unique in its editor so the copy can only be its own.
+// Paste or drop an image into the prose: it uploads and lands as a markdown image (the
+// stored form). A placeholder marks the spot from the moment it arrives and is tracked
+// through later edits, so images stay where and in the order they were dropped. An
+// upload only replaces its own placeholder, found where tracked or, once tracking broke
+// (undo, a moved line), as the one exact copy of its unique text.
 
 type Pending = {
 	id: number;

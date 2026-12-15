@@ -1,14 +1,9 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 
-// Write paths that lock rows of more than one kind take them in one order, so
-// two of them never each hold a row the other needs: a story's scenes, then
-// the story, then entities (characters, places, lore), then its chapters,
-// each kind lowest id first. A plain UPDATE locks its rows in whatever order
-// its plan meets them, so lock first when a statement touches several rows.
-// Rows that are only updated, not deleted, are locked for no key update: that
-// still lets a foreign-key check (key share) through, so inserting or moving a
-// scene into a chapter does not wait on a renumber.
+// Write paths lock rows of several kinds in one order: a story's scenes, the story,
+// entities, then chapters, each lowest id first (lock first; a plain UPDATE locks in plan
+// order). Rows only updated are locked for no key update, so foreign-key checks pass.
 // tests/integration/lock-order.test.ts checks the write paths against this.
 
 /** Takes the transaction-scoped advisory lock named by parts joined with ':'

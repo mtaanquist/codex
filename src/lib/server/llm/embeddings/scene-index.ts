@@ -741,16 +741,12 @@ export async function estimateEmbeddingIndex(
 	};
 }
 
-// The first index of a universe starts on its own when the writer has turned
-// on Index universes automatically and has embeddings set up and ready, and
-// has scene text there: after an import, a first scene, or the setting turned
-// on for universes written before. The worker's sweep looks every few minutes,
-// and an import asks at once. A universe that has an index row (on, waiting
-// for the writer, or stopped) or whose index the writer deleted is left alone,
-// so each universe starts on its own at most once. A universe that alone would
-// send more than a first index may without asking is claimed to wait for the
-// writer (see startAutoIndex); the rest start only while together they stay
-// within that (see autoIndexWithinTotal).
+// A universe's first index starts on its own when the writer turned on automatic
+// indexing, embeddings are ready and it has scene text; the worker's sweep looks every
+// few minutes and an import asks at once. At most once per universe: one with an index
+// row, or whose index was deleted, is left alone. A universe too large to start without
+// asking waits for the writer (startAutoIndex); the rest start while together they stay
+// within that (autoIndexWithinTotal).
 
 // How long an automatic start waits on a writer's held users row to claim a
 // universe.
@@ -769,15 +765,10 @@ function autoIndexWithinTotal(tokens: number[]): boolean[] {
 	return tokens.map((t) => !small(t) || total <= EMBED_CONFIRM_TOKENS);
 }
 
-// Under this key of users.llm_config, the ids of the universes the total rule
-// last held back, as a sorted jsonb array, so the account page can show them as
-// waiting for the writer. While a writer's candidates are exactly those, they
-// are not counted again: nothing starts until the set changes (a universe gets
-// its first text, or the writer indexes, deletes, trashes or mutes one). Text
-// that grows or shrinks inside the set is not seen until then, so a held
-// universe that grows past what a first index may send without asking stays
-// held rather than claimed to wait: either way it waits for the writer's Index,
-// which shows the estimate.
+// Under this llm_config key, the universes the total rule last held back (sorted jsonb),
+// shown on the account page as waiting. While a writer's candidates are exactly those,
+// nothing is counted again until the set changes; either way they wait for the writer's
+// Index, which shows the estimate.
 const AUTO_INDEX_HELD_KEY = 'embeddingAutoIndexHeld';
 function heldJson(llmConfig: string): SQL {
 	return sql.raw(`case
@@ -1030,15 +1021,10 @@ export async function startAutoIndex(
 // What autoIndexHeldBack gives when the index row is gone.
 export const AUTO_INDEX_GONE = 'The index was deleted before this started.';
 
-// Why a queued automatic first index should not run after all, or null to run
-// it. An index row that is gone (Delete index since the worker looked) stops
-// it. Once the writer has selected Index or Continue on the universe since it
-// was claimed (the row's created_at moved, see enableEmbeddingIndex), it runs
-// as theirs. Otherwise it waits for the writer, with its index left
-// unfinished, when they turned the setting off or the universe grew past what
-// a first index may send without asking (a long story added since). Settings
-// that moved or are no longer ready are left to the run to report: under them
-// every scene counts as one to read.
+// Why a queued automatic first index should not run, or null to run it: its row is gone
+// (deleted since), or, unless the writer has chosen Index or Continue since the claim,
+// the setting was turned off or the universe grew past what may be sent without asking.
+// Settings no longer ready are left to the run to report.
 export async function autoIndexHeldBack(
 	db: Database,
 	job: { userId: string; universeId: string; autoClaimedAt: string; expect?: RunExpect }

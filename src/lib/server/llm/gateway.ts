@@ -73,13 +73,9 @@ function addUsage(total: TokenUsage | undefined, next?: TokenUsage): TokenUsage 
 	};
 }
 
-// The gateway is the one public entry the rest of the app calls. It resolves
-// config, enforces the egress policy, picks the model and provider, runs the
-// tool loop, and streams or buffers the answer.
-//
-// The streaming endpoint will call stream(); the worker calls complete() or
-// stream() directly with no HTTP hop. Neither path ever exposes the key or the
-// endpoint URL to the browser.
+// The one entry the rest of the app calls: resolves config, enforces egress, picks the
+// model and provider, runs the tool loop, and streams or buffers the answer. The key and
+// endpoint never reach the browser.
 
 export class AssistantDisabledError extends Error {
 	constructor(message = 'The Assistant is not enabled for this account.') {
@@ -146,29 +142,9 @@ const CONTEXT_SAFETY_MARGIN = 0.15;
 const CONTEXT_NUDGE =
 	'The context window is nearly full, so no more tools are available. Conclude now with what you already have.';
 
-// An assistant turn that called tools carries far more than its text: the call
-// name and the whole arguments JSON go back on the wire every round, and a
-// staged suggest_edit holds an entire passage in its arguments. Counting content
-// alone let a run of edit-heavy rounds sail past the context guard. A turn with
-// provider blocks (raw) is resent as those blocks instead, and they hold the
-// text, the calls, and any thinking or earlier search results, so they are what
-// is counted.
-// What one image costs in prompt tokens. Claude bills about width times
-// height over 750, and current models keep up to about 4,800 tokens' worth of
-// a large image (a 2560 px long edge), so on Claude this is an upper bound.
-// The other hosted presets bill images by their own schemes, and the same cap
-// is only an estimate there: most bill less, but a model that prices images
-// high (gpt-4o-mini bills a large image at about 25,000 tokens) bills far
-// more, so the spend check before a request undercounts it. The meter still
-// records what the endpoint reports. Counting every preset as high as the
-// worst would stop the context guard early on the models that bill less, and
-// per-model tables go stale. An endpoint the writer set up
-// themselves (the custom provider, often a local model) may not scale it down
-// at all: a Qwen-VL style model spends about one token per 28 x 28 pixel
-// patch, some 8,400 for a 2560 x 2560 image, so it gets the same rate with no
-// ceiling. That overcounts a hosted model reached through a custom URL, which
-// errs on the side of the context guard and the spend cap. An image of unknown
-// size counts as a 2560 px square, the size uploads are shrunk to.
+// Prompt tokens per image: Claude's cap (about 4,800 for a 2560 px edge), an estimate
+// for the other hosted presets, and uncapped on a custom endpoint, where a local model
+// may not scale images down. An image of unknown size counts as a 2560 px square.
 const MAX_IMAGE_TOKENS = 4_800;
 
 export function imageTokens(image: ImagePart, uncapped: boolean): number {
@@ -191,13 +167,9 @@ const MAX_IMAGES_PER_TURN = 20;
 // for the text.
 export const MAX_IMAGE_BYTES_PER_TURN = 20_000_000;
 
-// A request the endpoint turned away because of the images it carried: a 413
-// (too large) from any endpoint, a 400 or 422 from an OpenAI-compatible one,
-// since some (Mistral-style templates) refuse a user message after tool
-// messages, or any image at all, and a 400 from Claude that refuses an image
-// (one it could not process, too large, or not of its stated media type). A
-// Claude 400 that only lists 'image' among the content types it accepts is a
-// request error, not a refused image.
+// A request turned away for its images: a 413 from any endpoint, a 400 or 422 from an
+// OpenAI-compatible one, or a Claude 400 naming an image problem (one that only lists
+// 'image' among the accepted content types is a request error).
 const CLAUDE_IMAGE_REFUSAL =
 	/could not process image|\bimage\.source\b|\bimage\b[^\n'"]{0,80}?\b(exceeds?|invalid|media type|too large|dimensions|unsupported|not supported)\b/i;
 
@@ -225,6 +197,9 @@ function withoutImages(messages: ChatMessage[]): void {
 	}
 }
 
+// A turn that called tools resends the call names and argument JSON every round (a
+// staged suggest_edit holds a whole passage); one with provider blocks (raw) resends
+// those instead, so they are what is counted.
 function messageTokens(
 	message: ChatMessage,
 	count: (text: string) => number,
@@ -267,23 +242,10 @@ export function ceilingPromptTokens(
 	);
 }
 
-// What a request that may search can bill as input, for the spend cap. The
-// search loop runs on Anthropic's side, up to SERVER_LOOP_MAX_ROUNDS model
-// rounds before it pauses the turn (a round can also be a filtering step or a
-// search refused past max_uses), and every round bills as input: the whole
-// prompt, the results so far, and what it wrote so far. Nothing holds the
-// model to one search per round (it can run several in the first), so every
-// search's results are counted in every round after the first, and so is the
-// reply; the prompt is counted once per round. All of it is priced at the
-// cache-write rate: the cache markers sit on the system block and the last user
-// block, so each round resends the cached prefix, and a missed lookup writes it
-// again rather than reading it.
-//
-// The 10k ceiling is per search, and with the dated 2026 tool it assumes what
-// dynamic filtering adds to the context (the filtering code and its output, on
-// top of or in place of the raw results) stays within it. Nothing in the
-// request can enforce that, so a search whose filtered output adds more than
-// 10k is under-counted.
+// What a request that may search can bill as input: Anthropic's search loop runs up to
+// SERVER_LOOP_MAX_ROUNDS rounds, each resending the prompt, every result so far and the
+// reply, all at the cache-write rate. The 10k ceiling is per search; filtered output
+// above it is under-counted.
 const WEB_SEARCH_RESULT_CEILING_TOKENS = 10_000;
 const SERVER_LOOP_MAX_ROUNDS = 10;
 
@@ -425,16 +387,10 @@ async function respondWithRetry(
 	}
 }
 
-// Whether sending this request could take a metered run past its spend cap:
-// what the run has spent, plus this request with its reply at the limit. Asked
-// before every send (a first send, a resend after a failure the endpoint may
-// have billed, a resume, a tool round), so the rule lives here and not in each
-// job. The prompt is counted high (ceilingPromptTokens) and as written to
-// Claude's cache, the dearest way it can be billed. A request that may search
-// is counted as every round of the search loop (searchingPromptTokens), all at
-// the write rate, plus the fee for every search it may make. A caller with its
-// own mayResend hook holds its own ceiling (drafting, against the cap in force
-// at each request).
+// Whether this request could take a metered run past its spend cap; asked before every
+// send. The prompt counts high and at the cache-write rate, a searching request as every
+// round of the search loop plus its fees. A caller with its own mayResend hook holds its
+// own ceiling.
 type CappedRequest = Pick<CompletionRequest, 'messages' | 'maxTokens' | 'tools'>;
 
 function ceilingUsage(p: Prepared, request: CappedRequest): TokenUsage {
@@ -562,15 +518,9 @@ function surfaceMaxTokens(
 	return thinks ? Math.max(requested, fallback) : requested;
 }
 
-// The reply limit a request for this role goes out with, and why: a figure the
-// writer set for the role wins over the surface's own (a local model that
-// answers in 300 tokens or one that needs 8000 is theirs to know, and the
-// surfaces cannot), else the surface's figure, raised to the thinking default
-// when the role may think. A bounded request knows what its reply needs, so
-// there the writer's figure only ever lowers the limit while the role does not
-// think: a reply that needs 800 tokens is not sent with room for 8000. An
-// estimate reads the same resolution, so what it counts is what is sent.
-// setByWriter says the limit sent is the writer's figure and not the surface's.
+// The reply limit for this role, and why: the writer's figure for the role wins over the
+// surface's (raised to the thinking default when the role may think), but on a bounded
+// request it only lowers it. setByWriter: the limit sent is the writer's.
 export function requestReplyLimit(
 	config: ResolvedConfig,
 	role: AssistantRole,
@@ -655,18 +605,10 @@ function roleRequestTuning(
 // a story, where a search per scene would be a bill nobody asked for.
 const WEB_SEARCH_ROLES: readonly AssistantRole[] = ['reviewer', 'chat'];
 
-// Whether the provider's own web search may be offered this turn: the account
-// opted in, the provider is one that runs the search itself, the role is one
-// where a search is worth waiting for, and this turn's universe is an
-// established published setting. That last condition is the point of the
-// feature - checking a draft against a canon somebody else published - and it
-// keeps a search off every turn about a world the writer invented, where there
-// is nothing to look up. The scope loaders check ownership, so a universe the
-// user does not own answers false. A review pass with the fact-queries
-// category on a story the user owns is the exception (decided on #2274):
-// real-world facts can be looked up in any universe, so it may search wherever
-// the account opted in. A pass that mixes queries with other categories is one
-// request and may search for any of them, under the same opt-in.
+// Whether the provider's own web search may run this turn: the account opted in, the
+// provider searches itself, the role is worth the wait, and the universe is an
+// established published setting (an invented world has nothing to look up). A review
+// pass with fact queries may search in any universe the user owns (#2274).
 export async function webSearchAllowed(
 	db: Database,
 	config: ResolvedConfig,
@@ -709,13 +651,8 @@ async function prepare(db: Database, req: GatewayRequest, deps: GatewayDeps): Pr
 	// size their results against it and later callers can size what they send.
 	const contextWindow = modelContextWindow(resolved.config, req.role);
 
-	// Tools are offered only with a universe context the user owns and an
-	// endpoint that can call them; otherwise the turn is a plain completion. The
-	// reach is the universe (the cross-story retrieval payoff): given explicitly
-	// on the universe surface, or derived from the focus story's own universe on
-	// the story-focused surfaces. The supportsTools flag comes from stored config
-	// only (a manual opt-out for an endpoint that cannot call tools); nothing
-	// probes it automatically.
+	// Tools need a universe the user owns (given, or the focus story's) and an endpoint
+	// that can call them; supportsTools is a stored opt-out, never probed.
 	let tools: ToolSpec[] | undefined;
 	let toolContext: ToolContext | undefined;
 	if (req.enableTools && resolved.config.supportsTools !== false) {
@@ -868,18 +805,9 @@ type AgentResult = {
 	stopped?: 'context' | 'budget';
 };
 
-// The agent loop: ask the model, run any tool calls it requests (read tools
-// fetch, write tools stage), feed the results back, and repeat until it answers
-// or the tool-call budget is spent. Once the model asks for a call past the
-// budget, one concluding round runs with tool calls forbidden, so the model must
-// answer; that bounds the loop. The same happens when the conversation nears the model's context
-// window, since every tool result appended to it brings the whole run closer to
-// overflowing.
-//
-// An error thrown part-way (a cancel, the spend cap, a refusal, a provider
-// failure) still leaves the notes staged before it on the scene; how many is
-// kept against the error (see notesStagedBefore) so a run that counts notes
-// can add them.
+// The agent loop: ask, run the tools the model calls, feed the results back, until it
+// answers. Past the tool-call budget, or near the context window, one last round forbids
+// tools. Notes staged before an error stay on the scene (see notesStagedBefore).
 async function runAgent(db: Database, p: Prepared, req: GatewayRequest): Promise<AgentResult> {
 	const progress = { notes: 0 };
 	try {
@@ -986,13 +914,8 @@ async function agentLoop(
 			usage = addUsage(addUsage(usage, result.failedUsage), result.usage);
 			return result;
 		};
-		// A reply cut off at the token cap is unusable: its text stops mid-sentence
-		// and its tool-call arguments stop mid-JSON, which either fails to parse or,
-		// worse, parses into a plausible but wrong edit. Never act on one - retry
-		// the round with more room, and give up loudly if that is still not enough.
-		// Where the window is known, the extra room is capped at what is actually
-		// left in it, so the retry cannot ask for a reply the model has no room to
-		// write.
+		// A reply cut off at the token cap is never acted on (its tool JSON may parse into a
+		// wrong edit): retry with more room, within what the window has left, then fail loudly.
 		const retryTokens = () =>
 			usableWindow !== undefined
 				? Math.max(roundTokens, Math.min(roundTokens * 2, usableWindow - estimated))

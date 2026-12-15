@@ -1,11 +1,6 @@
-// Who can create an account on this Codex. 'approval' matches the behaviour
-// from before the setting existed, so a Codex that has never saved one keeps
-// working the same way.
-//
-// The list lives here rather than in #lib/server/settings.ts because the
-// landing page and the sign-in page render from the mode, and neither may pull
-// a server module into the browser. The setting itself is still read and
-// written server-side.
+// Who can create an account. 'approval' is the behaviour from before the setting
+// existed. Here rather than in #lib/server/settings.ts because the landing and sign-in
+// pages render from it in the browser.
 export const SIGNUP_MODES = ['none', 'invite', 'approval', 'open'] as const;
 export type SignupMode = (typeof SIGNUP_MODES)[number];
 

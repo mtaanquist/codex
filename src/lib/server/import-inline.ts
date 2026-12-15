@@ -14,14 +14,10 @@ export type Run =
 type Tag = 'a' | 'em' | 'strong';
 const TAG_ORDER: Tag[] = ['a', 'em', 'strong'];
 
-// Joins runs into HTML. Office suites split text into many spans that look
-// the same, so the formatting is followed as a set of open tags rather than
-// wrapped run by run: a tag stays open while the text keeps it, and bold
-// inside italic nests inside the italic. "*a**b*" or "*She* ***never****.*"
-// would not read back as the writer's emphasis. Runs that change no
-// formatting (spaces, a line break, a picture) wait for the next run that
-// does, so they land outside any tag that closes there: "*a  \n*b" would show
-// its asterisks.
+// Joins runs into HTML, following formatting as a set of open tags rather than wrapping
+// run by run (office suites split text into many alike spans), so nesting reads back as
+// the writer's emphasis. Runs that change no formatting wait for the next that does, so
+// they land outside a tag that closes there.
 export function joinRuns(runs: Run[]): string {
 	let html = '';
 	let held = '';

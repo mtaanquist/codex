@@ -14,16 +14,11 @@ import {
 import { errorFields, logEvent } from '../log.ts';
 import { savedAudioLimit } from '../settings.ts';
 
-// Saved speech audio: each chunk the speech service reads is kept in the
-// asset bucket, filed under the scene and the chunk hash (which covers the
-// prepared text, voice, model and format), so listening to it again sends
-// nothing to the service and costs nothing. Without a bucket nothing is saved.
-// Only a chunk that arrived whole is saved; a reply cut off partway is not.
-// The admin sets one limit on how much saved audio each writer may have
-// (audioSaving); past it, chunks still stream but are not saved.
-// A chunk no longer used (its paragraph edited, or the voice changed) is
-// removed by the nightly sweep (audio-sweep.ts), and a scene's audio goes when
-// the scene, its story, its universe or the account is deleted for good.
+// Saved speech audio: each chunk read is kept in the asset bucket under the scene and
+// the chunk hash (text, voice, model, format), so listening again costs nothing. Only a
+// whole chunk is saved, and only within the admin's per-writer limit (audioSaving).
+// Unused chunks go in the nightly sweep (audio-sweep.ts), and a scene's audio with the
+// scene, story, universe or account.
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 

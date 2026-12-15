@@ -2436,16 +2436,11 @@ export const ASSISTANT_DRAFT_STATUSES = [
 // Who wrote a draft: the Assistant, or a connected app that staged it.
 export const ASSISTANT_DRAFT_SOURCES = ['assistant', 'app'] as const;
 
-// A scene the Assistant drafted from the writer's brief, staged for the writer
-// to keep or discard: the draft never reaches a scene until the writer accepts
-// it (see scene-drafts.ts). The background job writes text_md and moves the row
-// from pending through running to ready or failed; note says why a draft
-// failed, or that a ready one stopped at the length limit. scene_id is the
-// scene the draft was asked for. chapter_id and position are set on a draft
-// that is one of a chapter's, written scene by scene by one job (which they
-// share a job_id with): the chapter it was asked for, and its place in the
-// run. The rows go with their scene, story and user; a deleted chapter only
-// clears chapter_id.
+// A scene the Assistant drafted from the writer's brief, staged until the writer keeps
+// it (see scene-drafts.ts). The job moves status from pending to ready or failed; note
+// says why it failed or that it stopped at the length limit. chapter_id and position
+// place one of a chapter's drafts (sharing a job_id); a deleted chapter only clears
+// chapter_id.
 export const assistantDrafts = pgTable(
 	'assistant_drafts',
 	{

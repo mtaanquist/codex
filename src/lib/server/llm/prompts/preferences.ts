@@ -65,14 +65,9 @@ export function houseStyleLine(
 	setting: PreferenceSetting,
 	mode: 'write' | 'check' | 'chat'
 ): string {
-	// Narration "other" gives a check nothing concrete to hold the text to: told
-	// to flag what strays from it, a model flags every chapter of a story that
-	// moves between first and third person. Writing still keeps to the text's
-	// own narration.
-	// A check also drops the tense whose slips the writer left alone, and first
-	// person or third limited when they left point-of-view slips (head-hopping, a
-	// narrator who knows another character's thoughts) alone, or it would be told
-	// both to flag them and to leave them.
+	// A check drops narration "other" (it would flag every switch of person), the tense
+	// whose slips the writer left alone, and first person or third limited when POV slips
+	// were left alone, so it is never told both to flag and to leave something.
 	const style = { ...setting.houseStyle };
 	if (mode === 'check') {
 		if (
@@ -153,17 +148,10 @@ const NOTES_INTRO = {
 	chat: "The writer's own notes on their habits follow. Keep to them when you comment on or write prose for this story."
 };
 
-// The writer's own notes on their habits, for review ('review'), the pattern
-// pass ('pattern', which looks for the habits they name first), or the chat's
-// story frame ('chat'). Every run of three or more hyphens in them is spaced
-// out here ("---" becomes "- - -"), keeping its length so a note about scene
-// breaks still reads, while no two hyphens stay adjacent: the fence markers
-// need "---", so no part of the notes can forge one (in any case, spacing or
-// position) and end the fence early. Dash lookalikes (any dash punctuation,
-// the minus sign, solid or dashed box-drawing lines) count as hyphens, and
-// invisible characters (INVISIBLE) sitting between two hyphens are dropped, so
-// neither can split a run or pass for one. Elsewhere such characters stay (a
-// joiner in Persian, an emoji sequence). The stored notes keep what was typed.
+// The writer's own habit notes, for review, the pattern pass or the chat frame. Runs of
+// three or more hyphens (dash lookalikes included, invisible characters between them
+// dropped) are spaced out ("- - -"), so nothing in the notes can forge the "---" fence
+// that wraps them. The stored notes keep what was typed.
 const DASH_LOOKALIKES =
 	/[\p{Pd}\u2212\u23AF\u2500\u2501\u2504\u2505\u2508\u2509\u254C\u254D\u2796\u02D7\u207B\u208B]/gu;
 // Format characters, combining marks, and the blank fillers (Hangul fillers,

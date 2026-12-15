@@ -5,14 +5,9 @@ import { providerFor } from './providers';
 import type { ProviderId } from './providers/presets';
 import type { Connection, HttpRequest, ModelInfo, Provider } from './providers/types';
 
-// Endpoint setup helpers, all through the same egress guard as completions, for
-// the account Assistant settings (UI deferred):
-//  - model discovery (GET /v1/models), so the writer picks from a dropdown
-//    instead of typing a model name;
-//  - a "test connection" that sends a tiny prompt and returns the model's reply,
-//    so the writer sees it actually works (the SMTP "send a test" analogue).
-// Each takes the submitted endpoint/key (or the saved config) and works before
-// the master toggle is on, since the writer is mid-setup.
+// Endpoint setup helpers, through the same egress guard as completions: model discovery
+// (GET /v1/models) and a test prompt. They take the submitted endpoint and key (or the
+// saved config) and work before the Assistant is turned on.
 
 export type ModelListResult = { ok: true; models: ModelInfo[] } | { ok: false; reason: string };
 

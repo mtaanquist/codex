@@ -99,15 +99,10 @@ export function newestNotesWithin(notes: PriorNote[], budgetTokens: number): Pri
 	return compact.slice(start);
 }
 
-// What a review run looks for. An empty category set is the default: a few
-// high-value observations, right for a draft in motion. A non-empty set is an
-// exhaustive pass over exactly those categories, and all three together is the
-// full copyedit. The exhaustive passes are told not to filter, because a model
-// told to be sparing still finds the small mechanical errors and then declines
-// to report them.
-// A habit the writer left alone drops out of its line.
-// Queries are comments, never edits, each opening with its source label (see
-// splitQuery in review-shape); canon only in an established setting.
+// What a review run looks for: no categories is a few high-value notes; a set is an
+// exhaustive pass over those (all three: the full copyedit), told not to filter, since a
+// model told to be sparing finds small errors and then leaves them out. A habit the
+// writer left alone drops out. Queries are comments with a source label (splitQuery).
 const categoryLines = (
 	source: WorldSource,
 	language: LanguageSetting,
@@ -418,15 +413,10 @@ export function buildReviewMessage(
 	return lines.join('\n');
 }
 
-// The cross-scene continuity pass runs in two stages, and the three builders
-// below are its prompts (see scene-review.ts for the run).
-//
-// Stage A (survey) hands the model the scene summaries in story order and asks
-// for candidate contradictions as JSON. No tools, no prose bodies: a whole story
-// of summaries fits a small context window where a whole story of prose does
-// not, and the old single pass silently compared only what survived the
-// overflow. Stage B (confirm) then takes one candidate at a time with the full
-// text of the named scenes, and stages a note only if the contradiction is real.
+// The cross-scene continuity pass, in two stages (run in scene-review.ts): a survey of
+// the scene summaries in story order lists candidate contradictions as JSON, no tools,
+// so a whole story fits a small window; then each candidate is confirmed against the full
+// text of its scenes before a note is staged.
 
 // A scene as the survey sees it: enough to judge whether two scenes disagree,
 // never the whole body. storyTitle is set on the universe pass, where scenes
@@ -778,15 +768,10 @@ function parseArrayFrom<T>(
 // and the retry turn is the right answer.
 const MAX_ARRAY_STARTS = 20;
 
-// A JSON array reply, read leniently: the adapters have no structured-output
-// mode, so the model is asked for a bare JSON array and often obliges with a
-// code fence or a sentence around it. Every '[' is tried as an array start and
-// the best result wins: the most usable entries, earliest on a tie. Anchoring
-// on the first '[' alone was wrong twice over - a bracket in the prose ahead of
-// the JSON burned the retry, and a reply opening with a stray '[]' parsed
-// cleanly and reported nothing at all. An empty array is still a valid answer
-// ("nothing found"), so it wins only when nothing else parsed. Null means
-// nothing parsed, which the caller retries once with a corrective turn.
+// A JSON array reply, read leniently (no structured-output mode, so fences and prose
+// around it are common): every '[' is tried and the result with the most usable entries
+// wins, earliest on a tie; an empty array wins only when nothing else parsed. Null:
+// nothing parsed, and the caller retries once.
 function parseLenientArray<T>(reply: string, shape: (parsed: unknown[]) => T[]): T[] | null {
 	let best: T[] | null = null;
 	let starts = 0;
@@ -855,13 +840,9 @@ export function buildRereadMessage(input: {
 
 // ---- the pattern pass (chapter-wide and whole-book) ----
 //
-// Habits in the prose such as POV epithets, a pet phrase, or filter verbs
-// usually first show across a chapter, where each scene alone holds only one or
-// two instances. The pass runs in two stages, like the continuity pass: a
-// survey over the full prose of the chapter (or the whole book) asks for
-// recurring patterns as JSON, with no tools; then an apply stage takes one
-// pattern and one scene at a time and stages a linked suggest_edit for each
-// instance it would change.
+// Habits (POV epithets, a pet phrase, filter verbs) show across a chapter, not in one
+// scene. Two stages, like continuity: a survey of the full prose lists recurring patterns
+// as JSON; then each pattern and scene pair stages a linked suggest_edit per instance.
 
 // The most patterns one unit reports: a chapter, and the whole book.
 export const CHAPTER_PATTERN_CAP = 5;

@@ -7,32 +7,17 @@ import { isForeignKeyViolation } from './db-errors.ts';
 import { SWEEP_UNUSED_ASSETS_QUEUE_OPTIONS } from './queues.ts';
 import { CANCEL_ON_MIGRATE_APP_NAME, SWEEP_LOCK_SQL } from './db/migrate.ts';
 
-// Frees the storage of uploaded images nothing uses any more: the worker's
-// sweepUnusedAssets, nightly. Deleting an image a writer still uses is the
-// one mistake this must never make, so "used" is read as widely as possible:
-// an image is in use while its id appears anywhere in the database outside
-// its own assets row. That is every
-// uuid column (covers, avatars, badges, publication_assets) and the text of
-// every text, json and array column (scene and draft bodies, saved drafts,
-// staged drafts, frozen editions, history, notes, review suggestions, chat
-// transcripts, settings). Columns are read from the catalog on each run
-// rather than listed here, so a table added later is covered without anyone
-// remembering to add it. Rows in the trash still exist, so their images stay.
-//
-// An id typed into any row keeps the image, whoever wrote it: another
-// writer's prose naming it keeps it counted against its owner. That is
-// accepted (see docs/design/schema.md); narrowing the check would risk
-// deleting an image someone still shows.
+// Frees the storage of uploaded images nothing uses, nightly (sweepUnusedAssets).
+// Deleting a used image is the one mistake this must never make, so an image is in use
+// while its id appears anywhere outside its own assets row: every uuid column and the
+// text of every text, json and array column, read from the catalog each run so new
+// tables are covered. An id typed by another writer keeps it too (see
+// docs/design/schema.md).
 
-// Deleting is in two phases. A run that finds an image unused marks it
-// (assets.unreferenced_since) and keeps it; a run that finds it in use again
-// clears the mark, and so does any write that stores its id in the meantime
-// (the clear_asset_marks trigger, migration 0112, on every table but
-// scene_chunks since 0136, whose passages are copies of scene text), so one used
-// only between two runs starts over too. Only an image unused for
-// UNREFERENCED_DAYS since its mark is deleted, so one taken out of a field
-// with no history (a description, a bio) can still come back from an open
-// tab's undo or a save that is retrying.
+// Two phases: a run marks an unused image (assets.unreferenced_since); a later use, or
+// any write storing its id (the clear_asset_marks trigger), clears the mark. Only an
+// image unused for UNREFERENCED_DAYS since its mark goes, so an open tab's undo or a
+// retrying save can still bring it back.
 export const UNREFERENCED_DAYS = 30;
 // An image newer than this is never freed, however long it has been unused:
 // it may sit only in an editor that has not saved yet.
@@ -44,21 +29,11 @@ export const FREED_OBJECT_EXTRA_DAYS = 30;
 // Images deleted per transaction, so each holds its locks briefly.
 const CHUNK = 100;
 
-// The reads below scan every row of every column, which on a large database
-// outlasts the worker pool's per-statement limit. Each table is read in its
-// own read-only transaction, so no one snapshot is held for the whole scan
-// (which would hold back vacuum), with the limit raised to well under the
-// job's expiry so an expired job never overlaps a read still going. Reading
-// the tables one after another rather than all from one snapshot can miss a
-// reference that moves between two tables while the scan runs; the write that
-// moved it cleared its mark (the clear_asset_marks trigger), so such an image
-// is at worst marked by this run and cleared by the next, never deleted.
-//
-// A plain read takes no lock a write waits on, but it does hold up a
-// migration's ALTER TABLE, so each names itself for the migrator to cancel
-// (see CANCEL_ON_MIGRATE_APP_NAME) and holds the sweep lock shared: while the
-// migrator holds it, no read starts, and the run fails; the next night's run
-// starts over.
+// Each table is read in its own read-only transaction (no snapshot held back from
+// vacuum for the whole scan), with the statement limit raised to well under the job's
+// expiry. A reference that moves between tables mid-scan cleared its mark on write, so
+// the image is at worst marked, never deleted. Each read names itself for the migrator
+// to cancel (CANCEL_ON_MIGRATE_APP_NAME) and holds the sweep lock shared.
 const LONG_READ_TIMEOUT_MS = Math.floor(
 	(SWEEP_UNUSED_ASSETS_QUEUE_OPTIONS.expireInSeconds * 1000) / 2.5
 );
@@ -260,12 +235,8 @@ async function clearMarks(db: Database, ids: string[]): Promise<void> {
 }
 
 /**
- * Which of the given image ids some row still references, by the same wide
- * reading as scanAssetUse, so a reference saved after an earlier full read is
- * caught. Only the images due now are looked for (an image no longer due is
- * not deleted anyway), so no id list is sent with every table's statement. It
- * reads every row of every column, so it runs once per sweep (not per chunk)
- * and never while holding locks others wait on.
+ * Which of the given ids some row still references, read as widely as scanAssetUse so
+ * a reference saved after the full read is caught. Once per sweep, holding no locks.
  */
 async function referencedAssetIds(db: Database, ids: string[]): Promise<Set<string>> {
 	if (ids.length === 0) return new Set();
@@ -285,16 +256,11 @@ type Freed = {
 };
 
 /**
- * Deletes the given due images (from scanAssetUse) that are still unused, a
- * chunk per transaction, and gives their bytes back. Every column is read
- * again for all of them first, outside any lock, so a reference saved after
- * the full read is caught. Only then does a short transaction per chunk lock
- * the owners' account rows and then the image rows (the order every storage path takes,
- * see lockStorageOwners), skipping any another session holds (those are left
- * for the next run), and delete the rows still marked for long enough. An
- * upload or profile save of the same account waits only for that short
- * transaction. The stored files are queued to go later
- * (scheduleObjectDeletions), never removed here.
+ * Deletes the given due images that are still unused and gives their bytes back. All
+ * columns are read again first, outside any lock; then a short transaction per chunk
+ * locks the owners' account rows and the image rows (lockStorageOwners' order),
+ * skipping any held elsewhere, and deletes those still marked long enough. The files
+ * are queued to go later (scheduleObjectDeletions).
  */
 export async function deleteUnusedAssets(
 	db: Database,

@@ -32,20 +32,12 @@ const LOCK_NOT_AVAILABLE = '55P03';
 import type { BearerIdentity } from './oauth.ts';
 import cardHtml from './pass-card.html?raw';
 
-// The guided pass over one of an app's pattern notes, shown as a card inside
-// the app itself (MCP Apps). The card is a small page the client loads from
-// PASS_CARD_URI; it gets the pass from open_guided_pass and accepts an edit
-// with decide_suggestion.
-//
-// Both tools are offered over MCP only, and only to a connection the writer
-// gave the apply permission: they are the listed exceptions to "one toolbox
-// for both" (see assistant.md). They are not in the Assistant's registry, so
-// no model run inside Codex can be handed decide_suggestion. The client hides
-// decide_suggestion from its model and lets only the card call it; that is
-// the real guard. Codex cannot see who pressed what, so the call must also
-// carry the card key that came with the pass in the result's _meta, which
-// the reference client passes to the card. Whether a client keeps _meta from
-// its model is not promised, so the key narrows the risk and does not close it.
+// The guided pass over an app's pattern note, shown as a card inside the app (MCP Apps),
+// loaded from PASS_CARD_URI; it reads the pass with open_guided_pass and accepts with
+// decide_suggestion. Both are MCP-only, for connections with the apply permission, and
+// not in the Assistant's registry, so no model in Codex can accept. The client hiding
+// decide_suggestion from its model is the real guard; the card key from the result's
+// _meta narrows the risk, since keeping _meta from the model is not promised.
 
 export const PASS_CARD_URI = 'ui://codex/guided-pass.html';
 export const PASS_CARD_MIME = 'text/html;profile=mcp-app';

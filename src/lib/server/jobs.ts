@@ -276,14 +276,10 @@ function assistantSendOptions(userId: string) {
 	};
 }
 
-// Queues a background Assistant review. Three shapes share the queue: a
-// whole-story or single-chapter copyedit (storyId, the default 'full' mode), a
-// standalone story continuity pass (storyId, mode 'continuity'), and a
-// universe-wide continuity pass (universeId, mode 'continuity'). The singleton
-// key holds one unfinished job per scope, so a second request while a pass is
-// queued or running is dropped rather than starting a duplicate run over the
-// same scenes. Returns the job id so the caller can poll it to completion, or
-// null if the enqueue failed (or coalesced into a job already in flight).
+// Queues a background review: a story or chapter copyedit ('full'), a story continuity
+// pass, or a universe continuity pass. The singleton key keeps one unfinished job per
+// scope, so a second request while one is queued or running is dropped. Returns the job
+// id, or null when the enqueue failed or coalesced.
 export async function queueAssistantReview(input: {
 	userId: string;
 	storyId?: string;
@@ -602,15 +598,10 @@ export async function queueAutoIndex(
 	}
 }
 
-// Cancels the writer's unsettled index jobs for a universe and its stories,
-// for Delete index, so a run does not keep paying for passages that are then
-// thrown away. With no universe, every one of theirs, for a move to another
-// embeddings model or server, or a save that leaves embeddings not ready
-// (turned off, or the base URL emptied): a run would only stop at its next
-// request.
-// Returns how many of those it stopped were full indexes or running: a
-// story's upkeep that was only waiting to start is not something the writer
-// started or saw.
+// Cancels the writer's unsettled index jobs for a universe and its stories (Delete
+// index), or with no universe every one of theirs (embeddings moved or no longer ready),
+// so nothing keeps paying for passages thrown away. Returns how many were full indexes or
+// running; waiting upkeep the writer never saw does not count.
 export async function cancelEmbeddingsJobs(userId: string, universeId?: string): Promise<number> {
 	try {
 		const { rows } = await db.execute<{ id: string; seen: boolean }>(sql`

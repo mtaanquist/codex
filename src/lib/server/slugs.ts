@@ -22,16 +22,10 @@ const historyTarget = (table: Table) =>
 	table === 'universes' ? slugHistory.universeId : slugHistory.storyId;
 
 /**
- * A slug for a new universe or story, unique within the owner's account:
- * the slugified name, with -2, -3, ... appended when taken. Only live rows
- * hold a slug; one in the trash has freed it. A slug that another story (or
- * universe) moved off by a rename stays reserved in slug_history, so an old
- * public link never opens a different work; selfId lets a rename take back
- * its own old slug. current, when given, is kept if still free: saveWithSlug
- * passes the row's slug when the new name slugs to the same base as the old,
- * so such a rename does not move to a lower suffix that has come free since.
- * The unique index is the real guard against live clashes; this just picks a
- * free name.
+ * A slug for a new universe or story, unique among the owner's live rows: the name
+ * slugified, with -2, -3, ... when taken. Slugs a rename left stay reserved in
+ * slug_history so old links never open another work (selfId may take its own back).
+ * current is kept if still free. The unique index is the real guard.
  */
 export async function uniqueSlug(
 	db: Database | Tx,
@@ -158,15 +152,11 @@ async function lockedRow(tx: Tx, table: Table, id: string, ownerId?: string) {
 }
 
 /**
- * Saves a universe or story with a name that may have changed, and its slug.
- * In one transaction: locks the row and compares the name with the one it has
- * now, so a save that read an older name cannot leave the slug behind. On a
- * rename it also takes the account's slug lock, picks a new slug, lets write
- * save the row, and records the move: a slug it takes back stops being its
- * history, and the slug it leaves is reserved for it (see reserveOnRename), so
- * an old public link redirects and no other work of the account can take it.
- * Retries once if a concurrent create takes the pick. Returns the slug, or
- * null when the row no longer exists or is not the owner's.
+ * Saves a universe or story whose name may have changed, with its slug, in one
+ * transaction that locks the row and compares the name, so a stale save cannot leave
+ * the slug behind. A rename takes the account's slug lock, picks a slug and reserves the
+ * old one (see reserveOnRename). Retries once on a clash; null when the row is gone or
+ * not the owner's.
  */
 export async function saveWithSlug(
 	db: Database,
@@ -216,15 +206,9 @@ export async function saveWithSlug(
 }
 
 /**
- * Takes a universe or story out of the trash. A live row may have claimed its
- * slug meanwhile; it then comes back under a fresh one picked from its name,
- * the same as a rename. It does the same when its slug became another one's
- * reserved old slug while it sat in the trash (taken, then renamed away), so
- * that one's old links keep their target. Runs under the account's slug lock;
- * retries if a concurrent create takes the pick.
- *
- * Nothing is done here for the Assistant: what it wrote from the scenes as
- * they were without this story reads as out of date by its fingerprint.
+ * Takes a universe or story out of the trash, under a fresh slug when a live row or
+ * another's reserved old slug now holds its own. Runs under the account's slug lock and
+ * retries on a clash. The Assistant's stale summaries read as out of date by fingerprint.
  */
 export async function untrash(db: Database, table: Table, id: string) {
 	// Each attempt runs in a transaction of its own (a savepoint when the

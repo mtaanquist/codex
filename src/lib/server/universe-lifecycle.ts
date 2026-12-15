@@ -131,16 +131,10 @@ export async function destroyUniverse(
 }
 
 /**
- * Hard-deletes a universe in the trash and queues its stored files for the
- * deferred sweep (see scheduleObjectDeletions). Nothing happens, and false
- * comes back, when the universe is no longer in the trash (a restore got there
- * first) or, with dueAfterDays, has not been there that long: the scheduled
- * purge read its list before the lock.
- *
- * Its images are not deleted here: purgeUniverseWithin leaves them marked as
- * unused, and the unused image sweep frees each once it is due and nothing
- * shows it. Reading every column for uses while holding the account row would
- * stall that account's uploads and saves.
+ * Hard-deletes a universe in the trash and queues its files for the deferred sweep;
+ * false when it is no longer in the trash or, with dueAfterDays, not there that long.
+ * Its images are left marked unused for the image sweep, since reading every column
+ * while holding the account row would stall the account's uploads and saves.
  */
 export async function purgeUniverse(
 	db: Database,
@@ -150,14 +144,8 @@ export async function purgeUniverse(
 	options: { dueAfterDays?: number; byWriter?: boolean } = {}
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
-		// The account rows before the universe row: every storage path locks
-		// the account first (see lockStorageOwners), and the purge changes the
-		// images. The universe row is then read under its lock, so a restore
-		// (which locks it for update) either finished before this or waits for
-		// it. No key update leaves foreign-key checks on the universe free until
-		// purgeUniverseWithin locks the row for update. The owner's row is locked
-		// even when there are no images, so this takes rows in the account
-		// purge's order (account, then universe) and the two cannot deadlock.
+		// The account row before the universe row, the order every storage path and the
+		// account purge take, so none deadlock; a restore either finished first or waits.
 		const [owner] = await tx
 			.select({ id: universes.ownerId })
 			.from(universes)
