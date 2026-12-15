@@ -102,13 +102,14 @@ export async function endpointIsPrivate(endpoint: string): Promise<boolean> {
 	});
 }
 
+// How long the save-time check waits for a host lookup.
+const LOOKUP_LIMIT_MS = 3000;
+
 // Why the guard would refuse a base URL now, in words a writer can act on
 // (see egressAdvice), or null. Checked when a connection is saved, so a
 // refusal shows there rather than on its first request. A name that does not
 // resolve is left to the guard at request time, which checks every request
 // again anyway.
-const LOOKUP_LIMIT_MS = 3000;
-
 export async function endpointRefusal(db: Database, endpoint: string): Promise<string | null> {
 	const policy = await egressPolicy(db);
 	let host: string;

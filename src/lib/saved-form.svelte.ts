@@ -497,7 +497,7 @@ export type LeaveQuestion = { title: string; body: string; confirmLabel: string 
 export function leaveGuard(
 	state: () => LeaveState,
 	options: {
-		askOnSamePath?: boolean;
+		askOnSamePath?: boolean | (() => boolean);
 		question?: LeaveQuestion;
 		prepare?: () => Promise<LeaveQuestion | null>;
 	} = {}
@@ -518,7 +518,10 @@ export function leaveGuard(
 			!navigation.willUnload &&
 			next.origin === page.url.origin &&
 			next.pathname === page.url.pathname &&
-			(!options.askOnSamePath || next.search === page.url.search)
+			(!(typeof options.askOnSamePath === 'function'
+				? options.askOnSamePath()
+				: options.askOnSamePath) ||
+				next.search === page.url.search)
 		) {
 			return false;
 		}

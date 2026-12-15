@@ -37,13 +37,18 @@
 	let assistant = $state<ReturnType<typeof AccountAssistant>>();
 	let voice = $state<ReturnType<typeof AccountVoice>>();
 	let connections = $state<ReturnType<typeof AccountConnections>>();
-	const holdsLeaving = leaveGuard(() => {
-		const held = [assistant?.leaveState(), voice?.leaveState(), connections?.leaveState()];
-		return {
-			unsaved: held.some((state) => state?.unsaved),
-			saving: held.some((state) => state?.saving)
-		};
-	});
+	// A Connections profile is a query on this path, so leaving it with
+	// unsaved edits asks too; the other sections keep their same-path pass.
+	const holdsLeaving = leaveGuard(
+		() => {
+			const held = [assistant?.leaveState(), voice?.leaveState(), connections?.leaveState()];
+			return {
+				unsaved: held.some((state) => state?.unsaved),
+				saving: held.some((state) => state?.saving)
+			};
+		},
+		{ askOnSamePath: () => !!connections?.leaveState().unsaved }
+	);
 	beforeNavigate((navigation) => {
 		if (holdsLeaving(navigation)) return;
 		flushBeforeNavigate(navigation);

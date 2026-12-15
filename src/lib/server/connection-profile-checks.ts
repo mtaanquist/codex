@@ -129,7 +129,7 @@ export async function discoverProfileModels(
 				moved = true;
 				return {};
 			}
-			const models: ProfileModels = {};
+			const models: ProfileModels = Object.create(null);
 			for (const [model, entry] of Object.entries(stored.models)) {
 				const rest = { ...entry };
 				delete rest.price;

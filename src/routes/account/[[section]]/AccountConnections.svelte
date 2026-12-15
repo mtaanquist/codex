@@ -85,20 +85,20 @@
 	// The forms with unsaved edits, and the ones on their way.
 	const dirty = new SvelteSet<string>();
 	const busy = new SvelteSet<string>();
-	// Another profile's page starts clean.
+	// The ids the last Discover found, offered until another profile opens.
+	let listed = $state<string[]>([]);
+	// Another profile's page starts clean. On the id, not the object: every
+	// reload of the page data makes a new one.
+	const selectedId = $derived(selected?.id);
 	$effect(() => {
-		void selected?.id;
+		void selectedId;
 		untrack(() => {
 			added = [];
 			newModel = '';
+			listed = [];
 			dirty.clear();
 		});
 	});
-	const listed = $derived(
-		form?.scope === 'connection-discover' && 'listed' in form && Array.isArray(form.listed)
-			? form.listed.map(String)
-			: []
-	);
 
 	export function leaveState(): LeaveState {
 		return {
@@ -207,7 +207,11 @@
 				confirmLabel: 'Delete connection',
 				danger: true
 			}),
-		done: () => goto(listHref)
+		done: () => {
+			// The profile is gone, and its unsaved edits with it.
+			dirty.clear();
+			return goto(listHref);
+		}
 	});
 
 	const afterModels = press('models', { reset: false, done: () => (added = []) });
@@ -445,7 +449,16 @@
 					{#each suggestions as id (id)}<option value={id}></option>{/each}
 				</datalist>
 				{#if connection.type === 'assistant'}
-					<form method="POST" action="?/discoverConnectionModels" use:enhance={press('discover')}>
+					<form
+						method="POST"
+						action="?/discoverConnectionModels"
+						use:enhance={press('discover', {
+							done: (result) => {
+								if (result.type === 'success' && Array.isArray(result.data?.listed))
+									listed = result.data.listed.map(String);
+							}
+						})}
+					>
 						<input type="hidden" name="id" value={connection.id} />
 						<div class="settings-actions start">
 							<button

@@ -715,11 +715,13 @@ async function saveVoiceForm(userId: string, data: FormData) {
 	return null;
 }
 
+// Only the Connections section reads profiles yet; lanes 3-5 load the slim
+// list for the picker on their own sections.
 async function connectionsData(userId: string, whole: boolean) {
-	const views = await listProfiles(db, userId);
+	const views = whole ? await listProfiles(db, userId) : [];
 	return {
 		connections: views.map(({ id, type, name, inUse }) => ({ id, type, name, inUse })),
-		connectionDetails: whole ? views : []
+		connectionDetails: views
 	};
 }
 
@@ -745,9 +747,10 @@ function postedModels(
 	data: FormData,
 	stored: ProfileModels
 ): ProfileModels | string {
-	const models: ProfileModels = { ...stored };
+	// No prototype, so a model id such as __proto__ is just a key.
+	const models: ProfileModels = Object.assign(Object.create(null), stored);
 	for (const model of data.getAll('model').map(String)) {
-		if (!model.trim() || model === '__proto__') continue;
+		if (!model.trim()) continue;
 		const entry = { ...models[model] };
 		if (type === 'assistant') {
 			const prompt = amountField(data, `price-in-${model}`);
@@ -825,6 +828,7 @@ export const actions: Actions = {
 		if (!apiKey.trim()) return fail(400, { scope: 'connection-key', message: 'Enter the key.' });
 		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
 			apiKey,
+			// Strict on purpose: a post without the base URL it was typed for is stale.
 			shownEndpoint: formText(data, 'shownEndpoint')
 		});
 		if (!result.ok) {
@@ -837,6 +841,7 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
 			endpoint: formText(data, 'endpoint'),
+			// Strict on purpose, as for the key.
 			shownEndpoint: formText(data, 'shownEndpoint')
 		});
 		if (!result.ok) {

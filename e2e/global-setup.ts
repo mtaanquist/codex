@@ -16,8 +16,6 @@ import { e2eDatabaseUrl } from './database';
 // ready line.
 export const WORKER_PID_FILE = join(tmpdir(), `codex-e2e-worker-${checkoutId()}.pid`);
 export const WORKER_LOG_FILE = join(tmpdir(), `codex-e2e-worker-${checkoutId()}.log`);
-// The shared account's seeded connection (see below).
-export const E2E_CONNECTION_ID = '0e2e0000-0000-4000-8000-00000000c0de';
 
 // The worker logs this event once pg-boss has started and the queues are
 // registered.
@@ -200,27 +198,6 @@ export default async function globalSetup() {
 		`delete from connection_profiles where user_id = (select id from users where email = $1)`,
 		['connections-e2e@example.com']
 	);
-	// One connection on the shared account, in use and with typed model
-	// settings, so the accessibility pass sees a profile page's models table
-	// and its "Use instead" select. Read only by the Connections page.
-	await pool.query(
-		`delete from connection_profiles where user_id = (select id from users where email = $1)`,
-		['e2e@example.com']
-	);
-	await pool.query(
-		`insert into connection_profiles (id, type, user_id, name, provider, endpoint, models)
-		 select $1, 'assistant', id, 'Axe server', 'custom', 'http://127.0.0.1:9/v1', $2
-		 from users where email = $3`,
-		[
-			E2E_CONNECTION_ID,
-			JSON.stringify({ chat: { priceManual: { prompt: 1e-6, completion: 2e-6 }, vision: true } }),
-			'e2e@example.com'
-		]
-	);
-	await pool.query(`update users set assistant_profile_id = $1 where email = $2`, [
-		E2E_CONNECTION_ID,
-		'e2e@example.com'
-	]);
 	// A standing invite code for the invited sign-up journey; resetting the use
 	// count keeps repeated runs valid.
 	await pool.query(

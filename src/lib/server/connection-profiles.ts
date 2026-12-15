@@ -114,8 +114,7 @@ function amounts(raw: Record<string, unknown>): Record<string, number> {
 }
 
 export function normaliseProfileModels(type: ProfileType, raw: unknown): ProfileModels {
-	// A model id of __proto__ would reach Object.prototype through out[id] below.
-	const entries = Object.entries(asObject(raw)).filter(([id]) => id !== '__proto__');
+	const entries = Object.entries(asObject(raw));
 	const field = (key: keyof ProfileModel) =>
 		Object.fromEntries(entries.map(([id, model]) => [id, asObject(model)[key]]));
 	const parts: Record<string, Record<string, unknown> | undefined> =
@@ -133,11 +132,14 @@ export function normaliseProfileModels(type: ProfileType, raw: unknown): Profile
 						dimensions: normaliseContext(field('dimensions'))
 					}
 				: { pricePer1kCharsUsd: amounts(field('pricePer1kCharsUsd')) };
-	const out: Record<string, Record<string, unknown>> = {};
+	// No prototype while built: out[id] ??= {} must not find constructor.
+	const out: Record<string, Record<string, unknown>> = Object.create(null);
 	for (const [key, map] of Object.entries(parts)) {
 		for (const [id, value] of Object.entries(map ?? {})) (out[id] ??= {})[key] = value;
 	}
-	return out as ProfileModels;
+	// Spread back to a plain object (Drizzle reads a value's prototype); spread
+	// defines keys, so __proto__ stays a key.
+	return { ...out } as ProfileModels;
 }
 
 export function normaliseProfileSettings(type: ProfileType, raw: unknown): ProfileSettings {

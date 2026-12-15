@@ -3,6 +3,7 @@ import pg from 'pg';
 import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
 import { confirmPrompt } from './confirm';
+import { violations } from './axe';
 
 // Runs as an account of its own, which starts each run with no connections.
 test.use({ storageState: 'e2e/.auth/connections.json' });
@@ -41,12 +42,32 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 
 	await row.getByRole('link', { name: 'Local server' }).click();
 	await expect(detail.getByRole('heading', { name: 'Local server' })).toBeVisible();
+
+	// A model row added and typed into stays through other forms' presses.
+	await detail.getByLabel('Model to add').fill('chat-model');
+	await detail.getByRole('button', { name: 'Add model' }).click();
+	const priceIn = detail.getByLabel('chat-model price per million tokens sent, in dollars');
+	await priceIn.fill('1');
+	await detail.getByLabel('chat-model price per million tokens received, in dollars').fill('2');
+	// The profile page, with its models table and "Use instead" select.
+	expect(await violations(page)).toEqual([]);
+
 	await detail.getByRole('button', { name: 'Test connection' }).click();
 	await expect(detail.getByText('Configure an endpoint first.')).toBeVisible();
+	await expect(priceIn).toHaveValue('1');
 
 	await detail.getByLabel('Name', { exact: true }).fill('Home server');
 	await detail.getByRole('button', { name: 'Rename' }).click();
 	await expect(detail.getByRole('heading', { name: 'Home server' })).toBeVisible();
+	await expect(priceIn).toHaveValue('1');
+
+	// Leaving the profile (same path, other query) with the prices unsaved asks.
+	await detail.getByRole('link', { name: 'All connections' }).click();
+	await expect(page.getByRole('alertdialog')).toContainText('Leave without saving?');
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).toHaveURL(/connection=/);
+	await detail.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(detail.getByText('Saved.')).toBeVisible();
 
 	await detail.getByLabel('Name of the copy').fill('Home server copy');
 	await detail.getByRole('button', { name: 'Duplicate' }).click();
