@@ -1069,6 +1069,49 @@ test('the Usage page lists an embeddings request under Embeddings', async ({ pag
 	);
 });
 
+// Leaving while a save is still under way discards once it ends: a save that
+// is lost leaves no edit behind in the hidden section.
+test('leaving during a save discards once the save ends', async ({ page }) => {
+	await seed();
+	await withDb(async (pool) => {
+		await pool.query(
+			`delete from connection_profiles where type = 'narration'
+			   and user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		await pool.query(
+			`with made as (
+			   insert into connection_profiles (type, user_id, name, provider, endpoint)
+			   select 'narration', id, 'Voice', 'elevenlabs', 'https://api.elevenlabs.io'
+			   from users where email = $1 returning id, user_id)
+			 update users u set narration_profile_id = made.id from made where u.id = made.user_id`,
+			[EMAIL]
+		);
+	});
+	await gotoReady(page, '/account/voice');
+	const nav = page.locator('.admin-nav');
+	const voice = page.locator('#voice-service');
+	const cap = voice.getByLabel('Monthly spend cap (USD)');
+	const savedCap = await cap.inputValue();
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(/\?\/saveVoice$/, async (route) => {
+		await held;
+		await route.abort();
+	});
+	await cap.fill('0.3');
+	await voice.getByRole('button', { name: 'Save' }).click();
+	await expect(voice.getByRole('button', { name: 'Saving...' })).toBeVisible();
+	await nav.getByRole('link', { name: 'Display', exact: true }).click();
+	await confirmPrompt(page, 'Leave without saving');
+	await expect(page).toHaveURL(/\/account\/display$/);
+	release();
+	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
+	await expect(page).toHaveURL(/\/account\/voice$/);
+	await expect(cap).toHaveValue(savedCap);
+	await expect(voice.getByRole('button', { name: 'Discard changes' })).toHaveCount(0);
+});
+
 test('leaving a section without saving drops its changes, and Cancel keeps them', async ({
 	page
 }) => {

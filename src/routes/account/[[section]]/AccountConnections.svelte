@@ -6,6 +6,8 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
+	import { PRESS_TIME_LIMIT_MS, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+	import { limitTime } from '#lib/submit-time-limit';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { withQuery } from '#lib/href';
 	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
@@ -136,8 +138,13 @@
 			change?: (posted: FormData) => { type: ProfileType; toNone: boolean } | null;
 		} = {}
 	): SubmitFunction {
-		return async ({ cancel, formElement, formData }) => {
+		return async ({ cancel, controller, formElement, formData }) => {
 			if (busy.has(name)) return cancel();
+			// One that never settles would hold the press (and a use's forms).
+			limitTime(
+				controller,
+				['test', 'discover'].includes(name) ? PRESS_TIME_LIMIT_MS : SAVE_TIME_LIMIT_MS
+			);
 			const change = opts.change?.(formData) ?? null;
 			if (change && !gate.open(change.type, change.toNone, name)) return cancel();
 			busy.add(name);

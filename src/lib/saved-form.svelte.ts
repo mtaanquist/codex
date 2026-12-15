@@ -209,6 +209,8 @@ export function savedForm(opts: {
 		onedit(event: Event) {
 			const control = event.target;
 			if (!isControl(control)) return;
+			// Typed after a discard was asked for: the writer kept going.
+			discardAfterSave = false;
 			const names = editedNames(control);
 			for (const name of names) edited.add(name);
 			// A new pick can take other controls (its price boxes) away.
@@ -236,8 +238,11 @@ export function savedForm(opts: {
 					await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 				} finally {
 					saving = false;
-					// This discard already took what a discard asked meanwhile would.
+				}
+				// Asked again meanwhile: lost is false now, so no second reload.
+				if (discardAfterSave) {
 					discardAfterSave = false;
+					clear();
 				}
 			}
 			void rebuild();
@@ -256,8 +261,6 @@ export function savedForm(opts: {
 				return;
 			}
 			note = null;
-			// A new save: the writer edited after any leave that asked for a discard.
-			discardAfterSave = false;
 			prune(formElement);
 			const unchecked = [...edited].filter((name) => {
 				const field = formElement.elements.namedItem(name);

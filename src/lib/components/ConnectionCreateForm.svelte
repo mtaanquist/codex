@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { SubmitFunction } from '$app/forms';
 	import { enhance } from '#lib/enhance';
-	import { ownAction } from '#lib/autosave-form';
+	import { ownAction, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+	import { limitTime } from '#lib/submit-time-limit';
 	import { markSwitching, markTyped } from '#lib/saved-form.svelte';
 	import { tick } from 'svelte';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
@@ -74,8 +75,10 @@
 		void tick().then(recount);
 	});
 
-	const submit: SubmitFunction = async ({ cancel }) => {
+	const submit: SubmitFunction = async ({ cancel, controller }) => {
 		if (busy) return cancel();
+		// A request that never settles would hold the use's forms (markSwitching).
+		limitTime(controller, SAVE_TIME_LIMIT_MS);
 		busy = true;
 		error = null;
 		// As posted: once the new one is in use, a picker may turn `use` off.
