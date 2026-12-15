@@ -186,7 +186,7 @@ function checkEndpoint(raw: string): { endpoint: string } | { reason: string } {
 function presetEndpoint(type: ProfileType, provider: string): string | undefined {
 	if (type === 'assistant') return providerPreset(provider as ProviderId)?.baseUrl;
 	if (type === 'embeddings') return embeddingPreset(provider as EmbeddingProviderId)?.baseUrl;
-	return speechPreset(provider as SpeechProviderId).endpoint || undefined;
+	return speechPreset(provider as SpeechProviderId)?.endpoint || undefined;
 }
 
 // Which server a key is for: a preset, or a custom server by its origin (by

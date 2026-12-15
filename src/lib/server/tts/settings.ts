@@ -282,6 +282,8 @@ export const DEVICE_VOICE = 'device';
 
 const CONNECTION_CHANGED =
 	'Not saved, because the voice connection was changed somewhere else, such as in another tab. Check the settings and make your change again.';
+const NOT_TESTED =
+	'Not tested, because the voice connection was changed somewhere else, such as in another tab. Check the settings and try again.';
 const NO_CONNECTION = 'Pick a voice connection first.';
 const UNKNOWN_SERVICE =
 	'The voice connection in use names a service Codex cannot read with. Pick another voice connection.';
@@ -464,7 +466,7 @@ async function withVoiceConnection(
 		const settings = await resolveVoiceSettings(db, userId);
 		const { provider, connection } = settings;
 		if (deps.profileId !== undefined && deps.profileId !== (settings.profileId ?? '')) {
-			return { ok: false, reason: CONNECTION_CHANGED };
+			return { ok: false, reason: NOT_TESTED };
 		}
 		if (!provider) {
 			return { ok: false, reason: settings.profileId ? UNKNOWN_SERVICE : NO_CONNECTION };

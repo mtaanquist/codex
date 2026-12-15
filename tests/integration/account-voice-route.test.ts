@@ -382,7 +382,19 @@ describe('Test connection', () => {
 
 	it('sends nothing when the connection was switched since the form was shown', async () => {
 		const tested = (await test({ voiceShownProfile: '' })) as { message?: string };
-		expect(tested.message).toMatch(/^Not saved, because the voice connection was changed/);
+		expect(tested.message).toMatch(/^Not tested, because the voice connection was changed/);
+		expect(seenKeys).toEqual([]);
+	});
+
+	it('names a connection whose service it cannot read with', async () => {
+		await db
+			.update(connectionProfiles)
+			.set({ provider: 'unknown' })
+			.where(eq(connectionProfiles.userId, userId));
+		const tested = (await test()) as { message?: string };
+		expect(tested.message).toBe(
+			'The voice connection in use names a service Codex cannot read with. Pick another voice connection.'
+		);
 		expect(seenKeys).toEqual([]);
 	});
 
