@@ -109,7 +109,7 @@ const MAX_MULTIPLIER = 10;
 // low.
 const STATIC_COMPLETION_TOKENS_PER_SCENE = 700;
 
-export type EstimateLine = {
+type EstimateLine = {
 	label: string;
 	tokens?: number;
 	// Set where a figure cannot be known before the run.
@@ -160,7 +160,7 @@ export type ReviewEstimate = {
 	carryOn?: { read: number; total: number };
 };
 
-export type OverCapPart = 'scene' | 'continuity' | 'habits';
+type OverCapPart = 'scene' | 'continuity' | 'habits';
 
 // How much bigger the actual prompt of a reviewer request has been than the
 // single-request figure this estimate computes. Drawn from this account's own

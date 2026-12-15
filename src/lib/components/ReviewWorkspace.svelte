@@ -23,7 +23,11 @@
 	import ClearReviewsModal from './ClearReviewsModal.svelte';
 	import { clearedSuggestions } from '#lib/review-clear';
 	import ReviewDecideModal from './ReviewDecideModal.svelte';
-	import StoryRowMenu, { type RowMenuState, type RowMenuTarget } from './StoryRowMenu.svelte';
+	import StoryRowMenu, {
+		rowMenuAt,
+		type RowMenuState,
+		type RowMenuTarget
+	} from './StoryRowMenu.svelte';
 	import ReviewSurface from './ReviewSurface.svelte';
 	import ReviewEditor from './ReviewEditor.svelte';
 	import ReviewPanel from './ReviewPanel.svelte';
@@ -381,16 +385,8 @@
 	const mergeSelection = new SvelteSet<string>();
 
 	function openRowMenu(event: MouseEvent, target: RowMenuTarget) {
-		event.preventDefault();
 		rowMenuTrigger = event.currentTarget as HTMLElement;
-		// A keyboard-invoked context menu (Shift+F10) reports (0,0); anchor it to
-		// the row instead of dropping it in the corner.
-		if (event.clientX === 0 && event.clientY === 0) {
-			const rect = rowMenuTrigger.getBoundingClientRect();
-			rowMenu = { x: rect.left, y: rect.bottom, target };
-		} else {
-			rowMenu = { x: event.clientX, y: event.clientY, target };
-		}
+		rowMenu = rowMenuAt(event, target);
 	}
 
 	function closeRowMenu(refocus = false) {

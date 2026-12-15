@@ -6,7 +6,7 @@ import type { ToolSpec } from '../providers/types.ts';
 // the "writes are suggestions" invariant. The dispatcher (dispatch.ts) enforces
 // that split; this is just the catalogue and its JSON-Schema argument shapes.
 
-export type ToolKind = 'read' | 'write';
+type ToolKind = 'read' | 'write';
 
 // A scoped tool acts on a target carried in the dispatch context (a review
 // thread, a suggestion) rather than on ids the model supplies, and is only

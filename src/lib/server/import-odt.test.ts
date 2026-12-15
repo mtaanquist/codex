@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { strToU8, zipSync, type Zippable } from 'fflate';
-import { odtToHtml as convert, parseXml, XmlError, XmlTooDeep } from './import-odt';
+import { decodeXml, odtToHtml as convert, parseXml, XmlError, XmlTooDeep } from './import-odt';
 import { parseDocument, parseDocumentInWorker } from './import-document';
 
 const odtToHtml = (...args: Parameters<typeof convert>) => convert(...args).html;
@@ -68,6 +68,20 @@ function bodyOf(plan: Awaited<ReturnType<typeof parseDocument>>): string {
 		.map((s) => s.bodyMd)
 		.join('\n\n');
 }
+
+describe('decodeXml', () => {
+	it('decodes character references and reads impossible code points as U+FFFD', () => {
+		expect(decodeXml('&#x41;&#66;&#x1F600;')).toBe('AB\u{1F600}');
+		expect(decodeXml('&#x110000;&#xD800;&#57343;&#0;&#99999999999999999999;')).toBe(
+			'\ufffd'.repeat(5)
+		);
+	});
+
+	it('decodes only the named entities it is given, once', () => {
+		expect(decodeXml('&lt;&amp;lt;&nbsp;')).toBe('<&lt;&nbsp;');
+		expect(decodeXml('&nbsp;&lt;', { nbsp: ' ' })).toBe(' &lt;');
+	});
+});
 
 describe('parseXml', () => {
 	it('reads elements, attributes, text, CDATA and the XML entities', () => {

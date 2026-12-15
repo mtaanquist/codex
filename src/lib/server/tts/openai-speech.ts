@@ -81,7 +81,7 @@ function parseErrorBody(text: string): { code?: string; message?: string } {
 	return trimmed ? { message: trimmed.slice(0, 300) } : {};
 }
 
-export function errorFromReply(status: number, text: string): SpeechProviderError {
+function errorFromReply(status: number, text: string): SpeechProviderError {
 	const { code, message } = parseErrorBody(text);
 	let kind: SpeechErrorKind;
 	if (code === 'insufficient_quota') kind = 'quota';
@@ -178,7 +178,7 @@ const NO_LIST_STATUSES = new Set([404, 405, 501]);
 // The server's voices, or null when it does not list them. An answer that
 // is not a list (a web page at that address) counts as no list too: the
 // voice can still be typed.
-export async function discoverVoices(
+async function discoverVoices(
 	conn: SpeechConnection,
 	http: Parameters<SpeechProvider['listVoices']>[1],
 	signal?: AbortSignal

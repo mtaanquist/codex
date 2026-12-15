@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { entityCategories, stories, universes, users } from '../../src/lib/server/db/schema';
+import { entityCategories, stories, universes } from '../../src/lib/server/db/schema';
 import { uniqueSlug } from '../../src/lib/server/slugs';
 import { restoreStory, trashStory } from '../../src/lib/server/story-lifecycle';
 import { restoreUniverse, trashUniverse } from '../../src/lib/server/universe-lifecycle';
@@ -14,6 +14,7 @@ import { ownedUniverse } from '../../src/lib/server/universe-access';
 import { isValidSlug } from '../../src/lib/slug';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -32,15 +33,9 @@ beforeAll(async () => {
 beforeEach(async () => {
 	await pool.query('truncate table stories, universes, users cascade');
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'slug@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'slug@example.com', displayName: 'S' });
 	ownerId = owner.id;
-	const [other] = await db
-		.insert(users)
-		.values({ email: 'slug2@example.com', displayName: 'S2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const other = await seedUser(db, { email: 'slug2@example.com', displayName: 'S2' });
 	otherId = other.id;
 	const [universe] = await db
 		.insert(universes)

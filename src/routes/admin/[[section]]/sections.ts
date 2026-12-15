@@ -1,7 +1,7 @@
 // The admin-only sections, each its own page under /admin/<section>; the
 // overview rests on /admin itself, so 'overview' is not a valid URL slug.
 // The moderation pages (/admin/published, ...) are routes of their own.
-export const SECTIONS = [
+const SECTIONS = [
 	'overview',
 	'users',
 	'plans',

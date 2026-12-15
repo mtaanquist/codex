@@ -28,7 +28,7 @@ export const USERS_KEPT = 10_000;
 // How long a save waits for an earlier one before it is refused. Below the
 // browser's limit for a save (SAVE_TIME_LIMIT_MS), so the browser hears that
 // it was not saved, rather than giving up and having it land later.
-export const WAIT_LIMIT_MS = 25_000;
+const WAIT_LIMIT_MS = 25_000;
 
 export type SaveOrder = { form: string; seq: number; press: boolean };
 

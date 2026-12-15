@@ -28,7 +28,7 @@ const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 
 export const PASSKEY_CHALLENGE_COOKIE = 'passkey_challenge';
 
-export function passkeyRpId(origin: string): string {
+function passkeyRpId(origin: string): string {
 	return new URL(origin).hostname;
 }
 

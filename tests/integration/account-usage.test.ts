@@ -3,9 +3,10 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { users } from '../../src/lib/server/db/schema';
+
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'account-usage-test-secret';
 
@@ -28,10 +29,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table assistant_usage, speech_usage, app_settings, users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'w@example.com', displayName: 'Wren', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'w@example.com', displayName: 'Wren' });
 	userId = user.id;
 });
 
@@ -144,10 +142,7 @@ describe('accountUsage', () => {
 	});
 
 	it('leaves out the voice requests of other accounts', async () => {
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'o@example.com', displayName: 'Other', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'o@example.com', displayName: 'Other' });
 		await pool.query(
 			`insert into speech_usage (user_id, provider, model, voice_id, characters)
 			 values ($1, 'elevenlabs', 'm', 'v', 10)`,

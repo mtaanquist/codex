@@ -41,13 +41,11 @@ import {
 // from the bucket with nothing sent to the service and nothing spent (see
 // saved-audio.ts).
 
-export { speechIdleTimeoutMs } from './speak.ts';
-
-export const MAX_PREVIOUS_IDS = 3;
+const MAX_PREVIOUS_IDS = 3;
 const CHUNK_HASH = /^[0-9a-f]{64}$/;
 
 // The previous request ids, comma separated, or null when any is malformed.
-export function parsePreviousIds(raw: string | null): string[] | null {
+function parsePreviousIds(raw: string | null): string[] | null {
 	if (!raw) return [];
 	const ids = raw.split(',');
 	if (ids.length > MAX_PREVIOUS_IDS || !ids.every((id) => REQUEST_ID.test(id))) return null;
@@ -113,17 +111,17 @@ export type ListenRequest = {
 	signal?: AbortSignal;
 };
 
-export const CHANGED_MESSAGE =
+const CHANGED_MESSAGE =
 	'This paragraph is not saved yet, or the scene changed after you pressed Play. Wait a moment for the scene to save, then press Play again.';
-export const VOICE_CHANGED_MESSAGE =
+const VOICE_CHANGED_MESSAGE =
 	'The voice for this scene changed since you pressed Play. Press Play again.';
-export const KEY_MISSING_NOTICE =
+const KEY_MISSING_NOTICE =
 	'Your voice service has no API key saved, so only paragraphs read before can play in its voice. Enter the key in your Voice settings, or choose a device voice here.';
-export const KEY_MISSING_MESSAGE =
+const KEY_MISSING_MESSAGE =
 	'This paragraph has not been read before, and your voice service has no API key saved. Enter the key in your Voice settings, or choose a device voice here.';
-export const NO_SERVICE_MESSAGE =
+const NO_SERVICE_MESSAGE =
 	'Pick a voice service and a voice in your Voice settings, or choose a device voice here.';
-export const NO_PRICE_MESSAGE =
+const NO_PRICE_MESSAGE =
 	'You have a monthly spend cap but no price per 1,000 characters, so the cost of this paragraph is unknown. Enter the price in your Voice settings (0 for a free server), or empty the cap, or choose a device voice here.';
 
 function refuse(status: number, kind: string, message: string): Response {

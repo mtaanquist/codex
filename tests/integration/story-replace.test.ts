@@ -9,14 +9,13 @@ import {
 	revisions,
 	sceneMarkers,
 	scenes,
-	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { findInStory, replaceInStory } from '../../src/lib/server/story-replace';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -45,21 +44,12 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table scene_markers, revisions, scenes, chapters, stories, universes, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'replace@example.com', displayName: 'R', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'replace@example.com', displayName: 'R' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
 	storyId = story.id;
-	const [other] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'O' })
-		.returning();
+	const other = await seedStory(db, ownerId, { universeId: universe.id, title: 'O' });
 	const [c1] = await db.insert(chapters).values({ storyId, position: 1 }).returning();
 	const [c2] = await db.insert(chapters).values({ storyId, position: 2 }).returning();
 	chapterOne = c1.id;

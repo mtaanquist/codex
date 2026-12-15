@@ -123,7 +123,7 @@ export function renamed(name: string, type: EncodeType): string {
 	return `${name.replace(/\.[^./]*$/, '') || 'image'}.${ext}`;
 }
 
-export type DecodedImage = {
+type DecodedImage = {
 	width: number;
 	height: number;
 	// The image drawn at this size in this type; null, or another type, when

@@ -11,12 +11,12 @@ import {
 	loreEntries,
 	placeStoryMemberships,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { createStoryEntity, ENTITY_NAME_MAX } from '../../src/lib/server/create-entity';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -42,10 +42,7 @@ beforeEach(async () => {
 		'truncate table character_story_memberships, place_story_memberships, lore_entries, places, characters, entity_categories, stories, universes, users cascade'
 	);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'sel@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'sel@example.com', displayName: 'S' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;
@@ -135,10 +132,7 @@ describe('createStoryEntity', () => {
 
 	it('lore fails plainly when the universe has no categories', async () => {
 		const [bare] = await db.insert(universes).values({ ownerId, name: 'Bare' }).returning();
-		const [bareStory] = await db
-			.insert(stories)
-			.values({ universeId: bare.id, ownerId, title: 'B' })
-			.returning();
+		const bareStory = await seedStory(db, ownerId, { universeId: bare.id, title: 'B' });
 		const result = await createStoryEntity(
 			db,
 			{ universeId: bare.id, ownerId, storyId: bareStory.id },

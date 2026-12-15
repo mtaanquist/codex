@@ -14,9 +14,7 @@ import {
 	revisions,
 	sceneMarkers,
 	scenes,
-	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import {
 	createChapter,
@@ -41,6 +39,7 @@ import {
 } from '../../src/lib/server/review';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -85,22 +84,13 @@ beforeEach(async () => {
 		'truncate table entity_mentions, scene_markers, revisions, scenes, chapters, characters, stories, universes, users cascade'
 	);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'life@example.com', displayName: 'L', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'life@example.com', displayName: 'L' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'life2@example.com', displayName: 'L2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'life2@example.com', displayName: 'L2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'Lifeland' }).returning();
 	universeId = universe.id;
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId, ownerId, title: 'Cycles' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId, title: 'Cycles' });
 	storyId = story.id;
 	const [a] = await db.insert(chapters).values({ storyId, position: 1, title: 'One' }).returning();
 	const [b] = await db.insert(chapters).values({ storyId, position: 2 }).returning();
@@ -281,10 +271,7 @@ describe('create', () => {
 	// A story of its own with no chapters or scenes yet.
 	let createStory: string;
 	beforeEach(async () => {
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId, ownerId, title: 'Blank' })
-			.returning();
+		const story = await seedStory(db, ownerId, { universeId, title: 'Blank' });
 		createStory = story.id;
 	});
 
@@ -326,10 +313,7 @@ describe('create', () => {
 	});
 
 	it('rejects a chapter that belongs to another story', async () => {
-		const [other] = await db
-			.insert(stories)
-			.values({ universeId, ownerId, title: 'Other' })
-			.returning();
+		const other = await seedStory(db, ownerId, { universeId, title: 'Other' });
 		const [foreign] = await db
 			.insert(chapters)
 			.values({ storyId: other.id, position: 1 })

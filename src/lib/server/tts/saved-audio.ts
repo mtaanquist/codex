@@ -53,7 +53,7 @@ export async function audioSaving(db: Database, userId: string): Promise<AudioSa
 }
 
 // The bytes of the writer's saved audio.
-export async function savedAudioBytes(db: Database, userId: string): Promise<number> {
+async function savedAudioBytes(db: Database, userId: string): Promise<number> {
 	const [row] = await db
 		.select({ bytes: sql<number>`coalesce(sum(${sceneAudioChunks.byteSize}), 0)::float8` })
 		.from(sceneAudioChunks)
@@ -61,7 +61,7 @@ export async function savedAudioBytes(db: Database, userId: string): Promise<num
 	return row?.bytes ?? 0;
 }
 
-export type SavedChunk = {
+type SavedChunk = {
 	body: ReadableStream<Uint8Array>;
 	contentType: string;
 	requestId: string | null;
@@ -70,7 +70,7 @@ export type SavedChunk = {
 // A service request id older than this is not passed on for continuity. It is
 // not known whether ElevenLabs refuses an old one or only ignores it, so an
 // old saved chunk starts the next one afresh rather than risk a refusal.
-export const CONTINUITY_ID_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+const CONTINUITY_ID_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
 // What looking for a saved chunk found. saved is null on a miss; mayStore is
 // false when the chunk made instead must not be saved: the bucket failed to

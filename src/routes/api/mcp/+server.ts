@@ -3,7 +3,7 @@ import { db } from '#lib/server/db';
 import { publicOrigin } from '#lib/server/origin';
 import { rateLimit, slidingRateLimit } from '#lib/server/rate-limit';
 import { GRANTABLE_PERMISSIONS, scopeFromPermissions } from '#lib/mcp-access';
-import { FAILED_BEARER_PER_MINUTE, REQUESTS_PER_MINUTE } from '#lib/server/mcp/constants';
+import { REQUESTS_PER_MINUTE, TOKEN_PER_MINUTE } from '#lib/server/mcp/constants';
 import { notFound } from '#lib/server/mcp/http';
 import { protectedResourceUrl } from '#lib/server/mcp/metadata';
 import { issuedTokenShape, resolveBearer } from '#lib/server/mcp/oauth';
@@ -65,7 +65,7 @@ const handle: RequestHandler = async ({ request, url, getClientAddress }) => {
 	// client to refresh or sign in again.
 	if (token && !issuedTokenShape(token)) {
 		const key = `mcp:bad-token:${getClientAddress()}`;
-		const failures = rateLimit(key, FAILED_BEARER_PER_MINUTE, 60 * 1000);
+		const failures = rateLimit(key, TOKEN_PER_MINUTE, 60 * 1000);
 		if (!failures.allowed) return tooManyRequests(failures.retryAfterSeconds);
 		return unauthorized(origin, true);
 	}

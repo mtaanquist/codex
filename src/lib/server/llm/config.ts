@@ -261,22 +261,6 @@ export function effectivePricing(config: {
 	return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-// Test-only: seeds the discovered price snapshot directly, without the row
-// lock or the provider check. The app stores snapshots with
-// saveDiscoverySnapshots.
-export async function saveModelPricing(
-	db: Database,
-	userId: string,
-	pricing: ModelPricing
-): Promise<void> {
-	await db
-		.update(users)
-		.set({
-			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ modelPricing: pricing })}::jsonb`
-		})
-		.where(eq(users.id, userId));
-}
-
 export function normaliseContext(raw: unknown): ModelContextMap | undefined {
 	if (!raw || typeof raw !== 'object') return undefined;
 	const out: ModelContextMap = {};
@@ -285,21 +269,6 @@ export function normaliseContext(raw: unknown): ModelContextMap | undefined {
 		if (Number.isFinite(tokens) && tokens > 0) out[model] = Math.floor(tokens);
 	}
 	return Object.keys(out).length > 0 ? out : undefined;
-}
-
-// Test-only, like saveModelPricing: seeds the discovered context windows.
-// The writer's own entries live in a separate map and are not touched.
-export async function saveModelContext(
-	db: Database,
-	userId: string,
-	context: ModelContextMap
-): Promise<void> {
-	await db
-		.update(users)
-		.set({
-			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ modelContext: context })}::jsonb`
-		})
-		.where(eq(users.id, userId));
 }
 
 // Store both snapshots of a model discovery, only if the provider and the

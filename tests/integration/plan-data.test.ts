@@ -9,10 +9,8 @@ import {
 	entityMentions,
 	loreEntries,
 	places,
-	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import {
 	entityAppearances,
@@ -21,6 +19,7 @@ import {
 } from '../../src/lib/server/plan-data';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -44,10 +43,7 @@ beforeEach(async () => {
 		'truncate table entity_mentions, scenes, chapters, lore_entries, places, characters, entity_categories, stories, universes, users cascade'
 	);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'plan@example.com', displayName: 'Plan', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'plan@example.com', displayName: 'Plan' });
 	const [universe] = await db
 		.insert(universes)
 		.values({ ownerId: owner.id, name: 'U' })
@@ -91,14 +87,14 @@ beforeEach(async () => {
 		.values({ universeId, ownerId: owner.id, title: 'Book two', positionInSeries: 1 })
 		.returning();
 	storyTwoId = storyTwo.id;
-	const [sceneOne] = await db
-		.insert(scenes)
-		.values({ storyId: storyOneId, globalPosition: 1, bodyMd: 'Alice at the gate.' })
-		.returning();
-	const [sceneTwo] = await db
-		.insert(scenes)
-		.values({ storyId: storyTwoId, globalPosition: 1, bodyMd: 'Alice rides for Halden.' })
-		.returning();
+	const sceneOne = await seedScene(db, storyOneId, {
+		globalPosition: 1,
+		bodyMd: 'Alice at the gate.'
+	});
+	const sceneTwo = await seedScene(db, storyTwoId, {
+		globalPosition: 1,
+		bodyMd: 'Alice rides for Halden.'
+	});
 	await db.insert(entityMentions).values([
 		{
 			sourceType: 'scene',

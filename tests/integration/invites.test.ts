@@ -18,6 +18,7 @@ import {
 import { INVALID_INVITE, registerUser } from '../../src/lib/server/signup';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -81,10 +82,7 @@ describe('list and delete', () => {
 describe('user invite allowance', () => {
 	let writerId: string;
 	beforeEach(async () => {
-		const [writer] = await db
-			.insert(users)
-			.values({ email: 'writer@example.com', displayName: 'W', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const writer = await seedUser(db, { email: 'writer@example.com', displayName: 'W' });
 		writerId = writer.id;
 	});
 

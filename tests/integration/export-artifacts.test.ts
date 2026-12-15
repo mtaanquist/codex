@@ -20,6 +20,7 @@ import { purgeAccount } from '../../src/lib/server/account-deletion';
 import type { AssetObjectStore } from '../../src/lib/server/assets';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -91,10 +92,7 @@ beforeEach(async () => {
 		})
 		.returning({ id: users.id });
 	ownerId = owner.id;
-	const [other] = await db
-		.insert(users)
-		.values({ email: 'other@example.com', displayName: 'Other', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const other = await seedUser(db, { email: 'other@example.com', displayName: 'Other' });
 	otherId = other.id;
 	const [universe] = await db
 		.insert(universes)

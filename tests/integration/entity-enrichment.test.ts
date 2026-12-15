@@ -26,6 +26,7 @@ import { setSceneStatus } from '../../src/lib/server/scene-status';
 import { trashScene } from '../../src/lib/server/scene-lifecycle';
 import { applySceneOrder } from '../../src/lib/server/scene-order';
 import { recordEntityRevision } from '../../src/lib/server/revisions';
+import { saveModelPricing } from './llm-seed';
 
 // Storing the account API key encrypts it with APP_SECRET (needed for enrich).
 process.env.APP_SECRET = process.env.APP_SECRET || 'entity-enrich-test-secret';
@@ -34,7 +35,7 @@ const { stageEntitySuggestions, decideEntitySuggestion, listPendingForEntity } =
 	await import('../../src/lib/server/entity-suggestions');
 const { enrichEntity, enrichUniverse } = await import('../../src/lib/server/llm/enrich');
 const { requestHash } = await import('../../src/lib/server/llm/request-hash');
-const { saveAccountLlmConfig, saveModelPricing, saveStoryLlmOverride, saveUniverseModels } =
+const { saveAccountLlmConfig, saveStoryLlmOverride, saveUniverseModels } =
 	await import('../../src/lib/server/llm/config');
 
 const enrichJson =

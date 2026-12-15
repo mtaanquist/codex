@@ -55,7 +55,7 @@ export type AssetConfig = {
 	secretAccessKey: string;
 };
 
-export function assetConfig(env: Record<string, string | undefined> = process.env) {
+function assetConfig(env: Record<string, string | undefined> = process.env) {
 	const bucket = env.ASSET_S3_BUCKET;
 	const accessKeyId = env.ASSET_S3_ACCESS_KEY_ID;
 	const secretAccessKey = env.ASSET_S3_SECRET_ACCESS_KEY;
@@ -212,7 +212,7 @@ export function s3AssetStore(config: AssetConfig): AssetObjectStore {
 // the transaction that checks the storage limit, so two uploads at once cannot
 // both count the same old image as freed. The caller checks the row is the
 // writer's own.
-export type AssetSlot =
+type AssetSlot =
 	| { table: typeof users; column: 'avatarAssetId'; id: string }
 	| { table: typeof stories; column: 'coverAssetId'; id: string }
 	| {
@@ -712,7 +712,7 @@ export async function assetMigrationResult(db: Database): Promise<AssetMigration
 // Every object the database knows about: uploaded assets, the stored export
 // files of published editions and saved speech audio, which live in the same
 // bucket.
-export async function listStoredObjects(
+async function listStoredObjects(
 	db: Database
 ): Promise<{ storageKey: string; contentType: string }[]> {
 	const uploaded = await db

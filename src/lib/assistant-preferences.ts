@@ -153,14 +153,14 @@ const MAX_WARNING_SLUG = 100;
 export const USE_UNIVERSE_NOTES = 'useUniverseNotes';
 
 export type HouseStyleKey = (typeof HOUSE_STYLE)[number]['key'];
-export type HouseStyleValue<K extends HouseStyleKey> = Extract<
+type HouseStyleValue<K extends HouseStyleKey> = Extract<
 	(typeof HOUSE_STYLE)[number],
 	{ key: K }
 >['options'][number]['value'];
 export type HabitCheck = (typeof HABIT_CHECKS)[number]['key'];
-export type CheckChoice = 'check' | 'leave';
-export type ChoiceKey = (typeof ASSISTANT_CHOICES)[number]['key'];
-export type ChoiceValue<K extends ChoiceKey> = Extract<
+type CheckChoice = 'check' | 'leave';
+type ChoiceKey = (typeof ASSISTANT_CHOICES)[number]['key'];
+type ChoiceValue<K extends ChoiceKey> = Extract<
 	(typeof ASSISTANT_CHOICES)[number],
 	{ key: K }
 >['options'][number]['value'];
@@ -296,7 +296,7 @@ function draftWordsValue(value: unknown): number | null {
 
 // Whether a key names a content warning by slug: the prefix, then a slug of
 // sane length on one line.
-export function isWarningKey(key: string): boolean {
+function isWarningKey(key: string): boolean {
 	if (!key.startsWith(WARNING_PREFIX)) return false;
 	const slug = key.slice(WARNING_PREFIX.length);
 	return (
@@ -620,7 +620,7 @@ export type PreferenceChanges = Record<string, string | number | null>;
 
 // The form's values as submitted, handed back on a refusal so the page shows
 // them again instead of losing what was typed.
-export type SubmittedPreferences = Record<string, string>;
+type SubmittedPreferences = Record<string, string>;
 
 const FIELD_KEYS = [
 	...HOUSE_STYLE.map((item) => item.key),

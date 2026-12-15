@@ -318,7 +318,7 @@ export function oidcRedirectUri(origin: string): string {
 
 // Where the provider sends the browser after signing out there; registered
 // with the provider as a post-logout redirect address.
-export function oidcPostLogoutRedirectUri(origin: string): string {
+function oidcPostLogoutRedirectUri(origin: string): string {
 	return new URL('/login', origin).href;
 }
 
@@ -619,12 +619,12 @@ const keySets = new WeakMap<client.Configuration, KeySet>();
 // After the key list fails to load, it is not asked for again for this long:
 // jose keeps no record of a failure, and the logout endpoint takes requests
 // from anyone, so without this each request would wait on the provider.
-export const JWKS_FAILURE_COOLDOWN_MS = 30 * 1000;
+const JWKS_FAILURE_COOLDOWN_MS = 30 * 1000;
 // While the list cannot be read, the keys from the last fetch that worked are
 // still used for this long after that fetch, so a short outage at the
 // provider does not refuse every sign-in. jose stops using them after ten
 // minutes.
-export const JWKS_GRACE_MS = 60 * 60 * 1000;
+const JWKS_GRACE_MS = 60 * 60 * 1000;
 
 function unavailable(err: unknown): ProviderJwtError {
 	const detail = err instanceof Error ? err.message : String(err);
@@ -1256,7 +1256,7 @@ export async function linkIdentity(
 // provider sign-in skips Codex two-factor, so an account that turned it on
 // keeps it; an admin account is the one most worth taking over through a
 // provider that gets an address wrong. The one place this rule lives.
-export async function emailLinkExclusion(
+async function emailLinkExclusion(
 	db: Database,
 	user: Pick<typeof users.$inferSelect, 'id' | 'role'>
 ): Promise<'admin' | 'two_factor' | null> {

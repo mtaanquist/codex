@@ -12,8 +12,7 @@ import {
 	revisions,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
 import { purgeStory } from '../../src/lib/server/story-delete';
@@ -21,6 +20,7 @@ import { deleteNote } from '../../src/lib/server/notes';
 import { createCheckpoint, restoreRevision } from '../../src/lib/server/revisions';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // Notes and entries are not locked before a delete for good reaches them. A
 // save that holds one of them writes its History (a revision, or a refused
@@ -43,10 +43,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table refused_edits, revisions, notes, scenes, characters, stories, universes, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'race@example.com', displayName: 'R', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const owner = await seedUser(db, { email: 'race@example.com', displayName: 'R' });
 	ownerId = owner.id;
 });
 

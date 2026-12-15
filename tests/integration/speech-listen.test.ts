@@ -4,22 +4,16 @@ import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { scenes, speechUsage, stories, universes, users } from '../../src/lib/server/db/schema';
+import { speechUsage, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
 import { ensureTestDatabase } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 // Listening to a scene in a service voice: the real endpoint against the test
 // database, with the speech service played by a fake server over HTTP.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'speech-listen-secret';
 
@@ -87,25 +81,13 @@ beforeEach(async () => {
 		'truncate table speech_usage, scenes, chapters, stories, universes, users cascade'
 	);
 	await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'listen@example.com', displayName: 'L', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'listen@example.com', displayName: 'L' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'listen2@example.com', displayName: 'L2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'listen2@example.com', displayName: 'L2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId: story.id, globalPosition: 1, bodyMd: BODY })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
+	const scene = await seedScene(db, story.id, { globalPosition: 1, bodyMd: BODY });
 	sceneId = scene.id;
 	storyId = story.id;
 	universeId = universe.id;

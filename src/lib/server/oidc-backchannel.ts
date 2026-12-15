@@ -13,7 +13,7 @@ import { JWT_CLOCK_TOLERANCE_SECONDS, ProviderJwtError, verifyProviderJwt } from
 // before the token was issued ends, the same as signing out in each browser.
 // Outside apps and personal access tokens are separate credentials and stay.
 
-export const BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
+const BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
 
 // How old a logout token may be (from its iat). The spec leaves exp optional
 // in older providers, so this bounds how long a captured token works, and how

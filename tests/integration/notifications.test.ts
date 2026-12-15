@@ -13,8 +13,6 @@ import {
 	reviewSuggestions,
 	reviewThreads,
 	revisions,
-	scenes,
-	stories,
 	universes,
 	users
 } from '../../src/lib/server/db/schema';
@@ -40,6 +38,7 @@ import {
 import { addComment, clearReviews } from '../../src/lib/server/review';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory } from './seed';
 
 // Opt-out tokens are signed with APP_SECRET; any stable value will do here.
 process.env.APP_SECRET = process.env.APP_SECRET || 'notifications-test-secret';
@@ -143,10 +142,7 @@ describe('notifyReviewActivity', () => {
 			.insert(universes)
 			.values({ ownerId: owner.id, name: 'Mythos' })
 			.returning();
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId: owner.id, title: 'The Toll' })
-			.returning();
+		const story = await seedStory(db, owner.id, { universeId: universe.id, title: 'The Toll' });
 
 		await notifyReviewActivity(
 			db,
@@ -243,14 +239,8 @@ describe('buildUserDigest', () => {
 			.insert(universes)
 			.values({ ownerId: me.id, name: 'Mythos' })
 			.returning();
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId: me.id, title: 'Halden' })
-			.returning();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1, bodyMd: 'Text.' })
-			.returning();
+		const story = await seedStory(db, me.id, { universeId: universe.id, title: 'Halden' });
+		const scene = await seedScene(db, story.id, { globalPosition: 1, bodyMd: 'Text.' });
 		const [resolved, open] = await db
 			.insert(reviewThreads)
 			.values([
@@ -311,14 +301,8 @@ describe('buildUserDigest', () => {
 			.insert(universes)
 			.values({ ownerId: me.id, name: 'Mythos' })
 			.returning();
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId: me.id, title: 'Halden' })
-			.returning();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1, bodyMd: 'Text.' })
-			.returning();
+		const story = await seedStory(db, me.id, { universeId: universe.id, title: 'Halden' });
+		const scene = await seedScene(db, story.id, { globalPosition: 1, bodyMd: 'Text.' });
 		const [cleared, kept] = await db
 			.insert(reviewThreads)
 			.values([
@@ -357,14 +341,8 @@ describe('buildUserDigest', () => {
 			.insert(universes)
 			.values({ ownerId: me.id, name: 'Mythos' })
 			.returning();
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId: me.id, title: 'Halden' })
-			.returning();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1, bodyMd: 'Text.' })
-			.returning();
+		const story = await seedStory(db, me.id, { universeId: universe.id, title: 'Halden' });
+		const scene = await seedScene(db, story.id, { globalPosition: 1, bodyMd: 'Text.' });
 		const [thread] = await db
 			.insert(reviewThreads)
 			.values({ storyId: story.id, sceneId: scene.id })
@@ -420,14 +398,8 @@ describe('reviewer digests', () => {
 			.insert(universes)
 			.values({ ownerId: owner.id, name: 'Mythos' })
 			.returning();
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId: owner.id, title: 'Halden' })
-			.returning();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1, bodyMd: 'Text.' })
-			.returning();
+		const story = await seedStory(db, owner.id, { universeId: universe.id, title: 'Halden' });
+		const scene = await seedScene(db, story.id, { globalPosition: 1, bodyMd: 'Text.' });
 		const [invitation] = await db
 			.insert(reviewInvitations)
 			.values({ storyId: story.id, createdBy: owner.id, tokenHash: 'hash' })

@@ -71,7 +71,7 @@ export const NO_BUCKET_MESSAGE =
 	'Narrated audio is kept in the file storage of this site, and none is set up. The person who runs this site can set it up in the admin panel.';
 export const SAVING_OFF_MESSAGE =
 	'This site does not keep narrated audio. The person who runs this site can change that in the admin panel.';
-export const AUDIO_FULL_MESSAGE =
+const AUDIO_FULL_MESSAGE =
 	'Your saved audio has reached the limit on this site. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
 export const NO_PRICE_MESSAGE =
 	'You have a monthly spend cap but no price per 1,000 characters, so the cost of narrating is unknown. Enter the price in your Voice settings (0 for a free server), or empty the cap, then narrate again.';

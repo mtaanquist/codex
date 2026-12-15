@@ -903,10 +903,6 @@ function patternListing(scenes: PatternScene[]): string {
 	return out.join('\n\n');
 }
 
-export function patternListingTokens(scenes: PatternScene[]): number {
-	return estimateTokens(patternListing(scenes));
-}
-
 export function splitPatternChunks(scenes: PatternScene[], budgetTokens: number): PatternScene[][] {
 	return splitByBudget(scenes, (scene) => estimateTokens(patternSceneBlock(scene)), budgetTokens);
 }
@@ -944,7 +940,7 @@ const patternLooksFor = (preferences: PreferenceSetting) => {
 	];
 };
 
-export const PATTERN_FORMAT = [
+const PATTERN_FORMAT = [
 	'Reply with a JSON array and nothing else: no prose before or after it, no code fence, no explanation.',
 	'[{"name": "a short name", "description": "one or two sentences on the pattern and why it matters", "sceneIds": ["the ids of the scenes where it shows"], "examples": ["short exact quotes of instances"]}]',
 	'Name each scene by the exact id given below. Do not stage notes and do not call tools; a later stage goes through each scene and proposes the fixes. If you see no recurring pattern, reply with [].'

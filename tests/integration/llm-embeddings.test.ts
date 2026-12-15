@@ -9,6 +9,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import { assistantUsage, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'llm-embeddings-test-secret';
 
@@ -87,10 +88,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table assistant_usage, app_settings, users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'w@example.com', displayName: 'Wren', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'w@example.com', displayName: 'Wren' });
 	userId = user.id;
 	requests = [];
 	failNext = 0;

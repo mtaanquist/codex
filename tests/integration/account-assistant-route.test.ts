@@ -9,14 +9,7 @@ import { ensureTestDatabase } from './test-db';
 // The Assistant model and endpoint forms, called as the real account actions
 // against the test database, with what they stored read back afterwards.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 // Saving a key encrypts it with APP_SECRET.
 process.env.APP_SECRET = process.env.APP_SECRET || 'account-assistant-route-secret';

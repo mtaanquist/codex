@@ -35,10 +35,12 @@ function hex(tokens: Record<string, string>, name: string): string {
 }
 
 const root = block(':root');
+// The two light themes share one block for what they have in common.
+const light = block(`[data-theme='light'],\n[data-theme='warm']`);
 // A theme block inherits :root, so a token moved there is still checked.
 const themes = ['light', 'warm', 'dark'].map((name) => ({
 	name,
-	tokens: { ...root, ...block(`[data-theme='${name}']`) }
+	tokens: { ...root, ...(name === 'dark' ? {} : light), ...block(`[data-theme='${name}']`) }
 }));
 const SURFACES = ['--bg', '--bg-elevated', '--bg-panel', '--bg-card', '--bg-canvas'];
 const MIX = 'color-mix(in oklab, var(--accent) 75%, black)';

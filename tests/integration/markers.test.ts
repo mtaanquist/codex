@@ -4,14 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, desc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import {
-	revisions,
-	sceneMarkers,
-	scenes,
-	stories,
-	universes,
-	users
-} from '../../src/lib/server/db/schema';
+import { revisions, sceneMarkers, scenes, universes } from '../../src/lib/server/db/schema';
 import {
 	createMarker,
 	deleteMarker,
@@ -37,6 +30,7 @@ import {
 	seeded,
 	shortParagraphs
 } from '../prose';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -59,26 +53,14 @@ beforeEach(async () => {
 		'truncate table scene_markers, revisions, scenes, stories, universes, users cascade'
 	);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'mark@example.com', displayName: 'Mark', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'mark@example.com', displayName: 'Mark' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'mark2@example.com', displayName: 'Mark2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'mark2@example.com', displayName: 'Mark2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
 	storyId = story.id;
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 1, title: 'Toll', bodyMd: BODY })
-		.returning();
+	const scene = await seedScene(db, storyId, { globalPosition: 1, title: 'Toll', bodyMd: BODY });
 	sceneId = scene.id;
 });
 
@@ -187,14 +169,16 @@ describe('listStoryTodos', () => {
 		// come back. Astral characters ahead of the anchor: UTF-16 offsets
 		// must still land.
 		const body = 'A \u{1F409} dragon wakes.';
-		const [quiet] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 10, title: 'Quiet', bodyMd: 'Nothing left here.' })
-			.returning();
-		const [marked] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 11, title: 'Dragon', bodyMd: body })
-			.returning();
+		const quiet = await seedScene(db, storyId, {
+			globalPosition: 10,
+			title: 'Quiet',
+			bodyMd: 'Nothing left here.'
+		});
+		const marked = await seedScene(db, storyId, {
+			globalPosition: 11,
+			title: 'Dragon',
+			bodyMd: body
+		});
 		const [midLine] = await db
 			.insert(scenes)
 			.values({
@@ -221,10 +205,11 @@ describe('listStoryTodos', () => {
 	it('quotes the marked words in a body stored with Windows line endings', async () => {
 		// Anchors count each \r\n as one character, as the editor does.
 		const stored = 'One line.\r\nTwo lines.\r\nThree lines.';
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 10, title: 'Lines', bodyMd: stored })
-			.returning();
+		const scene = await seedScene(db, storyId, {
+			globalPosition: 10,
+			title: 'Lines',
+			bodyMd: stored
+		});
 		const shown = stored.replace(/\r\n/g, '\n');
 		const start = shown.indexOf('Three');
 		await db
@@ -251,10 +236,7 @@ describe('resolve and anchors', () => {
 		const created = await createMarker(db, ownerId, sceneId, 0, 5);
 		if (!created.ok) throw new Error('setup failed');
 		const marker = { id: created.id };
-		const [otherScene] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 2, bodyMd: 'Elsewhere.' })
-			.returning();
+		const otherScene = await seedScene(db, storyId, { globalPosition: 2, bodyMd: 'Elsewhere.' });
 		const foreign = await createMarker(db, ownerId, otherScene.id, 0, 4);
 		if (!foreign.ok) throw new Error('setup failed');
 
@@ -301,10 +283,7 @@ describe('anchors follow body rewrites outside the Write editor', () => {
 	const TEXT = 'The bridge creaks. Alice pays the toll. She rides on.';
 
 	async function markedScene(phrase: string) {
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 10, bodyMd: TEXT })
-			.returning();
+		const scene = await seedScene(db, storyId, { globalPosition: 10, bodyMd: TEXT });
 		const start = TEXT.indexOf(phrase);
 		const marker = await createMarker(db, ownerId, scene.id, start, start + phrase.length);
 		if (!marker.ok) throw new Error('setup failed');
@@ -368,10 +347,7 @@ describe('anchors follow body rewrites outside the Write editor', () => {
 	const SHOWN = CRLF.replace(/\r\n/g, '\n');
 
 	async function crlfScene(phrase: string) {
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 10, bodyMd: CRLF })
-			.returning();
+		const scene = await seedScene(db, storyId, { globalPosition: 10, bodyMd: CRLF });
 		const start = SHOWN.indexOf(phrase);
 		const [marker] = await db
 			.insert(sceneMarkers)
@@ -417,10 +393,7 @@ describe('anchors follow body rewrites outside the Write editor', () => {
 describe('markers on a long scene survive large rewrites outside the Write editor', () => {
 	async function markedLongScene(before: string[]) {
 		const body = join(before);
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 20, bodyMd: body })
-			.returning();
+		const scene = await seedScene(db, storyId, { globalPosition: 20, bodyMd: body });
 		const starts = paragraphStarts(before);
 		const marked: { id: string; index: number; phrase: string }[] = [];
 		for (let n = 0; n < 10; n++) {
@@ -554,10 +527,7 @@ describe('markers through a save, review findings', () => {
 		});
 
 	async function sceneWith(body: string, phrases: string[]) {
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 30, bodyMd: body })
-			.returning();
+		const scene = await seedScene(db, storyId, { globalPosition: 30, bodyMd: body });
 		const ids: string[] = [];
 		for (const phrase of phrases) {
 			const start = body.indexOf(phrase);
@@ -690,10 +660,7 @@ describe('markers through a save, review findings', () => {
 	it('round 9, H1: keeps 40 markers when one word in fifteen of a 30,000 character scene changes', async () => {
 		const before = sceneParagraphs(71, 30_000);
 		const body = join(before);
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 32, bodyMd: body })
-			.returning();
+		const scene = await seedScene(db, storyId, { globalPosition: 32, bodyMd: body });
 		const starts = paragraphStarts(before);
 		const rows = Array.from({ length: 40 }, (_, n) => {
 			let index = Math.floor(((n + 0.5) * before.length) / 40);
@@ -775,10 +742,7 @@ describe('markers through a save, review findings', () => {
 				changed === 1400 || index % Math.ceil(1400 / changed) === 0 ? `Then ${text}` : text
 			);
 			const body = join(before);
-			const [scene] = await db
-				.insert(scenes)
-				.values({ storyId, globalPosition: 31, bodyMd: body })
-				.returning();
+			const scene = await seedScene(db, storyId, { globalPosition: 31, bodyMd: body });
 			const starts = paragraphStarts(before);
 			const rows = Array.from({ length: 300 }, (_, n) => {
 				const index = Math.floor((n * 1400) / 300);

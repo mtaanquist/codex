@@ -29,6 +29,7 @@ import { addDays } from '../../src/lib/insights';
 import { wordCount } from '../../src/lib/word-count';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -66,10 +67,7 @@ beforeEach(async () => {
 	);
 	await ensureBuiltInRelationTypes(pool);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'insights@example.com', displayName: 'I', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'insights@example.com', displayName: 'I' });
 	const [universe] = await db
 		.insert(universes)
 		.values({ ownerId: owner.id, name: 'U' })
@@ -282,14 +280,8 @@ describe('writingActivity', () => {
 			.insert(universes)
 			.values({ ownerId: owner.id, name: 'TZ' })
 			.returning();
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId: owner.id, title: 'T' })
-			.returning();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1 })
-			.returning();
+		const story = await seedStory(db, owner.id, { universeId: universe.id, title: 'T' });
+		const scene = await seedScene(db, story.id, { globalPosition: 1 });
 		const timezone = 'America/New_York';
 		const { rows } = await pool.query(
 			`select ((now() at time zone $1)::date::timestamp at time zone $1) as midnight`,

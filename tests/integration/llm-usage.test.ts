@@ -14,9 +14,9 @@ import {
 	type HttpRequest,
 	type Provider
 } from '../../src/lib/server/llm/providers/types';
+import { saveModelPricing } from './llm-seed';
 
-const { accountLlmView, saveAccountLlmConfig, saveModelPricing } =
-	await import('../../src/lib/server/llm/config');
+const { accountLlmView, saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { WEB_SEARCH_FEE_USD, cacheReadRate, usageRowCostUsd } =
 	await import('../../src/lib/assistant-cost');
 const { complete, completeDetailed, stream } = await import('../../src/lib/server/llm/gateway');

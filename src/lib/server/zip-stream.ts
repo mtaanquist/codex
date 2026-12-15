@@ -15,10 +15,6 @@ import type { AssetObjectStore } from './assets.ts';
 // entry is deflated (at level 0 for images, which are compressed already),
 // the one kind allowed to carry its sizes after the data.
 
-// An entry's content: bytes already in hand (prose), or a function that opens
-// a stream (a bundled image read from the bucket), called only when the entry
-// is written.
-export type ZipSource = Uint8Array | (() => Promise<AsyncIterable<Uint8Array>>);
 // `stored` skips compression for an entry in hand: the EPUB mimetype, which
 // the spec requires uncompressed. Streamed entries are always deflated.
 export type ZipEntry =
@@ -46,7 +42,7 @@ const FLAG_UTF8 = 0x0800;
 // stored-deflate, so neither of its sizes can pass the offset after it, and
 // prose held in memory is far below 4 GB. Overridable so the boundary is
 // testable without 4 GB.
-export const ZIP_LIMITS = { entries: 0xffff, bytes: 0xffffffff };
+const ZIP_LIMITS = { entries: 0xffff, bytes: 0xffffffff };
 
 type EntryRecord = {
 	name: Uint8Array;

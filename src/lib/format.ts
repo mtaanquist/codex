@@ -4,7 +4,7 @@
 // Every date and number shown in the UI uses this locale, passed explicitly so
 // server-rendered and browser-rendered output match. Lint bans toLocale* and
 // Intl formatters outside this file.
-export const DISPLAY_LOCALE = 'en-GB';
+const DISPLAY_LOCALE = 'en-GB';
 
 // The date helpers take the author's timezone (page.data.timeZone, from the
 // root layout) so server-rendered and browser-rendered times match. Left out,

@@ -62,6 +62,7 @@ import type { ImportPlan } from '../../src/lib/import-markdown';
 import { MAX_IMAGE_BYTES, MEGABYTE, NO_LIMITS, type Limits } from '../../src/lib/quota';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -157,15 +158,9 @@ beforeEach(async () => {
 	await db.update(plans).set({ isDefault: true, name: 'Default' });
 	const [row] = await db.select({ id: plans.id }).from(plans);
 	defaultPlanId = row.id;
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'quota@example.com', displayName: 'Q', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'quota@example.com', displayName: 'Q' });
 	ownerId = owner.id;
-	const [other] = await db
-		.insert(users)
-		.values({ email: 'other@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
-		.returning();
+	const other = await seedUser(db, { email: 'other@example.com', displayName: 'O' });
 	otherId = other.id;
 });
 
