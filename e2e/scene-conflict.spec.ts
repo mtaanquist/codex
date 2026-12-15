@@ -1,26 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoReady } from './navigate';
-import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { newStory } from './library';
 
 // A scene changed in another window while this one has edits: saves wait for
 // the writer's choice, and putting the edits back keeps the other window's
 // rename when the title was not changed here.
-
-async function newStory(page: Page, name: string) {
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(`${name}vale`);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(/\/universes\//);
-	await gotoReady(page, '/');
-	await startStoryInUniverse(page, `${name}vale`);
-	await page.getByLabel('New story').fill(`${name} Book`);
-	await page.getByRole('button', { name: 'Create story' }).click();
-	await expect(page).toHaveURL(/\/stories\//);
-	await page.getByRole('button', { name: 'New chapter' }).click();
-	await page.getByRole('button', { name: 'New scene' }).click();
-	await expect(page).toHaveURL(/scene=/);
-}
 
 const isScenePut = (url: string, method: string) =>
 	url.includes('/api/scenes/') && method === 'PUT';

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoReady } from './navigate';
-import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { newStory } from './library';
 import { clickTool } from './toolbar';
 import { openRowMenu } from './context-menu';
 
@@ -9,24 +9,6 @@ import { openRowMenu } from './context-menu';
 // would be saved there and then vanish from view.
 
 const SCENE_DATA = /__data\.json\?.*scene=/;
-
-/** A story with one chapter and one scene; returns the story's path. */
-async function newStory(page: Page, name: string) {
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(`${name}vale`);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(/\/universes\//);
-	await gotoReady(page, '/');
-	await startStoryInUniverse(page, `${name}vale`);
-	await page.getByLabel('New story').fill(`${name} Book`);
-	await page.getByRole('button', { name: 'Create story' }).click();
-	await expect(page).toHaveURL(/\/stories\//);
-	await page.getByRole('button', { name: 'New chapter' }).click();
-	await page.getByRole('button', { name: 'New scene' }).click();
-	await expect(page).toHaveURL(/scene=/);
-	return new URL(page.url()).pathname;
-}
 
 /** Holds back each scene's page data so it lands mid-typing. */
 async function slowSceneData(page: Page) {
