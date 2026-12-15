@@ -35,7 +35,7 @@ import {
 	users
 } from './db/schema.ts';
 import { hashToken } from './tokens.ts';
-import { storyIsLive } from './universe-scope.ts';
+import { storyIsLive, storyLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { writeSceneText } from './revisions.ts';
 import { recordActivityEvent, type EventActor } from './activity-events.ts';
@@ -2265,7 +2265,9 @@ export async function decideSuggestion(
 				.from(scenes)
 				.where(and(eq(scenes.id, row.scene.id), isNull(scenes.deletedAt)))
 				.for('update');
-			if (!scene) return { ok: false, reason: SCENE_IN_TRASH };
+			// The story is checked again under the lock: it may have gone to the
+			// trash since the check above.
+			if (!scene || !(await storyLive(tx, storyId))) return { ok: false, reason: SCENE_IN_TRASH };
 			// The proposal is read under its own lock, after the scene's (the
 			// order a scene delete takes them in), so a revision cannot slip in
 			// between this read and the write below.
@@ -2456,7 +2458,8 @@ export async function reviseAcceptedSuggestion(
 			.from(scenes)
 			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)))
 			.for('update');
-		if (!scene) return { ok: false, reason: SCENE_IN_TRASH };
+		// As in decideSuggestion: the story is checked again under the lock.
+		if (!scene || !(await storyLive(tx, storyId))) return { ok: false, reason: SCENE_IN_TRASH };
 		// The edit and the follow-ups an undo withdraws, in one statement in id
 		// order, the order clearReviews locks a story's suggestions in.
 		const locked = await tx
