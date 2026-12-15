@@ -39,6 +39,7 @@ import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
 import { purgeAccount } from '../../src/lib/server/account-deletion';
 import { savedAudioLimit, saveSavedAudioLimit } from '../../src/lib/server/settings';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
+import { setVoiceConfig, setVoiceKey } from './voice-profile';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 // Saved speech audio: a chunk made once is played from the bucket after
@@ -103,17 +104,12 @@ beforeAll(async () => {
 });
 
 async function setVoice(userId: string, voice: string | null = 'voice-1') {
-	await db
-		.update(users)
-		.set({
-			voiceConfig: {
-				provider: 'elevenlabs',
-				endpoint: fakeEndpoint,
-				apiKeyEnc: encryptSecret('sk-key'),
-				...(voice ? { voice: { id: voice, name: voice } } : {})
-			}
-		})
-		.where(eq(users.id, userId));
+	await setVoiceConfig(db, userId, {
+		provider: 'elevenlabs',
+		endpoint: fakeEndpoint,
+		apiKeyEnc: encryptSecret('sk-key'),
+		...(voice ? { voice: { id: voice, name: voice } } : {})
+	});
 }
 
 beforeEach(async () => {
@@ -300,14 +296,7 @@ describe('saving speech audio', () => {
 	it('plays saved audio when the key can no longer be read, and asks for it only on a miss', async () => {
 		await saveChunk(0);
 		// As after APP_SECRET changed: the stored key no longer decrypts.
-		const [row] = await db
-			.select({ voiceConfig: users.voiceConfig })
-			.from(users)
-			.where(eq(users.id, ownerId));
-		await db
-			.update(users)
-			.set({ voiceConfig: { ...(row.voiceConfig as object), apiKeyEnc: 'not-a-sealed-key' } })
-			.where(eq(users.id, ownerId));
+		await setVoiceKey(db, ownerId, 'not-a-sealed-key');
 		const saved = await listen(0);
 		expect(saved.status).toBe(200);
 		expect(await saved.text()).toBe('AUDIO');
@@ -319,14 +308,7 @@ describe('saving speech audio', () => {
 
 	it('plays saved audio once the key is removed, and refuses a miss', async () => {
 		await saveChunk(0);
-		const [row] = await db
-			.select({ voiceConfig: users.voiceConfig })
-			.from(users)
-			.where(eq(users.id, ownerId));
-		await db
-			.update(users)
-			.set({ voiceConfig: { ...(row.voiceConfig as object), apiKeyEnc: null } })
-			.where(eq(users.id, ownerId));
+		await setVoiceKey(db, ownerId, null);
 		const saved = await listen(0);
 		expect(saved.status).toBe(200);
 		expect(await saved.text()).toBe('AUDIO');
@@ -698,16 +680,11 @@ describe('sweeping unused speech audio', () => {
 	it("removes a story voice's chunks once the account points at another server", async () => {
 		await saveInStoryVoice('story-v');
 		await ageChunks();
-		await db
-			.update(users)
-			.set({
-				voiceConfig: {
-					provider: 'elevenlabs',
-					endpoint: 'https://speech.example.com',
-					voice: { id: 'voice-1', name: 'voice-1' }
-				}
-			})
-			.where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, {
+			provider: 'elevenlabs',
+			endpoint: 'https://speech.example.com',
+			voice: { id: 'voice-1', name: 'voice-1' }
+		});
 		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
 	});
 

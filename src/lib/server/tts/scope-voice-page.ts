@@ -8,7 +8,7 @@ import {
 	type VoiceScope,
 	voiceOnService
 } from './scope-voice.ts';
-import { voiceView } from './settings.ts';
+import { accountVoice, voiceView } from './settings.ts';
 
 // What the Voice section on a universe's or a story's settings page shows.
 export type ScopeVoiceSettings = {
@@ -35,11 +35,7 @@ export async function scopeVoiceSettings(
 	scope: VoiceScope
 ): Promise<ScopeVoiceSettings> {
 	const [view, chosen] = await Promise.all([voiceView(db, userId), scopeVoices(db, userId, scope)]);
-	const account = {
-		provider: view.provider,
-		endpoint: view.endpoint,
-		voice: view.voice ? { kind: 'provider' as const, ...view.voice } : { kind: 'device' as const }
-	};
+	const account = accountVoice(view);
 	const forStory = 'storyId' in scope;
 	const above = layerVoice(account, forStory ? chosen.universe : null, null);
 	const saved = forStory ? chosen.story : chosen.universe;

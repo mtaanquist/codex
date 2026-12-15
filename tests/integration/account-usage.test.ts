@@ -106,6 +106,23 @@ describe('accountUsage', () => {
 		expect(source(usage, 'voice')).toMatchObject({ rows: [], costPhrase: null });
 	});
 
+	it('names the voice connection a request went to', async () => {
+		const {
+			rows: [profile]
+		} = await pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 values ('narration', $1, 'My voices', 'elevenlabs', 'https://api.elevenlabs.io') returning id`,
+			[userId]
+		);
+		await pool.query(
+			`insert into speech_usage (user_id, profile_id, provider, model, voice_id, characters, estimated)
+			 values ($1, $2, 'elevenlabs', 'm', 'v', 10, false)`,
+			[userId, profile.id]
+		);
+		const voice = source(await accountUsage(db, userId), 'voice');
+		expect(voice.rows[0].profileName).toBe('My voices');
+	});
+
 	// #2248: narration and listening, from speech_usage.
 	it('lists voice requests in characters, at the cost stored on each', async () => {
 		await pool.query(
@@ -122,7 +139,7 @@ describe('accountUsage', () => {
 			['priced', 2000, false, 0.3],
 			['old', 9000, false, 1.35]
 		]);
-		expect(voice.rows[0]).toMatchObject({ role: 'voice', promptTokens: null });
+		expect(voice.rows[0]).toMatchObject({ role: 'voice', promptTokens: null, profileName: null });
 		// Thirty-day totals leave the 40-day-old row out.
 		expect(voice.totals).toMatchObject({ requests: 2, characters: 2500, estimatedRequests: 1 });
 		expect(voice.costPhrase).toBe('about $0.30, and some requests could not be priced');

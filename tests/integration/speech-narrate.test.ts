@@ -28,6 +28,7 @@ import { saveChunk, type SpeechAudioStore } from '../../src/lib/server/tts/saved
 import { deleteChapter } from '../../src/lib/server/scene-lifecycle';
 import {
 	CHANGED_MESSAGE,
+	CONNECTION_CHANGED_MESSAGE,
 	CHAPTER_DELETED_MESSAGE,
 	estimateNarration,
 	narrate,
@@ -44,6 +45,7 @@ import { narrationSendOptions } from '../../src/lib/server/queues';
 import { WriterStopError } from '../../src/lib/server/llm/providers/types';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
 import { createHandlers, type WorkerDeps } from '../../src/worker/handlers';
+import { setVoiceConfig, setVoiceKey } from './voice-profile';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 // Narrating a chapter or a story ahead of time: the estimate counts only what
@@ -109,18 +111,13 @@ beforeAll(async () => {
 });
 
 async function setVoice(extra: Record<string, unknown> = {}) {
-	await db
-		.update(users)
-		.set({
-			voiceConfig: {
-				provider: 'elevenlabs',
-				endpoint: fakeEndpoint,
-				apiKeyEnc: encryptSecret('sk-key'),
-				voice: { id: 'voice-1', name: 'Narrator' },
-				...extra
-			}
-		})
-		.where(eq(users.id, ownerId));
+	await setVoiceConfig(db, ownerId, {
+		provider: 'elevenlabs',
+		endpoint: fakeEndpoint,
+		apiKeyEnc: encryptSecret('sk-key'),
+		voice: { id: 'voice-1', name: 'Narrator' },
+		...extra
+	});
 }
 
 const speechCalls = () => seen.filter((call) => call.url.includes('/v1/text-to-speech/'));
@@ -278,30 +275,20 @@ describe('estimateNarration', () => {
 	});
 
 	it('says the key or the base URL is missing rather than asking for a service', async () => {
-		await db
-			.update(users)
-			.set({
-				voiceConfig: {
-					provider: 'elevenlabs',
-					endpoint: fakeEndpoint,
-					voice: { id: 'voice-1', name: 'Narrator' }
-				}
-			})
-			.where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, {
+			provider: 'elevenlabs',
+			endpoint: fakeEndpoint,
+			voice: { id: 'voice-1', name: 'Narrator' }
+		});
 		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
 			available: false,
 			message: NO_KEY_MESSAGE
 		});
-		await db
-			.update(users)
-			.set({
-				voiceConfig: {
-					provider: 'openai-compatible',
-					endpoint: '',
-					voice: { id: 'alloy', name: 'Alloy' }
-				}
-			})
-			.where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, {
+			provider: 'openai-compatible',
+			endpoint: '',
+			voice: { id: 'alloy', name: 'Alloy' }
+		});
 		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
 			available: false,
 			message: NO_BASE_URL_MESSAGE
@@ -326,16 +313,11 @@ describe('estimateNarration', () => {
 			message: SAVING_OFF_MESSAGE
 		});
 		await saveSavedAudioLimit(db, null);
-		await db
-			.update(users)
-			.set({
-				voiceConfig: {
-					provider: 'elevenlabs',
-					endpoint: fakeEndpoint,
-					apiKeyEnc: encryptSecret('sk-key')
-				}
-			})
-			.where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, {
+			provider: 'elevenlabs',
+			endpoint: fakeEndpoint,
+			apiKeyEnc: encryptSecret('sk-key')
+		});
 		expect(await estimateNarration(db, ownerId, { storyId }, { timeZone: 'UTC', audio })).toEqual({
 			available: false,
 			message: NO_SERVICE_MESSAGE
@@ -546,17 +528,12 @@ describe('narrate', () => {
 
 	it('stops at the next scene when the key is taken out while it runs', async () => {
 		const result = await runChanging(async () => {
-			await db
-				.update(users)
-				.set({
-					voiceConfig: {
-						provider: 'elevenlabs',
-						endpoint: fakeEndpoint,
-						voice: { id: 'voice-1', name: 'Narrator' },
-						pricePer1kCharsUsd: 1
-					}
-				})
-				.where(eq(users.id, ownerId));
+			await setVoiceConfig(db, ownerId, {
+				provider: 'elevenlabs',
+				endpoint: fakeEndpoint,
+				voice: { id: 'voice-1', name: 'Narrator' },
+				pricePer1kCharsUsd: 1
+			});
 		});
 		expect(result).toMatchObject({
 			outcome: 'unavailable',
@@ -590,19 +567,7 @@ describe('narrate', () => {
 	});
 
 	it('stops at the next paragraph when the key is taken out partway through a scene', async () => {
-		changeDuringFirst(() =>
-			db
-				.update(users)
-				.set({
-					voiceConfig: {
-						provider: 'elevenlabs',
-						endpoint: fakeEndpoint,
-						voice: { id: 'voice-1', name: 'Narrator' },
-						pricePer1kCharsUsd: 1
-					}
-				})
-				.where(eq(users.id, ownerId))
-		);
+		changeDuringFirst(() => setVoiceKey(db, ownerId, null));
 		const result = await run();
 		expect(result).toMatchObject({ outcome: 'unavailable', message: NO_KEY_MESSAGE, made: 1 });
 		expect(speechCalls()).toHaveLength(1);
@@ -680,15 +645,14 @@ describe('narrate', () => {
 		expect(objects.get(rows[0].storageKey)?.toString()).toBe('SLOW-REPLY');
 	});
 
-	it('asks for a voice service when the service is cleared partway through a scene', async () => {
-		changeDuringFirst(() =>
-			db
-				.update(users)
-				.set({ voiceConfig: { provider: null } })
-				.where(eq(users.id, ownerId))
-		);
+	it('stops when the voice connection is switched to none partway through a scene', async () => {
+		changeDuringFirst(() => setVoiceConfig(db, ownerId, { provider: null }));
 		const result = await run();
-		expect(result).toMatchObject({ outcome: 'unavailable', message: NO_SERVICE_MESSAGE, made: 1 });
+		expect(result).toMatchObject({
+			outcome: 'changed',
+			message: CONNECTION_CHANGED_MESSAGE,
+			made: 1
+		});
 		expect(speechCalls()).toHaveLength(1);
 	});
 

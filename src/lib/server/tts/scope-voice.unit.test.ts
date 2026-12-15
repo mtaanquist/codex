@@ -32,6 +32,17 @@ const stale = {
 } as unknown as ScopeVoice;
 
 describe('layerVoice', () => {
+	it('passes over a voice saved for another connection on the same service', () => {
+		const mine = { ...account, profileId: 'p1' };
+		const forP2 = { ...universe, profileId: 'p2' } as ScopeVoice;
+		expect(layerVoice(mine, forP2, null)).toMatchObject({ from: 'account', skipped: 'universe' });
+		expect(layerVoice({ ...mine, profileId: 'p2' }, forP2, null)).toMatchObject({
+			from: 'universe'
+		});
+		// One saved before connections had ids matches on its service alone.
+		expect(layerVoice(mine, universe, null)).toMatchObject({ from: 'universe' });
+	});
+
 	it('takes the story over the universe over the account', () => {
 		expect(layerVoice(account, universe, story)).toEqual({
 			voice: { kind: 'device', name: 'Samantha' },
@@ -158,7 +169,11 @@ describe('scopeVoiceFromForm', () => {
 		for (const [key, value] of Object.entries(fields)) data.set(key, value);
 		return data;
 	};
-	const service = { provider: 'elevenlabs' as const, endpoint: 'https://speech.example.com' };
+	const service = {
+		profileId: 'p1',
+		provider: 'elevenlabs' as const,
+		endpoint: 'https://speech.example.com'
+	};
 	const none = { provider: null, endpoint: '' };
 
 	it('reads each choice', () => {
@@ -184,7 +199,11 @@ describe('scopeVoiceFromForm', () => {
 
 	it("stores the service's own address when the account has none", () => {
 		expect(
-			scopeVoiceFromForm(form({ voice: 'service:v' }), { provider: 'elevenlabs', endpoint: '' })
+			scopeVoiceFromForm(form({ voice: 'service:v' }), {
+				profileId: 'p1',
+				provider: 'elevenlabs',
+				endpoint: ''
+			})
 		).toMatchObject({ voice: { endpoint: EL } });
 	});
 

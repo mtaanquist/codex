@@ -1,9 +1,13 @@
 import { eq, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { users } from '../db/schema.ts';
-import { decryptSecret, encryptSecret, secretsAvailable } from '../crypto.ts';
-import { NOT_CHANGED, staleConnection } from '../llm/config.ts';
-import { sameSpeechServer } from '../../speech-server.ts';
+import { connectionProfiles, users } from '../db/schema.ts';
+import { NOT_CHANGED } from '../llm/config.ts';
+import {
+	ProfileKeyError,
+	resolveUseProfile,
+	useProfile,
+	type Profile
+} from '../connection-profiles.ts';
 import {
 	EgressDeniedError,
 	EgressTimeoutError,
@@ -14,10 +18,15 @@ import {
 } from '../llm/egress.ts';
 import { speechProviderFor, type SpeechProviderId } from './index.ts';
 import { normaliseSpeechProviderId, speechPreset } from './presets.ts';
-import { layerVoice, scopeVoices, type LayeredVoice, type VoiceScope } from './scope-voice.ts';
+import {
+	layerVoice,
+	scopeVoices,
+	type AccountVoice,
+	type LayeredVoice,
+	type VoiceScope
+} from './scope-voice.ts';
 import { PROBE_TEXT } from './openai-speech.ts';
 import { releaseSpeech, reserveSpeech, settleSpeech } from './usage.ts';
-import type { VoiceClear } from '../../voice-connection.ts';
 import {
 	SpeechProviderError,
 	type HttpRequest,
@@ -28,37 +37,32 @@ import {
 } from './types.ts';
 import { errorFields, logEvent } from '../log.ts';
 
-export { VOICE_CLEARS, type VoiceClear } from '../../voice-connection.ts';
+// The writer's Voice settings. Which Narration connection profile reads is
+// users.narration_profile_id (none: the device voice); the service, base URL,
+// key and price per model live on that profile (connection-profiles.ts). Kept
+// in users.voice_config: the picks made under each profile (default voice,
+// model, format) by profile id in byProfile, so switching back restores them,
+// and the monthly spend cap, which is the use's, not the profile's. The old
+// connection keys of voice_config stay in place, unread, for one release.
+// The device voice needs none of it: which voice a device uses is chosen and
+// kept on that device.
 
-// The writer's Voice settings, kept in users.voice_config: one speech service
-// connected with their own key, the default voice, the model and format, the
-// price they entered and a spend cap. Independent of the Assistant and its
-// switch. The device voice needs none of it: which voice a device uses is
-// chosen and kept on that device, so all the server records is that the
-// default is the device voice.
-
-export type StoredVoiceConfig = {
-	// Null until the writer picks a service: only the device voice is offered.
-	provider: SpeechProviderId | null;
-	// Where the service is reached. Fixed by the preset for ElevenLabs; the
-	// base URL the writer entered for an OpenAI-compatible server.
-	endpoint: string;
-	apiKeyEnc: string | null;
+type VoicePicks = {
 	// The default voice on the service. Absent means the device voice.
 	voice?: { id: string; name: string };
 	// Absent means the service's default (see SpeechPreset).
 	model?: string;
 	format?: string;
-	// USD per 1,000 characters sent, as the writer typed it. Absent means no
-	// known price, so the spend cap cannot be applied; 0 is a free service.
-	pricePer1kCharsUsd?: number;
+};
+
+export type StoredVoiceConfig = {
+	byProfile: Record<string, VoicePicks>;
 	// The most speech may spend in one calendar month, in USD, across all
 	// listening. Kept apart from the Assistant's spend. Absent means no cap.
 	spendCapUsd?: number;
 };
 
 const MAX_NAME_LENGTH = 200;
-const MAX_ENDPOINT_LENGTH = 2000;
 const FORMAT_PATTERN = /^[a-z0-9_]{1,64}$/i;
 
 function text(raw: unknown): string {
@@ -69,24 +73,32 @@ function amount(raw: unknown): number | undefined {
 	return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : undefined;
 }
 
-export function normaliseVoiceConfig(raw: unknown): StoredVoiceConfig {
-	const value = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-	const provider = normaliseSpeechProviderId(value.provider);
-	const voice = value.voice as { id?: unknown; name?: unknown } | undefined;
-	const voiceId = text(voice?.id);
+function asObject(raw: unknown): Record<string, unknown> {
+	return raw && typeof raw === 'object' && !Array.isArray(raw)
+		? (raw as Record<string, unknown>)
+		: {};
+}
+
+function normalisePicks(raw: unknown): VoicePicks {
+	const value = asObject(raw);
+	const voice = asObject(value.voice);
+	const voiceId = text(voice.id);
 	return {
-		provider,
-		endpoint: provider ? text(value.endpoint) || speechPreset(provider).endpoint : '',
-		apiKeyEnc:
-			provider && typeof value.apiKeyEnc === 'string' && value.apiKeyEnc ? value.apiKeyEnc : null,
-		...(provider && voiceId ? { voice: { id: voiceId, name: text(voice?.name) || voiceId } } : {}),
-		...(provider && text(value.model) ? { model: text(value.model) } : {}),
-		...(provider && text(value.format) ? { format: text(value.format) } : {}),
-		...(amount(value.pricePer1kCharsUsd) !== undefined
-			? { pricePer1kCharsUsd: amount(value.pricePer1kCharsUsd) }
-			: {}),
+		...(voiceId ? { voice: { id: voiceId, name: text(voice.name) || voiceId } } : {}),
+		...(text(value.model) ? { model: text(value.model) } : {}),
+		...(text(value.format) ? { format: text(value.format) } : {})
+	};
+}
+
+export function normaliseVoiceConfig(raw: unknown): StoredVoiceConfig {
+	const value = asObject(raw);
+	const cap = amount(value.spendCapUsd);
+	return {
+		byProfile: Object.fromEntries(
+			Object.entries(asObject(value.byProfile)).map(([id, picks]) => [id, normalisePicks(picks)])
+		),
 		// A cap of 0 is a real cap: nothing may be spent.
-		...(amount(value.spendCapUsd) !== undefined ? { spendCapUsd: amount(value.spendCapUsd) } : {})
+		...(cap !== undefined ? { spendCapUsd: cap } : {})
 	};
 }
 
@@ -98,9 +110,13 @@ async function readConfig(db: Database, userId: string): Promise<StoredVoiceConf
 	return normaliseVoiceConfig(row?.voiceConfig);
 }
 
-// The key-free view for the account page. model and format have the
-// service's defaults applied; empty with no service.
+// The key-free view for the account page and what needs no key. provider is
+// null while no Narration profile is in use (the device voice). model and
+// format have the service's defaults applied; empty with no profile. The
+// price is the profile's for the model read with.
 export type VoiceView = {
+	profileId: string | null;
+	profileName: string | null;
 	provider: SpeechProviderId | null;
 	endpoint: string;
 	hasKey: boolean;
@@ -114,46 +130,57 @@ export type VoiceView = {
 	spendCapUsd?: number;
 };
 
-function isConnected(config: StoredVoiceConfig): boolean {
-	if (!config.provider || !config.endpoint) return false;
-	return config.apiKeyEnc !== null || !speechPreset(config.provider).keyRequired;
-}
-
-export async function voiceView(db: Database, userId: string): Promise<VoiceView> {
-	const config = await readConfig(db, userId);
-	const preset = config.provider ? speechPreset(config.provider) : null;
+function viewOf(
+	config: StoredVoiceConfig,
+	profile: (Profile & { hasKey: boolean }) | null
+): VoiceView {
+	const provider = profile ? normaliseSpeechProviderId(profile.provider) : null;
+	const preset = provider ? speechPreset(provider) : null;
+	const picks = (profile && config.byProfile[profile.id]) || {};
+	const endpoint = profile?.endpoint ?? '';
+	const model = picks.model ?? preset?.defaultModel ?? '';
 	return {
-		provider: config.provider,
-		endpoint: config.endpoint,
-		hasKey: config.apiKeyEnc !== null,
-		connected: isConnected(config),
-		voice: config.voice ?? null,
-		model: config.model ?? preset?.defaultModel ?? '',
-		format: config.format ?? preset?.defaultFormat ?? '',
-		pricePer1kCharsUsd: config.pricePer1kCharsUsd,
+		profileId: profile?.id ?? null,
+		profileName: profile?.name ?? null,
+		provider,
+		endpoint,
+		hasKey: !!profile?.hasKey,
+		connected: !!preset && !!endpoint && (!!profile?.hasKey || !preset.keyRequired),
+		voice: (provider && picks.voice) || null,
+		model,
+		format: picks.format ?? preset?.defaultFormat ?? '',
+		pricePer1kCharsUsd: profile?.models[model]?.pricePer1kCharsUsd,
 		spendCapUsd: config.spendCapUsd
 	};
 }
 
-// A stored key that cannot be read back: APP_SECRET changed since it was
-// saved, or the value is damaged. The writer enters the key again.
-export class VoiceKeyError extends Error {
-	constructor() {
-		super(
-			'The saved voice service API key can no longer be read. Enter it again in Voice settings.'
-		);
-		this.name = 'VoiceKeyError';
-	}
+export async function voiceView(db: Database, userId: string): Promise<VoiceView> {
+	const [config, profile] = await Promise.all([
+		readConfig(db, userId),
+		useProfile(db, userId, 'narration')
+	]);
+	return viewOf(config, profile);
+}
+
+// The account's voice as a universe's or story's choice is laid over it.
+export function accountVoice(view: VoiceView): AccountVoice {
+	return {
+		profileId: view.profileId,
+		provider: view.provider,
+		endpoint: view.endpoint,
+		voice: view.voice ? { kind: 'provider', ...view.voice } : { kind: 'device' }
+	};
 }
 
 // What playback runs with. The key is plaintext here and must not leave the
-// server. connection is null while no service is connected, or it has no
-// base URL, or no key is saved for a service that needs one (its apiKey is
-// empty for a server that takes none), and voice says the device voice is the
+// server. connection is null while no profile is in use, or it has no base
+// URL, or no key is saved for a service that needs one (its apiKey is empty
+// for a server that takes none), and voice says the device voice is the
 // default when no service voice is chosen. With a scope, voice is the one
 // chosen for that universe or story (see scope-voice.ts), and from and
 // skipped say where it came from.
 export type ResolvedVoiceSettings = {
+	profileId: string | null;
 	provider: SpeechProviderId | null;
 	// The base URL, empty when none is saved (a server that needs one).
 	endpoint: string;
@@ -168,91 +195,66 @@ export type ResolvedVoiceSettings = {
 };
 
 // The settings without the key, for what needs no connection: finding audio
-// already saved. connected says whether a connection would be made (see
-// isConnected); the key is not read, so one that can no longer be decrypted
-// still counts.
+// already saved. connected says whether a connection would be made; the key
+// is not read, so one that can no longer be decrypted still counts.
 export type VoiceIdentity = Omit<ResolvedVoiceSettings, 'connection'> & {
 	connected: boolean;
 };
 
-async function loadVoice(db: Database, userId: string, scope?: VoiceScope) {
-	const [config, chosen] = await Promise.all([
-		readConfig(db, userId),
-		scope ? scopeVoices(db, userId, scope) : { universe: null, story: null }
-	]);
-	const preset = config.provider ? speechPreset(config.provider) : null;
-	const layered = layerVoice(
-		{
-			provider: config.provider,
-			endpoint: config.endpoint,
-			voice: config.voice ? { kind: 'provider', ...config.voice } : { kind: 'device' }
-		},
-		chosen.universe,
-		chosen.story
-	);
-	const identity: VoiceIdentity = {
-		provider: config.provider,
-		endpoint: config.endpoint,
-		connected: isConnected(config),
-		...layered,
-		model: config.model ?? preset?.defaultModel ?? '',
-		format: config.format ?? preset?.defaultFormat ?? '',
-		pricePer1kCharsUsd: config.pricePer1kCharsUsd,
-		spendCapUsd: config.spendCapUsd
+function identityOf(
+	view: VoiceView,
+	chosen: Awaited<ReturnType<typeof scopeVoices>>
+): VoiceIdentity {
+	return {
+		profileId: view.profileId,
+		provider: view.provider,
+		endpoint: view.endpoint,
+		connected: view.connected,
+		...layerVoice(accountVoice(view), chosen.universe, chosen.story),
+		model: view.model,
+		format: view.format,
+		pricePer1kCharsUsd: view.pricePer1kCharsUsd,
+		spendCapUsd: view.spendCapUsd
 	};
-	return { config, identity };
 }
+
+const NO_SCOPE = { universe: null, story: null };
 
 export async function resolveVoiceIdentity(
 	db: Database,
 	userId: string,
 	scope?: VoiceScope
 ): Promise<VoiceIdentity> {
-	return (await loadVoice(db, userId, scope)).identity;
+	const [view, chosen] = await Promise.all([
+		voiceView(db, userId),
+		scope ? scopeVoices(db, userId, scope) : NO_SCOPE
+	]);
+	return identityOf(view, chosen);
 }
 
-// Throws VoiceKeyError when the stored key cannot be decrypted.
+// Throws ProfileKeyError when the profile's key cannot be decrypted.
 export async function resolveVoiceSettings(
 	db: Database,
 	userId: string,
 	scope?: VoiceScope
 ): Promise<ResolvedVoiceSettings> {
-	const { config, identity } = await loadVoice(db, userId, scope);
-	let connection: SpeechConnection | null = null;
-	if (identity.connected) {
-		let apiKey = '';
-		if (config.apiKeyEnc) {
-			try {
-				apiKey = decryptSecret(config.apiKeyEnc);
-			} catch {
-				throw new VoiceKeyError();
-			}
-		}
-		connection = { endpoint: config.endpoint, apiKey };
-	}
+	const [config, profile, chosen] = await Promise.all([
+		readConfig(db, userId),
+		resolveUseProfile(db, userId, 'narration'),
+		scope ? scopeVoices(db, userId, scope) : NO_SCOPE
+	]);
+	const view = viewOf(config, profile && { ...profile, hasKey: !!profile.apiKey });
+	const { connected, ...identity } = identityOf(view, chosen);
 	return {
-		provider: identity.provider,
-		endpoint: identity.endpoint,
-		connection,
-		voice: identity.voice,
-		from: identity.from,
-		...(identity.skipped ? { skipped: identity.skipped } : {}),
-		model: identity.model,
-		format: identity.format,
-		pricePer1kCharsUsd: identity.pricePer1kCharsUsd,
-		spendCapUsd: identity.spendCapUsd
+		...identity,
+		connection: connected && profile ? { endpoint: view.endpoint, apiKey: profile.apiKey } : null
 	};
 }
 
 // A field left out keeps what is stored, so a form posts only what the writer
-// edited (see #lib/edited-fields).
+// edited (see #lib/edited-fields). The voice, model and format are kept for
+// the profile in use.
 export type SaveVoiceInput = {
-	// A change of service or of base URL: posted on its own, never with the
-	// other fields. The base URL applies only to a service that takes one.
-	provider?: SpeechProviderId | null;
-	endpoint?: string;
-	// Blank keeps the stored key.
-	apiKey?: string;
 	// 'device' for the device voice, else the service's voice id.
 	voiceId?: string;
 	voiceName?: string;
@@ -260,22 +262,18 @@ export type SaveVoiceInput = {
 	model?: string;
 	format?: string;
 	// Null clears it.
-	pricePer1kCharsUsd?: number | null;
 	spendCapUsd?: number | null;
-	// The service the form was shown with ('' for none); a save made for
-	// another one than is stored is refused as stale.
-	shownProvider?: string;
-	shownEndpoint?: string;
-	// What a change of service may clear, as the page counted it when it
-	// asked first. Absent skips the check.
-	mayClear?: VoiceClear[];
+	// The profile the form was shown with ('' for none); a save made for
+	// another one than is in use is refused as stale.
+	shownProfileId?: string;
 	signal?: AbortSignal;
 };
 
-export type SaveVoiceResult =
-	{ ok: true; cleared?: VoiceClear[] } | { ok: false; reason: string; stale?: true };
+export type SaveVoiceResult = { ok: true } | { ok: false; reason: string; stale?: true };
 
 export const DEVICE_VOICE = 'device';
+
+const MAX_ENDPOINT_LENGTH = 2000;
 
 // A base URL as stored, or why it is refused. Plain http is allowed, since a
 // server on the writer's own network rarely has a certificate.
@@ -310,104 +308,54 @@ export async function saveVoiceSettings(
 ): Promise<SaveVoiceResult> {
 	return db.transaction(async (tx) => {
 		const [row] = await tx
-			.select({ voiceConfig: users.voiceConfig })
+			.select({
+				voiceConfig: users.voiceConfig,
+				profileId: users.narrationProfileId,
+				provider: connectionProfiles.provider
+			})
 			.from(users)
+			.leftJoin(connectionProfiles, eq(connectionProfiles.id, users.narrationProfileId))
 			.where(eq(users.id, userId))
-			.for('no key update');
+			.for('no key update', { of: users });
+		const profileId = row?.profileId ?? null;
+		if (input.shownProfileId !== undefined && input.shownProfileId !== (profileId ?? '')) {
+			return {
+				ok: false,
+				stale: true,
+				reason:
+					'Not saved, because the voice connection was changed somewhere else, such as in another tab. Check the settings and make your change again.'
+			};
+		}
 		const existing = normaliseVoiceConfig(row?.voiceConfig);
-		const refusal = staleConnection(
-			{ provider: existing.provider ?? '', endpoint: existing.endpoint },
-			{
-				provider: input.provider === undefined ? undefined : (input.provider ?? ''),
-				endpoint: input.endpoint,
-				shownProvider: input.shownProvider,
-				shownEndpoint: input.shownEndpoint
-			}
-		);
-		if (refusal) return { ok: false, reason: refusal, stale: true };
-
-		const next: StoredVoiceConfig = { ...existing };
-		const cleared: VoiceClear[] = [];
-		const provider = input.provider === undefined ? existing.provider : input.provider;
-		// A preset's address is its own; only a service that takes a base URL
-		// stores what was posted.
-		let endpoint = existing.endpoint;
-		if (provider && !speechPreset(provider).endpoint) {
-			if (input.endpoint !== undefined) {
-				const checked = checkEndpoint(input.endpoint);
-				if ('reason' in checked) return { ok: false, reason: checked.reason };
-				endpoint = checked.endpoint;
-			} else if (provider !== existing.provider) {
-				endpoint = '';
-			}
-		} else if (provider !== existing.provider) {
-			endpoint = provider ? speechPreset(provider).endpoint : '';
-		}
-		// Another service, or another server for the same one (see
-		// speechServer: another address, port or path): what was saved for the
-		// old one would be sent to the new one, or name voices and models it may
-		// not have. A first base URL clears nothing.
-		const connectionChanged =
-			provider !== existing.provider ||
-			(!!existing.endpoint && !!endpoint && !sameSpeechServer(endpoint, existing.endpoint)) ||
-			(!!existing.endpoint && !endpoint);
-		if (connectionChanged) {
-			// Key, voice, model and format belong to the old service; the price
-			// is that service's too. The cap is the writer's own limit and stays.
-			if (existing.apiKeyEnc) cleared.push('key');
-			if (existing.voice) cleared.push('voice');
-			if (existing.model || existing.format) cleared.push('model');
-			if (existing.pricePer1kCharsUsd !== undefined) cleared.push('price');
-			if (input.mayClear && cleared.some((kind) => !input.mayClear!.includes(kind))) {
-				return {
-					ok: false,
-					stale: true,
-					reason:
-						'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
-				};
-			}
-			next.apiKeyEnc = null;
-			delete next.voice;
-			delete next.model;
-			delete next.format;
-			delete next.pricePer1kCharsUsd;
-		}
-		next.provider = provider;
-		next.endpoint = endpoint;
-
-		// A key of only spaces is no key: the stored one stays.
-		const apiKey = input.apiKey?.trim();
-		if (apiKey) {
-			if (!next.provider) return { ok: false, reason: 'Pick a voice service first.' };
-			if (!secretsAvailable()) {
-				return { ok: false, reason: 'Set APP_SECRET on the server before storing an API key.' };
-			}
-			next.apiKeyEnc = encryptSecret(apiKey);
+		const provider = normaliseSpeechProviderId(row?.provider);
+		const preset = provider ? speechPreset(provider) : null;
+		const picks: VoicePicks = { ...(profileId ? existing.byProfile[profileId] : {}) };
+		const picked =
+			input.voiceId !== undefined || input.model !== undefined || input.format !== undefined;
+		if (picked && (!profileId || !preset)) {
+			return { ok: false, reason: 'Pick a voice connection first.' };
 		}
 
 		if (input.voiceId !== undefined) {
 			const id = input.voiceId.trim();
 			if (!id || id === DEVICE_VOICE) {
-				delete next.voice;
+				delete picks.voice;
 			} else {
-				if (!next.provider) return { ok: false, reason: 'Pick a voice service first.' };
 				const name = (input.voiceName ?? '').trim() || id;
 				if (id.length > MAX_NAME_LENGTH || name.length > MAX_NAME_LENGTH) {
 					return { ok: false, reason: 'That voice name is too long.' };
 				}
-				next.voice = { id, name };
+				picks.voice = { id, name };
 			}
 		}
-
-		const preset = next.provider ? speechPreset(next.provider) : null;
 		if (input.model !== undefined) {
 			const model = input.model.trim();
 			if (model.length > MAX_NAME_LENGTH)
 				return { ok: false, reason: 'That model name is too long.' };
 			// The service's default is stored as no choice, so the page can tell
 			// a chosen model from the default.
-			if (model && model !== preset?.defaultModel) next.model = model;
-			else delete next.model;
+			if (model && model !== preset?.defaultModel) picks.model = model;
+			else delete picks.model;
 		}
 		if (input.format !== undefined) {
 			const format = input.format.trim();
@@ -420,15 +368,14 @@ export async function saveVoiceSettings(
 					reason: 'Enter the format as the service writes it, such as mp3_44100_64.'
 				};
 			}
-			if (format && format !== preset?.defaultFormat) next.format = format;
-			else delete next.format;
+			if (format && format !== preset?.defaultFormat) picks.format = format;
+			else delete picks.format;
 		}
 
-		if (input.pricePer1kCharsUsd !== undefined) {
-			const price = input.pricePer1kCharsUsd;
-			if (price === null) delete next.pricePer1kCharsUsd;
-			else if (Number.isFinite(price) && price >= 0) next.pricePer1kCharsUsd = price;
-			else return { ok: false, reason: 'Enter the price in dollars, or leave it blank.' };
+		// The rest of the stored object (the old connection keys) stays as it is.
+		const next: Record<string, unknown> = { ...asObject(row?.voiceConfig) };
+		if (profileId && picked) {
+			next.byProfile = { ...asObject(next.byProfile), [profileId]: picks };
 		}
 		if (input.spendCapUsd !== undefined) {
 			const cap = input.spendCapUsd;
@@ -438,15 +385,11 @@ export async function saveVoiceSettings(
 		}
 
 		if (input.signal?.aborted) return { ok: false, reason: NOT_CHANGED };
-		// The picks kept per connection profile (migration 0158) are not this form's.
-		const { byProfile } = (row?.voiceConfig ?? {}) as { byProfile?: unknown };
 		await tx
 			.update(users)
-			.set({
-				voiceConfig: sql`${JSON.stringify(byProfile ? { ...next, byProfile } : next)}::jsonb`
-			})
+			.set({ voiceConfig: sql`${JSON.stringify(next)}::jsonb` })
 			.where(eq(users.id, userId));
-		return { ok: true, ...(cleared.length > 0 ? { cleared } : {}) };
+		return { ok: true };
 	});
 }
 
@@ -495,7 +438,7 @@ export function probeSummary(probe: SpeechProbe): string {
 
 // The refusal for a key a server asked for when none is saved.
 const KEY_ASKED =
-	'The server asks for an API key. Enter it in your Voice settings, then test again.';
+	'The server asks for an API key. Enter it for this connection under Connections, then test again.';
 
 // A probe failure that shows no sample was read: refused (the key, the
 // destination) or never connected. A timeout after sending may have been.
@@ -524,12 +467,13 @@ async function withVoiceConnection(
 	try {
 		const settings = await resolveVoiceSettings(db, userId);
 		const { provider, connection } = settings;
-		if (!provider) return { ok: false, reason: 'Pick a voice service first.' };
+		if (!provider) return { ok: false, reason: 'Pick a voice connection first.' };
 		if (!connection) {
-			const stored = await voiceView(db, userId);
 			return {
 				ok: false,
-				reason: stored.endpoint ? 'Enter your API key first.' : "Enter the server's base URL first."
+				reason: settings.endpoint
+					? "Enter the connection's API key under Connections first."
+					: "Enter the server's base URL under Connections first."
 			};
 		}
 		endpoint = connection.endpoint;
@@ -543,7 +487,7 @@ async function withVoiceConnection(
 		if (err instanceof SpeechProviderError && err.kind === 'auth' && !hasKey) {
 			return { ok: false, reason: KEY_ASKED };
 		}
-		if (err instanceof SpeechProviderError || err instanceof VoiceKeyError) {
+		if (err instanceof SpeechProviderError || err instanceof ProfileKeyError) {
 			return { ok: false, reason: err.message };
 		}
 		logEvent('error', 'speech.connection_failed', errorFields(err));
@@ -590,6 +534,7 @@ export async function testVoiceConnection(
 		const reservation = await reserveSpeech(db, {
 			userId,
 			sceneId: null,
+			profileId: settings.profileId,
 			provider: settings.provider,
 			model,
 			voiceId: settings.voice.kind === 'provider' ? settings.voice.id : '',

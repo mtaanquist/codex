@@ -2,8 +2,9 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { stories, universes, users } from '../../src/lib/server/db/schema';
+import { connectionProfiles, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
+import { setVoiceConfig } from './voice-profile';
 import { ensureTestDatabase } from './test-db';
 
 // The voice chosen for a universe and a story, saved through the settings
@@ -25,6 +26,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { scopeVoices } = await import('../../src/lib/server/tts/scope-voice');
 const { scopeVoiceSettings } = await import('../../src/lib/server/tts/scope-voice-page');
 const { resolveVoiceSettings } = await import('../../src/lib/server/tts/settings');
+const { setUseProfile } = await import('../../src/lib/server/connection-profiles');
 const universePage = await import('../../src/routes/universes/[id]/[[section]]/+page.server');
 const storySettings =
 	await import('../../src/routes/stories/[id]/settings/[[section]]/+page.server');
@@ -55,8 +57,10 @@ const saveStory = (fields: Record<string, string>, as = user) =>
 const saveUniverse = (fields: Record<string, string>, as = user) =>
 	universePage.actions.saveVoice(post(fields, { id: universeId }, as));
 
+let profileId: string;
+
 async function setAccountVoice(config: Record<string, unknown>) {
-	await db.update(users).set({ voiceConfig: config }).where(eq(users.id, user.id));
+	return setVoiceConfig(db, user.id, config);
 }
 
 beforeAll(async () => {
@@ -84,12 +88,12 @@ beforeEach(async () => {
 		.returning();
 	storyId = story.id;
 	// The account reads with a service voice; no key is needed to save choices.
-	await setAccountVoice({
+	profileId = (await setAccountVoice({
 		provider: 'elevenlabs',
 		endpoint: 'https://api.elevenlabs.io',
 		apiKeyEnc: null,
 		voice: { id: 'acct', name: 'Account' }
-	});
+	}))!;
 });
 
 afterAll(async () => {
@@ -103,7 +107,14 @@ describe('saving the voice for a universe and a story', () => {
 			saved: true
 		});
 		expect(await scopeVoices(db, user.id, { storyId })).toEqual({
-			universe: { kind: 'provider', provider: 'elevenlabs', endpoint: EL, id: 'uni', name: 'Uni' },
+			universe: {
+				kind: 'provider',
+				profileId,
+				provider: 'elevenlabs',
+				endpoint: EL,
+				id: 'uni',
+				name: 'Uni'
+			},
 			story: null
 		});
 		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toEqual({
@@ -147,6 +158,7 @@ describe('saving the voice for a universe and a story', () => {
 		expect(row.voiceConfig).toEqual({
 			voice: {
 				kind: 'provider',
+				profileId,
 				provider: 'elevenlabs',
 				endpoint: EL,
 				id: 'my-clone',
@@ -183,10 +195,47 @@ describe('saving the voice for a universe and a story', () => {
 			skipped: 'story'
 		});
 		expect(await scopeVoiceSettings(db, user.id, { storyId })).toEqual({
-			saved: { kind: 'provider', provider: 'elevenlabs', endpoint: EL, id: 'old', name: 'Old' },
+			saved: {
+				kind: 'provider',
+				profileId,
+				provider: 'elevenlabs',
+				endpoint: EL,
+				id: 'old',
+				name: 'Old'
+			},
 			inherited: 'Device voice',
 			service: null,
 			savedStale: true
+		});
+	});
+
+	it('passes over a voice saved for another connection on the same service, and keeps it for that one', async () => {
+		await saveStory({ voice: 'service:mine', voiceName: 'Mine' });
+		const [second] = await db
+			.insert(connectionProfiles)
+			.values({
+				type: 'narration',
+				userId: user.id,
+				name: 'Second',
+				provider: 'elevenlabs',
+				endpoint: EL
+			})
+			.returning();
+		await setUseProfile(db, user.id, 'narration', second.id);
+		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			profileId: second.id,
+			voice: { kind: 'device' },
+			from: 'account',
+			skipped: 'story'
+		});
+		// Switching back restores both the story's voice and the account's.
+		await setUseProfile(db, user.id, 'narration', profileId);
+		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			voice: { kind: 'provider', id: 'mine' },
+			from: 'story'
+		});
+		expect((await resolveVoiceSettings(db, user.id, { universeId })).voice).toMatchObject({
+			id: 'acct'
 		});
 	});
 

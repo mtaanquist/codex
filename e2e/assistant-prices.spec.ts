@@ -1825,12 +1825,22 @@ test('a key saved after a base URL was turned down is stored for the stored URL'
 
 test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', async ({ page }) => {
 	await seed();
-	await withDb((pool) =>
-		pool.query(`update users set voice_config = $2 where email = $1`, [
-			EMAIL,
-			JSON.stringify({ provider: 'elevenlabs' })
-		])
-	);
+	// A Voice connection in use, so the Voice form shows.
+	await withDb(async (pool) => {
+		await pool.query(
+			`delete from connection_profiles where type = 'narration'
+			   and user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		await pool.query(
+			`with made as (
+			   insert into connection_profiles (type, user_id, name, provider, endpoint)
+			   select 'narration', id, 'Voice', 'elevenlabs', 'https://api.elevenlabs.io'
+			   from users where email = $1 returning id, user_id)
+			 update users u set narration_profile_id = made.id from made where u.id = made.user_id`,
+			[EMAIL]
+		);
+	});
 	await gotoReady(page, '/account/assistant');
 	const nav = page.locator('.admin-nav');
 	const prompt = page.getByRole('alertdialog');
@@ -1840,7 +1850,7 @@ test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', a
 	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
 	await confirmPrompt(page, 'Leave without saving');
 	await expect(page).toHaveURL(/\/account\/voice$/);
-	const price = page.locator('#voice-service').getByLabel('Price per 1,000 characters (USD)');
+	const price = page.locator('#voice-service').getByLabel('Monthly spend cap (USD)');
 	await price.fill('0.2');
 
 	// Both sections hold changes: one question, and Cancel stays with both.

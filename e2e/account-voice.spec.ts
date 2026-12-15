@@ -2,7 +2,6 @@ import { expect, test } from '@playwright/test';
 import pg from 'pg';
 import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
-import { acceptPrompts } from './confirm';
 
 // Runs as an account of its own: connecting a voice service on the shared
 // account would change what the listening and palette specs see.
@@ -17,44 +16,42 @@ async function withDb<T>(run: (pool: pg.Pool) => Promise<T>): Promise<T> {
 	}
 }
 
-test('account voice: connect a service, save its settings, and disconnect', async ({ page }) => {
+test('account voice: pick a connection, save its voice, and switch back to find it kept', async ({
+	page
+}) => {
+	const EMAIL = 'voice-e2e@example.com';
+	// From no connection, whatever an earlier run left.
+	await withDb((pool) =>
+		pool.query(
+			`delete from connection_profiles where user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		)
+	);
 	await gotoReady(page, '/account/voice');
 	const voice = page.locator('#voice-service');
-	const service = voice.getByLabel('Voice service', { exact: true });
-	// Switching away asks first when something would be cleared, as it is on a
-	// repeated run; accept every time.
-	await acceptPrompts(page);
 
-	// Start from no service, whatever an earlier run left.
-	if ((await service.inputValue()) !== '') {
-		await service.selectOption('');
-		await expect(voice.getByRole('status')).toContainText('Saved');
-	}
-	await expect(voice.getByLabel('API key', { exact: true })).toHaveCount(0);
-
-	await service.selectOption('elevenlabs');
-	await expect(voice.getByRole('status')).toContainText('Saved');
+	// With none yet, adding one is the first step, and it is put in use.
+	await voice.getByLabel('Provider').selectOption('elevenlabs');
+	await voice.getByLabel('Name').fill('E2E ElevenLabs');
+	await voice.getByLabel('API key', { exact: true }).fill('sk_e2e-not-a-real-key');
+	await voice.getByRole('button', { name: 'Add connection' }).click();
+	const connection = voice.getByLabel('Connection', { exact: true });
+	await expect(connection.locator('option:checked')).toHaveText('E2E ElevenLabs');
 	await expect(voice.getByLabel('Model', { exact: true })).toHaveValue('eleven_multilingual_v2');
 	await expect(voice.getByLabel('Audio format', { exact: true })).toHaveValue('mp3_44100_64');
+	// The key lives on the connection, not here.
+	await expect(voice.getByLabel('API key', { exact: true })).toHaveCount(0);
 
-	await voice.getByLabel('API key', { exact: true }).fill('sk_e2e-not-a-real-key');
-	await voice.getByLabel('Price per 1,000 characters (USD)').fill('0.1');
 	await voice.getByLabel('Monthly spend cap (USD)').fill('3');
 	await voice.getByRole('button', { name: 'Save' }).click();
 	await expect(voice.getByRole('status')).toContainText('Saved');
-
-	await page.reload();
-	const key = voice.getByLabel('API key', { exact: true });
-	// The key is never sent back: the box stays empty and says one is saved.
-	await expect(key).toHaveValue('');
-	await expect(key).toHaveAttribute('placeholder', 'Saved. Leave blank to keep it.');
-	await expect(voice.getByLabel('Price per 1,000 characters (USD)')).toHaveValue('0.1');
-	await expect(voice.getByLabel('Monthly spend cap (USD)')).toHaveValue('3');
-	await expect(voice.getByLabel('Default voice')).toHaveValue('device');
+	// A cap with no price on the connection stops paid reading, and the page says so.
+	await expect(voice.getByText('You have a spend cap but no price')).toBeVisible();
 
 	// A voice listed by Test connection (put in by hand here, as the key is not
 	// real) saves with its name, and the pick is not reported as dropped.
 	const defaultVoice = voice.getByLabel('Default voice');
+	await expect(defaultVoice).toHaveValue('device');
 	await defaultVoice.evaluate((select) => {
 		const option = document.createElement('option');
 		option.value = 'e2e-opaque-voice-id';
@@ -70,79 +67,36 @@ test('account voice: connect a service, save its settings, and disconnect', asyn
 	await page.reload();
 	await expect(defaultVoice).toHaveValue('e2e-opaque-voice-id');
 	await expect(defaultVoice.locator('option:checked')).toHaveText('Rachel');
+	await expect(voice.getByLabel('Monthly spend cap (USD)')).toHaveValue('3');
 
-	// A cap with no price stops paid reading, and the page says so.
-	const price = voice.getByLabel('Price per 1,000 characters (USD)');
-	const capWarning = voice.getByText('You have a spend cap but no price');
-	await price.fill('');
-	await voice.getByRole('button', { name: 'Save' }).click();
-	await expect(capWarning).toBeVisible();
-	await price.fill('0.1');
-	await voice.getByRole('button', { name: 'Save' }).click();
-	await expect(capWarning).toHaveCount(0);
-
-	// Disconnecting clears the key and the price; the cap stays, which the
-	// prompt says.
-	await page.removeLocatorHandler(page.getByRole('alertdialog'));
-	await service.selectOption('');
-	const prompt = page.getByRole('alertdialog');
-	await expect(prompt).toContainText('Your monthly spend cap stays');
-	await prompt.locator('.confirm-ok').click();
-	await expect(voice.getByRole('status')).toContainText(
-		'cleared because the service or its address changed'
+	// Another connection has picks of its own; the cap is the Voice's.
+	await withDb((pool) =>
+		pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 select 'narration', id, 'E2E speech server', 'openai-compatible', 'http://speech-one.test:8880/v1'
+			 from users where email = $1`,
+			[EMAIL]
+		)
 	);
-	await expect(voice.getByLabel('API key', { exact: true })).toHaveCount(0);
-});
-
-test('account voice: point Codex at an OpenAI-compatible speech server', async ({ page }) => {
-	await gotoReady(page, '/account/voice');
-	const voice = page.locator('#voice-service');
-	const service = voice.getByLabel('Voice service', { exact: true });
-	await acceptPrompts(page);
-	if ((await service.inputValue()) !== '') {
-		await service.selectOption('');
-		await expect(voice.getByRole('status')).toContainText('Saved');
-	}
-
-	await service.selectOption('openai-compatible');
-	await expect(voice.getByRole('status')).toContainText('Saved');
-	const baseUrl = voice.getByLabel('Base URL', { exact: true });
-	await expect(baseUrl).toHaveValue('');
-	await expect(voice.getByLabel('Model', { exact: true })).toHaveValue('tts-1');
-	await expect(voice.getByLabel('Audio format', { exact: true })).toHaveValue('mp3');
-
-	// The address applies on leaving the box.
-	await baseUrl.fill('http://speech-one.test:8880/v1');
-	await baseUrl.press('Enter');
-	await expect(voice.getByRole('status')).toContainText('Saved');
-
+	await page.reload();
+	await connection.selectOption({ label: 'E2E speech server' });
 	const voiceBox = voice.getByLabel('Default voice');
+	await expect(voiceBox).toHaveValue('');
+	await expect(voice.getByLabel('Monthly spend cap (USD)')).toHaveValue('3');
 	await voiceBox.fill('my_clone');
 	await voice.getByLabel('Audio format', { exact: true }).selectOption('wav');
-	await voice.getByLabel('API key', { exact: true }).fill('sk_e2e-not-a-real-key');
 	await voice.getByRole('button', { name: 'Save' }).click();
 	await expect(voice.getByRole('status')).toContainText('Saved');
 
-	await page.reload();
-	await expect(baseUrl).toHaveValue('http://speech-one.test:8880/v1');
+	// Switching back restores what was picked there, and nothing was cleared.
+	await connection.selectOption({ label: 'E2E ElevenLabs' });
+	await expect(defaultVoice).toHaveValue('e2e-opaque-voice-id');
+	await connection.selectOption({ label: 'E2E speech server' });
 	await expect(voiceBox).toHaveValue('my_clone');
-	await expect(voice.getByLabel('Audio format', { exact: true })).toHaveValue('wav');
 
-	// Another server clears what was saved for the old one, after asking.
-	await baseUrl.fill('http://speech-two.test:8000/v1');
-	await baseUrl.press('Enter');
-	await expect(voice.getByRole('status')).toContainText(
-		'cleared because the service or its address changed'
-	);
-	await expect(baseUrl).toHaveValue('http://speech-two.test:8000/v1');
-	await expect(voiceBox).toHaveValue('');
-	await expect(voice.getByLabel('API key', { exact: true })).toHaveAttribute(
-		'placeholder',
-		'Leave blank if your server needs no key'
-	);
-
-	await service.selectOption('');
-	await expect(voice.getByLabel('Base URL', { exact: true })).toHaveCount(0);
+	// The device voice needs no connection.
+	await connection.selectOption({ label: 'The device voice' });
+	await expect(voice.getByLabel('Default voice')).toHaveCount(0);
 });
 
 // #2248: Voice sits under Workspace in the sidebar, and what the voice service

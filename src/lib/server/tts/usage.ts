@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { advisoryLock } from '../row-locks.ts';
 import type { Database } from '../auth.ts';
-import { speechUsage } from '../db/schema.ts';
+import { connectionProfiles, speechUsage } from '../db/schema.ts';
 import { USAGE_PAGE_SIZE, USAGE_TOTALS_DAYS } from '../llm/usage.ts';
 import { pageIndex } from '../paging.ts';
 
@@ -52,6 +52,8 @@ export function speechSpendThisMonth(db: Database, userId: string, timeZone: str
 export type SpeechReservationInput = {
 	userId: string;
 	sceneId: string | null;
+	// The Narration profile read with.
+	profileId: string | null;
 	provider: string;
 	model: string;
 	voiceId: string;
@@ -70,8 +72,8 @@ export type SpeechReservation =
 
 // Holds this request's cost against the month before it is sent. Without a
 // price and without a cap the characters are recorded and nothing is checked.
-// A cap without a price refuses: the price is cleared when the writer moves to
-// another service or server, and the cap must not stop applying silently.
+// A cap without a price refuses: a connection or model with no price entered
+// must not make the cap stop applying silently.
 export async function reserveSpeech(
 	db: Database,
 	input: SpeechReservationInput
@@ -102,6 +104,7 @@ export async function reserveSpeech(
 			.values({
 				userId: input.userId,
 				sceneId: input.sceneId,
+				profileId: input.profileId,
 				provider: input.provider,
 				model: input.model,
 				voiceId: input.voiceId,
@@ -145,6 +148,8 @@ export type SpeechUsageSummary = {
 	recent: {
 		id: string;
 		model: string;
+		// The connection read with; null once it is deleted, or from before profiles.
+		profileName: string | null;
 		characters: number;
 		estimated: boolean;
 		costUsd: number | null;
@@ -176,12 +181,14 @@ export async function recentSpeechUsage(
 		.select({
 			id: speechUsage.id,
 			model: speechUsage.model,
+			profileName: connectionProfiles.name,
 			characters: speechUsage.characters,
 			estimated: speechUsage.estimated,
 			costUsd: speechUsage.costUsd,
 			createdAt: speechUsage.createdAt
 		})
 		.from(speechUsage)
+		.leftJoin(connectionProfiles, eq(connectionProfiles.id, speechUsage.profileId))
 		.where(eq(speechUsage.userId, userId))
 		.orderBy(desc(speechUsage.createdAt), desc(speechUsage.id))
 		.limit(USAGE_PAGE_SIZE + 1)

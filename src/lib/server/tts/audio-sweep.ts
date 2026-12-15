@@ -4,7 +4,7 @@ import { sceneAudioChunks, scenes } from '../db/schema.ts';
 import { scheduleObjectDeletions } from '../assets.ts';
 import { errorFields, logEvent } from '../log.ts';
 import { sceneChunkHashes, voiceKey, type SceneVoice, speechServer } from './chunk-hash.ts';
-import { voiceView } from './settings.ts';
+import { accountVoice, voiceView } from './settings.ts';
 import { layerVoice, scopeVoices } from './scope-voice.ts';
 
 // Removes saved speech audio no longer used: a chunk whose hash is not among
@@ -38,11 +38,7 @@ async function storyVoices(
 	userId: string
 ): Promise<(storyId: string) => Promise<SceneVoice | null>> {
 	const view = await voiceView(db, userId);
-	const account = {
-		provider: view.provider,
-		endpoint: view.endpoint,
-		voice: view.voice ? { kind: 'provider' as const, ...view.voice } : { kind: 'device' as const }
-	};
+	const account = accountVoice(view);
 	const known = new Map<string, SceneVoice | null>();
 	return async (storyId) => {
 		if (known.has(storyId)) return known.get(storyId)!;

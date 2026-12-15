@@ -43,6 +43,7 @@ export const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export type SpeakInput = {
 	userId: string;
 	sceneId: string;
+	profileId: string | null;
 	provider: SpeechProviderId;
 	connection: SpeechConnection;
 	voiceId: string;
@@ -110,6 +111,7 @@ export async function speakChunk(
 	const reservation = await reserveSpeech(db, {
 		userId: input.userId,
 		sceneId: input.sceneId,
+		profileId: input.profileId,
 		provider: input.provider,
 		model: input.model,
 		voiceId: input.voiceId,

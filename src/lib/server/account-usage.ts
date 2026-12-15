@@ -27,6 +27,8 @@ export type UsageListRow = {
 	// What the request was for: the Assistant role, or 'embeddings'.
 	role: string;
 	model: string;
+	// The connection profile the request went to, when the source records it.
+	profileName?: string | null;
 	promptTokens: number | null;
 	completionTokens: number | null;
 	estimated: boolean;
@@ -140,6 +142,7 @@ async function voiceSource(db: Database, userId: string, page: number): Promise<
 			id: row.id,
 			role: 'voice',
 			model: row.model,
+			profileName: row.profileName,
 			promptTokens: null,
 			completionTokens: null,
 			estimated: row.estimated,

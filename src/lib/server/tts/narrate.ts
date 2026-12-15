@@ -19,7 +19,8 @@ import {
 } from './chunk-hash.ts';
 import { speechProviderFor, type SpeechProviderId } from './index.ts';
 import { speechPreset } from './presets.ts';
-import { resolveVoiceSettings, voiceView, VoiceKeyError } from './settings.ts';
+import { resolveVoiceSettings, voiceView } from './settings.ts';
+import { ProfileKeyError } from '../connection-profiles.ts';
 import { speakChunk, speechIdleTimeoutMs } from './speak.ts';
 import { speechCostUsd, speechSpendThisMonth } from './usage.ts';
 import {
@@ -64,9 +65,9 @@ function nextIds(previousIds: string[], requestId: string | null): string[] {
 export const NO_SERVICE_MESSAGE =
 	'Narrating ahead of time needs a voice service, because a device voice reads aloud only while you listen. Pick a voice service and a voice in your Voice settings, or choose a service voice for this story.';
 export const NO_KEY_MESSAGE =
-	'Your voice service has no API key saved, so nothing can be narrated. Enter the key in your Voice settings, then narrate again.';
+	'Your voice service has no API key saved, so nothing can be narrated. Enter the key for your voice connection under Connections, then narrate again.';
 export const NO_BASE_URL_MESSAGE =
-	'Your voice service has no base URL saved, so nothing can be narrated. Enter the base URL in your Voice settings, then narrate again.';
+	'Your voice service has no base URL saved, so nothing can be narrated. Enter the base URL for your voice connection under Connections, then narrate again.';
 export const NO_BUCKET_MESSAGE =
 	'Narrated audio is kept in the file storage of this site, and none is set up. The person who runs this site can set it up in the admin panel.';
 export const SAVING_OFF_MESSAGE =
@@ -74,12 +75,15 @@ export const SAVING_OFF_MESSAGE =
 export const AUDIO_FULL_MESSAGE =
 	'Your saved audio has reached the limit on this site. Audio you have not played for 90 days is cleared over time, which makes room. The person who runs this site can also raise the limit.';
 export const NO_PRICE_MESSAGE =
-	'You have a monthly spend cap but no price per 1,000 characters, so the cost of narrating is unknown. Enter the price in your Voice settings (0 for a free server), or empty the cap, then narrate again.';
+	'You have a monthly spend cap but no price per 1,000 characters, so the cost of narrating is unknown. Enter the price of the model on your voice connection under Connections (0 for a free server), or empty the cap, then narrate again.';
 export const CHANGED_MESSAGE =
 	'Your voice settings changed after you started, so nothing more was narrated. Narrate again to see the new estimate.';
+export const CONNECTION_CHANGED_MESSAGE =
+	'Your voice connection was switched or deleted after you started, so nothing more was narrated. Narrate again to use the one in use now.';
 
 type Ready = {
 	ok: true;
+	profileId: string;
 	provider: SpeechProviderId;
 	connection: SpeechConnection;
 	voice: SceneVoice;
@@ -104,11 +108,13 @@ export async function narrationSetup(
 	try {
 		settings = await resolveVoiceSettings(db, userId, { storyId });
 	} catch (err) {
-		if (err instanceof VoiceKeyError) return { ok: false, message: err.message };
+		if (err instanceof ProfileKeyError) return { ok: false, message: err.message };
 		throw err;
 	}
-	const { provider, connection, voice } = settings;
-	if (!provider || voice.kind !== 'provider') return { ok: false, message: NO_SERVICE_MESSAGE };
+	const { profileId, provider, connection, voice } = settings;
+	if (!profileId || !provider || voice.kind !== 'provider') {
+		return { ok: false, message: NO_SERVICE_MESSAGE };
+	}
 	if (!connection) {
 		return { ok: false, message: settings.endpoint ? NO_KEY_MESSAGE : NO_BASE_URL_MESSAGE };
 	}
@@ -124,6 +130,7 @@ export async function narrationSetup(
 	if (saving === 'full') return { ok: false, message: AUDIO_FULL_MESSAGE };
 	return {
 		ok: true,
+		profileId,
 		provider,
 		connection,
 		voice: {
@@ -520,8 +527,16 @@ export async function narrate(
 	// whole story. The cap, the price and the key are also read before each
 	// paragraph bought (see below).
 	let expect = input.expect;
-	const setup = async (): Promise<Ready | NarrationResult> => {
+	// The run keeps to the connection it started on: one switched or deleted
+	// meanwhile stops it.
+	const setup = async (started?: string): Promise<Ready | NarrationResult> => {
 		const fresh = await narrationSetup(db, userId, scope.storyId, { audio: deps.audio });
+		if (
+			started !== undefined &&
+			(fresh.ok ? fresh.profileId : (await voiceView(db, userId)).profileId) !== started
+		) {
+			return end('changed', { message: CONNECTION_CHANGED_MESSAGE });
+		}
 		if (!fresh.ok) {
 			const limit = fresh.message === AUDIO_FULL_MESSAGE || fresh.message === SAVING_OFF_MESSAGE;
 			return end(limit ? 'limit' : 'unavailable', {
@@ -550,7 +565,7 @@ export async function narrate(
 	for (const [index, sceneId] of sceneIds.entries()) {
 		if (signal?.aborted) return end('stopped');
 		if (index > 0) {
-			const fresh = await setup();
+			const fresh = await setup(first.profileId);
 			if (!('ok' in fresh)) return result;
 			ready = fresh;
 		}
@@ -602,6 +617,9 @@ export async function narrate(
 			// One read without the key, so a lower cap, a price changed or a key
 			// taken out stops the buying at the next paragraph, not the next scene.
 			const live = await voiceView(db, userId);
+			if (live.profileId !== ready.profileId) {
+				return end('changed', { message: CONNECTION_CHANGED_MESSAGE });
+			}
 			if (!live.connected) {
 				return end('unavailable', {
 					message: !live.provider
@@ -630,6 +648,7 @@ export async function narrate(
 					{
 						userId,
 						sceneId,
+						profileId: ready.profileId,
 						provider: ready.provider,
 						connection: ready.connection,
 						voiceId: ready.voice.voiceId,
