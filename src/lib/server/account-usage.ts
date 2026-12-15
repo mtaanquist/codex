@@ -27,8 +27,8 @@ type UsageListRow = {
 	// What the request was for: the Assistant role, or 'embeddings'.
 	role: string;
 	model: string;
-	// The connection the request went through: its profile's name, else the
-	// provider an older row recorded; null when neither is known.
+	// The Assistant connection the request went through: its profile's name,
+	// else the provider an older row recorded; null when neither is known.
 	connection: string | null;
 	promptTokens: number | null;
 	completionTokens: number | null;
@@ -89,7 +89,8 @@ function priced(
 			id: row.id,
 			role: row.role,
 			model: row.model,
-			connection: row.profileName ?? row.provider,
+			// shortcut: embeddings rows name no connection until embeddings use a profile.
+			connection: row.role === 'embeddings' ? null : (row.profileName ?? row.provider),
 			promptTokens: row.promptTokens,
 			completionTokens: row.completionTokens,
 			estimated: row.estimated,
