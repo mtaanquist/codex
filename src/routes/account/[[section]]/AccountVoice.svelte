@@ -7,7 +7,13 @@
 	import { withQuery } from '#lib/href';
 	import { ownAction } from '#lib/autosave-form';
 	import { formatNumber, pluralSuffix, spentPhrase } from '#lib/format';
-	import { onConnectionChange, savedForm, statusOf, type LeaveState } from '#lib/saved-form.svelte';
+	import {
+		holdsConnection,
+		onConnectionChange,
+		savedForm,
+		statusOf,
+		type LeaveState
+	} from '#lib/saved-form.svelte';
 	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
@@ -49,6 +55,9 @@
 		!!data.voice.voice && !voices.some((voice) => voice.id === data.voice.voice?.id)
 	);
 
+	// The whole form goes with the device voice, so any unsaved edit holds a
+	// pick of another connection (see holdsConnection).
+	holdsConnection('narration', 'Voice', voiceSave, true);
 	onConnectionChange(
 		() => data.voice.profileId ?? '',
 		() => {
@@ -88,7 +97,9 @@
 	// What leaving would lose (see leaveGuard, which the page runs over every
 	// section).
 	export function leaveState(): LeaveState {
-		return { unsaved: voiceSave.dirty, saving: voiceSave.saving };
+		// The form is not shown on the device voice (switched in another tab):
+		// nothing there is left to lose.
+		return { unsaved: voiceSave.dirty && !!data.voice.profileId, saving: voiceSave.saving };
 	}
 </script>
 

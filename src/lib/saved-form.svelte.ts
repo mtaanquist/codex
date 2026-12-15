@@ -2,7 +2,7 @@ import { page } from '$app/state';
 import type { ActionResult, SubmitFunction } from '$app/forms';
 import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 import { askConfirm } from '#lib/confirm.svelte';
-import { tick, untrack } from 'svelte';
+import { onDestroy, tick, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { PRESS_TIME_LIMIT_MS, reloadKeepingTyped, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
 import { editedNames, keepEdited } from '#lib/edited-fields';
@@ -171,6 +171,10 @@ export function savedForm(opts: {
 		get dirty() {
 			return edited.size > 0;
 		},
+		// Holds edits that a change of connection would drop (see bound).
+		get boundDirty() {
+			return !!opts.bound && [...edited].some(opts.bound.names);
+		},
 		get saving() {
 			return saving;
 		},
@@ -277,6 +281,39 @@ export function statusOf(saved: SavedForm, error: Said, success: Said, answer: S
 	return { error: error || null, success: answer || (saved.dirty ? null : success) || null };
 }
 
+// The forms on the page whose unsaved edits a change of each use's
+// connection would drop, so a pick on any picker of the page (the hidden
+// sections stay mounted) waits for them, as main's heldBy did (#2607).
+type Holder = { type: string; title: string; holds: () => 'saving' | 'unsaved' | null };
+let holders: Holder[] = [];
+
+// Registers, for the component's life, a form a change of `type`'s connection
+// would take edits from. `all`: any unsaved edit counts (a form that goes
+// away with the connection), not only the bound ones.
+export function holdsConnection(type: string, title: string, saved: SavedForm, all = false) {
+	const holder: Holder = {
+		type,
+		title,
+		holds: () =>
+			saved.saving ? 'saving' : (all ? saved.dirty : saved.boundDirty) ? 'unsaved' : null
+	};
+	holders.push(holder);
+	onDestroy(() => (holders = holders.filter((h) => h !== holder)));
+}
+
+// Why a pick of another connection for `type` waits, or null.
+export function connectionHeld(type: string): string | null {
+	for (const holder of holders.filter((h) => h.type === type)) {
+		const holds = holder.holds();
+		if (holds === 'saving')
+			return `Wait for the save under ${holder.title} to finish, then pick again.`;
+		if (holds === 'unsaved') {
+			return `Save or discard your changes under ${holder.title} first, then pick again.`;
+		}
+	}
+	return null;
+}
+
 // "The stored connection changed" is one event on the page, however the
 // page learnt of it: another form's save, a 409 and its reload, a change
 // made here, the reload after indexing.
@@ -288,6 +325,17 @@ export function onConnectionChange(connection: () => string, run: () => void) {
 		last = now;
 		untrack(run);
 	});
+}
+
+// Forms outside savedForm whose typed text leaving the section would lose
+// (Add a connection: a base URL and key), for the page's leave guard.
+const typedForms = new SvelteSet<object>();
+export function markTyped(form: object, typed: boolean) {
+	if (typed) typedForms.add(form);
+	else typedForms.delete(form);
+}
+export function typedElsewhere(): boolean {
+	return typedForms.size > 0;
 }
 
 // What a section holds that leaving would lose.

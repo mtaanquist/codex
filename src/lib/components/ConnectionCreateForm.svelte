@@ -2,6 +2,7 @@
 	import type { SubmitFunction } from '$app/forms';
 	import { enhance } from '#lib/enhance';
 	import { ownAction } from '#lib/autosave-form';
+	import { markTyped } from '#lib/saved-form.svelte';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
 	import FormStatus from './FormStatus.svelte';
 
@@ -45,6 +46,16 @@
 	});
 	let error = $state<string | null>(null);
 	let busy = $state(false);
+	// A base URL or key typed and not added yet: leaving the section asks.
+	let typed = $state(false);
+	const me = {};
+	$effect(() => {
+		markTyped(me, typed);
+		return () => markTyped(me, false);
+	});
+	const onTyped = (event: Event & { currentTarget: HTMLInputElement }) => {
+		if (event.currentTarget.value) typed = true;
+	};
 
 	const submit: SubmitFunction = async ({ cancel }) => {
 		if (busy) return cancel();
@@ -62,6 +73,7 @@
 			}
 			await update({ reset: false });
 			if (result.type === 'success' && result.data?.created) {
+				typed = false;
 				oncreated?.(String(result.data.created));
 			}
 		};
@@ -106,6 +118,7 @@
 				class="input"
 				type="url"
 				placeholder="http://localhost:11434/v1"
+				oninput={onTyped}
 			/>
 		</div>
 	{/if}
@@ -120,6 +133,7 @@
 				placeholder={chosen?.keyHint ?? ''}
 				required={secretsAvailable && !!chosen?.keyRequired}
 				disabled={!secretsAvailable}
+				oninput={onTyped}
 			/>
 			{#if !secretsAvailable}
 				<p class="field-hint">

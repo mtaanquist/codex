@@ -33,13 +33,20 @@ changes you have not saved, you are asked first.
 - Saving only sends the settings you changed, so a page left open in another
   tab never puts back an older setting you did not touch there. If you change
   the same setting in two tabs, the one saved last is kept.
+- To pick another connection on the page while a form holds changes kept for
+  the connection in use, save or discard them first; the page says which
+  form, and the pick waits.
 - If another connection was put in use somewhere else (in another tab, for
-  example), your save is not made. The page then shows the settings as they
-  are saved now and says so; check them and make your change again.
+  example), the changes kept for the connection are not saved: model picks,
+  Tune settings, extra request settings, Tools offered, web search and how
+  long repeated text is kept ready (on Voice, the voice, model and format).
+  The spend cap, warning and lookups are still saved. The page then shows the
+  settings as they are saved now and says which changes were not saved; check
+  them and make your change again.
 - If the page learns of such a change some other way, for example when you
-  save another part of the page, unsaved model picks and extra settings (or,
-  under Embeddings, the model) are put back to what is saved, and a note says
-  so. Other changes you have not saved stay.
+  save another part of the page, those unsaved changes (or, under Embeddings,
+  the model) are put back to what is saved, and a note says so. Other changes
+  you have not saved stay.
 - If a setting you changed is no longer on the page, for example a model that
   another tab took off every role, your change to it is dropped and a note
   says so.

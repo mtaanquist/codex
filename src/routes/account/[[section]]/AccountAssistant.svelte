@@ -7,6 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { ownAction, reloadKeepingTyped } from '#lib/autosave-form';
 	import {
+		holdsConnection,
 		onConnectionChange,
 		savedForm,
 		statusOf,
@@ -216,6 +217,9 @@
 		bound: { names: (name) => roleIds.has(name.split('-')[0]), note: ASSISTANT_MOVED },
 		onCleared: () => (tuneEdits = {})
 	});
+	// A pick of another connection waits for these (see holdsConnection).
+	holdsConnection('assistant', 'Assistant: Connection', endpointSave);
+	holdsConnection('assistant', 'Assistant: Models per role', modelsSave);
 	// Another connection in use: what was typed for the one before goes.
 	onConnectionChange(
 		() => data.assistant.profileId ?? '',
@@ -290,6 +294,7 @@
 	};
 	const connectionHref = (id: string) =>
 		withQuery(resolve('/account/[[section]]', { section: 'connections' }), { connection: id });
+	holdsConnection('embeddings', 'Assistant: Embeddings', embeddingsSave);
 	onConnectionChange(
 		() => data.embeddings.profileId ?? '',
 		() => embeddingsSave.dropBound()

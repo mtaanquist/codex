@@ -3,6 +3,7 @@
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, ownAction } from '#lib/autosave-form';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
+	import { connectionHeld } from '#lib/saved-form.svelte';
 	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
 	import FormStatus from './FormStatus.svelte';
 
@@ -35,8 +36,9 @@
 		// Offers running on no profile, under this label ("The device voice"),
 		// once there is a profile to pick.
 		noneLabel?: string;
-		// Whether a profile added here becomes the one in use. One added while
-		// none is in use always does.
+		// Whether a profile added here becomes the one in use. The first one of
+		// the type always does; a later one added while none is in use (the
+		// writer chose none) does not, unless this is set (#2608).
 		useNew?: boolean;
 		// Asked before a pick is saved, or a connection added in use; false
 		// puts the select back or leaves the form as it is. first: none is in
@@ -48,11 +50,22 @@
 	const options = $derived(connections.filter((c) => c.type === type));
 	const current = $derived(options.find((c) => c.inUse)?.id ?? '');
 	let adding = $state(false);
-	const confirmUse = $derived(confirmPick && (() => confirmPick(!current)));
+	// Why a change of connection waits: a form on the page holds edits it
+	// would drop, or is saving (see holdsConnection).
+	let held = $state<string | null>(null);
+	function holds(): boolean {
+		held = connectionHeld(type);
+		return held !== null;
+	}
+	const confirmUse = async () => !holds() && (!confirmPick || (await confirmPick(!current)));
 	let asking = false;
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
 		const form = event.currentTarget;
 		const select = event.target as HTMLSelectElement;
+		if (holds()) {
+			select.value = current;
+			return;
+		}
 		if (confirmPick) {
 			// A change made while the question is open is not asked about again:
 			// the answer goes for the pick showing when it is given.
@@ -79,6 +92,7 @@
 <div class="connection-picker">
 	{#if options.length === 0}
 		<p class="field-hint">Add a connection to a model service to use here.</p>
+		<FormStatus error={held} success={null} />
 		<ConnectionCreateForm {type} {providers} {secretsAvailable} use {confirmUse} />
 	{:else}
 		<form
@@ -100,7 +114,7 @@
 						{/each}
 					</select>
 					<FormStatus
-						error={status?.message && !landed ? String(status.message) : null}
+						error={held ?? (status?.message && !landed ? String(status.message) : null)}
 						success={landed && (status?.saved || status?.message)
 							? String(status?.message ?? 'Saved.')
 							: null}
@@ -113,7 +127,7 @@
 				{type}
 				{providers}
 				{secretsAvailable}
-				use={useNew || !current}
+				use={useNew}
 				{confirmUse}
 				taken={options.map((c) => c.name)}
 				oncreated={() => (adding = false)}

@@ -17,7 +17,7 @@
 	import AccountAssistant from './AccountAssistant.svelte';
 	import AccountVoice from './AccountVoice.svelte';
 	import AccountConnections from './AccountConnections.svelte';
-	import { leaveGuard } from '#lib/saved-form.svelte';
+	import { leaveGuard, typedElsewhere } from '#lib/saved-form.svelte';
 	import AccountDisplay from './AccountDisplay.svelte';
 	import AccountEditor from './AccountEditor.svelte';
 	import AccountNotifications from './AccountNotifications.svelte';
@@ -43,7 +43,7 @@
 		() => {
 			const held = [assistant?.leaveState(), voice?.leaveState(), connections?.leaveState()];
 			return {
-				unsaved: held.some((state) => state?.unsaved),
+				unsaved: held.some((state) => state?.unsaved) || typedElsewhere(),
 				saving: held.some((state) => state?.saving)
 			};
 		},

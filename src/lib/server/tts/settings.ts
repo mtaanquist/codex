@@ -277,6 +277,8 @@ const DEVICE_VOICE = 'device';
 
 const CONNECTION_CHANGED =
 	'Not saved, because the voice connection was changed somewhere else, such as in another tab. Check the settings and make your change again.';
+const CONNECTION_CHANGED_CAP_SAVED =
+	'Your voice, model and format changes were not saved, because the voice connection was changed somewhere else, such as in another tab. Your spend cap was saved. Check the settings and make your change again.';
 const NOT_TESTED =
 	'Not tested, because the voice connection was changed somewhere else, such as in another tab. Check the settings and try again.';
 const NO_CONNECTION = 'Pick a voice connection first.';
@@ -310,19 +312,15 @@ export async function saveVoiceSettings(
 		const provider = normaliseSpeechProviderId(row?.provider);
 		const preset = provider ? speechPreset(provider) : null;
 		const picks: VoicePicks = { ...(profileId ? existing.byProfile[profileId] : {}) };
-		const picked =
+		let picked =
 			input.voiceId !== undefined || input.model !== undefined || input.format !== undefined;
-		// The cap is the account's, so only the picks are held to the profile shown.
-		if (
-			picked &&
-			input.shownProfileId !== undefined &&
-			input.shownProfileId !== (profileId ?? '')
-		) {
-			return {
-				ok: false,
-				stale: true,
-				reason: CONNECTION_CHANGED
-			};
+		// The cap is the account's, so only the picks are held to the profile
+		// shown: they are refused, and the cap is still saved (as the Assistant's).
+		const stale =
+			picked && input.shownProfileId !== undefined && input.shownProfileId !== (profileId ?? '');
+		if (stale) {
+			picked = false;
+			input = { ...input, voiceId: undefined, model: undefined, format: undefined };
 		}
 		if (picked && !profileId) return { ok: false, reason: NO_CONNECTION };
 		if (picked && !preset) return { ok: false, reason: UNKNOWN_SERVICE };
@@ -380,7 +378,13 @@ export async function saveVoiceSettings(
 			.update(users)
 			.set({ voiceConfig: sql`${JSON.stringify(next)}::jsonb` })
 			.where(eq(users.id, userId));
-		return { ok: true };
+		if (!stale) return { ok: true };
+		const capSaved = next.spendCapUsd !== asObject(row?.voiceConfig).spendCapUsd;
+		return {
+			ok: false,
+			stale: true,
+			reason: capSaved ? CONNECTION_CHANGED_CAP_SAVED : CONNECTION_CHANGED
+		};
 	});
 }
 

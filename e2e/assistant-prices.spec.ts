@@ -369,6 +369,38 @@ test('switching to an embeddings connection on another server asks first, and sw
 	await expect(row.locator('.list-sub')).not.toContainText('another embeddings model or server');
 });
 
+// #2607: picking another connection on the page waits while a form holds
+// changes kept for the connection in use, so they are not dropped.
+test('a connection pick waits for unsaved connection settings on the page', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 select 'assistant', id, 'Second e2e', 'custom', 'http://second.local/v1' from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	const pick = page.locator('#assistant-endpoint').getByLabel('Connection', { exact: true });
+	const extras = page
+		.locator('#assistant-endpoint')
+		.getByLabel('Extra request settings', { exact: true });
+	await extras.fill('{"top_p":0.9}');
+	await pick.selectOption({ label: 'Second e2e' });
+	await expect(page.locator('#assistant-endpoint')).toContainText(
+		'Save or discard your changes under Assistant: Connection first, then pick again.'
+	);
+	await expect(pick.locator('option:checked')).toHaveText('Assistant - e2e');
+	await expect(extras).toHaveValue('{"top_p":0.9}');
+
+	// Once they are saved, the pick goes through.
+	expect((await save(page, '#assistant-endpoint')).status()).toBe(200);
+	const switched = page.waitForResponse(/\?\/useConnection$/);
+	await pick.selectOption({ label: 'Second e2e' });
+	expect((await switched).status()).toBe(200);
+	await expect(pick.locator('option:checked')).toHaveText('Second e2e');
+});
+
 // #2594: a pick changed again while the question is open is the one the
 // answer goes for.
 test('the embeddings pick showing when the question is answered is the one used', async ({
