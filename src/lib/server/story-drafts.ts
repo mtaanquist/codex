@@ -21,9 +21,8 @@ import {
 	storyDrafts
 } from './db/schema.ts';
 import type { ActionFailure } from './action-result.ts';
-import { recordRevision } from './revisions.ts';
+import { recordRevision, writeSceneText } from './revisions.ts';
 import { advisoryLock, lockStoryScenes } from './row-locks.ts';
-import { remapMarkerAnchors } from './markers.ts';
 import { uniqueSlug } from './slugs.ts';
 import { isSerializationFailure, isUniqueViolation } from './db-errors.ts';
 import { copiedSummaryStamp, summaryIsCurrent } from './summary-currency.ts';
@@ -506,12 +505,7 @@ export async function restoreDraftScene(
 				await recordRevision(tx, 'scene', target.id, target.bodyMd, 'checkpoint', {
 					label: before
 				});
-				await tx
-					.update(scenes)
-					.set({ bodyMd: savedBody, wordCount: wordCount(savedBody) })
-					.where(eq(scenes.id, target.id));
-				await remapMarkerAnchors(tx, target.id, target.bodyMd, savedBody);
-				await recordRevision(tx, 'scene', target.id, savedBody, 'restore', { label });
+				await writeSceneText(tx, target.id, target.bodyMd, savedBody, 'restore', label);
 			}
 			return { ok: true as const, sceneId: target.id, created: false };
 		}

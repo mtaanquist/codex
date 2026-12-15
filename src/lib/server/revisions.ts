@@ -148,6 +148,25 @@ export async function recordRevision(
 	});
 }
 
+// A scene text change made outside the editor (a review accept, a restore),
+// under the caller's row lock; `before` is the body read under that lock. The
+// autosave and find and replace write their own way (save order, exact anchors).
+export async function writeSceneText(
+	tx: Database,
+	sceneId: string,
+	before: string,
+	after: string,
+	reason: Exclude<RevisionReason, 'autosave'>,
+	label?: string
+): Promise<{ recorded: boolean; id?: string }> {
+	await tx
+		.update(scenes)
+		.set({ bodyMd: after, wordCount: wordCount(after) })
+		.where(eq(scenes.id, sceneId));
+	await remapMarkerAnchors(tx, sceneId, before, after);
+	return await recordRevision(tx, 'scene', sceneId, after, reason, { label });
+}
+
 export function isSnapshotType(type: RevisionEntityType): type is EntityType {
 	return type === 'character' || type === 'place' || type === 'lore_entry';
 }
@@ -589,12 +608,7 @@ export async function restoreRevision(
 			// Already this text: writing it again would only mark the scene's
 			// summary out of date and pay for the same summary twice.
 			if (current.bodyMd === revision.bodyMd) return { ok: true as const };
-			await tx
-				.update(scenes)
-				.set({ bodyMd: revision.bodyMd, wordCount: wordCount(revision.bodyMd) })
-				.where(eq(scenes.id, entityId));
-			await remapMarkerAnchors(tx, entityId, current.bodyMd, revision.bodyMd);
-			await recordRevision(tx, entityType, entityId, revision.bodyMd, 'restore');
+			await writeSceneText(tx, entityId, current.bodyMd, revision.bodyMd, 'restore');
 			return { ok: true as const };
 		});
 	}
