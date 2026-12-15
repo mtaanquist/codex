@@ -21,17 +21,15 @@
 	import {
 		entityFields,
 		entityFieldsText,
-		holdEdits,
-		keptFields,
 		halfFilledDetails,
 		savedCategory,
 		shownDetails,
-		type EntityFields,
-		type HeldEdits
+		type EntityFields
 	} from '#lib/record-fields';
+	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
-	import type { NotSent, SaveStatus } from '#lib/autosave';
+	import type { SaveStatus } from '#lib/autosave';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
 	import { renderReplyMarkdown } from '#lib/markdown';
@@ -295,11 +293,11 @@
 		}
 		// The server would apply it to the other window's version while the
 		// writer has not chosen yet (the button is disabled then).
-		if (conflict) return;
+		if (flow.conflict) return;
 		// This editor's saves land first, then wait until the accept is done.
 		await autosave.flush();
 		// That save may itself have found the entry changed elsewhere.
-		if (conflict) return;
+		if (flow.conflict) return;
 		const done = acceptSuggestion(s);
 		accepting = done;
 		try {
@@ -369,13 +367,16 @@
 	// The category's colour tints the badge when no override is set.
 	const categoryColor = $derived(categories.find((c) => c.id === categoryValue)?.color ?? null);
 
-	// The stored entry, when a save was refused because it changed elsewhere.
-	let conflict = $state<EntityFields | null>(null);
-	// Set when edits typed since a refusal could not be sent (offline).
-	let notSent = $state<NotSent>(false);
-	// The writer's own version, held after they loaded the newer one (see
-	// holdEdits).
-	let kept = $state<HeldEdits<EntityFields> | null>(null);
+	const flow = new RecordConflict<EntityFields>(() => ({
+		saver,
+		autosave,
+		shown: () => (view ? editorFields(view.state.doc.toString()) : null),
+		show,
+		// A rename made elsewhere is not the writer's to spread.
+		adopting: (fields, on) => {
+			if (on === 'load' || fields.name !== name.trim()) renameFrom = fields.name;
+		}
+	}));
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<EntityFields>({
 		url: `/api/${ENDPOINT}/${entity.id}`,
@@ -389,7 +390,7 @@
 			storyNotesMd: storyNotesMd ?? ''
 		}),
 		text: entityFieldsText,
-		onConflict: (stored) => (conflict = stored)
+		onConflict: (stored) => (flow.conflict = stored)
 	});
 
 	// The entry and its gallery save on separate queues but share the page's
@@ -399,7 +400,7 @@
 	const autosave = createAutosave({
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
-		held: () => conflict !== null,
+		held: () => flow.conflict !== null,
 		onStatus: (status) => {
 			entryStatus = status;
 			onStatus(worstSaveStatus(entryStatus, galleryStatus));
@@ -416,7 +417,7 @@
 		onSettled: () => void checkRename()
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving(noun, () => (conflict ? 'conflict' : kept ? 'kept' : null), autosave);
+	guardConflictLeaving(noun, flow.holding, autosave);
 
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {
@@ -593,64 +594,6 @@
 			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
 	}
 
-	let settling = false;
-	async function loadNewer() {
-		if (!view || !conflict || settling) return;
-		settling = true;
-		try {
-			// Edits typed since the refusal go out first: refused, the server
-			// keeps them with this window's other refused versions (shown in
-			// History). If they could not be sent, nothing is loaded.
-			const delivered = await autosave.settle();
-			// No conflict left: those edits were taken, so nothing loads.
-			if (!view || !conflict) {
-				notSent = false;
-				return;
-			}
-			notSent = delivered ? false : autosave.notSentReason();
-			if (!delivered) return;
-			// A second load keeps the writer's own version, not the newer one
-			// shown since.
-			kept = holdEdits(kept, editorFields(view.state.doc.toString()), saver.base());
-			const stored = conflict;
-			saver.adopt(stored);
-			// A rename made elsewhere is not the writer's to spread.
-			renameFrom = stored.name;
-			show(stored);
-			// What is shown now is what the server holds: nothing to save.
-			autosave.discard();
-		} finally {
-			settling = false;
-		}
-	}
-
-	function keepMine() {
-		if (!conflict) return;
-		notSent = false;
-		// A field not changed here is not the writer's to keep: the other
-		// window's stands, so a change made there is not undone.
-		if (view) {
-			const fields = keptFields(editorFields(view.state.doc.toString()), saver.base(), conflict);
-			// A rename made elsewhere is not the writer's to spread.
-			if (fields.name !== name.trim()) renameFrom = fields.name;
-			show(fields);
-		}
-		saver.keepMine(conflict);
-		scheduleSave();
-		void autosave.flush();
-	}
-
-	// The held version replaces the newer one, which stays in History. Only
-	// the fields changed in this window go back; the rest stay as shown.
-	function putBack() {
-		if (!kept || !view) return;
-		show(keptFields(kept.mine, kept.base, editorFields(view.state.doc.toString())));
-		kept = null;
-		saver.keepMine();
-		scheduleSave();
-		void autosave.flush();
-	}
-
 	// The full set of editable fields, shared by the debounced save and the
 	// page-hide flush so both write the same shape.
 	function savePayload(bodyMd: string): Record<string, unknown> {
@@ -715,10 +658,15 @@
 <svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={warnBeforeUnload} />
 
 <div class="detail">
-	{#if conflict}
-		<ConflictBanner {noun} onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} />
-	{:else if kept}
-		<ConflictBanner {noun} onPutBack={putBack} onDismiss={() => (kept = null)} />
+	{#if flow.conflict}
+		<ConflictBanner
+			{noun}
+			onLoadNewer={flow.loadNewer}
+			onKeepMine={flow.keepMine}
+			notSent={flow.notSent}
+		/>
+	{:else if flow.kept}
+		<ConflictBanner {noun} onPutBack={flow.putBack} onDismiss={() => (flow.kept = null)} />
 	{/if}
 	<div class="detail-head">
 		<EntityBadgePicker
@@ -806,7 +754,7 @@
 		<div class="assist-suggestions">
 			<div class="section-label">Assistant suggestions</div>
 			<p class="field-hint">
-				{#if conflict}
+				{#if flow.conflict}
 					Choose a version in the notice above before you accept a suggestion.
 				{:else}
 					Drawn from where this entry appears in your prose. Accept to add it.
@@ -820,7 +768,7 @@
 						<button
 							class="btn btn-primary btn-sm"
 							type="button"
-							disabled={conflict !== null}
+							disabled={flow.conflict !== null}
 							onclick={() => decideSuggestion(s, 'accept')}
 						>
 							Accept
