@@ -162,9 +162,11 @@ async function forgetPendingRemaps(db: Database, sceneId: string, ids: string[])
 
 // Maps every anchored marker through an old-to-new comparison for a body rewrite that
 // is not the Write editor's (review save, accepted suggestion, restore), inside the
-// transaction that writes the body. A marker whose words are gone loses its anchor. The
-// comparison runs under SAVE_DIFF_BUDGET; a marker past it is detached for now and queued
-// in marker_remaps for remapPendingMarkers. `except`: markers the caller anchors itself.
+// transaction that writes the body. A marker whose words are gone loses its anchor rather
+// than point at whatever sits at its old offsets; \r\n counts as one character, as in the
+// editor. The comparison runs under SAVE_DIFF_BUDGET; a marker past it is detached for
+// now and queued in marker_remaps for remapPendingMarkers. `except`: markers the caller
+// anchors itself.
 export async function remapMarkerAnchors(
 	db: Database,
 	sceneId: string,

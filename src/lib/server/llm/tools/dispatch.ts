@@ -91,8 +91,8 @@ import { findTool } from './registry.ts';
 
 // Executes one tool call in an owner-scoped universe context: reads reach every story in
 // the universe, writes stage a suggestion or comment on the loaded scene's own story,
-// never authored content. Every handler is scoped to the context's universe and user, so
-// an invented id reaches nothing.
+// never authored content (never a fixed ctx.storyId, undefined on the universe surface).
+// Every handler is scoped to the context's universe and user, so an invented id reaches nothing.
 
 export type ToolScope = {
 	// Targets for the scoped tools (reply_in_thread, update_suggestion), fixed
@@ -325,7 +325,8 @@ export async function dispatchToolCall(
 		const { external } = ctx;
 		if (!external || tool.kind !== 'write') return await runTool(ctx, call.name, args);
 		// One writer's staging calls run one at a time, waiting in memory (no connection held);
-		// the advisory lock inside is the same rule kept by the database. Lock and transaction
+		// the advisory lock inside is the same rule kept by the database, taken first so it
+		// orders nothing against the handlers' locks. Lock and transaction
 		// timeouts make a stuck call give up and ask to try again (the pool survives the
 		// session ending, see createPool).
 		const lockMs = Number(external.timeouts?.lockMs ?? STAGING_LOCK_TIMEOUT_MS);

@@ -143,7 +143,8 @@ export async function prepareReviewReply(
 	const asked = thread.comments.filter((c) => c.isOwner).at(-1);
 
 	// New edits may be staged when the writer's comment asks (a guest's does not count),
-	// not when someone else wrote after it, and not twice for the same question on a retry.
+	// not when someone else wrote after it (so a guest's words are never the newest in the
+	// prompt), and not twice for the same question on a retry.
 	const staged = await editsStagedSinceAnswer(db, threadId);
 	const askedAt = asked ? thread.comments.indexOf(asked) : -1;
 	const guestAfter = thread.comments

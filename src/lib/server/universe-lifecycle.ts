@@ -145,7 +145,8 @@ export async function purgeUniverse(
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
 		// The account row before the universe row, the order every storage path and the
-		// account purge take, so none deadlock; a restore either finished first or waits.
+		// account purge take, so none deadlock (the owner's row is locked even with no images to
+		// keep that order); a restore either finished first or waits.
 		const [owner] = await tx
 			.select({ id: universes.ownerId })
 			.from(universes)

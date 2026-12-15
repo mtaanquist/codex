@@ -4,7 +4,8 @@ import { timeLimited } from '#lib/submit-time-limit';
 // SvelteKit's enhance, but a result stays on the page that submitted it: kit 3 goes to
 // the action's URL, and a `?/action` drops the page's own query (?scene=, ?entity=).
 // Redirects are still followed; `navigate: true` to update() opts back in. update() also
-// hands focus back to the editor kit's applyAction took it from (#1356).
+// hands focus back to the editor kit's applyAction took it from, or the keys typed next
+// would be dropped (#1356).
 export function enhance<
 	Success extends Record<string, unknown> | undefined,
 	Failure extends Record<string, unknown> | undefined

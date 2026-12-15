@@ -145,6 +145,9 @@ const CONTEXT_NUDGE =
 // Prompt tokens per image: Claude's cap (about 4,800 for a 2560 px edge), an estimate
 // for the other hosted presets, and uncapped on a custom endpoint, where a local model
 // may not scale images down. An image of unknown size counts as a 2560 px square.
+// Not the worst rate for all: that would stop the context guard early on models that bill less.
+// shortcut: undercounts hosted models that price images high (e.g. ~25k tokens for a large
+// image); upgrade with per-model image pricing.
 const MAX_IMAGE_TOKENS = 4_800;
 
 export function imageTokens(image: ImagePart, uncapped: boolean): number {
@@ -608,7 +611,8 @@ const WEB_SEARCH_ROLES: readonly AssistantRole[] = ['reviewer', 'chat'];
 // Whether the provider's own web search may run this turn: the account opted in, the
 // provider searches itself, the role is worth the wait, and the universe is an
 // established published setting (an invented world has nothing to look up). A review
-// pass with fact queries may search in any universe the user owns (#2274).
+// pass with fact queries may search in any universe the user owns (#2274). The scope
+// loaders check ownership, so a universe the user does not own answers false.
 export async function webSearchAllowed(
 	db: Database,
 	config: ResolvedConfig,

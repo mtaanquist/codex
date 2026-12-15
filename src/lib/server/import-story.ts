@@ -281,7 +281,8 @@ export async function runImport(
 		// The story row goes in inside the transaction, so a failed import leaves no shell; a
 		// concurrent create taking the picked slug gets one retry with a fresh pick. The quota
 		// lock is taken last (other tabs wait for the commit, not the whole import), and the
-		// picked slug is set after it, the order a create takes them in.
+		// picked slug is set after it, the order a create takes them in, since a create holding
+		// the quota lock may be waiting on the same slug.
 		// Labels from a Codex export: genres, warnings and fandoms this site's
 		// lists do not have are left off and reported.
 		const listed = async (kind: ListKind, names: string[], noun: string) => {

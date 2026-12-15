@@ -149,7 +149,8 @@
 		autosubmitForm(event);
 	}
 	// A refresh that changes the warning list drops unsaved limit changes picked against
-	// the old list, and the selects go back to what is stored, with a note. Changes the save
+	// the old list (a later save would post whatever the rebuilt select shows as the change),
+	// and the selects go back to what is stored, with a note. Changes the save
 	// in flight carries are left to it (listMoved), as are those of an outdated save whose
 	// own refresh this is (settling).
 	const settling: Map<string, number>[] = [];

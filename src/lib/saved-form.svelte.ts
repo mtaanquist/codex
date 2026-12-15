@@ -31,7 +31,8 @@ const FIELDS_GONE =
 
 // A form saved with its Save button (#2031-#2033: saving on every change kept landing
 // changes under the wrong provider). It posts only the fields edited since the last
-// load or save, plus `always`, one save at a time.
+// load or save, plus `always` (the connection it was shown with), one save at a time with
+// nothing queued.
 // - Saved: the edits are done with and the page data reloads.
 // - 409 (the stored connection changed): the form is rebuilt from what is stored.
 // - Refused otherwise: the edits stay, with the server's message.

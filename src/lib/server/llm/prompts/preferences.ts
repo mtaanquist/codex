@@ -151,7 +151,8 @@ const NOTES_INTRO = {
 // The writer's own habit notes, for review, the pattern pass or the chat frame. Runs of
 // three or more hyphens (dash lookalikes included, invisible characters between them
 // dropped) are spaced out ("- - -"), so nothing in the notes can forge the "---" fence
-// that wraps them. The stored notes keep what was typed.
+// that wraps them; the length is kept so a note about scene breaks still reads. The
+// stored notes keep what was typed.
 const DASH_LOOKALIKES =
 	/[\p{Pd}\u2212\u23AF\u2500\u2501\u2504\u2505\u2508\u2509\u254C\u254D\u2796\u02D7\u207B\u208B]/gu;
 // Format characters, combining marks, and the blank fillers (Hangul fillers,

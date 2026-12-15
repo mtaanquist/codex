@@ -25,7 +25,8 @@ const historyTarget = (table: Table) =>
  * A slug for a new universe or story, unique among the owner's live rows: the name
  * slugified, with -2, -3, ... when taken. Slugs a rename left stay reserved in
  * slug_history so old links never open another work (selfId may take its own back).
- * current is kept if still free. The unique index is the real guard.
+ * current is kept if still free, so a rename to the same base does not drop to a lower
+ * suffix that came free since. The unique index is the real guard.
  */
 export async function uniqueSlug(
 	db: Database | Tx,

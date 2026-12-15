@@ -2024,7 +2024,8 @@ export async function getOwnNote(
 // Revises the replacement of the Assistant's (or an app's) own pending suggestion; the
 // anchored range stays. Like a new suggestion it must change something and not repeat
 // another pending edit. afterWriter (an app): the writer must have written last in the
-// discussion since the last revision, and one revision uses that turn up. The row is
+// discussion since the last revision, and one revision uses that turn up (a second would
+// refuse the accept of what the writer just read, and a looping app could repeat it). The row is
 // locked, so an accept under way sees the revision (and is refused) or lands first.
 // forCommentId: the writer comment answered; one revision per comment, so a retry
 // cannot reword again.
@@ -2163,6 +2164,7 @@ async function suggestionActor(
 // the current text and applies the replacement (or the owner's own wording, override),
 // recording a revision; a passage edited since can only be rejected. seen: the stamp of
 // the replacement the writer was shown; an accept is refused once it was revised since.
+// Every accept a writer makes on a page carries seen; the page's action insists on it.
 export async function decideSuggestion(
 	db: Database,
 	userId: string,
@@ -2904,8 +2906,9 @@ export async function reviewSeenCutoff(db: Database): Promise<string> {
 // suggestions with their discussions, 'all' takes everything. Notes on deleted scenes
 // stay with them. Only what the writer could have seen goes: anything created after
 // `seenBefore`, or with a reply since, is kept (see reviewSeenCutoff). Suggestions are
-// locked before threads, each in id order, so no discussion thread appears unseen and no
-// reply lands in a thread being deleted.
+// locked before threads, each in id order (as an undo does): a first reply creates its
+// thread behind the suggestion lock, so none appears unseen, and no reply lands in a
+// thread being deleted.
 export async function clearReviews(
 	db: Database,
 	storyId: string,

@@ -9,7 +9,8 @@ import { pageIndex } from '../paging.ts';
 // Speech spend: each request is a speech_usage row priced per character at the writer's
 // price, against a monthly cap in the writer's time zone. The row is written before the
 // request under a per-account lock, so two tabs cannot both pass the last of the cap. A
-// row saved with no price set costs nothing and does not count.
+// row saved with no price set costs nothing and does not count: pricing it now would charge
+// characters read on another (perhaps free) service at this one's price.
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 

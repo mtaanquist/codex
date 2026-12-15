@@ -4,13 +4,14 @@
 //
 // - Play from stopped starts afresh; a service voice first waits for the editor's
 //   pending save (it reads the saved scene). The wait never times out, only says it is
-//   still waiting. Play while paused resumes.
+//   still waiting, so a paragraph is never asked for before its save lands. Play while
+//   paused resumes.
 // - Next and Previous move the current paragraph, keeping the play state.
 // - Stop always wins: it cancels speaking or waiting and rewinds to the first paragraph.
 // - No service voice and no browser voices: Play does nothing (noVoice); a failed lookup
 //   with browser voices reads on the device (lookupFailed).
-// - Switching between service and device voice stops at the current paragraph; during
-//   the save wait a switch to a device voice starts at once.
+// - Switching between service and device voice stops at the current paragraph (they cannot
+//   hand over midway); during the save wait a switch to a device voice starts at once.
 // - Every start, cancel and stop bumps `turn`; an event from an older turn is ignored.
 
 export type Voice = 'service' | 'device';
