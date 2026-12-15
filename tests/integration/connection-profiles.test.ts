@@ -226,12 +226,12 @@ describe('connection profiles', () => {
 		expect(view.models).toEqual({});
 	});
 
-	it("drops a Narration connection's voice picks when its server changes", async () => {
+	it("keeps a Narration connection's voice picks for its first server, not another", async () => {
 		const made = await profiles.createProfile(db, wren, {
 			type: 'narration',
 			name: 'Kokoro',
 			provider: 'openai-compatible',
-			endpoint: 'http://localhost:8880/v1',
+			endpoint: '',
 			models: { kokoro: { pricePer1kCharsUsd: 0 } }
 		});
 		if (!made.ok) throw new Error(made.reason);
@@ -240,9 +240,16 @@ describe('connection profiles', () => {
 			wren,
 			{ spendCapUsd: 3, byProfile: { [made.id]: picks, other: picks } }
 		]);
+		const stored = async () =>
+			(await pool.query('select voice_config from users where id = $1', [wren])).rows[0]
+				.voice_config;
+		await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://localhost:8880/v1' });
+		expect((await stored()).byProfile[made.id]).toEqual(picks);
+		expect((await profiles.listProfiles(db, wren))[0].models).toEqual({
+			kokoro: { pricePer1kCharsUsd: 0 }
+		});
 		await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://localhost:8880/v2' });
-		const { rows } = await pool.query('select voice_config from users where id = $1', [wren]);
-		expect(rows[0].voice_config).toEqual({ spendCapUsd: 3, byProfile: { other: picks } });
+		expect(await stored()).toEqual({ spendCapUsd: 3, byProfile: { other: picks } });
 		expect((await profiles.listProfiles(db, wren))[0].models).toEqual({});
 	});
 

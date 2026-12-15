@@ -268,6 +268,8 @@ export type SaveVoiceInput = {
 	// The profile the form was shown with ('' for none); a save made for
 	// another one than is in use is refused as stale.
 	shownProfileId?: string;
+	// Its base URL: a voice listed by the old server is not for a moved one.
+	shownEndpoint?: string;
 	signal?: AbortSignal;
 };
 
@@ -293,7 +295,8 @@ export async function saveVoiceSettings(
 			.select({
 				voiceConfig: users.voiceConfig,
 				profileId: users.narrationProfileId,
-				provider: connectionProfiles.provider
+				provider: connectionProfiles.provider,
+				endpoint: connectionProfiles.endpoint
 			})
 			.from(users)
 			.leftJoin(
@@ -315,8 +318,8 @@ export async function saveVoiceSettings(
 		// The cap is the account's, so only the picks are held to the profile shown.
 		if (
 			picked &&
-			input.shownProfileId !== undefined &&
-			input.shownProfileId !== (profileId ?? '')
+			((input.shownProfileId !== undefined && input.shownProfileId !== (profileId ?? '')) ||
+				(input.shownEndpoint !== undefined && input.shownEndpoint !== (row?.endpoint ?? '')))
 		) {
 			return {
 				ok: false,

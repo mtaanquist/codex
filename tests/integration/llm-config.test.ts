@@ -889,7 +889,9 @@ describe('models per universe and story', () => {
 		// Under another connection the chat runs on the usual model.
 		await saveAccountLlmConfig(db, userId, { provider: 'anthropic' });
 		expect((await getChat(db, userId, chat.id))?.settings).toEqual({ effort: 'high' });
-		// An effort sent there alone keeps the pick (#2614).
+		// Default there, with or without an effort, keeps the pick (#2614, #2622).
+		await setChatSettings(db, userId, chat.id, {}, null);
+		expect((await getChat(db, userId, chat.id))?.settings).toEqual({});
 		await setChatSettings(db, userId, chat.id, { effort: 'low' }, null);
 		expect((await getChat(db, userId, chat.id))?.settings).toEqual({ effort: 'low' });
 
