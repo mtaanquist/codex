@@ -352,8 +352,10 @@ export const openaiProvider: Provider = {
 	chatStream(req, conn, http, signal) {
 		return postStream(
 			http,
-			endpointUrl(conn.endpoint),
-			{ headers: headers(conn), body: requestBody(req, true), signal },
+			() => ({
+				url: endpointUrl(conn.endpoint),
+				init: { headers: headers(conn), body: requestBody(req, true), signal }
+			}),
 			parseSse
 		);
 	},

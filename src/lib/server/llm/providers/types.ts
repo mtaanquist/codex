@@ -265,16 +265,17 @@ export function truncate(text: string, max = 300): string {
 	return clean.length > max ? `${clean.slice(0, max)}...` : clean;
 }
 
-// Posts a streaming request and reads its events with parse; a transport
-// error or a non-2xx reply becomes one error event (see Provider.chatStream).
+// Posts a streaming request and reads its events with parse; a failure to
+// build or send the request, or a non-2xx reply, becomes one error event (see
+// Provider.chatStream). The request is built inside, so a throw there does too.
 export async function* postStream(
 	http: HttpRequest,
-	url: string,
-	init: Omit<HttpRequestInit, 'method'>,
+	request: () => { url: string; init: Omit<HttpRequestInit, 'method'> },
 	parse: (body: AsyncIterable<Uint8Array>) => AsyncIterable<StreamEvent>
 ): AsyncGenerator<StreamEvent> {
 	let res;
 	try {
+		const { url, init } = request();
 		res = await http(url, { method: 'POST', ...init });
 	} catch (err) {
 		yield { type: 'error', message: err instanceof Error ? err.message : 'request failed' };

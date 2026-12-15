@@ -869,8 +869,10 @@ export const anthropicProvider: Provider = {
 	chatStream(req, conn, http, signal) {
 		return postStream(
 			http,
-			`${base(conn.endpoint)}/v1/messages`,
-			{ headers: headers(conn), body: requestBody(req, true), signal },
+			() => ({
+				url: `${base(conn.endpoint)}/v1/messages`,
+				init: { headers: headers(conn), body: requestBody(req, true), signal }
+			}),
 			parseSse
 		);
 	},
