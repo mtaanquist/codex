@@ -79,7 +79,6 @@ export {
 	ensureSuggestionThread,
 	addComment,
 	setThreadResolved,
-	type ThreadView,
 	type ReviewViewer,
 	listThreads
 } from './review-threads.ts';
