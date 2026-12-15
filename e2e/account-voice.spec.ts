@@ -130,8 +130,11 @@ test('account voice: listening after a switch uses the voice of the new connecti
 	]) {
 		await pick(name, '');
 		await voice.getByLabel('Default voice').fill(voiceName);
+		// The picker's own "Saved." may still show, so wait for this save's answer.
+		const saved = page.waitForResponse((response) => response.url().includes('saveVoice'));
 		await voice.getByRole('button', { name: 'Save' }).click();
-		await expect(voice.getByRole('status')).toContainText('Saved');
+		expect((await saved).ok()).toBe(true);
+		await expect(voice.getByRole('button', { name: /^(Save|Saving\.\.\.)$/ })).toHaveText('Save');
 	}
 
 	const serviceVoice = async () => {
