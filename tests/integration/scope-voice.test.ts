@@ -377,6 +377,7 @@ describe('saving the voice for a universe and a story', () => {
 			service: { label: 'ElevenLabs', connected: false },
 			savedStale: false,
 			profileId,
+			endpoint: EL,
 			connection: 'Voice elevenlabs',
 			otherPicks: false,
 			sharedDevice: null

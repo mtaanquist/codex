@@ -89,6 +89,12 @@ describe('account config round-trip', () => {
 			toolCallBudget: 12
 		});
 		expect(JSON.stringify(view)).not.toContain('sk-secret-123');
+		// The view spreads the stored config (#2620): no field may carry a key, whatever is added later.
+		const fieldNames = (value: unknown): string[] =>
+			value && typeof value === 'object'
+				? Object.entries(value).flatMap(([name, inner]) => [name, ...fieldNames(inner)])
+				: [];
+		expect(fieldNames(view).filter((name) => /key|secret|token$/i.test(name))).toEqual(['hasKey']);
 
 		const resolved = await resolveLlmConfig(db, userId);
 		expect(resolved.gate.surfacesEnabled).toBe(true);
