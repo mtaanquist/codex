@@ -92,7 +92,10 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	});
 	if (!result.ok && 'missing' in result) {
 		if (result.inTrash)
-			error(410, 'This scene is in the trash. What was typed is kept in its History.');
+			error(
+				410,
+				'This scene, its story or its universe is in the trash. What was typed is kept in its History.'
+			);
 		error(404, 'Scene not found');
 	}
 	if (!result.ok) {
