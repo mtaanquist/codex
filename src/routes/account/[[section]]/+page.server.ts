@@ -1098,18 +1098,19 @@ export const actions: Actions = {
 	},
 	testAssistant: async ({ request, locals }) => {
 		const data = await request.formData();
-		const refused = await saveEndpointForm(locals.user!.id, data);
+		const userId = locals.user!.id;
+		const before = await accountLlmView(db, userId);
+		const refused = await saveEndpointForm(userId, data);
 		if (refused) return refused;
 		// The Assistant's own fields saved, but the test would run on a
 		// connection the writer was not shown.
 		const { profileId: shown } = shownAssistantProfile(data);
-		if (
-			shown !== undefined &&
-			shown !== ((await accountLlmView(db, locals.user!.id)).profileId ?? '')
-		) {
-			const saved = ['spendCapUsd', 'spendWarnUsd', 'toolCallLimit', 'reviewAreaLimit'].some(
-				(name) => data.has(name)
-			);
+		const after = await accountLlmView(db, userId);
+		if (shown !== undefined && shown !== (after.profileId ?? '')) {
+			// The form posts the lookup boxes as shown, so only a stored change counts.
+			const saved = (
+				['spendCapUsd', 'spendWarnUsd', 'toolCallBudget', 'reviewAreaBudget'] as const
+			).some((name) => before[name] !== after[name]);
 			return fail(409, {
 				scope: 'assistant-endpoint',
 				message: `Not tested, because the Assistant now uses another connection, picked somewhere else such as in another tab.${saved ? ' Your other changes were saved.' : ''} Check the settings and test again.`

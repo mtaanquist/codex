@@ -965,6 +965,9 @@ async function writeAccountLlmConfig(
 	if (input.spendWarnUsd !== undefined) {
 		value.spendWarnUsd = normaliseUsd(input.spendWarnUsd) ?? null;
 	}
+	// The whole map is written back from what was read under the users row
+	// lock (saveAccountLlmConfig), which any other UPDATE of the row waits for,
+	// so the other uses' entries (embeddings, merged in SQL) are not lost.
 	if (profileId && Object.keys(picks).length > 0) {
 		const byProfile = asRecord(raw.byProfile);
 		value.byProfile = {

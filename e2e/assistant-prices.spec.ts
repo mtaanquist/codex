@@ -56,7 +56,9 @@ async function seed(modelPricingManual: Record<string, unknown> = {}) {
 			   select 'assistant', id, 'Assistant - e2e', 'custom', $2, $3 from users where email = $1
 			   returning id, user_id)
 			 update users set assistant_profile_id = made.id,
-			   llm_config = jsonb_build_object('enabled', true, 'byProfile', jsonb_build_object(made.id::text, '{}'::jsonb))
+			   llm_config = jsonb_strip_nulls(jsonb_build_object('enabled', true,
+			     'embeddings', llm_config->'embeddings',
+			     'byProfile', coalesce(llm_config->'byProfile', '{}') || jsonb_build_object(made.id::text, '{}'::jsonb)))
 			 from made where users.id = made.user_id`,
 			[EMAIL, ENDPOINT, JSON.stringify(models)]
 		);
@@ -141,17 +143,19 @@ async function seedEmbeddingsUse(
 		);
 		ids.push(made.rows[0].id);
 	}
-	await pool.query(`update users set embeddings_profile_id = $2, llm_config = $3 where id = $1`, [
-		ownerId,
-		ids[0],
-		JSON.stringify({
-			enabled: true,
-			provider: 'custom',
-			endpoint: ENDPOINT,
-			embeddings: { enabled },
-			byProfile: Object.fromEntries(ids.map((id, n) => [id, { model: profiles[n].model }]))
-		})
-	]);
+	// Merged, so the Assistant's picks (seed) stay whichever ran first.
+	await pool.query(
+		`update users set embeddings_profile_id = $2,
+		   llm_config = llm_config || jsonb_build_object('enabled', true, 'embeddings', $3::jsonb,
+		     'byProfile', coalesce(llm_config->'byProfile', '{}') || $4::jsonb)
+		 where id = $1`,
+		[
+			ownerId,
+			ids[0],
+			JSON.stringify({ enabled }),
+			JSON.stringify(Object.fromEntries(ids.map((id, n) => [id, { model: profiles[n].model }])))
+		]
+	);
 	return { ownerId, ids };
 }
 

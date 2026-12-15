@@ -579,6 +579,20 @@ describe('testAssistant', () => {
 		expect(testedWith).toEqual([]);
 		// The cap is the Assistant's, whatever the connection, so it is saved.
 		expect((await stored()).spendCapUsd).toBe(4);
+		expect(result.data?.message).toContain('Your other changes were saved.');
+
+		// The lookup boxes come as shown: unchanged, they saved nothing to mention.
+		const { toolCallBudget, reviewAreaBudget } = await stored();
+		const unchanged = (await call(
+			'testAssistant',
+			endpointForm({
+				toolCallLimit: String(toolCallBudget),
+				reviewAreaLimit: String(reviewAreaBudget),
+				spendCapUsd: '4'
+			})
+		)) as Refusal;
+		expect(unchanged.status).toBe(409);
+		expect(unchanged.data?.message).not.toContain('Your other changes were saved.');
 	});
 });
 

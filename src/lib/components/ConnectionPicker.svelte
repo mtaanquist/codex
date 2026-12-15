@@ -53,14 +53,14 @@
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
 		const form = event.currentTarget;
 		const select = event.target as HTMLSelectElement;
-		const picked = select.value;
 		if (confirmPick) {
-			// A change made while the question is open is not asked about.
+			// A change made while the question is open is not asked about again:
+			// the answer goes for the pick showing when it is given.
 			if (asking) return;
 			asking = true;
 			const yes = await confirmPick(!current).finally(() => (asking = false));
-			select.value = yes ? picked : current;
-			if (!yes) return;
+			if (!yes) select.value = current;
+			if (!yes || select.value === current) return;
 		}
 		form.requestSubmit();
 	}
