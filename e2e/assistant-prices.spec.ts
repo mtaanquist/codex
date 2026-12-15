@@ -40,7 +40,8 @@ async function saveNewModel(page: Page) {
 }
 
 // One Assistant connection, a custom endpoint with no key, the given typed
-// prices and no model picks, and no usage rows.
+// prices and no model picks, and no usage rows. Embeddings start off; the
+// other uses' picks under byProfile stay.
 async function seed(modelPricingManual: Record<string, unknown> = {}) {
 	const models = Object.fromEntries(
 		Object.entries(modelPricingManual).map(([model, price]) => [model, { priceManual: price }])
@@ -56,9 +57,8 @@ async function seed(modelPricingManual: Record<string, unknown> = {}) {
 			   select 'assistant', id, 'Assistant - e2e', 'custom', $2, $3 from users where email = $1
 			   returning id, user_id)
 			 update users set assistant_profile_id = made.id,
-			   llm_config = jsonb_strip_nulls(jsonb_build_object('enabled', true,
-			     'embeddings', llm_config->'embeddings',
-			     'byProfile', coalesce(llm_config->'byProfile', '{}') || jsonb_build_object(made.id::text, '{}'::jsonb)))
+			   llm_config = jsonb_build_object('enabled', true,
+			     'byProfile', coalesce(llm_config->'byProfile', '{}') || jsonb_build_object(made.id::text, '{}'::jsonb))
 			 from made where users.id = made.user_id`,
 			[EMAIL, ENDPOINT, JSON.stringify(models)]
 		);
@@ -367,6 +367,78 @@ test('switching to an embeddings connection on another server asks first, and sw
 	await back;
 	await expect(section.locator('.fs-ok').first()).toContainText('Your search index is current.');
 	await expect(row.locator('.list-sub')).not.toContainText('another embeddings model or server');
+});
+
+// #2594: a pick changed again while the question is open is the one the
+// answer goes for.
+test('the embeddings pick showing when the question is answered is the one used', async ({
+	page
+}) => {
+	const ids = await withDb(
+		async (pool) =>
+			(
+				await seedEmbeddingsUse(
+					pool,
+					true,
+					[1, 2, 3].map((n) => ({
+						endpoint: `http://localhost:1143${n}/v1`,
+						model: 'nomic-embed-text'
+					}))
+				)
+			).ids
+	);
+	await gotoReady(page, '/account/assistant');
+	const pick = page.locator('#assistant-embeddings').getByLabel('Embeddings connection', {
+		exact: true
+	});
+	await pick.selectOption({ label: 'Embeddings 2' });
+	await expect(page.getByRole('alertdialog')).toBeVisible();
+	// The dialog is modal, so the second change is made as a script would.
+	await pick.evaluate((select: HTMLSelectElement, id) => {
+		select.value = id;
+		select.dispatchEvent(new Event('change', { bubbles: true }));
+	}, ids[2]);
+	const switched = page.waitForResponse(/\?\/useConnection$/);
+	await confirmPrompt(page, 'Switch connection');
+	await switched;
+	await expect(pick.locator('option:checked')).toHaveText('Embeddings 3');
+	const stored = await withDb((pool) =>
+		pool.query<{ id: string }>(`select embeddings_profile_id as id from users where email = $1`, [
+			EMAIL
+		])
+	);
+	expect(stored.rows[0].id).toBe(ids[2]);
+});
+
+// #2590: after a save refused because the Assistant moved to another
+// connection, a universe's pickers list that connection's models.
+test("a universe's model pickers list the models of the connection now in use", async ({
+	page
+}) => {
+	await seed();
+	const universeId = await withDb(async (pool) => {
+		const { rows } = await pool.query<{ id: string }>(
+			`insert into universes (owner_id, name, slug)
+			 select id, 'Switched', $2 from users where email = $1 returning id`,
+			[EMAIL, `switched-${Date.now()}`]
+		);
+		return rows[0].id;
+	});
+	let listing = ['old-model'];
+	await page.route('**/api/assistant/models*', (route) =>
+		route.fulfill({ json: { models: listing, complete: true } })
+	);
+	await gotoReady(page, `/universes/${universeId}/assistant`);
+	const background = page.getByRole('combobox', { name: 'Background work' });
+	await expect(background.locator('option', { hasText: 'old-model' })).toHaveCount(1);
+
+	listing = ['new-model'];
+	await switchElsewhere();
+	const refused = page.waitForResponse(/\?\/saveAssistantModels$/);
+	await background.selectOption('old-model');
+	expect((await refused).status()).toBe(409);
+	await expect(background.locator('option', { hasText: 'new-model' })).toHaveCount(1);
+	await expect(background.locator('option', { hasText: 'old-model' })).toHaveCount(0);
 });
 
 test('the index question closes when the embeddings settings change, and a stale start asks again (#1942)', async ({

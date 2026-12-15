@@ -815,22 +815,38 @@ const PROFILE_FIELDS: [keyof SaveAccountInput, string][] = [
 	['cacheTtl', 'how long repeated text is kept ready']
 ];
 
+// What a save keeps for the Assistant use whatever the profile.
+const ACCOUNT_FIELDS = [
+	'enabled',
+	'assistantName',
+	'persona',
+	'toolCallBudget',
+	'reviewAreaBudget',
+	'spendCapUsd',
+	'spendWarnUsd'
+] as const;
+
 // A save made for another profile than the one in use: the fields of the
 // Assistant use (spend cap, warning, lookups) are still saved, so a safety
 // setting is never lost; those for the profile are not, and the reason
 // names them. Null when nothing for the profile was sent.
 function staleSave(
 	input: SaveAccountInput
-): { rest: SaveAccountInput; refused: SaveResult } | null {
+): { rest: SaveAccountInput; refused: (savedSome: boolean) => SaveResult } | null {
 	const notSaved = PROFILE_FIELDS.filter(([key]) => input[key] !== undefined).map(
 		([, label]) => label
 	);
 	if (notSaved.length === 0) return null;
 	const rest: SaveAccountInput = { ...input, profileId: undefined };
 	for (const [key] of PROFILE_FIELDS) delete rest[key];
-	const savesSome = Object.values(rest).some((value) => value !== undefined);
-	const reason = `Your changes to ${notSaved.join(', ')} were not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab.${savesSome ? ' Your other changes were saved.' : ''} Check the settings and make your change again.`;
-	return { rest, refused: { ok: false, reason, stale: true } };
+	return {
+		rest,
+		refused: (savedSome) => ({
+			ok: false,
+			stale: true,
+			reason: `Your changes to ${notSaved.join(', ')} were not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab.${savedSome ? ' Your other changes were saved.' : ''} Check the settings and make your change again.`
+		})
+	};
 }
 
 export async function saveAccountLlmConfig(
@@ -845,7 +861,7 @@ export async function saveAccountLlmConfig(
 			.where(eq(users.id, userId))
 			.for('no key update');
 		const profileId = row?.profileId ?? null;
-		let refused: SaveResult | null = null;
+		let refused: ((savedSome: boolean) => SaveResult) | null = null;
 		if (input.profileId !== undefined && input.profileId !== (profileId ?? '')) {
 			const stale = staleSave(input);
 			if (stale) ({ rest: input, refused } = stale);
@@ -879,7 +895,15 @@ export async function saveAccountLlmConfig(
 			stored,
 			pinsDefault ? { ...input, reviewAreaBudget: undefined } : input
 		);
-		return refused && result.ok ? refused : result;
+		if (!refused || !result.ok) return result;
+		// The form posts some boxes as shown, so only a stored change counts.
+		const [after] = await tx
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId));
+		const was = normaliseAccount(raw, null);
+		const now = normaliseAccount(asRecord(after?.llmConfig), null);
+		return refused(ACCOUNT_FIELDS.some((key) => was[key] !== now[key]));
 	});
 }
 

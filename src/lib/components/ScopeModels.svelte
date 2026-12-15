@@ -63,11 +63,13 @@
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { models: string[]; complete: boolean };
+				// A late reply for the connection before.
+				if (askedFor !== profileId) return;
 				listed = body.models;
 				complete = body.complete;
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) complete = false;
+				if (!controller.signal.aborted && askedFor === profileId) complete = false;
 			});
 	});
 	const options = $derived(
