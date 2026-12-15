@@ -504,6 +504,7 @@ test('switching to an embeddings connection on another server asks first, and sw
 	const back = page.waitForResponse(/\?\/useConnection$/);
 	await confirmPrompt(page, 'Switch connection');
 	await back;
+	await expect(section.locator('.fs-ok').first()).toContainText('Your search index is current.');
 	await expect(row.locator('.list-sub')).not.toContainText('another embeddings model or server');
 });
 
@@ -656,20 +657,16 @@ for (const form of [
 		page
 	}) => {
 		await seed();
-		// Something to ask about: a saved key, or a model name.
+		// Something to ask about: a saved key.
 		await withDb((pool) =>
 			pool.query(
-				form.name === 'Assistant'
-					? `update users set llm_config = llm_config || '{"apiKeyEnc":"x"}'::jsonb where email = $1`
-					: `update users set llm_config = llm_config || '{"embeddings":{"provider":"custom","endpoint":"http://localhost:11434/v1","model":"m"}}'::jsonb where email = $1`,
+				`update users set llm_config = llm_config || '{"apiKeyEnc":"x"}'::jsonb where email = $1`,
 				[EMAIL]
 			)
 		);
 		await gotoReady(page, '/account/assistant');
 		const section = page.locator(form.section);
-		await section
-			.getByLabel(form.provider, { exact: true })
-			.selectOption(form.name === 'Assistant' ? 'anthropic' : 'voyage');
+		await section.getByLabel(form.provider, { exact: true }).selectOption('anthropic');
 		await expect(page.getByRole('alertdialog')).toBeVisible();
 		await withDb((pool) => pool.query(form.switchElsewhere, [EMAIL]));
 		const reloaded = page.waitForResponse(/\?\/saveAssistantIdentity$/);
@@ -685,7 +682,7 @@ for (const form of [
 		await expect(section.getByLabel(form.provider, { exact: true })).toHaveValue('openai');
 		expect(await storedNow()).toEqual({
 			provider: 'openai',
-			hasKey: form.name === 'Assistant'
+			hasKey: true
 		});
 	});
 
@@ -697,7 +694,7 @@ for (const form of [
 		const provider = section.getByLabel(form.provider, { exact: true });
 		await withDb((pool) => pool.query(form.switchElsewhere, [EMAIL]));
 		const refused = page.waitForResponse(form.switchAction);
-		await provider.selectOption(form.name === 'Assistant' ? 'anthropic' : 'voyage');
+		await provider.selectOption('anthropic');
 		expect((await refused).status()).toBe(409);
 		await expect(section.locator('.fs-error')).toContainText('changed somewhere else');
 		await expect(provider).toHaveValue('openai');
@@ -720,16 +717,15 @@ for (const form of [
 		await expect(key).toHaveValue('');
 		const posted = page.waitForRequest(form.switchAction);
 		await provider.selectOption('openai');
-		// A saved key makes the Assistant switch ask first; the embeddings key
-		// stays with its own server, so that one does not.
-		if (form.name === 'Assistant') await confirmPrompt(page, 'Switch provider');
+		// A saved key makes the switch ask first.
+		await confirmPrompt(page, 'Switch provider');
 		expect((await posted).postData()).not.toContain('sk-for-custom');
 		await expect(provider).toHaveValue('openai');
 		await expect(key).toHaveValue('');
 		await expect(key).not.toHaveAttribute('placeholder', 'Saved. Leave blank to keep it.');
 		expect(await storedNow()).toEqual({
 			provider: 'openai',
-			hasKey: form.name === 'embeddings'
+			hasKey: false
 		});
 	});
 }

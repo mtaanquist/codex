@@ -1226,7 +1226,7 @@ describe('saveEmbeddings', () => {
 		expect(back.message ?? '').not.toMatch(/search index was made/);
 	});
 
-	it('stops nothing on a switch to another connection on the same server and model', async () => {
+	it('stops running index jobs on a switch to another connection on the same server and model, and says the index is current', async () => {
 		await indexed();
 		const twin = await seedEmbeddings(db, userId, {
 			endpoint: 'http://localhost:11434/v2',
@@ -1237,9 +1237,10 @@ describe('saveEmbeddings', () => {
 		expect(await useConnection(twin)).toEqual({
 			scope: 'connection-use',
 			type: 'embeddings',
-			saved: true
+			saved: true,
+			message: 'Your search index is current.'
 		});
-		expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
 	});
 
 	it('stops running index jobs when a connection added in use runs elsewhere, and says so', async () => {

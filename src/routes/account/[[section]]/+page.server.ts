@@ -618,13 +618,17 @@ async function embeddingsChange<T extends { ok: boolean }>(
 	if (!result.ok) return { result };
 	const after = await embeddingsSettings(db, userId);
 	const move = await embeddingsMove(db, userId, before, after);
-	// A run would only stop at its next request.
+	// A run would only stop at its next request. Any switch stops it, as the
+	// page's question says.
 	const stopped =
-		move.moved || (before.ready && !after.ready) ? await cancelEmbeddingsJobs(userId) : 0;
+		move.moved || move.switched || (before.ready && !after.ready)
+			? await cancelEmbeddingsJobs(userId)
+			: 0;
 	const notices = [
 		move.indexStale
 			? 'Your search index was made with another model or server. Index your universes again to search them by meaning. That takes a while and, on a paid service, costs money.'
 			: '',
+		move.indexCurrent ? 'Your search index is current.' : '',
 		// Not ready says more than a move: the new model or server cannot run yet.
 		stopped > 0 && after.ready
 			? 'Indexing that was running has stopped. Index your universes again under Search index to finish.'

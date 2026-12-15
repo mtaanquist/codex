@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, not, sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
 import { embeddingIndexes, stories } from '../../db/schema.ts';
 import { decryptSecret } from '../../crypto.ts';
@@ -292,33 +292,36 @@ export async function saveEmbeddingsConfig(
 }
 
 // What a change of profile, server or model did, from the settings before it
-// to the settings after: moved says what embeddings run on changed, so runs
-// under the old model or server should stop; indexStale that a finished index
-// is not current for the new one (switching back to the profile it was made
-// with makes it current again).
+// to the settings after: moved says what embeddings run on changed;
+// switched that the profile in use or its base URL changed. Either way runs
+// under the old settings should stop. For such a change, indexStale says a
+// finished index is not current for the new settings, indexCurrent that every
+// finished one is (switching back to the profile one was made with makes it
+// current again).
 export async function embeddingsMove(
 	db: Database,
 	userId: string,
 	before: EmbeddingsSettings,
 	after: EmbeddingsSettings
-): Promise<{ moved?: true; indexStale?: true }> {
+): Promise<{ moved?: true; switched?: true; indexStale?: true; indexCurrent?: true }> {
 	// Judged even when the old settings had no model: an index made before then
 	// may still be current for the new ones.
-	if (before.model === after.model && before.server === after.server) return {};
-	const [stale] = await db
-		.select({ universeId: embeddingIndexes.universeId })
+	const moved = before.model !== after.model || before.server !== after.server;
+	const switched = before.profileId !== after.profileId || before.endpoint !== after.endpoint;
+	if (!moved && !switched) return {};
+	const same = sql`(${embeddingIndexes.model} = ${after.model} and ${embeddingIndexes.server} = ${after.server})`;
+	const [index] = await db
+		.select({
+			stale: sql<boolean>`coalesce(bool_or(not ${same}), false)`,
+			current: sql<boolean>`coalesce(bool_or(${same}), false)`
+		})
 		.from(embeddingIndexes)
-		.where(
-			and(
-				eq(embeddingIndexes.userId, userId),
-				isNotNull(embeddingIndexes.completedAt),
-				not(
-					and(eq(embeddingIndexes.model, after.model), eq(embeddingIndexes.server, after.server))!
-				)
-			)
-		)
-		.limit(1);
-	return stale ? { moved: true, indexStale: true } : { moved: true };
+		.where(and(eq(embeddingIndexes.userId, userId), isNotNull(embeddingIndexes.completedAt)));
+	return {
+		...(moved ? { moved: true } : {}),
+		...(switched ? { switched: true } : {}),
+		...(index?.stale ? { indexStale: true } : index?.current ? { indexCurrent: true } : {})
+	};
 }
 
 // Store the vector size a test found on the profile's model, only if the

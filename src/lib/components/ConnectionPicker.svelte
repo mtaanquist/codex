@@ -39,14 +39,16 @@
 		// none is in use always does.
 		useNew?: boolean;
 		// Asked before a pick is saved, or a connection added in use; false
-		// puts the select back or leaves the form as it is.
-		confirmPick?: () => Promise<boolean>;
+		// puts the select back or leaves the form as it is. first: none is in
+		// use yet.
+		confirmPick?: (first: boolean) => Promise<boolean>;
 	} = $props();
 
 	const uid = $props.id();
 	const options = $derived(connections.filter((c) => c.type === type));
 	const current = $derived(options.find((c) => c.inUse)?.id ?? '');
 	let adding = $state(false);
+	const confirmUse = $derived(confirmPick && (() => confirmPick(!current)));
 	let asking = false;
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
 		const form = event.currentTarget;
@@ -56,7 +58,7 @@
 			// A change made while the question is open is not asked about.
 			if (asking) return;
 			asking = true;
-			const yes = await confirmPick().finally(() => (asking = false));
+			const yes = await confirmPick(!current).finally(() => (asking = false));
 			select.value = yes ? picked : current;
 			if (!yes) return;
 		}
@@ -77,7 +79,7 @@
 <div class="connection-picker">
 	{#if options.length === 0}
 		<p class="field-hint">Add a connection to a model service to use here.</p>
-		<ConnectionCreateForm {type} {providers} {secretsAvailable} use confirmUse={confirmPick} />
+		<ConnectionCreateForm {type} {providers} {secretsAvailable} use {confirmUse} />
 	{:else}
 		<form
 			method="POST"
@@ -112,7 +114,7 @@
 				{providers}
 				{secretsAvailable}
 				use={useNew || !current}
-				confirmUse={confirmPick}
+				{confirmUse}
 				taken={options.map((c) => c.name)}
 				oncreated={() => (adding = false)}
 				oncancel={() => (adding = false)}
