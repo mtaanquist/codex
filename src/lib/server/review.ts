@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { advisoryLock } from './row-locks.ts';
 import { normaliseReason } from '#lib/suggestion-reason';
 import { textHash } from '#lib/text-hash';
 import { toLf } from '#lib/line-endings';
@@ -282,7 +283,7 @@ async function ensureBaseRevision(db: Database, sceneId: string, bodyMd: string)
 // advisory), so the two cannot deadlock.
 async function sceneRevisionLock(db: Database, sceneId: string): Promise<void> {
 	await db.select({ id: scenes.id }).from(scenes).where(eq(scenes.id, sceneId)).for('key share');
-	await db.execute(sql`select pg_advisory_xact_lock(hashtext(${`scene:${sceneId}`}))`);
+	await advisoryLock(db, 'scene', sceneId);
 }
 
 // A comment or suggestion is authored by the signed-in owner, a guest

@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { advisoryLock } from '../row-locks.ts';
 import { isUuid } from '../../slug.ts';
 import { paragraphWindow } from '../../paragraphs.ts';
 import { patternEdits, patternName } from '../../review-ui.ts';
@@ -485,7 +486,7 @@ async function decide(call: CardCall): Promise<CardResult> {
 			await tx.execute(
 				sql.raw(`set local transaction_timeout = ${STAGING_TRANSACTION_TIMEOUT_MS}`)
 			);
-			await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${stagingKey(identity.userId)}))`);
+			await advisoryLock(tx, stagingKey(identity.userId));
 			if (!(await call.stillAllowed(tx))) return { text: '', isError: true, refused: true };
 			const inTx = { ...call, db: tx };
 			const note = await noteStory(inTx, noteId);
