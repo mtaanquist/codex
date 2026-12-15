@@ -110,7 +110,8 @@ async function resetDatabase() {
 }
 
 let before: Record<string, unknown>;
-// The picks and profiles as the migrations left them, before the save below.
+// The picks and profiles as migrations 0158 to 0160 left them, before the
+// save below.
 let migrated: Record<string, unknown>;
 
 beforeAll(async () => {
@@ -141,9 +142,11 @@ beforeAll(async () => {
 			   (select settings from connection_profiles where id = u.assistant_profile_id) as "assistantSettings",
 			   (select models from connection_profiles where id = u.embeddings_profile_id) as "embeddingsModels",
 			   (select models from connection_profiles where id = u.narration_profile_id) as "narrationModels",
-			   (select llm_config->'byProfile'->(u.assistant_profile_id::text) from universes where id = $2) as harbour
+			   (select llm_config->'byProfile'->(u.assistant_profile_id::text) from universes where id = $2) as harbour,
+			   (select llm_config->'byProfile'->(u.assistant_profile_id::text) from stories where id = $3) as tide,
+			   (select voice_config->'byProfile'->(u.narration_profile_id::text) from stories where id = $3) as "tideVoice"
 			 from users u where u.id = $1`,
-			[USER, HARBOUR]
+			[USER, HARBOUR, TIDE]
 		)
 	).rows[0];
 
@@ -179,11 +182,12 @@ describe('upgrading from the previous release', () => {
 		]);
 	});
 
-	it('carries the picks, prices and settings of each connection onto its profile', () => {
+	it('carries the picks, prices and settings of each connection onto its profile (0158 to 0160)', () => {
 		expect(migrated).toEqual({
 			assistant: {
 				models: { reviewer: 'review-model' },
-				tuning: { reviewer: { temperature: 0.2 } }
+				tuning: { reviewer: { temperature: 0.2 } },
+				toolProfile: 'minimal'
 			},
 			embeddings: { model: 'text-embedding-3-small' },
 			narration: {
@@ -197,7 +201,9 @@ describe('upgrading from the previous release', () => {
 			assistantSettings: { extraParams: { top_p: 0.9 } },
 			embeddingsModels: { 'text-embedding-3-small': { pricePerToken: 0.00000002 } },
 			narrationModels: { eleven_turbo_v2: { pricePer1kCharsUsd: 0.3 } },
-			harbour: { models: { coauthor: 'harbour-model' } }
+			harbour: { models: { coauthor: 'harbour-model' } },
+			tide: { models: { continuation: 'tide-model' } },
+			tideVoice: { voice: { kind: 'device', name: 'Wren' } }
 		});
 	});
 
