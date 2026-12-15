@@ -9,6 +9,7 @@ for (const [email, path] of [
 	['assistant-e2e@example.com', 'e2e/.auth/assistant.json'],
 	['prices-e2e@example.com', 'e2e/.auth/prices.json'],
 	['voice-e2e@example.com', 'e2e/.auth/voice.json'],
+	['connections-e2e@example.com', 'e2e/.auth/connections.json'],
 	['admin-e2e@example.com', 'e2e/.auth/admin.json']
 ]) {
 	setup(`sign in as ${email}`, async ({ page }) => {

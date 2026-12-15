@@ -844,8 +844,9 @@ export const actions: Actions = {
 	},
 	deleteConnection: async ({ request, locals }) => {
 		const data = await request.formData();
-		// Sent only for a connection in use: another one, or empty for none.
-		const replacement = data.has('replacement') ? formText(data, 'replacement') || null : undefined;
+		// Sent only for a connection in use: another one, or 'none'.
+		const picked = formText(data, 'replacement');
+		const replacement = picked === 'none' ? null : picked || undefined;
 		const result = await deleteProfile(db, locals.user!.id, formText(data, 'id'), replacement);
 		if (!result.ok) return fail(400, { scope: 'connection-delete', message: result.reason });
 		return { scope: 'connection-delete', deleted: true };

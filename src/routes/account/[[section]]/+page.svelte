@@ -16,6 +16,7 @@
 	import AccountApps from './AccountApps.svelte';
 	import AccountAssistant from './AccountAssistant.svelte';
 	import AccountVoice from './AccountVoice.svelte';
+	import AccountConnections from './AccountConnections.svelte';
 	import { leaveGuard } from '#lib/saved-form.svelte';
 	import AccountDisplay from './AccountDisplay.svelte';
 	import AccountEditor from './AccountEditor.svelte';
@@ -53,6 +54,7 @@
 		| 'invites'
 		| 'apps'
 		| 'assistant'
+		| 'connections'
 		| 'voice'
 		| 'display'
 		| 'editor'
@@ -133,12 +135,16 @@
 				? 'security'
 				: active === 'apps'
 					? 'connecting-apps'
-					: 'account'}
+					: active === 'connections'
+						? 'connections'
+						: 'account'}
 			helpLabel={active === 'security'
 				? 'account security'
 				: active === 'apps'
 					? 'connecting an app'
-					: 'your account'}
+					: active === 'connections'
+						? 'connections'
+						: 'your account'}
 		/>
 	{/snippet}
 	{#snippet sidebar()}
@@ -290,6 +296,26 @@
 						<path
 							d="M12 3v2M12 19v2M5 12H3M21 12h-2M6.3 6.3 4.9 4.9M19.1 19.1l-1.4-1.4M17.7 6.3l1.4-1.4M4.9 19.1l1.4-1.4"
 						/><circle cx="12" cy="12" r="4" />
+					</svg>
+				{/snippet}
+			</SettingsNavItem>
+			<SettingsNavItem
+				href={sectionHref('connections')}
+				label="Connections"
+				active={active === 'connections'}
+				{contents}
+				inView={inView.id}
+			>
+				{#snippet icon()}
+					<svg
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.7"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0Z" /><path d="M12 17v4" />
 					</svg>
 				{/snippet}
 			</SettingsNavItem>
@@ -479,6 +505,11 @@
 	<!-- ========== ASSISTANT ========== -->
 	<section class="admin-section" class:active={active === 'assistant'}>
 		<AccountAssistant bind:this={assistant} {data} {form} />
+	</section>
+
+	<!-- ========== CONNECTIONS ========== -->
+	<section class="admin-section" class:active={active === 'connections'}>
+		<AccountConnections {data} {form} />
 	</section>
 
 	<!-- ========== VOICE ========== -->

@@ -45,6 +45,10 @@ const REGISTRY: { slug: string; summary: string }[] = [
 		summary: 'Letting an AI app you already use read your writing and leave suggestions.'
 	},
 	{ slug: 'account', summary: 'Your profile, public page, appearance, and editor defaults.' },
+	{
+		slug: 'connections',
+		summary: 'Saved connections to model services for the Assistant, search and listening.'
+	},
 	{ slug: 'security', summary: 'Password, two-factor, passkeys, sessions, export, and deletion.' },
 	{
 		slug: 'sign-in-provider',

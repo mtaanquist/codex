@@ -31,7 +31,8 @@
 		// What a profile of this type can be made with (data.connectionProviders[type]).
 		providers: ProfileProvider[];
 		secretsAvailable: boolean;
-		// Offers running on no profile, under this label ("The device voice").
+		// Offers running on no profile, under this label ("The device voice"),
+		// once there is a profile to pick.
 		noneLabel?: string;
 		// Whether a profile added here becomes the one in use. One added while
 		// none is in use always does.
@@ -48,7 +49,7 @@
 </script>
 
 <div class="connection-picker">
-	{#if options.length === 0 && !noneLabel}
+	{#if options.length === 0}
 		<p class="field-hint">Add a connection to a model service to use here.</p>
 		<ConnectionCreateForm {type} {providers} {secretsAvailable} use />
 	{:else}

@@ -186,6 +186,18 @@ export default async function globalSetup() {
 		   voice_config = '{}'::jsonb`,
 		['voice-e2e@example.com', passwordHash]
 	);
+	// An account for the Connections journey, which adds connection profiles;
+	// starts with none each run.
+	await pool.query(
+		`insert into users (email, display_name, password_hash, role, email_verified_at, approved_at)
+		 values ($1, 'Connections Tester', $2, 'user', now(), now())
+		 on conflict (email) do update set password_hash = excluded.password_hash`,
+		['connections-e2e@example.com', passwordHash]
+	);
+	await pool.query(
+		`delete from connection_profiles where user_id = (select id from users where email = $1)`,
+		['connections-e2e@example.com']
+	);
 	// A standing invite code for the invited sign-up journey; resetting the use
 	// count keeps repeated runs valid.
 	await pool.query(
