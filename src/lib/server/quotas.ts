@@ -50,7 +50,7 @@ export async function accountLimits(db: Database, userId: string): Promise<Limit
 /** What counts toward max_universes and max_stories for the owner given by an
  * SQL expression (a bound id, or a column of an outer query): live universes
  * the writer made, and live stories in live universes. */
-export function liveCountsSql(owner: SQL) {
+function liveCountsSql(owner: SQL) {
 	return {
 		universes: sql<number>`(select count(*)::int from universes qu
 			where qu.owner_id = ${owner} and qu.deleted_at is null and not qu.standalone)`,

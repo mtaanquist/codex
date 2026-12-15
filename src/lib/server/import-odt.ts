@@ -13,7 +13,7 @@ export class XmlTooDeep extends Error {}
 export class OdtNotText extends Error {}
 
 export type XmlElement = { name: string; attrs: Record<string, string>; children: XmlNode[] };
-export type XmlNode = XmlElement | string;
+type XmlNode = XmlElement | string;
 
 // Far deeper than any document an office suite writes; past this, the
 // converter's own recursion would be at risk.

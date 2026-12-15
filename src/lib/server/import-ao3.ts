@@ -8,7 +8,7 @@
 
 import { decodeXml, XML_ENTITIES } from './import-odt';
 
-export type Ao3Chapter = {
+type Ao3Chapter = {
 	title: string | null;
 	summaryHtml: string | null;
 	notesHtml: string | null;
