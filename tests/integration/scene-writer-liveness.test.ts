@@ -186,6 +186,7 @@ describe('a story in the trash', () => {
 			.where(eq(stories.id, storyId));
 		const refused = { ok: false, reason: STORY_IN_TRASH.reason };
 		expect(await decideSuggestion(db, ownerId, storyId, pending, true)).toEqual(refused);
+		expect(await decideSuggestion(db, ownerId, storyId, pending, false)).toEqual(refused);
 		expect(
 			await reviseAcceptedSuggestion(db, ownerId, storyId, accepted, { undo: true }, seen)
 		).toEqual(refused);
@@ -195,6 +196,19 @@ describe('a story in the trash', () => {
 			reason: 'That suggestion does not exist.'
 		});
 		expect(await sceneBody()).toBe(body);
+	});
+
+	it('is named when its universe is in the trash and a suggestion is decided', async () => {
+		const id = await suggestion();
+		await db
+			.update(universes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(universes.id, universeId));
+		expect(await decideSuggestion(db, ownerId, storyId, id, true)).toEqual({
+			ok: false,
+			reason: STORY_IN_TRASH.reason
+		});
+		expect(await sceneBody()).toBe(BODY);
 	});
 });
 

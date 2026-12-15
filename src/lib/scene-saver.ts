@@ -34,7 +34,7 @@ export const SCENE_GONE_NOTICE =
 // What a scene editor shows once it learns its scene, story or universe is in
 // the trash (the save does not say which).
 export const SCENE_IN_TRASH_NOTICE =
-	'This scene, its story or its universe was moved to the trash, or the scene was merged into another scene. What you type here is not saved to it but kept in its History: restore it from the trash to get it back.';
+	'This scene, or its story or universe, was moved to the trash, or the scene was merged into another scene. What you type here is not saved to it but kept in its History: restore it from the trash to get it back.';
 
 export type SceneSaver = {
 	save: (opts: {
