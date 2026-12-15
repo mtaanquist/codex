@@ -1237,7 +1237,12 @@ a Notes panel, with its own New note and All notes), `PlanSidebar`,
 `EntityRelationships`, `ReviewSurface`, `ReviewPanel`, `ReviewCommentCard`,
 `ReviewSuggestionCard`, `ReviewSceneHead`, `AssistantProposal`, `AssistantDraft`, `AssistantChapterDraft`, `DraftCostNote`,
 `SearchIndexAsk` (the estimate question before a large search index, with its refusal line; driven by
-`SearchIndexFlow` in `#lib/search-index.svelte.ts`, on the account page and the universe page).
+`SearchIndexFlow` in `#lib/search-index.svelte.ts`, on the account page and the universe page),
+`ConnectionPicker` (which connection profile a use runs on: a select of the writer's profiles of one
+type saved on change through the account page's `useConnection` action, with "Add a connection"
+opening `ConnectionCreateForm` in place; with no profile of the type it shows the create form at once and
+the new profile is the one in use, so first-time setup is one step; holds its own forms, so never sits
+inside another form).
 
 Single-purpose surfaces: `Landing`, `CommandPalette`,
 `SceneEditor`, `StoryPreview`, `NoteEditor`, `RevisionPreview`,

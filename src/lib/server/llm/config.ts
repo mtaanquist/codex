@@ -198,11 +198,12 @@ export type ModelVisionMap = Record<string, true>;
 
 export function normaliseVision(raw: unknown): ModelVisionMap | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-	const out: ModelVisionMap = {};
+	const out: ModelVisionMap = Object.create(null);
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (model === '__proto__') continue;
 		if (value === true && model.trim()) out[model] = true;
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
 /** Whether the writer marked this model as able to read images. */
@@ -223,9 +224,11 @@ export function normaliseCacheTtl(raw: unknown): CacheTtl {
 // negative or half-entered price would make a run look cheaper than it is.
 export function normalisePricing(raw: unknown): ModelPricing | undefined {
 	if (!raw || typeof raw !== 'object') return undefined;
-	const out: ModelPricing = {};
+	// No prototype, so a model named constructor is a plain key; __proto__
+	// is dropped (SvelteKit cannot send it to the page).
+	const out: ModelPricing = Object.create(null);
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
-		if (!value || typeof value !== 'object') continue;
+		if (model === '__proto__' || !value || typeof value !== 'object') continue;
 		const { prompt, completion, cacheRead, webSearch } = value as {
 			prompt?: unknown;
 			completion?: unknown;
@@ -248,7 +251,7 @@ export function normalisePricing(raw: unknown): ModelPricing | undefined {
 				: {};
 		out[model] = { prompt, completion, ...read, ...search };
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
 // The prices everything downstream reads: the discovered snapshot with the
@@ -263,12 +266,13 @@ export function effectivePricing(config: {
 
 export function normaliseContext(raw: unknown): ModelContextMap | undefined {
 	if (!raw || typeof raw !== 'object') return undefined;
-	const out: ModelContextMap = {};
+	const out: ModelContextMap = Object.create(null);
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
 		const tokens = Number(value);
-		if (Number.isFinite(tokens) && tokens > 0) out[model] = Math.floor(tokens);
+		if (model !== '__proto__' && Number.isFinite(tokens) && tokens > 0)
+			out[model] = Math.floor(tokens);
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
 // Store both snapshots of a model discovery, only if the provider and the
