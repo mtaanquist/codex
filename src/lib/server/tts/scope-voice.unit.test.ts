@@ -32,17 +32,6 @@ const stale = {
 } as unknown as ScopeVoice;
 
 describe('layerVoice', () => {
-	it('passes over a voice saved for another connection on the same service', () => {
-		const mine = { ...account, profileId: 'p1' };
-		const forP2 = { ...universe, profileId: 'p2' } as ScopeVoice;
-		expect(layerVoice(mine, forP2, null)).toMatchObject({ from: 'account', skipped: 'universe' });
-		expect(layerVoice({ ...mine, profileId: 'p2' }, forP2, null)).toMatchObject({
-			from: 'universe'
-		});
-		// One saved before connections had ids matches on its service alone.
-		expect(layerVoice(mine, universe, null)).toMatchObject({ from: 'universe' });
-	});
-
 	it('takes the story over the universe over the account', () => {
 		expect(layerVoice(account, universe, story)).toEqual({
 			voice: { kind: 'device', name: 'Samantha' },
@@ -120,7 +109,7 @@ describe('voiceNotice', () => {
 
 	it('names the level passed over and what reads instead', () => {
 		expect(voiceNotice(layerVoice(account, null, stale), true)).toMatch(
-			/chosen for this story belongs to a voice service you no longer use, so your account voice/
+			/chosen for this story belongs to another server than your voice connection uses now, so your account voice/
 		);
 		expect(voiceNotice(layerVoice(account, universe, stale), true)).toMatch(
 			/so the voice chosen for this universe reads instead/
@@ -189,11 +178,23 @@ describe('scopeVoiceFromForm', () => {
 			scopeVoiceFromForm(form({ voice: 'service:v-1', voiceName: 'Narrator' }), service)
 		).toEqual({
 			ok: true,
-			voice: { kind: 'provider', ...service, id: 'v-1', name: 'Narrator' }
+			voice: {
+				kind: 'provider',
+				provider: 'elevenlabs',
+				endpoint: service.endpoint,
+				id: 'v-1',
+				name: 'Narrator'
+			}
 		});
 		expect(scopeVoiceFromForm(form({ voice: 'typed', typedVoiceId: 'custom' }), service)).toEqual({
 			ok: true,
-			voice: { kind: 'provider', ...service, id: 'custom', name: 'custom' }
+			voice: {
+				kind: 'provider',
+				provider: 'elevenlabs',
+				endpoint: service.endpoint,
+				id: 'custom',
+				name: 'custom'
+			}
 		});
 	});
 
@@ -205,6 +206,19 @@ describe('scopeVoiceFromForm', () => {
 				endpoint: ''
 			})
 		).toMatchObject({ voice: { endpoint: EL } });
+	});
+
+	it('refuses a post for another connection than the one in use', () => {
+		expect(
+			scopeVoiceFromForm(form({ voice: 'device', voiceShownProfile: 'p2' }), service)
+		).toMatchObject({ ok: false, stale: true });
+		expect(scopeVoiceFromForm(form({ voice: 'device', voiceShownProfile: 'p1' }), service)).toEqual(
+			{ ok: true, voice: { kind: 'device' } }
+		);
+		expect(scopeVoiceFromForm(form({ voice: 'device', voiceShownProfile: '' }), none)).toEqual({
+			ok: true,
+			voice: { kind: 'device' }
+		});
 	});
 
 	it('leaves the stored voice alone for a stale voice shown as is, or no id typed yet', () => {

@@ -1,8 +1,9 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { connectionProfiles, users } from '../db/schema.ts';
 import { NOT_CHANGED } from '../llm/config.ts';
 import {
+	listProfiles,
 	ProfileKeyError,
 	resolveUseProfile,
 	useProfile,
@@ -162,6 +163,15 @@ export async function voiceView(db: Database, userId: string): Promise<VoiceView
 	return viewOf(config, profile);
 }
 
+// The view of each of the writer's Narration profiles, as if it were in use.
+export async function narrationViews(db: Database, userId: string): Promise<VoiceView[]> {
+	const [config, profiles] = await Promise.all([
+		readConfig(db, userId),
+		listProfiles(db, userId, 'narration')
+	]);
+	return profiles.map((profile) => viewOf(config, profile));
+}
+
 // The account's voice as a universe's or story's choice is laid over it.
 export function accountVoice(view: VoiceView): AccountVoice {
 	return {
@@ -225,11 +235,8 @@ export async function resolveVoiceIdentity(
 	userId: string,
 	scope?: VoiceScope
 ): Promise<VoiceIdentity> {
-	const [view, chosen] = await Promise.all([
-		voiceView(db, userId),
-		scope ? scopeVoices(db, userId, scope) : NO_SCOPE
-	]);
-	return identityOf(view, chosen);
+	const view = await voiceView(db, userId);
+	return identityOf(view, scope ? await scopeVoices(db, userId, scope, view.profileId) : NO_SCOPE);
 }
 
 // Throws ProfileKeyError when the profile's key cannot be decrypted.
@@ -238,12 +245,12 @@ export async function resolveVoiceSettings(
 	userId: string,
 	scope?: VoiceScope
 ): Promise<ResolvedVoiceSettings> {
-	const [config, profile, chosen] = await Promise.all([
+	const [config, profile] = await Promise.all([
 		readConfig(db, userId),
-		resolveUseProfile(db, userId, 'narration'),
-		scope ? scopeVoices(db, userId, scope) : NO_SCOPE
+		resolveUseProfile(db, userId, 'narration')
 	]);
 	const view = viewOf(config, profile && { ...profile, hasKey: !!profile.apiKey });
+	const chosen = scope ? await scopeVoices(db, userId, scope, view.profileId) : NO_SCOPE;
 	const { connected, ...identity } = identityOf(view, chosen);
 	return {
 		...identity,
@@ -314,7 +321,13 @@ export async function saveVoiceSettings(
 				provider: connectionProfiles.provider
 			})
 			.from(users)
-			.leftJoin(connectionProfiles, eq(connectionProfiles.id, users.narrationProfileId))
+			.leftJoin(
+				connectionProfiles,
+				and(
+					eq(connectionProfiles.id, users.narrationProfileId),
+					eq(connectionProfiles.userId, users.id)
+				)
+			)
 			.where(eq(users.id, userId))
 			.for('no key update', { of: users });
 		const profileId = row?.profileId ?? null;

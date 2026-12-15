@@ -570,7 +570,10 @@ You can also use a voice server you run yourself (see below).
   [Listening to a scene](/docs/editor)). With a service voice here, the player
   starts with it, and you can still pick a device voice there. A universe or a
   story can use another voice: pick it under Voice in the universe's or the
-  story's settings.
+  story's settings. Like the default voice, that pick is kept for the
+  connection it was made with: after a switch, the universe or story reads
+  with the account's voice until you pick one for the new connection, and
+  switching back brings the earlier pick back.
 - **Model** and **Audio format**: leave them empty for the defaults
   (eleven_multilingual_v2 and mp3_44100_64 on ElevenLabs). To use another,
   type its name as the service writes it, or pick one from the suggestions.

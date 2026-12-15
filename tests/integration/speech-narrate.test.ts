@@ -543,6 +543,51 @@ describe('narrate', () => {
 		expect(result).toMatchObject({ outcome: 'changed', message: CHANGED_MESSAGE, made: 3 });
 	});
 
+	// Points the Voice at a copy of the connection in use, with the same
+	// service, key, price and picks: only the connection differs.
+	async function switchToCopy() {
+		const {
+			rows: [owner]
+		} = await pool.query(
+			'select narration_profile_id as id, voice_config as config from users where id = $1',
+			[ownerId]
+		);
+		const {
+			rows: [copy]
+		} = await pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint, api_key_enc, models)
+			 select type, user_id, 'Copy', provider, endpoint, api_key_enc, models
+			 from connection_profiles where id = $1 returning id`,
+			[owner.id]
+		);
+		const byProfile = { ...owner.config.byProfile, [copy.id]: owner.config.byProfile[owner.id] };
+		await pool.query(
+			'update users set narration_profile_id = $2, voice_config = $3 where id = $1',
+			[ownerId, copy.id, { ...owner.config, byProfile }]
+		);
+	}
+
+	it('stops at the next scene when the voice connection is switched while it runs', async () => {
+		const result = await runChanging(switchToCopy);
+		expect(result).toMatchObject({
+			outcome: 'changed',
+			message: CONNECTION_CHANGED_MESSAGE,
+			completed: 1,
+			made: 3
+		});
+	});
+
+	it('stops at the next paragraph when the voice connection is switched partway through a scene', async () => {
+		changeDuringFirst(switchToCopy);
+		const result = await run();
+		expect(result).toMatchObject({
+			outcome: 'changed',
+			message: CONNECTION_CHANGED_MESSAGE,
+			made: 1
+		});
+		expect(speechCalls()).toHaveLength(1);
+	});
+
 	// Changes the settings while the first paragraph is read.
 	function changeDuringFirst(change: () => Promise<unknown>) {
 		const reply = handler;

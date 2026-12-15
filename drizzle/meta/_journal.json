@@ -1114,6 +1114,13 @@
 			"when": 1797328589322,
 			"tag": "0158_connection-profiles",
 			"breakpoints": true
+		},
+		{
+			"idx": 164,
+			"version": "7",
+			"when": 1797340691281,
+			"tag": "0164_scope-voices-by-profile",
+			"breakpoints": true
 		}
 	]
 }

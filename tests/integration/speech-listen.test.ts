@@ -7,7 +7,7 @@ import type pg from 'pg';
 import { speechUsage, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
-import { setVoiceConfig } from './voice-profile';
+import { scopePick, setVoiceConfig } from './voice-profile';
 import { ensureTestDatabase } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
 
@@ -502,7 +502,10 @@ describe('the voice chosen for the story or universe', () => {
 		id: string,
 		voice: Record<string, unknown>
 	) => {
-		await db.update(table).set({ voiceConfig: { voice } }).where(eq(table.id, id));
+		await db
+			.update(table)
+			.set({ voiceConfig: await scopePick(db, ownerId, voice) })
+			.where(eq(table.id, id));
 	};
 	const storyVoice = () => ({
 		kind: 'provider',
@@ -566,20 +569,19 @@ describe('the voice chosen for the story or universe', () => {
 		});
 		const body = await (await info(sceneId)).json();
 		expect(body.service).toMatchObject({ voiceId: 'voice-1' });
-		expect(body.notice).toMatch(/no longer use/);
+		expect(body.notice).toMatch(/belongs to another server than your voice connection uses now/);
 		// The chunk endpoint agrees: the story's voice is not sent anywhere.
 		expect((await listen(0, { hash: hashOf(chunkTexts()[0], 'story-v') })).status).toBe(409);
 		expect(seen).toHaveLength(0);
 	});
 
-	it('names a story voice passed over after the account left its service', async () => {
+	it('reads the device voice, with no notice, once the account is on the device voice', async () => {
 		await setScopeVoice(stories, storyId, storyVoice());
 		await setVoiceConfig(db, ownerId, {});
 		const body = await (await info(sceneId)).json();
+		// The story's voice was chosen for the connection, not for the device voice.
 		expect(body.service).toBeNull();
-		expect(body.notice).toMatch(
-			/chosen for this story belongs to a voice service you no longer use/
-		);
+		expect(body.notice).toBeNull();
 	});
 
 	it('refuses a scene the writer cannot open', async () => {

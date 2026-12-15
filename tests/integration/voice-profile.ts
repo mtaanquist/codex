@@ -70,3 +70,13 @@ export async function setVoiceKey(db: Database, userId: string, apiKeyEnc: strin
 		.set({ apiKeyEnc, keyServer: null })
 		.where(eq(connectionProfiles.id, user.id!));
 }
+
+// A universe's or story's voice_config with this voice picked for the
+// writer's Narration profile in use (see scope-voice.ts).
+export async function scopePick(db: Database, userId: string, voice: unknown) {
+	const [user] = await db
+		.select({ id: users.narrationProfileId })
+		.from(users)
+		.where(eq(users.id, userId));
+	return { byProfile: { [user?.id ?? 'none']: { voice } } };
+}

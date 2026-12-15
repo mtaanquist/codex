@@ -2,6 +2,8 @@ import type { Database } from '../auth.ts';
 import { speechPreset } from './presets.ts';
 import {
 	layerVoice,
+	scopeKey,
+	scopePickKeys,
 	scopeVoices,
 	type LayeredVoice,
 	type ScopeVoice,
@@ -19,9 +21,15 @@ export type ScopeVoiceSettings = {
 	// The account's voice service, for its voices; null with none picked.
 	// connected: set up enough to ask (a base URL, and a key if it needs one).
 	service: { label: string; connected: boolean } | null;
-	// The saved voice belongs to a service the account no longer uses, so it
-	// is passed over.
+	// The saved voice belongs to another server than the connection uses now,
+	// so it is passed over.
 	savedStale: boolean;
+	// The Narration connection in use ('' and null for the device voice): the
+	// picks are kept per connection, and a save names the one it was made for.
+	profileId: string;
+	connection: string | null;
+	// No voice is chosen here for this connection, but one is for another.
+	otherPicks: boolean;
 };
 
 function voiceLabel(voice: LayeredVoice['voice'], serviceLabel: string | null): string {
@@ -34,7 +42,11 @@ export async function scopeVoiceSettings(
 	userId: string,
 	scope: VoiceScope
 ): Promise<ScopeVoiceSettings> {
-	const [view, chosen] = await Promise.all([voiceView(db, userId), scopeVoices(db, userId, scope)]);
+	const view = await voiceView(db, userId);
+	const [chosen, keys] = await Promise.all([
+		scopeVoices(db, userId, scope, view.profileId),
+		scopePickKeys(db, scope)
+	]);
 	const account = accountVoice(view);
 	const forStory = 'storyId' in scope;
 	const above = layerVoice(account, forStory ? chosen.universe : null, null);
@@ -44,6 +56,9 @@ export async function scopeVoiceSettings(
 		saved,
 		inherited: voiceLabel(above.voice, serviceLabel),
 		service: serviceLabel ? { label: serviceLabel, connected: view.connected } : null,
-		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account)
+		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account),
+		profileId: view.profileId ?? '',
+		connection: view.profileName,
+		otherPicks: !saved && keys.some((key) => key !== scopeKey(view.profileId))
 	};
 }

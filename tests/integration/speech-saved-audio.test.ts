@@ -8,12 +8,14 @@ import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../src/lib/server/db/schema';
 import {
+	connectionProfiles,
 	pendingObjectDeletions,
 	sceneAudioChunks,
 	scenes,
 	speechUsage,
 	stories,
-	universes
+	universes,
+	users
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import {
@@ -22,6 +24,7 @@ import {
 	type AssetObjectStore
 } from '../../src/lib/server/assets';
 import { encryptSecret } from '../../src/lib/server/crypto';
+import { deleteProfile, setUseProfile } from '../../src/lib/server/connection-profiles';
 import { saveEgressPolicy } from '../../src/lib/server/llm/egress';
 import { listenToChunk } from '../../src/lib/server/tts/listen';
 import {
@@ -38,7 +41,7 @@ import { purgeUniverse } from '../../src/lib/server/universe-lifecycle';
 import { purgeAccount } from '../../src/lib/server/account-deletion';
 import { savedAudioLimit, saveSavedAudioLimit } from '../../src/lib/server/settings';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
-import { setVoiceConfig, setVoiceKey } from './voice-profile';
+import { scopePick, setVoiceConfig, setVoiceKey } from './voice-profile';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
 
@@ -629,14 +632,37 @@ describe('sweeping unused speech audio', () => {
 		expect(await savedRows()).toHaveLength(0);
 	});
 
-	const scopeVoice = (id: string, endpoint = fakeEndpoint) => ({
-		voice: { kind: 'provider', provider: 'elevenlabs', endpoint, id, name: id }
+	it('keeps the chunks of a connection not in use, and frees them once it is deleted', async () => {
+		await saveChunk(0);
+		await ageChunks();
+		const [owner] = await db.select().from(users).where(eq(users.id, ownerId));
+		const first = owner.narrationProfileId!;
+		const [second] = await db
+			.insert(connectionProfiles)
+			.values({
+				type: 'narration',
+				userId: ownerId,
+				name: 'Other',
+				provider: 'openai-compatible',
+				endpoint: 'http://speech.lan/v1'
+			})
+			.returning();
+		await setUseProfile(db, ownerId, 'narration', second.id);
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
+		await setUseProfile(db, ownerId, 'narration', null);
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
+		expect(await savedRows()).toHaveLength(1);
+		await deleteProfile(db, ownerId, first);
+		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
 	});
+
+	const scopeVoice = (id: string, endpoint = fakeEndpoint) =>
+		scopePick(db, ownerId, { kind: 'provider', provider: 'elevenlabs', endpoint, id, name: id });
 	// Listens to the first chunk in the story's voice and waits for it to be saved.
 	async function saveInStoryVoice(id: string) {
 		await db
 			.update(stories)
-			.set({ voiceConfig: scopeVoice(id) })
+			.set({ voiceConfig: await scopeVoice(id) })
 			.where(eq(stories.id, storyId));
 		const res = await listen(0, { hash: hashOf(speechChunks(BODY, 10_000)[0].text, id) });
 		expect(res.status).toBe(200);
@@ -658,12 +684,12 @@ describe('sweeping unused speech audio', () => {
 		// A universe voice under the story's changes nothing; the story's own does.
 		await db
 			.update(universes)
-			.set({ voiceConfig: scopeVoice('uni-v') })
+			.set({ voiceConfig: await scopeVoice('uni-v') })
 			.where(eq(universes.id, universeId));
 		expect((await sweepUnusedSpeechAudio(db)).count).toBe(0);
 		await db
 			.update(stories)
-			.set({ voiceConfig: scopeVoice('story-v2') })
+			.set({ voiceConfig: await scopeVoice('story-v2') })
 			.where(eq(stories.id, storyId));
 		expect((await sweepUnusedSpeechAudio(db)).count).toBe(1);
 	});

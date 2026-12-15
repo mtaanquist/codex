@@ -358,11 +358,12 @@ export const actions: Actions = {
 	},
 	saveVoice: async ({ request, params, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);
-		const read = scopeVoiceFromForm(await request.formData(), await voiceView(db, locals.user!.id));
-		if (!read.ok) return fail(400, { action: 'voice', message: read.reason });
+		const account = await voiceView(db, locals.user!.id);
+		const read = scopeVoiceFromForm(await request.formData(), account);
+		if (!read.ok) return fail(read.stale ? 409 : 400, { action: 'voice', message: read.reason });
 		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
 		if ('unchanged' in read) return { action: 'voice', saved: false };
-		await saveScopeVoice(db, { storyId: story.id }, read.voice);
+		await saveScopeVoice(db, { storyId: story.id }, account.profileId, read.voice);
 		return { action: 'voice', saved: true };
 	},
 	savePreferences: async ({ request, params, locals }) => {

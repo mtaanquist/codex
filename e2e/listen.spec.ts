@@ -235,15 +235,18 @@ test('a story can choose the device voice that reads it', async ({ page }) => {
 	await expect(player).toContainText('"Missing Voice", is not on this device');
 });
 
-test('a voice from a service the account no longer uses can be cleared', async ({ page }) => {
+test('a voice from a server the account no longer uses can be cleared', async ({ page }) => {
 	const name = `Stale voice ${Date.now()}`;
 	await openNewScene(page, name);
 	const storyPath = new URL(page.url()).pathname;
 	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
 	try {
 		await pool.query(
-			`update stories set voice_config = $1 where universe_id =
-			 (select id from universes where name = $2)`,
+			// Kept for the connection the account reads with now (none: the device voice).
+			`update stories s set voice_config = jsonb_build_object('byProfile',
+			   jsonb_build_object(coalesce(u.narration_profile_id::text, 'none'), $1::jsonb))
+			 from users u where u.id = s.owner_id
+			   and s.universe_id = (select id from universes where name = $2)`,
 			[
 				JSON.stringify({
 					voice: { kind: 'provider', provider: 'elevenlabs', id: 'old', name: 'Old' }
@@ -257,12 +260,16 @@ test('a voice from a service the account no longer uses can be cleared', async (
 	await gotoReady(page, `${storyPath}/settings/voice`);
 	const select = page.getByLabel('Voice', { exact: true });
 	await expect(select).toHaveValue('stale');
-	await expect(page.getByText('belongs to a voice service you no longer use')).toBeVisible();
+	await expect(
+		page.getByText('belongs to another server than your voice connection uses now')
+	).toBeVisible();
 	await select.selectOption('');
 	await expect(page.getByText('Saved.')).toBeVisible();
 	await page.reload();
 	await expect(select).toHaveValue('');
-	await expect(page.getByText('belongs to a voice service you no longer use')).toBeHidden();
+	await expect(
+		page.getByText('belongs to another server than your voice connection uses now')
+	).toBeHidden();
 });
 
 test('Listen is not offered where the browser cannot read aloud', async ({ page }) => {
