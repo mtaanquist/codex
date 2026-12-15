@@ -372,11 +372,8 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		})),
 		embeddings,
 		embeddingProviders: EMBEDDING_PRESETS,
-		// The writer's connection profiles, without keys, and what each type
-		// can be made with.
-		// The writer's connection profiles, without keys: the few fields the
-		// pickers read on every section, the whole of each (models included)
-		// only on the Connections section.
+		// The writer's connection profiles, without keys (Connections section
+		// only, see connectionsData), and what each type can be made with.
 		...(await connectionsData(user.id, params.section === 'connections')),
 		connectionProviders: profileProviders(),
 		// The Voice section: the speech service settings without the key, and

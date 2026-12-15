@@ -114,7 +114,8 @@ function amounts(raw: Record<string, unknown>): Record<string, number> {
 }
 
 export function normaliseProfileModels(type: ProfileType, raw: unknown): ProfileModels {
-	const entries = Object.entries(asObject(raw));
+	// SvelteKit cannot send a __proto__ key to the page, so that id is dropped.
+	const entries = Object.entries(asObject(raw)).filter(([id]) => id !== '__proto__');
 	const field = (key: keyof ProfileModel) =>
 		Object.fromEntries(entries.map(([id, model]) => [id, asObject(model)[key]]));
 	const parts: Record<string, Record<string, unknown> | undefined> =
@@ -196,7 +197,7 @@ function toProfile(row: Row): Profile {
 
 // What the server said about its models goes with the server.
 function withoutDiscovered(models: ProfileModels): ProfileModels {
-	const out: ProfileModels = {};
+	const out: ProfileModels = Object.create(null);
 	for (const [id, model] of Object.entries(models)) {
 		const rest = { ...model };
 		delete rest.price;
@@ -204,7 +205,7 @@ function withoutDiscovered(models: ProfileModels): ProfileModels {
 		delete rest.dimensions;
 		if (Object.keys(rest).length > 0) out[id] = rest;
 	}
-	return out;
+	return { ...out };
 }
 
 function checkName(raw: string): { name: string } | { reason: string } {

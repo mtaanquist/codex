@@ -49,8 +49,13 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	const priceIn = detail.getByLabel('chat-model price per million tokens sent, in dollars');
 	await priceIn.fill('1');
 	await detail.getByLabel('chat-model price per million tokens received, in dollars').fill('2');
-	// The profile page, with its models table and "Use instead" select.
-	expect(await violations(page)).toEqual([]);
+	// The profile page, with its models table and "Use instead" select, in
+	// both palettes (set on the page, as in accessibility.spec.ts).
+	await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
+	for (const theme of ['light', 'dark']) {
+		await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+		expect(await violations(page), theme).toEqual([]);
+	}
 
 	await detail.getByRole('button', { name: 'Test connection' }).click();
 	await expect(detail.getByText('Configure an endpoint first.')).toBeVisible();

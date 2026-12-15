@@ -137,7 +137,7 @@ export async function discoverProfileModels(
 				if (Object.keys(rest).length > 0) models[model] = rest;
 			}
 			for (const info of result.models) {
-				if (!info.pricing && !info.contextLength) continue;
+				if (info.id === '__proto__' || (!info.pricing && !info.contextLength)) continue;
 				models[info.id] = {
 					...models[info.id],
 					...(info.pricing ? { price: info.pricing } : {}),

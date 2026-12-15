@@ -300,7 +300,7 @@ describe('Connections page actions', () => {
 		expect((await listProfiles(db, userId))[0].models).toEqual({});
 	});
 
-	it('keeps model ids such as constructor and __proto__ as plain keys', async () => {
+	it('keeps a model named constructor and drops one named __proto__', async () => {
 		const id = await add('assistant');
 		expect(
 			await call('saveConnectionModels', {
@@ -315,9 +315,9 @@ describe('Connections page actions', () => {
 			})
 		).toEqual({ scope: 'connection-models', saved: true });
 		const { models } = (await listProfiles(db, userId))[0];
-		expect(Object.keys(models).sort()).toEqual(['__proto__', 'constructor']);
+		// SvelteKit cannot send a __proto__ key to the page.
+		expect(Object.keys(models)).toEqual(['constructor']);
 		expect(models['constructor'].priceManual).toEqual({ prompt: 0.000001, completion: 0.000002 });
-		expect(models['__proto__'].vision).toBe(true);
 		// Nothing reached the global prototypes.
 		expect(({} as Record<string, unknown>).priceManual).toBeUndefined();
 		expect((Object as unknown as Record<string, unknown>).priceManual).toBeUndefined();
