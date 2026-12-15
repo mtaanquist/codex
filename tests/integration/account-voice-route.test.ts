@@ -329,6 +329,16 @@ describe('Voice settings', () => {
 			saved: true
 		});
 		expect((await voiceView(db, userId)).spendCapUsd).toBe(5);
+		// With picks made for the server before, the cap still saves, and the
+		// answer says so.
+		const both = (await save({
+			voice: 'v-1',
+			voiceSpendCap: '6',
+			voiceShownEndpoint: shown
+		})) as Refusal;
+		expect(both.status).toBe(409);
+		expect(both.data?.message).toContain('Your spend cap was saved.');
+		expect(await voiceView(db, userId)).toMatchObject({ spendCapUsd: 6, voice: null });
 	});
 
 	it('names a connection whose service it cannot read with', async () => {

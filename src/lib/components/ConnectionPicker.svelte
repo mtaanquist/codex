@@ -3,8 +3,7 @@
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, ownAction } from '#lib/autosave-form';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
-	import { connectionHeld, markSwitching } from '#lib/saved-form.svelte';
-	import type { SubmitFunction } from '$app/forms';
+	import { connectionGate } from '#lib/saved-form.svelte';
 	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
 	import FormStatus from './FormStatus.svelte';
 
@@ -50,34 +49,18 @@
 	const options = $derived(connections.filter((c) => c.type === type));
 	const current = $derived(options.find((c) => c.inUse)?.id ?? '');
 	let adding = $state(false);
-	// Why a change of connection waits: a form on the page holds edits it
-	// would drop, or is saving (see holdsConnection).
-	let asked = $state<{ toNone: boolean } | null>(null);
-	// Goes once the form is saved or discarded.
-	const held = $derived(asked ? connectionHeld(type, asked.toNone) : null);
-	function holds(toNone = false): boolean {
-		asked = connectionHeld(type, toNone) !== null ? { toNone } : null;
-		return asked !== null;
-	}
+	// A change of connection waits while a form on the page holds edits it
+	// would drop, or is saving (see connectionGate).
+	const gate = connectionGate();
+	const held = $derived(gate.heldAt());
 	// The forms that use this connection wait until the pick has landed.
-	const submitPick: SubmitFunction = async (input) => {
-		const after = await autosaveSubmit(input);
-		if (!after) return after;
-		markSwitching(type, true);
-		return async (result) => {
-			try {
-				await after(result);
-			} finally {
-				markSwitching(type, false);
-			}
-		};
-	};
-	const confirmUse = async () => !holds() && (!confirmPick || (await confirmPick(!current)));
+	const submitPick = gate.landing(() => type, autosaveSubmit);
+	const confirmUse = async () => gate.open(type) && (!confirmPick || (await confirmPick(!current)));
 	let asking = false;
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
 		const form = event.currentTarget;
 		const select = event.target as HTMLSelectElement;
-		if (holds(select.value === '')) {
+		if (!gate.open(type, select.value === '')) {
 			select.value = current;
 			return;
 		}

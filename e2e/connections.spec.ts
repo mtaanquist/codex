@@ -99,6 +99,19 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	await expect(assistant.locator('.list-row')).toHaveCount(1);
 	await expect(assistant.locator('.list-row')).toContainText('Home server copy');
 	await expect(assistant.locator('.list-row')).toContainText('In use');
+
+	// #2608: once there is one, a connection added here is only saved, also
+	// while none is in use.
+	const uses = assistant.getByLabel('Connection the Assistant uses');
+	await uses.selectOption({ label: 'None' });
+	await expect(assistant.locator('.list-row')).not.toContainText('In use');
+	await assistant.getByRole('button', { name: 'Add a connection' }).click();
+	await assistant.getByLabel('Provider').selectOption('custom');
+	await assistant.getByLabel('Name').fill('Later server');
+	await assistant.getByRole('button', { name: 'Add connection' }).click();
+	await expect(assistant.locator('.list-row')).toHaveCount(2);
+	await expect(assistant.locator('.list-row', { hasText: 'In use' })).toHaveCount(0);
+	await expect(uses).toHaveValue('');
 });
 
 // #2416: every change of the Embeddings connection asks first, as it stops

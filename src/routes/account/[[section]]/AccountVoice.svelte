@@ -101,6 +101,11 @@
 		return voice.category ? `${voice.name} (${voice.category})` : voice.name;
 	}
 
+	// "Leave without saving": the edits go (see leaveGuard's onLeave).
+	export function discard() {
+		void voiceSave.discard();
+	}
+
 	// What leaving would lose (see leaveGuard, which the page runs over every
 	// section).
 	export function leaveState(): LeaveState {

@@ -1,3 +1,4 @@
+import { browser } from '$app/env';
 import { page } from '$app/state';
 import type { ActionResult, SubmitFunction } from '$app/forms';
 import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
@@ -316,16 +317,55 @@ export function holdsConnection(
 						? 'unsaved'
 						: null
 	};
-	holders.push(holder);
-	onDestroy(() => (holders = holders.filter((h) => h !== holder)));
+	if (browser) {
+		holders.push(holder);
+		onDestroy(() => (holders = holders.filter((h) => h !== holder)));
+	}
 	return () => saved.saving || switching.has(type);
 }
 
-// The uses whose pick of another connection is on its way.
+// The uses whose change of connection is on its way.
 const switching = new SvelteSet<string>();
 export function markSwitching(type: string, on: boolean) {
 	if (on) switching.add(type);
 	else switching.delete(type);
+}
+
+// The one gate for every change of a use's connection made on the page (a
+// pick, a connection added in use, a base URL move or delete of the one in
+// use): it waits while a form holds edits the change would drop (#2607).
+// `at` names the control that tried, so the note shows there; it goes once
+// the form is saved or discarded, and a later edit does not bring it back.
+export function connectionGate() {
+	let attempt = $state<{ type: string; toNone: boolean; at: string } | null>(null);
+	const held = $derived(attempt ? connectionHeld(attempt.type, attempt.toNone) : null);
+	$effect(() => {
+		if (attempt && !held) attempt = null;
+	});
+	return {
+		heldAt: (at = '') => (attempt?.at === at ? held : null),
+		// Whether the change may go; one that may not says why at `at`.
+		open(type: string, toNone = false, at = ''): boolean {
+			attempt = { type, toNone, at };
+			return !held;
+		},
+		// Wraps the change's submit: the use's forms wait until it lands.
+		landing(type: () => string, submit: SubmitFunction): SubmitFunction {
+			return async (input) => {
+				const after = await submit(input);
+				if (!after) return after;
+				const switched = type();
+				markSwitching(switched, true);
+				return async (result) => {
+					try {
+						await after(result);
+					} finally {
+						markSwitching(switched, false);
+					}
+				};
+			};
+		}
+	};
 }
 
 // Why a pick of another connection for `type` (toNone: of none) waits, or null.
@@ -333,9 +373,9 @@ export function connectionHeld(type: string, toNone = false): string | null {
 	for (const holder of holders.filter((h) => h.type === type)) {
 		const holds = holder.holds(toNone);
 		if (holds === 'saving')
-			return `Wait for the save under ${holder.title} to finish, then pick again.`;
+			return `Wait for the save under ${holder.title} to finish, then try again.`;
 		if (holds === 'unsaved') {
-			return `Save or discard your changes under ${holder.title} first, then pick again.`;
+			return `Save or discard your changes under ${holder.title} first, then try again.`;
 		}
 	}
 	return null;
@@ -355,14 +395,20 @@ export function onConnectionChange(connection: () => string, run: () => void) {
 }
 
 // Forms outside savedForm whose typed text leaving the section would lose
-// (Add a connection: a base URL and key), for the page's leave guard.
-const typedForms = new SvelteSet<object>();
-export function markTyped(form: object, typed: boolean) {
+// (Add a connection: a base URL and key), for the page's leave guard; each
+// gives how to empty it.
+type Typed = { reset: () => void };
+const typedForms = new SvelteSet<Typed>();
+export function markTyped(form: Typed, typed: boolean) {
 	if (typed) typedForms.add(form);
 	else typedForms.delete(form);
 }
 export function typedElsewhere(): boolean {
 	return typedForms.size > 0;
+}
+// "Leave without saving" was answered: what was typed goes.
+export function discardTyped() {
+	for (const form of [...typedForms]) form.reset();
 }
 
 // What a section holds that leaving would lose.
@@ -381,6 +427,9 @@ export function leaveGuard(
 		askOnSamePath?: boolean | (() => boolean);
 		question?: LeaveQuestion;
 		prepare?: () => Promise<LeaveQuestion | null>;
+		// The writer chose to leave: the edits left behind go, so none linger
+		// in a section still mounted (and hold a connection change, #2607).
+		onLeave?: () => void;
 	} = {}
 ) {
 	let confirmed = false;
@@ -427,6 +476,7 @@ export function leaveGuard(
 						}
 				));
 			if (!go) return;
+			options.onLeave?.();
 			confirmed = true;
 			if (delta) history.go(delta);
 			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;

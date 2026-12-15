@@ -388,7 +388,7 @@ test('a connection pick waits for unsaved connection settings on the page', asyn
 	await extras.fill('{"top_p":0.9}');
 	await pick.selectOption({ label: 'Second e2e' });
 	await expect(page.locator('#assistant-endpoint')).toContainText(
-		'Save or discard your changes under Assistant: Connection first, then pick again.'
+		'Save or discard your changes under Assistant: Connection first, then try again.'
 	);
 	await expect(pick.locator('option:checked')).toHaveText('Assistant - e2e');
 	await expect(extras).toHaveValue('{"top_p":0.9}');
@@ -1042,7 +1042,9 @@ test('the Usage page lists an embeddings request under Embeddings', async ({ pag
 	);
 });
 
-test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', async ({ page }) => {
+test('leaving a section without saving drops its changes, and Cancel keeps them', async ({
+	page
+}) => {
 	await seed();
 	// A Voice connection in use, so the Voice form shows.
 	await withDb(async (pool) => {
@@ -1064,22 +1066,25 @@ test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', a
 	const nav = page.locator('.admin-nav');
 	const prompt = page.getByRole('alertdialog');
 	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	const savedName = await name.inputValue();
 	await name.fill('Unsaved');
-	// Moving to another section keeps the page, and the Assistant's edits, mounted.
+	// The sections stay mounted, but leaving one without saving drops its
+	// edits, so none linger hidden (or hold a connection change, #2607).
 	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
 	await confirmPrompt(page, 'Leave without saving');
 	await expect(page).toHaveURL(/\/account\/voice$/);
+	await expect(name).toHaveValue(savedName);
 	const cap = page.locator('#voice-service').getByLabel('Monthly spend cap (USD)');
+	const savedCap = await cap.inputValue();
 	await cap.fill('0.2');
 
-	// Both sections hold changes: one question, and Cancel stays with both.
+	// Cancel stays with the changes.
 	await nav.getByRole('link', { name: 'Display', exact: true }).click();
 	await expect(prompt).toHaveCount(1);
 	await prompt.getByRole('button', { name: 'Cancel' }).click();
 	await expect(prompt).toHaveCount(0);
 	await expect(page).toHaveURL(/\/account\/voice$/);
 	await expect(cap).toHaveValue('0.2');
-	await expect(name).toHaveValue('Unsaved');
 
 	// A Cancel leaves nothing confirmed: the next try asks again, once.
 	await nav.getByRole('link', { name: 'Display', exact: true }).click();
@@ -1087,4 +1092,7 @@ test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', a
 	await confirmPrompt(page, 'Leave without saving');
 	await expect(page).toHaveURL(/\/account\/display$/);
 	await expect(prompt).toHaveCount(0);
+	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
+	await expect(page).toHaveURL(/\/account\/voice$/);
+	await expect(cap).toHaveValue(savedCap);
 });

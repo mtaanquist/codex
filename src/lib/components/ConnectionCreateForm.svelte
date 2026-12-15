@@ -2,7 +2,8 @@
 	import type { SubmitFunction } from '$app/forms';
 	import { enhance } from '#lib/enhance';
 	import { ownAction } from '#lib/autosave-form';
-	import { markTyped } from '#lib/saved-form.svelte';
+	import { markSwitching, markTyped } from '#lib/saved-form.svelte';
+	import { tick } from 'svelte';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
 	import FormStatus from './FormStatus.svelte';
 
@@ -48,17 +49,30 @@
 	let busy = $state(false);
 	// A base URL or key typed and not added yet: leaving the section asks.
 	let typed = $state(false);
-	const me = {};
+	let formEl = $state<HTMLFormElement>();
+	const recount = () => {
+		typed = ['endpoint', 'apiKey'].some(
+			(name) => !!formEl?.querySelector<HTMLInputElement>(`[name="${name}"]`)?.value
+		);
+	};
+	// "Leave without saving": what was typed goes.
+	const me = {
+		reset: () => {
+			formEl?.reset();
+			provider = providers[0]?.id ?? '';
+			typedName = null;
+			typed = false;
+		}
+	};
 	$effect(() => {
 		markTyped(me, typed);
 		return () => markTyped(me, false);
 	});
-	const onTyped = (event: Event & { currentTarget: HTMLInputElement }) => {
-		const form = event.currentTarget.form;
-		typed = ['endpoint', 'apiKey'].some(
-			(name) => !!form?.querySelector<HTMLInputElement>(`[name="${name}"]`)?.value
-		);
-	};
+	// A provider with its own base URL takes the base URL box away.
+	$effect(() => {
+		void provider;
+		void tick().then(recount);
+	});
 
 	const submit: SubmitFunction = async ({ cancel }) => {
 		if (busy) return cancel();
@@ -68,16 +82,22 @@
 			busy = false;
 			return cancel();
 		}
+		// Added in use: the forms of the use wait until it lands.
+		if (use) markSwitching(type, true);
 		return async ({ result, update }) => {
-			busy = false;
-			if (result.type === 'failure') {
-				error = String(result.data?.message ?? 'Not added. Try again.');
-				return;
-			}
-			await update({ reset: false });
-			if (result.type === 'success' && result.data?.created) {
-				typed = false;
-				oncreated?.(String(result.data.created));
+			try {
+				busy = false;
+				if (result.type === 'failure') {
+					error = String(result.data?.message ?? 'Not added. Try again.');
+					return;
+				}
+				await update({ reset: false });
+				if (result.type === 'success' && result.data?.created) {
+					typed = false;
+					oncreated?.(String(result.data.created));
+				}
+			} finally {
+				if (use) markSwitching(type, false);
 			}
 		};
 	};
@@ -89,6 +109,8 @@
 	action={ownAction('createConnection')}
 	autocomplete="off"
 	use:enhance={submit}
+	bind:this={formEl}
+	oninput={recount}
 >
 	<input type="hidden" name="type" value={type} />
 	{#if use}<input type="hidden" name="use" value="1" />{/if}
@@ -121,7 +143,6 @@
 				class="input"
 				type="url"
 				placeholder="http://localhost:11434/v1"
-				oninput={onTyped}
 			/>
 		</div>
 	{/if}
@@ -136,7 +157,6 @@
 				placeholder={chosen?.keyHint ?? ''}
 				required={secretsAvailable && !!chosen?.keyRequired}
 				disabled={!secretsAvailable}
-				oninput={onTyped}
 			/>
 			{#if !secretsAvailable}
 				<p class="field-hint">

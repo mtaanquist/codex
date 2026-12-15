@@ -325,6 +325,14 @@
 
 	// What leaving would lose, a Tune window's changes included (see
 	// leaveGuard, which the page runs over every section).
+	// "Leave without saving": the edits go (see leaveGuard's onLeave).
+	export function discard() {
+		tuningRole = null;
+		for (const saved of [identitySave, endpointSave, modelsSave, embeddingsSave]) {
+			void saved.discard();
+		}
+	}
+
 	export function leaveState(): LeaveState {
 		const forms = [identitySave, endpointSave, modelsSave, embeddingsSave];
 		return {

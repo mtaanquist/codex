@@ -17,7 +17,7 @@
 	import AccountAssistant from './AccountAssistant.svelte';
 	import AccountVoice from './AccountVoice.svelte';
 	import AccountConnections from './AccountConnections.svelte';
-	import { leaveGuard, typedElsewhere } from '#lib/saved-form.svelte';
+	import { discardTyped, leaveGuard, typedElsewhere } from '#lib/saved-form.svelte';
 	import AccountDisplay from './AccountDisplay.svelte';
 	import AccountEditor from './AccountEditor.svelte';
 	import AccountNotifications from './AccountNotifications.svelte';
@@ -47,7 +47,15 @@
 				saving: held.some((state) => state?.saving)
 			};
 		},
-		{ askOnSamePath: () => !!connections?.leaveState().unsaved }
+		{
+			askOnSamePath: () => !!connections?.leaveState().unsaved || typedElsewhere(),
+			onLeave: () => {
+				assistant?.discard();
+				voice?.discard();
+				connections?.discard();
+				discardTyped();
+			}
+		}
 	);
 	beforeNavigate((navigation) => {
 		if (holdsLeaving(navigation)) return;

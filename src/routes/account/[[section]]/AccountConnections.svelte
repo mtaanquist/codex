@@ -12,7 +12,7 @@
 	import { confirmEmbeddingsSwitch, INDEX_NOTE } from '#lib/embeddings-switch';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ProfileModel, ProfileType } from '#lib/server/connection-profiles';
-	import { connectionHeld, type LeaveState } from '#lib/saved-form.svelte';
+	import { connectionGate, markSwitching, type LeaveState } from '#lib/saved-form.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -101,6 +101,15 @@
 		});
 	});
 
+	// "Leave without saving": the edits go, and the forms show what is saved.
+	let cleared = $state(0);
+	export function discard() {
+		added = [];
+		newModel = '';
+		dirty.clear();
+		cleared += 1;
+	}
+
 	export function leaveState(): LeaveState {
 		return {
 			unsaved: dirty.size > 0,
@@ -122,15 +131,21 @@
 			ask?: (posted: FormData) => Promise<boolean>;
 			done?: (result: ActionResult) => unknown;
 			reset?: boolean;
+			// The change of a use's connection this press makes, if any: it goes
+			// through the page's gate (see connectionGate).
+			change?: (posted: FormData) => { type: ProfileType; toNone: boolean } | null;
 		} = {}
 	): SubmitFunction {
 		return async ({ cancel, formElement, formData }) => {
 			if (busy.has(name)) return cancel();
+			const change = opts.change?.(formData) ?? null;
+			if (change && !gate.open(change.type, change.toNone, name)) return cancel();
 			busy.add(name);
 			if (opts.ask && !(await opts.ask(formData))) {
 				busy.delete(name);
 				return cancel();
 			}
+			if (change) markSwitching(change.type, true);
 			return async ({ result, update }) => {
 				try {
 					await update({ reset: opts.reset ?? true });
@@ -145,6 +160,7 @@
 					}
 				} finally {
 					busy.delete(name);
+					if (change) markSwitching(change.type, false);
 				}
 			};
 		};
@@ -186,7 +202,13 @@
 
 	const indexNote = () => (selected?.type === 'embeddings' && selected.inUse ? INDEX_NOTE : '');
 
+	const gate = connectionGate();
+	// Moving or deleting the one in use changes the use's connection.
+	const inUseChange = (toNone = false) =>
+		selected?.inUse ? { type: selected.type, toNone } : null;
+
 	const confirmMove = press('url', {
+		change: () => inUseChange(),
 		ask: (posted) =>
 			askConfirm({
 				title: 'Change the base URL?',
@@ -204,24 +226,15 @@
 				: undefined
 	});
 
-	// Deleting the one in use switches the use, so it waits as a pick does.
-	let deleteAsked = $state<{ id: string; toNone: boolean }>();
-	const deleteHeld = $derived(
-		selected?.inUse && deleteAsked?.id === selected.id
-			? connectionHeld(selected.type, deleteAsked.toNone)
-			: null
-	);
 	const confirmDelete = press('delete', {
-		ask: async (posted) => {
-			deleteAsked = { id: selected!.id, toNone: posted.get('replacement') === 'none' };
-			if (deleteHeld) return false;
-			return askConfirm({
+		change: (posted) => inUseChange(posted.get('replacement') === 'none'),
+		ask: () =>
+			askConfirm({
 				title: `Delete ${selected!.name}?`,
 				body: `Its key and model settings go with it. This cannot be undone.${indexNote()}`,
 				confirmLabel: 'Delete connection',
 				danger: true
-			});
-		},
+			}),
 		done: async (result) => {
 			// The profile is gone, and its unsaved edits with it.
 			dirty.clear();
@@ -290,7 +303,7 @@
 {:else}
 	{@const connection = selected}
 	{@const provider = providerOf(connection.type, connection.provider)}
-	{#key connection.id}
+	{#key `${connection.id}:${cleared}`}
 		<div id="connection-detail">
 			<div class="admin-block">
 				<p><a href={listHref}>All connections</a></p>
@@ -395,7 +408,8 @@
 						</div>
 						<div class="settings-actions">
 							<FormStatus
-								error={saved('connection-url') ? null : message('connection-url')}
+								error={gate.heldAt('url') ??
+									(saved('connection-url') ? null : message('connection-url'))}
 								success={saved('connection-url') ? (message('connection-url') ?? 'Saved.') : null}
 							/>
 							<button type="submit" class="btn btn-primary" aria-disabled={busy.has('url')}>
@@ -674,7 +688,7 @@
 						</div>
 					{/if}
 					<div class="settings-actions">
-						<FormStatus error={deleteHeld ?? message('connection-delete')} />
+						<FormStatus error={gate.heldAt('delete') ?? message('connection-delete')} />
 						<button type="submit" class="btn btn-danger" aria-disabled={busy.has('delete')}>
 							Delete connection
 						</button>
