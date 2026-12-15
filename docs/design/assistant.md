@@ -237,6 +237,18 @@ this. They exist now and are inert (`{}`) in v1.
   into the stored settings), so a stale tab cannot put back an old model
   (#2511).
 
+The connection itself (provider, base URL, key, what is known of the
+models, tested capabilities, cache lifetime, web search, extra request
+settings) is moving to a **connection profile** (#2412,
+`connection_profiles`, see schema.md): the Assistant, embeddings and
+narration each point at a profile of their own type
+(`users.*_profile_id`), and switching profiles clears nothing, since the
+picks are kept per profile id (`llm_config.byProfile`). Migration 0158
+carried every configured connection over; the old keys above stay, unread,
+for one release. `#lib/server/connection-profiles.ts` lists, creates,
+updates, duplicates and deletes profiles and resolves a use's profile with
+its key; no view and no tool ever carries the key.
+
 Configuration lives in the account settings (a new Assistant section) and,
 for the per-story pieces, in story settings next to the existing editor
 overrides. A "test connection" probe mirrors the SMTP relay's

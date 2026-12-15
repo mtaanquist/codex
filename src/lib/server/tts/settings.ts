@@ -279,7 +279,7 @@ export const DEVICE_VOICE = 'device';
 
 // A base URL as stored, or why it is refused. Plain http is allowed, since a
 // server on the writer's own network rarely has a certificate.
-function checkEndpoint(raw: string): { endpoint: string } | { reason: string } {
+export function checkEndpoint(raw: string): { endpoint: string } | { reason: string } {
 	const endpoint = raw.trim();
 	if (!endpoint) return { endpoint };
 	if (endpoint.length > MAX_ENDPOINT_LENGTH) return { reason: 'That base URL is too long.' };
@@ -438,9 +438,13 @@ export async function saveVoiceSettings(
 		}
 
 		if (input.signal?.aborted) return { ok: false, reason: NOT_CHANGED };
+		// The picks kept per connection profile (migration 0158) are not this form's.
+		const { byProfile } = (row?.voiceConfig ?? {}) as { byProfile?: unknown };
 		await tx
 			.update(users)
-			.set({ voiceConfig: sql`${JSON.stringify(next)}::jsonb` })
+			.set({
+				voiceConfig: sql`${JSON.stringify(byProfile ? { ...next, byProfile } : next)}::jsonb`
+			})
 			.where(eq(users.id, userId));
 		return { ok: true, ...(cleared.length > 0 ? { cleared } : {}) };
 	});
