@@ -207,20 +207,43 @@ describe('connection profiles', () => {
 		).toEqual({ ok: true });
 	});
 
-	it('drops the key and what the old server reported when the server changes', async () => {
+	it('drops the key and the models typed or reported for the old server when it changes', async () => {
 		const made = await custom(wren);
 		if (!made.ok) throw new Error(made.reason);
 		// Another path on the same origin is the same server.
 		expect(
 			await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://localhost:1234/v2' })
 		).toEqual({ ok: true });
-		expect((await profiles.listProfiles(db, wren))[0].hasKey).toBe(true);
+		expect((await profiles.listProfiles(db, wren))[0]).toMatchObject({
+			hasKey: true,
+			models: { m: { priceManual: { prompt: 1, completion: 2 }, context: 8000, vision: true } }
+		});
 		expect(
 			await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://other.example/v1' })
 		).toEqual({ ok: true, keyDropped: true });
 		const [view] = await profiles.listProfiles(db, wren);
 		expect(view.hasKey).toBe(false);
-		expect(view.models.m).toEqual({ priceManual: { prompt: 1, completion: 2 }, vision: true });
+		expect(view.models).toEqual({});
+	});
+
+	it("drops a Narration connection's voice picks when its server changes", async () => {
+		const made = await profiles.createProfile(db, wren, {
+			type: 'narration',
+			name: 'Kokoro',
+			provider: 'openai-compatible',
+			endpoint: 'http://localhost:8880/v1',
+			models: { kokoro: { pricePer1kCharsUsd: 0 } }
+		});
+		if (!made.ok) throw new Error(made.reason);
+		const picks = { voice: { id: 'af', name: 'Af' }, model: 'kokoro', format: 'mp3' };
+		await pool.query(`update users set voice_config = $2 where id = $1`, [
+			wren,
+			{ spendCapUsd: 3, byProfile: { [made.id]: picks, other: picks } }
+		]);
+		await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://localhost:8880/v2' });
+		const { rows } = await pool.query('select voice_config from users where id = $1', [wren]);
+		expect(rows[0].voice_config).toEqual({ spendCapUsd: 3, byProfile: { other: picks } });
+		expect((await profiles.listProfiles(db, wren))[0].models).toEqual({});
 	});
 
 	it('hands a patch sent with a new base URL the cleaned models, not the old server ones', async () => {
@@ -234,10 +257,7 @@ describe('connection profiles', () => {
 			}
 		});
 		const [view] = await profiles.listProfiles(db, wren);
-		expect(view.models).toEqual({
-			m: { priceManual: { prompt: 1, completion: 2 }, vision: true },
-			n: { contextManual: 4000 }
-		});
+		expect(view.models).toEqual({ n: { contextManual: 4000 } });
 	});
 
 	it('drops carried-over discovered data when the first base URL is entered', async () => {
@@ -273,9 +293,16 @@ describe('connection profiles', () => {
 			endpoint: 'http://other.example/v1'
 		});
 		const byName = Object.fromEntries(
-			(await profiles.listProfiles(db, wren)).map((view) => [view.name, view.hasKey])
+			(await profiles.listProfiles(db, wren)).map((view) => [
+				view.name,
+				[view.hasKey, Object.keys(view.models)]
+			])
 		);
-		expect(byName).toEqual({ Elsewhere: false, Local: true, Same: true });
+		expect(byName).toEqual({
+			Elsewhere: [false, []],
+			Local: [true, ['m']],
+			Same: [true, ['m']]
+		});
 	});
 
 	it('patches models under the lock and renames', async () => {

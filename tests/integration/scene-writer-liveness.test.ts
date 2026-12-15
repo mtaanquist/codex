@@ -5,6 +5,7 @@ import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
+	assistantDrafts,
 	refusedEdits,
 	reviewSuggestions,
 	scenes,
@@ -19,6 +20,7 @@ import {
 	STORY_IN_TRASH
 } from '../../src/lib/server/revisions';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
+import { fillSceneFromDraft } from '../../src/lib/server/scene-drafts';
 import { restoreDraftScene, saveDraft } from '../../src/lib/server/story-drafts';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -277,6 +279,31 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 		expect(await sceneBody()).toBe(BODY);
 		const kept = await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, sceneId));
 		expect(kept.map((row) => row.bodyMd)).toEqual(['Typed while the story went to the trash.']);
+	});
+
+	it('takes no Assistant draft fill, and keeps no refused edit (#2615)', async () => {
+		await db.update(scenes).set({ bodyMd: '' }).where(eq(scenes.id, sceneId));
+		const [draft] = await db
+			.insert(assistantDrafts)
+			.values({
+				userId: ownerId,
+				storyId,
+				sceneId,
+				brief: 'Brief.',
+				targetWords: 500,
+				status: 'ready',
+				textMd: 'Drafted text.'
+			})
+			.returning({ id: assistantDrafts.id });
+		const result = await trashStoryWhileLocked(() => fillSceneFromDraft(db, ownerId, draft.id));
+		expect(result).toMatchObject({ ok: false });
+		expect(await sceneBody()).toBe('');
+		expect(await db.select().from(refusedEdits)).toEqual([]);
+		const [after] = await db
+			.select({ status: assistantDrafts.status })
+			.from(assistantDrafts)
+			.where(eq(assistantDrafts.id, draft.id));
+		expect(after.status).toBe('ready');
 	});
 
 	it('takes no accept when the universe goes to the trash', async () => {

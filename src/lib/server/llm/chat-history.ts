@@ -138,9 +138,15 @@ export async function setChatSettings(
 	if (checked && profileId !== null && !isUuid(profileId)) return false;
 	const inUse = sql`(select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})`;
 	// Saved with the Assistant profile in use, which the model pick is for.
-	const value = picked
-		? sql`${JSON.stringify(settings)}::jsonb || jsonb_strip_nulls(jsonb_build_object('profileId', ${inUse}))`
-		: sql`null::jsonb`;
+	const stored = assistantChats.settings;
+	const fresh = sql`${JSON.stringify(settings)}::jsonb || jsonb_strip_nulls(jsonb_build_object('profileId', ${inUse}))`;
+	// An effort alone keeps a model picked under another profile, with that profile.
+	const value = !picked
+		? sql`null::jsonb`
+		: settings.model !== undefined
+			? fresh
+			: sql`case when ${stored} ? 'model' and ${stored} ->> 'profileId' is distinct from ${inUse}::text
+				then ${stored} || ${JSON.stringify(settings)}::jsonb else ${fresh} end`;
 	const written = await db
 		.update(assistantChats)
 		.set({ settings: value })

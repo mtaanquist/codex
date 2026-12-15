@@ -12,7 +12,7 @@ import { clientDisplayName } from '../mcp-access.ts';
 import { ownedScene } from './scene-access.ts';
 import { saveSceneBody } from './scene-save.ts';
 import { lockStoryScene, makeRoomAfter } from './scene-split-merge.ts';
-import { inLiveStory, storyIsLive } from './universe-scope.ts';
+import { inLiveStory, storyIsLive, storyLive } from './universe-scope.ts';
 import { MAX_APP_DRAFTS_WAITING } from './mcp/constants.ts';
 import { usableSceneSummary } from './summary-currency.ts';
 import { storyAssistantPreferences } from './assistant-preferences.ts';
@@ -497,11 +497,13 @@ export async function fillSceneFromDraft(
 
 	return await db.transaction(async (tx) => {
 		const [scene] = await tx
-			.select({ bodyMd: scenes.bodyMd, title: scenes.title })
+			.select({ bodyMd: scenes.bodyMd, title: scenes.title, storyId: scenes.storyId })
 			.from(scenes)
 			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
 			.for('update');
-		if (!scene) return SCENE_GONE;
+		// A trash that committed while the lock was awaited: refuse here, or the save below
+		// would keep the draft as a refused edit in History (#2615).
+		if (!scene || !(await storyLive(tx, scene.storyId))) return SCENE_GONE;
 		const ready = await lockReadyDraft(tx, userId, draftId);
 		if (!ready) return notReady((await ownedDraft(tx, userId, draftId))?.status);
 		if (changedElsewhere(ready.textMd, edited, baseHashes)) return CHANGED;

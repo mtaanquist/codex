@@ -889,9 +889,18 @@ describe('models per universe and story', () => {
 		// Under another connection the chat runs on the usual model.
 		await saveAccountLlmConfig(db, userId, { provider: 'anthropic' });
 		expect((await getChat(db, userId, chat.id))?.settings).toEqual({ effort: 'high' });
+		// An effort sent there alone keeps the pick (#2614).
+		await setChatSettings(db, userId, chat.id, { effort: 'low' }, null);
+		expect((await getChat(db, userId, chat.id))?.settings).toEqual({ effort: 'low' });
 
 		await setUseProfile(db, userId, 'assistant', first);
-		expect((await getChat(db, userId, chat.id))?.settings.model).toBe('first-model');
+		expect((await getChat(db, userId, chat.id))?.settings).toEqual({
+			model: 'first-model',
+			effort: 'low'
+		});
+		// Under its own profile, an effort alone is Default: the model is cleared.
+		await setChatSettings(db, userId, chat.id, { effort: 'high' });
+		expect((await getChat(db, userId, chat.id))?.settings).toEqual({ effort: 'high' });
 	});
 
 	it('a role with no choice anywhere follows the nearest Rubber duck model', async () => {

@@ -95,9 +95,9 @@ function priced(
 			id: row.id,
 			role: row.role,
 			model: row.model,
-			// shortcut: embeddings rows name no connection until embeddings use a profile.
+			// An older embeddings row has no profile, and its provider is not an Assistant one.
 			connection:
-				row.role === 'embeddings' ? null : (row.profileName ?? providerLabel(row.provider)),
+				row.profileName ?? (row.role === 'embeddings' ? null : providerLabel(row.provider)),
 			promptTokens: row.promptTokens,
 			completionTokens: row.completionTokens,
 			estimated: row.estimated,
