@@ -106,9 +106,9 @@ async function noteOpening(
 // discussion under an edit of a pattern note, the turn also carries the note's
 // opening comment, the edit's reason and what the writer decided. Throws
 // ReviewReplyRefused for a thread that is missing or not the Assistant's.
-// Guests read the reply and wrote part of the transcript, so the context and
-// the reads stop at what the guest review page shows (see
-// assembleReviewReplyContext and reviewReplyToolNames).
+// Guests read the reply and wrote part of the transcript, so the context stops
+// at what the guest review page shows, and the reads at the story's scenes and
+// whole entity entries (see assembleReviewReplyContext and reviewReplyToolNames).
 export async function prepareReviewReply(
 	db: Database,
 	input: {

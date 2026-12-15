@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { advisoryLock } from '../row-locks.ts';
 import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { apiTokens, oauthClients, oauthCodes, oauthGrants, sessions, users } from '../db/schema.ts';
@@ -95,7 +96,7 @@ async function accountUsable(db: Database, userId: string, holdUser = false): Pr
 }
 
 async function lockFamily(tx: Database, familyId: string): Promise<void> {
-	await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`oauth-family:${familyId}`}))`);
+	await advisoryLock(tx, 'oauth-family', familyId);
 }
 
 // ============ Authorization codes ============
