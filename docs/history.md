@@ -23,8 +23,9 @@ changes. Embeddings went through several confirm designs in review (a
 per-case prediction of which index goes out of date was wrong for switching
 back); the shipped one asks one plain question on every Embeddings change and
 lets the server's notice say whether the index is current. A Device voice
-pick made while no narration connection was in use carries over to the first
-connection, so a story kept free stays free.
+pick made while no narration connection was in use still applies under any
+connection that has no pick of its own at that level, so a story kept free
+stays free.
 
 UI and lifecycle, staging review round 3 (2026-12-10, `fix/v4-3-x-r3-ui`).
 Accepted edits in Account > Activity are grouped when the log is read (a

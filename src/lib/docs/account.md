@@ -97,10 +97,11 @@ contacts a model on its own.
   Assistant connections (see [Connections](/docs/connections)). With none yet,
   add one right here: pick a provider, keep or change the name, and paste an
   API key from that provider's website. The base URL fills in by itself for
-  these. Add more, and change a connection's key, base URL, prices and
-  models, under Connections. Switching to another connection clears nothing:
-  the models picked for each role and their Tune settings, Extra request
-  settings, Keep repeated text ready for, web search, and the models chosen
+  these. Add more with Add a connection here or under Connections, and
+  change a connection's key, base URL, prices and models under Connections.
+  Switching to another connection clears nothing: the models picked for each
+  role and their Tune settings, Tools offered, Extra request settings, Keep
+  repeated text ready for, web search, and the models chosen
   for your universes, stories and single chats are kept for each connection,
   and come back when you switch back. The lookups, spend cap and Warn above
   belong to the Assistant and stay whichever connection it uses.
@@ -189,7 +190,7 @@ contacts a model on its own.
   the window.
 - **Prices**, **Context window** and **Can read images**: set for each model
   on the connection, under Connections (see
-  [Connections](/docs/connections#models)). Most providers, Claude and
+  [Connections](/docs/connections)). Most providers, Claude and
   ChatGPT among them, do not report prices to Codex, so look them up on your
   provider's pricing page and type them in: cost estimates, the review
   estimate and the spend cap all need them. A connection keeps its own, so

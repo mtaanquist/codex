@@ -12,15 +12,15 @@ Find them under Account settings, then Connections.
 4. Enter the API key. A server on your own machine often needs none.
 5. Select Add connection.
 
-Your first connection of a kind is used straight away. Later ones added here are only saved; pick one in the box under the list to use it instead. You can also add a connection where it is used: under Connection on the Assistant page, or on the Voice page. One added there is used straight away.
+Your first connection of a kind is used straight away. Later ones added here are only saved; pick one in the box under the list to use it instead. You can also add a connection where it is used: under Connection or Embeddings on the Assistant page, or on the Voice page. One added for the Assistant or Voice there is used straight away; an Embeddings connection added there is used only when none is in use yet.
 
 ## Switch connections
 
 Pick another connection in the box under a kind's list, or on the page that uses it. Switching clears nothing: the models, voices and settings you picked are kept for each connection, and come back when you switch back.
 
-- **Assistant**: the models picked for each role, their Tune settings, and the models chosen for your universes, stories and single chats. See [Assistant](/docs/account#assistant).
-- **Embeddings**: the model. Any change of the Embeddings connection asks first, since it stops indexing that is running: picking another one or none, adding one that is put in use, changing the base URL of the one in use, and deleting it. If embeddings then run on another model or server, search by meaning needs a new index; the note after the change says whether your index is still current or out of date. Two connections to the same server share one index. See [Embeddings](/docs/account#embeddings).
-- **Narration**: the default voice, model and format, and the voices picked for your universes and stories. A universe or story set to Device voice while your account used the device voice keeps the device voice after you pick a connection. See [Voice](/docs/account#voice).
+- **Assistant**: the models picked for each role, their Tune settings, and the models chosen for your universes, stories and single chats. See [Assistant](/docs/account).
+- **Embeddings**: the model. Any change of the Embeddings connection asks first, since it stops indexing that is running: picking another one or none, adding one that is put in use, changing the base URL of the one in use, and deleting it. If embeddings then run on another model or server, search by meaning needs a new index; the note after the change says whether your index is still current or out of date. Two connections to the same server share one index. See [Embeddings](/docs/account).
+- **Narration**: the default voice, model and format, and the voices picked for your universes and stories. A universe or story set to Device voice while your account used the device voice keeps the device voice after you pick a connection. See [Voice](/docs/account).
 
 ## Test a connection
 
