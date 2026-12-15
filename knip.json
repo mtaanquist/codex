@@ -1,0 +1,22 @@
+{
+	"$schema": "https://unpkg.com/knip@6/schema.json",
+	"entry": [
+		"scripts/*.ts",
+		"src/lib/server/import-document-worker.ts",
+		"src/env.ts",
+		"src/params.ts"
+	],
+	"project": ["src/**/*.{ts,js,svelte}", "scripts/**/*.ts", "tests/**/*.ts", "e2e/**/*.ts"],
+	"playwright": { "entry": ["e2e/**/*.ts"] },
+	"ignoreBinaries": ["pg_restore", "psql"],
+	"ignoreIssues": {
+		"src/lib/server/llm/config.ts": ["exports", "types"],
+		"src/lib/server/llm/models.ts": ["exports", "types"],
+		"src/lib/server/llm/embeddings/**": ["exports", "types"],
+		"src/lib/server/tts/settings.ts": ["exports", "types"],
+		"src/lib/server/tts/types.ts": ["exports", "types"],
+		"src/routes/admin/[[section]]/connection-form.svelte.ts": ["exports", "types"],
+		"src/lib/server/revisions.ts": ["exports", "types"],
+		"src/lib/server/review.ts": ["exports", "types"]
+	}
+}

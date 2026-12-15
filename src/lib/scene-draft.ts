@@ -194,7 +194,7 @@ export function retryBrief(draft: Pick<SceneDraftView, 'brief' | 'chapterBrief'>
 export const PREVIOUS_DRAFT_CHARS = 6000;
 
 // One scene of a chapter, as the chapter brief form lists it.
-export type ChapterDraftScene = {
+type ChapterDraftScene = {
 	sceneId: string;
 	title: string | null;
 	// The scene's summary, when it has one that still tells the scene.

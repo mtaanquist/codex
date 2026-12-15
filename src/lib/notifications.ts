@@ -31,9 +31,9 @@ export const NOTIFICATION_LABELS: Record<NotificationKind, string> = {
 };
 
 // Only admins approve accounts, so only they see that row.
-export const ADMIN_KINDS: NotificationKind[] = ['account_pending'];
+const ADMIN_KINDS: NotificationKind[] = ['account_pending'];
 // Reports go to admins and moderators, so only they see that row.
-export const MODERATOR_KINDS: NotificationKind[] = ['publication_report'];
+const MODERATOR_KINDS: NotificationKind[] = ['publication_report'];
 
 // The rows of the preference matrix a role sees.
 export function notificationKindsFor(role: string | undefined): NotificationKind[] {
@@ -44,7 +44,7 @@ export function notificationKindsFor(role: string | undefined): NotificationKind
 	});
 }
 
-export type NotificationChannels = { inApp: boolean; email: boolean };
+type NotificationChannels = { inApp: boolean; email: boolean };
 export type NotificationMatrix = Record<NotificationKind, NotificationChannels>;
 
 // What a notification carries for display and navigation. href is absent

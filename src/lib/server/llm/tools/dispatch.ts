@@ -833,7 +833,7 @@ const ENTITY_KIND = { character: 'character', place: 'place', lore_entry: 'lore'
 export const MAX_TOOL_IMAGE_BYTES = 3_750_000;
 // The longest side in pixels an image handed to a model may have: Claude takes
 // none longer than 8000 px. Uploads are shrunk to 2560 px in the browser.
-export const MAX_TOOL_IMAGE_EDGE = 8000;
+const MAX_TOOL_IMAGE_EDGE = 8000;
 
 // One gallery image: what is known of it as text, and the image itself where
 // the model can view it and the endpoints take its type and size. The image

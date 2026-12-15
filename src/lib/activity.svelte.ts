@@ -85,7 +85,7 @@ export type JobScope = {
 	threadId?: string;
 };
 
-export type JobProgress = {
+type JobProgress = {
 	phase: 'summaries' | 'patterns' | 'scenes' | 'consistency' | 'done';
 	completed: number;
 	total: number;

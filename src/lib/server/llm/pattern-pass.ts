@@ -48,7 +48,7 @@ import type { ReviewSettings } from '../review-runs.ts';
 // scene where it shows and, scene by scene, the linked edits that fix it. The
 // scene reviews that follow are handed the notes so they do not repeat them.
 
-export { BOOK_PATTERN_CAP, CHAPTER_PATTERN_CAP };
+export { BOOK_PATTERN_CAP };
 // An apply round stages one edit per instance in one scene.
 const APPLY_TOOL_BUDGET = 32;
 // The most scenes one pattern's fixes are suggested in, in reading order, so a

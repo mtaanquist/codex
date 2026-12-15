@@ -74,7 +74,7 @@ export function audioStream(
 // writer (cut to 300 characters later). A misbehaving server could send a
 // large page with an error status, so the rest is never read: the connection
 // is closed once enough has arrived.
-export const ERROR_BODY_MAX_BYTES = 8 * 1024;
+const ERROR_BODY_MAX_BYTES = 8 * 1024;
 
 export async function readErrorBody(
 	res: Pick<HttpResponse, 'body'>,

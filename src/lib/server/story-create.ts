@@ -63,7 +63,7 @@ export async function createUniverse(db: Database, ownerId: string, name: string
 // lazily the first time it is needed. A full universe like any other, so
 // characters, mentions, export, and publishing all keep working; a partial
 // unique index keeps concurrent first uses to a single row.
-export const STANDALONE_UNIVERSE_NAME = 'Standalone stories';
+const STANDALONE_UNIVERSE_NAME = 'Standalone stories';
 
 export async function standaloneUniverse(db: Database, ownerId: string) {
 	// Look up the standalone row regardless of liveness: the partial unique

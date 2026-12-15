@@ -22,8 +22,8 @@ import { inLiveUniverse } from './universe-scope.ts';
 // the unused image sweep, like a replaced badge.
 
 export const MAX_GALLERY_IMAGES = 50;
-export const MAX_CAPTION_LENGTH = 200;
-export const MAX_DESCRIPTION_LENGTH = 4000;
+const MAX_CAPTION_LENGTH = 200;
+const MAX_DESCRIPTION_LENGTH = 4000;
 
 export type GalleryImage = {
 	id: string;

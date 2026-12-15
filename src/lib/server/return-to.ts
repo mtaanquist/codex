@@ -55,7 +55,7 @@ export function returnToForForm(
 	return safeReturnTo(`${pathname}?${query}`);
 }
 
-export const RETURN_TO_COOKIE_OPTIONS = {
+const RETURN_TO_COOKIE_OPTIONS = {
 	path: '/',
 	httpOnly: true,
 	sameSite: 'lax',

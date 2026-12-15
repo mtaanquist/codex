@@ -16,14 +16,14 @@ type DbLike = Database | Parameters<Parameters<Database['transaction']>[0]>[0];
 // No 0/O/1/I/L, so a code read out loud or scribbled down survives the trip.
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-export function generateInviteCode(): string {
+function generateInviteCode(): string {
 	const group = () =>
 		Array.from({ length: 4 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
 	return `${group()}-${group()}-${group()}`;
 }
 
 // Codes are stored uppercase; comparison tolerates case and stray whitespace.
-export function normalizeInviteCode(input: string): string {
+function normalizeInviteCode(input: string): string {
 	return input.trim().toUpperCase();
 }
 

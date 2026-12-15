@@ -36,7 +36,7 @@ import { NO_PREFERENCES, type PreferenceSetting } from '../../assistant-preferen
 // (workLanguage, workPreferences) and hands in on the connection; an id that
 // is not theirs reads the same as nothing set.
 
-export type PromptArgument = { name: string; description: string; required: boolean };
+type PromptArgument = { name: string; description: string; required: boolean };
 
 type PromptDef = {
 	name: string;

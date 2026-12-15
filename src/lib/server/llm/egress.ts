@@ -312,7 +312,7 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<string> {
 // How long an endpoint may go silent, while connecting, before the first byte,
 // or between chunks, before the request is dropped. Generous, because a local
 // model can think for minutes before it answers a long prompt.
-export const EGRESS_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const EGRESS_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 export class EgressTimeoutError extends Error {
 	constructor() {

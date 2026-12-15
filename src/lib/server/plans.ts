@@ -158,7 +158,7 @@ export async function setUserPlan(
 	return Boolean(row);
 }
 
-export type AccountUsage = {
+type AccountUsage = {
 	id: string;
 	email: string;
 	displayName: string;
@@ -245,7 +245,7 @@ export async function listAccountUsage(
 	};
 }
 
-export const RECOUNT_BATCH = 200;
+const RECOUNT_BATCH = 200;
 
 /**
  * Recounts the image storage of up to `limit` accounts, in id order after

@@ -11,12 +11,12 @@ import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { movedScenes } from './scene-order.ts';
 import { OUT_OF_SERIES } from '../activity-log.ts';
 
-export const SERIES_TITLE_MAX = 200;
-export const SERIES_DESCRIPTION_MAX = 20_000;
+const SERIES_TITLE_MAX = 200;
+const SERIES_DESCRIPTION_MAX = 20_000;
 
 export type SeriesInput = { title: string; descriptionMd: string | null };
 
-export type SeriesStory = { id: string; slug: string; title: string; number: number };
+type SeriesStory = { id: string; slug: string; title: string; number: number };
 
 export type SeriesRow = {
 	id: string;
@@ -42,7 +42,7 @@ export function storyReadingOrder(alias?: string): SQL {
 }
 
 /** Trims and checks a series title and description; a reason on rejection. */
-export function cleanSeriesInput(
+function cleanSeriesInput(
 	input: SeriesInput
 ): { ok: true; value: SeriesInput } | { ok: false; reason: string } {
 	const title = input.title.trim();
@@ -146,7 +146,7 @@ async function lockOwnerAndUniverse(
 	return row ? { standalone: row.standalone } : null;
 }
 
-export const STANDALONE_NO_SERIES = 'Standalone stories cannot be put in a series.';
+const STANDALONE_NO_SERIES = 'Standalone stories cannot be put in a series.';
 
 // The series rows the owner has in the universe, locked for update in id order.
 async function lockSeries(

@@ -219,7 +219,7 @@ function storedTitle(title: string | null): string {
 // Returns check, to run it at another moment, and stop, which stops listening.
 // The window's own events check at most every RECHECK_AFTER_MS, so the
 // whole-story view's many editors do not each fetch on every return.
-export const RECHECK_AFTER_MS = 30_000;
+const RECHECK_AFTER_MS = 30_000;
 
 // One fingerprint for a scene's title and text.
 export function storedFingerprint(title: string | null, bodyMd: string): string {

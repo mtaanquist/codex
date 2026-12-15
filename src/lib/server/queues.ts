@@ -83,7 +83,7 @@ export const EMBEDDINGS_SAVE_DELAY_SECONDS = 60;
 export const NARRATION_QUEUE = 'speech-narrate';
 // A whole book read by a server on the writer's own computer can take longer
 // than it plays. A job that does expire is run again and skips what it saved.
-export const NARRATION_JOB_EXPIRY_SECONDS = 24 * 60 * 60;
+const NARRATION_JOB_EXPIRY_SECONDS = 24 * 60 * 60;
 // Sweeps the recorded progress of long-finished Assistant runs (see
 // review-runs.ts); the rows are disposable, so nothing is lost with them.
 export const PURGE_REVIEW_RUNS_QUEUE = 'purge-review-runs';

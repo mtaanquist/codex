@@ -25,7 +25,7 @@ export function reportReasonLabel(key: string | null | undefined): string {
 // because the moderator may not open it (the story is private or in the
 // trash, or the edition was replaced and no open report holds it). The row
 // shows the handle with this label in place of the title.
-export const NOT_SHARED_LABEL = 'an edition you cannot open here';
+const NOT_SHARED_LABEL = 'an edition you cannot open here';
 
 // An edition's name in a moderation list row: "@handle/title", or the handle
 // with NOT_SHARED_LABEL when the title is hidden.

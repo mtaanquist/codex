@@ -74,7 +74,7 @@ const CONTINUITY_IDS = 3;
 
 export const STOPPED_PARTWAY_MESSAGE =
 	'The voice service stopped partway through this paragraph. Press Play to try again.';
-export const UNREACHABLE_MESSAGE =
+const UNREACHABLE_MESSAGE =
 	'Could not reach Codex to read this paragraph. Check your connection, then press Play to try again.';
 export const PLAYBACK_MESSAGE = 'This browser could not play the audio from the voice service.';
 
@@ -91,7 +91,7 @@ export async function loadPlayerVoice(
 	return (await res.json()) as PlayerVoice;
 }
 
-export function chunkUrl(sceneId: string, index: number, hash: string, previous: string[]): string {
+function chunkUrl(sceneId: string, index: number, hash: string, previous: string[]): string {
 	const query = new URLSearchParams({ hash });
 	if (previous.length > 0) query.set('prev', previous.join(','));
 	return `/api/scenes/${sceneId}/speech/${index}?${query}`;

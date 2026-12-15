@@ -13,7 +13,7 @@ import type { EditorState, Extension, Range } from '@codemirror/state';
 // owns the active-line computation (which markers stay visible for editing when
 // hidden) and the recompute guard.
 
-export type MarkerSpan = { from: number; to: number; hidden: boolean };
+type MarkerSpan = { from: number; to: number; hidden: boolean };
 export type MarkerPlan<L> = { markers: MarkerSpan[]; lines: L[] };
 
 export function paragraphMarkerPlugin<L extends { from: number }>(

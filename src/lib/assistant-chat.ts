@@ -66,11 +66,11 @@ export function chatEffort(settings: ChatModelSettings, info: ChatModelInfo): Ef
 // composer and over the sent message. The server reads the content itself by
 // id (and checks it is the writer's); the label is only for display. A story
 // goes in as its outline and summaries, or as the whole book.
-export const ATTACHMENT_KINDS = ['scene', 'chapter', 'entity', 'note', 'story'] as const;
+const ATTACHMENT_KINDS = ['scene', 'chapter', 'entity', 'note', 'story'] as const;
 export type AttachmentKind = (typeof ATTACHMENT_KINDS)[number];
-export type StoryDepth = 'outline' | 'book';
+type StoryDepth = 'outline' | 'book';
 // What a library entry is, for the chip's icon.
-export const ATTACHMENT_ENTITY_TYPES = ['character', 'place', 'lore'] as const;
+const ATTACHMENT_ENTITY_TYPES = ['character', 'place', 'lore'] as const;
 export type AttachmentEntityType = (typeof ATTACHMENT_ENTITY_TYPES)[number];
 export type ChatAttachment = {
 	kind: AttachmentKind;

@@ -2,7 +2,7 @@
 // into HTML whose bold and italic nest, so Turndown writes them back as the
 // writer's emphasis.
 
-export type Format = { bold: boolean; italic: boolean; href: string | null };
+type Format = { bold: boolean; italic: boolean; href: string | null };
 
 // An html run with a format carries text (a footnote mark, say), so the
 // formatting around it opens for it as it would for text.

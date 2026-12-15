@@ -128,7 +128,7 @@ export function cardTool(name: string): CardTool | undefined {
 	return CARD_TOOLS.find((tool) => tool.name === name);
 }
 
-export type CardEdit = {
+type CardEdit = {
 	id: string;
 	status: 'pending' | 'accepted' | 'rejected';
 	sceneTitle: string | null;
@@ -153,7 +153,7 @@ export type CardEdit = {
 	tooLong?: boolean;
 };
 
-export type PassCard = {
+type PassCard = {
 	universeId: string;
 	noteId: string;
 	storyTitle: string;
@@ -237,8 +237,7 @@ export function cardKeyValid(key: unknown, target: KeyTarget): boolean {
 
 // When the card fetches fresh keys it puts its own text in place of this; it
 // shows this as it is only when the pass comes back without keys.
-export const CARD_KEY_EXPIRED =
-	'This card was open for a long time. Ask the app to open the pass again.';
+const CARD_KEY_EXPIRED = 'This card was open for a long time. Ask the app to open the pass again.';
 
 // A card call the connection no longer allows. The card keeps this message and
 // does not ask for the pass again, which could not work. The card matches its
