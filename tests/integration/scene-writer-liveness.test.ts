@@ -4,16 +4,22 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { scenes, stories, universes, users } from '../../src/lib/server/db/schema';
-import { recordRevision, restoreRevision, SCENE_IN_TRASH } from '../../src/lib/server/revisions';
+import { refusedEdits, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import {
+	recordRevision,
+	restoreRevision,
+	SCENE_IN_TRASH,
+	STORY_IN_TRASH
+} from '../../src/lib/server/revisions';
+import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { restoreDraftScene, saveDraft } from '../../src/lib/server/story-drafts';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
-// #2571, #2572: the scene text writers outside the editor (review accept and
+// #2571, #2572, #2576: the scene text writers (the autosave, review accept and
 // undo, saved-draft restore, revision restore) refuse a scene in the trash,
-// and check the story is live under the scene's lock, so a story trashed
-// while they wait on it does not take the write.
+// and check the story is live under the scene's lock, so a story or universe
+// trashed while they wait on it does not take the write.
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'scene-writer-liveness-secret';
 const { createSuggestion, decideSuggestion, reviseAcceptedSuggestion, listSuggestions } =
@@ -24,6 +30,7 @@ const BODY = 'The quick brown fox jumps over the lazy dog.';
 let pool: pg.Pool;
 let db: Database;
 let ownerId: string;
+let universeId: string;
 let storyId: string;
 let sceneId: string;
 
@@ -36,7 +43,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query(
-		'truncate table review_suggestions, review_threads, story_drafts, revisions, scenes, stories, universes, users cascade'
+		'truncate table review_suggestions, review_threads, story_drafts, refused_edits, revisions, scenes, stories, universes, users cascade'
 	);
 	const [owner] = await db
 		.insert(users)
@@ -47,6 +54,7 @@ beforeEach(async () => {
 		.insert(universes)
 		.values({ ownerId, name: 'U' })
 		.returning({ id: universes.id });
+	universeId = universe.id;
 	const [story] = await db
 		.insert(stories)
 		.values({ universeId: universe.id, ownerId, title: 'S' })
@@ -98,8 +106,11 @@ async function savedDraftWith(text: string): Promise<string> {
 }
 
 // Holds the scene's row as an autosave would, starts the write, and once it
-// waits on the row trashes the story and lets go.
-async function trashStoryWhileLocked<T>(write: () => Promise<T>): Promise<T> {
+// waits on the row trashes the story (or its universe) and lets go.
+async function trashStoryWhileLocked<T>(
+	write: () => Promise<T>,
+	trash = 'update stories set deleted_at = now() where id = $1'
+): Promise<T> {
 	const holder = await pool.connect();
 	try {
 		await holder.query('begin');
@@ -117,7 +128,7 @@ async function trashStoryWhileLocked<T>(write: () => Promise<T>): Promise<T> {
 				{ timeout: 3000 }
 			)
 			.toBeGreaterThan(0);
-		await holder.query('update stories set deleted_at = now() where id = $1', [storyId]);
+		await holder.query(trash, [trash.includes('universes') ? universeId : storyId]);
 		await holder.query('commit');
 		return await written;
 	} finally {
@@ -139,13 +150,27 @@ describe('a scene in the trash', () => {
 	});
 });
 
+describe('a story in the trash', () => {
+	it('is named when a revision restore comes for one of its scenes', async () => {
+		const revisionId = await olderRevision();
+		await db
+			.update(stories)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(stories.id, storyId));
+		expect(await restoreRevision(db, ownerId, revisionId, 'scene', sceneId)).toEqual(
+			STORY_IN_TRASH
+		);
+		expect(await sceneBody()).toBe(BODY);
+	});
+});
+
 describe('a story trashed while the writer waits on the scene (#2572)', () => {
 	it('takes no accept', async () => {
 		const id = await suggestion();
 		const result = await trashStoryWhileLocked(() =>
 			decideSuggestion(db, ownerId, storyId, id, true)
 		);
-		expect(result.ok).toBe(false);
+		expect(result).toEqual({ ok: false, reason: STORY_IN_TRASH.reason });
 		expect(await sceneBody()).toBe(BODY);
 	});
 
@@ -157,7 +182,7 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 		const result = await trashStoryWhileLocked(() =>
 			reviseAcceptedSuggestion(db, ownerId, storyId, id, { undo: true }, seen)
 		);
-		expect(result.ok).toBe(false);
+		expect(result).toEqual({ ok: false, reason: STORY_IN_TRASH.reason });
 		expect(await sceneBody()).toBe(accepted);
 	});
 
@@ -166,7 +191,7 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 		const result = await trashStoryWhileLocked(() =>
 			restoreRevision(db, ownerId, revisionId, 'scene', sceneId)
 		);
-		expect(result).toEqual(SCENE_IN_TRASH);
+		expect(result).toEqual(STORY_IN_TRASH);
 		expect(await sceneBody()).toBe(BODY);
 	});
 
@@ -175,7 +200,42 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 		const result = await trashStoryWhileLocked(() =>
 			restoreDraftScene(db, storyId, draftId, sceneId)
 		);
-		expect(result).toMatchObject({ ok: false, code: 'conflict' });
+		expect(result).toEqual(STORY_IN_TRASH);
+		expect(await sceneBody()).toBe(BODY);
+	});
+
+	it('keeps an autosave as a refused edit (#2576)', async () => {
+		const result = await trashStoryWhileLocked(() =>
+			saveSceneBody(db, sceneId, {
+				bodyMd: 'Typed while the story went to the trash.',
+				anchors: null,
+				baseHashes: null,
+				overwrite: false
+			})
+		);
+		expect(result).toEqual({ ok: false, missing: true, inTrash: true });
+		expect(await sceneBody()).toBe(BODY);
+		const kept = await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, sceneId));
+		expect(kept.map((row) => row.bodyMd)).toEqual(['Typed while the story went to the trash.']);
+	});
+
+	it('takes no accept when the universe goes to the trash', async () => {
+		const id = await suggestion();
+		const result = await trashStoryWhileLocked(
+			() => decideSuggestion(db, ownerId, storyId, id, true),
+			'update universes set deleted_at = now() where id = $1'
+		);
+		expect(result).toEqual({ ok: false, reason: STORY_IN_TRASH.reason });
+		expect(await sceneBody()).toBe(BODY);
+	});
+
+	it('takes no revision restore when the universe goes to the trash', async () => {
+		const revisionId = await olderRevision();
+		const result = await trashStoryWhileLocked(
+			() => restoreRevision(db, ownerId, revisionId, 'scene', sceneId),
+			'update universes set deleted_at = now() where id = $1'
+		);
+		expect(result).toEqual(STORY_IN_TRASH);
 		expect(await sceneBody()).toBe(BODY);
 	});
 
@@ -189,10 +249,7 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 			.update(stories)
 			.set({ deletedAt: sql`now()` })
 			.where(eq(stories.id, storyId));
-		expect(await restoreDraftScene(db, storyId, draftId, sceneId)).toMatchObject({
-			ok: false,
-			code: 'conflict'
-		});
+		expect(await restoreDraftScene(db, storyId, draftId, sceneId)).toEqual(STORY_IN_TRASH);
 		expect(await db.select().from(scenes).where(eq(scenes.storyId, storyId))).toHaveLength(1);
 	});
 });

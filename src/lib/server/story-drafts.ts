@@ -21,7 +21,7 @@ import {
 	storyDrafts
 } from './db/schema.ts';
 import type { ActionFailure } from './action-result.ts';
-import { recordRevision, writeSceneText } from './revisions.ts';
+import { recordRevision, STORY_IN_TRASH, writeSceneText } from './revisions.ts';
 import { advisoryLock, lockStoryScenes } from './row-locks.ts';
 import { uniqueSlug } from './slugs.ts';
 import { isSerializationFailure, isUniqueViolation } from './db-errors.ts';
@@ -65,12 +65,6 @@ export type DraftSummary = {
 	noteMd: string | null;
 	wordCount: number;
 	createdAt: Date;
-};
-
-const STORY_IN_TRASH: ActionFailure = {
-	ok: false,
-	code: 'conflict',
-	reason: 'This story is in the trash. Restore it from the trash first, then try again.'
 };
 
 const NOT_FOUND: ActionFailure = {

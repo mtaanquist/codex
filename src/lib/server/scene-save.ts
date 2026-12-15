@@ -5,7 +5,7 @@ import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { pruneRefusedEdits, recordRefusedEdit } from './refused-edits.ts';
-import { inLiveStory } from './universe-scope.ts';
+import { inLiveStory, storyLive } from './universe-scope.ts';
 import { supersededSave, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
 import { wordCount } from '#lib/word-count';
@@ -171,7 +171,9 @@ export async function saveSceneBody(
 				.from(scenes)
 				.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
 				.for('update');
-			return row;
+			// Read again in a statement of its own: the condition above misses a
+			// trash that committed while the lock was awaited (see storyLive).
+			return row && (await storyLive(tx, row.storyId)) ? row : undefined;
 		};
 		let current: Awaited<ReturnType<typeof lockLive>> | undefined = await lockLive();
 		if (!current) {
