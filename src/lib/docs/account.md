@@ -474,7 +474,7 @@ the universe has the Assistant on.
 
 Once a universe is up to date, you can search it by meaning: press Ctrl+K in
 that universe or one of its stories and select **Meaning** next to the search
-box. See [jumping around](/docs/getting-started#jumping-around).
+box. See [jumping around](/docs/getting-started).
 
 Once a universe is up to date, "Suggest details with the Assistant" on an entry
 there also reads passages that describe the entry without naming it. See
@@ -700,7 +700,7 @@ What you can allow:
   skip its edits without opening Codex. Codex cannot check that you pressed
   Accept, so an app that misuses this could change any of your text: tick it
   only for an app you trust. See
-  [Work through a note in the app](/docs/connecting-apps#work-through-a-note-in-the-app).
+  [Work through a note in the app](/docs/connecting-apps).
 
 Where to find what an app left:
 
