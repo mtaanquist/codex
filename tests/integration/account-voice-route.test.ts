@@ -317,6 +317,12 @@ describe('Voice settings', () => {
 		const stale = (await save({ voice: 'v-1', voiceShownEndpoint: shown })) as Refusal;
 		expect(stale.status).toBe(409);
 		expect((await voiceView(db, userId)).voice).toBeNull();
+		// The cap is the account's, so a cap-only edit still saves.
+		expect(await save({ voiceSpendCap: '5', voiceShownEndpoint: shown })).toEqual({
+			scope: 'voice',
+			saved: true
+		});
+		expect((await voiceView(db, userId)).spendCapUsd).toBe(5);
 	});
 
 	it('names a connection whose service it cannot read with', async () => {

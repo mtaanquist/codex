@@ -50,7 +50,7 @@
 	);
 
 	onConnectionChange(
-		() => data.voice.profileId ?? '',
+		() => `${data.voice.profileId ?? ''}|${data.voice.endpoint}`,
 		() => {
 			voiceSave.dropBound();
 			// The voices found belong to the connection they were listed for.
