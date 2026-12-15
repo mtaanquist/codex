@@ -442,6 +442,33 @@ test('the embeddings pick showing when the question is answered is the one used'
 	expect(stored.rows[0].id).toBe(ids[2]);
 });
 
+// A connection added in use under Embeddings, with none in use, leaves the
+// Embeddings form usable once it has landed.
+test('an embeddings connection added in use leaves the form usable', async ({ page }) => {
+	await seed();
+	await withDb(async (pool) => {
+		await seedEmbeddingsUse(pool, false);
+		await pool.query(`update users set embeddings_profile_id = null where email = $1`, [EMAIL]);
+	});
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	await section.getByRole('button', { name: 'Add a connection' }).click();
+	await section.getByLabel('Provider', { exact: true }).selectOption('custom');
+	await section.getByLabel('Name', { exact: true }).fill('Embeddings added');
+	await section.getByLabel('Base URL', { exact: true }).fill('http://ollama.local:11434/v1');
+	const created = page.waitForResponse(/\?\/createConnection$/);
+	await section.getByRole('button', { name: 'Add connection' }).click();
+	await confirmPrompt(page, 'Use connection');
+	expect((await created).ok()).toBe(true);
+	await expect(
+		section.getByLabel('Embeddings connection', { exact: true }).locator('option:checked')
+	).toHaveText('Embeddings added');
+	const model = section.getByLabel('Embeddings model', { exact: true });
+	await model.fill('nomic-embed-text');
+	await expect(model).toHaveValue('nomic-embed-text');
+	await expect(section.locator('.settings-wait')).not.toHaveAttribute('inert');
+});
+
 // #2590: after a save refused because the Assistant moved to another
 // connection, a universe's pickers list that connection's models.
 test("a universe's model pickers list the models of the connection now in use", async ({

@@ -1,7 +1,7 @@
 import { browser } from '$app/env';
 import { page } from '$app/state';
 import type { ActionResult, SubmitFunction } from '$app/forms';
-import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
+import { afterNavigate, goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 import { askConfirm } from '#lib/confirm.svelte';
 import { onDestroy, tick, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -58,6 +58,7 @@ export function savedForm(opts: {
 	// form is built again or reloaded.
 	const left = new SvelteMap<string, { value: string; checked: boolean }>();
 	let saving = $state(false);
+	let discardAfterSave = false;
 	let note = $state<Note | null>(null);
 	let rebuilt = $state(0);
 	// The last save had no answer.
@@ -168,7 +169,7 @@ export function savedForm(opts: {
 			await update({ reset: false });
 		}, el);
 	}
-	return {
+	const form = {
 		get dirty() {
 			return edited.size > 0;
 		},
@@ -221,7 +222,11 @@ export function savedForm(opts: {
 			}
 		},
 		async discard() {
-			if (saving) return;
+			// Asked while saving (leaving the section): once the save is done.
+			if (saving) {
+				discardAfterSave = true;
+				return;
+			}
 			clear();
 			note = null;
 			if (lost) {
@@ -264,10 +269,15 @@ export function savedForm(opts: {
 					await answer(formElement, result, update);
 				} finally {
 					saving = false;
+					if (discardAfterSave) {
+						discardAfterSave = false;
+						void form.discard();
+					}
 				}
 			};
 		}) satisfies SubmitFunction
 	};
+	return form;
 }
 export type SavedForm = ReturnType<typeof savedForm>;
 
@@ -326,6 +336,7 @@ export function holdsConnection(
 
 // The uses whose change of connection is on its way.
 const switching = new SvelteSet<string>();
+export const connectionSwitching = (type: string) => switching.has(type);
 export function markSwitching(type: string, on: boolean) {
 	if (on) switching.add(type);
 	else switching.delete(type);
@@ -433,11 +444,21 @@ export function leaveGuard(
 	} = {}
 ) {
 	let confirmed = false;
+	// The writer chose to leave: onLeave runs once the navigation has happened
+	// (another handler may still hold it).
+	let leaving = false;
+	if (options.onLeave) {
+		afterNavigate(() => {
+			if (leaving) options.onLeave?.();
+			leaving = false;
+		});
+	}
 	return function holdsLeaving(navigation: BeforeNavigate): boolean {
 		if (confirmed) {
 			confirmed = false;
 			return false;
 		}
+		leaving = false;
 		const { unsaved, saving } = state();
 		if (!unsaved) return false;
 		// (On Back, location already shows where the browser is going.)
@@ -476,7 +497,7 @@ export function leaveGuard(
 						}
 				));
 			if (!go) return;
-			options.onLeave?.();
+			leaving = true;
 			confirmed = true;
 			if (delta) history.go(delta);
 			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;

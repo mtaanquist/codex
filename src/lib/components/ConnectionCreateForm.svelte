@@ -78,12 +78,14 @@
 		if (busy) return cancel();
 		busy = true;
 		error = null;
-		if (use && confirmUse && !(await confirmUse())) {
+		// As posted: once the new one is in use, a picker may turn `use` off.
+		const using = use;
+		if (using && confirmUse && !(await confirmUse())) {
 			busy = false;
 			return cancel();
 		}
 		// Added in use: the forms of the use wait until it lands.
-		if (use) markSwitching(type, true);
+		if (using) markSwitching(type, true);
 		return async ({ result, update }) => {
 			try {
 				busy = false;
@@ -97,7 +99,7 @@
 					oncreated?.(String(result.data.created));
 				}
 			} finally {
-				if (use) markSwitching(type, false);
+				if (using) markSwitching(type, false);
 			}
 		};
 	};

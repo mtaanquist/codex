@@ -7,6 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { ownAction, reloadKeepingTyped } from '#lib/autosave-form';
 	import {
+		connectionSwitching,
 		holdsConnection,
 		onConnectionChange,
 		savedForm,
@@ -203,6 +204,7 @@
 	// stored for the one in use.
 	const endpointSave = savedForm({
 		form: () => endpointForm,
+		busy: () => connectionSwitching('assistant'),
 		always: ['shownProfile'],
 		bound: {
 			names: (name) => ['extraParams', 'webSearch', 'cacheTtl', 'toolProfile'].includes(name),
@@ -212,6 +214,7 @@
 	const roleIds = new Set<string>(ROLE_META.map((role) => role.id));
 	const modelsSave = savedForm({
 		form: () => modelsForm,
+		busy: () => connectionSwitching('assistant'),
 		always: ['shownProfile'],
 		// A role's pick and every Tune field of it (named <role>-<field>).
 		bound: { names: (name) => roleIds.has(name.split('-')[0]), note: ASSISTANT_MOVED },
@@ -272,6 +275,7 @@
 	let embeddingsForm = $state<HTMLFormElement>();
 	const embeddingsSave = savedForm({
 		form: () => embeddingsForm,
+		busy: () => connectionSwitching('embeddings'),
 		always: ['embeddingsShownProfile'],
 		bound: {
 			names: (name) => name === 'embeddingsModel',

@@ -8,6 +8,7 @@
 	import { ownAction } from '#lib/autosave-form';
 	import { formatNumber, pluralSuffix, spentPhrase } from '#lib/format';
 	import {
+		connectionSwitching,
 		holdsConnection,
 		onConnectionChange,
 		savedForm,
@@ -31,6 +32,7 @@
 	let voiceForm = $state<HTMLFormElement>();
 	const voiceSave = savedForm({
 		form: () => voiceForm,
+		busy: () => connectionSwitching('narration'),
 		always: ['voiceShownProfile', 'voiceShownEndpoint'],
 		bound: {
 			names: (name) => name !== 'voiceSpendCap',
@@ -68,7 +70,9 @@
 	onConnectionChange(
 		() => `${data.voice.profileId ?? ''}|${data.voice.endpoint}`,
 		() => {
-			voiceSave.dropBound();
+			// On the device voice the form is gone, and with it every edit.
+			if (data.voice.profileId) voiceSave.dropBound();
+			else void voiceSave.discard();
 			// The voices found belong to the connection they were listed for.
 			found = undefined;
 		}

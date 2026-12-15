@@ -385,7 +385,7 @@ export async function saveVoiceSettings(
 			.set({ voiceConfig: sql`${JSON.stringify(next)}::jsonb` })
 			.where(eq(users.id, userId));
 		if (!stale) return { ok: true };
-		const capSaved = next.spendCapUsd !== asObject(row?.voiceConfig).spendCapUsd;
+		const capSaved = input.spendCapUsd !== undefined;
 		return {
 			ok: false,
 			stale: true,
