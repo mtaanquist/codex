@@ -41,7 +41,7 @@ export type SceneSaveResult =
 	// editor copy landed first, so this older one changed nothing.
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
 	| { ok: false; conflict: { bodyMd: string; title: string | null } }
-	// inTrash: the scene, its story or its universe is in the trash (or the scene
+	// inTrash: the scene, or its story or universe, is in the trash (or the scene
 	// was merged away); the save's text was kept as a refused edit.
 	| { ok: false; missing: true; inTrash?: true };
 
