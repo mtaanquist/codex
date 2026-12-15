@@ -39,7 +39,7 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	await expect(row).toContainText('No base URL yet');
 	await expect(assistant.getByLabel('Connection the Assistant uses')).toHaveValue(/.+/);
 
-	await row.getByRole('link', { name: 'Manage' }).click();
+	await row.getByRole('link', { name: 'Local server' }).click();
 	await expect(detail.getByRole('heading', { name: 'Local server' })).toBeVisible();
 	await detail.getByRole('button', { name: 'Test connection' }).click();
 	await expect(detail.getByText('Configure an endpoint first.')).toBeVisible();
@@ -56,7 +56,7 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	await detail.getByRole('link', { name: 'All connections' }).click();
 	await assistant
 		.locator('.list-row', { hasText: /Home server\s*In use/ })
-		.getByRole('link', { name: 'Manage' })
+		.getByRole('link', { name: 'Home server', exact: true })
 		.click();
 	await expect(detail.getByRole('heading', { name: 'Home server' })).toBeVisible();
 

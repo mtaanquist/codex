@@ -5,6 +5,7 @@ import { gotoReady } from './navigate';
 import { violations } from './axe';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { addEntity } from './plan';
+import { E2E_CONNECTION_ID } from './global-setup';
 
 // An axe pass over the main pages in light and dark (rules in ./axe).
 
@@ -152,6 +153,7 @@ const signedIn = () => [
 	['account activity', '/account/activity'],
 	['connected apps', '/account/apps'],
 	['connections', '/account/connections'],
+	['connection profile', `/account/connections?connection=${E2E_CONNECTION_ID}`],
 	['universe suggestions', suggestionsPath],
 	['connect an app', consentPath],
 	['help article', '/docs/editor'],

@@ -114,7 +114,8 @@ function amounts(raw: Record<string, unknown>): Record<string, number> {
 }
 
 export function normaliseProfileModels(type: ProfileType, raw: unknown): ProfileModels {
-	const entries = Object.entries(asObject(raw));
+	// A model id of __proto__ would reach Object.prototype through out[id] below.
+	const entries = Object.entries(asObject(raw)).filter(([id]) => id !== '__proto__');
 	const field = (key: keyof ProfileModel) =>
 		Object.fromEntries(entries.map(([id, model]) => [id, asObject(model)[key]]));
 	const parts: Record<string, Record<string, unknown> | undefined> =
@@ -381,9 +382,13 @@ export type UpdateProfileInput = {
 	// Worked out under the lock from the profile as this call leaves it, so a
 	// save of some entries keeps those another save wrote meanwhile.
 	patch?: (stored: Profile) => { models?: ProfileModels; settings?: ProfileSettings };
+	// The base URL the page showed. When the stored one differs, nothing is
+	// saved: a key typed there was for another server.
+	shownEndpoint?: string;
 };
 
-export type UpdateProfileResult = { ok: true; keyDropped?: true } | { ok: false; reason: string };
+export type UpdateProfileResult =
+	{ ok: true; keyDropped?: true } | { ok: false; reason: string; stale?: true };
 
 export async function updateProfile(
 	db: Database,
@@ -401,6 +406,14 @@ export async function updateProfile(
 		await lockOwner(tx, userId);
 		const row = await ownProfile(tx, userId, id);
 		if (!row) return { ok: false, reason: NOT_FOUND };
+		if (input.shownEndpoint !== undefined && input.shownEndpoint.trim() !== row.endpoint) {
+			return {
+				ok: false,
+				stale: true,
+				reason:
+					'Not saved, because the base URL was changed somewhere else, such as in another tab. Check it and try again.'
+			};
+		}
 		let { endpoint, apiKeyEnc, keyServer } = row;
 		let models = normaliseProfileModels(row.type, row.models);
 		let keyDropped = false;
@@ -465,7 +478,16 @@ export async function duplicateProfile(
 ): Promise<ProfileResult> {
 	const named = checkName(input.name);
 	if ('reason' in named) return { ok: false, reason: named.reason };
-	const refused = input.endpoint?.trim() ? await endpointRefusal(db, input.endpoint.trim()) : null;
+	// Checked before the lock (it may look the host up): the base URL sent, or
+	// the source's.
+	const [from] = isUuid(id)
+		? await db
+				.select({ endpoint: connectionProfiles.endpoint })
+				.from(connectionProfiles)
+				.where(and(eq(connectionProfiles.id, id), eq(connectionProfiles.userId, userId)))
+		: [];
+	const target = input.endpoint?.trim() || from?.endpoint;
+	const refused = target ? await endpointRefusal(db, target) : null;
 	if (refused) return { ok: false, reason: refused };
 	return db.transaction(async (tx) => {
 		await lockOwner(tx, userId);

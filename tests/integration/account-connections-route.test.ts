@@ -211,13 +211,23 @@ describe('Connections page actions', () => {
 			scope: 'connection-name',
 			saved: true
 		});
-		expect(await call('moveConnection', { id, endpoint: 'http://other.example/v1' })).toMatchObject(
-			{
-				saved: true,
-				message: expect.stringMatching(/key was cleared/)
-			}
-		);
-		expect(await call('connectionKey', { id, apiKey: 'new-key' })).toEqual({
+		expect(
+			await call('moveConnection', {
+				id,
+				endpoint: 'http://other.example/v1',
+				shownEndpoint: endpoint
+			})
+		).toMatchObject({
+			saved: true,
+			message: expect.stringMatching(/key was cleared/)
+		});
+		expect(
+			await call('connectionKey', {
+				id,
+				apiKey: 'new-key',
+				shownEndpoint: 'http://other.example/v1'
+			})
+		).toEqual({
 			scope: 'connection-key',
 			saved: true
 		});
@@ -249,5 +259,44 @@ describe('Connections page actions', () => {
 		expect((await listProfiles(db, userId))[0].inUse).toBe(true);
 		await call('useConnection', { type: 'narration', profileId: '' });
 		expect((await listProfiles(db, userId))[0].inUse).toBe(false);
+	});
+
+	it('refuses a key or base URL posted for a server that is no longer stored', async () => {
+		const id = await add('assistant');
+		// Another tab moved the profile; this one still shows the old server.
+		await call('moveConnection', { id, endpoint: 'http://b.example/v1', shownEndpoint: endpoint });
+		expect(
+			await call('connectionKey', { id, apiKey: 'for-a', shownEndpoint: endpoint })
+		).toMatchObject({ status: 409, data: { scope: 'connection-key' } });
+		expect(
+			await call('moveConnection', { id, endpoint: 'http://c.example/v1', shownEndpoint: endpoint })
+		).toMatchObject({ status: 409, data: { scope: 'connection-url' } });
+		const [view] = await listProfiles(db, userId);
+		expect(view).toMatchObject({ endpoint: 'http://b.example/v1', hasKey: false });
+	});
+
+	it("does not let another writer test, discover or change a writer's connection", async () => {
+		const id = await add('assistant');
+		const [other] = await db
+			.insert(users)
+			.values({ email: 'other@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		const owner = userId;
+		userId = other.id;
+		seenAuth.length = 0;
+		expect(await call('testConnection', { id, model: 'big' })).not.toHaveProperty('reply');
+		expect(await call('discoverConnectionModels', { id })).toMatchObject({ status: 400 });
+		expect(
+			await call('saveConnectionModels', {
+				id,
+				type: 'assistant',
+				model: 'big',
+				'price-in-big': '1',
+				'price-out-big': '1'
+			})
+		).toMatchObject({ status: 400 });
+		expect(seenAuth).toEqual([]);
+		userId = owner;
+		expect((await listProfiles(db, userId))[0].models).toEqual({});
 	});
 });

@@ -374,7 +374,10 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		embeddingProviders: EMBEDDING_PRESETS,
 		// The writer's connection profiles, without keys, and what each type
 		// can be made with.
-		connections: await listProfiles(db, user.id),
+		// The writer's connection profiles, without keys: the few fields the
+		// pickers read on every section, the whole of each (models included)
+		// only on the Connections section.
+		...(await connectionsData(user.id, params.section === 'connections')),
 		connectionProviders: profileProviders(),
 		// The Voice section: the speech service settings without the key, and
 		// the services on offer.
@@ -712,6 +715,14 @@ async function saveVoiceForm(userId: string, data: FormData) {
 	return null;
 }
 
+async function connectionsData(userId: string, whole: boolean) {
+	const views = await listProfiles(db, userId);
+	return {
+		connections: views.map(({ id, type, name, inUse }) => ({ id, type, name, inUse })),
+		connectionDetails: whole ? views : []
+	};
+}
+
 // The connection type a form names; anything else is refused by the module.
 function profileType(data: FormData): ProfileType {
 	return formText(data, 'type') as ProfileType;
@@ -736,7 +747,7 @@ function postedModels(
 ): ProfileModels | string {
 	const models: ProfileModels = { ...stored };
 	for (const model of data.getAll('model').map(String)) {
-		if (!model.trim()) continue;
+		if (!model.trim() || model === '__proto__') continue;
 		const entry = { ...models[model] };
 		if (type === 'assistant') {
 			const prompt = amountField(data, `price-in-${model}`);
@@ -812,17 +823,25 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const apiKey = formText(data, 'apiKey');
 		if (!apiKey.trim()) return fail(400, { scope: 'connection-key', message: 'Enter the key.' });
-		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), { apiKey });
-		if (!result.ok) return fail(400, { scope: 'connection-key', message: result.reason });
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			apiKey,
+			shownEndpoint: formText(data, 'shownEndpoint')
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-key', message: result.reason });
+		}
 		return { scope: 'connection-key', saved: true };
 	},
 	// Asked first on the page: the key goes when the server changes.
 	moveConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
-			endpoint: formText(data, 'endpoint')
+			endpoint: formText(data, 'endpoint'),
+			shownEndpoint: formText(data, 'shownEndpoint')
 		});
-		if (!result.ok) return fail(400, { scope: 'connection-url', message: result.reason });
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-url', message: result.reason });
+		}
 		return {
 			scope: 'connection-url',
 			saved: true,

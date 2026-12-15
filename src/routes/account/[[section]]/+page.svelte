@@ -36,8 +36,9 @@
 	// page-level, across every section.
 	let assistant = $state<ReturnType<typeof AccountAssistant>>();
 	let voice = $state<ReturnType<typeof AccountVoice>>();
+	let connections = $state<ReturnType<typeof AccountConnections>>();
 	const holdsLeaving = leaveGuard(() => {
-		const held = [assistant?.leaveState(), voice?.leaveState()];
+		const held = [assistant?.leaveState(), voice?.leaveState(), connections?.leaveState()];
 		return {
 			unsaved: held.some((state) => state?.unsaved),
 			saving: held.some((state) => state?.saving)
@@ -510,7 +511,7 @@
 	<!-- ========== CONNECTIONS ========== -->
 	<section class="admin-section" class:active={active === 'connections'}>
 		<!-- Only while open: its forms would otherwise sit, hidden, under the other sections' labels. -->
-		{#if active === 'connections'}<AccountConnections {data} {form} />{/if}
+		{#if active === 'connections'}<AccountConnections bind:this={connections} {data} {form} />{/if}
 	</section>
 
 	<!-- ========== VOICE ========== -->

@@ -41,6 +41,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	await pool?.query(`delete from app_settings where key = 'llm-egress'`);
 	await pool?.end();
 });
 
@@ -57,7 +58,14 @@ describe('connection profiles', () => {
 	});
 
 	it("refuses a base URL the site's egress policy would refuse", async () => {
+		const local = await custom(wren, 'Before');
+		if (!local.ok) throw new Error(local.reason);
 		await saveEgressPolicy(db, { policy: 'block-private', allowlist: [] });
+		// A copy keeps the source's server, so that server is checked too.
+		expect(await profiles.duplicateProfile(db, wren, local.id, { name: 'Copy' })).toMatchObject({
+			ok: false,
+			reason: expect.stringMatching(/private or local network/)
+		});
 		expect(await custom(wren)).toMatchObject({
 			ok: false,
 			reason: expect.stringMatching(/private or local network/)
@@ -171,6 +179,32 @@ describe('connection profiles', () => {
 		// Null leaves the use on none.
 		expect(await profiles.deleteProfile(db, wren, two.id, null)).toEqual({ ok: true });
 		expect(await profiles.useProfile(db, wren, 'assistant')).toBeNull();
+	});
+
+	it('resolves a profile with its key for its owner only', async () => {
+		const made = await custom(wren);
+		if (!made.ok) throw new Error(made.reason);
+		expect(await profiles.resolveProfile(db, wren, made.id)).toMatchObject({ apiKey: KEY });
+		expect(await profiles.resolveProfile(db, tam, made.id)).toBeNull();
+		expect(await profiles.resolveProfile(db, wren, 'not-a-uuid')).toBeNull();
+	});
+
+	it('refuses a change posted for a base URL that is no longer stored', async () => {
+		const made = await custom(wren);
+		if (!made.ok) throw new Error(made.reason);
+		await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://b.example/v1' });
+		expect(
+			await profiles.updateProfile(db, wren, made.id, {
+				apiKey: 'for-the-old-server',
+				shownEndpoint: 'http://localhost:1234/v1'
+			})
+		).toMatchObject({ ok: false, stale: true });
+		expect(
+			await profiles.updateProfile(db, wren, made.id, {
+				apiKey: 'for-b',
+				shownEndpoint: 'http://b.example/v1'
+			})
+		).toEqual({ ok: true });
 	});
 
 	it('drops the key and what the old server reported when the server changes', async () => {

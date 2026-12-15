@@ -107,6 +107,8 @@ export async function endpointIsPrivate(endpoint: string): Promise<boolean> {
 // refusal shows there rather than on its first request. A name that does not
 // resolve is left to the guard at request time, which checks every request
 // again anyway.
+const LOOKUP_LIMIT_MS = 3000;
+
 export async function endpointRefusal(db: Database, endpoint: string): Promise<string | null> {
 	const policy = await egressPolicy(db);
 	let host: string;
@@ -120,9 +122,12 @@ export async function endpointRefusal(db: Database, endpoint: string): Promise<s
 		policy.policy === 'allowlist' || isIP(host)
 			? [host]
 			: await new Promise<string[]>((resolve) => {
-					dnsLookup(host, { all: true }, (err, addrs) =>
-						resolve(err || !Array.isArray(addrs) ? [] : addrs.map((a) => a.address))
-					);
+					// A slow lookup counts as none: the request-time guard decides then.
+					const timer = setTimeout(() => resolve([]), LOOKUP_LIMIT_MS);
+					dnsLookup(host, { all: true }, (err, addrs) => {
+						clearTimeout(timer);
+						resolve(err || !Array.isArray(addrs) ? [] : addrs.map((a) => a.address));
+					});
 				});
 	const decision = decideEgress(host, addresses, policy);
 	if (decision.allowed || decision.denial === 'unresolved') return null;
