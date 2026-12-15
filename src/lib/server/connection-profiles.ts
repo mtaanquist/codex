@@ -223,6 +223,14 @@ function toProfile(row: Row): Profile {
 	};
 }
 
+// The models a profile keeps on another server. Like the key, what was typed
+// for a server (prices, context, vision marks) goes with it, except from no
+// base URL to the first one; what a server reported always goes.
+function modelsOn(row: Row, endpoint: string, models: ProfileModels): ProfileModels {
+	if (profileServer({ ...row, endpoint }) === profileServer(row)) return models;
+	return !row.endpoint && endpoint ? withoutDiscovered(models) : {};
+}
+
 // What the server said about its models goes with the server.
 function withoutDiscovered(models: ProfileModels): ProfileModels {
 	const out: ProfileModels = Object.create(null);
@@ -456,8 +464,14 @@ export async function updateProfile(
 			if ('reason' in checked) return { ok: false, reason: checked.reason };
 			endpoint = checked.endpoint;
 			const server = profileServer({ ...row, endpoint });
-			// From an empty base URL too: what is stored then came from an unknown server.
-			if (server !== profileServer(row)) models = withoutDiscovered(models);
+			models = modelsOn(row, endpoint, models);
+			// The default voice, model and format were picked on the old server.
+			if (row.type === 'narration' && server !== profileServer(row) && row.endpoint) {
+				await tx
+					.update(users)
+					.set({ voiceConfig: sql`${users.voiceConfig} #- array['byProfile', ${row.id}]` })
+					.where(eq(users.id, userId));
+			}
 			// A key saved before any base URL was entered is for the first one.
 			const forNoServer = keyFor(row) === profileServer({ ...row, endpoint: '' });
 			if (apiKeyEnc && keyFor(row) !== server && !(forNoServer && endpoint)) {
@@ -540,7 +554,7 @@ export async function duplicateProfile(
 			endpoint: url.endpoint,
 			apiKeyEnc: keyMoves ? source.apiKeyEnc : null,
 			keyServer: keyMoves ? server : null,
-			models: server === profileServer(source) ? models : withoutDiscovered(models),
+			models: modelsOn(source, url.endpoint, models),
 			settings: source.settings
 		});
 	});

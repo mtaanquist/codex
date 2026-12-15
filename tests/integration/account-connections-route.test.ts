@@ -154,6 +154,7 @@ describe('Connections page actions', () => {
 		expect(
 			await call('saveConnectionModels', {
 				id,
+				shownEndpoint: endpoint,
 				type: 'assistant',
 				model: ['big', 'small'],
 				'price-in-big': '2',
@@ -175,6 +176,7 @@ describe('Connections page actions', () => {
 		expect(
 			await call('saveConnectionModels', {
 				id,
+				shownEndpoint: endpoint,
 				type: 'assistant',
 				model: 'big',
 				'price-in-big': '3',
@@ -186,6 +188,7 @@ describe('Connections page actions', () => {
 		const voice = await add('narration');
 		await call('saveConnectionModels', {
 			id: voice,
+			shownEndpoint: endpoint,
 			type: 'narration',
 			model: 'tts-1',
 			'price-tts-1': '0.015'
@@ -261,7 +264,7 @@ describe('Connections page actions', () => {
 		expect((await listProfiles(db, userId))[0].inUse).toBe(false);
 	});
 
-	it('refuses a key or base URL posted for a server that is no longer stored', async () => {
+	it('refuses a key, base URL or model prices posted for a server that is no longer stored', async () => {
 		const id = await add('assistant');
 		// Another tab moved the profile; this one still shows the old server.
 		await call('moveConnection', { id, endpoint: 'http://b.example/v1', shownEndpoint: endpoint });
@@ -271,8 +274,20 @@ describe('Connections page actions', () => {
 		expect(
 			await call('moveConnection', { id, endpoint: 'http://c.example/v1', shownEndpoint: endpoint })
 		).toMatchObject({ status: 409, data: { scope: 'connection-url' } });
+		// Prices and marks typed for the old server are not stored for the new one.
+		expect(
+			await call('saveConnectionModels', {
+				id,
+				type: 'assistant',
+				shownEndpoint: endpoint,
+				model: 'big',
+				'price-in-big': '1',
+				'price-out-big': '1',
+				'vision-big': 'on'
+			})
+		).toMatchObject({ status: 409, data: { scope: 'connection-models' } });
 		const [view] = await listProfiles(db, userId);
-		expect(view).toMatchObject({ endpoint: 'http://b.example/v1', hasKey: false });
+		expect(view).toMatchObject({ endpoint: 'http://b.example/v1', hasKey: false, models: {} });
 	});
 
 	it("does not let another writer test, discover or change a writer's connection", async () => {
@@ -289,6 +304,7 @@ describe('Connections page actions', () => {
 		expect(
 			await call('saveConnectionModels', {
 				id,
+				shownEndpoint: endpoint,
 				type: 'assistant',
 				model: 'big',
 				'price-in-big': '1',
@@ -305,6 +321,7 @@ describe('Connections page actions', () => {
 		expect(
 			await call('saveConnectionModels', {
 				id,
+				shownEndpoint: endpoint,
 				type: 'assistant',
 				model: ['constructor', '__proto__'],
 				'price-in-constructor': '1',
