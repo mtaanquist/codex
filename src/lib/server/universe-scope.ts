@@ -45,7 +45,9 @@ export function storyAssistantOn(): SQL {
 
 /** Whether the story and its universe are live, read in a statement of its
  * own: taken after a row lock, it sees a trash that committed while the lock
- * was awaited, which a condition in the locking statement would not. */
+ * was awaited, which a condition in the locking statement would not. It
+ * narrows the race with a story or universe trash but does not close it: a
+ * trash takes no scene lock, so one may still commit just after this check. */
 export async function storyLive(tx: Pick<Database, 'select'>, storyId: string): Promise<boolean> {
 	const [row] = await tx
 		.select({ id: stories.id })
