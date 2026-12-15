@@ -8,13 +8,13 @@ import {
 	reviewers as reviewersTable,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { reanchorRange } from '../../src/lib/review-anchor';
 import { destroyStory, trashStory } from '../../src/lib/server/story-lifecycle';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // Challenge and reviewer cookies are signed with APP_SECRET.
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-test-secret';
@@ -55,15 +55,9 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table review_comments, review_threads, reviewers, review_invitations, revisions, scenes, chapters, stories, universes, users cascade'
 	);
-	const [author] = await db
-		.insert(users)
-		.values({ email: 'a@example.com', displayName: 'Avery', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const author = await seedUser(db, { email: 'a@example.com', displayName: 'Avery' });
 	authorId = author.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 's@example.com', displayName: 'Sam', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const stranger = await seedUser(db, { email: 's@example.com', displayName: 'Sam' });
 	strangerId = stranger.id;
 	const [universe] = await db
 		.insert(universes)

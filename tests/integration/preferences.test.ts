@@ -15,6 +15,7 @@ import {
 } from '../../src/lib/server/preferences';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -30,10 +31,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'prefs@example.com', displayName: 'P', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'prefs@example.com', displayName: 'P' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)

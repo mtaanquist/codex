@@ -148,7 +148,7 @@ export async function createAuthorizationCode(
 	});
 }
 
-type TokenSet = {
+export type TokenSet = {
 	accessToken: string;
 	refreshToken: string;
 	expiresInSeconds: number;

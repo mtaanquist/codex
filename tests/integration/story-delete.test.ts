@@ -23,12 +23,12 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { destroyStory, trashStory } from '../../src/lib/server/story-lifecycle';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -51,10 +51,7 @@ beforeEach(async () => {
 	);
 	await ensureBuiltInRelationTypes(pool);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'del@example.com', displayName: 'Del', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'del@example.com', displayName: 'Del' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;
@@ -63,10 +60,7 @@ beforeEach(async () => {
 		.values({ universeId, ownerId, title: 'Doomed', visibility: 'public', isAdult: false })
 		.returning();
 	storyId = story.id;
-	const [other] = await db
-		.insert(stories)
-		.values({ universeId, ownerId, title: 'Survivor' })
-		.returning();
+	const other = await seedStory(db, ownerId, { universeId, title: 'Survivor' });
 	otherStoryId = other.id;
 
 	// Universe-scoped entities that must survive the story delete.
@@ -92,10 +86,12 @@ beforeEach(async () => {
 		.insert(chapters)
 		.values({ storyId, title: 'Ch1', position: 1 })
 		.returning();
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, chapterId: chapter.id, globalPosition: 1, title: 'S1', bodyMd: 'Alice.' })
-		.returning();
+	const scene = await seedScene(db, storyId, {
+		chapterId: chapter.id,
+		globalPosition: 1,
+		title: 'S1',
+		bodyMd: 'Alice.'
+	});
 	await db
 		.insert(sceneMarkers)
 		.values({ sceneId: scene.id, ownerId, anchorStart: 0, anchorEnd: 5 });
@@ -163,10 +159,7 @@ afterAll(async () => {
 
 describe('destroyStory', () => {
 	it('refuses a story the user does not own', async () => {
-		const [stranger] = await db
-			.insert(users)
-			.values({ email: 's@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-			.returning();
+		const stranger = await seedUser(db, { email: 's@example.com', displayName: 'S' });
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
 		expect(await destroyStory(db, stranger.id, storyId)).toBe(false);
 		const [stillThere] = await db.select().from(stories).where(eq(stories.id, storyId));

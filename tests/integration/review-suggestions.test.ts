@@ -11,8 +11,7 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { destroyStory, trashStory } from '../../src/lib/server/story-lifecycle';
 import { recordRevision } from '../../src/lib/server/revisions';
@@ -20,6 +19,7 @@ import { saveSceneBody } from '../../src/lib/server/scene-save';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { paragraphStarts, phraseIn, sceneParagraphs, seeded } from '../prose';
+import { seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-test-secret';
 
@@ -56,15 +56,9 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table review_suggestions, review_comments, review_threads, reviewers, review_invitations, revisions, scenes, chapters, stories, universes, users cascade'
 	);
-	const [author] = await db
-		.insert(users)
-		.values({ email: 'a@example.com', displayName: 'Avery', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const author = await seedUser(db, { email: 'a@example.com', displayName: 'Avery' });
 	authorId = author.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 's@example.com', displayName: 'Sam', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const stranger = await seedUser(db, { email: 's@example.com', displayName: 'Sam' });
 	strangerId = stranger.id;
 	const [universe] = await db
 		.insert(universes)

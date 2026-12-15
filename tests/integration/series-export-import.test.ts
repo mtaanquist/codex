@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { strFromU8, unzipSync, zipSync } from 'fflate';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { series, stories, universes, users } from '../../src/lib/server/db/schema';
+import { series, stories, universes } from '../../src/lib/server/db/schema';
 import {
 	buildAccountExport,
 	buildStoryZip,
@@ -19,6 +19,7 @@ import { createSeries, setStorySeries, storySeriesPlace } from '../../src/lib/se
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { zipBytes } from '../../src/lib/server/zip-stream';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -40,10 +41,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table series, scenes, chapters, stories, universes, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'series-io@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'series-io@example.com', displayName: 'S' });
 	ownerId = owner.id;
 	[universe] = await db.insert(universes).values({ ownerId, name: 'Mythos' }).returning();
 });

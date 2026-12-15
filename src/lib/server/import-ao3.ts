@@ -6,7 +6,7 @@
 // afterword. Returns HTML fragments; the caller converts them to markdown.
 // Expects the well-formed XHTML an EPUB carries. Pure, no I/O.
 
-type Ao3Chapter = {
+export type Ao3Chapter = {
 	title: string | null;
 	summaryHtml: string | null;
 	notesHtml: string | null;

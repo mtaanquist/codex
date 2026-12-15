@@ -10,6 +10,8 @@ import { totpCode } from '../../src/lib/server/totp';
 import { ensureTestDatabase } from './test-db';
 import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 import { giveAccess, liveAccess } from './outside-access';
+import { configureOidc, cookieJar, type Jar } from './oidc-helpers';
+import { seedUser } from './seed';
 
 // Connecting a provider identity to a signed-in account from Account >
 // Security, and disconnecting it: the account actions, the callback in link
@@ -21,14 +23,7 @@ const PASSWORD = 'the right password';
 // The session the account actions run in.
 const SESSION_ID = '00000000-0000-4000-8000-000000000001';
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/origin', () => ({ publicOrigin: () => 'https://codex.test' }));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
@@ -42,41 +37,20 @@ const callbackRoute = await import('../../src/routes/login/oidc/callback/+server
 const accountPage = await import('../../src/routes/account/[[section]]/+page.server');
 
 let provider: FakeProvider;
-const ENV_KEYS = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_NAME'] as const;
 
-function configure(p: FakeProvider | null) {
-	for (const key of ENV_KEYS) delete process.env[key];
-	if (p) {
-		process.env.OIDC_ISSUER = p.issuer;
-		process.env.OIDC_CLIENT_ID = p.clientId;
-		if (p.clientSecret) process.env.OIDC_CLIENT_SECRET = p.clientSecret;
-		process.env.OIDC_NAME = 'Test ID';
-	}
-	oidc.resetOidcDiscovery();
-}
+const configure = (p: FakeProvider | null) => configureOidc(oidc, p);
 
-// Keeps the options each cookie was last set and deleted with, so a test can
-// check the two match (a delete on another path leaves the cookie in place).
-function cookieJar() {
-	const store = new Map<string, string>();
-	const setWith = new Map<string, unknown>();
-	const deletedWith = new Map<string, unknown>();
-	return {
-		store,
-		setWith,
-		deletedWith,
-		get: (name: string) => store.get(name),
-		set: (name: string, value: string, options?: unknown) => {
-			store.set(name, value);
-			setWith.set(name, options);
-		},
-		delete: (name: string, options?: unknown) => {
-			store.delete(name);
-			deletedWith.set(name, options);
-		}
-	};
-}
-type Jar = ReturnType<typeof cookieJar>;
+const passwordHash = await hashPassword(PASSWORD);
+const makeUser = async (email: string, overrides: Partial<typeof users.$inferInsert> = {}) =>
+	(
+		await seedUser(db, {
+			email,
+			passwordHash,
+			emailVerifiedAt: new Date(),
+			approvedAt: new Date(),
+			...overrides
+		})
+	).id;
 
 type ActionResult = { status?: number; data?: { scope?: string; message?: string } } | undefined;
 
@@ -156,22 +130,6 @@ const linked = (code: string) => ({
 	result: code
 });
 const toLogin = (code: string) => ({ location: `/login?oidc_error=${code}`, result: undefined });
-
-async function makeUser(email: string, overrides: Partial<typeof users.$inferInsert> = {}) {
-	const [user] = await db
-		.insert(users)
-		.values({
-			email,
-			displayName: email,
-			passwordHash: await hashPassword(PASSWORD),
-			role: 'user',
-			emailVerifiedAt: new Date(),
-			approvedAt: new Date(),
-			...overrides
-		})
-		.returning({ id: users.id });
-	return user.id;
-}
 
 async function identitiesOf(userId: string) {
 	return await db.select().from(userIdentities).where(eq(userIdentities.userId, userId));

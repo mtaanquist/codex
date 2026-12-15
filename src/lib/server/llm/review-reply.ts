@@ -378,7 +378,7 @@ export async function answerReviewThread(
 	return { outcome: staged.ok ? 'replied' : 'missing' };
 }
 
-type StagedEdit = {
+export type StagedEdit = {
 	original: string;
 	replacement: string;
 	status: 'pending' | 'accepted' | 'rejected';

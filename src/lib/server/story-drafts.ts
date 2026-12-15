@@ -53,7 +53,7 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 // The scenes.metadata key on a scene added back from a saved draft: the id
 // the scene had when the draft was saved.
-const FROM_DRAFT_SCENE = 'fromDraftScene';
+export const FROM_DRAFT_SCENE = 'fromDraftScene';
 // And the id it had in the first draft of a chain of add-backs.
 const FIRST_DRAFT_SCENE = 'firstDraftScene';
 
@@ -174,7 +174,7 @@ export async function workingOutline(
 
 // Everything the draft freezes, read through one connection. The caller
 // runs it inside a repeatable-read transaction.
-async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<DraftContent> {
+export async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<DraftContent> {
 	const { chapters: chapterRows, scenes: sceneRows } = await workingOutline(tx, story.id);
 
 	const categoryRows = await tx

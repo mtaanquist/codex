@@ -52,6 +52,7 @@ import { issueToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { createSession, validateSession, type Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -64,10 +65,7 @@ const stubStore = {
 } as unknown as AssetObjectStore;
 
 async function makeUser(email: string) {
-	const [user] = await db
-		.insert(users)
-		.values({ email, displayName: email, passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email, displayName: email });
 	return user.id;
 }
 

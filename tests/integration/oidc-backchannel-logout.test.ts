@@ -12,6 +12,7 @@ import {
 	type FakeProvider,
 	type SigningKey
 } from './fake-oidc-provider';
+import { configureOidc } from './oidc-helpers';
 
 // OpenID Connect Back-Channel Logout: the provider posts a logout token and
 // Codex signs that account out. Against the fake provider and the test
@@ -19,14 +20,7 @@ import {
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'oidc-backchannel-test-secret';
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
@@ -39,19 +33,8 @@ const route = await import('../../src/routes/login/oidc/backchannel-logout/+serv
 
 let provider: FakeProvider;
 let firstKey: SigningKey;
-const ENV_KEYS = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_NAME'] as const;
 
-function configure(p: FakeProvider | null) {
-	for (const key of ENV_KEYS) delete process.env[key];
-	delete process.env.OIDC_VERIFY_ID_TOKEN_SIGNATURE;
-	if (p) {
-		process.env.OIDC_ISSUER = p.issuer;
-		process.env.OIDC_CLIENT_ID = p.clientId;
-		if (p.clientSecret) process.env.OIDC_CLIENT_SECRET = p.clientSecret;
-		process.env.OIDC_NAME = 'Test ID';
-	}
-	oidc.resetOidcDiscovery();
-}
+const configure = (p: FakeProvider | null) => configureOidc(oidc, p);
 
 async function post(body: string | null, contentType = 'application/x-www-form-urlencoded') {
 	const request = new Request('https://codex.test/login/oidc/backchannel-logout', {

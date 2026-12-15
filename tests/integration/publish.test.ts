@@ -44,6 +44,7 @@ import {
 } from '../../src/lib/server/publish';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -538,10 +539,7 @@ describe('moderation lists', () => {
 
 describe('inline images owned by someone else', () => {
 	it("never makes another user's image public, and ignores ids that do not exist", async () => {
-		const [stranger] = await db
-			.insert(users)
-			.values({ email: 'victim@example.com', displayName: 'V', passwordHash: 'x', role: 'user' })
-			.returning();
+		const stranger = await seedUser(db, { email: 'victim@example.com', displayName: 'V' });
 		const [strangerUniverse] = await db
 			.insert(universes)
 			.values({ ownerId: stranger.id, name: 'Private' })
@@ -574,10 +572,7 @@ describe('inline images owned by someone else', () => {
 	});
 
 	it('does not serve a foreign image already linked to an edition', async () => {
-		const [stranger] = await db
-			.insert(users)
-			.values({ email: 'victim2@example.com', displayName: 'V2', passwordHash: 'x', role: 'user' })
-			.returning();
+		const stranger = await seedUser(db, { email: 'victim2@example.com', displayName: 'V2' });
 		const [strangerUniverse] = await db
 			.insert(universes)
 			.values({ ownerId: stranger.id, name: 'Private 2' })

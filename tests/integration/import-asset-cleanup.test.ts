@@ -9,6 +9,7 @@ import type { AssetConfig, AssetObjectStore } from '../../src/lib/server/assets'
 import type { ImportPlan } from '../../src/lib/import-markdown';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // An import that fails after storing some of its images must delete them and
 // give their bytes back, wherever the failure happens. Object storage here is
@@ -80,10 +81,7 @@ beforeEach(async () => {
 	await pool.query('truncate table assets, pending_object_deletions, universes, users cascade');
 	objects.clear();
 	puts = 0;
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'import@example.com', displayName: 'I', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'import@example.com', displayName: 'I' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'World' }).returning();
 	universeId = universe.id;

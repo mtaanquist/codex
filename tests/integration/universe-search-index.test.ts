@@ -1,26 +1,14 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import {
-	embeddingIndexes,
-	scenes,
-	stories,
-	universes,
-	users
-} from '../../src/lib/server/db/schema';
+import { embeddingIndexes, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedUser } from './seed';
 
 // The search index block on the universe page: who sees it, and when.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'universe-search-index-secret';
 
@@ -38,10 +26,7 @@ let other: User;
 let universeId: string;
 
 async function makeUser(email: string): Promise<User> {
-	const [user] = await db
-		.insert(users)
-		.values({ email, displayName: 'W', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email, displayName: 'W' });
 	return user;
 }
 

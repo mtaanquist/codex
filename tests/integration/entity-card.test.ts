@@ -9,13 +9,13 @@ import {
 	entityCategories,
 	places,
 	relationTypes,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { createRelationship } from '../../src/lib/server/relationships';
 import { getEntityCard } from '../../src/lib/server/plan-data';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // The read-only entity card resolves an entity by id, owner-scoped, with its
 // category, details, and typed relationships.
@@ -41,15 +41,9 @@ beforeEach(async () => {
 	);
 	await ensureBuiltInRelationTypes(pool);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'card@example.com', displayName: 'Card', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'card@example.com', displayName: 'Card' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'other@example.com', displayName: 'Other', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'other@example.com', displayName: 'Other' });
 	strangerId = stranger.id;
 
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();

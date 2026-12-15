@@ -5,18 +5,12 @@ import type pg from 'pg';
 import { stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 // The voice chosen for a universe and a story, saved through the settings
 // forms and read back the way the player and the settings page read it.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
@@ -66,22 +60,13 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table scenes, chapters, stories, universes, users cascade');
-	const [created] = await db
-		.insert(users)
-		.values({ email: 'voice@example.com', displayName: 'V', passwordHash: 'x', role: 'user' })
-		.returning();
+	const created = await seedUser(db, { email: 'voice@example.com', displayName: 'V' });
 	user = { id: created.id, displayName: 'V' };
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'voice2@example.com', displayName: 'W', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'voice2@example.com', displayName: 'W' });
 	other = { id: stranger.id, displayName: 'W' };
 	const [universe] = await db.insert(universes).values({ ownerId: user.id, name: 'U' }).returning();
 	universeId = universe.id;
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId, ownerId: user.id, title: 'S' })
-		.returning();
+	const story = await seedStory(db, user.id, { universeId, title: 'S' });
 	storyId = story.id;
 	// The account reads with a service voice; no key is needed to save choices.
 	await setAccountVoice({

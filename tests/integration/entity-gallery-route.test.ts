@@ -2,28 +2,16 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import {
-	assets,
-	characters,
-	entityGalleryImages,
-	universes,
-	users
-} from '../../src/lib/server/db/schema';
+import { assets, characters, entityGalleryImages, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedUser } from './seed';
 
 // The gallery image endpoint against the test database: a caption save older
 // than one already landed for the same image is refused, so the page-hide
 // resend and the regular save cannot leave the older text behind.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
@@ -49,10 +37,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table entity_gallery_images, assets, characters, universes, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'gr@example.com', displayName: 'G', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'gr@example.com', displayName: 'G' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	const [character] = await db

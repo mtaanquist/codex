@@ -16,7 +16,9 @@ import { isUniqueViolation } from './db-errors.ts';
 import { inLiveUniverse } from './universe-scope.ts';
 import type { ActionFailure } from './action-result.ts';
 
-function toEntityType(kind: EntityKind): EntityType {
+export type { EntityType };
+
+export function toEntityType(kind: EntityKind): EntityType {
 	return kind === 'lore' ? 'lore_entry' : kind;
 }
 

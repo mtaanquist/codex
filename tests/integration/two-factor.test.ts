@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { users } from '../../src/lib/server/db/schema';
+
 import {
 	beginEnrollment,
 	confirmEnrollment,
@@ -29,6 +29,7 @@ import { signToken } from '../../src/lib/server/crypto';
 import { totpCode } from '../../src/lib/server/totp';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // crypto.ts derives its key from APP_SECRET; the secret value itself is
 // irrelevant to the tests, only that it is set.
@@ -47,10 +48,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table totp_recovery_codes, user_totp, users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'tfa@example.com', displayName: 'T', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'tfa@example.com', displayName: 'T' });
 	userId = user.id;
 });
 

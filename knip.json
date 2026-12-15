@@ -7,16 +7,32 @@
 		"src/params.ts"
 	],
 	"project": ["src/**/*.{ts,js,svelte}", "scripts/**/*.ts", "tests/**/*.ts", "e2e/**/*.ts"],
-	"playwright": { "entry": ["e2e/**/*.ts"] },
+	"playwright": {
+		"entry": ["e2e/**/*.ts"]
+	},
 	"ignoreBinaries": ["pg_restore", "psql"],
 	"ignoreIssues": {
+		"src/lib/page-setup.ts": ["exports", "types"],
+		"src/lib/scene-saver.ts": ["exports", "types"],
+		"src/lib/server/export-artifacts.ts": ["exports", "types"],
+		"src/lib/server/import-ao3.ts": ["exports", "types"],
+		"src/lib/server/import-inline.ts": ["exports", "types"],
+		"src/lib/server/import-odt.ts": ["exports", "types"],
 		"src/lib/server/llm/config.ts": ["exports", "types"],
-		"src/lib/server/llm/models.ts": ["exports", "types"],
 		"src/lib/server/llm/embeddings/**": ["exports", "types"],
+		"src/lib/server/llm/models.ts": ["exports", "types"],
+		"src/lib/server/llm/review-reply.ts": ["exports", "types"],
+		"src/lib/server/llm/tools/dispatch.ts": ["exports", "types"],
+		"src/lib/server/mcp/clients.ts": ["exports", "types"],
+		"src/lib/server/mcp/oauth.ts": ["exports", "types"],
+		"src/lib/server/mcp/pass-card.ts": ["exports", "types"],
+		"src/lib/server/quotas.ts": ["exports", "types"],
+		"src/lib/server/relationships.ts": ["exports", "types"],
+		"src/lib/server/review.ts": ["exports", "types"],
+		"src/lib/server/revisions.ts": ["exports", "types"],
+		"src/lib/server/story-drafts.ts": ["exports", "types"],
 		"src/lib/server/tts/settings.ts": ["exports", "types"],
 		"src/lib/server/tts/types.ts": ["exports", "types"],
-		"src/routes/admin/[[section]]/connection-form.svelte.ts": ["exports", "types"],
-		"src/lib/server/revisions.ts": ["exports", "types"],
-		"src/lib/server/review.ts": ["exports", "types"]
+		"src/routes/admin/[[section]]/connection-form.svelte.ts": ["exports", "types"]
 	}
 }

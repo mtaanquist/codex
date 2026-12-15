@@ -32,6 +32,7 @@ import { saveDraft } from '../../src/lib/server/story-drafts';
 import { saveUniverseDetails } from '../../src/lib/server/universe-details';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -47,10 +48,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table assets, pending_object_deletions, universes, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'free@example.com', displayName: 'F', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'free@example.com', displayName: 'F' });
 	ownerId = owner.id;
 	universeId = (await createUniverse(db, ownerId, 'World')).id;
 });

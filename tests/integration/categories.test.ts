@@ -3,10 +3,11 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { entityCategories, loreEntries, universes, users } from '../../src/lib/server/db/schema';
+import { entityCategories, loreEntries, universes } from '../../src/lib/server/db/schema';
 import { listCategories, saveCategories, universeContents } from '../../src/lib/server/categories';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -25,10 +26,7 @@ beforeAll(async () => {
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'cat@example.com', displayName: 'C', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'cat@example.com', displayName: 'C' });
 	ownerId = owner.id;
 	const [universe] = await db
 		.insert(universes)
