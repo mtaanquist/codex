@@ -4,7 +4,7 @@ import { listProfiles } from '../connection-profiles.ts';
 import {
 	layerVoice,
 	scopeKey,
-	scopePickKeys,
+	scopePicks,
 	scopeVoices,
 	type LayeredVoice,
 	type ScopeVoice,
@@ -31,6 +31,10 @@ export type ScopeVoiceSettings = {
 	connection: string | null;
 	// No voice is chosen here for this connection, but one is for another.
 	otherPicks: boolean;
+	// With a connection in use, the Device voice chosen here with none (see
+	// pickFor): 'shown' when it reads, as this connection has no pick of its
+	// own; 'behind' when clearing this connection's pick brings it back.
+	sharedDevice: 'shown' | 'behind' | null;
 };
 
 function voiceLabel(voice: LayeredVoice['voice'], serviceLabel: string | null): string {
@@ -44,9 +48,9 @@ export async function scopeVoiceSettings(
 	scope: VoiceScope
 ): Promise<ScopeVoiceSettings> {
 	const view = await voiceView(db, userId);
-	const [chosen, keys, profiles] = await Promise.all([
+	const [chosen, { keys, noneDevice }, profiles] = await Promise.all([
 		scopeVoices(db, userId, scope, view.profileId),
-		scopePickKeys(db, scope),
+		scopePicks(db, scope),
 		listProfiles(db, userId, 'narration')
 	]);
 	// Picks kept for a profile since deleted do not count.
@@ -64,6 +68,8 @@ export async function scopeVoiceSettings(
 		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account),
 		profileId: view.profileId ?? '',
 		connection: view.profileName,
-		otherPicks: !saved && keys.some((key) => others.has(key))
+		otherPicks: !saved && keys.some((key) => others.has(key)),
+		sharedDevice:
+			view.profileId && noneDevice ? (keys.includes(view.profileId) ? 'behind' : 'shown') : null
 	};
 }

@@ -1151,11 +1151,14 @@ export const actions: Actions = {
 	// Lists the service's voices, which also shows whether the key works. A
 	// server checked by trying it also reads a short sample (see probeSummary).
 	testVoice: async ({ request, locals, cookies }) => {
-		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
+		const data = await request.formData();
+		const refused = await saveVoiceForm(locals.user!.id, data);
 		if (refused) return refused;
 		const result = await testVoiceConnection(db, locals.user!.id, {
 			signal: request.signal,
-			timeZone: requestTimeZone(cookies)
+			timeZone: requestTimeZone(cookies),
+			// Tests the connection the form was saved for, not one switched to since.
+			profileId: data.has('voiceShownProfile') ? formText(data, 'voiceShownProfile') : undefined
 		});
 		const voices = (result.voices ?? []).map((voice) => ({
 			id: voice.id,

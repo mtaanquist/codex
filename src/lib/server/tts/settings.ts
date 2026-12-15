@@ -280,6 +280,14 @@ export type SaveVoiceResult = { ok: true } | { ok: false; reason: string; stale?
 
 export const DEVICE_VOICE = 'device';
 
+const CONNECTION_CHANGED =
+	'Not saved, because the voice connection was changed somewhere else, such as in another tab. Check the settings and make your change again.';
+const NOT_TESTED =
+	'Not tested, because the voice connection was changed somewhere else, such as in another tab. Check the settings and try again.';
+const NO_CONNECTION = 'Pick a voice connection first.';
+const UNKNOWN_SERVICE =
+	'The voice connection in use names a service Codex cannot read with. Pick another voice connection.';
+
 export async function saveVoiceSettings(
 	db: Database,
 	userId: string,
@@ -318,13 +326,11 @@ export async function saveVoiceSettings(
 			return {
 				ok: false,
 				stale: true,
-				reason:
-					'Not saved, because the voice connection was changed somewhere else, such as in another tab. Check the settings and make your change again.'
+				reason: CONNECTION_CHANGED
 			};
 		}
-		if (picked && (!profileId || !preset)) {
-			return { ok: false, reason: 'Pick a voice connection first.' };
-		}
+		if (picked && !profileId) return { ok: false, reason: NO_CONNECTION };
+		if (picked && !preset) return { ok: false, reason: UNKNOWN_SERVICE };
 
 		if (input.voiceId !== undefined) {
 			const id = input.voiceId.trim();
@@ -445,7 +451,9 @@ function refusedUnsent(err: unknown): boolean {
 async function withVoiceConnection(
 	db: Database,
 	userId: string,
-	deps: { http?: HttpRequest },
+	// profileId: the connection the caller was shown ('' for none); another
+	// one in use now is refused, so nothing is sent to a connection not chosen.
+	deps: { http?: HttpRequest; profileId?: string },
 	use: (
 		settings: ResolvedVoiceSettings & { provider: SpeechProviderId; connection: SpeechConnection },
 		http: HttpRequest
@@ -457,7 +465,12 @@ async function withVoiceConnection(
 	try {
 		const settings = await resolveVoiceSettings(db, userId);
 		const { provider, connection } = settings;
-		if (!provider) return { ok: false, reason: 'Pick a voice connection first.' };
+		if (deps.profileId !== undefined && deps.profileId !== (settings.profileId ?? '')) {
+			return { ok: false, reason: NOT_TESTED };
+		}
+		if (!provider) {
+			return { ok: false, reason: settings.profileId ? UNKNOWN_SERVICE : NO_CONNECTION };
+		}
 		if (!connection) {
 			return {
 				ok: false,
@@ -509,7 +522,7 @@ export async function listServiceVoices(
 export async function testVoiceConnection(
 	db: Database,
 	userId: string,
-	deps: { http?: HttpRequest; signal?: AbortSignal; timeZone?: string } = {}
+	deps: { http?: HttpRequest; signal?: AbortSignal; timeZone?: string; profileId?: string } = {}
 ): Promise<TestVoiceResult> {
 	return withVoiceConnection(db, userId, deps, async (settings, http) => {
 		const preset = speechPreset(settings.provider);

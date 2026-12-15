@@ -29,6 +29,7 @@
 			profileId: string;
 			connection: string | null;
 			otherPicks: boolean;
+			sharedDevice: 'shown' | 'behind' | null;
 		};
 		// Whether the section is the one on screen; the voice list is fetched then.
 		active: boolean;
@@ -187,7 +188,12 @@
 						No voice is chosen here while your account reads with the device voice, so the voice
 						from {above} reads.
 					{/if}
-					The voices chosen for your other connections are kept.
+					{#if settings.connection}
+						The voices chosen here for your other connections, or while your account read with the
+						device voice, are kept.
+					{:else}
+						The voices chosen here for your connections are kept.
+					{/if}
 				</p>
 			{:else if settings.service && !settings.service.connected}
 				<p class="field-hint">
@@ -202,6 +208,19 @@
 				<p class="field-hint">
 					To choose a voice from a voice service, pick a voice connection in your Voice settings
 					first.
+				</p>
+			{/if}
+			{#if settings.sharedDevice === 'shown'}
+				<p class="field-hint">
+					This Device voice was chosen while your account read with the device voice, so it reads
+					for every connection with no voice of its own here. Using the voice from {above} removes it
+					for all of them.
+				</p>
+			{:else if settings.sharedDevice === 'behind'}
+				<p class="field-hint">
+					A Device voice was also chosen here while your account read with the device voice. Using
+					the voice from {above} brings that Device voice back for this connection; use it again to remove
+					the Device voice for every connection with no voice of its own here.
 				</p>
 			{/if}
 		</div>
