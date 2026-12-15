@@ -468,8 +468,13 @@ describe('saves for another connection', () => {
 			spendCapUsd: '9'
 		})) as Refusal;
 		expect(endpoint.status).toBe(409);
-		expect(await stored()).toMatchObject({ provider: 'anthropic', models: {} });
-		expect((await stored()).spendCapUsd).toBeUndefined();
+		// The spend cap is the Assistant's and is saved; the extra settings were
+		// for the connection left, and the answer names them.
+		expect(endpoint.data?.message).toMatch(
+			/^Your changes to extra request settings were not saved/
+		);
+		expect(await stored()).toMatchObject({ provider: 'anthropic', models: {}, spendCapUsd: 9 });
+		expect((await stored()).extraParams).toBeUndefined();
 
 		// Back on the first one, its picks and settings are as they were.
 		await pool.query('update users set assistant_profile_id = $2 where id = $1', [
@@ -565,13 +570,14 @@ describe('testAssistant', () => {
 		expect(testedWith).toEqual([]);
 	});
 
-	it('does not test, or save, when the connection shown is no longer the one in use', async () => {
+	it('does not test when the connection shown is no longer the one in use, and saves the cap', async () => {
 		const other = await addProfile('Claude', 'anthropic', 'https://api.anthropic.com');
 		await pool.query('update users set assistant_profile_id = $2 where id = $1', [userId, other]);
 		const result = (await call('testAssistant', endpointForm({ spendCapUsd: '4' }))) as Refusal;
 		expect(result.status).toBe(409);
 		expect(testedWith).toEqual([]);
-		expect((await stored()).spendCapUsd).toBeUndefined();
+		// The cap is the Assistant's, whatever the connection, so it is saved.
+		expect((await stored()).spendCapUsd).toBe(4);
 	});
 });
 

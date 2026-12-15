@@ -397,14 +397,29 @@ describe('account config round-trip', () => {
 			models: { chat: 'meant-for-a' },
 			spendCapUsd: 5
 		});
-		expect(result).toMatchObject({ ok: false, stale: true });
+		// The cap is the Assistant's, not the connection's, so it is saved.
+		expect(result).toEqual({
+			ok: false,
+			stale: true,
+			reason: expect.stringMatching(
+				/^Your changes to models were not saved, .* Your other changes were saved\./
+			)
+		});
 		const view = await accountLlmView(db, userId);
 		expect(view.models).toEqual({});
-		expect(view.spendCapUsd).toBeUndefined();
+		expect(view.spendCapUsd).toBe(5);
+		// Only the Assistant's own fields: nothing to refuse.
+		expect(await saveAccountLlmConfig(db, userId, { profileId: shown, spendWarnUsd: 2 })).toEqual({
+			ok: true
+		});
 		// Made for the one in use, it saves.
 		expect(
-			await saveAccountLlmConfig(db, userId, { profileId: view.profileId!, spendCapUsd: 5 })
+			await saveAccountLlmConfig(db, userId, {
+				profileId: view.profileId!,
+				models: { chat: 'meant-for-b' }
+			})
 		).toEqual({ ok: true });
+		expect((await accountLlmView(db, userId)).spendWarnUsd).toBe(2);
 	});
 
 	it('refuses picks with no connection to keep them for', async () => {

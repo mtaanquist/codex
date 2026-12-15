@@ -27,10 +27,8 @@ export async function scopeModelSettings(
 	userId: string,
 	scope: { storyId: string } | { universeId: string }
 ): Promise<ScopeModelSettings> {
-	const [account, chosen] = await Promise.all([
-		accountLlmConfig(db, userId),
-		scopeModels(db, userId, scope)
-	]);
+	const account = await accountLlmConfig(db, userId);
+	const chosen = await scopeModels(db, userId, scope, account.profileId);
 	const forStory = 'storyId' in scope;
 	return {
 		saved: forStory ? chosen.story : chosen.universe,

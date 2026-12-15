@@ -1115,8 +1115,22 @@ export const actions: Actions = {
 		return { scope: 'assistant-models', saved: true };
 	},
 	testAssistant: async ({ request, locals }) => {
-		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
+		const data = await request.formData();
+		const refused = await saveEndpointForm(locals.user!.id, data);
 		if (refused) return refused;
+		// The spend fields saved, but the test would run on a connection the
+		// writer was not shown.
+		const { profileId: shown } = shownAssistantProfile(data);
+		if (
+			shown !== undefined &&
+			shown !== ((await accountLlmView(db, locals.user!.id)).profileId ?? '')
+		) {
+			return fail(409, {
+				scope: 'assistant-endpoint',
+				message:
+					'Not tested, because the Assistant now uses another connection, picked somewhere else such as in another tab. Your other changes were saved. Check the settings and test again.'
+			});
+		}
 		const result = await testAccountConnection(db, locals.user!.id);
 		// The save landed even when the test failed, so the page counts it saved.
 		if (!result.ok) {
@@ -1129,7 +1143,7 @@ export const actions: Actions = {
 		if (!('notice' in saved)) return saved;
 		return { scope: 'embeddings', saved: true, ...(saved.notice ? { message: saved.notice } : {}) };
 	},
-	// As switchAssistantConnection, for the Embeddings form.
+	// A change of embeddings provider or base URL, on its own.
 	switchEmbeddingsConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const userId = locals.user!.id;
@@ -1167,8 +1181,7 @@ export const actions: Actions = {
 		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
 		return refused ?? { scope: 'voice', saved: true };
 	},
-	// A change of voice service or base URL, on its own, like
-	// switchAssistantConnection.
+	// A change of voice service or base URL, on its own.
 	switchVoiceConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const result = await saveVoiceSettings(db, locals.user!.id, {

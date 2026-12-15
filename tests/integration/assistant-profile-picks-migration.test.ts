@@ -85,16 +85,17 @@ describe('migration 0159 (Assistant picks per profile)', () => {
 
 		// With a profile and picks for it already, with a profile and none yet,
 		// and with no profile at all.
-		const picked = await user('a@example.com', { toolProfile: 'lean' });
+		const picked = await user('a@example.com', { toolProfile: 'minimal' });
 		const pickedProfile = await profile(picked);
 		await q(
 			`update users set llm_config = llm_config || jsonb_build_object('byProfile',
-			   jsonb_build_object($2::text, '{"models":{"chat":"m"}}'::jsonb)) where id = $1`,
+			   jsonb_build_object($2::text, '{"models":{"chat":"m"}}'::jsonb,
+			     'other-profile', '{"model":"embed"}'::jsonb)) where id = $1`,
 			[picked, pickedProfile]
 		);
 		const bare = await user('b@example.com', { toolProfile: 'full' });
 		const bareProfile = await profile(bare);
-		const none = await user('c@example.com', { toolProfile: 'lean' });
+		const none = await user('c@example.com', { toolProfile: 'minimal' });
 		const pickedChat = await chat(picked, { model: 'x' });
 		const plainChat = await chat(picked, { thinking: true });
 		const noneChat = await chat(none, { model: 'y' });
@@ -106,16 +107,29 @@ describe('migration 0159 (Assistant picks per profile)', () => {
 		const settings = async (id: string) =>
 			(await q(`select settings from assistant_chats where id = $1`, [id]))[0].settings;
 		expect(await config(picked)).toEqual({
-			toolProfile: 'lean',
-			byProfile: { [pickedProfile]: { models: { chat: 'm' }, toolProfile: 'lean' } }
+			toolProfile: 'minimal',
+			byProfile: {
+				[pickedProfile]: { models: { chat: 'm' }, toolProfile: 'minimal' },
+				'other-profile': { model: 'embed' }
+			}
 		});
 		expect(await config(bare)).toEqual({
 			toolProfile: 'full',
 			byProfile: { [bareProfile]: { toolProfile: 'full' } }
 		});
-		expect(await config(none)).toEqual({ toolProfile: 'lean' });
+		expect(await config(none)).toEqual({ toolProfile: 'minimal' });
 		expect(await settings(pickedChat)).toEqual({ model: 'x', profileId: pickedProfile });
 		expect(await settings(plainChat)).toEqual({ thinking: true });
 		expect(await settings(noneChat)).toEqual({ model: 'y' });
+
+		// A second run changes nothing.
+		const everything = async () => ({
+			users: await q(`select id, llm_config from users order by id`),
+			chats: await q(`select id, settings from assistant_chats order by id`)
+		});
+		const once = await everything();
+		const sql = readFileSync('drizzle/0159_assistant-profile-picks.sql', 'utf8');
+		for (const statement of sql.split('--> statement-breakpoint')) await q(statement);
+		expect(await everything()).toEqual(once);
 	});
 });

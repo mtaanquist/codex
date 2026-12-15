@@ -483,15 +483,6 @@ export async function accountLlmConfig(db: Database, userId: string): Promise<St
 	return normaliseAccount(raw, profile);
 }
 
-// The Assistant profile the account points at, or null.
-export async function assistantProfileId(db: Database, userId: string): Promise<string | null> {
-	const [row] = await db
-		.select({ id: users.assistantProfileId })
-		.from(users)
-		.where(eq(users.id, userId));
-	return row?.id ?? null;
-}
-
 async function storyOverride(db: Database, storyId: string): Promise<StoredStoryOverride> {
 	const [row] = await db
 		.select({ llmConfig: stories.llmConfig })
@@ -552,12 +543,14 @@ async function scopeOverrides(
 }
 
 // The models chosen on the universe and on the story, for the settings pages.
+// The universe's and story's picks for the given Assistant profile of the
+// account (StoredAccountConfig.profileId).
 export async function scopeModels(
 	db: Database,
 	userId: string,
-	scope: LlmScope
+	scope: LlmScope,
+	profileId: string | null
 ): Promise<{ universe: ModelMap; story: ModelMap }> {
-	const profileId = await assistantProfileId(db, userId);
 	const { universe, story } = await scopeOverrides(db, userId, scope, profileId);
 	return { universe, story };
 }
@@ -743,7 +736,33 @@ export type AccountLlmView = StoredAccountConfig & { configured: boolean };
 
 export async function accountLlmView(db: Database, userId: string): Promise<AccountLlmView> {
 	const c = await accountLlmConfig(db, userId);
-	return { ...c, configured: c.endpoint.length > 0 };
+	return {
+		configured: c.endpoint.length > 0,
+		enabled: c.enabled,
+		assistantName: c.assistantName,
+		persona: c.persona,
+		profileId: c.profileId,
+		provider: c.provider,
+		endpoint: c.endpoint,
+		hasKey: c.hasKey,
+		models: c.models,
+		tuning: c.tuning,
+		extraParams: c.extraParams,
+		webSearch: c.webSearch,
+		toolCallBudget: c.toolCallBudget,
+		reviewAreaBudget: c.reviewAreaBudget,
+		toolProfile: c.toolProfile,
+		supportsStreaming: c.supportsStreaming,
+		supportsTools: c.supportsTools,
+		modelPricing: c.modelPricing,
+		modelPricingManual: c.modelPricingManual,
+		cacheTtl: c.cacheTtl,
+		modelContext: c.modelContext,
+		modelContextManual: c.modelContextManual,
+		modelVision: c.modelVision,
+		spendCapUsd: c.spendCapUsd,
+		spendWarnUsd: c.spendWarnUsd
+	};
 }
 
 // A field left out keeps what is stored when the save is written (the
@@ -806,6 +825,40 @@ export const NOT_CHANGED = 'Not changed, because the request was stopped. Try ag
 export const OTHER_PROFILE =
 	'Not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab. Check the settings and make your change again.';
 
+// The fields saved for the profile in use, as the writer knows them.
+const PROFILE_FIELDS: [keyof SaveAccountInput, string][] = [
+	['models', 'models'],
+	['tuning', 'model settings'],
+	['patch', 'models and model settings'],
+	['toolProfile', 'tools offered'],
+	['extraParams', 'extra request settings'],
+	['webSearch', 'web search'],
+	['cacheTtl', 'how long repeated text is kept ready'],
+	['supportsStreaming', 'streaming'],
+	['supportsTools', 'tool calls'],
+	['modelContextManual', 'context windows'],
+	['modelVision', 'image reading'],
+	['modelPricingManual', 'prices']
+];
+
+// A save made for another profile than the one in use: the fields of the
+// Assistant use (spend cap, warning, lookups) are still saved, so a safety
+// setting is never lost; those for the profile are not, and the reason
+// names them. Null when nothing for the profile was sent.
+function staleSave(
+	input: SaveAccountInput
+): { rest: SaveAccountInput; refused: SaveResult } | null {
+	const notSaved = PROFILE_FIELDS.filter(([key]) => input[key] !== undefined).map(
+		([, label]) => label
+	);
+	if (notSaved.length === 0) return null;
+	const rest: SaveAccountInput = { ...input, profileId: undefined };
+	for (const [key] of PROFILE_FIELDS) delete rest[key];
+	const savesSome = Object.values(rest).some((value) => value !== undefined);
+	const reason = `Your changes to ${notSaved.join(', ')} were not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab.${savesSome ? ' Your other changes were saved.' : ''} Check the settings and make your change again.`;
+	return { rest, refused: { ok: false, reason, stale: true } };
+}
+
 export async function saveAccountLlmConfig(
 	db: Database,
 	userId: string,
@@ -818,8 +871,10 @@ export async function saveAccountLlmConfig(
 			.where(eq(users.id, userId))
 			.for('no key update');
 		const profileId = row?.profileId ?? null;
+		let refused: SaveResult | null = null;
 		if (input.profileId !== undefined && input.profileId !== (profileId ?? '')) {
-			return { ok: false, reason: OTHER_PROFILE, stale: true };
+			const stale = staleSave(input);
+			if (stale) ({ rest: input, refused } = stale);
 		}
 		const [profile] = profileId
 			? await tx
@@ -843,13 +898,14 @@ export async function saveAccountLlmConfig(
 					settings: normaliseProfileSettings('assistant', profile.settings)
 				}
 			: null;
-		return writeAccountLlmConfig(
+		const result = await writeAccountLlmConfig(
 			tx,
 			userId,
 			raw,
 			stored,
 			pinsDefault ? { ...input, reviewAreaBudget: undefined } : input
 		);
+		return refused && result.ok ? refused : result;
 	});
 }
 
