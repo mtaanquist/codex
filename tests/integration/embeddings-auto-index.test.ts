@@ -16,6 +16,7 @@ import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import type { ImportPlan } from '../../src/lib/import-markdown';
 import { ASSISTANT_QUEUE_OPTIONS, EMBEDDINGS_INDEX_QUEUE } from '../../src/lib/server/queues';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedEmbeddings } from './seed';
 
 // A universe's first search index starting on its own once the writer has
 // embeddings ready and Index universes automatically on: from the worker's
@@ -115,11 +116,9 @@ async function setUpEmbeddings(id: string) {
 		apiKey: 'sk-ant',
 		models: {}
 	});
-	await saveEmbeddingsConfig(db, id, {
+	await seedEmbeddings(db, id, {
 		enabled: true,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});
@@ -398,7 +397,7 @@ describe('the sweep', () => {
 		// Under the new model every scene counts as one to read, and there is
 		// more than a first index may send without asking.
 		await makeScene(storyId, LONG, 1);
-		await saveEmbeddingsConfig(db, userId, { model: 'other-embed', mayClear: ['price'] });
+		await saveEmbeddingsConfig(db, userId, { model: 'other-embed' });
 		const run = job(queued.data);
 		await handlers.embeddingsIndex([run]);
 		expect(inputs).toEqual([]);
@@ -719,7 +718,7 @@ describe('the sweep', () => {
 			const started = startAutoIndex(db, userId, universeId, async () => 'job');
 			await waitForLockWait();
 			await holder.query(
-				`update users set llm_config = jsonb_set(llm_config, '{embeddings,model}', '"other-embed"') where id = $1`,
+				`update users set llm_config = jsonb_set(llm_config, array['byProfile', embeddings_profile_id::text, 'model'], '"other-embed"') where id = $1`,
 				[userId]
 			);
 			await holder.query('commit');
@@ -812,7 +811,7 @@ describe('the sweep', () => {
 		await handlers.reconcileEmbeddings();
 		const [queued] = firstIndexes(sent);
 		// The writer moves to another model before the job starts.
-		await saveEmbeddingsConfig(db, userId, { model: 'other-embed', mayClear: ['price'] });
+		await saveEmbeddingsConfig(db, userId, { model: 'other-embed' });
 		const run = job(queued.data);
 		await handlers.embeddingsIndex([run]);
 		expect(inputs).toEqual([]);

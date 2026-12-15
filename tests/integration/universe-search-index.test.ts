@@ -4,7 +4,7 @@ import type pg from 'pg';
 import { embeddingIndexes, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
-import { seedUser } from './seed';
+import { seedEmbeddings, seedUser } from './seed';
 
 // The search index block on the universe page: who sees it, and when.
 
@@ -17,7 +17,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('#lib/server/llm/embeddings');
 const universePage = await import('../../src/routes/universes/[id]/[[section]]/+page.server');
 
 type User = { id: string };
@@ -43,11 +42,9 @@ async function assistantOn(userId: string, enabled = true) {
 }
 
 async function embeddingsOn(userId: string, enabled = true) {
-	await saveEmbeddingsConfig(db, userId, {
+	await seedEmbeddings(db, userId, {
 		enabled,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});
@@ -122,11 +119,9 @@ describe('the universe page search index', () => {
 	});
 
 	it('says when the universe is held back for the writer', async () => {
-		await saveEmbeddingsConfig(db, owner.id, {
+		await seedEmbeddings(db, owner.id, {
 			enabled: true,
-			provider: 'custom',
 			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
 			model: 'fake-embed',
 			pricePerToken: 0.000001,
 			autoIndex: true
@@ -163,11 +158,9 @@ describe('the universe page search index', () => {
 	it('hides while embeddings are off or not set up', async () => {
 		await embeddingsOn(owner.id, false);
 		expect((await load(owner)).searchIndex).toBeNull();
-		await saveEmbeddingsConfig(db, owner.id, {
+		await seedEmbeddings(db, owner.id, {
 			enabled: true,
-			provider: 'custom',
 			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
 			model: '',
 			pricePerToken: 0.000001
 		});

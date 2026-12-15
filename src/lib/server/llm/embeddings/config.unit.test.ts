@@ -1,58 +1,60 @@
 import { describe, it, expect } from 'vitest';
-import { embeddingsReady, embeddingsServer, normaliseEmbeddings } from './config';
+import { embeddingsServer, readEmbeddings } from './config';
 
-describe('normaliseEmbeddings', () => {
+const profile = { id: 'p', provider: 'custom', endpoint: 'http://local/v1', hasKeyEnc: false };
+const source = {
+	assistantEnabled: true,
+	use: { enabled: true },
+	pick: { model: 'm' },
+	profile
+};
+
+describe('readEmbeddings', () => {
 	it('is off and empty for an account that never set it up', () => {
-		expect(normaliseEmbeddings(undefined)).toEqual({
+		expect(readEmbeddings(undefined)).toMatchObject({
 			enabled: false,
-			provider: 'custom',
-			endpoint: '',
-			apiKeyEnc: null,
-			model: '',
-			pricePerToken: undefined,
-			dimensions: undefined,
-			keyServer: undefined,
-			lastServer: undefined,
-			priceForNextServer: undefined,
-			autoIndex: false
+			hasKey: false,
+			firstSetup: true,
+			settings: { ready: false, profileId: null, model: '', autoIndex: false }
 		});
+	});
+
+	it('runs only when switched on, set up, and the Assistant is on', () => {
+		const ready = (raw: object) => readEmbeddings(raw).settings.ready;
+		expect(ready(source)).toBe(true);
+		// The Assistant's kill switch stops embeddings too.
+		expect(ready({ ...source, assistantEnabled: false })).toBe(false);
+		expect(ready({ ...source, use: {} })).toBe(false);
+		expect(ready({ ...source, profile: null })).toBe(false);
+		expect(ready({ ...source, profile: { ...profile, endpoint: '' } })).toBe(false);
+		expect(ready({ ...source, pick: null })).toBe(false);
+		// A hosted provider needs a key; a custom server may need none.
+		const openai = { ...profile, provider: 'openai', endpoint: 'https://api.openai.com/v1' };
+		expect(ready({ ...source, profile: openai })).toBe(false);
+		expect(ready({ ...source, profile: { ...openai, hasKeyEnc: true } })).toBe(true);
+		// A key saved for another server is not used.
+		expect(ready({ ...source, profile: { ...openai, hasKeyEnc: true, keyServer: 'voyage' } })).toBe(
+			false
+		);
+	});
+
+	it("takes the price and size of the picked model from the profile's models", () => {
+		const models = { m: { pricePerToken: 0, dimensions: 768 }, n: { pricePerToken: -1 } };
+		expect(readEmbeddings({ ...source, profile: { ...profile, models } }).settings).toMatchObject({
+			price: { prompt: 0, completion: 0 },
+			dimensions: 768
+		});
+		const other = readEmbeddings({
+			...source,
+			pick: { model: 'n' },
+			profile: { ...profile, models }
+		});
+		expect(other.settings.price).toBeUndefined();
 	});
 
 	it('reads automatic indexing as off unless it is stored as on', () => {
-		expect(normaliseEmbeddings({ enabled: true }).autoIndex).toBe(false);
-		expect(normaliseEmbeddings({ autoIndex: 'yes' }).autoIndex).toBe(false);
-		expect(normaliseEmbeddings({ autoIndex: true }).autoIndex).toBe(true);
-	});
-
-	it('keeps a free price but drops a negative one and a bad size', () => {
-		expect(normaliseEmbeddings({ pricePerToken: 0, dimensions: 768 })).toMatchObject({
-			pricePerToken: 0,
-			dimensions: 768
-		});
-		expect(normaliseEmbeddings({ pricePerToken: -1, dimensions: 1.5 })).toMatchObject({
-			pricePerToken: undefined,
-			dimensions: undefined
-		});
-	});
-});
-
-describe('embeddingsReady', () => {
-	const set = normaliseEmbeddings({ enabled: true, endpoint: 'http://local/v1', model: 'm' });
-
-	it('runs only when switched on, set up, and the Assistant is on', () => {
-		expect(embeddingsReady(true, set)).toBe(true);
-		// The Assistant's kill switch stops embeddings too.
-		expect(embeddingsReady(false, set)).toBe(false);
-		expect(embeddingsReady(true, { ...set, enabled: false })).toBe(false);
-		expect(embeddingsReady(true, { ...set, endpoint: '' })).toBe(false);
-		expect(embeddingsReady(true, { ...set, model: '' })).toBe(false);
-		// A hosted provider needs a key; a custom server may need none.
-		expect(embeddingsReady(true, { ...set, provider: 'openai' })).toBe(false);
-		expect(embeddingsReady(true, { ...set, provider: 'openai', apiKeyEnc: 'enc' })).toBe(true);
-		// A key saved for another provider is not used.
-		expect(
-			embeddingsReady(true, { ...set, provider: 'openai', apiKeyEnc: 'enc', keyServer: 'voyage' })
-		).toBe(false);
+		expect(readEmbeddings({ use: { autoIndex: 'yes' } }).settings.autoIndex).toBe(false);
+		expect(readEmbeddings({ use: { autoIndex: true } }).settings.autoIndex).toBe(true);
 	});
 });
 

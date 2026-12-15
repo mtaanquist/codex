@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
-	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
+	import { autosaveSubmit, ownAction } from '#lib/autosave-form';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
 	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
 	import FormStatus from './FormStatus.svelte';
@@ -20,7 +20,8 @@
 		providers,
 		secretsAvailable,
 		noneLabel,
-		useNew = true
+		useNew = true,
+		confirmPick
 	}: {
 		type: ProfileType;
 		// The select's label ("Connection").
@@ -37,12 +38,23 @@
 		// Whether a profile added here becomes the one in use. One added while
 		// none is in use always does.
 		useNew?: boolean;
+		// Asked before a pick is saved; false puts the select back.
+		confirmPick?: (profileId: string) => Promise<boolean>;
 	} = $props();
 
 	const uid = $props.id();
 	const options = $derived(connections.filter((c) => c.type === type));
 	const current = $derived(options.find((c) => c.inUse)?.id ?? '');
 	let adding = $state(false);
+	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
+		const form = event.currentTarget;
+		const select = event.target as HTMLSelectElement;
+		if (confirmPick && !(await confirmPick(select.value))) {
+			select.value = current;
+			return;
+		}
+		form.requestSubmit();
+	}
 	const status = $derived(
 		page.form?.scope === 'connection-use' && page.form.type === type ? page.form : null
 	);
@@ -57,7 +69,7 @@
 			method="POST"
 			action={ownAction('useConnection')}
 			use:enhance={autosaveSubmit}
-			onchange={autosubmitForm}
+			onchange={pick}
 		>
 			<input type="hidden" name="type" value={type} />
 			<div class="field">
@@ -72,8 +84,8 @@
 						{/each}
 					</select>
 					<FormStatus
-						error={status?.message ? String(status.message) : null}
-						success={status?.saved ? 'Saved.' : null}
+						error={status?.message && !status.saved ? String(status.message) : null}
+						success={status?.saved ? String(status.message ?? 'Saved.') : null}
 					/>
 				</div>
 			</div>

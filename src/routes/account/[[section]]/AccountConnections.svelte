@@ -7,6 +7,7 @@
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { withQuery } from '#lib/href';
 	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
+	import { confirmEmbeddingsSwitch } from '#lib/embeddings-switch';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ProfileModel, ProfileType } from '#lib/server/connection-profiles';
 	import type { ActionData, PageData } from './$types';
@@ -218,6 +219,9 @@
 				secretsAvailable={data.secretsAvailable}
 				noneLabel={type.none}
 				useNew={false}
+				confirmPick={type.id === 'embeddings'
+					? (id) => confirmEmbeddingsSwitch(data.embeddingsSwitchStales, id)
+					: undefined}
 			/>
 		</div>
 	{/each}

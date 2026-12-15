@@ -6,7 +6,7 @@ import * as schema from '../../src/lib/server/db/schema';
 
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { seedUser } from './seed';
+import { seedEmbeddings, seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'account-usage-test-secret';
 
@@ -46,16 +46,14 @@ async function configure() {
 			enabled: true,
 			provider: 'custom',
 			endpoint: 'https://api.example.com/v1',
-			modelPricingManual: { 'shared-model': { prompt: 0.000002, completion: 0.00001 } },
-			embeddings: {
-				enabled: true,
-				provider: 'custom',
-				endpoint: 'https://embed.example.com/v1',
-				model: 'shared-model',
-				pricePerToken: 0.0000001
-			}
+			modelPricingManual: { 'shared-model': { prompt: 0.000002, completion: 0.00001 } }
 		})
 	]);
+	await seedEmbeddings(db, userId, {
+		endpoint: 'https://embed.example.com/v1',
+		model: 'shared-model',
+		pricePerToken: 0.0000001
+	});
 }
 
 function source(list: Awaited<ReturnType<typeof accountUsage>>, id: string) {

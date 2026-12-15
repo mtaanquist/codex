@@ -17,7 +17,7 @@ import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { seedUser } from './seed';
+import { seedEmbeddings, seedUser } from './seed';
 
 // Suggest details with an embeddings index (#1786): the read of the scenes
 // that mention an entity also sends the passages closest in meaning to what is
@@ -31,7 +31,6 @@ const { enrichEntityFromText, estimateEntityEnrich } =
 const { RELATED_HEADING } = await import('../../src/lib/server/llm/enrich-context');
 const { saveAccountLlmConfig, saveStoryLlmOverride } =
 	await import('../../src/lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
 const { enableEmbeddingIndex, completeEmbeddingIndex, indexScenes } =
 	await import('../../src/lib/server/llm/embeddings/scene-index');
 const { SpendMeter } = await import('../../src/lib/server/llm/spend');
@@ -109,11 +108,9 @@ afterAll(async () => {
 });
 
 async function embeddingsOn(pricePerToken = 0.000001) {
-	await saveEmbeddingsConfig(db, ownerId, {
+	await seedEmbeddings(db, ownerId, {
 		enabled: true,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model: 'fake-embed',
 		pricePerToken
 	});
@@ -322,11 +319,9 @@ describe('Suggest details with an embeddings index', () => {
 		await indexUniverse();
 		embedAttempts = 0;
 		embedBusyOnce = () =>
-			saveEmbeddingsConfig(db, ownerId, {
+			seedEmbeddings(db, ownerId, {
 				enabled: true,
-				provider: 'custom',
 				endpoint: 'http://other-embeddings.test/v1',
-				apiKey: '',
 				model: 'fake-embed',
 				pricePerToken: 0.000001
 			});
@@ -388,20 +383,16 @@ describe('Suggest details without an index', () => {
 		const plain = await baseline();
 		await indexUniverse();
 
-		await saveEmbeddingsConfig(db, ownerId, {
+		await seedEmbeddings(db, ownerId, {
 			enabled: false,
-			provider: 'custom',
 			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
 			model: 'fake-embed'
 		});
 		expect(await baseline()).toBe(plain);
 
-		await saveEmbeddingsConfig(db, ownerId, {
+		await seedEmbeddings(db, ownerId, {
 			enabled: true,
-			provider: 'custom',
 			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
 			model: 'other-embed'
 		});
 		expect(await baseline()).toBe(plain);
@@ -413,7 +404,7 @@ describe('Suggest details without an index', () => {
 		const sealed = encryptSecret('sk-embed');
 		process.env.APP_SECRET = secret;
 		await pool.query(
-			`update users set llm_config = jsonb_set(llm_config, '{embeddings,apiKeyEnc}', to_jsonb($1::text)) where id = $2`,
+			`update connection_profiles set api_key_enc = $1 where user_id = $2 and type = 'embeddings'`,
 			[sealed, ownerId]
 		);
 		expect(await baseline()).toBe(plain);
@@ -423,7 +414,7 @@ describe('Suggest details without an index', () => {
 		expect(embedded).toEqual([]);
 
 		await pool.query(
-			`update users set llm_config = llm_config #- '{embeddings,apiKeyEnc}' where id = $1`,
+			`update connection_profiles set api_key_enc = null where user_id = $1 and type = 'embeddings'`,
 			[ownerId]
 		);
 		embedFails = new Error('the endpoint is down');

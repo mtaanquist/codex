@@ -20,6 +20,8 @@ export type UsageEntry = {
 	role: string;
 	// The provider id the request went to (see PROVIDER_IDS).
 	provider?: string;
+	// The connection profile the request went through.
+	profileId?: string;
 	model: string;
 	usage?: TokenUsage;
 	// The model's price in force now, stored so the row keeps its cost after
@@ -66,6 +68,7 @@ export async function recordAssistantUsage(db: Database, entry: UsageEntry): Pro
 			storyId: entry.storyId ?? null,
 			role: entry.role,
 			provider: entry.provider ?? null,
+			profileId: entry.profileId ?? null,
 			model: entry.model,
 			promptTokens: entry.usage?.promptTokens ?? null,
 			completionTokens: entry.usage?.completionTokens ?? null,

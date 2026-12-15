@@ -5,6 +5,7 @@ import type pg from 'pg';
 import { embeddingIndexes, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedEmbeddings } from './seed';
 
 // The Assistant model and endpoint forms, called as the real account actions
 // against the test database, with what they stored read back afterwards.
@@ -1144,317 +1145,114 @@ describe('testAssistant', () => {
 });
 
 describe('saveEmbeddings', () => {
-	const SHOWN = {
-		embeddingsShownProvider: 'custom',
-		embeddingsShownEndpoint: 'http://localhost:11434/v1'
-	};
+	let profileId: string;
 	function saveEmbeddings(
 		fields: Record<string, string>,
 		action: keyof typeof actions = 'saveEmbeddings'
 	) {
 		const form = new FormData();
-		for (const [key, value] of Object.entries(SHOWN)) form.set(key, value);
+		form.set('embeddingsShownProfile', profileId);
 		form.set('embeddingsModel', 'nomic-embed-text');
 		for (const [key, value] of Object.entries(fields)) form.set(key, value);
 		return call(action, form);
 	}
-	function switchEmbeddings(fields: Record<string, string>) {
+	function useConnection(id: string) {
 		const form = new FormData();
-		for (const [key, value] of Object.entries(SHOWN)) form.set(key, value);
-		form.set('embeddingsProvider', 'custom');
-		form.set('embeddingsEndpoint', 'http://localhost:11434/v1');
-		for (const [key, value] of Object.entries(fields)) form.set(key, value);
-		return call('switchEmbeddingsConnection', form);
+		form.set('type', 'embeddings');
+		form.set('profileId', id);
+		return call('useConnection', form);
 	}
-	async function storeEmbeddings(config: Record<string, unknown>) {
-		await db
-			.update(users)
-			.set({
-				llmConfig: {
-					enabled: true,
-					provider: 'custom',
-					endpoint: 'http://local/v1',
-					embeddings: { provider: 'custom', endpoint: 'http://localhost:11434/v1', ...config }
-				}
-			})
-			.where(eq(users.id, userId));
+	async function indexed(server = 'custom http://localhost:11434') {
+		const [universe] = await db
+			.insert(universes)
+			.values({ ownerId: userId, name: 'Tides', slug: 'tides' })
+			.returning({ id: universes.id });
+		await db.insert(embeddingIndexes).values({
+			userId,
+			universeId: universe.id,
+			model: 'nomic-embed-text',
+			server,
+			completedAt: new Date()
+		});
 	}
 
 	beforeEach(async () => {
-		await storeEmbeddings({});
-	});
-
-	it('stores the price per token from dollars per million, and leaves the Assistant alone', async () => {
-		const result = await saveEmbeddings({ embeddingsEnabled: 'on', embeddingsPrice: '0.02' });
-		expect(result).toEqual({ scope: 'embeddings', saved: true });
-		const view = await embeddingsView(db, userId);
-		expect(view).toMatchObject({ enabled: true, model: 'nomic-embed-text' });
-		expect(view.pricePerToken).toBeCloseTo(0.00000002, 12);
-		expect((await stored()).endpoint).toBe('http://local/v1');
-		// An emptied box clears the price.
-		await saveEmbeddings({ embeddingsPrice: '' });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-	});
-
-	it('refuses a price that is not an amount', async () => {
-		const result = (await saveEmbeddings({ embeddingsPrice: '-1' })) as Refusal;
-		expect(result.status).toBe(400);
-		expect(result.data?.scope).toBe('embeddings');
-	});
-
-	it('ignores a provider and base URL posted with a save', async () => {
-		await saveEmbeddings({
-			embeddingsProvider: 'openai',
-			embeddingsEndpoint: 'http://elsewhere/v1',
-			embeddingsEnabled: 'on'
-		});
-		expect(await embeddingsView(db, userId)).toMatchObject({
-			provider: 'custom',
+		await storeConfig({ enabled: true });
+		profileId = await seedEmbeddings(db, userId, {
 			endpoint: 'http://localhost:11434/v1',
-			enabled: true
+			model: 'nomic-embed-text'
 		});
 	});
 
-	describe('switchEmbeddingsConnection', () => {
-		it('clears the model and price on a provider switch, and says so', async () => {
-			await storeEmbeddings({ model: 'nomic-embed-text', pricePerToken: 0.00000002 });
-			const result = (await switchEmbeddings({ embeddingsProvider: 'openai' })) as {
-				message: string;
-			};
-			expect(result.message).toMatch(/model name was cleared/);
-			expect(result.message).toMatch(/price you typed was cleared/);
-			const view = await embeddingsView(db, userId);
-			expect(view).toMatchObject({ provider: 'openai', model: '' });
-			expect(view.pricePerToken).toBeUndefined();
-		});
-
-		it('clears the price on a move to another server, and keeps the model', async () => {
-			await storeEmbeddings({ model: 'nomic-embed-text', pricePerToken: 0.00000002 });
-			await switchEmbeddings({ embeddingsEndpoint: 'http://other-server/v1' });
-			const view = await embeddingsView(db, userId);
-			expect(view).toMatchObject({ endpoint: 'http://other-server/v1', model: 'nomic-embed-text' });
-			expect(view.pricePerToken).toBeUndefined();
-		});
-
-		it('clears the price on a switch to a custom server with no base URL', async () => {
-			await storeEmbeddings({
-				provider: 'openai',
-				endpoint: 'https://api.openai.com/v1',
-				pricePerToken: 0.00000002
-			});
-			await switchEmbeddings({
-				embeddingsShownProvider: 'openai',
-				embeddingsShownEndpoint: 'https://api.openai.com/v1',
-				embeddingsEndpoint: ''
-			});
-			expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-		});
-
-		it('keeps the stored embeddings key', async () => {
-			await saveEmbeddings({ embeddingsApiKey: 'sk-local' });
-			await saveEmbeddings({ embeddingsApiKey: '  ' });
-			const { resolveEmbeddings } = await import('#lib/server/llm/embeddings');
-			expect((await resolveEmbeddings(db, userId)).apiKey).toBe('sk-local');
-		});
-
-		it('keeps the key with the server it was saved for', async () => {
-			await saveEmbeddings({ embeddingsApiKey: 'sk-local' });
-			expect((await embeddingsView(db, userId)).hasKey).toBe(true);
-			await switchEmbeddings({ embeddingsProvider: 'openai' });
-			expect((await embeddingsView(db, userId)).hasKey).toBe(false);
-			await switchEmbeddings({
-				embeddingsShownProvider: 'openai',
-				embeddingsShownEndpoint: 'https://api.openai.com/v1'
-			});
-			expect((await embeddingsView(db, userId)).hasKey).toBe(true);
-		});
-
-		it('changes nothing else, even when the post carries other fields', async () => {
-			await switchEmbeddings({
-				embeddingsProvider: 'openai',
-				embeddingsApiKey: 'sk-sneaked',
-				embeddingsModel: 'sneaked',
-				embeddingsEnabled: 'on'
-			});
-			expect(await embeddingsView(db, userId)).toMatchObject({
-				provider: 'openai',
-				hasKey: false,
-				model: '',
-				enabled: false
-			});
-		});
-
-		// #2008: a move stops the index jobs running under the old settings and
-		// says so, and says a finished index needs indexing again.
-		it('stops running index jobs on a move and says what is out of date', async () => {
-			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
-			const [universe] = await db
-				.insert(universes)
-				.values({ ownerId: userId, name: 'Tides', slug: 'tides' })
-				.returning({ id: universes.id });
-			await db.insert(embeddingIndexes).values({
-				userId,
-				universeId: universe.id,
-				model: 'nomic-embed-text',
-				server: 'custom http://localhost:11434',
-				completedAt: new Date()
-			});
-			cancelEmbeddingsJobs.mockResolvedValueOnce(1);
-			const result = (await switchEmbeddings({
-				embeddingsEndpoint: 'http://other-server/v1'
-			})) as { message: string };
-			expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
-			expect(result.message).toMatch(
-				/Your search index was made with the previous model or server/
-			);
-			expect(result.message).toMatch(
-				/Indexing that was running has stopped. Index your universes again under Search index to use the new model or server/
-			);
-		});
-
-		it('stops nothing when the server stays the same', async () => {
-			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
-			const result = await switchEmbeddings({ embeddingsEndpoint: 'http://localhost:11434/v2' });
-			expect(result).toEqual({ scope: 'embeddings', saved: true });
-			expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
-		});
-
-		// #2016: an emptied base URL leaves embeddings not ready, so a running
-		// index stops now rather than at its next batch, and the page says so.
-		it('stops running index jobs when the base URL is emptied', async () => {
-			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
-			cancelEmbeddingsJobs.mockResolvedValueOnce(1);
-			const result = (await switchEmbeddings({ embeddingsEndpoint: '' })) as {
-				message: string;
-			};
-			expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
-			expect(result.message).toMatch(
-				/Indexing that was running has stopped, because embeddings are now turned off or not fully set up/
-			);
-			expect(result.message).not.toMatch(/previous model or server/);
-		});
-
-		// A move that also leaves embeddings not ready (a provider with no key
-		// yet) says why it stopped, not that the new model or server needs an index.
-		it('words a move that leaves embeddings not ready as not set up', async () => {
-			await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
-			cancelEmbeddingsJobs.mockResolvedValueOnce(1);
-			const result = (await switchEmbeddings({ embeddingsProvider: 'openai' })) as {
-				message: string;
-			};
-			expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
-			expect(result.message).toMatch(/not fully set up/);
-			expect(result.message).not.toMatch(/to use the new model or server/);
-		});
-
-		// #2003: the page judges a new base URL against the server set before
-		// the box was emptied, as the save does.
-		it('shows the server a new base URL is judged against while the box is empty', async () => {
-			await storeEmbeddings({ pricePerToken: 0.00000002 });
-			expect((await embeddingsView(db, userId)).previousServer).toBe(
-				'custom http://localhost:11434'
-			);
-			await switchEmbeddings({ embeddingsEndpoint: '' });
-			const emptied = await embeddingsView(db, userId);
-			expect(emptied).toMatchObject({
-				endpoint: '',
-				previousServer: 'custom http://localhost:11434'
-			});
-			expect(emptied.pricePerToken).toBeCloseTo(0.00000002, 12);
-			await switchEmbeddings({
-				embeddingsShownEndpoint: '',
-				embeddingsEndpoint: 'http://other-server/v1'
-			});
-			expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-		});
-
-		it('refuses with 409 when the provider shown is no longer stored', async () => {
-			await storeEmbeddings({ provider: 'openai', endpoint: 'https://api.openai.com/v1' });
-			const result = (await switchEmbeddings({ embeddingsProvider: 'voyage' })) as Refusal;
-			expect(result.status).toBe(409);
-			expect(result.data?.scope).toBe('embeddings');
-			expect((await embeddingsView(db, userId)).provider).toBe('openai');
-		});
-
-		it('refuses with 409 when the base URL shown is no longer stored', async () => {
-			await storeEmbeddings({ endpoint: 'http://other-tab/v1', pricePerToken: 0.00000002 });
-			const result = (await switchEmbeddings({
-				embeddingsEndpoint: 'http://third/v1'
-			})) as Refusal;
-			expect(result.status).toBe(409);
-			const view = await embeddingsView(db, userId);
-			expect(view.endpoint).toBe('http://other-tab/v1');
-			expect(view.pricePerToken).toBeCloseTo(0.00000002, 12);
-		});
-	});
-
-	// #1998, #2000: a save from a page shown before another tab's change.
-	it('refuses a save shown for another provider, key and all', async () => {
-		await storeEmbeddings({
-			provider: 'openai',
-			endpoint: 'https://api.openai.com/v1',
-			model: 'text-embedding-3-small',
-			pricePerToken: 0.00000003
-		});
-		const result = (await saveEmbeddings({
-			embeddingsApiKey: 'sk-for-custom',
-			embeddingsPrice: '0.02',
-			embeddingsEnabled: 'on'
-		})) as Refusal;
-		expect(result.status).toBe(409);
-		expect(result.data?.scope).toBe('embeddings');
-		const view = await embeddingsView(db, userId);
-		expect(view).toMatchObject({
-			provider: 'openai',
-			model: 'text-embedding-3-small',
-			enabled: false,
-			hasKey: false
-		});
-		expect(view.pricePerToken).toBeCloseTo(0.00000003, 12);
-	});
-
-	it('refuses a save shown for another base URL', async () => {
-		await storeEmbeddings({ endpoint: 'http://other-tab/v1', pricePerToken: 0.00000003 });
-		const result = (await saveEmbeddings({ embeddingsPrice: '0.02' })) as Refusal;
-		expect(result.status).toBe(409);
-		const view = await embeddingsView(db, userId);
-		expect(view.endpoint).toBe('http://other-tab/v1');
-		expect(view.pricePerToken).toBeCloseTo(0.00000003, 12);
-	});
-
-	// #2014: a tab loaded earlier writes only what was edited in it.
-	it('keeps the model, price and switch another tab saved when they are not posted', async () => {
-		await storeEmbeddings({
-			enabled: true,
-			model: 'mxbai-embed-large',
-			pricePerToken: 0.00000005
-		});
-		const form = new FormData();
-		for (const [key, value] of Object.entries(SHOWN)) form.set(key, value);
-		form.set('embeddingsApiKey', 'sk-local');
-		const result = await call('saveEmbeddings', form);
+	it('saves the switches and the model under the connection in use, and leaves the Assistant alone', async () => {
+		const result = await saveEmbeddings({ embeddingsEnabled: 'on', embeddingsModel: 'mxbai' });
 		expect(result).toEqual({ scope: 'embeddings', saved: true });
-		expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
-		const view = await embeddingsView(db, userId);
-		expect(view).toMatchObject({ enabled: true, model: 'mxbai-embed-large', hasKey: true });
-		expect(view.pricePerToken).toBeCloseTo(0.00000005, 12);
+		expect(await embeddingsView(db, userId)).toMatchObject({
+			enabled: true,
+			model: 'mxbai',
+			profileId
+		});
+		expect((await stored()).endpoint).toBe('http://local/v1');
+		const [row] = await db
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId));
+		expect(row.llmConfig).toMatchObject({ byProfile: { [profileId]: { model: 'mxbai' } } });
 	});
 
-	it('writes the fields posted, and turns the switch off when it is posted unchecked', async () => {
-		await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
-		await saveEmbeddings({
-			embeddingsModel: 'mxbai',
-			embeddingsPrice: '0.02',
-			embeddingsEnabled: ''
+	it('refuses with 409 a save shown for another connection', async () => {
+		await seedEmbeddings(db, userId, { endpoint: 'http://other-server/v1' });
+		const result = (await saveEmbeddings({ embeddingsModel: 'mxbai' })) as Refusal;
+		expect(result.status).toBe(409);
+		expect((await embeddingsView(db, userId)).model).toBe('fake-embed');
+	});
+
+	// #2008: a switch stops the index jobs running under the old settings and
+	// says so, and says a finished index needs indexing again.
+	it('stops running index jobs on a switch to another server and says what is out of date', async () => {
+		await indexed();
+		const other = await seedEmbeddings(db, userId, { endpoint: 'http://other-server/v1' });
+		await useConnection(profileId);
+		cancelEmbeddingsJobs.mockResolvedValueOnce(1);
+		const result = (await useConnection(other)) as { message: string };
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+		expect(result.message).toMatch(/Your search index was made with another model or server/);
+		expect(result.message).toMatch(
+			/Indexing that was running has stopped. Index your universes again under Search index to use the new model or server/
+		);
+		// Switching back makes the index current again.
+		const back = (await useConnection(profileId)) as { message?: string };
+		expect(back.message ?? '').not.toMatch(/search index was made/);
+	});
+
+	it('stops nothing on a switch to another connection on the same server and model', async () => {
+		await indexed();
+		const twin = await seedEmbeddings(db, userId, {
+			endpoint: 'http://localhost:11434/v2',
+			model: 'nomic-embed-text'
 		});
-		const view = await embeddingsView(db, userId);
-		expect(view).toMatchObject({ enabled: false, model: 'mxbai' });
-		expect(view.pricePerToken).toBeCloseTo(0.00000002, 12);
+		await useConnection(profileId);
+		cancelEmbeddingsJobs.mockClear();
+		expect(await useConnection(twin)).toEqual({
+			scope: 'connection-use',
+			type: 'embeddings',
+			saved: true
+		});
+		expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
+	});
+
+	it('stops running index jobs when the connection in use moves to another server', async () => {
+		await indexed();
+		const form = new FormData();
+		form.set('id', profileId);
+		form.set('endpoint', 'http://other-server/v1');
+		const result = (await call('moveConnection', form)) as { message: string };
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+		expect(result.message).toMatch(/Your search index was made with another model or server/);
 	});
 
 	// #2022: a save that leaves embeddings not ready stops a running index now.
 	it('stops running index jobs when a save turns embeddings off, and says so', async () => {
-		await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
 		cancelEmbeddingsJobs.mockResolvedValueOnce(1);
 		const result = (await saveEmbeddings({ embeddingsEnabled: '' })) as { message: string };
 		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
@@ -1465,69 +1263,17 @@ describe('saveEmbeddings', () => {
 	});
 
 	it('says nothing about indexing when a save leaves embeddings not ready with none running', async () => {
-		await storeEmbeddings({ enabled: true, model: 'nomic-embed-text' });
 		const result = await saveEmbeddings({ embeddingsEnabled: '' });
 		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
 		expect(result).toEqual({ scope: 'embeddings', saved: true });
 	});
 
-	it('writes nothing for a change of connection given up on', async () => {
-		const form = new FormData();
-		for (const [key, value] of Object.entries(SHOWN)) form.set(key, value);
-		form.set('embeddingsProvider', 'openai');
-		const result = (await call('switchEmbeddingsConnection', form, AbortSignal.abort())) as Refusal;
-		expect(result.status).toBe(400);
-		expect((await embeddingsView(db, userId)).provider).toBe('custom');
-	});
-
-	it('refuses a switch that would clear a model saved meanwhile', async () => {
-		await storeEmbeddings({ model: 'saved-in-another-tab' });
-		const result = (await switchEmbeddings({
-			embeddingsProvider: 'openai',
-			mayClear: ''
-		})) as Refusal;
-		expect(result.status).toBe(409);
-		expect((await embeddingsView(db, userId)).model).toBe('saved-in-another-tab');
-	});
-
-	it('drops the price when the model changes without one, and keeps one posted with it', async () => {
-		await storeEmbeddings({ model: 'nomic-embed-text', pricePerToken: 0.00000002 });
-		await saveEmbeddings({ embeddingsModel: 'mxbai' });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-		await storeEmbeddings({ model: 'nomic-embed-text', pricePerToken: 0.00000002 });
-		await saveEmbeddings({ embeddingsModel: 'mxbai', embeddingsPrice: '0.02' });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeCloseTo(0.00000002, 12);
-	});
-
-	// #1984: the save reads and writes under one lock, so a key another tab
-	// saved meanwhile is kept by a save with a blank key box.
-	it('keeps a key saved by another tab while it runs', async () => {
-		await saveEmbeddings({});
-		const enc = encryptSecret('sk-other-tab');
-		const result = (await whileRowLocked(
-			`update users set llm_config = jsonb_set(llm_config, '{embeddings,apiKeyEnc}', '"${enc}"'::jsonb) where id = $1`,
-			() => saveEmbeddings({ embeddingsEnabled: 'on' })
-		)) as { status?: number };
-		expect(result.status).toBeUndefined();
-		const view = await embeddingsView(db, userId);
-		expect(view).toMatchObject({ enabled: true, hasKey: true });
-	});
-
-	it('refuses a save when a switch commits while it runs', async () => {
-		const result = (await whileRowLocked(
-			`update users set llm_config = jsonb_set(llm_config, '{embeddings,provider}', '"openai"'::jsonb) where id = $1`,
-			() => saveEmbeddings({ embeddingsApiKey: 'sk-local' })
-		)) as Refusal;
-		expect(result.status).toBe(409);
-		expect((await embeddingsView(db, userId)).hasKey).toBe(false);
-	});
-
 	it('saves before it tests, and reports a failed test under its own scope', async () => {
-		await storeEmbeddings({ endpoint: 'http://127.0.0.1:9/v1' });
-		const result = (await saveEmbeddings(
-			{ embeddingsShownEndpoint: 'http://127.0.0.1:9/v1', embeddingsModel: 'other-model' },
-			'testEmbeddings'
-		)) as { scope: string; message: string };
+		profileId = await seedEmbeddings(db, userId, { endpoint: 'http://127.0.0.1:9/v1' });
+		const result = (await saveEmbeddings({ embeddingsModel: 'other-model' }, 'testEmbeddings')) as {
+			scope: string;
+			message: string;
+		};
 		expect((await embeddingsView(db, userId)).model).toBe('other-model');
 		// Not a fail(): the save landed, so the page must reload its data. The
 		// default egress policy refuses a loopback address before connecting.

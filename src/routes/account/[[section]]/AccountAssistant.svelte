@@ -37,6 +37,9 @@
 	import HelpLink from '#lib/components/HelpLink.svelte';
 	import RoleTuningModal from '#lib/components/RoleTuningModal.svelte';
 	import SearchIndexAsk from '#lib/components/SearchIndexAsk.svelte';
+	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
+	import { confirmEmbeddingsSwitch } from '#lib/embeddings-switch';
+	import { withQuery } from '#lib/href';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -483,55 +486,22 @@
 		return params && Object.keys(params).length > 0 ? JSON.stringify(params) : '';
 	}
 
-	// The embeddings form: its own provider, URL and key, the way the Endpoint
-	// form works.
-	let embeddingsChanging = $state<{
-		provider: PageData['embeddings']['provider'];
-		endpoint: string;
-	} | null>(null);
-	const embeddingProvider = $derived(embeddingsChanging?.provider ?? data.embeddings.provider);
-	const embeddingPreset = $derived(data.embeddingProviders.find((p) => p.id === embeddingProvider));
-	let embeddingKeyField = $state<HTMLInputElement>();
-	let embeddingsEndpointBox = $state<HTMLInputElement>();
+	// The embeddings form: the switches, and the model under the Embeddings
+	// connection in use. The connection itself is picked above the form.
 	let embeddingsForm = $state<HTMLFormElement>();
-	const embeddingsKey = keyBox({
-		name: 'embeddingsApiKey',
-		shownFields: ['embeddingsShownProvider', 'embeddingsShownEndpoint'],
-		shown: () => ({ provider: data.embeddings.provider, endpoint: data.embeddings.endpoint })
-	});
 	const embeddingsSave = savedForm({
 		form: () => embeddingsForm,
-		always: ['embeddingsShownProvider', 'embeddingsShownEndpoint'],
-		key: { box: embeddingsKey, field: () => embeddingKeyField },
+		always: ['embeddingsShownProfile'],
 		bound: {
-			names: (name) => name === 'embeddingsModel' || name === 'embeddingsPrice',
-			note: 'The embeddings provider or base URL was changed somewhere else, such as in another tab. Your unsaved changes to the model and price were dropped. Enter them again for the settings shown now.'
-		},
-		busy: () => embeddingsChanging !== null
+			names: (name) => name === 'embeddingsModel',
+			note: 'The embeddings connection was changed somewhere else, such as in another tab. The model you typed was dropped. Enter it again for the connection shown now.'
+		}
 	});
-	const embeddingsForms = [{ saved: embeddingsSave, title: 'Embeddings' }];
+	const connectionHref = (id: string) =>
+		withQuery(resolve('/account/[[section]]', { section: 'connections' }), { connection: id });
 	onConnectionChange(
-		() => `${data.embeddings.provider} ${data.embeddings.endpoint}`,
-		() => {
-			if (embeddingsKey.moved(embeddingKeyField)) {
-				embeddingsKey.empty(embeddingKeyField, true);
-				embeddingsSave.forget('embeddingsApiKey');
-				embeddingsSave.rebuild();
-			}
-			embeddingsSave.dropBound();
-		}
-	);
-	// A price is for one model: a new model saved elsewhere drops a price typed
-	// for the old one, unless the model was changed here too.
-	onConnectionChange(
-		() => data.embeddings.model,
-		() => {
-			if (embeddingsSave.edits('embeddingsModel')) return;
-			embeddingsSave.drop(
-				['embeddingsPrice'],
-				'The embeddings model was changed somewhere else, such as in another tab. The price you typed was dropped. Enter the price for the model shown now.'
-			);
-		}
+		() => data.embeddings.profileId ?? '',
+		() => embeddingsSave.dropBound()
 	);
 	// A reload of the page data writes a control whose stored value changed
 	// (saved in another tab), over an edit not saved yet: the edit is put back.
@@ -545,115 +515,15 @@
 			});
 		});
 	});
-	let lastCustomEmbeddingsEndpoint = '';
-	async function changeEmbeddingsConnection(
-		provider: string,
-		endpoint: string,
-		shown: Connection,
-		mayClear: ('model' | 'price')[]
-	) {
-		embeddingsChanging = { provider: provider as PageData['embeddings']['provider'], endpoint };
-		embeddingsSave.say(null);
-		let outcome: Awaited<ReturnType<typeof changeConnection>>;
-		try {
-			outcome = await changeConnection({
-				action: 'switchEmbeddingsConnection',
-				scope: 'embeddings',
-				fields: { embeddingsProvider: provider, embeddingsEndpoint: endpoint },
-				shown,
-				shownFields: ['embeddingsShownProvider', 'embeddingsShownEndpoint'],
-				mayClear
-			});
-		} finally {
-			embeddingsChanging = null;
-		}
-		if (outcome === 'changed' && shown.provider === 'custom' && provider !== 'custom') {
-			lastCustomEmbeddingsEndpoint = shown.endpoint;
-		}
-		await tick();
-		if (embeddingsEndpointBox && !embeddingsEndpointBox.readOnly) {
-			embeddingsEndpointBox.value = outcome === 'failed' ? endpoint : data.embeddings.endpoint;
-		}
-	}
-	// The question for a change of embeddings provider or server: what it
-	// clears.
-	function embeddingsChangeBody(kinds: ('price' | 'model')[]): string {
-		const cleared = kinds.map((kind) =>
-			kind === 'price' ? 'the price you typed' : 'the model name'
-		);
-		return `This clears ${listPhrase(cleared)}.`;
-	}
-	const embeddingsPriceSet = () => data.embeddings.pricePerToken !== undefined;
-	// A switch clears a typed price and the model name on the server, so it
-	// asks first when there is either to lose. The saved key stays with the
-	// provider it was saved for, and the search index with the server it was
-	// made on, so neither is lost.
-	async function switchEmbeddingProvider(event: Event & { currentTarget: HTMLSelectElement }) {
-		const select = event.currentTarget;
-		const provider = select.value;
-		if (provider === data.embeddings.provider || embeddingsChanging) return;
-		if (heldBy(embeddingsForms, embeddingsSave)) {
-			select.value = data.embeddings.provider;
-			return;
-		}
-		const shown = { provider: data.embeddings.provider, endpoint: data.embeddings.endpoint };
-		const kinds: ('price' | 'model')[] = [];
-		if (embeddingsPriceSet()) kinds.push('price');
-		if (data.embeddings.model) kinds.push('model');
-		const go =
-			kinds.length === 0 ||
-			(await askConfirm({
-				title: 'Switch embeddings provider?',
-				body: embeddingsChangeBody(kinds),
-				confirmLabel: 'Switch provider'
-			}));
-		if (!go) {
-			select.value = data.embeddings.provider;
-			return;
-		}
-		const endpoint = provider === 'custom' ? lastCustomEmbeddingsEndpoint : '';
-		await changeEmbeddingsConnection(provider, endpoint, shown, kinds);
-	}
-	// As changeEndpoint. Another server clears the typed price. With the box
-	// emptied, the server set before it was emptied is the one compared, as
-	// on the server (see realServer in embeddings/config.ts).
-	function changeEmbeddingsEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
-		const box = event.currentTarget;
-		onRealChange(box, async () => {
-			const endpoint = box.value.trim();
-			if (endpoint === data.embeddings.endpoint || embeddingsChanging) return;
-			if (heldBy(embeddingsForms, embeddingsSave, endpoint)) {
-				box.value = data.embeddings.endpoint;
-				return;
-			}
-			const shown = { provider: data.embeddings.provider, endpoint: data.embeddings.endpoint };
-			const to = urlParts(endpoint);
-			const previous = data.embeddings.previousServer;
-			const moves = !!endpoint && !!to && !!previous && `custom ${to.origin}` !== previous;
-			const cleared: 'price'[] =
-				moves && embeddingsPriceSet() && !data.embeddings.priceForNextServer ? ['price'] : [];
-			const go =
-				cleared.length === 0 ||
-				(await askConfirm({
-					title: 'Change embeddings base URL?',
-					body: embeddingsChangeBody(cleared),
-					confirmLabel: 'Change base URL'
-				}));
-			if (!go) {
-				box.value = data.embeddings.endpoint;
-				return;
-			}
-			await changeEmbeddingsConnection('custom', endpoint, shown, cleared);
-		});
-	}
 	// Why embeddings are not running yet, once the writer has switched them on.
 	const embeddingsWaiting = $derived.by(() => {
 		const e = data.embeddings;
 		if (!e.enabled || e.ready) return null;
 		if (!data.assistant.enabled) return 'Embeddings stay off while the Assistant is off.';
-		if (!e.endpoint) return 'Enter a base URL to start using embeddings.';
+		if (!e.profileId) return 'Pick an embeddings connection to start using embeddings.';
+		if (!e.endpoint) return 'Enter a base URL for the connection to start using embeddings.';
 		if (!e.model) return 'Enter a model name to start using embeddings.';
-		return 'Enter your API key to start using embeddings.';
+		return 'Save an API key on the connection to start using embeddings.';
 	});
 
 	// What leaving would lose, a Tune window's changes included (see
@@ -1420,6 +1290,24 @@
 					you turn it on.
 				</p>
 			</header>
+			{#if !data.connections.some((c) => c.type === 'embeddings')}
+				<!-- Set up on the Connections page: an add form here would repeat the labels of the forms above. -->
+				<p class="field-hint">
+					<a href={resolve('/account/[[section]]', { section: 'connections' })}>
+						Add an embeddings connection
+					</a> on the Connections page to use embeddings.
+				</p>
+			{:else if page.params.section === 'assistant'}
+				<!-- Only while open: its forms would otherwise sit, hidden, under the other sections' labels. -->
+				<ConnectionPicker
+					type="embeddings"
+					label="Embeddings connection"
+					connections={data.connections}
+					providers={data.connectionProviders.embeddings}
+					secretsAvailable={data.secretsAvailable}
+					confirmPick={(id) => confirmEmbeddingsSwitch(data.embeddingsSwitchStales, id)}
+				/>
+			{/if}
 			<form
 				method="POST"
 				action={ownAction('saveEmbeddings')}
@@ -1429,14 +1317,13 @@
 				onchange={embeddingsSave.onedit}
 			>
 				{@render enterSaves()}
-				<!-- As on the Endpoint form. -->
-				<input type="hidden" name="embeddingsShownProvider" value={data.embeddings.provider} />
-				<input type="hidden" name="embeddingsShownEndpoint" value={data.embeddings.endpoint} />
-				<div
-					class="settings-wait"
-					inert={embeddingsChanging !== null || embeddingsSave.saving}
-					aria-busy={embeddingsChanging !== null || embeddingsSave.saving}
-				>
+				<!-- The model is this connection's: a save shown for another one is refused. -->
+				<input
+					type="hidden"
+					name="embeddingsShownProfile"
+					value={data.embeddings.profileId ?? ''}
+				/>
+				<div class="settings-wait" inert={embeddingsSave.saving} aria-busy={embeddingsSave.saving}>
 					{#key embeddingsSave.rebuilt}
 						<div class="field">
 							<label class="check-row">
@@ -1462,142 +1349,36 @@
 								off, select Index under Search index for each universe you want.
 							</p>
 						</div>
-					{/key}
-				</div>
-				<div class="field">
-					<label for="embeddings_provider">Embeddings provider</label>
-					<select
-						id="embeddings_provider"
-						class="select"
-						value={embeddingProvider}
-						disabled={embeddingsChanging !== null || embeddingsSave.saving}
-						onchange={switchEmbeddingProvider}
-					>
-						{#each data.embeddingProviders as preset (preset.id)}
-							<option value={preset.id}>{preset.label}</option>
-						{/each}
-						<option value="custom">Custom endpoint</option>
-					</select>
-					{#if embeddingPreset}
-						<p class="field-hint">
-							<a href={embeddingPreset.docsUrl} target="_blank" rel="external noopener noreferrer">
-								Get an API key
-							</a>
-							from {embeddingPreset.label}.
-						</p>
-					{:else}
-						<p class="field-hint">
-							Any server with an OpenAI-compatible embeddings endpoint, such as Ollama or LM Studio
-							on your own machine.
-						</p>
-					{/if}
-				</div>
-				<div class="field">
-					<label for="embeddings_endpoint">Embeddings base URL</label>
-					{#if embeddingPreset}
-						<input
-							id="embeddings_endpoint"
-							type="url"
-							class="input"
-							value={embeddingPreset.baseUrl}
-							readonly
-						/>
-						<p class="field-hint">Set by the provider you picked.</p>
-					{:else}
-						<input
-							bind:this={embeddingsEndpointBox}
-							id="embeddings_endpoint"
-							type="url"
-							class="input"
-							value={embeddingsChanging?.endpoint ?? data.embeddings.endpoint}
-							disabled={embeddingsChanging !== null || embeddingsSave.saving}
-							placeholder="http://localhost:11434/v1"
-							onchange={changeEmbeddingsEndpoint}
-							onkeydown={(event) => {
-								if (event.key === 'Enter') {
-									event.preventDefault();
-									event.currentTarget.blur();
-								}
-							}}
-						/>
-						<p class="field-hint">
-							Example: <code style="font-family: var(--font-mono); font-size: 12px;">
-								http://localhost:11434/v1
-							</code>
-							for Ollama, or
-							<code style="font-family: var(--font-mono); font-size: 12px;">
-								http://localhost:1234/v1
-							</code> for LM Studio. The new address is used once you leave the box.
-						</p>
-					{/if}
-				</div>
-				<div
-					class="settings-wait"
-					inert={embeddingsChanging !== null || embeddingsSave.saving}
-					aria-busy={embeddingsChanging !== null || embeddingsSave.saving}
-				>
-					{#key embeddingsSave.rebuilt}
-						<div class="field">
-							<label for="embeddings_api_key">Embeddings API key</label>
-							<input
-								bind:this={embeddingKeyField}
-								id="embeddings_api_key"
-								name="embeddingsApiKey"
-								type="password"
-								class="input"
-								autocomplete="off"
-								placeholder={data.embeddings.hasKey
-									? 'Saved. Leave blank to keep it.'
-									: (embeddingPreset?.keyHint ?? '')}
-								onbeforeinput={embeddingsKey.onbeforeinput}
-								oninput={embeddingsKey.oninput}
-							/>
-							<p class="field-hint">
-								{#if embeddingsKey.cleared}
-									The key you typed is not used here, because the provider or base URL changed.
-									Enter the key for the provider and base URL shown above if they need one.
-								{:else}
-									Leave blank to keep your saved key. A server on your own machine usually needs
-									none.
-								{/if}
-							</p>
-						</div>
-						<div class="field">
-							<label for="embeddings_model">Embeddings model</label>
-							<input
-								id="embeddings_model"
-								name="embeddingsModel"
-								type="text"
-								class="input"
-								spellcheck="false"
-								autocomplete="off"
-								value={data.embeddings.model}
-								placeholder={embeddingPreset?.suggestedModel ?? 'nomic-embed-text'}
-							/>
-							<p class="field-hint">
-								The embeddings model's name exactly as your provider lists it.
-								{#if data.embeddings.dimensions}
-									The last test found {formatNumber(data.embeddings.dimensions)} numbers per passage.
-								{/if}
-							</p>
-						</div>
-						<div class="field">
-							<label for="embeddings_price">Embeddings price per million tokens (USD)</label>
-							<input
-								id="embeddings_price"
-								name="embeddingsPrice"
-								type="number"
-								class="input"
-								min="0"
-								step="any"
-								value={perMillionValue(data.embeddings.pricePerToken)}
-								placeholder="No price"
-							/>
-							<p class="field-hint">
-								Look it up on your provider's pricing page. Enter 0 for a model on your own machine.
-								The spend cap above needs a price to count these requests.
-							</p>
-						</div>
+						{#if data.embeddings.profileId}
+							<div class="field">
+								<label for="embeddings_model">Embeddings model</label>
+								<input
+									id="embeddings_model"
+									name="embeddingsModel"
+									type="text"
+									class="input"
+									spellcheck="false"
+									autocomplete="off"
+									value={data.embeddings.model}
+									placeholder={data.embeddings.provider === 'custom' ? 'nomic-embed-text' : ''}
+								/>
+								<p class="field-hint">
+									The embeddings model's name exactly as the connection's service lists it, kept for
+									this connection.
+									{#if data.embeddings.dimensions}
+										The last test found {formatNumber(data.embeddings.dimensions)} numbers per passage.
+									{/if}
+									{#if data.embeddings.model && data.embeddings.pricePerToken !== undefined}
+										It costs ${perMillionValue(data.embeddings.pricePerToken)} per million tokens.
+									{:else if data.embeddings.model}
+										It has no price yet, so the spend cap above cannot count these requests.
+									{/if}
+									<a href={connectionHref(data.embeddings.profileId)}>
+										Prices are set on the connection.
+									</a>
+								</p>
+							</div>
+						{/if}
 					{/key}
 				</div>
 				<div class="settings-actions">
@@ -1618,14 +1399,16 @@
 								`Connected. Each passage becomes ${formatNumber(form.dimensions)} numbers.${form.message ? ` ${form.message}` : ''}`
 						)}
 					/>
-					<button
-						type="submit"
-						class="btn btn-ghost"
-						formaction={ownAction('testEmbeddings')}
-						aria-disabled={embeddingsSave.held}
-					>
-						Test embeddings
-					</button>
+					{#if data.embeddings.profileId}
+						<button
+							type="submit"
+							class="btn btn-ghost"
+							formaction={ownAction('testEmbeddings')}
+							aria-disabled={embeddingsSave.held}
+						>
+							Test embeddings
+						</button>
+					{/if}
 					{@render saveButtons(embeddingsSave)}
 				</div>
 			</form>
