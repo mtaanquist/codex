@@ -56,7 +56,7 @@ import {
 	shownProfileFromForm
 } from '#lib/server/llm/scope-models';
 import { formText } from '#lib/server/validation';
-import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
+import { saveScopeVoice, SCOPE_VOICE_STALE, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
 import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
 import { voiceView } from '#lib/server/tts/settings';
 import { isCoverColor } from '#lib/entity-color';
@@ -376,7 +376,9 @@ export const actions: Actions = {
 		if (!read.ok) return fail(read.stale ? 409 : 400, { action: 'voice', message: read.reason });
 		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
 		if ('unchanged' in read) return { action: 'voice', saved: false };
-		await saveScopeVoice(db, { storyId: story.id }, account.profileId, read.voice);
+		if (!(await saveScopeVoice(db, { storyId: story.id }, account.profileId, read.voice))) {
+			return fail(409, { action: 'voice', message: SCOPE_VOICE_STALE });
+		}
 		return { action: 'voice', saved: true };
 	},
 	savePreferences: async ({ request, params, locals }) => {
