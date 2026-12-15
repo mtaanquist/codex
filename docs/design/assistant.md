@@ -982,7 +982,8 @@ full stack. A review-thread reply has its own assembly
 (`assembleReviewReplyContext`), since guests read the reply and write part of
 the thread: the story frame without the world description, and the guest quick
 cards (summary, aliases, first three details) of the entities mentioned in the
-story's live scenes. No relationships and no full records. The passage under
+story's live scenes. No relationships and no full records; the reply reads a
+whole entry with `get_entity` when it needs one (#2564). The passage under
 discussion is already excerpted into its task message.
 
 The world context budget, and the side panel's transcript budget, are shares
@@ -2962,7 +2963,9 @@ calls the gateway, which proxies through the egress guard.
 - [built] The review-reply turn posts where guest reviewers can read it and
   carries their comments, so its reads are held to the thread's own story:
   `list_scenes` and `get_scene` under `toolScope.storyOnly` (live scenes of that
-  story only), and no `get_entity`, `find_appearances`, or `search_text`.
+  story only), `get_entity` for a whole entry beyond the quick card (#2564:
+  guests may read what the reply quotes from it, as people the writer
+  invited), and no `find_appearances` or `search_text`.
 - [built] Review-thread replies run as a background job (#2275): queue
   `assistant-reply`, policy `stately`, `singletonKey` `reply:<threadId>`
   (one thread; an edit of a pattern note has a thread of its own), grouped by

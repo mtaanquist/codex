@@ -386,6 +386,19 @@ describe('scoped review-reply tools through the gateway', () => {
 			body: 'A note.'
 		});
 		if (!thread.ok) throw new Error(thread.reason);
+		// A whole entry is readable (#2564): every Detail, not the quick card's three.
+		const [entry] = await db
+			.insert(characters)
+			.values({
+				universeId: universe.id,
+				ownerId: authorId,
+				name: 'Vela',
+				details: ['Hair', 'Eyes', 'Ancestry', 'Subclass'].map((label) => ({
+					label,
+					value: `${label} value`
+				}))
+			})
+			.returning({ id: characters.id });
 
 		const results: string[] = [];
 		let turn = 0;
@@ -404,7 +417,7 @@ describe('scoped review-reply tools through the gateway', () => {
 							{ id: 'c3', name: 'get_scene', arguments: JSON.stringify({ sceneId: trashed.id }) },
 							{ id: 'c4', name: 'get_scene', arguments: JSON.stringify({ sceneId }) },
 							{ id: 'c5', name: 'search_text', arguments: JSON.stringify({ query: 'SECRET' }) },
-							{ id: 'c6', name: 'get_entity', arguments: JSON.stringify({ entityId: sceneId }) }
+							{ id: 'c6', name: 'get_entity', arguments: JSON.stringify({ entityId: entry.id }) }
 						]
 					};
 				}
@@ -438,7 +451,7 @@ describe('scoped review-reply tools through the gateway', () => {
 		expect(trashedRead).not.toContain('TRASHED PROSE');
 		expect(ownRead).toContain(BODY);
 		expect(search).toMatch(/not available/);
-		expect(entity).toMatch(/not available/);
+		expect(entity).toContain('Subclass value');
 	});
 
 	it('the scoped tools refuse to run without a scope', async () => {
@@ -601,9 +614,17 @@ describe('prepareReviewReply', () => {
 			maxEdits: 3,
 			patternThreadId: threadId
 		});
-		expect(turn.toolNames).toEqual(['list_scenes', 'get_scene', 'reply_in_thread', 'suggest_edit']);
+		expect(turn.toolNames).toEqual([
+			'list_scenes',
+			'get_scene',
+			'get_entity',
+			'reply_in_thread',
+			'suggest_edit'
+		]);
 		const system = turn.messages.find((m) => m.role === 'system')?.content ?? '';
 		expect(system).toContain('MIRA QUICK CARD');
+		// The card names the entry's id, so the reply can read it whole with get_entity.
+		expect(system).toMatch(/### Mira \(character, entity id: [0-9a-f-]{36}\)/);
 		expect(system).not.toContain('WORLD DESCRIPTION');
 		expect(system).not.toContain('MIRA FULL RECORD');
 		expect(system).not.toContain('Zebulon');
