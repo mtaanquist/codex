@@ -19,7 +19,7 @@ import { textHash } from './text-hash';
 
 export type SceneConflict = { bodyMd: string; title: string | null };
 
-// The scene, its story or its universe is in the trash (or the scene was
+// The scene, or its story or universe, is in the trash (or the scene was
 // merged away in another window). The server kept the text as a refused
 // edit, shown in the scene's History.
 export class SceneInTrashError extends UnretryableSaveError {}

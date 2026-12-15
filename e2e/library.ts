@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { type Page } from '@playwright/test';
 import { slugify } from '../src/lib/slug';
 import { withDb } from './database';
@@ -29,6 +30,10 @@ export async function startStoryInUniverse(page: Page, universeName: string) {
 // shaped as the library makes them (createUniverse, createStoryInUniverse,
 // createChapter, createScene); `email` is the account the spec signs in as.
 
+// Random, not a timestamp: specs run in parallel workers, and two seeds in one
+// millisecond would get the same slug.
+const slugSuffix = () => randomUUID().slice(0, 8);
+
 /** A universe as the library makes it; returns its id and slug. */
 export async function seedUniverse(name: string, email = 'e2e@example.com') {
 	return await withDb(async (pool) => {
@@ -36,7 +41,7 @@ export async function seedUniverse(name: string, email = 'e2e@example.com') {
 			`insert into universes (owner_id, name, slug)
 			 select id, $2, $3 from users where email = $1 returning id, slug, owner_id`,
 			// Suffixed like a story's slug, so two callers with one name do not collide.
-			[email, name, `${slugify(name, 'universe')}-${Date.now().toString(36)}`]
+			[email, name, `${slugify(name, 'universe')}-${slugSuffix()}`]
 		);
 		const universe = rows[0];
 		await pool.query(
@@ -57,7 +62,7 @@ export async function seedStory(universeId: string, title: string, { scene = fal
 			 select id, owner_id, $2, $3 from universes where id = $1 returning id, slug`,
 			// Suffixed: titles repeat across specs and retries, and a slug is unique
 			// per account (the library would pick the next free one).
-			[universeId, title, `${slugify(title, 'story')}-${Date.now().toString(36)}`]
+			[universeId, title, `${slugify(title, 'story')}-${slugSuffix()}`]
 		);
 		const story = rows[0];
 		if (!scene) return { slug: story.slug, sceneId: null };
