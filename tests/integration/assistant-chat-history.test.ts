@@ -196,7 +196,8 @@ describe('chat history', () => {
 			messages: [],
 			summarised: false,
 			settings: {},
-			model: { model: '', effort: null, claude: false }
+			model: { model: '', effort: null, claude: false },
+			profileId: null
 		});
 	});
 

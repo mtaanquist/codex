@@ -122,28 +122,67 @@ export async function getChat(
 
 // Saves the model and effort picked for a chat; an empty setting clears it.
 // Only writes when the value changed, so a send that carries the same setting
-// as last time costs no write.
+// as last time costs no write. profileId: the Assistant profile the panel's
+// model list came from; when another one is in use now (switched in another
+// tab), nothing is saved and this returns false.
 export async function setChatSettings(
 	db: Database,
 	userId: string,
 	chatId: string,
-	settings: ChatModelSettings
-): Promise<void> {
+	settings: ChatModelSettings,
+	profileId?: string | null
+): Promise<boolean> {
+	const picked = Object.keys(settings).length > 0;
+	// Only a model belongs to a profile: an effort alone, or Default, is not checked.
+	const checked = settings.model !== undefined && profileId !== undefined;
+	if (checked && profileId !== null && !isUuid(profileId)) return false;
+	const inUse = sql`(select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})`;
 	// Saved with the Assistant profile in use, which the model pick is for.
-	const value =
-		Object.keys(settings).length > 0
-			? sql`${JSON.stringify(settings)}::jsonb || jsonb_strip_nulls(jsonb_build_object('profileId', (select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})))`
-			: sql`null::jsonb`;
-	await db
+	const value = picked
+		? sql`${JSON.stringify(settings)}::jsonb || jsonb_strip_nulls(jsonb_build_object('profileId', ${inUse}))`
+		: sql`null::jsonb`;
+	const written = await db
 		.update(assistantChats)
 		.set({ settings: value })
 		.where(
 			and(
 				eq(assistantChats.id, chatId),
 				eq(assistantChats.userId, userId),
-				sql`${assistantChats.settings} is distinct from ${value}`
+				sql`${assistantChats.settings} is distinct from ${value}`,
+				// In the same statement, so a profile switch cannot land between check and write.
+				checked ? sql`${inUse} is not distinct from ${profileId ?? null}::uuid` : undefined
 			)
-		);
+		)
+		.returning({ id: assistantChats.id });
+	if (written.length > 0 || !checked) return true;
+	// Nothing written: the same setting is stored already, or the profile changed.
+	const [user] = await db
+		.select({ profileId: users.assistantProfileId })
+		.from(users)
+		.where(eq(users.id, userId));
+	return (user?.profileId ?? null) === profileId;
+}
+
+export const CHAT_PROFILE_CHANGED =
+	'The Assistant profile was changed in another window, so the model list has been reloaded. Pick the model again.';
+
+// What the panel's model chip starts from: the Assistant profile in use and
+// the usual chat model under it.
+export async function chatModelState(
+	db: Database,
+	userId: string,
+	scope: ChatScope
+): Promise<{ profileId: string | null; model: ChatModelInfo }> {
+	const [[user], model] = await Promise.all([
+		db.select({ profileId: users.assistantProfileId }).from(users).where(eq(users.id, userId)),
+		// The chip is a convenience: a config that cannot be read (a key that no
+		// longer decrypts) must not take the page down with it.
+		resolveLlmConfig(db, userId, scope).then(
+			(resolved) => chatModelInfo(resolved.config),
+			(): ChatModelInfo => ({ model: '', effort: null, claude: false })
+		)
+	]);
+	return { profileId: user?.profileId ?? null, model };
 }
 
 // Saves only the effort picked for a chat, keeping its model as stored, so a
@@ -224,19 +263,23 @@ export async function loadAssistantChat(
 	summarised: boolean;
 	settings: ChatModelSettings;
 	model: ChatModelInfo;
+	profileId: string | null;
 }> {
-	const [chats, model] = await Promise.all([
+	const [chats, { model, profileId }] = await Promise.all([
 		listChats(db, userId, scope),
-		// The chip is a convenience: a config that cannot be read (a key that no
-		// longer decrypts) must not take the page down with it.
-		resolveLlmConfig(db, userId, scope).then(
-			(resolved) => chatModelInfo(resolved.config),
-			(): ChatModelInfo => ({ model: '', effort: null, claude: false })
-		)
+		chatModelState(db, userId, scope)
 	]);
 	const current = chats[0];
 	if (!current)
-		return { chats, chatId: null, messages: [], summarised: false, settings: {}, model };
+		return {
+			chats,
+			chatId: null,
+			messages: [],
+			summarised: false,
+			settings: {},
+			model,
+			profileId
+		};
 	const [messages, [summary], chat] = await Promise.all([
 		listChat(db, userId, current.id),
 		db
@@ -251,7 +294,8 @@ export async function loadAssistantChat(
 		messages,
 		summarised: Boolean(summary),
 		settings: chat?.settings ?? {},
-		model
+		model,
+		profileId
 	};
 }
 

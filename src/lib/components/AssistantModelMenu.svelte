@@ -35,7 +35,8 @@
 		universeId?: string | null;
 		settings: ChatModelSettings;
 		// only: the one setting that changed, when the rest stays as stored.
-		onChange: (settings: ChatModelSettings, only?: 'effort') => void;
+		// profileId: the Assistant profile a picked model's list came from.
+		onChange: (settings: ChatModelSettings, only?: 'effort', profileId?: string | null) => void;
 		close: () => void;
 		refocus: () => void;
 	} = $props();
@@ -43,6 +44,8 @@
 	let models = $state<string[]>([]);
 	let loading = $state(true);
 	let complete = $state(true);
+	// undefined until the list says which profile it is for.
+	let listProfile = $state<string | null | undefined>(undefined);
 
 	$effect(() => {
 		const controller = new AbortController();
@@ -54,9 +57,14 @@
 		fetch(`/api/assistant/models${query}`, { signal: controller.signal })
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
-				const body = (await response.json()) as { models: string[]; complete: boolean };
+				const body = (await response.json()) as {
+					models: string[];
+					complete: boolean;
+					profileId?: string | null;
+				};
 				models = body.models;
 				complete = body.complete;
+				listProfile = body.profileId;
 			})
 			.catch(() => {
 				if (!controller.signal.aborted) complete = false;
@@ -79,7 +87,7 @@
 		if (id) next.model = id;
 		// Effort carries over only to a model that takes it.
 		if (settings.effort && modelTakesEffort(id ?? info.model)) next.effort = settings.effort;
-		onChange(next);
+		onChange(next, undefined, listProfile);
 		close();
 		refocus();
 	}

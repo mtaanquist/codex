@@ -30,8 +30,8 @@ export async function startStoryInUniverse(page: Page, universeName: string) {
 // shaped as the library makes them (createUniverse, createStoryInUniverse,
 // createChapter, createScene); `email` is the account the spec signs in as.
 
-// Random, not a timestamp: specs run in parallel workers, and two seeds in one
-// millisecond would get the same slug.
+// Random, not a timestamp: two seeds of one name in the same millisecond
+// would get the same slug.
 const slugSuffix = () => randomUUID().slice(0, 8);
 
 /** A universe as the library makes it; returns its id and slug. */

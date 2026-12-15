@@ -1,6 +1,8 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
 import {
+	CHAT_PROFILE_CHANGED,
+	chatModelState,
 	deleteChat,
 	getChat,
 	listChat,
@@ -48,7 +50,9 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.user) error(401, 'Sign in first.');
 	rateLimitWrites(locals.user.id);
 	const chat = await liveChat(locals.user.id, params.id!);
-	const body = await readJson<{ settings?: unknown; effort?: unknown }>(request);
+	const body = await readJson<{ settings?: unknown; effort?: unknown; profileId?: unknown }>(
+		request
+	);
 	// The effort alone, from the chip's effort row: the stored model stays.
 	if (body.settings === undefined && body.effort !== undefined) {
 		const { effort } = readChatSettings({ effort: body.effort });
@@ -60,6 +64,13 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) {
 		error(400, 'Send the settings to save.');
 	}
-	await setChatSettings(db, locals.user.id, chat.id, readChatSettings(body.settings));
+	// The profile the chip's model list came from; absent (an older tab) skips the check.
+	const profileId =
+		typeof body.profileId === 'string' || body.profileId === null ? body.profileId : undefined;
+	const settings = readChatSettings(body.settings);
+	if (!(await setChatSettings(db, locals.user.id, chat.id, settings, profileId))) {
+		const current = await chatModelState(db, locals.user.id, chat.scope);
+		return Response.json({ message: CHAT_PROFILE_CHANGED, ...current }, { status: 409 });
+	}
 	return Response.json({ ok: true });
 };
