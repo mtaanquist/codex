@@ -448,16 +448,11 @@
 		if (id === nextChatId) freshChatId();
 	}
 
-	// Stream a reply into the empty assistant message the caller has already
-	// pushed. Shared by chat (send) and recap (catchUp): both POST JSON and read
-	// the same token/done/error Server-Sent Event frames. `title` names the chat
-	// if this request starts one. `storesTurnFirst` says the server stores the
-	// writer's turn before the reply (a chat message), so a chat it starts is
-	// kept whatever happens to the reply; otherwise (a recap) the server drops
-	// the new chat again unless a reply is stored, so the panel only adopts it
-	// then. Returns 'gone' when the open chat no longer exists, and 'refused'
-	// when the server turned the request away before storing anything (a rate
-	// limit, a setting, a bad request), with the reason in the reply.
+	// Streams a reply into the empty assistant message the caller pushed, for chat and
+	// recap alike. `title` names a chat this request starts; `storesTurnFirst` (a chat
+	// message) means the server keeps that chat whatever happens to the reply, while a
+	// recap's is adopted only once a reply is stored. Returns 'gone' when the open chat no
+	// longer exists and 'refused' when nothing was stored, with the reason in the reply.
 	async function streamInto(
 		url: string,
 		payload: object,

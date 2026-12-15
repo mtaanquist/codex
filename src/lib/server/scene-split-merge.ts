@@ -225,14 +225,10 @@ export async function makeRoomAfter(
 }
 
 /**
- * Finds where a proposed split passage lives now. The Assistant's proposals
- * anchor to the scene they were made against, but confirming an earlier
- * proposal moves the later split points into the scene that split created.
- * The passage, not the scene id, is what the writer confirmed, so the locate
- * follows it: when the proposed scene no longer holds the text at all, the
- * one live scene of the story that does is split instead. Any other failure
- * (the text duplicated within the scene, or at its start) keeps its reason.
- * baseHash fingerprints the text the offset is in, for splitScene.
+ * Finds where a proposed split passage lives now: confirming an earlier proposal moves
+ * later split points into the new scene, so when the proposed scene no longer holds the
+ * text, the one live scene of the story that does is split. baseHash fingerprints the
+ * text the offset is in, for splitScene.
  */
 export async function locateSplitInStory(
 	db: Database,

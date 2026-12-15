@@ -95,29 +95,13 @@ export {
 	sceneRelatedTokens
 } from './scene-review-related.ts';
 
-// Tool budgets for the exhaustive passes. A focused or full pass stages one
-// tool call per note plus the scene read, so the account's conservative
-// default would cut it off mid-review; the consistency pass must read every
-// scene before it can compare anything. The gateway clamps both to its own
-// ceiling.
-//
-// A focused pass gets the account's lookups per review area (A, 16 to 100,
-// default 64; see config.ts) for each area it checks, since each area stages
-// its own notes: a full review (all three) asks for 3 x A, which the gateway
-// caps at 200. The minimal tool profile halves whatever is asked for (see
-// gateway.ts).
-//
-// The tool budget a pass over these areas asks for; none for the sparing pass,
-// which runs on the account's own limit. A later pass on a scene whose last
-// pass stopped on the budget (resumed) only finishes what is left, so it gets
-// one area's worth. With L the account limit (the gateway takes the larger),
-// a full-review scene costs at most min(max(3 x A, L), 200) + 2 x max(A, L)
-// calls (max(192, L) + 2 x max(64, L) at the default), and a general review (no
-// areas, every pass on L) at most 3 x L, all halved under the minimal profile.
-// The bound is per edit: a scene edited since its
-// stopped pass (accepting a suggestion counts) starts its count over. A pass the
-// spend cap stops, or one that fails, is not counted, but the scene is not tried
-// again until the writer runs the review again.
+// The tool budget a pass over these areas asks for: the account's lookups per area (A,
+// see config.ts) for each area checked, as each stages its own notes (the account's
+// default limit would cut a pass off mid-review); none for the sparing pass, which runs on
+// the account limit L. A resumed pass only finishes what is left, so it gets one area's
+// worth. The gateway clamps (200) and halves under the minimal profile, so a full review
+// costs at most min(max(3A, L), 200) + 2 max(A, L) calls per scene edit; a pass the spend
+// cap stops or that fails is not retried until the writer runs the review again.
 export function focusedPassBudget(
 	categories: ReviewCategory[],
 	perArea: number,
@@ -197,15 +181,9 @@ function stoppedMessage(stopped: 'context' | 'budget'): string {
 		: 'Stopped early: the run reached its tool-call limit.';
 }
 
-// One scene through the reviewer. Returns how many notes the run staged.
-// Throws if the gateway fails (no endpoint, unreachable, disabled), so the
-// caller can report it.
-//
-// storyFrame is the scene-independent context, assembled once by a multi-scene
-// caller: the system message is then identical from scene to scene, and only
-// the scene-local delta changes, in the user message. Without it the scene
-// carries the whole seven-tier assembly in its system message, which is what a
-// single inline review wants.
+// One scene through the reviewer; returns how many notes it staged and throws on gateway
+// failure. storyFrame, assembled once by a multi-scene caller, keeps the system message
+// identical across scenes; without it the scene carries the whole assembly.
 export async function reviewOneScene(
 	db: Database,
 	opts: {
@@ -779,16 +757,10 @@ export type StoryReviewResult = {
 	overCap?: boolean;
 };
 
-// A whole-story or single-chapter review: every non-deleted scene in scope,
-// owner-scoped through the story. Errors on one scene are caught so a single
-// unreachable turn does not abandon the rest; the result reports how many
-// scenes were reviewed, how many failed and why, and how many notes were
-// staged. Cancelling through the signal stops the loop and marks the result
-// aborted, rather than counting the scenes never reached as failures.
-//
-// With a jobId the run records its progress as it goes, so the status endpoint
-// can show it and a retry of the same job skips the scenes already handled,
-// unless its settings key changed, which starts the run over.
+// A whole-story or single-chapter review of every live scene in scope. A failing scene
+// is counted with its reason and the rest go on; the signal stops the loop as aborted.
+// With a jobId progress is recorded, so a retry skips scenes already handled unless its
+// settings key changed.
 export async function reviewStoryScenes(
 	db: Database,
 	opts: {

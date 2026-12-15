@@ -1,12 +1,7 @@
-// The request fields an adapter owns, and which a writer's stored extra
-// parameters may never rewrite: they carry the model, the conversation, the
-// tool definitions, and the streaming contract the response parser depends on.
-//
-// The server's config layer refuses these on save and strips them on read
-// (#lib/server/llm/config), and the OpenAI-compatible adapter strips them
-// again as it builds the body, so neither layer alone is load-bearing. The
-// account page's Tune window checks them too, before it closes, so a refused
-// value is still on screen to fix.
+// The request fields an adapter owns (model, conversation, tools, streaming), which a
+// writer's extra parameters may never rewrite. Refused on save and stripped on read
+// (#lib/server/llm/config), stripped again by the OpenAI-compatible adapter, and checked
+// by the Tune window before it closes.
 
 export const RESERVED_PARAM_KEYS = [
 	'model',

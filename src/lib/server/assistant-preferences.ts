@@ -26,13 +26,9 @@ import {
 // owner's, reads as nothing set, and so, with assistantOn, does a story the
 // Assistant is muted on.
 
-// The content warnings on the admin's list as they stand, in list order: the
-// switches a writer sets content limits with. Each carries the slugs of the
-// warnings merged into it, directly or along a chain, whose limits it folds in
-// (effectivePreferences). A warning removed drops out with its limits, and so
-// do the ones merged into it; one removed after it was merged drops out of its
-// survivor's fold, and is carried apart (removed) so a limit the writer sets
-// on the survivor replaces its keys too (limitChanges).
+// The admin's content warnings in list order, each with the slugs merged into it (live
+// or removed after merging), whose limits it folds in (effectivePreferences,
+// limitChanges).
 export async function liveWarnings(db: Database): Promise<LiveWarning[]> {
 	const rows = await db
 		.select({
@@ -146,14 +142,9 @@ export async function workPreferences(
 	return NO_PREFERENCES;
 }
 
-// A story's stored preferences, read inside a transaction that copies them
-// to a new row: the warnings its limits name are share-locked first, so a
-// rename (which updates the warning, then moves the limits on every row it
-// can see) either finishes before the read or waits until the copy commits
-// and then moves the copy's limits too. A rename or an undone merge can add a
-// slug while the lock waits, so the row is read again; when it names one not
-// locked, every lock is let go and all of them are taken again in id order,
-// as in lockWarnings.
+// A story's preferences, read for a copy inside a transaction: the warnings its limits
+// name are share-locked first, so a rename either lands before the read or waits for the
+// copy. A slug added while the lock waited means a fresh read and relock in id order.
 export async function storyPreferencesForCopy(tx: Database, storyId: string): Promise<unknown> {
 	const read = async (db: Database) => {
 		const [row] = await db
@@ -252,13 +243,9 @@ function mergedPreferences(
 export const OUTDATED_WARNINGS =
 	'Your other changes are saved. The list of content warnings has changed, so your content limits were not changed. Reload the page to set them.';
 
-// Share-locks the warnings with these slugs and the warnings merged into
-// them, in one statement in id order. A merge into one that committed while
-// the lock waited is missed by that statement, so a plain read checks for new
-// rows afterwards; when there are any, every lock taken is let go (the
-// savepoint is rolled back) and the whole set is locked again, so a lock on a
-// lower id is never awaited while a higher one is held (an undone merge takes
-// its rows in id order too).
+// Share-locks the warnings with these slugs and those merged into them, in id order. A
+// merge that committed while it waited is caught by a second read, and then every lock
+// is let go and taken again, so a lower id is never awaited while a higher one is held.
 const RELOCK = Symbol('relock');
 // Runs an attempt under a savepoint. One that answers RELOCK is rolled back,
 // which lets go of every lock it took, and runs again.
@@ -307,27 +294,13 @@ async function lockWarnings(tx: Database, slugs: string[]): Promise<void> {
 	});
 }
 
-// Saves the preferences form of a story or a universe the caller owns:
-// 'missing' when there is no such live row of theirs. Notes left undefined
-// (the post did not carry the field) are kept. The form posts only the limits
-// the writer changed, with the warning list it was built from (warningList,
-// see warningListFingerprint). Those limits are checked against the live
-// warnings read after a share lock on the posted warnings' rows and the rows
-// of the warnings merged into them (removed or not), then the lock on the
-// row being saved: when the list differs from the form's, or a posted slug is
-// no longer live, no limit is changed ('outdated'), so a limit is never
-// stored against a list the writer did not see. The share locks hold off a
-// rename, removal, restore or merge of a posted warning or of one merged into
-// it, and a merge into or out of one (mergeTag and unmergeTag lock the
-// survivor too). The tag locks come first, in id order, then the row's, the
-// order a rename (its tag row, then the limits it moves) and an undone merge
-// take them in, so none of them deadlock: a rename of a posted or merged
-// warning has landed before this save reads the row and the list, or waits
-// for it.
-//
-// The form shows each warning's limit folded with the ones merged into it (on
-// a story, read over its universe's), and a limit the writer changed replaces
-// this row's limits on the merged warnings too (limitChanges).
+// Saves a story's or universe's preferences form ('missing' without a live row of the
+// caller's); undefined notes are kept. The form posts only changed limits with the
+// warning list it was built from: when that list no longer matches the live one, read
+// under share locks on the posted warnings and those merged into them, nothing changes
+// ('outdated'). Tag locks come first in id order, then the row's, the order a rename or
+// undone merge takes them, so none deadlock. A changed limit replaces the row's limits on
+// the merged warnings too (limitChanges).
 export async function savePreferences(
 	db: Database,
 	ownerId: string,

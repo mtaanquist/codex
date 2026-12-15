@@ -35,14 +35,10 @@ export async function shouldNotifyWriter(
 	}
 }
 
-// The signal an Assistant job's requests run under. pg-boss aborts job.signal
-// the same way whether the writer selected Stop (which cancels the job), the
-// job expired, or the worker is shutting down. Only a Stop ends the job for
-// good, so only it is passed on as a writer's stop (see WriterStopError); after
-// the others the job runs again with what it spent, and the provider must keep
-// counting a cut-short reply at its output cap. pg-boss also aborts job.signal
-// when a job completes normally, so call release once the work has returned:
-// nothing reads the signal then, and the job lookup would be wasted.
+// The signal an Assistant job's requests run under. pg-boss aborts job.signal alike for
+// a Stop, an expiry, a shutdown and a normal completion; only a Stop is passed on as a
+// writer's stop (WriterStopError), since after the others the job runs again. Call
+// release once the work returns.
 export function jobRunSignal(
 	boss: Pick<PgBoss, 'getJobById'>,
 	queue: string,

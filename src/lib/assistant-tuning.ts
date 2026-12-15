@@ -20,16 +20,10 @@ export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 // request time.
 export type ExtraParams = Record<string, unknown>;
 
-// Per-role request tuning: whether to ask for adaptive thinking and an effort
-// level (the Anthropic adapter), a sampling temperature and extra request
-// fields (the OpenAI-compatible adapter), and the longest reply the role may
-// ask for (both). All optional; absent means the provider's defaults, and each
-// adapter ignores the fields it has no use for.
-//
-// thinking has three states, and both explicit ones are stored: true asks
-// Anthropic for adaptive thinking, false asks an OpenAI-compatible endpoint to
-// suppress a reasoning model's thinking pass (the Anthropic adapter treats
-// false the same as absent), and absent leaves the endpoint's default alone.
+// Per-role request tuning, all optional (absent: the provider's default; each adapter
+// ignores what it cannot use): thinking and effort (Anthropic), temperature and extra
+// fields (OpenAI-compatible), and the reply limit. thinking false asks an
+// OpenAI-compatible endpoint to skip a reasoning pass; Anthropic treats it as absent.
 export type RoleTuning = {
 	thinking?: boolean;
 	effort?: EffortLevel;

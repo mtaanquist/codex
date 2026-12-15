@@ -44,13 +44,9 @@ import {
 	reviewRelated
 } from './scene-review-related.ts';
 
-// The continuity pass runs in two stages (see prompts/review.ts). The numbers
-// below size each one; like the context budgets they are provisional.
-//
-// The survey listing takes about half the reviewer model's context window,
-// leaving the other half for the persona, the story frame, and the reply; where
-// the window is unknown, the same provisional default the context assembly
-// uses. A listing that overruns it is split into sequential chunks.
+// Continuity pass sizing (provisional, like the context budgets): the survey listing
+// takes half the reviewer's window (the context assembly's default when unknown) and
+// splits into sequential chunks past it.
 const SURVEY_WINDOW_SHARE = 0.5;
 // Confirm rounds carry the full text of the scenes a candidate names, so each
 // body is capped at a quarter of the same budget (four scenes' worth of room).

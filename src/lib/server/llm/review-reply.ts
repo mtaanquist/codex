@@ -101,14 +101,11 @@ async function noteOpening(
 	};
 }
 
-// The gateway request for the Assistant's answer in a review thread of its
-// own, for a story the caller has already checked the user owns. For the
-// discussion under an edit of a pattern note, the turn also carries the note's
-// opening comment, the edit's reason and what the writer decided. Throws
-// ReviewReplyRefused for a thread that is missing or not the Assistant's.
-// Guests read the reply and wrote part of the transcript, so the context stops
-// at what the guest review page shows, and the reads at the story's scenes and
-// whole entity entries (see assembleReviewReplyContext and reviewReplyToolNames).
+// The gateway request for the Assistant's answer in its own review thread (ownership
+// already checked); a pattern-note edit's discussion also carries the note's opening, the
+// edit's reason and the decision. Guests wrote part of the transcript, so context and
+// reads stop at what the guest page shows. Throws ReviewReplyRefused for a thread that is
+// missing or not the Assistant's.
 export async function prepareReviewReply(
 	db: Database,
 	input: {
@@ -145,14 +142,9 @@ export async function prepareReviewReply(
 	// read as part of the transcript but never answered.
 	const asked = thread.comments.filter((c) => c.isOwner).at(-1);
 
-	// The run may stage new edits in the thread's scene when the writer's
-	// comment asks for them (the prompt says so; a guest's request does not
-	// count). Not when someone other than the writer and the Assistant wrote
-	// after it, so the newest words in the prompt are never a guest's. Nor
-	// when an earlier attempt already staged edits for this same question: a
-	// retry cannot stage them twice. Edits staged for an earlier question
-	// whose run then failed do not hold back a newer one; either way the
-	// prompt lists them to be named.
+	// New edits may be staged when the writer's comment asks (a guest's does not count),
+	// not when someone else wrote after it (so a guest's words are never the newest in the
+	// prompt), and not twice for the same question on a retry.
 	const staged = await editsStagedSinceAnswer(db, threadId);
 	const askedAt = asked ? thread.comments.indexOf(asked) : -1;
 	const guestAfter = thread.comments
@@ -252,20 +244,12 @@ export type ReviewReplyOutcome =
 	| { outcome: 'nothing' | 'too_long'; revised?: boolean }
 	| { outcome: 'capped'; spentUsd: number; spentEstimated?: boolean; revised?: boolean };
 
-// The Assistant's answer in a review thread, run by the worker after the
-// writer wrote there. It posts in the thread, may revise the edit under
-// discussion while that edit is still pending (whatever the writer decided in
-// the meantime stands), and may stage a few new edits in the thread's scene
-// when the writer asks for them (see prepareReviewReply). Each answer records the newest writer
-// comment of its conversation that the run read, and a run whose newest
-// writer comment is already answered ('answered') posts nothing: a retry
-// after an attempt that answered, or a follow-up queued for a question the
-// running answer had already read. 'missing': the story, thread or edit is
-// gone, or no longer the writer's. 'capped': the spend cap held a request
-// back before anything was posted. 'nothing': the turn ended with no reply,
-// no prose and no edits staged for the question (staged edits are listed as
-// the answer); 'too_long': its prose was longer than a comment may be. For
-// these three, revised says the edit's wording changed first.
+// The Assistant's answer in a review thread, run by the worker after the writer wrote:
+// posts in the thread, may revise the edit under discussion while pending, and may stage
+// new edits when asked. Each answer records the newest writer comment it read, so a run
+// with nothing new answers 'answered' and posts nothing. 'missing': story, thread or
+// edit gone. 'capped': the spend cap held it back. 'nothing' (no reply or edits) and
+// 'too_long' (prose over the comment limit) report whether the wording was revised first.
 export async function answerReviewThread(
 	db: Database,
 	input: {

@@ -190,14 +190,9 @@ export async function rebuildUniverseMentions(db: Database, universeId: string):
 	return sceneRows.length;
 }
 
-// Scenes whose mention index is behind: never indexed, indexed before the
-// scene's body last changed, or (live scenes only) indexed before its
-// universe's detection targets last changed. Entity edits that touch no names
-// do not count. This is the backstop for a dropped rebuild job, which would
-// otherwise leave the index stale until the next manual save. Each half reads
-// only scenes needing work: the first through a partial index, the second only
-// in universes with a pending change. Oldest-first so the longest-stale scenes
-// are caught first; bounded so one sweep cannot run unbounded.
+// Scenes whose mention index is behind (never indexed, or before the body or the
+// universe's detection targets last changed), the backstop for a dropped rebuild job.
+// Reads only scenes needing work, oldest first, bounded per sweep.
 export async function listStaleMentionScenes(
 	db: Database,
 	limit = 200

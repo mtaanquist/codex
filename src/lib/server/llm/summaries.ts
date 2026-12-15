@@ -23,24 +23,12 @@ import {
 	generatedChapterSummaryIsCurrent
 } from './chapter-summary-request.ts';
 
-// Summary maintenance: the Assistant drafts and refreshes scene and chapter
-// summary_md, the derived metadata that feeds recap and context assembly. Shared
-// by the background job (the only caller for now). It proposes nothing for the
-// writer to accept: a summary is generated metadata, not authored prose, so it
-// is written directly - but it never overwrites a summary the writer wrote by
-// hand (see needsSummary), and it leaves the row's updated_at alone so a summary
-// write does not register as an edit.
-//
-// A scene summary reads only the scene's own row, so it is current while the
-// row has not changed since: it is stamped with the updated_at it was written
-// from (see summary-currency.ts), and the write only lands if the row is as it
-// was read before the model call.
-//
-// A chapter summary reads other rows (its scenes' summaries), so it is stored
-// with the fingerprint of the request it was written from (summary_input) and
-// is out of date when the request that would be sent now differs (see
-// chapter-summary-request.ts). No save marks it. One that came back empty is
-// stored as an unusableReplyMark instead, so it is not asked for again as is.
+// Summary maintenance for the background job: scene and chapter summary_md are generated
+// metadata, written directly but never over one the writer wrote (see needsSummary), and
+// without touching updated_at. A scene summary is stamped with the updated_at it was
+// written from and lands only if the row is unchanged (summary-currency.ts). A chapter
+// summary stores the fingerprint of its request (summary_input) and is stale once that
+// differs (chapter-summary-request.ts); an empty reply is stored as unusableReplyMark.
 
 // A detailed summary (the writer's summary length) runs to a paragraph.
 const MAX_SUMMARY_TOKENS = { short: 200, detailed: 500 };

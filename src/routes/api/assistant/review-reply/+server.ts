@@ -9,18 +9,11 @@ import { checkReviewReplyTarget, ReviewReplyRefused } from '#lib/server/llm/revi
 import { queueAssistantReply } from '#lib/server/jobs';
 import { isUuid } from '#lib/slug';
 
-// The Assistant answering in a review thread of its own (a note it opened, or
-// the discussion under its own edit): triggered after the
-// author replies there. The answer runs as a background job (see
-// answerReviewThread), since a slow model can take minutes; the page follows
-// the job and shows the reply when it lands. The run has two scoped tools,
-// reply_in_thread, and update_suggestion when the thread discusses one of its
-// suggestions, whose targets are fixed server-side, never taken from the
-// model, plus scene reads held to this story (guests read the reply; see
-// prepareReviewReply). An edit of a pattern note is discussed in a thread of
-// its own, like any suggestion. Only the story owner can trigger it, and only on
-// the Assistant's own threads, so a guest reviewer can never spend the owner's
-// endpoint.
+// The Assistant answering in its own review thread after the author replies there, as a
+// background job (see answerReviewThread); the page shows the reply when it lands. Its
+// scoped tools (reply_in_thread, update_suggestion) have server-fixed targets, and its
+// reads are held to this story. Only the owner can trigger it, so a guest never spends
+// the owner's endpoint.
 export const POST: RequestHandler = async ({ request, locals }) => {
 	const { userId, payload } = await readAssistantPayload<{
 		threadId?: unknown;

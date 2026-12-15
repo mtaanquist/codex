@@ -869,14 +869,10 @@ export function createHandlers(deps: WorkerDeps) {
 			if (reindexed > 0) logEvent('info', 'mentions.reconcile', { scenes: reindexed });
 		},
 
-		// Embeds scenes for search by meaning. Re-checked at run time: a story's
-		// upkeep runs only while its universe's index is kept current, and a
-		// universe's full index only while the writer has it turned on. A full
-		// index that reaches the end is recorded, so upkeep starts. One that
-		// stops early (spend cap, embeddings off, a failing endpoint) settles as
-		// failed and the writer starts it again from the account page. Upkeep
-		// that is very large, reaches the cap, or fails in a way a later try
-		// would repeat (a refused key, a rejected request) hands the universe
+		// Embeds scenes for search by meaning, checked again at run time (story upkeep only
+		// while the universe's index is kept current, a full index only while turned on). A
+		// full index that finishes is recorded so upkeep starts; one that stops early fails and
+		// waits for the writer. Upkeep that is huge, capped or fails for good hands the universe
 		// back to the writer too; one a busy server failed waits for the sweep.
 		async embeddingsIndex(jobs: JobWithMetadata<EmbeddingsIndexData>[]) {
 			for (const job of jobs) {

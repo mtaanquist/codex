@@ -462,14 +462,9 @@ function landedAnchor(
 	);
 }
 
-// Where an accepted edit's new text now sits (a removal: the point it was
-// taken out at), found from where its accept landed. Each accept recorded a
-// revision of its own, and comparing each with the scene as it now reads
-// would cost one full comparison per accept. So a landing is first mapped
-// onto the scene's latest landing (they differ only by what was done between
-// the two accepts) and from there onto the current text, one comparison for
-// the whole scene; only when that fails is it compared with the current text
-// directly.
+// Where an accepted edit's text now sits (for a removal, the point it was taken out),
+// mapped through the scene's latest landing to the current text: one comparison for the
+// whole scene instead of one per accept, with a direct comparison as the fallback.
 function landedSpot(
 	mapper: AnchorMapper,
 	landed: { body: string; start: number },
@@ -1277,22 +1272,14 @@ export async function getOwnNote(
 	};
 }
 
-// Revises the replacement text of the Assistant's own pending suggestion (or
-// an app's own) - the discussion path where the author asks for a change and
-// the Assistant amends what it proposed. Never touches another author's
-// suggestion or a decided one, and only the replacement: the anchored range
-// stays put.
-//
-// A revision is held to what a new suggestion is: it must change something,
-// and must not repeat another pending edit of the same author. afterWriter
-// adds the rule for a program that picks its own moment (an app): the writer
-// must have written last in the edit's discussion, and since the last
-// revision, as a revision answers something they said. One revision uses the
-// turn up: a second would refuse the accept of what the writer just read, and
-// an app that loops could keep doing so. The row is locked, so an accept under way either sees
-// the revision (and is refused, see decideSuggestion) or lands first.
-// forCommentId is the writer comment the Assistant's answer replies to: it
-// revises once for each, so a retried run cannot reword the edit again.
+// Revises the replacement of the Assistant's (or an app's) own pending suggestion; the
+// anchored range stays. Like a new suggestion it must change something and not repeat
+// another pending edit. afterWriter (an app): the writer must have written last in the
+// discussion since the last revision, and one revision uses that turn up (a second would
+// refuse the accept of what the writer just read, and a looping app could repeat it). The row is
+// locked, so an accept under way sees the revision (and is refused) or lands first.
+// forCommentId: the writer comment answered; one revision per comment, so a retry
+// cannot reword again.
 export async function updateAssistantSuggestion(
 	db: Database,
 	input: {
@@ -1424,20 +1411,11 @@ async function suggestionActor(
 	return { actor: 'reviewer', actorName: reviewer?.name ?? null };
 }
 
-// The author's decision. Rejection only records it; acceptance re-anchors
-// the range against the current text and applies the replacement, recording
-// a revision and leaving the mention index to the caller's enqueue. A
-// passage that was edited since, even inside it, cannot be accepted, only
-// rejected.
-//
-// override is the owner's own wording, accepted in place of the proposed
-// replacement (the guided pass's Edit). The suggestion then records the text
-// that was applied.
-//
-// seen is the stamp of the replacement the writer was shown (suggestionStamp).
-// An accept that carries one is refused when the proposal has been revised
-// since. Every accept a writer makes on a page carries one; the page's action
-// insists on it.
+// The author's decision. A reject only records it; an accept re-anchors the range on
+// the current text and applies the replacement (or the owner's own wording, override),
+// recording a revision; a passage edited since can only be rejected. seen: the stamp of
+// the replacement the writer was shown; an accept is refused once it was revised since.
+// Every accept a writer makes on a page carries seen; the page's action insists on it.
 export async function decideSuggestion(
 	db: Database,
 	userId: string,
@@ -1643,19 +1621,11 @@ function sameEdge(now: string, then: string): boolean {
 	return lf(now) === lf(then);
 }
 
-// The author changing their mind about an accepted edit: putting back the
-// original (undo), or using other wording. The accepted text is found again
-// from where the accept left it (applied_revision_id and applied_start),
-// mapped onto the scene as it now reads, and must still read exactly as
-// accepted: anything the writer typed into it since is never overwritten,
-// and the change is refused instead. Undo leaves the edit rejected, as that
-// is now the writer's answer; new wording keeps it accepted with the wording
-// that is in the text. Rewording is held to a pattern note's edits, as in
-// decideSuggestion. Locks as an accept does: the scene, then the edit.
-//
-// seen is the stamp of the replacement the writer was shown, so a second
-// change sent from a stale page is refused rather than applied on top of the
-// first.
+// The author changing their mind on an accepted edit: undo, or other wording. The
+// accepted text is found from where the accept left it and must still read exactly as
+// accepted, so nothing typed into it since is overwritten. Undo leaves the edit
+// rejected. Locks as an accept does: the scene, then the edit. seen: the stamp the
+// writer was shown, so a change from a stale page is refused.
 export async function reviseAcceptedSuggestion(
 	db: Database,
 	userId: string,
@@ -1824,14 +1794,9 @@ export async function reviseAcceptedSuggestion(
 	});
 }
 
-// A rejected edit back to pending, so it is offered again: a pattern note's
-// edit (the guided pass), or any edit the writer put back after accepting it
-// (its landing is kept for this). Nothing in the text changes: the edit is not
-// in it. One put back while it held the writer's own wording is offered with
-// the proposal again (proposed_replacement). One whose passage another
-// waiting change overlaps is not reopened, as accepting one would leave the
-// other unplaceable. A follow-up is reopened only while the edit it follows
-// is accepted, and never once an undo withdrew it (see withdrawnFollowUp).
+// A rejected edit back to pending (a pattern note's, or one put back after an accept),
+// offered with its proposal again. Not reopened when another waiting change overlaps its
+// passage, nor a follow-up whose edit is no longer accepted (see withdrawnFollowUp).
 export async function reopenRejectedSuggestion(
 	db: Database,
 	userId: string,
@@ -2133,14 +2098,9 @@ export async function deleteSuggestion(
 	if (row.status !== 'pending') {
 		return { ok: false, reason: 'That suggestion was already decided.' };
 	}
-	// The discussion thread goes with the retracted suggestion - but never
-	// someone else's words: once others have replied on it, the suggestion
-	// stays and gets decided instead. Checked under the thread's row lock
-	// (addComment takes the same lock) so a reply cannot land between the
-	// check and the delete.
-	//
-	// The suggestion is locked before its thread, the order clearReviews takes
-	// them in, so the two cannot deadlock.
+	// The thread goes with the retracted suggestion unless others replied on it (checked
+	// under the thread lock addComment takes). Suggestion before thread, as clearReviews
+	// locks them, so the two cannot deadlock.
 	return await db.transaction(async (tx) => {
 		const [locked] = await tx
 			.select({ status: reviewSuggestions.status })
@@ -2176,14 +2136,9 @@ export async function deleteSuggestion(
 
 export type ClearScope = 'finished' | 'all';
 
-// What a page load counts as seen for "Clear review notes": notes stamped
-// before this moment. Read from the database clock, which stamps each note's
-// created_at, to the microsecond, so a note written in the same millisecond is
-// still told apart; it is compared in SQL for the same reason.
-//
-// A note stamped inside a transaction that has not committed yet is not on
-// the page, so the cutoff goes back to the start of the oldest open
-// transaction: anything such a transaction writes is stamped after that.
+// What a page load counts as seen for "Clear review notes": notes stamped before now on
+// the database clock (to the microsecond, compared in SQL), moved back to the start of
+// the oldest open transaction so a note not yet committed counts as unseen.
 export async function reviewSeenCutoff(db: Database): Promise<string> {
 	const { rows } = await db.execute<{ at: string }>(
 		sql`select to_char(
@@ -2198,24 +2153,13 @@ export async function reviewSeenCutoff(db: Database): Promise<string> {
 	return rows[0].at;
 }
 
-// Clears the story's review notes in one go. 'finished' takes resolved
-// threads and decided suggestions (with their discussions) and keeps
-// everything still open; 'all' takes every thread, comment and suggestion.
-// Notes on scenes in the deleted list stay with those scenes. Saved drafts
-// never hold review notes, so they are not touched.
-//
-// Only what the writer could have seen goes: a thread or suggestion created
-// after `seenBefore` (when their page loaded), or one with a reply posted
-// since (also in a pass edit's discussion), is kept, so a
-// guest's new note is never cleared unread and nobody's new words go. Notes are
-// stamped when written (clock_timestamp), after their thread lock, and the
-// cutoff allows for notes still being committed (see reviewSeenCutoff).
-//
-// Suggestions are locked before threads, each in id order (an undo locks an
-// edit and its follow-ups in that order too): a first reply on a suggestion
-// creates its thread, and that insert waits on the suggestion lock, so no
-// discussion thread can appear unseen. Threads are then locked the way
-// addComment locks them, so no reply lands in a thread being deleted.
+// Clears the story's review notes: 'finished' takes resolved threads and decided
+// suggestions with their discussions, 'all' takes everything. Notes on deleted scenes
+// stay with them. Only what the writer could have seen goes: anything created after
+// `seenBefore`, or with a reply since, is kept (see reviewSeenCutoff). Suggestions are
+// locked before threads, each in id order (as an undo does): a first reply creates its
+// thread behind the suggestion lock, so none appears unseen, and no reply lands in a
+// thread being deleted.
 export async function clearReviews(
 	db: Database,
 	storyId: string,

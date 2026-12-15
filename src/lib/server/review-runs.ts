@@ -58,14 +58,10 @@ const FIRST_HOUSE_STYLE_KEYS: readonly string[] = [
 	'narration'
 ];
 
-// A short hash of the settings a review's prompts read: the story language,
-// the Assistant preferences (the style sheet among them) each pass states (see storyReviewSettingsKey for
-// which), the story's style notes for a pass that reads the wording (null
-// otherwise, so changing them does not restart a lore-only review), and the
-// native language only where the prompts hint at it (see readsNative). Kept
-// on the run state rather than in the scope key, so the queue still holds one
-// job per scope, and compared when a capped run is adopted: a changed setting
-// starts a fresh run instead of carrying the old notes forward as done.
+// A short hash of the settings a review's prompts read (language, the preferences each
+// pass states, style notes for a pass that reads the wording, the native language where
+// hinted). Kept on the run state, not the scope key, so a changed setting starts a fresh
+// run instead of carrying the old notes forward.
 export function reviewSettingsKey(
 	language: LanguageSetting,
 	preferences: PreferenceSetting | null,
@@ -191,23 +187,11 @@ export async function loadReviewRun(
 	return row?.state ?? null;
 }
 
-// The work a capped run over this scope already did, for a later run to carry
-// forward. Only the newest run over the scope counts, and only if it was
-// capped: a run that finished within its ceiling is done, and a fresh review of
-// the same story must really review every scene again, even when an older
-// capped run is still on record.
-//
-// A continuation of a capped run saves its own row (not capped) as soon as it
-// starts, so it becomes the newest. If it then never finished (it threw, which
-// completes its job with the row part-way, or it was cancelled), its row holds
-// the capped run's scenes plus its own, and that is what is carried forward.
-//
-// The counts come across, but not the ceiling: each run gets the whole budget
-// again, which is what "run the review again to continue" promises.
-//
-// A run made under other settings (see reviewSettingsKey) is not continued.
-// A row saved before the settings were recorded has none, and is continued as
-// it always was.
+// The work the newest run over this scope did, if it was capped, for a later run to
+// carry forward; a finished run is done, so a new review covers every scene again. A
+// continuation saves its own row at once, so one that threw or was cancelled carries the
+// capped run's scenes plus its own. Counts carry over, the ceiling does not. A run under
+// other settings is not continued (one saved before settings were recorded still is).
 export async function adoptCappedRun(
 	db: Database,
 	opts: { userId: string; scope: string; settings?: string }

@@ -437,14 +437,9 @@ export async function setProposalConfirmed(
 	return matched;
 }
 
-// MAX_TURNS above bounds storage; the budget (chatBudgetTokens in
-// context/budgets.ts) bounds what the model is sent, so a long conversation
-// cannot crowd out the assembled world or overflow a small context window.
-// Greedily keep turns newest-first until the budget is spent, then restore
-// order; the oldest turns drop, like a scrollback that scrolls off the top.
-// The newest turn is always kept even if it alone exceeds the budget, so a
-// request never arrives empty. Pure, so the drop policy is testable without a
-// database.
+// Fits the transcript to the model's budget (chatBudgetTokens; MAX_TURNS bounds
+// storage): newest turns kept first, oldest dropped, the newest always kept so a request
+// never arrives empty. Pure, so the policy is testable.
 export function fitChatTurns(
 	turns: ChatMessage[],
 	budgetTokens = CHAT_BUDGET_TOKENS

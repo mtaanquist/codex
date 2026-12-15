@@ -34,17 +34,11 @@ import {
 } from './saved-audio.ts';
 import type { HttpRequest, SpeechConnection } from './types.ts';
 
-// Narrating a chapter or a whole story ahead of time: every chunk of every
-// scene read by the writer's speech service and saved, so listening later
-// plays from the bucket at once. Run by a background job (the worker's
-// narrate handler) that goes scene by scene and skips each chunk already
-// saved, so a run that stopped (the spend cap, the saved-audio limit, a
-// Stop, a worker restart) carries on where it left off when started again.
-// It reads the saved scene text and never changes a scene.
-//
-// Only a service voice can be saved; a device voice plays in the browser and
-// returns no audio. Without an asset bucket, or with saving turned off or
-// full, nothing could be kept, so narrating is not offered.
+// Narrating a chapter or story ahead of time: a background job saves every chunk of
+// every scene in the writer's service voice, skipping chunks already saved, so a run
+// that stopped carries on where it left off. It reads the saved text and never changes a
+// scene. Only a service voice can be saved, and only with a bucket and saving on and not
+// full.
 
 export type NarrationScope = { storyId: string; chapterId?: string };
 

@@ -195,14 +195,10 @@ export async function suggestEdit(
 	};
 }
 
-// What a thread answer's new edit at this range would cover, placed in the
-// scene as it reads now: words of the pending edit the thread discusses
-// (ToolScope.suggestionId), or of another pending edit of the note the new
-// edits join (ToolScope.patternThreadId), or of one an earlier run staged for
-// an open question of the thread (ToolScope.stagedForCommentIds). Two pending
-// edits over the same
-// words would undo each other. Only the thread answer (answersCommentId) is
-// held to this; the pattern pass and the re-read keep their own rules.
+// The pending edit a thread answer's new edit at this range would overlap, in the scene
+// as it reads now: the one discussed, another of the note's, or one staged earlier for an
+// open question. Two pending edits on the same words would undo each other. Only thread
+// answers (answersCommentId) are held to this.
 async function overlapsPendingEdit(
 	ctx: ToolContext,
 	scene: { id: string; storyId: string },

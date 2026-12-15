@@ -160,25 +160,13 @@ async function forgetPendingRemaps(db: Database, sceneId: string, ids: string[])
 	`);
 }
 
-// For a body rewrite that does not come from the Write editor (a review
-// save, an accepted suggestion, a restore): map every anchored marker
-// through the old-to-new comparison, so it keeps pointing at the same words.
-// A marker whose start or end text is gone, or whose range is left empty,
-// loses its anchor rather than pointing at whatever now sits at its old
-// offsets. Run inside the transaction that writes the body. Anchors count
-// \r\n as one character, as the editor does, so the comparison runs on that
-// text.
-//
-// The comparison runs under SAVE_DIFF_BUDGET, in one go. A marker in a
-// stretch that would cost more to compare loses its anchor for now, and a
-// marker_remaps row keeps the old text and its anchor for the worker's sweep
-// (remapPendingMarkers), which maps it again without that limit. Each end of a
-// marker is stored only where it rests on text both versions share (see
-// SUPPORT in review-anchor.ts); otherwise the marker loses its anchor, as one
-// whose words were deleted does.
-//
-// `except` names markers whose new anchors the caller writes itself (the
-// Write editor's own); every other anchored marker is mapped here.
+// Maps every anchored marker through an old-to-new comparison for a body rewrite that
+// is not the Write editor's (review save, accepted suggestion, restore), inside the
+// transaction that writes the body. A marker whose words are gone loses its anchor rather
+// than point at whatever sits at its old offsets; \r\n counts as one character, as in the
+// editor. The comparison runs under SAVE_DIFF_BUDGET; a marker past it is detached for
+// now and queued in marker_remaps for remapPendingMarkers. `except`: markers the caller
+// anchors itself.
 export async function remapMarkerAnchors(
 	db: Database,
 	sceneId: string,
@@ -228,17 +216,11 @@ export async function remapMarkerAnchors(
 	}
 }
 
-// The worker's sweep over markers a save detached because comparing their
-// stretch cost more than the save's budget. Each row is mapped from the text
-// its anchors were made on to the scene's text as it now stands, under
-// BACKGROUND_DIFF_BUDGET, outside any lock. The write then happens under the
-// scene's row lock, only if the text is still the one that was mapped onto
-// (otherwise the row waits for the next sweep), and only to markers that are
-// still in that scene and still detached: one the writer anchored again in
-// the meantime, deleted or moved to another scene by a split or merge is
-// left alone. Deleting the row in the same transaction makes a repeat a no
-// op. A marker that still cannot be placed stays detached. Never touches the
-// scene's text. Returns how many rows it finished.
+// The worker's sweep over markers a save detached for budget: maps each from the text
+// its anchors were made on to the current text, outside any lock, then writes under the
+// scene's row lock only if the text is unchanged and the marker is still here and still
+// detached. Deleting the row in that transaction makes a repeat a no-op. Returns how many
+// rows it finished.
 export async function remapPendingMarkers(db: Database, limit = 20): Promise<number> {
 	const rows = await db
 		.select({ id: markerRemaps.id, sceneId: markerRemaps.sceneId })
@@ -386,14 +368,10 @@ export type StoryTodo = {
 	text: string;
 };
 
-// Everything still to do across the story: unresolved selection markers
-// plus TODO: lines found in the prose, in scene order. Postgres decides
-// which bodies are worth sending: only scenes whose text contains "TODO:"
-// or that hold an unresolved marker with no note (its snippet is sliced
-// from the body here, since anchors are UTF-16 offsets and Postgres counts
-// code points). Every other scene comes back without its body. The
-// subquery names its columns by hand: Drizzle leaves columns in a select
-// field unqualified, so the correlation would bind to scene_markers.id.
+// Open selection markers plus "TODO:" lines in the prose, in scene order. Only scenes
+// with "TODO:" or an unresolved marker with no note send their body (snippets are sliced
+// here, since anchors are UTF-16 offsets). The subquery names its columns by hand:
+// Drizzle would leave them unqualified and bind the correlation to scene_markers.id.
 export async function listStoryTodos(db: Database, storyId: string): Promise<StoryTodo[]> {
 	const sceneRows = await db
 		.select({

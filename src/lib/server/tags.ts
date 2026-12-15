@@ -559,15 +559,10 @@ function mergedSource(name: string): ModResult {
 	};
 }
 
-// A writer's limit (Assistant preferences) on a renamed warning moves to its
-// new slug. Only rows with a key under the old slug change. The new slug is
-// free on the list, but a key under it can be left from older data or an
-// import; where a row has both, that key was never chosen for this warning,
-// so it gives way, except that an "avoid" on either key is kept, which only
-// keeps the Assistant more careful. Renaming back moves the limit back. A row
-// with no key under the old slug is left as it is, so a key under the new
-// slug (one that a rename which committed first moved there) is never
-// cleared.
+// A writer's limit on a renamed warning moves to its new slug, in rows with a key under
+// the old one only (a key a rename that committed first moved there is never cleared).
+// A stray key already under the new slug gives way, except that an "avoid" on either is
+// kept.
 async function moveContentLimits(tx: Database, fromSlug: string, toSlug: string) {
 	const from = warningKey(fromSlug);
 	const to = warningKey(toSlug);
@@ -620,20 +615,12 @@ async function survivorOf(tx: Database, id: string): Promise<{ id: string; ended
 	return row ?? { id, ended: true };
 }
 
-// Undoing a merge gives the warning its own limits back, but never wider than
-// while merged, and each row keeps what it read while merged. In each row (a
-// story read over its universe) where the survivor's limit, folded with every
-// warning merged into it, was "avoid", the unmerged warning gets "avoid" too,
-// over a "write" of that row's own. A story that would inherit the "avoid"
-// from its universe anyway (it has no key of its own on the warning, and the
-// universe's row gets "avoid" here) is left alone. A story whose own "write"
-// overrode the universe's "avoid", so that it read "write" while merged, gets
-// "write" on the warning, where it would otherwise inherit the universe's new
-// "avoid". A removed survivor's limits did not apply while merged, so then
-// no row is changed. The survivor's row is locked too, so a writer's save of
-// the survivor's limit waits for the undo (see savePreferences), and so are
-// the other warnings merged into it, so a rename of one waits for the undo
-// instead of moving its limit from under the fold read here.
+// Undoing a merge gives the warning its own limits back, never wider than while merged:
+// in each row whose folded survivor limit was "avoid", the warning gets "avoid" too
+// (unless a story would inherit it anyway), and a story whose own "write" overrode the
+// universe's "avoid" gets "write". A removed survivor's limits never applied, so no row
+// changes then. The survivor and the other warnings merged into it are locked too, so a
+// limit save or a rename waits for the undo.
 export async function unmergeTag(db: Database, kind: TagKind, id: string): Promise<boolean> {
 	return await db.transaction(async (tx) => {
 		// The entries are locked in id order, as mergeTag locks, and read again

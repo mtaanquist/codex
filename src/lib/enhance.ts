@@ -1,16 +1,11 @@
 import { enhance as kitEnhance, type SubmitFunction } from '$app/forms';
 import { timeLimited } from '#lib/submit-time-limit';
 
-// SvelteKit's enhance, but a result stays on the page that submitted it, as it
-// did before kit 3. Kit 3 navigates to where the action lands when that URL
-// differs from the current one, query included, and a `?/action` drops the
-// page's own query (?scene=, ?entity=), so every action on such a page would
-// reload it without its selection. Redirects are still followed. Pass
-// `navigate: true` to update() to opt back in.
-//
-// update() also hands focus back to an editor it took it from: on success kit's
-// applyAction resets focus to the body as if the page had navigated, and keys
-// the writer types next would be dropped (#1356).
+// SvelteKit's enhance, but a result stays on the page that submitted it: kit 3 goes to
+// the action's URL, and a `?/action` drops the page's own query (?scene=, ?entity=).
+// Redirects are still followed; `navigate: true` to update() opts back in. update() also
+// hands focus back to the editor kit's applyAction took it from, or the keys typed next
+// would be dropped (#1356).
 export function enhance<
 	Success extends Record<string, unknown> | undefined,
 	Failure extends Record<string, unknown> | undefined

@@ -8,14 +8,10 @@ import { queueSceneMentions } from '#lib/server/jobs';
 import { readJson } from '#lib/server/validation';
 import { BY_ASSISTANT, type EventActor } from '#lib/server/activity-events';
 
-// Splits the scene either at a character offset (the editor flushes its
-// pending save first so the offset is against the stored text) or at the
-// start of an exact passage (`before`, the Assistant's proposal path) that is
-// re-located against the stored text here, so edits since the proposal cannot
-// misplace the cut. The passage may have moved into another scene of the
-// story (confirming an earlier proposal splits the later ones away); the
-// locate follows it, so the split lands on whichever scene holds it now.
-// Either way the split is refused when the text changes before it lands.
+// Splits the scene at an offset (the editor saves first, so it is against the stored
+// text) or at the start of an exact passage (`before`, the Assistant's proposal), located
+// here, in whichever scene of the story holds it now. Refused when the text changes
+// before the split lands.
 export const POST: RequestHandler = async ({ params, request, locals }) => {
 	rateLimitWrites(locals.user!.id);
 	const payload = await readJson<{ offset?: unknown; before?: unknown; baseHash?: unknown }>(

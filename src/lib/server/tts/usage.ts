@@ -6,15 +6,11 @@ import { connectionProfiles, speechUsage } from '../db/schema.ts';
 import { USAGE_PAGE_SIZE, USAGE_TOTALS_DAYS } from '../llm/usage.ts';
 import { pageIndex } from '../paging.ts';
 
-// Speech spend: every request to the writer's speech service is a row in
-// speech_usage, priced per character at the price the writer entered. The
-// spend cap is monthly: what this calendar month's rows cost, in the writer's
-// time zone, plus the request about to go out must fit under it. The row is
-// written before the request is sent, under a per-account lock, so two tabs
-// listening at once take turns and cannot both pass the check for the last of
-// the allowance. A row saved while no price was set has no cost and does not
-// count toward the cap: pricing it now would charge characters read on another
-// (perhaps free) service at this one's price.
+// Speech spend: each request is a speech_usage row priced per character at the writer's
+// price, against a monthly cap in the writer's time zone. The row is written before the
+// request under a per-account lock, so two tabs cannot both pass the last of the cap. A
+// row saved with no price set costs nothing and does not count: pricing it now would charge
+// characters read on another (perhaps free) service at this one's price.
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 

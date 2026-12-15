@@ -1,12 +1,6 @@
-// The words of a scene as they are read aloud. Pure, so the browser's own
-// voices and a server voice read exactly the same text.
-//
-// A scene body is markdown with a few Codex additions. Mentions, comments and
-// selection marks live beside the text (as plain names, or as anchored rows),
-// so nothing about them is in body_md. What is in it and is not read:
-// markdown syntax (emphasis, headings, quotes, lists, links keep their text),
-// images, the paragraph command markers (\center, \indent and friends), \page
-// breaks, and "TODO:" lines, which are notes to the writer.
+// The words of a scene as read aloud, pure so device and server voices read the same.
+// Left out: markdown syntax (text kept), images, paragraph command markers, \page breaks
+// and "TODO:" lines.
 
 import { markdownToPlainText } from './markdown.ts';
 import { findTodoLines } from './todo-markers.ts';

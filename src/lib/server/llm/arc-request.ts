@@ -41,18 +41,11 @@ export type ArcRequest = {
 	staleSummaryStories: string[];
 };
 
-// The request an arc refresh would send for each of these characters as
-// things stand, with its fingerprint, in one read. The scenes are the live
-// ones in the universe that mention the character, in reading order, each as
-// its summary (while that is current) or else the passage around its first
-// mention. A character no
-// live scene the Assistant reads mentions has no entry. The length the writer
-// chose shapes the request sent, not the fingerprint, so changing it leaves
-// stored arcs current.
-// canonFor (a story id) asks for that story's per-book arc: the later books of
-// its series are left out, as everywhere the Assistant takes the universe as
-// canon for a book (see laterBookThan). Other series and stories in no series
-// stay in.
+// The request an arc refresh would send for each character now, with its fingerprint:
+// the live scenes that mention them in reading order, each as its current summary or the
+// passage around the first mention. A character no scene mentions has no entry. The
+// chosen length does not enter the fingerprint. canonFor (a story id) leaves out its
+// series' later books (see laterBookThan).
 export async function arcRequests(
 	db: Database,
 	universeId: string,
@@ -206,14 +199,10 @@ function buildArcRequest(
 	};
 }
 
-// A character's universe arc request and, for each book of a series that gets
-// a per-book arc, that book's request, from one read of their scenes. A book
-// gets one when the universe arc reads a later book of its series (see
-// booksBeforeLastRead over the request's storyIds): only then is the universe
-// arc left out of the book's context (arcsInScope), so a universe arc that
-// reads no later book costs no per-book requests. Null when no live scene the Assistant reads
-// mentions them. A book's request is null when none of the scenes canon for
-// it does.
+// A character's universe arc request and, per series book that needs one, that book's,
+// from one read. A book needs one only when the universe arc reads a later book of its
+// series (booksBeforeLastRead), as only then is the universe arc kept out of its context.
+// Null when no scene mentions them; a book's is null when none canon for it does.
 export async function bookArcRequests(
 	db: Database,
 	character: { id: string; name: string; universeId: string },
