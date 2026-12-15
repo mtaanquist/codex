@@ -97,7 +97,8 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 const MAX_NAME_LENGTH = 200;
 const NOT_FOUND = 'That connection profile no longer exists.';
 
-function asObject(raw: unknown): Record<string, unknown> {
+// A stored JSON object, or {} for anything else.
+export function asObject(raw: unknown): Record<string, unknown> {
 	return raw && typeof raw === 'object' && !Array.isArray(raw)
 		? (raw as Record<string, unknown>)
 		: {};

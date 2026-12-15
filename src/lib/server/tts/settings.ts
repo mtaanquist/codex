@@ -3,6 +3,7 @@ import type { Database } from '../auth.ts';
 import { connectionProfiles, users } from '../db/schema.ts';
 import { NOT_CHANGED } from '../llm/config.ts';
 import {
+	asObject,
 	listProfiles,
 	ProfileKeyError,
 	resolveUseProfile,
@@ -56,7 +57,7 @@ type VoicePicks = {
 	format?: string;
 };
 
-export type StoredVoiceConfig = {
+type StoredVoiceConfig = {
 	byProfile: Record<string, VoicePicks>;
 	// The most speech may spend in one calendar month, in USD, across all
 	// listening. Kept apart from the Assistant's spend. Absent means no cap.
@@ -74,12 +75,6 @@ function amount(raw: unknown): number | undefined {
 	return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : undefined;
 }
 
-function asObject(raw: unknown): Record<string, unknown> {
-	return raw && typeof raw === 'object' && !Array.isArray(raw)
-		? (raw as Record<string, unknown>)
-		: {};
-}
-
 function normalisePicks(raw: unknown): VoicePicks {
 	const value = asObject(raw);
 	const voice = asObject(value.voice);
@@ -91,7 +86,7 @@ function normalisePicks(raw: unknown): VoicePicks {
 	};
 }
 
-export function normaliseVoiceConfig(raw: unknown): StoredVoiceConfig {
+function normaliseVoiceConfig(raw: unknown): StoredVoiceConfig {
 	const value = asObject(raw);
 	const cap = amount(value.spendCapUsd);
 	return {
@@ -278,7 +273,7 @@ export type SaveVoiceInput = {
 
 export type SaveVoiceResult = { ok: true } | { ok: false; reason: string; stale?: true };
 
-export const DEVICE_VOICE = 'device';
+const DEVICE_VOICE = 'device';
 
 const CONNECTION_CHANGED =
 	'Not saved, because the voice connection was changed somewhere else, such as in another tab. Check the settings and make your change again.';
@@ -401,7 +396,7 @@ function plural(n: number, word: string): string {
 }
 
 // The probe's findings as sentences for the page.
-export function probeSummary(probe: SpeechProbe): string {
+function probeSummary(probe: SpeechProbe): string {
 	const lines: string[] = [];
 	if (probe.voices === null) {
 		lines.push(

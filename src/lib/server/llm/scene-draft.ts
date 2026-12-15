@@ -5,7 +5,6 @@ import type { Database } from '../auth.ts';
 import { assistantDrafts, scenes, stories } from '../db/schema.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { usableSceneSummary } from '../summary-currency.ts';
-import { cacheWriteRate } from '../../assistant-cost.ts';
 import { spentPhrase } from '../../format.ts';
 import {
 	chapterCapAdvice,
@@ -50,7 +49,7 @@ import {
 import { jobSpendMeter } from './job-spend.ts';
 import type { SpendMeter } from './spend.ts';
 import { buildSceneDraftMessage } from './prompts/scene-draft.ts';
-import { adapterKind } from './providers/presets.ts';
+import { firstReadRate } from './providers/presets.ts';
 import {
 	EndpointReplyError,
 	stoppedByWriter,
@@ -339,10 +338,7 @@ function draftCostUsd(
 	const { config, model } = request;
 	const price = config.modelPricing?.[model];
 	if (!price) return undefined;
-	// Claude bills text it has not seen before above the plain price, to cache it.
-	const firstReadRate =
-		adapterKind(config.provider) === 'anthropic' ? cacheWriteRate(config.cacheTtl) : 1;
-	return promptTokens * firstReadRate * price.prompt + completionTokens * price.completion;
+	return promptTokens * firstReadRate(config) * price.prompt + completionTokens * price.completion;
 }
 
 // Whether sending this request could take the job past the spend cap: what

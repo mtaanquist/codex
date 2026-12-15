@@ -8,8 +8,7 @@ import { storyReadingOrder } from '../series.ts';
 import { chapterShown } from '../chapter-sql.ts';
 import { estimateTokens, PERSONA_TOKENS, tokensForChars } from './context/budgets.ts';
 import { modelContextWindow, pickModel, resolveLlmConfig, roleMaxTokens } from './config.ts';
-import { adapterKind } from './providers/presets.ts';
-import { cacheWriteRate } from '../../assistant-cost.ts';
+import { firstReadRate } from './providers/presets.ts';
 import type { EntityKind } from '../entity-suggestions.ts';
 import { errorFields, logEvent } from '../log.ts';
 import { SpendCapError, type SpendMeter } from './spend.ts';
@@ -320,10 +319,7 @@ export async function enrichTextBudget(db: Database, userId: string, scope: Scop
 		// Claude caches every request, so its text bills at the cache-write rate
 		// (see cacheWriteRate). Each part's excerpts are new; the shared persona
 		// may be read back from the cache instead, so the figure errs high.
-		promptRate:
-			adapterKind(resolved.config.provider) === 'anthropic'
-				? cacheWriteRate(resolved.config.cacheTtl)
-				: 1
+		promptRate: firstReadRate(resolved.config)
 	};
 }
 

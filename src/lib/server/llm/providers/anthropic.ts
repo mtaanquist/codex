@@ -1,6 +1,8 @@
 import {
 	EndpointReplyError,
+	postStream,
 	stoppedByWriter,
+	truncate,
 	withBilledUsage,
 	type ChatMessage,
 	type CompletionRequest,
@@ -263,11 +265,6 @@ function parseStopReason(raw: unknown): FinishReason | undefined {
 	if (raw === 'refusal') return 'refusal';
 	if (raw === 'pause_turn') return 'paused';
 	return 'other';
-}
-
-function truncate(text: string, max = 300): string {
-	const clean = text.replace(/\s+/g, ' ').trim();
-	return clean.length > max ? `${clean.slice(0, max)}...` : clean;
 }
 
 // With caching on, input_tokens is only the uncached remainder; the prompt's
@@ -869,27 +866,15 @@ async function readReply(
 }
 
 export const anthropicProvider: Provider = {
-	async *chatStream(req, conn, http, signal) {
-		let res;
-		try {
-			res = await http(`${base(conn.endpoint)}/v1/messages`, {
-				method: 'POST',
-				headers: headers(conn),
-				body: requestBody(req, true),
-				signal
-			});
-		} catch (err) {
-			yield { type: 'error', message: err instanceof Error ? err.message : 'request failed' };
-			return;
-		}
-		if (res.status < 200 || res.status >= 300) {
-			yield {
-				type: 'error',
-				message: `Endpoint returned ${res.status}: ${truncate(await res.text())}`
-			};
-			return;
-		}
-		yield* parseSse(res.body);
+	chatStream(req, conn, http, signal) {
+		return postStream(
+			http,
+			() => ({
+				url: `${base(conn.endpoint)}/v1/messages`,
+				init: { headers: headers(conn), body: requestBody(req, true), signal }
+			}),
+			parseSse
+		);
 	},
 
 	async respond(req, conn, http, signal) {
