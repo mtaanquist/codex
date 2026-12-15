@@ -111,6 +111,7 @@
 				class="input"
 				type="password"
 				placeholder={chosen?.keyHint ?? ''}
+				required={secretsAvailable && !!chosen?.keyRequired}
 				disabled={!secretsAvailable}
 			/>
 			{#if !secretsAvailable}

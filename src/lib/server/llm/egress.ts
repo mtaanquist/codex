@@ -102,6 +102,9 @@ export async function endpointIsPrivate(endpoint: string): Promise<boolean> {
 	});
 }
 
+// How long the save-time check waits for a host lookup.
+const LOOKUP_LIMIT_MS = 3000;
+
 // Why the guard would refuse a base URL now, in words a writer can act on
 // (see egressAdvice), or null. Checked when a connection is saved, so a
 // refusal shows there rather than on its first request. A name that does not
@@ -120,9 +123,12 @@ export async function endpointRefusal(db: Database, endpoint: string): Promise<s
 		policy.policy === 'allowlist' || isIP(host)
 			? [host]
 			: await new Promise<string[]>((resolve) => {
-					dnsLookup(host, { all: true }, (err, addrs) =>
-						resolve(err || !Array.isArray(addrs) ? [] : addrs.map((a) => a.address))
-					);
+					// A slow lookup counts as none: the request-time guard decides then.
+					const timer = setTimeout(() => resolve([]), LOOKUP_LIMIT_MS);
+					dnsLookup(host, { all: true }, (err, addrs) => {
+						clearTimeout(timer);
+						resolve(err || !Array.isArray(addrs) ? [] : addrs.map((a) => a.address));
+					});
 				});
 	const decision = decideEgress(host, addresses, policy);
 	if (decision.allowed || decision.denial === 'unresolved') return null;

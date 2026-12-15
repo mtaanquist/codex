@@ -1,6 +1,8 @@
 <script lang="ts">
-	import type { SubmitFunction } from '$app/forms';
-	import { goto } from '$app/navigation';
+	import type { ActionResult, SubmitFunction } from '$app/forms';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
@@ -9,6 +11,7 @@
 	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ProfileModel, ProfileType } from '#lib/server/connection-profiles';
+	import type { LeaveState } from '#lib/saved-form.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -42,7 +45,7 @@
 	const listHref = resolve('/account/[[section]]', { section: 'connections' });
 	const profileHref = (id: string) => withQuery(listHref, { connection: id });
 	const selected = $derived(
-		data.connections.find((c) => c.id === page.url.searchParams.get('connection')) ?? null
+		data.connectionDetails.find((c) => c.id === page.url.searchParams.get('connection')) ?? null
 	);
 	const typeInfo = (type: ProfileType) => TYPES.find((t) => t.id === type)!;
 
@@ -79,7 +82,72 @@
 
 	let added = $state<string[]>([]);
 	let newModel = $state('');
+	// The forms with unsaved edits, and the ones on their way.
+	const dirty = new SvelteSet<string>();
+	const busy = new SvelteSet<string>();
+	// The ids the last Discover found, offered until another profile opens.
 	let listed = $state<string[]>([]);
+	// Another profile's page starts clean. On the id, not the object: every
+	// reload of the page data makes a new one.
+	const selectedId = $derived(selected?.id);
+	$effect(() => {
+		void selectedId;
+		untrack(() => {
+			added = [];
+			newModel = '';
+			listed = [];
+			dirty.clear();
+		});
+	});
+
+	export function leaveState(): LeaveState {
+		return {
+			unsaved: dirty.size > 0,
+			saving: ['name', 'key', 'url', 'models'].some((n) => busy.has(n))
+		};
+	}
+
+	// Marks a form edited; the model id box (no name) saves nothing itself.
+	const edited = (name: string) => (event: Event) => {
+		if ((event.target as HTMLInputElement).name) dirty.add(name);
+	};
+
+	// One press at a time per form. A landed press clears the form's edits;
+	// a 409 (the base URL moved elsewhere) reloads and empties the form, so a
+	// key is never posted again for the old server.
+	function press(
+		name: string,
+		opts: {
+			ask?: () => Promise<boolean>;
+			done?: (result: ActionResult) => unknown;
+			reset?: boolean;
+		} = {}
+	): SubmitFunction {
+		return async ({ cancel, formElement }) => {
+			if (busy.has(name)) return cancel();
+			busy.add(name);
+			if (opts.ask && !(await opts.ask())) {
+				busy.delete(name);
+				return cancel();
+			}
+			return async ({ result, update }) => {
+				try {
+					await update({ reset: opts.reset ?? true });
+					if (result.type === 'failure' && result.status === 409) {
+						await invalidateAll();
+						formElement.reset();
+						dirty.delete(name);
+					}
+					if (result.type === 'success') {
+						dirty.delete(name);
+						await opts.done?.(result);
+					}
+				} finally {
+					busy.delete(name);
+				}
+			};
+		};
+	}
 	const rows = $derived(
 		selected
 			? [
@@ -115,60 +183,38 @@
 			'If the new address is on another server, the saved key is cleared. The prices you typed are kept, so check them for the new server.'
 	};
 
-	const confirmMove: SubmitFunction = async ({ cancel }) => {
-		if (
-			!(await askConfirm({
+	const confirmMove = press('url', {
+		ask: () =>
+			askConfirm({
 				title: 'Change the base URL?',
 				body: moveBody[selected!.type],
 				confirmLabel: 'Change base URL'
-			}))
-		)
-			cancel();
-	};
+			})
+	});
 
-	const afterDuplicate: SubmitFunction = () => {
-		return async ({ result, update }) => {
-			await update();
-			if (result.type === 'success' && result.data?.created) {
-				added = [];
-				await goto(profileHref(String(result.data.created)));
-			}
-		};
-	};
+	const afterDuplicate = press('duplicate', {
+		done: (result) =>
+			result.type === 'success' && result.data?.created
+				? goto(profileHref(String(result.data.created)))
+				: undefined
+	});
 
-	const confirmDelete: SubmitFunction = async ({ cancel }) => {
-		if (
-			!(await askConfirm({
+	const confirmDelete = press('delete', {
+		ask: () =>
+			askConfirm({
 				title: `Delete ${selected!.name}?`,
 				body: 'Its key and model settings go with it. This cannot be undone.',
 				confirmLabel: 'Delete connection',
 				danger: true
-			}))
-		) {
-			cancel();
-			return;
+			}),
+		done: () => {
+			// The profile is gone, and its unsaved edits with it.
+			dirty.clear();
+			return goto(listHref);
 		}
-		return async ({ result, update }) => {
-			await update();
-			if (result.type === 'success') await goto(listHref);
-		};
-	};
+	});
 
-	const afterModels: SubmitFunction = () => {
-		return async ({ result, update }) => {
-			await update({ reset: false });
-			if (result.type === 'success') added = [];
-		};
-	};
-
-	const afterDiscover: SubmitFunction = () => {
-		return async ({ result, update }) => {
-			await update();
-			if (result.type === 'success' && Array.isArray(result.data?.listed)) {
-				listed = result.data.listed.map(String);
-			}
-		};
-	};
+	const afterModels = press('models', { reset: false, done: () => (added = []) });
 </script>
 
 <div class="admin-head">
@@ -182,7 +228,7 @@
 
 {#if !selected}
 	{#each TYPES as type (type.id)}
-		{@const own = data.connections.filter((c) => c.type === type.id)}
+		{@const own = data.connectionDetails.filter((c) => c.type === type.id)}
 		<div class="admin-block" id="connections-{type.id}">
 			<div class="admin-block-head">
 				<h2 class="admin-block-title">{type.title}</h2>
@@ -204,7 +250,6 @@
 										{connection.hasKey ? 'Key saved' : 'No key'}
 									</div>
 								</div>
-								<a class="btn btn-ghost btn-sm" href={profileHref(connection.id)}>Manage</a>
 							</div>
 						{/each}
 					</div>
@@ -239,7 +284,12 @@
 					</p>
 				</div>
 
-				<form method="POST" action="?/renameConnection" use:enhance>
+				<form
+					method="POST"
+					action="?/renameConnection"
+					use:enhance={press('name')}
+					oninput={edited('name')}
+				>
 					<input type="hidden" name="id" value={connection.id} />
 					<div class="field">
 						<label for="connection-name">Name</label>
@@ -257,12 +307,21 @@
 							error={message('connection-name')}
 							success={saved('connection-name') ? 'Saved.' : null}
 						/>
-						<button type="submit" class="btn btn-primary">Rename</button>
+						<button type="submit" class="btn btn-primary" aria-disabled={busy.has('name')}>
+							Rename
+						</button>
 					</div>
 				</form>
 
-				<form method="POST" action="?/connectionKey" autocomplete="off" use:enhance>
+				<form
+					method="POST"
+					action="?/connectionKey"
+					autocomplete="off"
+					use:enhance={press('key')}
+					oninput={edited('key')}
+				>
 					<input type="hidden" name="id" value={connection.id} />
+					<input type="hidden" name="shownEndpoint" value={connection.endpoint} />
 					<div class="field">
 						<label for="connection-key">API key</label>
 						<input
@@ -281,13 +340,21 @@
 							error={message('connection-key')}
 							success={saved('connection-key') ? 'Saved.' : null}
 						/>
-						<button type="submit" class="btn btn-primary">Save key</button>
+						<button type="submit" class="btn btn-primary" aria-disabled={busy.has('key')}>
+							Save key
+						</button>
 					</div>
 				</form>
 
 				{#if provider && !provider.baseUrl}
-					<form method="POST" action="?/moveConnection" use:enhance={confirmMove}>
+					<form
+						method="POST"
+						action="?/moveConnection"
+						use:enhance={confirmMove}
+						oninput={edited('url')}
+					>
 						<input type="hidden" name="id" value={connection.id} />
+						<input type="hidden" name="shownEndpoint" value={connection.endpoint} />
 						<div class="field">
 							<label for="connection-url">Base URL</label>
 							<div>
@@ -310,7 +377,9 @@
 								error={saved('connection-url') ? null : message('connection-url')}
 								success={saved('connection-url') ? (message('connection-url') ?? 'Saved.') : null}
 							/>
-							<button type="submit" class="btn btn-primary">Change base URL</button>
+							<button type="submit" class="btn btn-primary" aria-disabled={busy.has('url')}>
+								Change base URL
+							</button>
 						</div>
 					</form>
 				{/if}
@@ -325,7 +394,7 @@
 							: 'Sends one short request to the model, which your provider may charge for.'}
 					</p>
 				</div>
-				<form method="POST" action="?/testConnection" use:enhance>
+				<form method="POST" action="?/testConnection" use:enhance={press('test')}>
 					<input type="hidden" name="id" value={connection.id} />
 					{#if connection.type !== 'narration'}
 						<div class="field">
@@ -352,7 +421,9 @@
 								? String(form.reply)
 								: null}
 						/>
-						<button type="submit" class="btn btn-secondary">Test connection</button>
+						<button type="submit" class="btn btn-secondary" aria-disabled={busy.has('test')}>
+							Test connection
+						</button>
 					</div>
 				</form>
 			</div>
@@ -378,10 +449,25 @@
 					{#each suggestions as id (id)}<option value={id}></option>{/each}
 				</datalist>
 				{#if connection.type === 'assistant'}
-					<form method="POST" action="?/discoverConnectionModels" use:enhance={afterDiscover}>
+					<form
+						method="POST"
+						action="?/discoverConnectionModels"
+						use:enhance={press('discover', {
+							done: (result) => {
+								if (result.type === 'success' && Array.isArray(result.data?.listed))
+									listed = result.data.listed.map(String);
+							}
+						})}
+					>
 						<input type="hidden" name="id" value={connection.id} />
 						<div class="settings-actions start">
-							<button type="submit" class="btn btn-secondary btn-sm">Discover models</button>
+							<button
+								type="submit"
+								class="btn btn-secondary btn-sm"
+								aria-disabled={busy.has('discover')}
+							>
+								Discover models
+							</button>
 							<FormStatus
 								error={message('connection-discover')}
 								success={listed.length > 0
@@ -391,7 +477,13 @@
 						</div>
 					</form>
 				{/if}
-				<form method="POST" action="?/saveConnectionModels" use:enhance={afterModels}>
+				<form
+					method="POST"
+					action="?/saveConnectionModels"
+					use:enhance={afterModels}
+					oninput={edited('models')}
+					onchange={edited('models')}
+				>
 					<input type="hidden" name="id" value={connection.id} />
 					<input type="hidden" name="type" value={connection.type} />
 					{#if rows.length > 0}
@@ -499,7 +591,9 @@
 								error={message('connection-models')}
 								success={saved('connection-models') ? 'Saved.' : null}
 							/>
-							<button type="submit" class="btn btn-primary">Save</button>
+							<button type="submit" class="btn btn-primary" aria-disabled={busy.has('models')}>
+								Save
+							</button>
 						</div>
 					{/if}
 				</form>
@@ -527,7 +621,9 @@
 					</div>
 					<div class="settings-actions">
 						<FormStatus error={message('connection-duplicate')} />
-						<button type="submit" class="btn btn-secondary">Duplicate</button>
+						<button type="submit" class="btn btn-secondary" aria-disabled={busy.has('duplicate')}>
+							Duplicate
+						</button>
 					</div>
 				</form>
 			</div>
@@ -548,7 +644,7 @@
 							<label for="connection-replacement">Use instead</label>
 							<select id="connection-replacement" name="replacement" class="select" required>
 								<option value="" disabled selected>Pick one</option>
-								{#each data.connections.filter((c) => c.type === connection.type && c.id !== connection.id) as other (other.id)}
+								{#each data.connectionDetails.filter((c) => c.type === connection.type && c.id !== connection.id) as other (other.id)}
 									<option value={other.id}>{other.name}</option>
 								{/each}
 								<option value="none">{typeInfo(connection.type).none}</option>
@@ -557,7 +653,9 @@
 					{/if}
 					<div class="settings-actions">
 						<FormStatus error={message('connection-delete')} />
-						<button type="submit" class="btn btn-danger">Delete connection</button>
+						<button type="submit" class="btn btn-danger" aria-disabled={busy.has('delete')}>
+							Delete connection
+						</button>
 					</div>
 				</form>
 			</div>
