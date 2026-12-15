@@ -803,7 +803,7 @@ const ACCOUNT_FIELDS = [
 // names them. Null when nothing for the profile was sent.
 function staleSave(
 	input: SaveAccountInput
-): { rest: SaveAccountInput; refused: (savedSome: boolean) => SaveResult } | null {
+): { rest: SaveAccountInput; answer: (savedSome: boolean) => SaveResult } | null {
 	const notSaved = PROFILE_FIELDS.filter(([key]) => input[key] !== undefined).map(
 		([, label]) => label
 	);
@@ -812,7 +812,7 @@ function staleSave(
 	for (const [key] of PROFILE_FIELDS) delete rest[key];
 	return {
 		rest,
-		refused: (savedSome) => ({
+		answer: (savedSome) => ({
 			ok: false,
 			stale: true,
 			reason: `Your changes to ${notSaved.join(', ')} were not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab.${savedSome ? ' Your other changes were saved.' : ''} Check the settings and make your change again.`
@@ -832,11 +832,13 @@ export async function saveAccountLlmConfig(
 			.where(eq(users.id, userId))
 			.for('no key update');
 		const profileId = row?.profileId ?? null;
-		let refused: ((savedSome: boolean) => SaveResult) | null = null;
+		// The answer to a save shown for another profile, once it is known
+		// whether a stored value changed.
+		let answer: ((savedSome: boolean) => SaveResult) | null = null;
 		if (input.profileId !== undefined && input.profileId !== (profileId ?? '')) {
 			const stale = staleSave(input);
-			if (stale) ({ rest: input, refused } = stale);
-			else refused = (savedSome) => ({ ok: true, elsewhere: { savedSome } });
+			if (stale) ({ rest: input, answer } = stale);
+			else answer = (savedSome) => ({ ok: true, elsewhere: { savedSome } });
 		}
 		const [profile] = profileId
 			? await tx
@@ -867,15 +869,15 @@ export async function saveAccountLlmConfig(
 			stored,
 			pinsDefault ? { ...input, reviewAreaBudget: undefined } : input
 		);
-		if (!refused || !result.ok) return result;
+		if (!answer || !result.ok) return result;
 		// The form posts some boxes as shown, so only a stored change counts.
 		const [after] = await tx
 			.select({ llmConfig: users.llmConfig })
 			.from(users)
 			.where(eq(users.id, userId));
 		const was = normaliseAccount(raw, null);
-		const now = normaliseAccount(asRecord(after?.llmConfig), null);
-		return refused(ACCOUNT_FIELDS.some((key) => was[key] !== now[key]));
+		const now = normaliseAccount(asObject(after?.llmConfig), null);
+		return answer(ACCOUNT_FIELDS.some((key) => was[key] !== now[key]));
 	});
 }
 
