@@ -7,7 +7,6 @@ import {
 	buildSystemMessage,
 	estimateTokens
 } from './context/assemble.ts';
-import { cacheWriteRate } from '../../assistant-cost.ts';
 import {
 	AssistantDisabledError,
 	capCeilingUsage,
@@ -17,7 +16,7 @@ import {
 } from './gateway.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { requestCostUsd } from './spend.ts';
-import { adapterKind } from './providers/presets.ts';
+import { adapterKind, firstReadRate } from './providers/presets.ts';
 import {
 	DEFAULT_SPEND_WARN_USD,
 	modelContextWindow,
@@ -483,12 +482,9 @@ export async function estimateStoryReview(
 	// request are priced as all new text; the further rounds of a scene resend
 	// what is by then cached, and stay at the plain price, so the figure errs
 	// high rather than low.
-	const firstReadRate =
-		adapterKind(resolved.config.provider) === 'anthropic'
-			? cacheWriteRate(resolved.config.cacheTtl)
-			: 1;
+	const firstRate = firstReadRate(resolved.config);
 	const promptUnits =
-		sceneTokens * (multiplier - 1 + firstReadRate) + (surveyTokens + patternTokens) * firstReadRate;
+		sceneTokens * (multiplier - 1 + firstRate) + (surveyTokens + patternTokens) * firstRate;
 	const estCompletionCostUsd = price ? estCompletionTokens * price.completion : undefined;
 	// A queries run's scene passes may search in any universe; its surveys
 	// only in an established one, like every other request.

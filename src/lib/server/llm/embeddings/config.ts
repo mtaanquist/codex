@@ -3,7 +3,12 @@ import type { Database } from '../../auth.ts';
 import { embeddingIndexes, stories } from '../../db/schema.ts';
 import { decryptSecret } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
-import { normaliseProfileModels, profileServer, updateProfile } from '../../connection-profiles.ts';
+import {
+	asObject,
+	normaliseProfileModels,
+	profileServer,
+	updateProfile
+} from '../../connection-profiles.ts';
 import {
 	embeddingPreset,
 	normaliseEmbeddingProviderId,
@@ -70,12 +75,6 @@ export function embeddingsSource(withKey = false): SQL {
 			where cp.id = usr.embeddings_profile_id and cp.user_id = usr.id
 		)
 	)`;
-}
-
-function asObject(raw: unknown): Record<string, unknown> {
-	return raw && typeof raw === 'object' && !Array.isArray(raw)
-		? (raw as Record<string, unknown>)
-		: {};
 }
 
 type Read = {

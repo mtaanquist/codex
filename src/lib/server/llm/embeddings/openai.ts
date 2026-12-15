@@ -1,6 +1,7 @@
 import { baseV1 } from '../providers/openai.ts';
 import {
 	EndpointReplyError,
+	truncate,
 	type Connection,
 	type HttpRequest,
 	type TokenUsage
@@ -41,11 +42,6 @@ export function embeddingsUrl(endpoint: string): string {
 		? trimmed.slice(0, trimmed.length - '/embeddings'.length)
 		: baseV1(trimmed);
 	return `${base}/embeddings`;
-}
-
-function truncate(text: string, max = 300): string {
-	const clean = text.replace(/\s+/g, ' ').trim();
-	return clean.length > max ? `${clean.slice(0, max)}...` : clean;
 }
 
 // OpenAI, Ollama and LM Studio report prompt_tokens; Voyage reports only

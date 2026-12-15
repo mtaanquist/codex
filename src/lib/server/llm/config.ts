@@ -2,6 +2,7 @@ import { and, eq, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { connectionProfiles, stories, universes, users } from '../db/schema.ts';
 import {
+	asObject,
 	normaliseProfileModels,
 	normaliseProfileSettings,
 	resolveUseProfile,
@@ -331,12 +332,6 @@ export function normaliseCapability(raw: unknown): boolean | undefined {
 	return raw === true ? true : raw === false ? false : undefined;
 }
 
-function asRecord(raw: unknown): Record<string, unknown> {
-	return raw && typeof raw === 'object' && !Array.isArray(raw)
-		? (raw as Record<string, unknown>)
-		: {};
-}
-
 // The Assistant profile as the account reads it, without its key.
 // hasKey is left out where nothing reads it (a save's patch, resolveLlmConfig).
 type AccountProfile = Pick<Profile, 'id' | 'provider' | 'endpoint' | 'models' | 'settings'> & {
@@ -347,7 +342,7 @@ function normaliseAccount(
 	raw: Record<string, unknown>,
 	profile: AccountProfile | null
 ): StoredAccountConfig {
-	const picks = profile ? asRecord(asRecord(raw.byProfile)[profile.id]) : {};
+	const picks = profile ? asObject(asObject(raw.byProfile)[profile.id]) : {};
 	const settings = profile?.settings ?? {};
 	const models = profile?.models ?? {};
 	const provider = normaliseProviderId(profile?.provider);
@@ -453,7 +448,7 @@ async function rawAccount(db: Database, userId: string): Promise<Record<string, 
 		.select({ llmConfig: users.llmConfig })
 		.from(users)
 		.where(eq(users.id, userId));
-	return asRecord(row?.llmConfig);
+	return asObject(row?.llmConfig);
 }
 
 export async function accountLlmConfig(db: Database, userId: string): Promise<StoredAccountConfig> {
@@ -510,7 +505,7 @@ async function scopeOverrides(
 			.innerJoin(universes, eq(universes.id, stories.universeId))
 			.where(eq(stories.id, scope.storyId));
 		return {
-			override: normaliseOverride(asRecord(row?.llmConfig)),
+			override: normaliseOverride(asObject(row?.llmConfig)),
 			universe: row?.universeOwner === userId ? normaliseModels(row.universeModels) : {},
 			story: row?.storyOwner === userId ? normaliseModels(row.storyModels) : {}
 		};
@@ -716,34 +711,9 @@ export function roleMaxTokens(config: ResolvedConfig, role: AssistantRole): numb
 export type AccountLlmView = StoredAccountConfig & { configured: boolean };
 
 export async function accountLlmView(db: Database, userId: string): Promise<AccountLlmView> {
+	// The stored config holds no key (only hasKey), so all of it may be shown.
 	const c = await accountLlmConfig(db, userId);
-	return {
-		configured: c.endpoint.length > 0,
-		enabled: c.enabled,
-		assistantName: c.assistantName,
-		persona: c.persona,
-		profileId: c.profileId,
-		provider: c.provider,
-		endpoint: c.endpoint,
-		hasKey: c.hasKey,
-		models: c.models,
-		tuning: c.tuning,
-		extraParams: c.extraParams,
-		webSearch: c.webSearch,
-		toolCallBudget: c.toolCallBudget,
-		reviewAreaBudget: c.reviewAreaBudget,
-		toolProfile: c.toolProfile,
-		supportsStreaming: c.supportsStreaming,
-		supportsTools: c.supportsTools,
-		modelPricing: c.modelPricing,
-		modelPricingManual: c.modelPricingManual,
-		cacheTtl: c.cacheTtl,
-		modelContext: c.modelContext,
-		modelContextManual: c.modelContextManual,
-		modelVision: c.modelVision,
-		spendCapUsd: c.spendCapUsd,
-		spendWarnUsd: c.spendWarnUsd
-	};
+	return { configured: c.endpoint.length > 0, ...c };
 }
 
 // A field left out keeps what is stored when the save is written (the
@@ -854,7 +824,7 @@ export async function saveAccountLlmConfig(
 					.where(eq(connectionProfiles.id, profileId))
 					.for('update')
 			: [];
-		const raw = asRecord(row?.llmConfig);
+		const raw = asObject(row?.llmConfig);
 		// The account form posts the lookups per area box as shown, so the
 		// default it showed is not taken as a choice: an account that never set
 		// one keeps following the default.
@@ -943,10 +913,10 @@ async function writeAccountLlmConfig(
 		value.spendWarnUsd = normaliseUsd(input.spendWarnUsd) ?? null;
 	}
 	if (profileId && Object.keys(picks).length > 0) {
-		const byProfile = asRecord(raw.byProfile);
+		const byProfile = asObject(raw.byProfile);
 		value.byProfile = {
 			...byProfile,
-			[profileId]: { ...asRecord(byProfile[profileId]), ...picks }
+			[profileId]: { ...asObject(byProfile[profileId]), ...picks }
 		};
 	}
 	// A jsonb merge, so any unknown keys (a future config field) survive.

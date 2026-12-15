@@ -1442,6 +1442,27 @@ export async function reviewStoryContinuity(
 			...spentFields(meter)
 		};
 	}
+	const pass = await continuityPass(
+		db,
+		run,
+		meter,
+		{ userId: opts.userId, scope: { storyId: opts.storyId }, scenes: targets, signal: opts.signal },
+		failures,
+		deps
+	);
+	return { scenes: targets.length, ...pass, summariesRefreshed: summaries.refreshed };
+}
+
+// The consistency pass of a continuity review, recorded on its run: the
+// notes, and failures added to those the run had before it.
+async function continuityPass(
+	db: Database,
+	run: RunWriter,
+	meter: SpendMeter,
+	input: { userId: string; scope: ConsistencyScope; scenes: SurveyScene[]; signal?: AbortSignal },
+	failures: ReviewFailure[],
+	deps: GatewayDeps
+): Promise<Omit<ContinuityReviewResult, 'scenes' | 'summariesRefreshed'>> {
 	// The pass re-runs from the start on a continuation or a retry, so the notes
 	// an earlier attempt counted are not added to this one's.
 	run.state.notes = 0;
@@ -1449,17 +1470,7 @@ export async function reviewStoryContinuity(
 	await run.save();
 	let result: ConsistencyPassResult;
 	try {
-		result = await runConsistencyPass(
-			db,
-			{
-				userId: opts.userId,
-				scope: { storyId: opts.storyId },
-				scenes: targets,
-				meter,
-				signal: opts.signal
-			},
-			deps
-		);
+		result = await runConsistencyPass(db, { ...input, meter }, deps);
 	} catch (err) {
 		// The confirm rounds' notes before the stop stay on their scenes.
 		run.state.notes = notesStagedBefore(err);
@@ -1482,13 +1493,11 @@ export async function reviewStoryContinuity(
 	await run.save();
 	await meter.flush();
 	return {
-		scenes: targets.length,
 		notes: result.notes,
 		ran: true,
 		candidates: result.candidates,
 		candidatesCapped: result.capped,
 		failures,
-		summariesRefreshed: summaries.refreshed,
 		...(result.spendCapped ? { capped: true, ...spentFields(meter) } : {})
 	};
 }
@@ -1551,54 +1560,20 @@ export async function reviewUniverseContinuity(
 		await run.save();
 		return { scenes: rows.length, notes: 0, ran: false, failures: [] };
 	}
-
-	run.state.notes = 0;
-	run.state.phase = 'consistency';
-	await run.save();
-	let result: ConsistencyPassResult;
-	try {
-		result = await runConsistencyPass(
-			db,
-			{
-				userId: opts.userId,
-				scope: { universeId: opts.universeId },
-				scenes: rows,
-				meter,
-				signal: opts.signal
-			},
-			deps
-		);
-	} catch (err) {
-		run.state.notes = notesStagedBefore(err);
-		run.state.failed += 1;
-		run.state.failures = [{ message: failureMessage(err) }];
-		run.state.phase = 'done';
-		await run.save();
-		throw err;
-	}
-	const failures: ReviewFailure[] = result.stopped
-		? [{ message: stoppedMessage(result.stopped) }]
-		: [];
-	if (meter.notApplied)
-		failures.push({ message: meter.notAppliedMessage ?? CAP_NOT_APPLIED_MESSAGE });
-	run.state.notes = result.notes;
-	run.state.failures = failures;
-	run.state.phase = 'done';
-	if (result.spendCapped) {
-		run.state.capped = true;
-		Object.assign(run.state, spentFields(meter));
-	}
-	await run.save();
-	await meter.flush();
-	return {
-		scenes: rows.length,
-		notes: result.notes,
-		ran: true,
-		candidates: result.candidates,
-		candidatesCapped: result.capped,
-		failures,
-		...(result.spendCapped ? { capped: true, ...spentFields(meter) } : {})
-	};
+	const pass = await continuityPass(
+		db,
+		run,
+		meter,
+		{
+			userId: opts.userId,
+			scope: { universeId: opts.universeId },
+			scenes: rows,
+			signal: opts.signal
+		},
+		[],
+		deps
+	);
+	return { scenes: rows.length, ...pass };
 }
 
 // How a whole-story or chapter review went: the counts, everything degraded

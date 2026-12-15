@@ -3,6 +3,7 @@ import type { Database } from '../auth.ts';
 import { connectionProfiles, users } from '../db/schema.ts';
 import { NOT_CHANGED } from '../llm/config.ts';
 import {
+	asObject,
 	listProfiles,
 	ProfileKeyError,
 	resolveUseProfile,
@@ -72,12 +73,6 @@ function text(raw: unknown): string {
 
 function amount(raw: unknown): number | undefined {
 	return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : undefined;
-}
-
-function asObject(raw: unknown): Record<string, unknown> {
-	return raw && typeof raw === 'object' && !Array.isArray(raw)
-		? (raw as Record<string, unknown>)
-		: {};
 }
 
 function normalisePicks(raw: unknown): VoicePicks {

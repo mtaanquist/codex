@@ -259,6 +259,37 @@ export type HttpRequestInit = {
 
 export type HttpRequest = (url: string, init: HttpRequestInit) => Promise<HttpResponse>;
 
+// An endpoint's reply body cut to one line short enough for an error message.
+export function truncate(text: string, max = 300): string {
+	const clean = text.replace(/\s+/g, ' ').trim();
+	return clean.length > max ? `${clean.slice(0, max)}...` : clean;
+}
+
+// Posts a streaming request and reads its events with parse; a transport
+// error or a non-2xx reply becomes one error event (see Provider.chatStream).
+export async function* postStream(
+	http: HttpRequest,
+	url: string,
+	init: Omit<HttpRequestInit, 'method'>,
+	parse: (body: AsyncIterable<Uint8Array>) => AsyncIterable<StreamEvent>
+): AsyncGenerator<StreamEvent> {
+	let res;
+	try {
+		res = await http(url, { method: 'POST', ...init });
+	} catch (err) {
+		yield { type: 'error', message: err instanceof Error ? err.message : 'request failed' };
+		return;
+	}
+	if (res.status < 200 || res.status >= 300) {
+		yield {
+			type: 'error',
+			message: `Endpoint returned ${res.status}: ${truncate(await res.text())}`
+		};
+		return;
+	}
+	yield* parse(res.body);
+}
+
 export interface Provider {
 	// Stream a completion as token deltas. Transport errors and non-2xx
 	// responses surface as a single { type: 'error' } event rather than throwing,

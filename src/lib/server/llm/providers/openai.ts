@@ -11,6 +11,7 @@ import type {
 	StreamEvent,
 	TokenUsage
 } from './types.ts';
+import { postStream, truncate } from './types.ts';
 
 // The OpenAI-compatible adapter. It speaks /v1/chat/completions, the de-facto
 // shape Ollama, vLLM, and most hosted APIs (OpenAI, DeepSeek, OpenRouter,
@@ -268,11 +269,6 @@ function parseToolCalls(raw: unknown): ProviderToolCall[] {
 	return calls;
 }
 
-function truncate(text: string, max = 300): string {
-	const clean = text.replace(/\s+/g, ' ').trim();
-	return clean.length > max ? `${clean.slice(0, max)}...` : clean;
-}
-
 const CLOSED_EARLY = 'The connection closed before the reply finished.';
 
 // Parse an OpenAI streaming response: newline-delimited "data: {json}" frames,
@@ -353,27 +349,13 @@ async function* parseSse(body: AsyncIterable<Uint8Array>): AsyncGenerator<Stream
 }
 
 export const openaiProvider: Provider = {
-	async *chatStream(req, conn, http, signal) {
-		let res;
-		try {
-			res = await http(endpointUrl(conn.endpoint), {
-				method: 'POST',
-				headers: headers(conn),
-				body: requestBody(req, true),
-				signal
-			});
-		} catch (err) {
-			yield { type: 'error', message: err instanceof Error ? err.message : 'request failed' };
-			return;
-		}
-		if (res.status < 200 || res.status >= 300) {
-			yield {
-				type: 'error',
-				message: `Endpoint returned ${res.status}: ${truncate(await res.text())}`
-			};
-			return;
-		}
-		yield* parseSse(res.body);
+	chatStream(req, conn, http, signal) {
+		return postStream(
+			http,
+			endpointUrl(conn.endpoint),
+			{ headers: headers(conn), body: requestBody(req, true), signal },
+			parseSse
+		);
 	},
 
 	async respond(req, conn, http, signal) {
