@@ -15,6 +15,7 @@
 		providers,
 		secretsAvailable,
 		use = false,
+		confirmUse,
 		taken = [],
 		oncreated,
 		oncancel
@@ -23,6 +24,8 @@
 		providers: ProfileProvider[];
 		secretsAvailable: boolean;
 		use?: boolean;
+		// Asked before a connection is added in use; false adds nothing.
+		confirmUse?: () => Promise<boolean>;
 		// Names of this type already in use, so the suggested one is free.
 		taken?: string[];
 		oncreated?: (id: string) => void;
@@ -43,10 +46,14 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 
-	const submit: SubmitFunction = ({ cancel }) => {
+	const submit: SubmitFunction = async ({ cancel }) => {
 		if (busy) return cancel();
 		busy = true;
 		error = null;
+		if (use && confirmUse && !(await confirmUse())) {
+			busy = false;
+			return cancel();
+		}
 		return async ({ result, update }) => {
 			busy = false;
 			if (result.type === 'failure') {

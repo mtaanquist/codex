@@ -690,6 +690,8 @@ export type ProfileProvider = {
 	baseUrl: string;
 	keyHint: string;
 	keyRequired: boolean;
+	// An embeddings preset's model, shown as the model box's placeholder.
+	suggestedModel?: string;
 };
 
 export function profileProviders(): Record<ProfileType, ProfileProvider[]> {
@@ -709,7 +711,10 @@ export function profileProviders(): Record<ProfileType, ProfileProvider[]> {
 	};
 	return {
 		assistant: [...PROVIDER_PRESETS.map(preset), custom],
-		embeddings: [...EMBEDDING_PRESETS.map(preset), custom],
+		embeddings: [
+			...EMBEDDING_PRESETS.map((p) => ({ ...preset(p), suggestedModel: p.suggestedModel })),
+			custom
+		],
 		narration: SPEECH_PRESETS.map((p) => ({
 			...preset({ ...p, baseUrl: p.endpoint }),
 			keyRequired: p.keyRequired

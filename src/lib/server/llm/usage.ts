@@ -2,6 +2,7 @@ import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { WEB_SEARCH_FEE_USD, type TokenPrice } from '../../assistant-cost.ts';
 import type { Database } from '../auth.ts';
 import { assistantUsage, connectionProfiles } from '../db/schema.ts';
+import { isForeignKeyViolation } from '../db-errors.ts';
 import { logEvent } from '../log.ts';
 import { pageIndex } from '../paging.ts';
 import type { TokenUsage } from './providers/types.ts';
@@ -63,28 +64,42 @@ function storedPrice(price: TokenPrice, usage?: TokenUsage): TokenPrice {
 export async function recordAssistantUsage(db: Database, entry: UsageEntry): Promise<void> {
 	logEstimateAccuracy(entry);
 	try {
-		await db.insert(assistantUsage).values({
-			userId: entry.userId,
-			storyId: entry.storyId ?? null,
-			role: entry.role,
-			provider: entry.provider ?? null,
-			profileId: entry.profileId ?? null,
-			model: entry.model,
-			promptTokens: entry.usage?.promptTokens ?? null,
-			completionTokens: entry.usage?.completionTokens ?? null,
-			cachedPromptTokens: entry.usage?.cachedPromptTokens ?? null,
-			cacheWriteTokens: entry.usage?.cacheWriteTokens ?? null,
-			cacheWrite1hTokens: entry.usage?.cacheWrite1hTokens ?? null,
-			estimated: entry.usage?.estimated ?? false,
-			webSearchRequests: entry.usage?.webSearchRequests ?? null,
-			price: entry.price ? storedPrice(entry.price, entry.usage) : null
-		});
+		try {
+			await insertUsage(db, entry);
+		} catch (err) {
+			// A profile deleted while the request ran: the paid row is kept without it.
+			if (!entry.profileId || !isForeignKeyViolation(err)) throw err;
+			await insertUsage(db, { ...entry, profileId: undefined });
+		}
 	} catch (err) {
 		logEvent('warn', 'assistant.usage', {
 			userId: entry.userId,
 			error: err instanceof Error ? err.message : 'insert failed'
 		});
 	}
+}
+
+async function insertUsage(db: Database, entry: UsageEntry) {
+	await db.insert(assistantUsage).values({
+		userId: entry.userId,
+		storyId: entry.storyId ?? null,
+		role: entry.role,
+		provider: entry.provider ?? null,
+		// Null when the profile is already gone; one deleted meanwhile fails the
+		// foreign key instead (see recordAssistantUsage).
+		profileId: entry.profileId
+			? sql`(select id from connection_profiles where id = ${entry.profileId})`
+			: null,
+		model: entry.model,
+		promptTokens: entry.usage?.promptTokens ?? null,
+		completionTokens: entry.usage?.completionTokens ?? null,
+		cachedPromptTokens: entry.usage?.cachedPromptTokens ?? null,
+		cacheWriteTokens: entry.usage?.cacheWriteTokens ?? null,
+		cacheWrite1hTokens: entry.usage?.cacheWrite1hTokens ?? null,
+		estimated: entry.usage?.estimated ?? false,
+		webSearchRequests: entry.usage?.webSearchRequests ?? null,
+		price: entry.price ? storedPrice(entry.price, entry.usage) : null
+	});
 }
 
 type UsageRow = {

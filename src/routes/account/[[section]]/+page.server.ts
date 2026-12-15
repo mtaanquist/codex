@@ -53,14 +53,12 @@ import {
 } from '#lib/server/llm/config';
 import { testAccountConnection } from '#lib/server/llm/models';
 import {
-	EMBEDDING_PRESETS,
 	embeddingsSettings,
 	embeddingsView,
 	saveEmbeddingsConfig,
-	testEmbeddings,
-	type SaveEmbeddingsResult
+	testEmbeddings
 } from '#lib/server/llm/embeddings';
-import { normaliseEmbeddingProviderId } from '#lib/server/llm/embeddings/presets';
+import { embeddingsMove } from '#lib/server/llm/embeddings/config';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
 import { PROVIDER_PRESETS } from '#lib/server/llm/providers/presets';
 import { MODEL_GUIDE, ROLE_TIER } from '#lib/server/llm/providers/model-guide';
@@ -291,6 +289,9 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		if (pending) totpSetup = { ...pending, qr: await QRCode.toDataURL(pending.otpauthUri) };
 	}
 	const embeddings = await embeddingsView(db, user.id);
+	const embeddingIndexes = (await embeddingIndexStatus(db, user.id)).filter(
+		(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
+	);
 
 	return {
 		displayName: user.displayName,
@@ -347,9 +348,9 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			docsUrl: p.docsUrl
 		})),
 		embeddings,
-		embeddingProviders: EMBEDDING_PRESETS,
-		// The writer's connection profiles, without keys (Connections section
-		// only, see connectionsData), and what each type can be made with.
+		// The writer's connection profiles, without keys (whole on Connections,
+		// the slim list for the Embeddings picker on Assistant, see
+		// connectionsData), and what each type can be made with.
 		...(await connectionsData(user.id, params.section)),
 		connectionProviders: profileProviders(),
 		// The Voice section: the speech service settings without the key, and
@@ -361,9 +362,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		secretsAvailable: secretsAvailable(),
 		// The search index of each universe. With embeddings off, only the
 		// indexed ones, so their passages can still be deleted.
-		embeddingIndexes: (await embeddingIndexStatus(db, user.id)).filter(
-			(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
-		),
+		embeddingIndexes,
 		// Which model to suggest for each role, on every provider.
 		modelGuide: { tiers: ROLE_TIER, providers: MODEL_GUIDE },
 		personas: PERSONAS.map((p) => ({ id: p.id, label: p.label, description: p.description })),
@@ -562,80 +561,67 @@ function shownAssistantProfile(data: FormData) {
 	return { profileId: data.has('shownProfile') ? formText(data, 'shownProfile') : undefined };
 }
 
-function shownEmbeddingsConnection(data: FormData) {
-	return {
-		shownProvider: data.has('embeddingsShownProvider')
-			? normaliseEmbeddingProviderId(data.get('embeddingsShownProvider'))
-			: undefined,
-		shownEndpoint: data.has('embeddingsShownEndpoint')
-			? formText(data, 'embeddingsShownEndpoint')
-			: undefined
-	};
-}
-
-// What a change of connection may clear: the comma list the page counted
-// when it asked first (see SaveAccountInput.mayClear). Absent skips the check.
-function mayClear<T extends string>(data: FormData, kinds: readonly T[]): T[] | undefined {
-	if (!data.has('mayClear')) return undefined;
-	return formText(data, 'mayClear')
-		.split(',')
-		.filter((kind): kind is T => (kinds as readonly string[]).includes(kind));
-}
-
-// What a change of embeddings model or server stopped or left out of date.
-async function embeddingsNotices(userId: string, result: SaveEmbeddingsResult & { ok: true }) {
-	// A run under the old model or server, or with embeddings no longer ready
-	// (turned off, or the base URL emptied), would only stop at its next request.
-	const { ready } = await embeddingsSettings(db, userId);
-	const stopped = result.moved || !ready ? await cancelEmbeddingsJobs(userId) : 0;
+// Runs a change that may move what embeddings run on (the model, the
+// profile in use, that profile's server), stops index runs under the old
+// model or server, and says what it stopped or left out of date. Only a
+// change to an Embeddings connection can (embeddings false runs it alone).
+async function embeddingsChange<T extends { ok: boolean }>(
+	userId: string,
+	embeddings: boolean,
+	change: () => Promise<T>
+): Promise<{ result: T; notice?: string }> {
+	if (!embeddings) return { result: await change() };
+	// shortcut: before and after are read outside the users row lock, so a save
+	// landing in between can skew the notice (runs still stop on their own
+	// check of model and server); read them under the change's lock if that matters.
+	const before = await embeddingsSettings(db, userId);
+	const result = await change();
+	if (!result.ok) return { result };
+	const after = await embeddingsSettings(db, userId);
+	const move = await embeddingsMove(db, userId, before, after);
+	// A run would only stop at its next request. Any switch stops it, as the
+	// page's question says.
+	const stopped =
+		move.moved || move.switched || (before.ready && !after.ready)
+			? await cancelEmbeddingsJobs(userId)
+			: 0;
 	const notices = [
-		result.modelCleared
-			? 'The model name was cleared because the provider changed. Enter the model the new provider serves.'
+		move.indexStale
+			? 'Your search index was made with another model or server. Index your universes again to search them by meaning. That takes a while and, on a paid service, costs money.'
 			: '',
-		result.priceCleared
-			? 'The price you typed was cleared because the model or the server changed. Enter the new price, or the spend cap cannot be applied.'
-			: '',
-		result.indexStale
-			? 'Your search index was made with the previous model or server. Index your universes again to search them by meaning.'
-			: '',
+		move.indexCurrent ? 'Your search index is current.' : '',
 		// Not ready says more than a move: the new model or server cannot run yet.
-		stopped > 0 && ready
-			? 'Indexing that was running has stopped. Index your universes again under Search index to use the new model or server.'
+		stopped > 0 && after.ready
+			? 'Indexing that was running has stopped. Index your universes again under Search index to finish.'
 			: '',
-		stopped > 0 && !ready
-			? 'Indexing that was running has stopped, because embeddings are now turned off or not fully set up. To keep searching by meaning, finish the settings above and index your universes again under Search index.'
+		stopped > 0 && !after.ready
+			? 'Indexing that was running has stopped, because embeddings are now turned off or not fully set up. To keep searching by meaning, finish the settings and index your universes again under Search index.'
 			: ''
 	].filter(Boolean);
-	return notices.length > 0 ? notices.join(' ') : undefined;
+	return { result, ...(notices.length > 0 ? { notice: notices.join(' ') } : {}) };
 }
 
-// Save the Embeddings form. Its Test connection submits the same form, so the
-// test runs against what is on screen.
+async function isEmbeddings(userId: string, id: string) {
+	return (await listProfiles(db, userId, 'embeddings')).some((p) => p.id === id);
+}
+
+// Save the Embeddings form. Its Test submits the same form, so the test runs
+// against what is on screen.
 async function saveEmbeddingsForm(userId: string, data: FormData) {
-	const priceRaw = data.has('embeddingsPrice')
-		? formText(data, 'embeddingsPrice').trim()
-		: undefined;
-	const price = priceRaw === undefined ? undefined : priceRaw ? Number(priceRaw) : null;
-	if (typeof price === 'number' && (!Number.isFinite(price) || price < 0)) {
-		return fail(400, {
-			scope: 'embeddings',
-			message: 'Enter the price in dollars per million tokens, or leave it blank.'
-		});
-	}
-	const result = await saveEmbeddingsConfig(db, userId, {
-		enabled: checkboxField(data, 'embeddingsEnabled'),
-		autoIndex: checkboxField(data, 'embeddingsAutoIndex'),
-		apiKey: formText(data, 'embeddingsApiKey'),
-		model: data.has('embeddingsModel') ? formText(data, 'embeddingsModel') : undefined,
-		pricePerToken:
-			price === undefined ? undefined : price === null ? null : price / TOKENS_PER_MILLION,
-		// As on the Endpoint form.
-		...shownEmbeddingsConnection(data)
-	});
+	const { result, notice } = await embeddingsChange(userId, true, () =>
+		saveEmbeddingsConfig(db, userId, {
+			enabled: checkboxField(data, 'embeddingsEnabled'),
+			autoIndex: checkboxField(data, 'embeddingsAutoIndex'),
+			model: data.has('embeddingsModel') ? formText(data, 'embeddingsModel') : undefined,
+			shownProfileId: data.has('embeddingsShownProfile')
+				? formText(data, 'embeddingsShownProfile')
+				: undefined
+		})
+	);
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
 	}
-	return { notice: await embeddingsNotices(userId, result) };
+	return { notice };
 }
 
 // Save the Voice form; null when it saved. Only the posted fields are
@@ -746,28 +732,35 @@ export const actions: Actions = {
 	createConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const type = profileType(data);
-		const result = await createProfile(db, locals.user!.id, {
-			type,
-			provider: formText(data, 'provider'),
-			name: formText(data, 'name'),
-			endpoint: formText(data, 'endpoint'),
-			apiKey: formText(data, 'apiKey'),
-			use: data.get('use') === '1'
-		});
+		const userId = locals.user!.id;
+		// Added in use, an Embeddings connection switches embeddings to it.
+		const { result, notice } = await embeddingsChange(userId, type === 'embeddings', () =>
+			createProfile(db, userId, {
+				type,
+				provider: formText(data, 'provider'),
+				name: formText(data, 'name'),
+				endpoint: formText(data, 'endpoint'),
+				apiKey: formText(data, 'apiKey'),
+				use: data.get('use') === '1'
+			})
+		);
 		if (!result.ok) return fail(400, { scope: 'connection-create', type, message: result.reason });
-		return { scope: 'connection-create', type, created: result.id };
+		return {
+			scope: 'connection-create',
+			type,
+			created: result.id,
+			...(notice ? { message: notice } : {})
+		};
 	},
 	useConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const type = profileType(data);
-		const result = await setUseProfile(
-			db,
-			locals.user!.id,
-			type,
-			formText(data, 'profileId') || null
+		const userId = locals.user!.id;
+		const { result, notice } = await embeddingsChange(userId, type === 'embeddings', () =>
+			setUseProfile(db, userId, type, formText(data, 'profileId') || null)
 		);
 		if (!result.ok) return fail(400, { scope: 'connection-use', type, message: result.reason });
-		return { scope: 'connection-use', type, saved: true };
+		return { scope: 'connection-use', type, saved: true, ...(notice ? { message: notice } : {}) };
 	},
 	renameConnection: async ({ request, locals }) => {
 		const data = await request.formData();
@@ -794,24 +787,27 @@ export const actions: Actions = {
 	// Asked first on the page: the key goes when the server changes.
 	moveConnection: async ({ request, locals }) => {
 		const data = await request.formData();
-		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
-			endpoint: formText(data, 'endpoint'),
-			// Strict on purpose, as for the key.
-			shownEndpoint: formText(data, 'shownEndpoint')
-		});
+		const userId = locals.user!.id;
+		const id = formText(data, 'id');
+		const { result, notice } = await embeddingsChange(userId, await isEmbeddings(userId, id), () =>
+			updateProfile(db, userId, id, {
+				endpoint: formText(data, 'endpoint'),
+				// Strict on purpose, as for the key.
+				shownEndpoint: formText(data, 'shownEndpoint')
+			})
+		);
 		if (!result.ok) {
 			return fail(result.stale ? 409 : 400, { scope: 'connection-url', message: result.reason });
 		}
-		return {
-			scope: 'connection-url',
-			saved: true,
-			...(result.keyDropped
-				? {
-						message:
-							'Saved. The key was cleared because the server changed. Enter the key for the new server.'
-					}
-				: {})
-		};
+		const message = [
+			result.keyDropped
+				? 'Saved. The key was cleared because the server changed. Enter the key for the new server.'
+				: '',
+			notice ?? ''
+		]
+			.filter(Boolean)
+			.join(' ');
+		return { scope: 'connection-url', saved: true, ...(message ? { message } : {}) };
 	},
 	duplicateConnection: async ({ request, locals }) => {
 		const data = await request.formData();
@@ -826,9 +822,15 @@ export const actions: Actions = {
 		// Sent only for a connection in use: another one, or 'none'.
 		const picked = formText(data, 'replacement');
 		const replacement = picked === 'none' ? null : picked || undefined;
-		const result = await deleteProfile(db, locals.user!.id, formText(data, 'id'), replacement);
+		const userId = locals.user!.id;
+		// Deleting the one in use switches embeddings to the replacement; the
+		// list the page goes back to shows its notice under the Embeddings picker.
+		const id = formText(data, 'id');
+		const { result, notice } = await embeddingsChange(userId, await isEmbeddings(userId, id), () =>
+			deleteProfile(db, userId, id, replacement)
+		);
 		if (!result.ok) return fail(400, { scope: 'connection-delete', message: result.reason });
-		return { scope: 'connection-delete', deleted: true };
+		return { scope: 'connection-delete', deleted: true, ...(notice ? { notice } : {}) };
 	},
 	testConnection: async ({ request, locals }) => {
 		const data = await request.formData();
@@ -1124,23 +1126,6 @@ export const actions: Actions = {
 		const saved = await saveEmbeddingsForm(locals.user!.id, await request.formData());
 		if (!('notice' in saved)) return saved;
 		return { scope: 'embeddings', saved: true, ...(saved.notice ? { message: saved.notice } : {}) };
-	},
-	// A change of embeddings provider or base URL, on its own.
-	switchEmbeddingsConnection: async ({ request, locals }) => {
-		const data = await request.formData();
-		const userId = locals.user!.id;
-		const result = await saveEmbeddingsConfig(db, userId, {
-			provider: normaliseEmbeddingProviderId(data.get('embeddingsProvider')),
-			endpoint: formText(data, 'embeddingsEndpoint'),
-			...shownEmbeddingsConnection(data),
-			mayClear: mayClear(data, ['model', 'price'] as const),
-			signal: request.signal
-		});
-		if (!result.ok) {
-			return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
-		}
-		const notice = await embeddingsNotices(userId, result);
-		return { scope: 'embeddings', saved: true, ...(notice ? { message: notice } : {}) };
 	},
 	testEmbeddings: async ({ request, locals }) => {
 		const saved = await saveEmbeddingsForm(locals.user!.id, await request.formData());

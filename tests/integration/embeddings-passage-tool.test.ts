@@ -38,6 +38,8 @@ const { saveStoryLlmOverride } = await import('#lib/server/llm/config');
 const { saveEmbeddingsConfig, EmbeddingsKeyError } =
 	await import('#lib/server/llm/embeddings/config');
 const { encryptSecret } = await import('#lib/server/crypto');
+const { setUseProfile, useProfile } = await import('#lib/server/connection-profiles');
+const { seedEmbeddings } = await import('./seed');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
 	await import('#lib/server/llm/embeddings/scene-index');
 const { completeDetailed } = await import('#lib/server/llm/gateway');
@@ -121,12 +123,8 @@ async function makeWriter(name: string): Promise<Writer> {
 		models: { chat: 'chat-model' },
 		toolCallBudget: 8
 	});
-	await saveEmbeddingsConfig(db, userId, {
-		enabled: true,
-		provider: 'custom',
+	await seedEmbeddings(db, userId, {
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
-		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});
 	const universe = async (title: string) =>
@@ -263,14 +261,7 @@ describe('search_passages in the Assistant', () => {
 
 	it('is not offered once the index is on another model', async () => {
 		await indexMain(alice);
-		await saveEmbeddingsConfig(db, alice.userId, {
-			enabled: true,
-			provider: 'custom',
-			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
-			model: 'other-embed',
-			pricePerToken: 0.000001
-		});
+		await saveEmbeddingsConfig(db, alice.userId, { model: 'other-embed' });
 		const run = scripted(null);
 		await askAssistant(alice, run.provider);
 		expect(run.offered[0]).not.toContain('search_passages');
@@ -278,31 +269,19 @@ describe('search_passages in the Assistant', () => {
 
 	it('is not offered once the index is on another server, and is again back on it (#1917)', async () => {
 		await indexMain(alice);
-		const serve = (endpoint: string) =>
-			saveEmbeddingsConfig(db, alice.userId, {
-				enabled: true,
-				provider: 'custom',
-				endpoint,
-				apiKey: '',
-				model: 'fake-embed',
-				pricePerToken: 0.000001
-			});
-		await serve('http://elsewhere.test/v1');
+		const first = (await useProfile(db, alice.userId, 'embeddings'))!.id;
+		await seedEmbeddings(db, alice.userId, { endpoint: 'http://elsewhere.test/v1' });
 		expect(await passageSearchReady(db, alice.userId, alice.universeId)).toBe(false);
-		await serve('http://embeddings.test/v1');
+		await setUseProfile(db, alice.userId, 'embeddings', first);
+		expect(await passageSearchReady(db, alice.userId, alice.universeId)).toBe(true);
+		// The index is the server's and model's, not the profile's.
+		await seedEmbeddings(db, alice.userId, { endpoint: 'http://embeddings.test/v1/' });
 		expect(await passageSearchReady(db, alice.userId, alice.universeId)).toBe(true);
 	});
 
 	it('is not offered while embeddings are off', async () => {
 		await indexMain(alice);
-		await saveEmbeddingsConfig(db, alice.userId, {
-			enabled: false,
-			provider: 'custom',
-			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
-			model: 'fake-embed',
-			pricePerToken: 0.000001
-		});
+		await saveEmbeddingsConfig(db, alice.userId, { enabled: false });
 		const run = scripted(null);
 		await askAssistant(alice, run.provider);
 		expect(run.offered[0]).not.toContain('search_passages');
@@ -417,7 +396,7 @@ describe('search_passages in the Assistant', () => {
 		const sealed = encryptSecret('sk-embed');
 		process.env.APP_SECRET = secret;
 		await pool.query(
-			`update users set llm_config = jsonb_set(llm_config, '{embeddings,apiKeyEnc}', to_jsonb($1::text)) where id = $2`,
+			`update connection_profiles set api_key_enc = $1 where user_id = $2 and type = 'embeddings'`,
 			[sealed, alice.userId]
 		);
 		const outcome = await dispatchToolCall(
@@ -786,14 +765,7 @@ describe('search_passages on the MCP endpoint', () => {
 	it('does not resend to the old server once the writer moves while the query waits (#1985)', async () => {
 		await indexMain(alice);
 		const busy = busyMeanwhile(() =>
-			saveEmbeddingsConfig(db, alice.userId, {
-				enabled: true,
-				provider: 'custom',
-				endpoint: 'http://other-embeddings.test/v1',
-				apiKey: '',
-				model: 'fake-embed',
-				pricePerToken: 0.000001
-			})
+			seedEmbeddings(db, alice.userId, { endpoint: 'http://other-embeddings.test/v1' })
 		);
 		const result = await callMcpTool(
 			db,
