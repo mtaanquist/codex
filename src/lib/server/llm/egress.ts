@@ -102,6 +102,39 @@ export async function endpointIsPrivate(endpoint: string): Promise<boolean> {
 	});
 }
 
+// How long the save-time check waits for a host lookup.
+const LOOKUP_LIMIT_MS = 3000;
+
+// Why the guard would refuse a base URL now, in words a writer can act on
+// (see egressAdvice), or null. Checked when a connection is saved, so a
+// refusal shows there rather than on its first request. A name that does not
+// resolve is left to the guard at request time, which checks every request
+// again anyway.
+export async function endpointRefusal(db: Database, endpoint: string): Promise<string | null> {
+	const policy = await egressPolicy(db);
+	let host: string;
+	try {
+		host = normaliseHost(new URL(endpoint).hostname);
+	} catch {
+		return null;
+	}
+	if (policy.policy === 'open' || !host) return null;
+	const addresses =
+		policy.policy === 'allowlist' || isIP(host)
+			? [host]
+			: await new Promise<string[]>((resolve) => {
+					// A slow lookup counts as none: the request-time guard decides then.
+					const timer = setTimeout(() => resolve([]), LOOKUP_LIMIT_MS);
+					dnsLookup(host, { all: true }, (err, addrs) => {
+						clearTimeout(timer);
+						resolve(err || !Array.isArray(addrs) ? [] : addrs.map((a) => a.address));
+					});
+				});
+	const decision = decideEgress(host, addresses, policy);
+	if (decision.allowed || decision.denial === 'unresolved') return null;
+	return egressAdvice(new EgressDeniedError(decision.reason, decision.denial), policy, endpoint);
+}
+
 export type AddressClass =
 	'public' | 'loopback' | 'private' | 'link-local' | 'unique-local' | 'invalid';
 

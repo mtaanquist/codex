@@ -159,6 +159,19 @@ import {
 } from '#lib/server/tts/settings';
 import { speechSpendThisMonth } from '#lib/server/tts/usage';
 import { normaliseSpeechProviderId, SPEECH_PRESETS } from '#lib/server/tts/presets';
+import {
+	createProfile,
+	deleteProfile,
+	duplicateProfile,
+	listProfiles,
+	PROFILE_TYPES,
+	profileProviders,
+	setUseProfile,
+	updateProfile,
+	type ProfileModels,
+	type ProfileType
+} from '#lib/server/connection-profiles';
+import { discoverProfileModels, testProfile } from '#lib/server/connection-profile-checks';
 
 const NEEDS_PASSWORD_TO_DISCONNECT = 'Set a password first, then you can disconnect this.';
 
@@ -251,6 +264,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			'notifications',
 			'pagesetup',
 			'assistant',
+			'connections',
 			'voice',
 			'invites',
 			'apps',
@@ -358,6 +372,10 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		})),
 		embeddings,
 		embeddingProviders: EMBEDDING_PRESETS,
+		// The writer's connection profiles, without keys (Connections section
+		// only, see connectionsData), and what each type can be made with.
+		...(await connectionsData(user.id, params.section === 'connections')),
+		connectionProviders: profileProviders(),
 		// The Voice section: the speech service settings without the key, and
 		// the services on offer.
 		voice: await voiceView(db, user.id),
@@ -694,7 +712,208 @@ async function saveVoiceForm(userId: string, data: FormData) {
 	return null;
 }
 
+// Only the Connections section reads profiles yet; lanes 3-5 load the slim
+// list for the picker on their own sections.
+async function connectionsData(userId: string, whole: boolean) {
+	const views = whole ? await listProfiles(db, userId) : [];
+	return {
+		connections: views.map(({ id, type, name, inUse }) => ({ id, type, name, inUse })),
+		connectionDetails: views
+	};
+}
+
+// The connection type a form names; anything else is refused by the module.
+function profileType(data: FormData): ProfileType {
+	return formText(data, 'type') as ProfileType;
+}
+
+// An amount the writer typed: blank is none, anything else must be a
+// non-negative number.
+function amountField(data: FormData, name: string): number | undefined | 'invalid' {
+	const raw = formText(data, name).trim();
+	if (!raw) return undefined;
+	const value = Number(raw);
+	return Number.isFinite(value) && value >= 0 ? value : 'invalid';
+}
+
+// The per-model settings a Connections page Models form posts, for the
+// models it lists (`model`, repeated), laid over what is stored. A model's
+// entry from discovery stays; what the writer typed is replaced as posted.
+function postedModels(
+	type: ProfileType,
+	data: FormData,
+	stored: ProfileModels
+): ProfileModels | string {
+	// No prototype, so a model id such as __proto__ is just a key.
+	const models: ProfileModels = Object.assign(Object.create(null), stored);
+	for (const model of data.getAll('model').map(String)) {
+		if (!model.trim()) continue;
+		const entry = { ...models[model] };
+		if (type === 'assistant') {
+			const prompt = amountField(data, `price-in-${model}`);
+			const completion = amountField(data, `price-out-${model}`);
+			const context = amountField(data, `context-${model}`);
+			if (prompt === 'invalid' || completion === 'invalid' || context === 'invalid') {
+				return `Enter amounts for ${model} as numbers, or leave them empty.`;
+			}
+			if ((prompt === undefined) !== (completion === undefined)) {
+				return `Enter both prices for ${model}, or leave both empty.`;
+			}
+			if (prompt === undefined || completion === undefined) delete entry.priceManual;
+			else
+				entry.priceManual = {
+					prompt: prompt / TOKENS_PER_MILLION,
+					completion: completion / TOKENS_PER_MILLION
+				};
+			if (context === undefined) delete entry.contextManual;
+			else entry.contextManual = context;
+			if (data.get(`vision-${model}`) === 'on') entry.vision = true;
+			else delete entry.vision;
+		} else {
+			const price = amountField(data, `price-${model}`);
+			if (price === 'invalid')
+				return `Enter the price for ${model} as a number, or leave it empty.`;
+			const key = type === 'embeddings' ? 'pricePerToken' : 'pricePer1kCharsUsd';
+			if (price === undefined) delete entry[key];
+			else entry[key] = type === 'embeddings' ? price / TOKENS_PER_MILLION : price;
+		}
+		models[model] = entry;
+	}
+	return models;
+}
+
 export const actions: Actions = {
+	// Connections (connection profiles). The key is never sent back; every
+	// change answers with a scope the page shows its message under.
+	createConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const type = profileType(data);
+		const result = await createProfile(db, locals.user!.id, {
+			type,
+			provider: formText(data, 'provider'),
+			name: formText(data, 'name'),
+			endpoint: formText(data, 'endpoint'),
+			apiKey: formText(data, 'apiKey'),
+			use: data.get('use') === '1'
+		});
+		if (!result.ok) return fail(400, { scope: 'connection-create', type, message: result.reason });
+		return { scope: 'connection-create', type, created: result.id };
+	},
+	useConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const type = profileType(data);
+		const result = await setUseProfile(
+			db,
+			locals.user!.id,
+			type,
+			formText(data, 'profileId') || null
+		);
+		if (!result.ok) return fail(400, { scope: 'connection-use', type, message: result.reason });
+		return { scope: 'connection-use', type, saved: true };
+	},
+	renameConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			name: formText(data, 'name')
+		});
+		if (!result.ok) return fail(400, { scope: 'connection-name', message: result.reason });
+		return { scope: 'connection-name', saved: true };
+	},
+	connectionKey: async ({ request, locals }) => {
+		const data = await request.formData();
+		const apiKey = formText(data, 'apiKey');
+		if (!apiKey.trim()) return fail(400, { scope: 'connection-key', message: 'Enter the key.' });
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			apiKey,
+			// Strict on purpose: a post without the base URL it was typed for is stale.
+			shownEndpoint: formText(data, 'shownEndpoint')
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-key', message: result.reason });
+		}
+		return { scope: 'connection-key', saved: true };
+	},
+	// Asked first on the page: the key goes when the server changes.
+	moveConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			endpoint: formText(data, 'endpoint'),
+			// Strict on purpose, as for the key.
+			shownEndpoint: formText(data, 'shownEndpoint')
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-url', message: result.reason });
+		}
+		return {
+			scope: 'connection-url',
+			saved: true,
+			...(result.keyDropped
+				? {
+						message:
+							'Saved. The key was cleared because the server changed. Enter the key for the new server.'
+					}
+				: {})
+		};
+	},
+	duplicateConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await duplicateProfile(db, locals.user!.id, formText(data, 'id'), {
+			name: formText(data, 'name')
+		});
+		if (!result.ok) return fail(400, { scope: 'connection-duplicate', message: result.reason });
+		return { scope: 'connection-duplicate', created: result.id };
+	},
+	deleteConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		// Sent only for a connection in use: another one, or 'none'.
+		const picked = formText(data, 'replacement');
+		const replacement = picked === 'none' ? null : picked || undefined;
+		const result = await deleteProfile(db, locals.user!.id, formText(data, 'id'), replacement);
+		if (!result.ok) return fail(400, { scope: 'connection-delete', message: result.reason });
+		return { scope: 'connection-delete', deleted: true };
+	},
+	testConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await testProfile(
+			db,
+			locals.user!.id,
+			formText(data, 'id'),
+			formText(data, 'model')
+		);
+		// Not a fail(): an embeddings test may have stored a vector size.
+		return result.ok
+			? { scope: 'connection-test', reply: result.message }
+			: { scope: 'connection-test', message: result.reason };
+	},
+	discoverConnectionModels: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await discoverProfileModels(db, locals.user!.id, formText(data, 'id'));
+		if (!result.ok) return fail(400, { scope: 'connection-discover', message: result.reason });
+		return { scope: 'connection-discover', listed: result.models.map((model) => model.id) };
+	},
+	saveConnectionModels: async ({ request, locals }) => {
+		const data = await request.formData();
+		const type = profileType(data);
+		if (!PROFILE_TYPES.includes(type)) error(400, 'Bad request');
+		let refused: string | null = null;
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			patch: (stored) => {
+				if (stored.type !== type) {
+					refused = 'The page was out of date. Try again.';
+					return {};
+				}
+				const models = postedModels(type, data, stored.models);
+				if (typeof models === 'string') {
+					refused = models;
+					return {};
+				}
+				return { models };
+			}
+		});
+		const message = result.ok ? refused : result.reason;
+		if (message) return fail(400, { scope: 'connection-models', message });
+		return { scope: 'connection-models', saved: true };
+	},
 	requestExport: async ({ locals }) => {
 		if (!exportLimit(locals.user!.id).allowed) {
 			return fail(429, {

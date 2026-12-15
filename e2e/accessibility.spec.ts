@@ -151,6 +151,7 @@ const signedIn = () => [
 	['account', '/account'],
 	['account activity', '/account/activity'],
 	['connected apps', '/account/apps'],
+	['connections', '/account/connections'],
 	['universe suggestions', suggestionsPath],
 	['connect an app', consentPath],
 	['help article', '/docs/editor'],
