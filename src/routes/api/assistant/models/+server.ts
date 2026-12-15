@@ -35,6 +35,8 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	for (const model of Object.values(config.models)) if (model) ids.add(model);
 	return Response.json({
 		models: [...ids].sort((a, b) => a.localeCompare(b)),
-		complete: listed.ok
+		complete: listed.ok,
+		// The profile this list is for, sent back with a pick from it (#2583).
+		profileId: config.profileId ?? null
 	});
 };

@@ -26,6 +26,8 @@ import {
 } from '#lib/server/llm/context/assemble';
 import {
 	appendChat,
+	CHAT_PROFILE_CHANGED,
+	chatModelState,
 	dropChatIfEmpty,
 	getChat,
 	mergeAdjacentTurns,
@@ -106,6 +108,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		newChatId?: unknown;
 		messages?: unknown;
 		settings?: unknown;
+		profileId?: unknown;
 	}>(request, locals);
 	let settings = readChatSettings(payload.settings);
 	const sceneId = typeof payload.sceneId === 'string' ? payload.sceneId : undefined;
@@ -157,7 +160,19 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		// without one, or with anything else, runs on the stored choice.
 		const raw = payload.settings;
 		if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-			await setChatSettings(db, userId, chatId, settings);
+			// The profile the chip's model list came from; absent skips the check.
+			const profileId =
+				typeof payload.profileId === 'string' || payload.profileId === null
+					? payload.profileId
+					: undefined;
+			if (!(await setChatSettings(db, userId, chatId, settings, profileId))) {
+				if (chat.created) await dropChatIfEmpty(db, chatId).catch(() => {});
+				const current = await chatModelState(db, userId, scope);
+				return Response.json(
+					{ message: CHAT_PROFILE_CHANGED, ...current },
+					{ status: 409, headers: { [CHAT_STORED_HEADER]: '0' } }
+				);
+			}
 		} else settings = (await getChat(db, userId, chatId))?.settings ?? {};
 
 		// Every budget scales with the context window of the model this chat runs on.
