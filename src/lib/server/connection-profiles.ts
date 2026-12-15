@@ -114,7 +114,8 @@ function amounts(raw: Record<string, unknown>): Record<string, number> {
 }
 
 export function normaliseProfileModels(type: ProfileType, raw: unknown): ProfileModels {
-	const entries = Object.entries(asObject(raw));
+	// SvelteKit cannot send a __proto__ key to the page, so that id is dropped.
+	const entries = Object.entries(asObject(raw)).filter(([id]) => id !== '__proto__');
 	const field = (key: keyof ProfileModel) =>
 		Object.fromEntries(entries.map(([id, model]) => [id, asObject(model)[key]]));
 	const parts: Record<string, Record<string, unknown> | undefined> =
@@ -132,11 +133,14 @@ export function normaliseProfileModels(type: ProfileType, raw: unknown): Profile
 						dimensions: normaliseContext(field('dimensions'))
 					}
 				: { pricePer1kCharsUsd: amounts(field('pricePer1kCharsUsd')) };
-	const out: Record<string, Record<string, unknown>> = {};
+	// No prototype while built: out[id] ??= {} must not find constructor.
+	const out: Record<string, Record<string, unknown>> = Object.create(null);
 	for (const [key, map] of Object.entries(parts)) {
 		for (const [id, value] of Object.entries(map ?? {})) (out[id] ??= {})[key] = value;
 	}
-	return out as ProfileModels;
+	// Spread back to a plain object (Drizzle reads a value's prototype); spread
+	// defines keys, so __proto__ stays a key.
+	return { ...out } as ProfileModels;
 }
 
 export function normaliseProfileSettings(type: ProfileType, raw: unknown): ProfileSettings {
@@ -193,7 +197,7 @@ function toProfile(row: Row): Profile {
 
 // What the server said about its models goes with the server.
 function withoutDiscovered(models: ProfileModels): ProfileModels {
-	const out: ProfileModels = {};
+	const out: ProfileModels = Object.create(null);
 	for (const [id, model] of Object.entries(models)) {
 		const rest = { ...model };
 		delete rest.price;
@@ -201,7 +205,7 @@ function withoutDiscovered(models: ProfileModels): ProfileModels {
 		delete rest.dimensions;
 		if (Object.keys(rest).length > 0) out[id] = rest;
 	}
-	return out;
+	return { ...out };
 }
 
 function checkName(raw: string): { name: string } | { reason: string } {
@@ -381,9 +385,13 @@ export type UpdateProfileInput = {
 	// Worked out under the lock from the profile as this call leaves it, so a
 	// save of some entries keeps those another save wrote meanwhile.
 	patch?: (stored: Profile) => { models?: ProfileModels; settings?: ProfileSettings };
+	// The base URL the page showed. When the stored one differs, nothing is
+	// saved: a key typed there was for another server.
+	shownEndpoint?: string;
 };
 
-export type UpdateProfileResult = { ok: true; keyDropped?: true } | { ok: false; reason: string };
+export type UpdateProfileResult =
+	{ ok: true; keyDropped?: true } | { ok: false; reason: string; stale?: true };
 
 export async function updateProfile(
 	db: Database,
@@ -401,6 +409,14 @@ export async function updateProfile(
 		await lockOwner(tx, userId);
 		const row = await ownProfile(tx, userId, id);
 		if (!row) return { ok: false, reason: NOT_FOUND };
+		if (input.shownEndpoint !== undefined && input.shownEndpoint.trim() !== row.endpoint) {
+			return {
+				ok: false,
+				stale: true,
+				reason:
+					'Not saved, because the base URL was changed somewhere else, such as in another tab. Check it and try again.'
+			};
+		}
 		let { endpoint, apiKeyEnc, keyServer } = row;
 		let models = normaliseProfileModels(row.type, row.models);
 		let keyDropped = false;
@@ -465,7 +481,16 @@ export async function duplicateProfile(
 ): Promise<ProfileResult> {
 	const named = checkName(input.name);
 	if ('reason' in named) return { ok: false, reason: named.reason };
-	const refused = input.endpoint?.trim() ? await endpointRefusal(db, input.endpoint.trim()) : null;
+	// Checked before the lock (it may look the host up): the base URL sent, or
+	// the source's.
+	const [from] = isUuid(id)
+		? await db
+				.select({ endpoint: connectionProfiles.endpoint })
+				.from(connectionProfiles)
+				.where(and(eq(connectionProfiles.id, id), eq(connectionProfiles.userId, userId)))
+		: [];
+	const target = input.endpoint?.trim() || from?.endpoint;
+	const refused = target ? await endpointRefusal(db, target) : null;
 	if (refused) return { ok: false, reason: refused };
 	return db.transaction(async (tx) => {
 		await lockOwner(tx, userId);

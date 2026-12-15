@@ -311,7 +311,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		if (pending) totpSetup = { ...pending, qr: await QRCode.toDataURL(pending.otpauthUri) };
 	}
 	const embeddings = await embeddingsView(db, user.id);
-	const connections = await listProfiles(db, user.id);
+	const embeddingProfiles = await listProfiles(db, user.id, 'embeddings');
 	const embeddingIndexes = (await embeddingIndexStatus(db, user.id)).filter(
 		(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
 	);
@@ -381,18 +381,17 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		// The Embeddings profiles a switch to would leave a current search index
 		// out of date: they run another model or server. The page asks first.
 		embeddingsSwitchStales: embeddingIndexes.some((index) => index.state === 'current')
-			? connections
+			? embeddingProfiles
 					.filter(
 						(c) =>
-							c.type === 'embeddings' &&
-							((picks[c.id] ?? '') !== embeddings.model ||
-								embeddingsServer(c) !== embeddings.server)
+							(picks[c.id] ?? '') !== embeddings.model || embeddingsServer(c) !== embeddings.server
 					)
 					.map((c) => c.id)
 			: [],
-		// The writer's connection profiles, without keys, and what each type
-		// can be made with.
-		connections,
+		// The writer's connection profiles, without keys (whole on Connections,
+		// the slim list for the Embeddings picker on Assistant, see
+		// connectionsData), and what each type can be made with.
+		...(await connectionsData(user.id, params.section)),
 		connectionProviders: profileProviders(),
 		// The Voice section: the speech service settings without the key, and
 		// the services on offer.
@@ -710,6 +709,17 @@ async function saveVoiceForm(userId: string, data: FormData) {
 	return null;
 }
 
+// The Connections section reads whole profiles; the Assistant section the
+// slim list for its Embeddings picker. Lanes 3-5 load it on their sections.
+async function connectionsData(userId: string, section: string | undefined) {
+	const views =
+		section === 'connections' || section === 'assistant' ? await listProfiles(db, userId) : [];
+	return {
+		connections: views.map(({ id, type, name, inUse }) => ({ id, type, name, inUse })),
+		connectionDetails: section === 'connections' ? views : []
+	};
+}
+
 // The connection type a form names; anything else is refused by the module.
 function profileType(data: FormData): ProfileType {
 	return formText(data, 'type') as ProfileType;
@@ -732,7 +742,8 @@ function postedModels(
 	data: FormData,
 	stored: ProfileModels
 ): ProfileModels | string {
-	const models: ProfileModels = { ...stored };
+	// No prototype, so a model id such as __proto__ is just a key.
+	const models: ProfileModels = Object.assign(Object.create(null), stored);
 	for (const model of data.getAll('model').map(String)) {
 		if (!model.trim()) continue;
 		const entry = { ...models[model] };
@@ -808,8 +819,14 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const apiKey = formText(data, 'apiKey');
 		if (!apiKey.trim()) return fail(400, { scope: 'connection-key', message: 'Enter the key.' });
-		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), { apiKey });
-		if (!result.ok) return fail(400, { scope: 'connection-key', message: result.reason });
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			apiKey,
+			// Strict on purpose: a post without the base URL it was typed for is stale.
+			shownEndpoint: formText(data, 'shownEndpoint')
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-key', message: result.reason });
+		}
 		return { scope: 'connection-key', saved: true };
 	},
 	// Asked first on the page: the key goes when the server changes.
@@ -817,9 +834,15 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const userId = locals.user!.id;
 		const { result, notice } = await embeddingsChange(userId, () =>
-			updateProfile(db, userId, formText(data, 'id'), { endpoint: formText(data, 'endpoint') })
+			updateProfile(db, userId, formText(data, 'id'), {
+				endpoint: formText(data, 'endpoint'),
+				// Strict on purpose, as for the key.
+				shownEndpoint: formText(data, 'shownEndpoint')
+			})
 		);
-		if (!result.ok) return fail(400, { scope: 'connection-url', message: result.reason });
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-url', message: result.reason });
+		}
 		const message = [
 			result.keyDropped
 				? 'Saved. The key was cleared because the server changed. Enter the key for the new server.'
