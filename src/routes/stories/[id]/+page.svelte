@@ -30,6 +30,7 @@
 	import type { ViewItem } from '#lib/components/ViewMenu.svelte';
 	import StoryOutline from '#lib/components/StoryOutline.svelte';
 	import StoryRowMenu, {
+		rowMenuAt,
 		type RowMenuState,
 		type RowMenuTarget
 	} from '#lib/components/StoryRowMenu.svelte';
@@ -788,16 +789,8 @@
 	let rowMenuTrigger: HTMLElement | null = null;
 
 	function openRowMenu(event: MouseEvent, target: RowMenuTarget) {
-		event.preventDefault();
 		rowMenuTrigger = event.currentTarget as HTMLElement;
-		// A keyboard-invoked context menu (Shift+F10) reports (0,0); anchor it to
-		// the row instead of dropping it in the corner.
-		if (event.clientX === 0 && event.clientY === 0) {
-			const rect = rowMenuTrigger.getBoundingClientRect();
-			rowMenu = { x: rect.left, y: rect.bottom, target };
-		} else {
-			rowMenu = { x: event.clientX, y: event.clientY, target };
-		}
+		rowMenu = rowMenuAt(event, target);
 	}
 
 	function closeRowMenu(refocus = false) {

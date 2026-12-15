@@ -23,7 +23,7 @@ const FORM_TYPES = new Set([
 ]);
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-export const CROSS_SITE_FORM_PATHS: ReadonlySet<string> = new Set([
+const CROSS_SITE_FORM_PATHS: ReadonlySet<string> = new Set([
 	'/oauth/token',
 	'/oauth/revoke',
 	'/api/mcp',

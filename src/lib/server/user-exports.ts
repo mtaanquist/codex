@@ -32,14 +32,14 @@ export type ExportScope = 'account' | 'story' | 'universe';
 export type ExportFormat = 'zip' | 'epub';
 
 // How long a finished export stays downloadable before it is swept.
-export const EXPORT_TTL_HOURS = 24;
+const EXPORT_TTL_HOURS = 24;
 // At most this many exports per owner survive; requesting another sweeps the
 // oldest. Expired ones go in the daily object sweep (dropExpiredExports).
 const MAX_EXPORTS_PER_OWNER = 10;
 // A build still pending after this long is taken as dead: a worker killed
 // mid-build (out of memory, say) never reaches the code that marks it failed,
 // and pg-boss has long since used up its retries by then.
-export const STALE_EXPORT_HOURS = 2;
+const STALE_EXPORT_HOURS = 2;
 
 export type ExportRow = typeof userExports.$inferSelect;
 

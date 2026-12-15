@@ -4,10 +4,11 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { scenes, stories, universes } from '../../src/lib/server/db/schema';
 import { createAnchorMapper, WRITER_DIFF_BUDGET } from '../../src/lib/review-anchor';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // #2309: placing accepted edits from where each accept landed costs one
 // comparison per accept. On a page with many accepts in a scene that changed
@@ -56,10 +57,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table review_suggestions, review_comments, review_threads, scene_markers, revisions, scenes, chapters, stories, universes, users cascade'
 	);
-	const [author] = await db
-		.insert(users)
-		.values({ email: 'a@example.com', displayName: 'Avery', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const author = await seedUser(db, { email: 'a@example.com', displayName: 'Avery' });
 	authorId = author.id;
 	const [universe] = await db
 		.insert(universes)

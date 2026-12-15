@@ -17,6 +17,7 @@ import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { saveModelContext, saveModelPricing } from './llm-seed';
 
 // Storing the account API key encrypts it with APP_SECRET.
 process.env.APP_SECRET = process.env.APP_SECRET || 'entity-enrich-text-test-secret';
@@ -25,13 +26,8 @@ const { listPendingForEntity } = await import('../../src/lib/server/entity-sugge
 const { enrichEntityFromText, enrichUniverse, estimateEntityEnrich } =
 	await import('../../src/lib/server/llm/enrich');
 const { ReplyCutOffError } = await import('../../src/lib/server/llm/gateway');
-const {
-	saveAccountLlmConfig,
-	saveModelContext,
-	saveModelPricing,
-	saveStoryLlmOverride,
-	saveUniverseModels
-} = await import('../../src/lib/server/llm/config');
+const { saveAccountLlmConfig, saveStoryLlmOverride, saveUniverseModels } =
+	await import('../../src/lib/server/llm/config');
 
 // Every prompt the stub was sent, and the reply (or failure) for each call in
 // turn; the last entry repeats.

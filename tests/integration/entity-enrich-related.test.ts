@@ -10,14 +10,14 @@ import {
 	entityMentions,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // Suggest details with an embeddings index (#1786): the read of the scenes
 // that mention an entity also sends the passages closest in meaning to what is
@@ -128,10 +128,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table scene_chunks, embedding_indexes, assistant_usage, assistant_job_spend, entity_suggestions, entity_mentions, revisions, characters, scenes, stories, universes, app_settings, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'o@example.com', displayName: 'Olwen', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const owner = await seedUser(db, { email: 'o@example.com', displayName: 'Olwen' });
 	ownerId = owner.id;
 	const [universe] = await db
 		.insert(universes)

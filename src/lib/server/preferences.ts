@@ -76,7 +76,7 @@ export type UserPreferences = {
 
 // The editor-behaviour keys a story may override. Theme and accent stay
 // account-wide: they style the whole app, not one story's editor.
-export const STORY_PREFERENCE_KEYS = [
+const STORY_PREFERENCE_KEYS = [
 	'entityAutocomplete',
 	'continuousSceneMarks',
 	'editingMode',
@@ -84,9 +84,6 @@ export const STORY_PREFERENCE_KEYS = [
 	'writingLanguage'
 ] as const;
 export type StoryPreferenceKey = (typeof STORY_PREFERENCE_KEYS)[number];
-// The raw per-story overrides, for the settings form; an absent key means
-// "use the account setting".
-export type StoryPreferenceOverrides = Partial<Pick<UserPreferences, StoryPreferenceKey>>;
 
 // Defaults applied to whatever is stored; unknown values fall back rather
 // than break old sessions when an option is renamed.

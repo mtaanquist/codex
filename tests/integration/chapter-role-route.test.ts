@@ -2,21 +2,15 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
-import { chapters, stories, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedStory } from './seed';
 
 // Setting a chapter's role from the outline's chapter menu, through the
 // Write page's form action.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
@@ -71,10 +65,7 @@ beforeEach(async () => {
 		.values({ email: 'other@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
 		.returning();
 	const [universe] = await db.insert(universes).values({ ownerId: user.id, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId: user.id, title: 'Roles' })
-		.returning();
+	const story = await seedStory(db, user.id, { universeId: universe.id, title: 'Roles' });
 	storyId = story.id;
 	const [chapter] = await db.insert(chapters).values({ storyId, position: 1 }).returning();
 	chapterId = chapter.id;

@@ -22,7 +22,7 @@ export type UsageSourceId = 'assistant' | 'embeddings' | 'voice';
 // embeddings only tokens sent, and the voice service characters read.
 export type UsageUnit = 'tokens' | 'tokens-sent' | 'characters';
 
-export type UsageListRow = {
+type UsageListRow = {
 	id: string;
 	// What the request was for: the Assistant role, or 'embeddings'.
 	role: string;

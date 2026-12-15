@@ -28,7 +28,7 @@ export type ScopeVoice =
 			name: string;
 	  };
 
-export type ScopeLevel = 'account' | 'universe' | 'story';
+type ScopeLevel = 'account' | 'universe' | 'story';
 
 // The account's speech service (its Narration profile), as an override is
 // matched against it.

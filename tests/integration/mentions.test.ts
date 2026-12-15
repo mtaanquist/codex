@@ -23,6 +23,7 @@ import {
 import { purgeStory } from '../../src/lib/server/story-delete';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -50,16 +51,10 @@ beforeEach(async () => {
 		'truncate table entity_mentions, scenes, chapters, characters, stories, universes, users cascade'
 	);
 
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'idx@example.com', displayName: 'Idx', passwordHash: 'x', role: 'user' })
-		.returning();
+	const user = await seedUser(db, { email: 'idx@example.com', displayName: 'Idx' });
 	const [universe] = await db.insert(universes).values({ ownerId: user.id, name: 'U' }).returning();
 	universeId = universe.id;
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId, ownerId: user.id, title: 'S' })
-		.returning();
+	const story = await seedStory(db, user.id, { universeId, title: 'S' });
 	const [scene] = await db
 		.insert(scenes)
 		.values({

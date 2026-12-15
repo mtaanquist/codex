@@ -57,7 +57,7 @@ export function focusIsBeingRestored(el: Element): boolean {
 	return regaining.has(el);
 }
 
-export async function keepEditorFocus<T>(work: () => Promise<T>): Promise<T> {
+async function keepEditorFocus<T>(work: () => Promise<T>): Promise<T> {
 	if (typeof document === 'undefined') return work();
 	let taken: Taken | null = null;
 	const onFocusOut = (event: FocusEvent) => {

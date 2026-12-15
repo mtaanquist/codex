@@ -91,7 +91,7 @@ export function isClientIdUrl(clientId: string): boolean {
 	);
 }
 
-export type ClientMetadata = { clientName: string | null; redirectUris: string[] };
+type ClientMetadata = { clientName: string | null; redirectUris: string[] };
 export type MetadataResult =
 	| { ok: true; metadata: ClientMetadata }
 	| { ok: false; error: 'invalid_redirect_uri' | 'invalid_client_metadata'; description: string };

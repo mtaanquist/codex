@@ -27,10 +27,10 @@ import {
 
 // A speech service answers within seconds; one silent for this long is stuck.
 // Far shorter than the egress default, which allows for slow local models.
-export const SPEECH_IDLE_TIMEOUT_MS = 30_000;
+const SPEECH_IDLE_TIMEOUT_MS = 30_000;
 // A server on the writer's own network may make speech slower than it plays
 // on a CPU, and many send nothing until the whole paragraph is made.
-export const LOCAL_SPEECH_IDLE_TIMEOUT_MS = 5 * 60_000;
+const LOCAL_SPEECH_IDLE_TIMEOUT_MS = 5 * 60_000;
 
 export async function speechIdleTimeoutMs(endpoint: string): Promise<number> {
 	return (await endpointIsPrivate(endpoint))
@@ -61,7 +61,7 @@ export type SpeakInput = {
 	onAnswered?: () => void;
 };
 
-export type Spoken = {
+type Spoken = {
 	// Errors partway with a SpeechProviderError, never just ends short.
 	audio: ReadableStream<Uint8Array>;
 	contentType: string;

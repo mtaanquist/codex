@@ -47,7 +47,7 @@ export type EntityCardData = {
 };
 
 // Find and replace across a chapter or a story (story-replace.ts).
-export type StoryFindMatch = {
+type StoryFindMatch = {
 	start: number;
 	end: number;
 	before: string;

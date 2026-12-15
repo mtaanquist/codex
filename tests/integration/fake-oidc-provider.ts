@@ -17,7 +17,7 @@ import type { AddressInfo } from 'node:net';
 // process, see e2e/oidc-provider.ts): it asks for a subject and an email and
 // sends the browser back with a code for them.
 
-export type IdTokenClaims = Record<string, unknown>;
+type IdTokenClaims = Record<string, unknown>;
 
 export type SigningKey = {
 	alg: 'RS256' | 'ES256' | 'EdDSA';

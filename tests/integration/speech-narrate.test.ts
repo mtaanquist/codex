@@ -16,8 +16,7 @@ import {
 	scenes,
 	speechUsage,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ObjectNotFoundError, type AssetObjectStore } from '../../src/lib/server/assets';
@@ -47,6 +46,7 @@ import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
 import { createHandlers, type WorkerDeps } from '../../src/worker/handlers';
 import { setVoiceConfig, setVoiceKey } from './voice-profile';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 // Narrating a chapter or a story ahead of time: the estimate counts only what
 // is not saved yet, the run saves every chunk, and it stops cleanly at the
@@ -129,16 +129,10 @@ beforeEach(async () => {
 	objects.clear();
 	await saveSavedAudioLimit(db, null);
 	await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'narrate@example.com', displayName: 'N', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'narrate@example.com', displayName: 'N' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'Tides' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'Tides' });
 	storyId = story.id;
 	const [chapter] = await db
 		.insert(chapters)

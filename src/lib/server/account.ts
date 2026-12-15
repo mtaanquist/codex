@@ -227,17 +227,26 @@ export async function setAccountPassword(
 		return { ok: false, reason: `Use a password of at least ${MIN_PASSWORD} characters.` };
 	}
 	const passwordHash = await hashPassword(newPassword);
-	await db.transaction(async (tx) => {
-		// Changing the password also ends any in-flight email change; if it
-		// was wanted, requesting it again costs one form.
-		await tx.update(users).set({ passwordHash, pendingEmail: null }).where(eq(users.id, userId));
-		await revokeTokens(tx, userId, 'email_change');
-		// A deliberate password change also kills any outstanding reset links, so
-		// one issued before the change cannot take the account over afterwards.
-		await revokeTokens(tx, userId, 'password_reset');
-		await endOtherAccess(tx, userId, currentSessionId);
-	});
+	await db.transaction((tx) => storePassword(tx, userId, passwordHash, currentSessionId));
 	return { ok: true };
+}
+
+// Stores a new password hash and ends what it replaces: any in-flight email
+// change (if it was wanted, requesting it again costs one form; after a reset
+// it was possibly started by whoever the owner is recovering from), every
+// outstanding reset link, so one issued before cannot take the account over
+// afterwards, and the access endOtherAccess ends. Call it inside the change's
+// transaction.
+export async function storePassword(
+	tx: Database,
+	userId: string,
+	passwordHash: string,
+	keepSessionId: string | null
+): Promise<void> {
+	await tx.update(users).set({ passwordHash, pendingEmail: null }).where(eq(users.id, userId));
+	await revokeTokens(tx, userId, 'email_change');
+	await revokeTokens(tx, userId, 'password_reset');
+	await endOtherAccess(tx, userId, keepSessionId);
 }
 
 // What a change to how the account signs in ends (a new password, a

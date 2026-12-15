@@ -5,11 +5,12 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import * as schema from '../../src/lib/server/db/schema';
-import { chapters, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import { parseDocument } from '../../src/lib/server/import-document';
 import { previewImport, runImport } from '../../src/lib/server/import-story';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // A slug to hand back once in place of a fresh pick, as if a concurrent
 // create took the pick between uniqueSlug and the insert.
@@ -87,10 +88,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table scenes, chapters, stories, universes, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'doc@example.com', displayName: 'D', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'doc@example.com', displayName: 'D' });
 	ownerId = owner.id;
 	const [row] = await db.insert(universes).values({ ownerId, name: 'Mythos' }).returning();
 	universe = { id: row.id, ownerId };

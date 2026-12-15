@@ -24,7 +24,7 @@ export type ScopeVoiceSettings = {
 	savedStale: boolean;
 };
 
-export function voiceLabel(voice: LayeredVoice['voice'], serviceLabel: string | null): string {
+function voiceLabel(voice: LayeredVoice['voice'], serviceLabel: string | null): string {
 	if (voice.kind === 'device') return voice.name ? `Device voice: ${voice.name}` : 'Device voice';
 	return serviceLabel ? `${serviceLabel}: ${voice.name}` : voice.name;
 }

@@ -5,6 +5,18 @@
 		| { kind: 'chapter'; id: string; index: number; role: ChapterRole | null }
 		| { kind: 'scene'; id: string };
 	export type RowMenuState = { x: number; y: number; target: RowMenuTarget };
+
+	// Where a row's context menu opens. A keyboard-invoked context menu
+	// (Shift+F10) reports (0,0); it is anchored to the row instead of dropped in
+	// the corner.
+	export function rowMenuAt(event: MouseEvent, target: RowMenuTarget): RowMenuState {
+		event.preventDefault();
+		if (event.clientX === 0 && event.clientY === 0) {
+			const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+			return { x: rect.left, y: rect.bottom, target };
+		}
+		return { x: event.clientX, y: event.clientY, target };
+	}
 </script>
 
 <script lang="ts">

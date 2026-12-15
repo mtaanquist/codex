@@ -3,9 +3,10 @@ import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { isHttpError } from '@sveltejs/kit';
 import type pg from 'pg';
-import { assistantUsage, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { assistantUsage, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedUser } from './seed';
 
 // Search by meaning (#1787), through its endpoint against the test database.
 // Only the embeddings provider is stubbed: a text's vector counts a few
@@ -32,14 +33,7 @@ const stub = vi.hoisted(() => ({
 	signal: undefined as AbortSignal | undefined
 }));
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('../../src/lib/server/llm/embeddings/openai.ts', () => ({
 	openaiEmbeddings: {
 		async embed(request: { input: string[] }, _c: unknown, _h: unknown, signal?: AbortSignal) {
@@ -95,10 +89,7 @@ afterAll(async () => {
 });
 
 async function makeUser(email: string, model = 'fake-embed') {
-	const [user] = await db
-		.insert(users)
-		.values({ email, displayName: email.split('@')[0], passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email, displayName: email.split('@')[0] });
 	await saveAccountLlmConfig(db, user.id, {
 		enabled: true,
 		assistantName: '',

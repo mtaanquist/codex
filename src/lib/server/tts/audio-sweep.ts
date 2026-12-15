@@ -26,8 +26,8 @@ import { layerVoice, scopeVoices } from './scope-voice.ts';
 // saved audio can always be made again, and this frees room for a writer at
 // the admin's limit (see audioSaving in saved-audio.ts).
 
-export const UNUSED_AUDIO_DAYS = 7;
-export const UNPLAYED_AUDIO_DAYS = 90;
+const UNUSED_AUDIO_DAYS = 7;
+const UNPLAYED_AUDIO_DAYS = 90;
 
 // The service voice each of a writer's stories is read in, or null for the
 // device voice, whose audio is never saved. The key does not matter here: a

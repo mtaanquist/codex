@@ -237,7 +237,7 @@ async function precedingSceneId(db: Database, scene: DraftScene): Promise<string
 // Why a draft with no text in it was not written, for its card and notice.
 // Such a reply is paid for and would come back the same way, so it is not
 // asked for again.
-export const EMPTY_DRAFT_CUT_OFF_NOTE =
+const EMPTY_DRAFT_CUT_OFF_NOTE =
 	'The model used up its whole reply length before it wrote any of the scene.';
 export function emptyDraftCutOffNote(by: DraftLimitSetBy): string {
 	const advice = {

@@ -1,5 +1,4 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isRedirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -8,6 +7,7 @@ import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
 import { ensureTestDatabase } from './test-db';
 import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
+import { configureOidc, redirectFrom, cookieJar, type Jar } from './oidc-helpers';
 
 // OpenID Connect RP-Initiated Logout (#2167): with OIDC_PROVIDER_LOGOUT on, a
 // Codex sign-out of a session that signed in through the provider goes on to
@@ -16,14 +16,7 @@ import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 process.env.APP_SECRET = process.env.APP_SECRET || 'oidc-provider-logout-test-secret';
 const ORIGIN = 'https://codex.test';
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/origin', () => ({ publicOrigin: () => 'https://codex.test' }));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
@@ -41,36 +34,10 @@ const logoutRoute = await import('../../src/routes/logout/+server');
 const logoutPage = await import('../../src/routes/logout/provider/+page.server');
 
 let provider: FakeProvider;
-const ENV_KEYS = [
-	'OIDC_ISSUER',
-	'OIDC_CLIENT_ID',
-	'OIDC_CLIENT_SECRET',
-	'OIDC_NAME',
-	'OIDC_PROVIDER_LOGOUT'
-] as const;
 
 function configure(p: FakeProvider | null, providerLogout: string | null = 'true') {
-	for (const key of ENV_KEYS) delete process.env[key];
-	if (p) {
-		process.env.OIDC_ISSUER = p.issuer;
-		process.env.OIDC_CLIENT_ID = p.clientId;
-		if (p.clientSecret) process.env.OIDC_CLIENT_SECRET = p.clientSecret;
-		process.env.OIDC_NAME = 'Test ID';
-		if (providerLogout !== null) process.env.OIDC_PROVIDER_LOGOUT = providerLogout;
-	}
-	oidc.resetOidcDiscovery();
+	configureOidc(oidc, p, providerLogout === null ? {} : { OIDC_PROVIDER_LOGOUT: providerLogout });
 }
-
-function cookieJar() {
-	const store = new Map<string, string>();
-	return {
-		store,
-		get: (name: string) => store.get(name),
-		set: (name: string, value: string) => void store.set(name, value),
-		delete: (name: string) => void store.delete(name)
-	};
-}
-type Jar = ReturnType<typeof cookieJar>;
 
 function event(url: string, cookies: Jar, session: { id: string } | null = null) {
 	return {
@@ -82,26 +49,16 @@ function event(url: string, cookies: Jar, session: { id: string } | null = null)
 	};
 }
 
-async function run(handler: unknown, ev: unknown): Promise<string> {
-	try {
-		await (handler as (e: unknown) => Promise<unknown>)(ev);
-	} catch (err) {
-		if (isRedirect(err)) return err.location;
-		throw err;
-	}
-	throw new Error('expected a redirect');
-}
-
 // A provider sign-in for a new account; returns its session.
 async function providerSession() {
 	const jar = cookieJar();
-	const authorizeUrl = await run(startRoute.GET, event('/login/oidc', jar));
+	const authorizeUrl = await redirectFrom(startRoute.GET, event('/login/oidc', jar));
 	const { code, state } = provider.authorize(authorizeUrl, {
 		sub: 'sub-1',
 		email: 'writer@example.com',
 		email_verified: true
 	});
-	const location = await run(
+	const location = await redirectFrom(
 		callbackRoute.GET,
 		event(`/login/oidc/callback?${new URLSearchParams({ code, state })}`, jar)
 	);
@@ -128,7 +85,7 @@ async function passwordSession() {
 async function signOut(session: { id: string }) {
 	const jar = cookieJar();
 	jar.set(SESSION_COOKIE, 'whatever');
-	const location = await run(logoutRoute.POST, event('/logout', jar, session));
+	const location = await redirectFrom(logoutRoute.POST, event('/logout', jar, session));
 	const [row] = await db.select().from(sessions).where(eq(sessions.id, session.id));
 	expect(row.revokedAt).not.toBeNull();
 	expect(jar.get(SESSION_COOKIE)).toBeUndefined();
@@ -234,21 +191,25 @@ describe('a sign-out with OIDC_PROVIDER_LOGOUT off', () => {
 
 describe('the page on the way to the provider', () => {
 	it('goes to the sign-in page without the sign-out cookie', async () => {
-		await expect(run(logoutPage.load, event('/logout/provider', cookieJar()))).resolves.toBe(
-			'/login'
-		);
+		await expect(
+			redirectFrom(logoutPage.load, event('/logout/provider', cookieJar()))
+		).resolves.toBe('/login');
 	});
 
 	it('goes to the sign-in page for a cookie naming another issuer', async () => {
 		const jar = cookieJar();
 		jar.set(PROVIDER_LOGOUT_COOKIE, 'https://evil.example.com');
-		await expect(run(logoutPage.load, event('/logout/provider', jar))).resolves.toBe('/login');
+		await expect(redirectFrom(logoutPage.load, event('/logout/provider', jar))).resolves.toBe(
+			'/login'
+		);
 	});
 
 	it('goes to the sign-in page once the switch is off', async () => {
 		configure(provider, 'false');
 		const jar = cookieJar();
 		jar.set(PROVIDER_LOGOUT_COOKIE, provider.issuer);
-		await expect(run(logoutPage.load, event('/logout/provider', jar))).resolves.toBe('/login');
+		await expect(redirectFrom(logoutPage.load, event('/logout/provider', jar))).resolves.toBe(
+			'/login'
+		);
 	});
 });

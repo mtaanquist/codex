@@ -2,20 +2,14 @@
 // into HTML whose bold and italic nest, so Turndown writes them back as the
 // writer's emphasis.
 
+import { escapeHtml } from '../page-setup';
+
 export type Format = { bold: boolean; italic: boolean; href: string | null };
 
 // An html run with a format carries text (a footnote mark, say), so the
 // formatting around it opens for it as it would for text.
 export type Run =
 	({ kind: 'text'; text: string } & Format) | { kind: 'html'; html: string; format?: Format };
-
-export function escapeHtml(text: string): string {
-	return text
-		.replace(/&/g, '&amp;')
-		.replace(/</g, '&lt;')
-		.replace(/>/g, '&gt;')
-		.replace(/"/g, '&quot;');
-}
 
 type Tag = 'a' | 'em' | 'strong';
 const TAG_ORDER: Tag[] = ['a', 'em', 'strong'];

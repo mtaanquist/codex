@@ -15,8 +15,8 @@ import {
 } from '../import-document-structure';
 import type { ImportedAsset, ImportedFreeformNote, ImportPlan } from '../import-markdown';
 import { extensionFor, sniffImageType } from './media-types';
-import { decodeCharRefs, parseAo3Bodies, type Ao3Work } from './import-ao3';
-import { odtMetadata, odtToHtml, OdtNotText, XmlError, XmlTooDeep } from './import-odt';
+import { parseAo3Bodies, type Ao3Work } from './import-ao3';
+import { decodeXml, odtMetadata, odtToHtml, OdtNotText, XmlError, XmlTooDeep } from './import-odt';
 
 // Builds an ImportPlan from a Word (.docx), OpenDocument (.odt) or EPUB (.epub) manuscript: convert
 // the document to markdown blocks, let detectStructure guess chapters and
@@ -390,7 +390,7 @@ const RELATIONSHIP_TAG = /<[\w:.-]*Relationship\b((?:[^<>"']|"[^"<]*"|'[^'<]*')*
 function attrValues(attrs: string, name: string): string[] {
 	const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'g');
 	// An XML parser reads tabs and line breaks in an attribute as spaces.
-	return [...attrs.matchAll(re)].map((m) => decodeEntities(m[1] ?? m[2]).replace(/[\t\n\r]/g, ' '));
+	return [...attrs.matchAll(re)].map((m) => decodeXml(m[1] ?? m[2]).replace(/[\t\n\r]/g, ' '));
 }
 
 function docxXmlBytes(entries: Record<string, Uint8Array>): number {
@@ -712,27 +712,18 @@ function unzipGuarded(
 	return Object.assign(Object.create(null), files);
 }
 
-function decodeEntities(text: string): string {
-	return decodeCharRefs(text)
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>')
-		.replace(/&quot;/g, '"')
-		.replace(/&apos;/g, "'")
-		.replace(/&amp;/g, '&');
-}
-
 // The first value of an attribute on a single tag string, single or double
 // quoted. Enough for the constrained, well-formed XML of EPUB packages.
 function attr(tag: string, name: string): string | null {
 	const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'));
 	if (!match) return null;
-	return decodeEntities(match[1] ?? match[2] ?? '');
+	return decodeXml(match[1] ?? match[2] ?? '');
 }
 
 function tagText(xml: string, tag: string): string | null {
 	const match = xml.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'i'));
 	if (!match) return null;
-	const text = decodeEntities(match[1].replace(/<[^>]+>/g, '')).trim();
+	const text = decodeXml(match[1].replace(/<[^>]+>/g, '')).trim();
 	return text === '' ? null : text;
 }
 

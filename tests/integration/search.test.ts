@@ -9,12 +9,12 @@ import {
 	loreEntries,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { searchAll } from '../../src/lib/server/search';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -32,15 +32,9 @@ beforeAll(async () => {
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'find@example.com', displayName: 'F', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'find@example.com', displayName: 'F' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'find2@example.com', displayName: 'F2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'find2@example.com', displayName: 'F2' });
 	strangerId = stranger.id;
 
 	const [universe] = await db

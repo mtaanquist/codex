@@ -5,7 +5,7 @@
 
 import type { TokenPrice } from '../../../assistant-cost.ts';
 
-export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
+type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 
 // An image sent to the model, as base64 bytes of one of the types both
 // adapters accept (see MODEL_IMAGE_TYPES).

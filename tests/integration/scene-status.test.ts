@@ -4,10 +4,11 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { scenes, universes } from '../../src/lib/server/db/schema';
 import { setSceneStatus } from '../../src/lib/server/scene-status';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -25,25 +26,13 @@ beforeAll(async () => {
 beforeEach(async () => {
 	await pool.query('truncate table scenes, chapters, stories, universes, users cascade');
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'board@example.com', displayName: 'B', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'board@example.com', displayName: 'B' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'board2@example.com', displayName: 'B2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'board2@example.com', displayName: 'B2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId: story.id, globalPosition: 1 })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
+	const scene = await seedScene(db, story.id, { globalPosition: 1 });
 	sceneId = scene.id;
 });
 

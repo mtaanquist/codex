@@ -46,7 +46,7 @@ export type ImportedFreeformNote = {
 };
 // An undecided draft from the account export's waiting-drafts/ folder, on the
 // scene at that plan position.
-export type ImportedWaitingDraft = {
+type ImportedWaitingDraft = {
 	scene: { chapter: number | null; index: number };
 	brief: string;
 	targetWords: number | null;

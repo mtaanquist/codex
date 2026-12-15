@@ -5,19 +5,13 @@ import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import * as schema from '../../src/lib/server/db/schema';
-import {
-	markerRemaps,
-	sceneMarkers,
-	scenes,
-	stories,
-	universes,
-	users
-} from '../../src/lib/server/db/schema';
+import { markerRemaps, sceneMarkers, scenes, universes } from '../../src/lib/server/db/schema';
 import { remapPendingMarkers, updateMarkerAnchors } from '../../src/lib/server/markers';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { sceneParagraphs } from '../prose';
+import { seedScene, seedStory, seedUser } from './seed';
 
 // A save compares the old and new text under SAVE_DIFF_BUDGET while it holds
 // the scene's row. A marker beside a rewrite too large for that is detached
@@ -60,16 +54,10 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table marker_remaps, scene_markers, revisions, scenes, stories, universes, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'remap@example.com', displayName: 'R', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'remap@example.com', displayName: 'R' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
 	storyId = story.id;
 });
 
@@ -81,10 +69,7 @@ afterAll(async () => {
 });
 
 async function sceneWith(body: string, phrase: string, position = 1) {
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: position, bodyMd: body })
-		.returning();
+	const scene = await seedScene(db, storyId, { globalPosition: position, bodyMd: body });
 	const start = body.indexOf(phrase);
 	const [marker] = await db
 		.insert(sceneMarkers)
@@ -259,10 +244,7 @@ describe('remapPendingMarkers', () => {
 	it('leaves a marker that moved to another scene alone', async () => {
 		const { sceneId, markerId } = await sceneWith(BEFORE, 'lit the candle');
 		await save(sceneId, AFTER);
-		const [other] = await db
-			.insert(scenes)
-			.values({ storyId, globalPosition: 2, bodyMd: AFTER })
-			.returning();
+		const other = await seedScene(db, storyId, { globalPosition: 2, bodyMd: AFTER });
 		await db.update(sceneMarkers).set({ sceneId: other.id }).where(eq(sceneMarkers.id, markerId));
 		await sweep();
 		expect(await anchorOf(markerId)).toBeNull();

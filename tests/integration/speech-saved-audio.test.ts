@@ -13,8 +13,7 @@ import {
 	scenes,
 	speechUsage,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import {
@@ -41,6 +40,7 @@ import { savedAudioLimit, saveSavedAudioLimit } from '../../src/lib/server/setti
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
 import { setVoiceConfig, setVoiceKey } from './voice-profile';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 // Saved speech audio: a chunk made once is played from the bucket after
 // that, unused chunks are swept, and every deletion takes its audio along.
@@ -120,24 +120,15 @@ beforeEach(async () => {
 	await saveSavedAudioLimit(db, null);
 	bucketDown = false;
 	await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'saved@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'saved@example.com', displayName: 'S' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'saved2@example.com', displayName: 'S2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'saved2@example.com', displayName: 'S2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;
 	const [story] = await db.insert(stories).values({ universeId, ownerId, title: 'S' }).returning();
 	storyId = story.id;
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 1, bodyMd: BODY })
-		.returning();
+	const scene = await seedScene(db, storyId, { globalPosition: 1, bodyMd: BODY });
 	sceneId = scene.id;
 	await setVoice(ownerId);
 	calls = 0;
@@ -806,22 +797,13 @@ describe('the limit on saved audio per writer', () => {
 
 	it("counts only the writer's own saved audio", async () => {
 		await saveSavedAudioLimit(db, 5);
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'saved3@example.com', displayName: 'S3', passwordHash: 'x', role: 'user' })
-			.returning();
+		const other = await seedUser(db, { email: 'saved3@example.com', displayName: 'S3' });
 		const [universe] = await db
 			.insert(universes)
 			.values({ ownerId: other.id, name: 'U2' })
 			.returning();
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId: other.id, title: 'S2' })
-			.returning();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1, bodyMd: 'x' })
-			.returning();
+		const story = await seedStory(db, other.id, { universeId: universe.id, title: 'S2' });
+		const scene = await seedScene(db, story.id, { globalPosition: 1, bodyMd: 'x' });
 		await db.insert(sceneAudioChunks).values({
 			userId: other.id,
 			sceneId: scene.id,
