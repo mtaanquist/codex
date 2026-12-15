@@ -35,7 +35,8 @@ export async function seedUniverse(name: string, email = 'e2e@example.com') {
 		const { rows } = await pool.query<{ id: string; slug: string; owner_id: string }>(
 			`insert into universes (owner_id, name, slug)
 			 select id, $2, $3 from users where email = $1 returning id, slug, owner_id`,
-			[email, name, slugify(name, 'universe')]
+			// Suffixed like a story's slug, so two callers with one name do not collide.
+			[email, name, `${slugify(name, 'universe')}-${Date.now().toString(36)}`]
 		);
 		const universe = rows[0];
 		await pool.query(

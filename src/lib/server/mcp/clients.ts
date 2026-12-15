@@ -54,7 +54,7 @@ export type FetchClientDocument = (url: string) => Promise<unknown>;
 // The address comes from an unauthenticated request, so the fetch refuses
 // private and local addresses whatever the instance's own egress setting is,
 // follows no redirect, and gives up on a slow or oversized answer.
-export const fetchClientDocument: FetchClientDocument = async (url) => {
+const fetchClientDocument: FetchClientDocument = async (url) => {
 	const request = egressHttpRequest(
 		{ policy: 'block-private', allowlist: [] },
 		CLIENT_DOCUMENT_TIMEOUT_MS
@@ -156,12 +156,4 @@ export async function findClient(
 	);
 	fetching.set(clientId, fetched);
 	return fetched;
-}
-
-// A client already in the table, with no fetch: the token endpoint only ever
-// sees clients the authorize step has already resolved.
-export async function storedClient(db: Database, clientId: string): Promise<OauthClient | null> {
-	if (!clientId) return null;
-	const [stored] = await db.select().from(oauthClients).where(eq(oauthClients.clientId, clientId));
-	return stored ?? null;
 }

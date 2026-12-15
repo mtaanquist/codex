@@ -10,11 +10,11 @@ import { confirmPrompt } from './confirm';
 test('series: create, add two stories, reorder, and keep the order', async ({ page }) => {
 	const stamp = Date.now();
 	const universe = `Serial ${stamp}`;
-	const { id } = await seedUniverse(universe);
+	const { id, slug } = await seedUniverse(universe);
 	await seedStory(id, 'First Light');
 	await seedStory(id, 'Second Dawn');
 
-	await gotoReady(page, `/universes/serial-${stamp}`);
+	await gotoReady(page, `/universes/${slug}`);
 	await page.getByRole('button', { name: 'New series' }).first().click();
 	await page.getByRole('menuitem', { name: 'New series' }).click();
 	await page.getByLabel('Series title').fill('The Long Road');
@@ -55,7 +55,7 @@ test('series: create, add two stories, reorder, and keep the order', async ({ pa
 	await expect(place.getByRole('combobox')).toHaveCount(0);
 	await expect(place.getByRole('link', { name: "universe's settings" })).toHaveAttribute(
 		'href',
-		`/universes/serial-${stamp}#series`
+		`/universes/${slug}#series`
 	);
 
 	// The library groups the two under the series, in reading order.
@@ -70,8 +70,8 @@ test('series: a save refused because the series went keeps focus in the section'
 	page
 }) => {
 	const stamp = Date.now();
-	await seedUniverse(`Vanish ${stamp}`);
-	await gotoReady(page, `/universes/vanish-${stamp}`);
+	const { slug } = await seedUniverse(`Vanish ${stamp}`);
+	await gotoReady(page, `/universes/${slug}`);
 	await page.getByRole('button', { name: 'New series' }).first().click();
 	await page.getByRole('menuitem', { name: 'New series' }).click();
 	await page.getByLabel('Series title').fill('Short Run');
@@ -81,7 +81,7 @@ test('series: a save refused because the series went keeps focus in the section'
 	// Open the edit form, then delete the series in another tab.
 	await page.getByRole('button', { name: 'Edit Short Run' }).click();
 	const other = await page.context().newPage();
-	await gotoReady(other, `/universes/vanish-${stamp}`);
+	await gotoReady(other, `/universes/${slug}`);
 	await other.getByRole('button', { name: 'Delete Short Run' }).click();
 	await confirmPrompt(other, 'Delete series');
 	await expect(other.getByRole('heading', { name: 'Short Run' })).toHaveCount(0);

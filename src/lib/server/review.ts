@@ -1662,7 +1662,7 @@ export async function followUpExists(
 	return Boolean(row);
 }
 
-export type OwnNoteReply = {
+type OwnNoteReply = {
 	from: 'you' | 'writer';
 	body: string;
 	at: Date;
@@ -1860,7 +1860,7 @@ export async function listOwnNotes(
 	};
 }
 
-export type OwnEditView = {
+type OwnEditView = {
 	id: string;
 	sceneId: string;
 	// False for an edit someone else linked to the note (the Assistant's

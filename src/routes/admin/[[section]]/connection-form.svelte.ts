@@ -73,5 +73,3 @@ export function connectionForm() {
 		}) satisfies SubmitFunction
 	};
 }
-
-export type ConnectionForm = ReturnType<typeof connectionForm>;
