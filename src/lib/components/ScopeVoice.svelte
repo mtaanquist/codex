@@ -26,6 +26,9 @@
 			inherited: string;
 			service: { label: string; connected: boolean } | null;
 			savedStale: boolean;
+			profileId: string;
+			connection: string | null;
+			otherPicks: boolean;
 		};
 		// Whether the section is the one on screen; the voice list is fetched then.
 		active: boolean;
@@ -35,8 +38,9 @@
 
 	const DEVICE = 'device';
 	const TYPED = 'typed';
-	// Shown while the saved voice belongs to a service the account left, so
-	// picking "use the voice from above" is a change that clears it.
+	// Shown while the saved voice belongs to another server than the
+	// connection in use (or to a service while none is), so picking "use the
+	// voice from above" is a change that clears it.
 	const STALE = 'stale';
 	const SERVICE_PREFIX = 'service:';
 
@@ -131,7 +135,8 @@
 		{:else}
 			Choose the voice that reads this story's scenes aloud.
 		{/if}
-		The voice service, its key and the spend cap are set in your Voice settings.
+		Which voice connection reads, and the spend cap, are set in your Voice settings. A voice chosen here
+		is kept for the connection it was chosen with.
 	</p>
 </div>
 <div class="settings-group">
@@ -141,11 +146,14 @@
 		use:enhance={submit}
 		onchange={autosubmitForm}
 	>
+		<input type="hidden" name="voiceShownProfile" value={settings.profileId} />
 		<div class="field">
 			<label for="scope-voice">Voice</label>
 			<select id="scope-voice" name="voice" class="select" bind:value={choice}>
 				{#if choice === STALE}
-					<option value={STALE}>Voice from a service you no longer use</option>
+					<option value={STALE}>
+						{settings.connection ? 'Voice from another server' : 'Voice from a voice service'}
+					</option>
 				{/if}
 				<option value="">Use the voice from {above} ({settings.inherited})</option>
 				<option value={DEVICE}>Device voice</option>
@@ -162,13 +170,29 @@
 			</select>
 			{#if settings.savedStale}
 				<p class="field-hint">
-					The voice chosen here belongs to a voice service you no longer use, so the voice from
-					{above} reads instead. Choose another voice.
+					{#if settings.connection}
+						The voice chosen here belongs to another server than your voice connection uses now, so
+						the voice from {above} reads instead. Choose another voice.
+					{:else}
+						The voice chosen here is from a voice service, and your account reads with the device
+						voice, so the voice from {above} reads instead. Pick a voice connection in your Voice settings,
+						or choose another voice.
+					{/if}
+				</p>
+			{:else if settings.otherPicks}
+				<p class="field-hint">
+					{#if settings.connection}
+						No voice is chosen here for {settings.connection} yet, so the voice from {above} reads.
+					{:else}
+						No voice is chosen here while your account reads with the device voice, so the voice
+						from {above} reads.
+					{/if}
+					The voices chosen for your other connections are kept.
 				</p>
 			{:else if settings.service && !settings.service.connected}
 				<p class="field-hint">
-					Finish connecting {settings.service.label} in your Voice settings (its API key, or its base
-					URL) to list its voices.
+					Finish setting up {settings.connection ?? settings.service.label} under Connections (its API
+					key, or its base URL) to list its voices.
 				</p>
 			{:else if listError && settings.service}
 				<p class="field-hint">
@@ -176,7 +200,8 @@
 				</p>
 			{:else if !settings.service}
 				<p class="field-hint">
-					To choose a voice from a voice service, connect one in your Voice settings first.
+					To choose a voice from a voice service, pick a voice connection in your Voice settings
+					first.
 				</p>
 			{/if}
 		</div>

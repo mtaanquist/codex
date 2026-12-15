@@ -2,8 +2,9 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { chapters, scenes, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, scenes, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
+import { setVoiceConfig } from './voice-profile';
 import { ensureTestDatabase } from './test-db';
 import { seedStory, seedUser } from './seed';
 
@@ -54,18 +55,13 @@ beforeEach(async () => {
 	ownerId = owner.id;
 	const stranger = await seedUser(db, { email: 'nr2@example.com', displayName: 'N2' });
 	strangerId = stranger.id;
-	await db
-		.update(users)
-		.set({
-			voiceConfig: {
-				provider: 'elevenlabs',
-				// Nothing listens here, so asking for credits fails at once.
-				endpoint: 'http://127.0.0.1:9',
-				apiKeyEnc: encryptSecret('sk-key'),
-				voice: { id: 'voice-1', name: 'Narrator' }
-			}
-		})
-		.where(eq(users.id, ownerId));
+	await setVoiceConfig(db, ownerId, {
+		provider: 'elevenlabs',
+		// Nothing listens here, so asking for credits fails at once.
+		endpoint: 'http://127.0.0.1:9',
+		apiKeyEnc: encryptSecret('sk-key'),
+		voice: { id: 'voice-1', name: 'Narrator' }
+	});
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
 	storyId = story.id;

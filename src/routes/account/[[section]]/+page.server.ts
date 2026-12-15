@@ -51,8 +51,6 @@ import {
 	TOOL_PROFILES,
 	type ToolProfile
 } from '#lib/server/llm/config';
-import { VOICE_CLEAR_PHRASE } from '#lib/voice-connection';
-import { listPhrase } from '#lib/format';
 import { testAccountConnection } from '#lib/server/llm/models';
 import {
 	EMBEDDING_PRESETS,
@@ -140,14 +138,9 @@ import {
 	setMcpAccountEnabled
 } from '#lib/server/mcp/settings';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
-import {
-	saveVoiceSettings,
-	testVoiceConnection,
-	VOICE_CLEARS,
-	voiceView
-} from '#lib/server/tts/settings';
+import { saveVoiceSettings, testVoiceConnection, voiceView } from '#lib/server/tts/settings';
 import { speechSpendThisMonth } from '#lib/server/tts/usage';
-import { normaliseSpeechProviderId, SPEECH_PRESETS } from '#lib/server/tts/presets';
+import { SPEECH_PRESETS } from '#lib/server/tts/presets';
 import {
 	createProfile,
 	deleteProfile,
@@ -645,17 +638,6 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 	return { notice: await embeddingsNotices(userId, result) };
 }
 
-// The service the Voice form was shown with ('' for none), as on the
-// Assistant forms.
-function shownVoiceConnection(data: FormData) {
-	return {
-		shownProvider: data.has('voiceShownProvider')
-			? formText(data, 'voiceShownProvider')
-			: undefined,
-		shownEndpoint: data.has('voiceShownEndpoint') ? formText(data, 'voiceShownEndpoint') : undefined
-	};
-}
-
 // Save the Voice form; null when it saved. Only the posted fields are
 // written. Test connection submits the same form and saves it first.
 async function saveVoiceForm(userId: string, data: FormData) {
@@ -667,21 +649,18 @@ async function saveVoiceForm(userId: string, data: FormData) {
 		const value = Number(raw);
 		return Number.isFinite(value) && value >= 0 ? value : 'invalid';
 	};
-	const price = usd('voicePrice');
 	const cap = usd('voiceSpendCap');
-	if (price === 'invalid' || cap === 'invalid') {
+	if (cap === 'invalid') {
 		return fail(400, { scope: 'voice', message: 'Enter an amount in dollars, or leave it blank.' });
 	}
 	const posted = (name: string) => (data.has(name) ? formText(data, name) : undefined);
 	const result = await saveVoiceSettings(db, userId, {
-		apiKey: formText(data, 'voiceApiKey'),
 		voiceId: posted('voice'),
 		voiceName: posted('voiceName'),
 		model: posted('voiceModel'),
 		format: posted('voiceFormat'),
-		pricePer1kCharsUsd: price,
 		spendCapUsd: cap,
-		...shownVoiceConnection(data)
+		shownProfileId: posted('voiceShownProfile')
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
@@ -690,10 +669,11 @@ async function saveVoiceForm(userId: string, data: FormData) {
 }
 
 // The Connections section reads the whole profiles; a section with a
-// connection picker (Assistant) reads the slim list.
+// connection picker (Assistant, Voice) reads the slim list.
 async function connectionsData(userId: string, section: string | undefined) {
 	const whole = section === 'connections';
-	const views = whole || section === 'assistant' ? await listProfiles(db, userId) : [];
+	const views =
+		whole || section === 'assistant' || section === 'voice' ? await listProfiles(db, userId) : [];
 	return {
 		connections: views.map(({ id, type, name, inUse }) => ({ id, type, name, inUse })),
 		connectionDetails: whole ? views : []
@@ -1182,31 +1162,6 @@ export const actions: Actions = {
 	saveVoice: async ({ request, locals }) => {
 		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
 		return refused ?? { scope: 'voice', saved: true };
-	},
-	// A change of voice service or base URL, on its own.
-	switchVoiceConnection: async ({ request, locals }) => {
-		const data = await request.formData();
-		const result = await saveVoiceSettings(db, locals.user!.id, {
-			provider: normaliseSpeechProviderId(data.get('voiceProvider')),
-			endpoint: data.has('voiceEndpoint') ? formText(data, 'voiceEndpoint') : undefined,
-			...shownVoiceConnection(data),
-			mayClear: mayClear(data, VOICE_CLEARS),
-			signal: request.signal
-		});
-		if (!result.ok) {
-			return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
-		}
-		const cleared = (result.cleared ?? []).map((kind) => VOICE_CLEAR_PHRASE[kind]);
-		const phrase = listPhrase(cleared);
-		return {
-			scope: 'voice',
-			saved: true,
-			...(cleared.length > 0
-				? {
-						message: `Saved. ${phrase[0].toUpperCase()}${phrase.slice(1)} ${cleared.length === 1 ? 'was' : 'were'} cleared because the service or its address changed.`
-					}
-				: {})
-		};
 	},
 	// Lists the service's voices, which also shows whether the key works. A
 	// server checked by trying it also reads a short sample (see probeSummary).

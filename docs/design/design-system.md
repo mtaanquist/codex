@@ -581,10 +581,11 @@ needs a real class.
   under. Tune's Done hands the fields edited in the window to the Models form
   as unsaved changes (hidden fields, and "(not saved)" on the role's line);
   Cancel, Escape and a click outside ask before discarding the window's
-  changes. The provider select and the custom base URL box (Assistant, Embeddings,
-  and the Voice form for an OpenAI-compatible server) have no `name`: a
+  changes. The provider select and the custom base URL box (Assistant and
+  Embeddings; Voice picks a connection profile instead, and its form posts the
+  profile shown, refused with a 409 once another is in use) have no `name`: a
   change of either is its own step (`changeConnection`), posted to its own
-  action (`switchAssistantConnection`, `switchEmbeddingsConnection`, `switchVoiceConnection`) with only
+  action (`switchAssistantConnection`, `switchEmbeddingsConnection`) with only
   the new provider and base URL and the ones the page showed (read before any
   question), and the server refuses it with a 409 if those are no longer
   stored. A base URL box applies when it loses focus or on Enter

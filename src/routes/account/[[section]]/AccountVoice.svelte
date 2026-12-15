@@ -1,83 +1,57 @@
 <script lang="ts">
 	import type { SubmitFunction } from '$app/forms';
+	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
+	import { withQuery } from '#lib/href';
 	import { ownAction } from '#lib/autosave-form';
-	import { askConfirm } from '#lib/confirm.svelte';
-	import { formatNumber, listPhrase, pluralSuffix, spentPhrase } from '#lib/format';
-	import {
-		changeConnection,
-		heldBy,
-		keyBox,
-		onConnectionChange,
-		onRealChange,
-		savedForm,
-		statusOf,
-		type Connection,
-		type LeaveState
-	} from '#lib/saved-form.svelte';
+	import { formatNumber, pluralSuffix, spentPhrase } from '#lib/format';
+	import { onConnectionChange, savedForm, statusOf, type LeaveState } from '#lib/saved-form.svelte';
+	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
-	import { sameSpeechServer } from '#lib/speech-server';
-	import { VOICE_CLEAR_PHRASE, type VoiceClear } from '#lib/voice-connection';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	// The Voice form follows the account Assistant forms: it saves with its
-	// Save button, posts only the fields edited, and a change of service is its
-	// own step that asks first when it clears something (see #lib/saved-form).
-	// So is a change of base URL, for a server the writer points it at.
+	// The Voice section: which Narration connection reads (or the device
+	// voice), then the voice, model and format kept for that connection, and
+	// the monthly spend cap. The service, base URL, key and prices live on the
+	// connection (Account > Connections). The form saves with its Save button
+	// and posts only the fields edited (see #lib/saved-form).
 
-	let changing = $state<{ provider: string; endpoint: string } | null>(null);
-	const shownProvider = $derived(changing?.provider ?? data.voice.provider ?? '');
-	const preset = $derived(data.speechProviders.find((p) => p.id === shownProvider));
+	const preset = $derived(data.speechProviders.find((p) => p.id === data.voice.provider));
 	let voiceForm = $state<HTMLFormElement>();
-	let keyField = $state<HTMLInputElement>();
-	let endpointBox = $state<HTMLInputElement>();
-	const shown = () => ({ provider: data.voice.provider ?? '', endpoint: data.voice.endpoint });
-	const voiceKey = keyBox({
-		name: 'voiceApiKey',
-		shownFields: ['voiceShownProvider', 'voiceShownEndpoint'],
-		shown
-	});
 	const voiceSave = savedForm({
 		form: () => voiceForm,
-		always: ['voiceShownProvider', 'voiceShownEndpoint'],
-		key: { box: voiceKey, field: () => keyField },
+		always: ['voiceShownProfile'],
 		bound: {
 			names: (name) => name !== 'voiceSpendCap',
-			note: 'The voice service was changed somewhere else, such as in another tab. Your unsaved changes were dropped. Make them again for the service shown now.'
-		},
-		busy: () => changing !== null
+			note: 'The voice connection was changed somewhere else, such as in another tab. Your unsaved changes were dropped. Make them again for the connection shown now.'
+		}
 	});
 
-	// The voices the last Test connection found, for the service it ran on.
+	// The voices the last Test connection found, for the connection it ran on.
 	let found = $state<{
-		provider: string;
+		profileId: string | null;
 		voices: { id: string; name: string; category: string }[];
 	}>();
 	$effect(() => {
 		if (form?.scope !== 'voice-test') return;
 		const voices =
 			'voices' in form && form.voices ? form.voices : 'found' in form ? form.found : undefined;
-		if (voices) untrack(() => (found = { provider: data.voice.provider ?? '', voices }));
+		if (voices) untrack(() => (found = { profileId: data.voice.profileId, voices }));
 	});
-	const voices = $derived(found && found.provider === shownProvider ? found.voices : []);
+	const voices = $derived(found && found.profileId === data.voice.profileId ? found.voices : []);
 	// The saved voice stays listed before a test has found the others.
 	const savedVoiceListed = $derived(
 		!!data.voice.voice && !voices.some((voice) => voice.id === data.voice.voice?.id)
 	);
 
 	onConnectionChange(
-		() => `${data.voice.provider} ${data.voice.endpoint}`,
+		() => data.voice.profileId ?? '',
 		() => {
-			if (voiceKey.moved(keyField)) {
-				voiceKey.empty(keyField, true);
-				voiceSave.forget('voiceApiKey');
-				voiceSave.rebuild();
-			}
 			voiceSave.dropBound();
 			// The voices found belong to the connection they were listed for.
 			found = undefined;
@@ -88,125 +62,6 @@
 		void data;
 		untrack(() => void tick().then(() => voiceSave.restore()));
 	});
-
-	// What a change of service or server clears, from the page data. The
-	// server refuses the change if it would clear anything else.
-	function switchClears(): VoiceClear[] {
-		const current = data.speechProviders.find((p) => p.id === data.voice.provider);
-		const clears: [VoiceClear, boolean][] = [
-			['key', data.voice.hasKey],
-			['voice', !!data.voice.voice],
-			[
-				'model',
-				!!current &&
-					(data.voice.model !== current.defaultModel || data.voice.format !== current.defaultFormat)
-			],
-			['price', data.voice.pricePer1kCharsUsd !== undefined]
-		];
-		return clears.filter(([, clears]) => clears).map(([kind]) => kind);
-	}
-
-	let pressedWhileChanging = false;
-	function notePress() {
-		if (changing) pressedWhileChanging = true;
-	}
-
-	async function changeVoiceConnection(
-		provider: string,
-		endpoint: string,
-		before: Connection,
-		cleared: VoiceClear[]
-	) {
-		changing = { provider, endpoint };
-		pressedWhileChanging = false;
-		voiceSave.say(null);
-		let outcome: Awaited<ReturnType<typeof changeConnection>>;
-		try {
-			outcome = await changeConnection({
-				action: 'switchVoiceConnection',
-				scope: 'voice',
-				fields: { voiceProvider: provider, voiceEndpoint: endpoint },
-				shown: before,
-				shownFields: ['voiceShownProvider', 'voiceShownEndpoint'],
-				mayClear: cleared
-			});
-		} finally {
-			changing = null;
-		}
-		// The box shows the stored URL, or what was typed when it was refused,
-		// so it can be corrected.
-		await tick();
-		if (endpointBox) endpointBox.value = outcome === 'failed' ? endpoint : data.voice.endpoint;
-		// Leaving the box by pressing Save or Test connection starts the change,
-		// and the press itself is not acted on while the change posts.
-		if (outcome === 'changed' && pressedWhileChanging) {
-			voiceSave.say({
-				success: 'The new base URL is saved. Press Test connection or Save again to go on.'
-			});
-		}
-	}
-
-	function askClears(cleared: VoiceClear[], title: string, confirmLabel: string) {
-		// The cap stays when the price goes, and refuses without one.
-		const capNote =
-			cleared.includes('price') && data.voice.spendCapUsd !== undefined
-				? ' Your monthly spend cap stays, so nothing new is read in a service voice until you enter the new price.'
-				: '';
-		return (
-			cleared.length === 0 ||
-			askConfirm({
-				title,
-				body: `This clears ${listPhrase(cleared.map((kind) => VOICE_CLEAR_PHRASE[kind]))}.${capNote}`,
-				confirmLabel
-			})
-		);
-	}
-
-	async function switchService(event: Event & { currentTarget: HTMLSelectElement }) {
-		const select = event.currentTarget;
-		const provider = select.value;
-		const stored = data.voice.provider ?? '';
-		if (provider === stored || changing) return;
-		if (heldBy([{ saved: voiceSave, title: 'Voice' }], voiceSave)) {
-			select.value = stored;
-			return;
-		}
-		const before = shown();
-		const cleared = switchClears();
-		const go = await askClears(
-			cleared,
-			provider ? 'Switch voice service?' : 'Disconnect the voice service?',
-			provider ? 'Switch service' : 'Disconnect'
-		);
-		if (!go) {
-			select.value = stored;
-			return;
-		}
-		await changeVoiceConnection(provider, '', before, cleared);
-	}
-
-	// A new base URL applies when the box loses focus. Another server (a new
-	// address, port or path) clears what was saved for the old one, so it asks first.
-	function changeEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
-		const box = event.currentTarget;
-		onRealChange(box, async () => {
-			const endpoint = box.value.trim();
-			const stored = data.voice.endpoint;
-			if (endpoint === stored || changing) return;
-			if (heldBy([{ saved: voiceSave, title: 'Voice' }], voiceSave, endpoint)) {
-				box.value = stored;
-				return;
-			}
-			const before = shown();
-			const moved = !!stored && !!endpoint && !sameSpeechServer(stored, endpoint);
-			const cleared = moved ? switchClears() : [];
-			if (!(await askClears(cleared, 'Change base URL?', 'Change base URL'))) {
-				box.value = stored;
-				return;
-			}
-			await changeVoiceConnection(data.voice.provider ?? '', endpoint, before, cleared);
-		});
-	}
 
 	// The voice's name goes with its id, so the page can show it without
 	// asking the service. The hidden voiceName field keeps that edit on the
@@ -219,6 +74,12 @@
 		}
 		return voiceSave.submit(input);
 	};
+
+	const connectionHref = $derived(
+		withQuery(resolve('/account/[[section]]', { section: 'connections' }), {
+			connection: data.voice.profileId ?? ''
+		})
+	);
 
 	function voiceLabel(voice: { name: string; category: string }): string {
 		return voice.category ? `${voice.name} (${voice.category})` : voice.name;
@@ -236,124 +97,43 @@
 	<h1 class="admin-title">Voice</h1>
 	<p class="admin-lede">
 		Codex can read your writing aloud. Your device's own voice works with no setup. To use voices
-		from a voice service instead, connect it with your own API key. The text you listen to is then
-		sent to that service, and it charges you for it.
+		from a voice service instead, pick a Narration connection, which holds the service and your own
+		API key. The text you listen to is then sent to that service, and it charges you for it.
 		<HelpLink topic="account" label="voice settings" />
 	</p>
 </div>
 
 <div class="admin-block" id="voice-service">
 	<div class="settings-group">
-		<form
-			method="POST"
-			action={ownAction('saveVoice')}
-			bind:this={voiceForm}
-			use:enhance={submit}
-			oninput={voiceSave.onedit}
-			onchange={voiceSave.onedit}
-		>
-			<button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
-			<input type="hidden" name="voiceShownProvider" value={data.voice.provider ?? ''} />
-			<input type="hidden" name="voiceShownEndpoint" value={data.voice.endpoint} />
-			<div class="field">
-				<label for="voice_provider">Voice service</label>
-				<select
-					id="voice_provider"
-					class="select"
-					value={shownProvider}
-					disabled={changing !== null || voiceSave.saving}
-					onchange={switchService}
-				>
-					<option value="">None, use the device voice only</option>
-					{#each data.speechProviders as option (option.id)}
-						<option value={option.id}>{option.label}</option>
-					{/each}
-				</select>
-				{#if preset?.docsUrl}
-					<p class="field-hint">
-						<a href={preset.docsUrl} target="_blank" rel="external noopener noreferrer">
-							Get an API key
-						</a>
-						from {preset.label}.
-					</p>
-				{:else if preset}
-					<p class="field-hint">
-						A server that takes the same requests as OpenAI's speech service: OpenAI itself, or a
-						voice server you run yourself.
-					</p>
-				{:else}
-					<p class="field-hint">
-						Your writing is read by a voice on this device. Choose which one in the player.
-					</p>
-				{/if}
-			</div>
-			{#if preset && !preset.endpoint}
-				<div class="field">
-					<label for="voice_endpoint">Base URL</label>
-					<input
-						bind:this={endpointBox}
-						id="voice_endpoint"
-						type="url"
-						class="input"
-						spellcheck="false"
-						autocomplete="off"
-						value={changing?.endpoint ?? data.voice.endpoint}
-						disabled={changing !== null || voiceSave.saving}
-						placeholder="http://localhost:8880/v1"
-						onchange={changeEndpoint}
-						onkeydown={(event) => {
-							if (event.key === 'Enter') {
-								event.preventDefault();
-								event.currentTarget.blur();
-							}
-						}}
-					/>
-					<p class="field-hint">
-						The address of the server, for example
-						<code style="font-family: var(--font-mono); font-size: 12px;">
-							http://localhost:8880/v1
-						</code>
-						for a server on this machine, or
-						<code style="font-family: var(--font-mono); font-size: 12px;">
-							https://api.openai.com/v1
-						</code>
-						for OpenAI. The new address is used once you leave the box.
-					</p>
-				</div>
-			{/if}
-			{#if preset}
-				<div
-					class="settings-wait"
-					inert={changing !== null || voiceSave.saving}
-					aria-busy={changing !== null || voiceSave.saving}
-				>
+		<!-- Only while open: the account page keeps hidden sections in the DOM. -->
+		{#if page.params.section === 'voice'}
+			<ConnectionPicker
+				type="narration"
+				label="Connection"
+				connections={data.connections}
+				providers={data.connectionProviders.narration}
+				secretsAvailable={data.secretsAvailable}
+				noneLabel="The device voice"
+			/>
+		{/if}
+		{#if !data.voice.profileId}
+			<p class="field-hint">
+				Your writing is read by a voice on this device. Choose which one in the player.
+			</p>
+		{/if}
+		{#if preset && data.voice.profileId}
+			<form
+				method="POST"
+				action={ownAction('saveVoice')}
+				bind:this={voiceForm}
+				use:enhance={submit}
+				oninput={voiceSave.onedit}
+				onchange={voiceSave.onedit}
+			>
+				<button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
+				<input type="hidden" name="voiceShownProfile" value={data.voice.profileId} />
+				<div class="settings-wait" inert={voiceSave.saving} aria-busy={voiceSave.saving}>
 					{#key voiceSave.rebuilt}
-						<div class="field">
-							<label for="voice_api_key">API key</label>
-							<input
-								bind:this={keyField}
-								id="voice_api_key"
-								name="voiceApiKey"
-								type="password"
-								class="input"
-								autocomplete="off"
-								placeholder={data.voice.hasKey ? 'Saved. Leave blank to keep it.' : preset.keyHint}
-								onbeforeinput={voiceKey.onbeforeinput}
-								oninput={voiceKey.oninput}
-							/>
-							<p class="field-hint">
-								{#if voiceKey.cleared}
-									The key you typed is not used, because the voice service changed. Enter the key
-									for the service shown above.
-								{:else if !data.secretsAvailable}
-									Keys cannot be saved until the server administrator sets APP_SECRET.
-								{:else if !preset.keyRequired && !data.voice.hasKey}
-									Many servers you run yourself need no key. Enter one if yours asks for it.
-								{:else}
-									Leave blank to keep your saved key.
-								{/if}
-							</p>
-						</div>
 						{#if preset.voiceTyped}
 							<div class="field">
 								<label for="voice_default">Default voice</label>
@@ -482,23 +262,19 @@
 								</p>
 							</div>
 						{/if}
-						<div class="field">
-							<label for="voice_price">Price per 1,000 characters (USD)</label>
-							<input
-								id="voice_price"
-								name="voicePrice"
-								type="number"
-								class="input"
-								min="0"
-								step="any"
-								value={data.voice.pricePer1kCharsUsd ?? ''}
-								placeholder="No price"
-							/>
-							<p class="field-hint">
-								Look it up on your plan's pricing page. Spaces and punctuation count as characters.
-								Enter 0 for a server that costs nothing.
-							</p>
-						</div>
+						<p class="field-hint">
+							<!-- The price is the saved model's, so it waits while another is typed. -->
+							{#if voiceSave.edits('voiceModel')}
+								The price shows once the model is saved.
+							{:else if data.voice.pricePer1kCharsUsd !== undefined}
+								Priced at {spentPhrase(data.voice.pricePer1kCharsUsd, false, 4)} per 1,000 characters
+								for {data.voice.model}.
+							{:else}
+								No price is set for {data.voice.model}.
+							{/if}
+							Prices are kept on the connection:
+							<a href={connectionHref}>{data.voice.profileName}</a>.
+						</p>
 						<div class="field">
 							<label for="voice_spend_cap">Monthly spend cap (USD)</label>
 							<input
@@ -521,8 +297,8 @@
 							{#if data.voice.spendCapUsd !== undefined && data.voice.pricePer1kCharsUsd === undefined}
 								<p class="field-hint voice-cap-warn">
 									You have a spend cap but no price, so nothing new is read in a service voice and
-									narrating is not offered. Enter the price above (0 for a server that costs
-									nothing), or empty the cap.
+									narrating is not offered. Enter the model's price on the connection (0 for a
+									server that costs nothing), or empty the cap.
 								</p>
 							{/if}
 							{#if data.voiceSpend.characters > 0}
@@ -558,7 +334,6 @@
 						type="submit"
 						class="btn btn-ghost"
 						formaction={ownAction('testVoice')}
-						onclick={notePress}
 						aria-disabled={voiceSave.held}
 					>
 						Test connection
@@ -568,26 +343,12 @@
 							Discard changes
 						</button>
 					{/if}
-					<button
-						type="submit"
-						class="btn btn-primary"
-						aria-disabled={voiceSave.held}
-						onclick={notePress}
-					>
+					<button type="submit" class="btn btn-primary" aria-disabled={voiceSave.held}>
 						{voiceSave.saving ? 'Saving...' : 'Save'}
 					</button>
 				</div>
-			{:else}
-				<FormStatus
-					error={form?.scope === 'voice' && !('saved' in form && form.saved)
-						? (form.message ?? null)
-						: null}
-					success={form?.scope === 'voice' && 'saved' in form && form.saved
-						? (form.message ?? 'Saved.')
-						: null}
-				/>
-			{/if}
-		</form>
+			</form>
+		{/if}
 	</div>
 </div>
 

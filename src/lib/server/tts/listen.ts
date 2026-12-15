@@ -8,12 +8,8 @@ import {
 	type SceneVoice
 } from './chunk-hash.ts';
 import { speechCharacterLimit } from './index.ts';
-import {
-	resolveVoiceIdentity,
-	resolveVoiceSettings,
-	voiceView,
-	VoiceKeyError
-} from './settings.ts';
+import { ProfileKeyError } from '../connection-profiles.ts';
+import { accountVoice, resolveVoiceIdentity, resolveVoiceSettings, voiceView } from './settings.ts';
 import { speechPreset } from './presets.ts';
 import { layerVoice, scopeVoices, voiceNotice, type VoiceScope } from './scope-voice.ts';
 import {
@@ -63,21 +59,14 @@ export async function playerVoiceFor(
 	userId: string,
 	scope: VoiceScope
 ): Promise<PlayerVoice> {
-	const [view, chosen] = await Promise.all([voiceView(db, userId), scopeVoices(db, userId, scope)]);
-	const layered = layerVoice(
-		{
-			provider: view.provider,
-			endpoint: view.endpoint,
-			voice: view.voice ? { kind: 'provider', ...view.voice } : { kind: 'device' }
-		},
-		chosen.universe,
-		chosen.story
-	);
+	const view = await voiceView(db, userId);
+	const chosen = await scopeVoices(db, userId, scope, view.profileId);
+	const layered = layerVoice(accountVoice(view), chosen.universe, chosen.story);
 	const usable = !!view.provider && !!view.endpoint;
 	const notice =
 		usable && !view.connected && layered.voice.kind === 'provider'
 			? KEY_MISSING_NOTICE
-			: voiceNotice(layered, usable);
+			: voiceNotice(layered, usable, !!view.profileId);
 	if (layered.voice.kind === 'device' || !usable || !view.provider) {
 		return {
 			service: null,
@@ -116,13 +105,13 @@ const CHANGED_MESSAGE =
 const VOICE_CHANGED_MESSAGE =
 	'The voice for this scene changed since you pressed Play. Press Play again.';
 const KEY_MISSING_NOTICE =
-	'Your voice service has no API key saved, so only paragraphs read before can play in its voice. Enter the key in your Voice settings, or choose a device voice here.';
+	'Your voice connection has no API key saved, so only paragraphs read before can play in its voice. Enter the key for your voice connection under Connections, or choose a device voice here.';
 const KEY_MISSING_MESSAGE =
-	'This paragraph has not been read before, and your voice service has no API key saved. Enter the key in your Voice settings, or choose a device voice here.';
+	'This paragraph has not been read before, and your voice connection has no API key saved. Enter the key for your voice connection under Connections, or choose a device voice here.';
 const NO_SERVICE_MESSAGE =
-	'Pick a voice service and a voice in your Voice settings, or choose a device voice here.';
+	'Pick a voice connection and a voice in your Voice settings, or choose a device voice here.';
 const NO_PRICE_MESSAGE =
-	'You have a monthly spend cap but no price per 1,000 characters, so the cost of this paragraph is unknown. Enter the price in your Voice settings (0 for a free server), or empty the cap, or choose a device voice here.';
+	'You have a monthly spend cap but no price per 1,000 characters, so the cost of this paragraph is unknown. Enter the price of the model on your voice connection under Connections (0 for a free server), or empty the cap, or choose a device voice here.';
 
 function refuse(status: number, kind: string, message: string): Response {
 	return Response.json({ kind, message }, { status, headers: { 'cache-control': 'no-store' } });
@@ -206,13 +195,14 @@ export async function listenToChunk(
 	try {
 		settings = await resolveVoiceSettings(db, req.userId, { storyId: scene.storyId });
 	} catch (err) {
-		if (err instanceof VoiceKeyError) return refuse(400, 'key', err.message);
+		if (err instanceof ProfileKeyError) return refuse(400, 'key', err.message);
 		throw err;
 	}
 	const { connection } = settings;
 	if (!connection) return refuse(400, 'no-service', KEY_MISSING_MESSAGE);
 	// Changed in the moment between the two reads: the player reads it again.
 	if (
+		settings.profileId !== identity.profileId ||
 		settings.provider !== provider ||
 		settings.voice.kind !== 'provider' ||
 		voiceKey({
@@ -244,6 +234,7 @@ export async function listenToChunk(
 		{
 			userId: req.userId,
 			sceneId: scene.id,
+			profileId: settings.profileId,
 			provider,
 			connection,
 			voiceId: voice.id,
