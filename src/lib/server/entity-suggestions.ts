@@ -20,7 +20,7 @@ import type { EntityKind } from '#lib/components/EntityEditor.svelte';
 // worker (the background enrichment pass) both use it.
 
 export type { EntityKind };
-export type SuggestionField = 'alias' | 'detail' | 'summary';
+type SuggestionField = 'alias' | 'detail' | 'summary';
 
 export type EntitySuggestion = {
 	id: string;

@@ -8,7 +8,7 @@ export type PanelId = 'reference' | 'comments' | 'assistant' | 'history' | 'note
 
 export const PANEL_ORDER: PanelId[] = ['reference', 'comments', 'assistant', 'history', 'notes'];
 
-export const PANEL_LABELS: Record<PanelId, string> = {
+const PANEL_LABELS: Record<PanelId, string> = {
 	reference: 'Reference',
 	comments: 'Comments',
 	assistant: 'Assistant',

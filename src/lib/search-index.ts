@@ -3,7 +3,7 @@ import { formatNumber, pluralSuffix } from '#lib/format';
 // The search index of one universe as the account page and the universe page
 // show it. The shape of embeddingIndexStatus in
 // #lib/server/llm/embeddings/scene-index.ts, which explains each state.
-export type SearchIndexState = 'off' | 'deleted' | 'partial' | 'current' | 'model-changed';
+type SearchIndexState = 'off' | 'deleted' | 'partial' | 'current' | 'model-changed';
 export type SearchIndexStatus = {
 	universeId: string;
 	name: string;

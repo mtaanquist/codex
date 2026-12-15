@@ -4,14 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import {
-	notes,
-	refusedEdits,
-	revisions,
-	stories,
-	universes,
-	users
-} from '../../src/lib/server/db/schema';
+import { notes, refusedEdits, revisions, stories, universes } from '../../src/lib/server/db/schema';
 import {
 	createStoryNote,
 	createUniverseNote,
@@ -30,6 +23,7 @@ import type { Database } from '../../src/lib/server/auth';
 import { noteFields, noteFieldsText } from '../../src/lib/record-fields';
 import { textHash } from '../../src/lib/text-hash';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -45,15 +39,9 @@ beforeAll(async () => {
 	await migrate(db, { migrationsFolder: 'drizzle' });
 	await pool.query('truncate table notes, revisions, scenes, stories, universes, users cascade');
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'notes@example.com', displayName: 'N', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'notes@example.com', displayName: 'N' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'other@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'other@example.com', displayName: 'O' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;
@@ -428,10 +416,7 @@ describe('note revisions', () => {
 
 describe('cascade cleanup', () => {
 	it('story delete removes the story notes, their revisions and refused edits', async () => {
-		const [extraStory] = await db
-			.insert(stories)
-			.values({ universeId, ownerId, title: 'Doomed' })
-			.returning();
+		const extraStory = await seedStory(db, ownerId, { universeId, title: 'Doomed' });
 		const noteId = await createStoryNote(db, ownerId, universeId, extraStory.id);
 		await saveNote(db, noteId, ownerId, { title: 'x', bodyMd: 'y' });
 		await saveNote(db, noteId, ownerId, { title: null, bodyMd: 'z', baseHashes: ['stale'] });

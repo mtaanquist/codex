@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { authTokens, users } from '../../src/lib/server/db/schema';
+import { authTokens } from '../../src/lib/server/db/schema';
 import { requestPasswordReset } from '../../src/lib/server/password-reset';
 import {
 	consumeToken,
@@ -16,6 +16,7 @@ import { resolveEmailJob, type EmailJob } from '../../src/lib/server/token-email
 import type { EmailMessage } from '../../src/lib/server/email';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -31,10 +32,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table sessions, auth_tokens, users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'mail@example.com', displayName: 'Mail', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'mail@example.com', displayName: 'Mail' });
 	userId = user.id;
 });
 

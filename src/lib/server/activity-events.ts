@@ -216,7 +216,7 @@ export async function purgeActivityEvents(db: Database): Promise<number> {
 	return removed.length;
 }
 
-export type ActivityEventRow = {
+type ActivityEventRow = {
 	id: string;
 	actor: ActivityActor;
 	actorName: string | null;

@@ -9,8 +9,8 @@ import { paragraphMarkerPlugin } from './editor-paragraph-markers';
 // hides command markers, tucks away except on the line being edited - so the
 // page reads as the finished alignment while the marker stays reachable.
 
-export type AlignMarker = { from: number; to: number; align: string; hidden: boolean };
-export type AlignLine = { from: number; align: string };
+type AlignMarker = { from: number; to: number; align: string; hidden: boolean };
+type AlignLine = { from: number; align: string };
 export type AlignmentPlan = { markers: AlignMarker[]; lines: AlignLine[] };
 
 // The alignment decorations for a document: which marker spans to dim or hide,

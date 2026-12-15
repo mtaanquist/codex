@@ -15,6 +15,7 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase } from './test-db';
+import { seedUser } from './seed';
 
 // What the Assistant and the MCP endpoint know of a book series: the reading
 // order, each story's series and number, and the rule that the earlier books
@@ -395,10 +396,7 @@ describe('search_passages with a series scope', () => {
 	});
 
 	it("refuses another writer's series and a story from another universe", async () => {
-		const [stranger] = await db
-			.insert(users)
-			.values({ email: 'stranger@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const stranger = await seedUser(db, { email: 'stranger@example.com', displayName: 'S' });
 		const [theirs] = await db
 			.insert(universes)
 			.values({ ownerId: stranger.id, name: 'Theirs' })

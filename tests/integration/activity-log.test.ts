@@ -20,6 +20,7 @@ import { accountActivity } from '../../src/lib/server/activity-log';
 import { ACTIVITY_PAGE_SIZE } from '../../src/lib/activity-log';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -78,10 +79,12 @@ beforeEach(async () => {
 		})
 		.returning();
 	storyId = story.id;
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 1, title: 'Arrival', status: 'draft', wordCount: 0 })
-		.returning();
+	const scene = await seedScene(db, storyId, {
+		globalPosition: 1,
+		title: 'Arrival',
+		status: 'draft',
+		wordCount: 0
+	});
 	sceneId = scene.id;
 	const [alice] = await db
 		.insert(characters)
@@ -107,10 +110,11 @@ beforeEach(async () => {
 			positionInSeries: 1
 		})
 		.returning();
-	const [otherScene] = await db
-		.insert(scenes)
-		.values({ storyId: otherStory.id, globalPosition: 1, status: 'draft', wordCount: 0 })
-		.returning();
+	const otherScene = await seedScene(db, otherStory.id, {
+		globalPosition: 1,
+		status: 'draft',
+		wordCount: 0
+	});
 
 	await db.insert(revisions).values([
 		// Before the window: the baseline for the scene.

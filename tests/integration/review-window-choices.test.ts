@@ -9,12 +9,12 @@ import {
 	scenes,
 	stories,
 	universes,
-	users,
 	type ReviewRunState
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // The review window's two choices before a background review starts (#2234,
 // #2235): carry on from a run that stopped at the spend cap or start over,
@@ -27,14 +27,7 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'review-window-test-secret';
 
 const queued = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[] }));
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/jobs', async () => {
 	const { db } = (await import('#lib/server/db')) as unknown as { db: Database };
 	const { findRunningAssistantJobs } = await import('../../src/lib/server/running-jobs');
@@ -164,10 +157,7 @@ beforeEach(async () => {
 	resetRateLimits();
 	await boss.deleteAllJobs(ASSISTANT_REVIEW_QUEUE);
 	await pool.query('truncate table assistant_review_runs, users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'w@example.com', displayName: 'Wren', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'w@example.com', displayName: 'Wren' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)
@@ -332,10 +322,7 @@ describe('carry on or start over (#2234)', () => {
 			.insert(chapters)
 			.values({ storyId, position: 1, title: 'The Tidewall' })
 			.returning({ id: chapters.id });
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'o@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'o@example.com', displayName: 'O' });
 		const target = await seedCappedRun(2);
 		const survivors = [
 			await seedCappedRun(2, randomUUID(), {

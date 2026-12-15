@@ -73,7 +73,7 @@ export type DraftEntity = {
 	inStory: boolean;
 };
 
-export type DraftRelationship = {
+type DraftRelationship = {
 	fromType: DraftEntityType;
 	fromId: string;
 	toType: DraftEntityType;
@@ -85,7 +85,7 @@ export type DraftRelationship = {
 	storyOnly: boolean;
 };
 
-export type DraftNote = {
+type DraftNote = {
 	id: string;
 	title: string | null;
 	bodyMd: string;
@@ -157,7 +157,7 @@ export type SceneChangeKind = 'same' | 'changed' | 'added' | 'removed';
 
 // One side of a changed, added or removed scene: only what the compare view
 // shows.
-export type CompareScene = { id: string; title: string | null; bodyMd: string; wordCount: number };
+type CompareScene = { id: string; title: string | null; bodyMd: string; wordCount: number };
 
 export type SceneChange = {
 	kind: Exclude<SceneChangeKind, 'same'>;

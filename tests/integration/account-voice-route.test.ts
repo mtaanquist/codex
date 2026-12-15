@@ -12,14 +12,7 @@ import { ensureTestDatabase } from './test-db';
 // database, with the stored settings read back. Test connection talks to a
 // fake speech service over HTTP.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'account-voice-route-secret';
 

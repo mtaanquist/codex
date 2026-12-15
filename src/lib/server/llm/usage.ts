@@ -84,7 +84,7 @@ export async function recordAssistantUsage(db: Database, entry: UsageEntry): Pro
 	}
 }
 
-export type UsageRow = {
+type UsageRow = {
 	id: string;
 	role: string;
 	// Null on a row from before the provider was recorded.

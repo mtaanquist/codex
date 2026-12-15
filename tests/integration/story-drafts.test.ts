@@ -61,6 +61,7 @@ import { parseStoryZip } from '../../src/lib/import-markdown';
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -102,10 +103,7 @@ beforeEach(async () => {
 		})
 		.returning();
 	ownerId = owner.id;
-	const [other] = await db
-		.insert(users)
-		.values({ email: 'other@example.com', displayName: 'Other', passwordHash: 'x', role: 'user' })
-		.returning();
+	const other = await seedUser(db, { email: 'other@example.com', displayName: 'Other' });
 	otherUserId = other.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;
@@ -133,10 +131,12 @@ beforeEach(async () => {
 		})
 		.returning();
 	sceneId = scene.id;
-	const [unfiled] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 2, title: 'Loose', bodyMd: 'A stray page.', wordCount: 3 })
-		.returning();
+	const unfiled = await seedScene(db, storyId, {
+		globalPosition: 2,
+		title: 'Loose',
+		bodyMd: 'A stray page.',
+		wordCount: 3
+	});
 	unfiledId = unfiled.id;
 	const [character] = await db
 		.insert(characters)

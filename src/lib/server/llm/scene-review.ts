@@ -146,7 +146,7 @@ export function focusedPassBudget(
 // with notes staged: the first and two more that carry on from its staged
 // notes. A pass that stopped without staging anything is not repeated, since
 // another would likely do the same.
-export const MAX_BUDGET_PASSES = 3;
+const MAX_BUDGET_PASSES = 3;
 
 // The world tiers (entities, lore, notes, the universe backbone) only matter to
 // the lore and queries categories (a query must not be a clash with the
@@ -158,7 +158,7 @@ const LEAN_REVIEW_TIERS = ['frame', 'summaries', 'scene-local'] as const;
 
 // The minimal tool profile offers only the three basic tools, and an endpoint
 // marked as unable to call tools offers none.
-export function offersPatternTool(config: ResolvedConfig): boolean {
+function offersPatternTool(config: ResolvedConfig): boolean {
 	return config.toolProfile !== 'minimal' && config.supportsTools !== false;
 }
 
@@ -552,7 +552,7 @@ async function turnedDownAssistantNotes(
 // each was anchored to. With since, only those staged at or after it. Oldest
 // first across both kinds, so a pass can keep the newest that fit (see
 // newestNotesWithin).
-export async function openAssistantNotes(
+async function openAssistantNotes(
 	db: Database,
 	sceneId: string,
 	since?: string
@@ -616,7 +616,7 @@ export async function openAssistantNotes(
 // review area) still fit in the compact line: 12,000 tokens for the 256 notes
 // at the default 64.
 const PRIOR_NOTES_WINDOW_SHARE = 0.15;
-export const UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS = 12_000;
+const UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS = 12_000;
 const UNKNOWN_WINDOW_NOTES_AT_DEFAULT = 3 * DEFAULT_REVIEW_AREA_BUDGET + DEFAULT_REVIEW_AREA_BUDGET;
 
 export function priorNotesBudget(
@@ -649,7 +649,7 @@ export function failureMessage(err: unknown): string {
 
 // A pass that answered but was cut short is a degraded outcome, not a clean
 // run, so it is named in the failure list even though nothing threw.
-export function stoppedMessage(stopped: 'context' | 'budget'): string {
+function stoppedMessage(stopped: 'context' | 'budget'): string {
 	return stopped === 'context'
 		? 'Stopped early: the scene filled the model context window.'
 		: 'Stopped early: the run reached its tool-call limit.';
@@ -1143,7 +1143,7 @@ function surveyScene(row: SceneSummarySource & Omit<SurveyScene, 'summaryMd'>): 
 // like any other review note. Returns how many notes it staged, and why the run
 // stopped calling tools when it was cut short. Throws on gateway failure, like
 // reviewOneScene.
-export async function reviewStoryConsistency(
+async function reviewStoryConsistency(
 	db: Database,
 	opts: {
 		userId: string;

@@ -10,7 +10,7 @@ import {
 } from '../activity-log';
 import { pageIndex } from './paging';
 
-export type ActivityRow = ItemDayChange & {
+type ActivityRow = ItemDayChange & {
 	name: string | null;
 	// The story the item belongs to, or for a universe item its universe.
 	context: string | null;

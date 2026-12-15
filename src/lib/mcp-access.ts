@@ -1,7 +1,7 @@
 // What an outside app may be allowed to do with a writer's account. Shared by
 // the consent page, the Account page and the server.
 
-export const MCP_PERMISSIONS = ['read', 'suggest', 'apply'] as const;
+const MCP_PERMISSIONS = ['read', 'suggest', 'apply'] as const;
 export type McpPermission = (typeof MCP_PERMISSIONS)[number];
 
 // The permissions a writer can hand out.

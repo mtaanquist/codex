@@ -97,7 +97,7 @@ const CODE_KINDS: Record<string, SpeechErrorKind> = {
 
 // The error code wins over the status: ElevenLabs answers an exhausted quota
 // with a 401, the same status as a bad key.
-export function errorFromReply(
+function errorFromReply(
 	status: number,
 	text: string,
 	context: 'voice' | 'account'

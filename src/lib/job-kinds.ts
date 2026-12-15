@@ -1,6 +1,6 @@
 // The kinds of background job the activity center follows, shared by the
 // browser and the server.
-export const JOB_KINDS = [
+const JOB_KINDS = [
 	'review',
 	'summaries',
 	'enrich',

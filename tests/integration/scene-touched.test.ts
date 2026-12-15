@@ -2,19 +2,13 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
-import { chapters, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedUser } from './seed';
 
 // The home page loader imports the app's db; point it at the test database.
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
@@ -53,10 +47,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'touch@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'touch@example.com', displayName: 'O' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'Fen' }).returning();
 	const [story] = await db

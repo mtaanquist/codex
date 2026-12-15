@@ -34,7 +34,7 @@ export type CategorySave = {
 	color: string | null;
 };
 
-export const CATEGORY_NAME_MAX = 60;
+const CATEGORY_NAME_MAX = 60;
 
 /**
  * Applies the edited category list: rows arrive in display order; existing

@@ -25,14 +25,7 @@ import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 process.env.APP_SECRET = process.env.APP_SECRET || 'sign-in-race-test-secret';
 const ORIGIN = 'https://codex.test';
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/origin', () => ({ publicOrigin: () => 'https://codex.test' }));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {

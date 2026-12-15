@@ -9,14 +9,14 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { countProseMatches, replaceProse } from '../../src/lib/server/prose-replace';
 import { runImport } from '../../src/lib/server/import-story';
 import { MAX_PROSE_CHARS } from '../../src/lib/server/validation';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -41,20 +41,14 @@ beforeEach(async () => {
 		'truncate table scene_markers, revisions, scenes, chapters, stories, universes, users cascade'
 	);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'sweep@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'sweep@example.com', displayName: 'S' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'Sweepverse' }).returning();
 	universeId = universe.id;
 	const [other] = await db.insert(universes).values({ ownerId, name: 'Elsewhere' }).returning();
 	otherUniverseId = other.id;
 	const [story] = await db.insert(stories).values({ universeId, ownerId, title: 'S' }).returning();
-	const [otherStory] = await db
-		.insert(stories)
-		.values({ universeId: otherUniverseId, ownerId, title: 'O' })
-		.returning();
+	const otherStory = await seedStory(db, ownerId, { universeId: otherUniverseId, title: 'O' });
 
 	// "Alice" twice as a word, once embedded; "Alicester" must not count.
 	const [hitRow] = await db
@@ -67,10 +61,11 @@ beforeEach(async () => {
 		})
 		.returning();
 	hit = hitRow.id;
-	const [coldRow] = await db
-		.insert(scenes)
-		.values({ storyId: story.id, globalPosition: 2, bodyMd: 'Nobody here.', wordCount: 2 })
-		.returning();
+	const coldRow = await seedScene(db, story.id, {
+		globalPosition: 2,
+		bodyMd: 'Nobody here.',
+		wordCount: 2
+	});
 	cold = coldRow.id;
 	const [trashedRow] = await db
 		.insert(scenes)
@@ -182,10 +177,11 @@ describe('replaceProse', () => {
 		const stored = 'Mara rode on.\r\nMara tired.';
 		const shown = stored.replace(/\r\n/g, '\n');
 		const [story] = await db.select().from(stories).where(eq(stories.universeId, universeId));
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 5, bodyMd: stored, wordCount: 5 })
-			.returning();
+		const scene = await seedScene(db, story.id, {
+			globalPosition: 5,
+			bodyMd: stored,
+			wordCount: 5
+		});
 		const start = shown.indexOf('tired');
 		const [marker] = await db
 			.insert(sceneMarkers)
@@ -230,10 +226,7 @@ describe('replaceProse', () => {
 	it('skips and reports a scene the sweep would take past the save limit', async () => {
 		const [story] = await db.select().from(stories).where(eq(stories.universeId, universeId));
 		const full = `Alice ${'x'.repeat(MAX_PROSE_CHARS - 6)}`;
-		const [big] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 6, title: 'Long', bodyMd: full })
-			.returning();
+		const big = await seedScene(db, story.id, { globalPosition: 6, title: 'Long', bodyMd: full });
 
 		const result = await replaceProse(db, universeId, 'Alice', 'Alicia');
 		expect(result).toEqual({

@@ -1,21 +1,11 @@
 import { expect, test } from '@playwright/test';
-import pg from 'pg';
-import { e2eDatabaseUrl } from './database';
+import { withDb } from './database';
 import { gotoReady } from './navigate';
 import { acceptPrompts } from './confirm';
 
 // Runs as an account of its own: connecting a voice service on the shared
 // account would change what the listening and palette specs see.
 test.use({ storageState: 'e2e/.auth/voice.json' });
-
-async function withDb<T>(run: (pool: pg.Pool) => Promise<T>): Promise<T> {
-	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
-	try {
-		return await run(pool);
-	} finally {
-		await pool.end();
-	}
-}
 
 test('account voice: connect a service, save its settings, and disconnect', async ({ page }) => {
 	await gotoReady(page, '/account/voice');

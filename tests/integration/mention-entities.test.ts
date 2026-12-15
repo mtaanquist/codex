@@ -4,18 +4,13 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, eq, isNull } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import {
-	characters,
-	relationTypes,
-	stories,
-	universes,
-	users
-} from '../../src/lib/server/db/schema';
+import { characters, relationTypes, universes } from '../../src/lib/server/db/schema';
 import { createRelationship } from '../../src/lib/server/relationships';
 import { reviewMentionData } from '../../src/lib/server/mention-entities';
 import { QUICK_CARD_DETAILS, QUICK_CARD_RELATED } from '../../src/lib/quick-card';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 // The story page and the author's review load every entity in the universe for
 // mention detection; each one ships only what the quick card renders.
@@ -39,19 +34,13 @@ beforeEach(async () => {
 	);
 	await ensureBuiltInRelationTypes(pool);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'me@example.com', displayName: 'M', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'me@example.com', displayName: 'M' });
 	const [universe] = await db
 		.insert(universes)
 		.values({ ownerId: owner.id, name: 'U' })
 		.returning();
 	universeId = universe.id;
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId, ownerId: owner.id, title: 'S' })
-		.returning();
+	const story = await seedStory(db, owner.id, { universeId, title: 'S' });
 	storyId = story.id;
 
 	const details = Array.from({ length: 6 }, (_, i) => ({ label: `L${i}`, value: `V${i}` }));

@@ -31,7 +31,7 @@ export type RefusedPreview = {
 	refused: true;
 };
 
-export async function getRefusedPreview(
+async function getRefusedPreview(
 	db: Database,
 	userId: string,
 	id: string,

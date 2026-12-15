@@ -213,14 +213,14 @@ export type ExportScene = {
 };
 // A story-scoped note overlay on a universe entity. The id only seeds the
 // filename slug when the name does not.
-export type ExportNote = {
+type ExportNote = {
 	id: string;
 	kind: 'character' | 'place' | 'lore';
 	name: string;
 	notesMd: string;
 };
 // A freeform writer note, for the working archive.
-export type ExportFreeformNote = {
+type ExportFreeformNote = {
 	id: string;
 	title: string | null;
 	bodyMd: string;

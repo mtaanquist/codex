@@ -352,7 +352,7 @@ export async function startReviewReply(opts: {
 
 // Where a search index's progress shows: the Embeddings part of the account
 // page.
-export const EMBEDDINGS_INDEX_PATH = `${resolve('/account/[[section]]', { section: 'assistant' })}#assistant-embeddings-index`;
+const EMBEDDINGS_INDEX_PATH = `${resolve('/account/[[section]]', { section: 'assistant' })}#assistant-embeddings-index`;
 
 // Queues the full search index of the writer's stories in a universe and
 // tracks it in the activity center. Resolves when the job settles. estimated
@@ -479,7 +479,7 @@ export function followSceneDraft(opts: {
 
 // Where a chapter's drafts show: the story in Write, with the chapter's drafts
 // open in the Assistant panel.
-export function chapterDraftPath(storyId: string, chapterId: string): ResolvedPathname {
+function chapterDraftPath(storyId: string, chapterId: string): ResolvedPathname {
 	return withQuery(resolve('/stories/[id]', { id: storyId }), { draftChapter: chapterId });
 }
 

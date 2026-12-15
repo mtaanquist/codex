@@ -112,7 +112,7 @@ export const OUT_OF_SERIES = 'out of its series';
 
 // Who made a change, as the log names them mid-sentence. The app's and the
 // reviewer's names are the ones they had at the time.
-export function actorLabel(actor: ActivityActor, name: string | null): string {
+function actorLabel(actor: ActivityActor, name: string | null): string {
 	if (actor === 'writer') return 'you';
 	if (actor === 'assistant') return 'the Assistant';
 	if (actor === 'app') return name || 'a connected app';

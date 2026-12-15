@@ -76,7 +76,7 @@ export function watchDeviceVoices(onVoices: (voices: SpeechSynthesisVoice[]) => 
 // Online voices in Chrome go silent after about 15 seconds of one utterance
 // and never report an end, so a paragraph is spoken as a queue of short
 // pieces, cut at sentence ends.
-export const DEVICE_PIECE_CHARS = 220;
+const DEVICE_PIECE_CHARS = 220;
 
 // Chrome on Android throws the utterance away on pause() and cannot resume.
 function pauseCancels(): boolean {

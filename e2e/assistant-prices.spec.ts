@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import pg from 'pg';
-import { e2eDatabaseUrl } from './database';
+import { withDb } from './database';
 import { gotoReady } from './navigate';
 import { confirmPrompt } from './confirm';
 
@@ -26,15 +25,6 @@ async function save(page: Page, section: string) {
 	const response = await answered;
 	await expect(save).toHaveText('Save');
 	return response;
-}
-
-async function withDb<T>(run: (pool: pg.Pool) => Promise<T>): Promise<T> {
-	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
-	try {
-		return await run(pool);
-	} finally {
-		await pool.end();
-	}
 }
 
 // A custom endpoint with no key and no model picks, the given typed prices,

@@ -15,7 +15,7 @@ import {
 import { SIGN_IN_LINK_TTL_MINUTES } from './sign-in-link.ts';
 import { armToken, type ArmResult, type TokenKind } from './tokens.ts';
 
-export type TokenEmailJob = { tokenId: string; to: string; origin: string };
+type TokenEmailJob = { tokenId: string; to: string; origin: string };
 
 // What the email queue carries: a finished message, or a token email to build.
 export type EmailJob = EmailMessage | TokenEmailJob;

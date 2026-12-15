@@ -4,13 +4,14 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { reviewComments, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { reviewComments, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-progress-test-secret';
 
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
+import { seedUser } from './seed';
 
 const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes, TURNED_DOWN_CAP } =
@@ -73,10 +74,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table assistant_review_runs, review_suggestions, review_comments, review_threads, scenes, chapters, stories, universes, users cascade'
 	);
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'p@example.com', displayName: 'Pia', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'p@example.com', displayName: 'Pia' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)

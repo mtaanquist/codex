@@ -9,8 +9,7 @@ import {
 	entityRelationships,
 	places,
 	relationTypes,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import {
 	createRelationship,
@@ -20,6 +19,7 @@ import {
 } from '../../src/lib/server/relationships';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -56,15 +56,9 @@ beforeEach(async () => {
 		return id;
 	};
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'rel@example.com', displayName: 'Rel', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'rel@example.com', displayName: 'Rel' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'rel2@example.com', displayName: 'Rel2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'rel2@example.com', displayName: 'Rel2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;

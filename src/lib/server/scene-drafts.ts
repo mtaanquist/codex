@@ -86,7 +86,7 @@ const SCENE_GONE: ActionFailure = {
 	code: 'not_found',
 	reason: 'That scene no longer exists.'
 };
-export const SCENE_HAS_TEXT: ActionFailure = {
+const SCENE_HAS_TEXT: ActionFailure = {
 	ok: false,
 	code: 'conflict',
 	reason:
@@ -309,7 +309,7 @@ export async function requestSceneDraft(
 
 // The longest draft an app may stage, in characters: room for the longest
 // scene a draft may be asked for.
-export const APP_DRAFT_MAX_CHARS = 60_000;
+const APP_DRAFT_MAX_CHARS = 60_000;
 
 // A draft a connected app wrote, staged ready to read. It takes the same
 // place as one the Assistant wrote: one undecided draft a scene, shown on the

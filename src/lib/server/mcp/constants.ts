@@ -52,7 +52,12 @@ export const MAX_URI_LENGTH = 2000;
 
 // Registrations one address may make per hour.
 export const REGISTER_PER_HOUR = 30;
-// Token and revoke requests one address may make per minute.
+// Token and revoke requests one address may make per minute. Also the number
+// of requests with a malformed token (not shaped like one this server issues)
+// the MCP endpoint takes per address per minute before it answers 429 instead
+// of 401. A token of the issued shape is never counted, found or not: guessing
+// one is not feasible, and an app's old token must get the 401 that makes it
+// refresh.
 export const TOKEN_PER_MINUTE = 120;
 
 // Tool calls one connected app may make per minute, and one writer across all
@@ -129,12 +134,6 @@ export const STAGING_TRANSACTION_TIMEOUT_MS = 30_000;
 export const APP_DIFF_BUDGET: DiffBudget = { perPair: 400_000, total: 400_000, floor: 4_000 };
 // Every request to the endpoint, of any kind, per writer per minute.
 export const REQUESTS_PER_MINUTE = 600;
-// Requests with a malformed token (not shaped like one this server issues),
-// per address per minute. Past this they get 429 instead of 401. A token of
-// the issued shape is never counted, found or not: guessing one is not
-// feasible, and an app's old token must get the 401 that makes it refresh.
-// The token endpoint allows the same number.
-export const FAILED_BEARER_PER_MINUTE = TOKEN_PER_MINUTE;
 
 // Clients cut a tool result off at about 150,000 characters, so results stay
 // under that with room for the JSON around a scene's text.

@@ -37,7 +37,7 @@ export const PROPOSAL_KIND_LABEL: Record<ProposedKind, string> = {
 	lore: 'lore entry'
 };
 
-export const ENTITY_PROPOSAL_NAME_MAX = 120;
+const ENTITY_PROPOSAL_NAME_MAX = 120;
 const DESCRIPTION_MAX = 2000;
 const SEEN_IN_MAX = 500;
 const RATIONALE_MAX = 1000;

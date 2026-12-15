@@ -47,8 +47,8 @@ import { cleanTagName, MAX_FANDOMS, MAX_GENRES, MAX_TAGS, tagSlug } from '../sto
 
 type Universe = { id: string; ownerId: string };
 
-export type NoteOutcome = 'match' | 'create' | 'ambiguous';
-export type NoteResolution = ImportedNote & { outcome: NoteOutcome; entityId: string | null };
+type NoteOutcome = 'match' | 'create' | 'ambiguous';
+type NoteResolution = ImportedNote & { outcome: NoteOutcome; entityId: string | null };
 
 export type ImportPreview = {
 	storyTitle: string;

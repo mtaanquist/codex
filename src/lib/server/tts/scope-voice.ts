@@ -19,7 +19,7 @@ export type ScopeVoice =
 	| { kind: 'device'; name?: string }
 	| { kind: 'provider'; provider: SpeechProviderId; endpoint: string; id: string; name: string };
 
-export type ScopeLevel = 'account' | 'universe' | 'story';
+type ScopeLevel = 'account' | 'universe' | 'story';
 
 // The account's speech service, as an override is matched against it.
 export type AccountService = { provider: SpeechProviderId | null; endpoint: string };

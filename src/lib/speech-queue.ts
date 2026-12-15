@@ -41,7 +41,7 @@ export type Voice = 'service' | 'device';
 // saving: Play is waiting for the editor's pending save.
 // starting: reading the text in for a fresh start (within one dispatch).
 // failed: stopped at a paragraph that could not be spoken.
-export type PlayerStatus =
+type PlayerStatus =
 	'loading' | 'idle' | 'saving' | 'starting' | 'playing' | 'paused' | 'failed' | 'closed';
 
 export type PlayerState = {
@@ -463,5 +463,3 @@ export function createSpeechPlayer(opts: {
 		close: () => dispatch({ type: 'close' })
 	};
 }
-
-export type SpeechPlayer = ReturnType<typeof createSpeechPlayer>;

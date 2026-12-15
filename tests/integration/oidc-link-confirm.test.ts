@@ -9,6 +9,8 @@ import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
 import { ensureTestDatabase } from './test-db';
 import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
+import { configureOidc, cookieJar, redirectFrom, type Jar } from './oidc-helpers';
+import { seedUser } from './seed';
 
 // The confirm step of a first provider sign-in with OIDC_LINK_BY_EMAIL on
 // (#2155): an account kept out of automatic linking (two-factor on, or an
@@ -19,14 +21,7 @@ import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 process.env.APP_SECRET = process.env.APP_SECRET || 'oidc-link-confirm-test-secret';
 const ORIGIN = 'https://codex.test';
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/origin', () => ({ publicOrigin: () => 'https://codex.test' }));
 const queueEmail = vi.fn<(message: { to: string; subject: string; text: string }) => Promise<void>>(
 	async () => {}
@@ -61,37 +56,22 @@ const callbackRoute = await import('../../src/routes/login/oidc/callback/+server
 const linkPage = await import('../../src/routes/login/oidc/link/+page.server');
 
 let provider: FakeProvider;
-const ENV_KEYS = [
-	'OIDC_ISSUER',
-	'OIDC_CLIENT_ID',
-	'OIDC_CLIENT_SECRET',
-	'OIDC_NAME',
-	'OIDC_LINK_BY_EMAIL',
-	'SMTP_HOST'
-] as const;
 
-function configure(p: FakeProvider | null) {
-	for (const key of ENV_KEYS) delete process.env[key];
-	if (p) {
-		process.env.OIDC_ISSUER = p.issuer;
-		process.env.OIDC_CLIENT_ID = p.clientId;
-		if (p.clientSecret) process.env.OIDC_CLIENT_SECRET = p.clientSecret;
-		process.env.OIDC_NAME = 'Test ID';
-		process.env.OIDC_LINK_BY_EMAIL = 'true';
-	}
-	oidc.resetOidcDiscovery();
-}
+const configure = (p: FakeProvider | null) =>
+	configureOidc(oidc, p, { OIDC_LINK_BY_EMAIL: 'true' });
 
-function cookieJar() {
-	const store = new Map<string, string>();
-	return {
-		store,
-		get: (name: string) => store.get(name),
-		set: (name: string, value: string) => void store.set(name, value),
-		delete: (name: string) => void store.delete(name)
-	};
-}
-type Jar = ReturnType<typeof cookieJar>;
+const passwordHash = await hashPassword('a password here');
+const makeUser = async (overrides: Partial<typeof users.$inferInsert> = {}) =>
+	(
+		await seedUser(db, {
+			email: 'writer@example.com',
+			displayName: 'Writer',
+			passwordHash,
+			emailVerifiedAt: new Date(),
+			approvedAt: new Date(),
+			...overrides
+		})
+	).id;
 
 function event(url: string, cookies: Jar, form?: Record<string, string>) {
 	return {
@@ -107,16 +87,6 @@ function event(url: string, cookies: Jar, form?: Record<string, string>) {
 				})
 			: { headers: new Headers({ 'user-agent': 'vitest' }) }
 	};
-}
-
-async function run(handler: unknown, ev: unknown): Promise<string> {
-	try {
-		await (handler as (e: unknown) => Promise<unknown>)(ev);
-	} catch (err) {
-		if (isRedirect(err)) return err.location;
-		throw err;
-	}
-	throw new Error('expected a redirect');
 }
 
 // The action's answer: where it redirected, or the failure it returned.
@@ -137,33 +107,17 @@ async function submit(
 
 async function signIn(sub = 'sub-1') {
 	const jar = cookieJar();
-	const authorizeUrl = await run(startRoute.GET, event('/login/oidc', jar));
+	const authorizeUrl = await redirectFrom(startRoute.GET, event('/login/oidc', jar));
 	const { code, state } = provider.authorize(authorizeUrl, {
 		sub,
 		email: 'writer@example.com',
 		email_verified: true
 	});
-	const location = await run(
+	const location = await redirectFrom(
 		callbackRoute.GET,
 		event(`/login/oidc/callback?${new URLSearchParams({ code, state })}`, jar)
 	);
 	return { location, jar };
-}
-
-async function makeUser(overrides: Partial<typeof users.$inferInsert> = {}) {
-	const [user] = await db
-		.insert(users)
-		.values({
-			email: 'writer@example.com',
-			displayName: 'Writer',
-			passwordHash: await hashPassword('a password here'),
-			role: 'user',
-			emailVerifiedAt: new Date(),
-			approvedAt: new Date(),
-			...overrides
-		})
-		.returning({ id: users.id });
-	return user.id;
 }
 
 // Two-factor on, confirmed with the previous step's code so the current one
@@ -571,7 +525,7 @@ describe('the pending link', () => {
 	it('is needed: without it the step goes back to the sign-in page', async () => {
 		await makeUser({ role: 'admin' });
 		const jar = cookieJar();
-		await expect(run(linkPage.load, event('/login/oidc/link', jar))).resolves.toBe(
+		await expect(redirectFrom(linkPage.load, event('/login/oidc/link', jar))).resolves.toBe(
 			'/login?oidc_error=expired'
 		);
 		expect(await submit(jar, { password: PASSWORD })).toEqual({
@@ -605,7 +559,7 @@ describe('the pending link', () => {
 		const { jar } = await signIn();
 		const saved = jar.get(oidc.OIDC_PENDING_LINK_COOKIE)!;
 		change();
-		await expect(run(linkPage.load, event('/login/oidc/link', jar))).resolves.toBe(
+		await expect(redirectFrom(linkPage.load, event('/login/oidc/link', jar))).resolves.toBe(
 			'/login?oidc_error=unavailable'
 		);
 		jar.set(oidc.OIDC_PENDING_LINK_COOKIE, saved);
